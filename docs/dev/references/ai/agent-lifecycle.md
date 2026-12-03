@@ -69,7 +69,11 @@ Restore applies to the explicitly selected entity. Independent related Sessions
 remain independently restorable. Owned child archives follow their root Session's
 archive, restore, and permanent deletion; they are not independent restore targets.
 Reassigning the root to another Agent updates its child archives in the same
-transaction. Only the root owns their shared system workspace, so storage operations
+transaction. Cross-runtime reassignment only closes mismatched live connections and updates
+`agent_session.agentId` (clearing incompatible model overrides); it leaves existing
+`agent_session_context` rows, messages, and checkpoints intact until the next turn completes
+native admission (see [Agent Session Architecture](./agent-session-architecture.md#cross-harness-switching-and-scoped-autogc)).
+Only the root owns their shared system workspace, so storage operations
 process it once under the root's identity; deleting a child cannot remove that workspace.
 Undo supplies explicit entity
 IDs; no temporary restore snapshot or archive-operation journal is stored in DB.
@@ -161,9 +165,13 @@ deletion shares the Agent deletion transaction, and subscription removal follows
 the existing FK cascade. File reclamation happens after DB commit and can retry.
 
 `agentOrphanSweep` belongs to the AI domain. Archived rows still claim their
-Agent directories, system workspace archives, and native resume artifacts. Runtime-owned
-live tokens also protect native artifacts. The sweep preserves its freshness
-gate and pending-backup-restore exclusion. User-selected workspace directories
+Agent directories, system workspace archives, and `pending`/`active` native contexts
+(using `WITH RECURSIVE` along `parent_context_id` so active subagent children protect
+ancestor parent transcripts). Runtime-owned live tokens also protect native artifacts.
+The sweep preserves its freshness gate and pending-backup-restore exclusion, and post-cutover
+reclamation (`runScopedAutoGc`) shares the same `VerifiedStorageReclaim` / `unlinkVerifiedStorage`
+safety boundary outside the send hot path (see
+[Agent Session Architecture](./agent-session-architecture.md#cross-harness-switching-and-scoped-autogc)). User-selected workspace directories
 are never recursively deleted by this workflow.
 
 After a Session is archived and its runtime closes, its system workspace is
@@ -183,13 +191,14 @@ queries, renaming, and ordering. The workspace `path` is its main directory;
 `additionalDirectories` contains the other registered roots. The domain service
 owns the process-local reservations, resolves filesystem identities, and combines
 persisted claims with those reservations before its synchronous database write;
-AgentWorkspaceService only reads and writes database records and publishes workspace
-membership changes after registration commits and workspace/session projections after edits. Existing DataApi queries refresh
-across windows without performing file work. Registered overlapping workspaces protect
-the whole system tree, including main or additional roots nested below it; logical Session
-archival still succeeds. Archive, restore, purge, and orphan sweep hold the reservation
-through their filesystem work, so overlapping registrations and directory edits fail with a
-retryable conflict until it completes. Checks resolve existing path aliases, probe
+AgentWorkspaceService reads and writes database records and publishes workspace
+membership changes after registration and workspace/session projection changes
+after edits. DataApi queries refresh across windows without performing file work.
+A registered main or additional root at or below the system storage path protects
+that tree while allowing logical Session archival. Ancestor roots such as the
+home folder can coexist with system storage. Archive, restore, purge, and orphan
+sweep hold reservations through their filesystem work. Registration and directory
+edits for roots within a reservation return a retryable conflict. Checks resolve existing path aliases, probe
 the managed containing directory's case and Unicode behavior, and include temporary
 archive and restore paths. Missing components and stale claims beneath a file remain
 protected. Distinct names on case-sensitive filesystems remain independent. Protected directories remain intact
@@ -225,16 +234,16 @@ All operation artifacts remain claimed while their workspace row exists. Purge a
 retention cleanup write deletion intent after DB deletion and confirm producer
 shutdown before removal. Orphan sweep reclaims each workspace's artifacts as one
 group, preserves the group if any member is fresh or claimed by a user workspace,
-and removes the operation record last. Runtime JSONL remains owned by the existing
-driver orphan sweep and resume-token claims.
+and removes the operation record last. Runtime transcripts and Durable stores remain owned by the
+driver orphan sweep, post-cutover scoped autoGC, and active context/runtime token claims.
 
 ## Backup and shutdown
 
 BackupManager owns the whole-app snapshot and restore protocol. AgentLifecycleService
 owns the Agent-specific participants, using two stages:
 
-1. `pauseIngress()` holds Channel intake and rejects new lifecycle commands.
-2. `drainIngress()` waits for already accepted Channel admissions and lifecycle work.
+1. `pauseIngress()` holds Channel intake and DeepSeek import admission and rejects new lifecycle commands.
+2. `drainIngress()` waits for already accepted Channel admissions, archive preparation/import publication, and lifecycle work.
 3. BackupManager pauses global AiStreamManager and JobManager; `pauseExecution()`
    holds Delivery and Runtime autonomous launches and rejects new child-panel input.
 4. All writers drain before snapshotting. Runtime owners first join native production, then

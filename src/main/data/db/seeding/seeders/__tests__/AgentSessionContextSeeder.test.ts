@@ -1,15 +1,19 @@
 import { randomUUID } from 'node:crypto'
 
-import { setupTestDatabase } from '@test-helpers/db'
+import {
+  type AgentSessionMessageFixture,
+  insertAgentSessionMessages,
+  setupTestDatabase,
+  seedSessionRoot
+} from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentRuntimeBackendTable } from '@data/db/schemas/agentRuntimeBackend'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
-import { agentSessionMessageTable, type InsertAgentSessionMessageRow } from '@data/db/schemas/agentSessionMessage'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { appStateTable } from '@data/db/schemas/appState'
 import { seeders } from '@data/db/seeding/seederRegistry'
@@ -45,18 +49,16 @@ describe('AgentSessionContextSeeder', () => {
     return id
   }
 
-  function message(sessionId: string, values: Partial<InsertAgentSessionMessageRow> = {}) {
-    dbh.db
-      .insert(agentSessionMessageTable)
-      .values({
-        id: randomUUID(),
-        sessionId,
-        role: 'user',
-        status: 'success',
-        data: { parts: [{ type: 'text', text: 'Preserved history' }] },
-        ...values
-      })
-      .run()
+  function message(sessionId: string, values: Partial<AgentSessionMessageFixture> = {}) {
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, sessionId),
+      id: randomUUID(),
+      sessionId,
+      role: 'user',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'Preserved history' }] },
+      ...values
+    })
   }
 
   function journal() {
@@ -67,18 +69,17 @@ describe('AgentSessionContextSeeder', () => {
       .get()
   }
 
-  it('leaves a fresh installation without empty runtime backends or contexts', () => {
+  it('leaves a fresh installation without empty contexts', () => {
     new SeedRunner(dbh.db).runAll(upgradeSeeders)
-    expect(dbh.db.select().from(agentRuntimeBackendTable).all()).toEqual([])
     expect(dbh.db.select().from(agentSessionContextTable).all()).toEqual([])
     expect(journal()?.value).toEqual({ version: seeder.version })
   })
 
-  it('upgrades existing users through the registry before DbService is ready, preserving all message facts', () => {
-    new SeedRunner(dbh.db).runAll([new RetiredAgentRuntimeSeeder()])
-    const id = session()
-    message(id, { runtimeResumeToken: 'original-pi' })
-    message(id, { runtimeResumeToken: 'original-pi', data: { parts: [], nativeSessionId: 'edited-pi' } })
+  it('records the planned Pi identity for pending DSH conversion before DbService is ready, preserving messages', () => {
+    const id = session('dsh')
+    message(id, {
+      data: { parts: [{ type: 'text', text: 'Legacy DSH prompt' }] }
+    })
     message(id, { status: 'pending', deliveryStatus: 'accepted' })
     const before = dbh.db.select().from(agentSessionMessageTable).all()
     vi.spyOn(application.get('DbService'), 'getDb').mockImplementation(() => {
@@ -90,78 +91,54 @@ describe('AgentSessionContextSeeder', () => {
 
     new SeedRunner(dbh.db).runAll(upgradeSeeders)
 
-    const contexts = dbh.db.select().from(agentSessionContextTable).all()
-    expect(contexts.map((row) => row.nativeThreadId).sort()).toEqual(['edited-pi', 'original-pi'])
-    expect(contexts.every((row) => row.sessionId === id && row.bindingState === 'pending')).toBe(true)
-    expect(dbh.db.select().from(agentRuntimeBackendTable).all()).toHaveLength(1)
+    const migration = getRetiredAgentSessionMigration(dbh.db, id)!
+    expect(migration).toBeDefined()
+    expect(dbh.db.select().from(agentSessionContextTable).all()).toMatchObject([
+      { sessionId: id, runtimeKind: 'pi', nativeThreadId: migration.resumeToken, status: 'reclaimable' }
+    ])
     expect(dbh.db.select().from(agentSessionMessageTable).all()).toEqual(before)
     expect(journal()?.value).toEqual({ version: seeder.version })
   })
 
-  it('preserves confirmed identities when replayed after writes committed without the seed journal', () => {
-    const id = session()
-    message(id, { runtimeResumeToken: 'retained-pi' })
-    seeder.run(dbh.db)
-    const context = dbh.db.select().from(agentSessionContextTable).get()!
-    dbh.db
-      .update(agentSessionContextTable)
-      .set({ bindingState: 'bound', nativeThreadId: 'retained-pi' })
-      .where(eq(agentSessionContextTable.id, context.id))
-      .run()
+  it('preserves existing retired identities when replayed without duplication', () => {
+    const id = session('dsh')
+    message(id)
+    new SeedRunner(dbh.db).runAll(upgradeSeeders)
     const before = dbh.db.select().from(agentSessionContextTable).all()
-    const backends = dbh.db.select().from(agentRuntimeBackendTable).all()
 
     new SeedRunner(dbh.db).runAll(upgradeSeeders)
     seeder.run(dbh.db)
 
     expect(dbh.db.select().from(agentSessionContextTable).all()).toEqual(before)
-    expect(dbh.db.select().from(agentRuntimeBackendTable).all()).toEqual(backends)
     expect(journal()?.value).toEqual({ version: seeder.version })
   })
 
   it('rolls back the whole backfill on failure and leaves it retryable without a success journal', () => {
-    const id = session()
-    message(id, { runtimeResumeToken: 'original-pi', data: { parts: [], nativeSessionId: 'edited-pi' } })
-    const before = dbh.db.select().from(agentSessionMessageTable).all()
+    const id = session('dsh')
+    message(id)
+    new SeedRunner(dbh.db).runAll([new RetiredAgentRuntimeSeeder()])
+    const migration = getRetiredAgentSessionMigration(dbh.db, id)!
     dbh.sqlite.exec(`CREATE TRIGGER reject_context BEFORE INSERT ON agent_session_context
-      WHEN NEW.native_thread_id = 'edited-pi' BEGIN SELECT RAISE(ABORT, 'context write failed'); END`)
+      WHEN NEW.native_thread_id = '${migration.resumeToken}' BEGIN SELECT RAISE(ABORT, 'context write failed'); END`)
     try {
       expect(() => new SeedRunner(dbh.db).runAll(upgradeSeeders)).toThrow('context write failed')
-      expect(dbh.db.select().from(agentRuntimeBackendTable).all()).toEqual([])
       expect(dbh.db.select().from(agentSessionContextTable).all()).toEqual([])
-      expect(dbh.db.select().from(agentSessionMessageTable).all()).toEqual(before)
       expect(journal()).toBeUndefined()
     } finally {
       dbh.sqlite.exec('DROP TRIGGER reject_context')
     }
 
     new SeedRunner(dbh.db).runAll(upgradeSeeders)
-    expect(dbh.db.select().from(agentSessionContextTable).all()).toHaveLength(2)
+    expect(dbh.db.select().from(agentSessionContextTable).all()).toHaveLength(1)
     expect(journal()?.value).toEqual({ version: seeder.version })
   })
 
-  it('records the planned Pi identity for pending DSH conversion, never the old DSH tokens', () => {
-    const id = session('dsh')
-    message(id, { runtimeResumeToken: 'old-dsh', data: { parts: [], nativeSessionId: 'edited-dsh' } })
-    const before = dbh.db.select().from(agentSessionMessageTable).all()
-
-    new SeedRunner(dbh.db).runAll(upgradeSeeders)
-
-    const migration = getRetiredAgentSessionMigration(dbh.db, id)!
-    expect(migration).toBeDefined()
-    expect(dbh.db.select().from(agentSessionContextTable).all()).toMatchObject([
-      { sessionId: id, nativeThreadId: migration.resumeToken, bindingState: 'pending' }
-    ])
-    expect(dbh.db.select().from(agentSessionMessageTable).all()).toEqual(before)
-  })
-
   it('does not assume other harnesses or orphaned histories have Pi identities', () => {
-    for (const type of ['dsh', 'codex', null]) {
-      message(session(type), { runtimeResumeToken: 'unknown-native', data: { parts: [], nativeSessionId: 'edit' } })
+    for (const type of ['claude-code', 'codex', null]) {
+      message(session(type))
     }
     const before = dbh.db.select().from(agentSessionMessageTable).all()
     seeder.run(dbh.db)
-    expect(dbh.db.select().from(agentRuntimeBackendTable).all()).toEqual([])
     expect(dbh.db.select().from(agentSessionContextTable).all()).toEqual([])
     expect(dbh.db.select().from(agentSessionMessageTable).all()).toEqual(before)
   })

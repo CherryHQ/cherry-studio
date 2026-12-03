@@ -6,7 +6,12 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { setupTestDatabase } from '@test-helpers/db'
+import {
+  insertAgentSessionMessages,
+  linkSessionMessageChain,
+  setupTestDatabase,
+  seedSessionRoot
+} from '@test-helpers/db'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,8 +21,9 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { AgentSessionMessageTreeSeeder } from '@data/db/seeding/seeders/AgentSessionMessageTreeSeeder'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { queueRetiredAgentRuntimeMigration } from '@data/services/retiredAgentRuntimeMigration'
 import * as workspaceStorage from '@main/ai/agents/agentWorkspaceStorage'
@@ -45,7 +51,7 @@ vi.mock('@application', async () => {
       cancelSessionForks: vi.fn().mockResolvedValue(undefined),
       closeSessionForArchive: vi.fn().mockResolvedValue(undefined)
     }
-  } as Parameters<typeof mockApplicationFactory>[0])
+  })
 })
 
 // Keep filesystem publication and database recovery real; isolate only the native SDK worker.
@@ -72,7 +78,7 @@ vi.mock('../../runtime/claudeCode/relocationWorker?nodeWorker', async () => {
 })
 
 describe('system workspace relocation', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ wal: true })
   let temporaryRoot: string
   let root: string
 
@@ -155,10 +161,17 @@ describe('system workspace relocation', () => {
     configDir: string
   ) {
     const id = randomUUID()
+    const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId,
+      runtimeKind: 'claude-code',
+      runtimeMeta: { configDir },
+      nativeThreadId: nativeId,
+      status: 'active'
+    })
     new AgentSessionMessageBackend({
       sessionId,
       assistantMessageId: id,
-      runtimeResumeToken: nativeId,
+      contextId: () => ctx.id,
       forkAnchor: () => ({
         checkpoint: { runtime: 'claude-code', runtimeSessionId: nativeId, messageUuid: randomUUID(), configDir }
       })
@@ -174,25 +187,33 @@ describe('system workspace relocation', () => {
       const messageId = randomUUID()
       const foreignMessageId = randomUUID()
       const checkpoint = { runtime: 'test-runtime', locator: { volume: 'old', cursor: [1, 2, 3] }, version: 7 }
+      const ctxBySession = new Map<string, string>()
       for (const [id, sessionId] of [
         [messageId, workspace.sessionId],
         [foreignMessageId, foreign.sessionId]
       ]) {
-        dbh.db
-          .insert(agentSessionMessageTable)
-          .values({
-            id,
-            sessionId,
-            role: 'assistant',
-            status: 'success',
-            createdAt: 123,
-            updatedAt: 456,
-            data: {
-              parts: [{ type: 'text', text: 'unchanged' }],
-              runtimeAnchor: { checkpoint, excludedMessageIds: ['excluded'] }
-            }
-          })
-          .run()
+        const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+          sessionId,
+          runtimeKind: 'pi',
+          status: 'active',
+          nativeThreadId: randomUUID()
+        })
+        ctxBySession.set(id, ctx.id)
+        insertAgentSessionMessages(dbh.db, {
+          parentId: seedSessionRoot(dbh.db, sessionId),
+          id,
+          sessionId,
+          contextId: ctx.id,
+          role: 'assistant',
+          status: 'success',
+          createdAt: 123,
+          updatedAt: 456,
+          data: { parts: [{ type: 'text', text: 'unchanged' }] }
+        })
+        agentSessionContextService.saveCheckpointTx(dbh.db, ctx.id, id, {
+          checkpoint,
+          excludedMessageIds: ['excluded']
+        })
       }
       const replacement = { ...checkpoint, locator: { ...checkpoint.locator, volume: 'new' } }
       runtimeDriverRegistry.register({
@@ -212,36 +233,45 @@ describe('system workspace relocation', () => {
       expect(await relocateSystemWorkspaces()).toEqual(new Set(foreignTarget ? [workspace.sessionId] : []))
       expect(workspacePath(workspace.id)).toBe(foreignTarget ? workspace.oldPath : workspace.newPath)
       const read = (id: string) =>
-        dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, id)).get()!
+        attachAgentSessionMessagePartsTx(dbh.db, [
+          dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, id)).get()!
+        ])[0]
       expect(read(messageId)).toMatchObject({
         createdAt: 123,
         updatedAt: 456,
-        data: {
-          parts: [{ type: 'text', text: 'unchanged' }],
-          runtimeAnchor: {
-            checkpoint: foreignTarget ? checkpoint : replacement,
-            excludedMessageIds: ['excluded']
-          }
-        }
+        data: { parts: [{ type: 'text', text: 'unchanged' }] }
       })
-      expect(read(foreignMessageId).data).toMatchObject({ runtimeAnchor: { checkpoint } })
+      expect(agentSessionContextService.readCheckpointTx(dbh.db, ctxBySession.get(messageId)!, messageId)).toEqual({
+        checkpoint: foreignTarget ? checkpoint : replacement,
+        excludedMessageIds: ['excluded']
+      })
+      expect(
+        agentSessionContextService.readCheckpointTx(dbh.db, ctxBySession.get(foreignMessageId)!, foreignMessageId)
+      ).toEqual({
+        checkpoint,
+        excludedMessageIds: ['excluded']
+      })
     }
   )
 
   it('blocks native admission until the missing history has been recovered', async () => {
     const workspace = await createWorkspace('pi')
     const nativeId = randomUUID()
-    dbh.db
-      .insert(agentSessionMessageTable)
-      .values({
-        id: randomUUID(),
-        sessionId: workspace.sessionId,
-        role: 'assistant',
-        status: 'success',
-        runtimeResumeToken: nativeId,
-        data: { parts: [] }
-      })
-      .run()
+    const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: workspace.sessionId,
+      runtimeKind: 'pi',
+      nativeThreadId: nativeId,
+      status: 'active'
+    })
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, workspace.sessionId),
+      id: randomUUID(),
+      sessionId: workspace.sessionId,
+      role: 'assistant',
+      status: 'success',
+      contextId: ctx.id,
+      data: { parts: [] }
+    })
     expect(await relocateSystemWorkspaces()).toEqual(new Set([workspace.sessionId]))
     await expect(assertAgentSessionWorkspaceDirectory(workspace.sessionId, workspace.oldPath)).rejects.toThrow(
       'relocation requires recovery'
@@ -319,9 +349,15 @@ describe('system workspace relocation', () => {
               messageUuid: 'boundary',
               configDir: path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude')
             }
+      const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: workspace.sessionId,
+        runtimeKind: runtime,
+        nativeThreadId: nativeId,
+        status: 'active'
+      })
       agentSessionMessageService.saveMessage({
         sessionId: workspace.sessionId,
-        runtimeResumeToken: nativeId,
+        contextId: ctx.id,
         runtimeAnchor: { checkpoint },
         message: {
           id: randomUUID(),
@@ -423,19 +459,27 @@ describe('system workspace relocation', () => {
         .run()
       const nativeId = randomUUID()
       await writeHistory('pi', workspace.id, nativeId)
-      dbh.db
-        .insert(agentSessionMessageTable)
-        .values({
-          sessionId: workspace.sessionId,
-          role: 'assistant',
-          status: 'success',
-          runtimeResumeToken: nativeId,
-          data: { parts: [] }
-        })
-        .run()
-      new AgentSessionMessageTreeSeeder().run(dbh.db)
-      if (empty)
+      const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: workspace.sessionId,
+        runtimeKind: 'pi',
+        nativeThreadId: nativeId,
+        status: 'active'
+      })
+      const messageId = randomUUID()
+      insertAgentSessionMessages(dbh.db, {
+        id: messageId,
+        parentId: seedSessionRoot(dbh.db, workspace.sessionId),
+        sessionId: workspace.sessionId,
+        role: 'assistant',
+        status: 'success',
+        contextId: ctx.id,
+        data: { parts: [] }
+      })
+      linkSessionMessageChain(dbh.db, workspace.sessionId, [messageId])
+      if (empty) {
         dbh.db.delete(agentSessionMessageTable).where(eq(agentSessionMessageTable.sessionId, workspace.sessionId)).run()
+        agentSessionContextService.markReclaimableTx(dbh.db, ctx.id)
+      }
       await writeFile(path.join(workspace.newPath, 'output.txt'), 'recoverable output')
       const packing = vi
         .spyOn(workspaceStorage, 'packWorkspaceDirectory')
@@ -544,16 +588,20 @@ describe('system workspace relocation', () => {
       const workspace = await createWorkspace('pi')
       const nativeId = randomUUID()
       const nativeFile = await writeHistory('pi', workspace.id, nativeId)
-      dbh.db
-        .insert(agentSessionMessageTable)
-        .values({
-          sessionId: workspace.sessionId,
-          role: 'assistant',
-          status: 'success',
-          runtimeResumeToken: nativeId,
-          data: { parts: [] }
-        })
-        .run()
+      const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: workspace.sessionId,
+        runtimeKind: 'pi',
+        nativeThreadId: nativeId,
+        status: 'active'
+      })
+      insertAgentSessionMessages(dbh.db, {
+        parentId: seedSessionRoot(dbh.db, workspace.sessionId),
+        sessionId: workspace.sessionId,
+        role: 'assistant',
+        status: 'success',
+        contextId: ctx.id,
+        data: { parts: [] }
+      })
       await writeFile(path.join(workspace.newPath, 'output.txt'), 'preserved')
       await agentWorkspaceStorageService.archiveWorkspace({ id: workspace.sessionId, path: workspace.newPath })
       const archive = `${workspace.newPath}.tar.gz`
@@ -608,9 +656,15 @@ describe('system workspace relocation', () => {
       const literalContents = literalFile ? await readFile(literalFile, 'utf8') : undefined
       if (literal === 'required') {
         const messageId = randomUUID()
+        const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+          sessionId: workspace.sessionId,
+          runtimeKind: 'claude-code',
+          nativeThreadId: literalId,
+          status: 'active'
+        })
         agentSessionMessageService.saveMessage({
           sessionId: workspace.sessionId,
-          runtimeResumeToken: literalId,
+          contextId: ctx.id,
           runtimeAnchor: {
             checkpoint: {
               runtime: 'claude-code',
@@ -680,20 +734,28 @@ describe('system workspace relocation', () => {
       const firstFile = await writeHistory('claude-code', workspace.id, firstId)
       const secondFile = await writeHistory('claude-code', workspace.id, secondId, `canonical-${workspace.id}`)
       const originals = await Promise.all([firstFile, secondFile].map((file) => readFile(file, 'utf8')))
+      const messageIds: string[] = []
       for (const [index, id] of [firstId, secondId].entries()) {
-        dbh.db
-          .insert(agentSessionMessageTable)
-          .values({
-            sessionId: workspace.sessionId,
-            role: 'assistant',
-            status: 'paused',
-            runtimeResumeToken: id,
-            data: { parts: [] },
-            createdAt: index + 1
-          })
-          .run()
+        const messageId = randomUUID()
+        messageIds.push(messageId)
+        const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+          sessionId: workspace.sessionId,
+          runtimeKind: 'claude-code',
+          nativeThreadId: id,
+          status: 'active'
+        })
+        insertAgentSessionMessages(dbh.db, {
+          id: messageId,
+          parentId: seedSessionRoot(dbh.db, workspace.sessionId),
+          sessionId: workspace.sessionId,
+          role: 'assistant',
+          status: 'paused',
+          contextId: ctx.id,
+          data: { parts: [] },
+          createdAt: index + 1
+        })
       }
-      new AgentSessionMessageTreeSeeder().run(dbh.db)
+      linkSessionMessageChain(dbh.db, workspace.sessionId, messageIds)
       const firstArtifact = path.join(path.dirname(firstFile), 'subdirectory', 'first.txt')
       const secondArtifact = path.join(
         path.dirname(secondFile),
@@ -894,9 +956,15 @@ describe('system workspace relocation', () => {
             messageUuid: requiredBoundary,
             configDir: path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude')
           }
+    const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: workspace.sessionId,
+      runtimeKind: runtime,
+      nativeThreadId: nativeId,
+      status: 'active'
+    })
     agentSessionMessageService.saveMessage({
       sessionId: workspace.sessionId,
-      runtimeResumeToken: nativeId,
+      contextId: ctx.id,
       runtimeAnchor: { checkpoint },
       message: { id: randomUUID(), role: 'assistant', status: 'success', data: { parts: [] } }
     })
@@ -940,6 +1008,8 @@ describe('system workspace relocation', () => {
       const actualId = randomUUID()
       const assistantId = randomUUID()
       const initializationId = randomUUID()
+      const userMessageId = randomUUID()
+      const initializationMessageId = randomUUID()
       const checkpoint =
         runtime === 'claude-code'
           ? {
@@ -949,35 +1019,53 @@ describe('system workspace relocation', () => {
               configDir: path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude')
             }
           : { runtime, runtimeSessionId: actualId, leafId: 'boundary' }
-      dbh.db
-        .insert(agentSessionMessageTable)
-        .values([
-          {
-            sessionId: workspace.sessionId,
-            role: 'user',
-            status: 'success',
-            data: { nativeSessionId: randomUUID(), parts: [] },
-            createdAt: 1
-          },
-          {
-            sessionId: workspace.sessionId,
-            id: assistantId,
-            role: 'assistant',
-            status: 'success',
-            data: { runtimeAnchor: { checkpoint }, parts: [] },
-            runtimeResumeToken: actualId,
-            createdAt: 2
-          },
-          {
-            sessionId: workspace.sessionId,
-            role: 'user',
-            status: 'success',
-            data: { nativeSessionId: initializationId, parts: [] },
-            createdAt: 3
-          }
-        ])
-        .run()
-      new AgentSessionMessageTreeSeeder().run(dbh.db)
+      const actualCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: workspace.sessionId,
+        runtimeKind: runtime,
+        nativeThreadId: actualId,
+        status: 'active'
+      })
+      const initCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: workspace.sessionId,
+        runtimeKind: runtime,
+        nativeThreadId: initializationId,
+        status: 'pending'
+      })
+      insertAgentSessionMessages(dbh.db, [
+        {
+          parentId: seedSessionRoot(dbh.db, workspace.sessionId),
+          sessionId: workspace.sessionId,
+          id: userMessageId,
+          role: 'user',
+          status: 'success',
+          data: { nativeSessionId: randomUUID(), parts: [] } as unknown as Record<string, unknown> as unknown as Record<
+            string,
+            unknown
+          >,
+          createdAt: 1
+        },
+        {
+          parentId: seedSessionRoot(dbh.db, workspace.sessionId),
+          sessionId: workspace.sessionId,
+          id: assistantId,
+          role: 'assistant',
+          status: 'success',
+          contextId: actualCtx.id,
+          data: { runtimeAnchor: { checkpoint }, parts: [] } as unknown as Record<string, unknown>,
+          createdAt: 2
+        },
+        {
+          parentId: seedSessionRoot(dbh.db, workspace.sessionId),
+          sessionId: workspace.sessionId,
+          id: initializationMessageId,
+          role: 'user',
+          status: 'success',
+          contextId: initCtx.id,
+          data: { nativeSessionId: initializationId, parts: [] } as unknown as Record<string, unknown>,
+          createdAt: 3
+        }
+      ])
+      linkSessionMessageChain(dbh.db, workspace.sessionId, [userMessageId, assistantId, initializationMessageId])
       const file = await writeHistory(runtime, workspace.id, actualId)
       if (runtime === 'pi')
         await writeFile(
@@ -1007,15 +1095,13 @@ describe('system workspace relocation', () => {
 
   it.each(['claude-code', 'pi'] as const)('allows an unmaterialized %s initialization marker', async (runtime) => {
     const workspace = await createWorkspace(runtime)
-    dbh.db
-      .insert(agentSessionMessageTable)
-      .values({
-        sessionId: workspace.sessionId,
-        role: 'user',
-        status: 'success',
-        data: { nativeSessionId: randomUUID(), parts: [] }
-      })
-      .run()
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, workspace.sessionId),
+      sessionId: workspace.sessionId,
+      role: 'user',
+      status: 'success',
+      data: { nativeSessionId: randomUUID(), parts: [] } as unknown as Record<string, unknown>
+    })
 
     expect(await relocateSystemWorkspaces()).toEqual(new Set())
     expect(workspacePath(workspace.id)).toBe(workspace.newPath)
@@ -1026,22 +1112,28 @@ describe('system workspace relocation', () => {
     async (evidence) => {
       const workspace = await createWorkspace('dsh')
       const oldToken = randomUUID()
-      dbh.db
-        .insert(agentSessionMessageTable)
-        .values({
-          sessionId: workspace.sessionId,
-          role: 'assistant',
-          status: 'success',
-          runtimeResumeToken: oldToken,
-          data: {
-            parts: [{ type: 'text', text: 'Preserved DSH answer' }],
-            ...(evidence === 'checkpoint'
-              ? { runtimeAnchor: { checkpoint: { runtime: 'dsh', runtimeSessionId: oldToken, boundary: 1 } } }
-              : {})
-          }
-        })
-        .run()
-      new AgentSessionMessageTreeSeeder().run(dbh.db)
+      const messageId = randomUUID()
+      const dshCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: workspace.sessionId,
+        runtimeKind: 'pi',
+        nativeThreadId: oldToken,
+        status: 'active'
+      })
+      insertAgentSessionMessages(dbh.db, {
+        id: messageId,
+        parentId: seedSessionRoot(dbh.db, workspace.sessionId),
+        sessionId: workspace.sessionId,
+        role: 'assistant',
+        status: 'success',
+        contextId: dshCtx.id,
+        data: {
+          parts: [{ type: 'text', text: 'Preserved DSH answer' }],
+          ...(evidence === 'checkpoint'
+            ? { runtimeAnchor: { checkpoint: { runtime: 'dsh', runtimeSessionId: oldToken, boundary: 1 } } }
+            : {})
+        } as unknown as Record<string, unknown>
+      })
+      linkSessionMessageChain(dbh.db, workspace.sessionId, [messageId])
       queueRetiredAgentRuntimeMigration(dbh.db)
 
       expect(await relocateSystemWorkspaces()).toEqual(new Set())
@@ -1139,10 +1231,17 @@ describe('system workspace relocation', () => {
           data: { parts: [{ type: 'text', text: evidence === 'prompt' ? 'Hello' : '/compact' }] }
         }
       })
-      if (evidence === 'edited') agentSessionMessageService.setEditRuntimeTx(dbh.db, workspace.sessionId, userId, token)
+      const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: workspace.sessionId,
+        runtimeKind: 'pi',
+        nativeThreadId: token,
+        status: 'active'
+      })
+      if (evidence === 'edited')
+        agentSessionMessageService.stampMessageContextTx(dbh.db, workspace.sessionId, [userId], ctx.id)
       agentSessionMessageService.saveMessage({
         sessionId: workspace.sessionId,
-        runtimeResumeToken: token,
+        contextId: ctx.id,
         ...(evidence === 'checkpoint'
           ? { runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: token, leafId: 'saved-leaf' } } }
           : {}),
@@ -1168,19 +1267,26 @@ describe('system workspace relocation', () => {
   ] as const)('blocks missing %s history required by a %s', async (runtime, evidence) => {
     const workspace = await createWorkspace(runtime)
     const id = randomUUID()
-    dbh.db
-      .insert(agentSessionMessageTable)
-      .values({
-        sessionId: workspace.sessionId,
-        role: 'assistant',
-        status: 'success',
-        runtimeResumeToken: evidence === 'token' ? id : null,
-        data: {
-          parts: [],
-          ...(evidence === 'checkpoint' ? { runtimeAnchor: { checkpoint: { runtime, runtimeSessionId: id } } } : {})
-        }
+    const messageId = randomUUID()
+    const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: workspace.sessionId,
+      runtimeKind: runtime,
+      ...(evidence === 'token' ? { nativeThreadId: id, status: 'active' as const } : { status: 'pending' as const })
+    })
+    insertAgentSessionMessages(dbh.db, {
+      id: messageId,
+      parentId: seedSessionRoot(dbh.db, workspace.sessionId),
+      sessionId: workspace.sessionId,
+      role: 'assistant',
+      status: 'success',
+      contextId: ctx.id,
+      data: { parts: [] }
+    })
+    if (evidence === 'checkpoint') {
+      agentSessionContextService.saveCheckpointTx(dbh.db, ctx.id, messageId, {
+        checkpoint: { runtime, runtimeSessionId: id }
       })
-      .run()
+    }
 
     expect(await relocateSystemWorkspaces()).toEqual(new Set([workspace.sessionId]))
     expect(workspacePath(workspace.id)).toBe(workspace.oldPath)

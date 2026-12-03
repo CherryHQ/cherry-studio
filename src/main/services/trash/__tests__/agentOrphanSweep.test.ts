@@ -2,14 +2,14 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utim
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { setupTestDatabase } from '@test-helpers/db'
+import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
-import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { PiRuntimeDriver } from '@main/ai/runtime/pi/PiRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -94,14 +94,27 @@ describe('sweepAgentOrphans', () => {
     await dbh.db
       .insert(agentSessionTable)
       .values({ id: sessionId, agentId: null, name: sessionId, workspaceId: `ws-${sessionId}`, orderKey: 'a0' })
-    await dbh.db.insert(agentSessionMessageTable).values({
-      id: `msg-${sessionId}`,
+    const ctx = dbh.db
+      .insert(agentSessionContextTable)
+      .values({
+        sessionId,
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: `/tmp/${sessionId}` },
+        nativeThreadId: resumeToken,
+        status: 'active'
+      })
+      .returning()
+      .get()
+    const msgId = `msg-${sessionId}`
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, sessionId),
+      id: msgId,
       sessionId,
+      contextId: ctx.id,
       role: 'user',
       data: { parts: [{ type: 'text', text: 'hi' }] },
       searchableText: 'hi',
-      status: 'success',
-      runtimeResumeToken: resumeToken
+      status: 'success'
     })
   }
 

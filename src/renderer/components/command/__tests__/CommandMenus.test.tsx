@@ -24,7 +24,7 @@ vi.mock('@logger', () => ({
 
 vi.mock('@data/hooks/usePreference', () => ({
   usePreference: (key: string) => [preferenceValues[key] ?? false, vi.fn()],
-  useMultiplePreferences: () => [preferenceValues, vi.fn()]
+  useMultiplePreferences: () => [{ ...preferenceValues }, vi.fn()]
 }))
 
 vi.mock('@renderer/utils/platform', () => ({
@@ -45,13 +45,17 @@ vi.mock('@cherrystudio/ui', async () => {
     KeyboardLayerProvider,
     ContextMenu: ({
       children,
+      open,
       onOpenChange
     }: {
       children: React.ReactNode
+      open?: boolean
       onOpenChange?: (open: boolean) => void
     }) => (
       <MenuOpenContext value={onOpenChange ?? null}>
-        <div>{children}</div>
+        <div data-testid="context-menu-root" data-state={open ? 'open' : 'closed'}>
+          {children}
+        </div>
       </MenuOpenContext>
     ),
     ContextMenuTrigger: ({
@@ -63,8 +67,10 @@ vi.mock('@cherrystudio/ui', async () => {
     }) => {
       const onOpenChange = React.use(MenuOpenContext)
       const handleContextMenu = (e: React.MouseEvent) => {
-        onOpenChange?.(true)
         onContextMenu?.(e)
+        if (!e.defaultPrevented) {
+          onOpenChange?.(true)
+        }
       }
       return <span onContextMenu={handleContextMenu}>{children}</span>
     },
@@ -133,13 +139,17 @@ vi.mock('@cherrystudio/ui', async () => {
 
     DropdownMenu: ({
       children,
+      open,
       onOpenChange
     }: {
       children: React.ReactNode
+      open?: boolean
       onOpenChange?: (open: boolean) => void
     }) => (
       <MenuOpenContext value={onOpenChange ?? null}>
-        <div>{children}</div>
+        <div data-testid="dropdown-menu-root" data-state={open ? 'open' : 'closed'}>
+          {children}
+        </div>
       </MenuOpenContext>
     ),
     DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => {
@@ -526,7 +536,7 @@ describe('CommandContextMenu', () => {
       location: 'webcontents.context'
     })
     render(<input aria-label="external-target" />)
-    const external = screen.getByLabelText('external-target') as HTMLInputElement
+    const external = screen.getByLabelText<HTMLInputElement>('external-target')
     external.focus()
 
     const content = screen.getByTestId('menu-content')
@@ -1086,5 +1096,134 @@ describe('CommandContextMenu', () => {
     await waitFor(() => {
       expect(onSelect).toHaveBeenCalledOnce()
     })
+  })
+
+  it('does not rerender closed cherry menus when shortcutPreferences changes', () => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    let menuRenders = 0
+
+    function CountedMenuProbe() {
+      menuRenders += 1
+      return (
+        <CommandContextMenu location="webcontents.context" getExtraItems={() => []}>
+          <button type="button">probe-trigger</button>
+        </CommandContextMenu>
+      )
+    }
+
+    const MemoizedProbe = (require('react') as typeof ReactType).memo(CountedMenuProbe)
+    const originalShortcutPrefs = preferenceValues['shortcut.new_topic']
+
+    const { rerender } = render(
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <MemoizedProbe />
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(menuRenders).toBe(1)
+
+    preferenceValues['shortcut.new_topic'] = { enabled: true, shortcut: ['CommandOrControl', 'Shift', 'N'] }
+    rerender(
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <MemoizedProbe />
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(menuRenders).toBe(1)
+    preferenceValues['shortcut.new_topic'] = originalShortcutPrefs
+  })
+
+  it('keeps lazy popup menu content mounted through close so deferred and immediate close handlers run', () => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    const onDeferred = vi.fn()
+    const onImmediate = vi.fn()
+    const onOpenChange = vi.fn()
+    let frameCallback: FrameRequestCallback | undefined
+    const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frameCallback = callback
+      return 1
+    })
+
+    render(
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <CommandPopupMenu
+            location="webcontents.context"
+            onOpenChange={onOpenChange}
+            deferActionsUntilClosed
+            getExtraItems={() => [
+              { type: 'item', id: 'deferred', label: 'Deferred Export', onSelect: onDeferred },
+              { type: 'item', id: 'instant', label: 'Instant Action', executeImmediately: true, onSelect: onImmediate }
+            ]}>
+            <button type="button">lazy-popup-trigger</button>
+          </CommandPopupMenu>
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(screen.queryByTestId('dropdown-menu-content')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'lazy-popup-trigger' }))
+    expect(screen.getByTestId('dropdown-menu-root')).toHaveAttribute('data-state', 'open')
+    fireEvent.click(screen.getByRole('button', { name: 'Deferred Export' }))
+
+    expect(screen.getByTestId('dropdown-menu-root')).toHaveAttribute('data-state', 'closed')
+    expect(screen.getByTestId('dropdown-menu-content')).toBeInTheDocument()
+    expect(onDeferred).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('dropdown-menu-close-complete'))
+    expect(screen.queryByTestId('dropdown-menu-content')).not.toBeInTheDocument()
+    act(() => frameCallback?.(0))
+    expect(onDeferred).toHaveBeenCalledOnce()
+
+    fireEvent.click(screen.getByRole('button', { name: 'lazy-popup-trigger' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Instant Action' }))
+    expect(onImmediate).toHaveBeenCalledOnce()
+    const close = screen.getByTestId('dropdown-menu-close-complete')
+    expect(fireEvent.click(close)).toBe(false)
+
+    requestAnimationFrameSpy.mockRestore()
+  })
+
+  it('does not strand context or popup menus open when getExtraItems returns only separators or empty items', () => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    const onContextOpenChange = vi.fn()
+    const onPopupOpenChange = vi.fn()
+
+    render(
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <CommandContextMenu
+            location="webcontents.context"
+            onOpenChange={onContextOpenChange}
+            getExtraItems={() => [{ type: 'separator' }]}>
+            <button type="button">empty-context-trigger</button>
+          </CommandContextMenu>
+          <CommandPopupMenu
+            location="webcontents.context"
+            onOpenChange={onPopupOpenChange}
+            getExtraItems={() => [{ type: 'separator' }]}>
+            <button type="button">empty-popup-trigger</button>
+          </CommandPopupMenu>
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    )
+
+    const contextTrigger = screen.getByRole('button', { name: 'empty-context-trigger' })
+    const popupTrigger = screen.getByRole('button', { name: 'empty-popup-trigger' })
+
+    fireEvent.contextMenu(contextTrigger)
+    expect(onContextOpenChange).not.toHaveBeenCalled()
+    expect(screen.getByTestId('context-menu-root')).toHaveAttribute('data-state', 'closed')
+    expect(screen.queryByTestId('menu-content')).not.toBeInTheDocument()
+
+    fireEvent.click(popupTrigger)
+    expect(onPopupOpenChange).not.toHaveBeenCalled()
+    expect(screen.getByTestId('dropdown-menu-root')).toHaveAttribute('data-state', 'closed')
+    expect(popupTrigger).toBeInTheDocument()
   })
 })

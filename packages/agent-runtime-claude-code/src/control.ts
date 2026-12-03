@@ -40,6 +40,8 @@ export type ClaudeControl =
       sessionId: string
       messageUuid?: string
       terminal: boolean
+      stopReason?: SDKResultMessage['stop_reason']
+      permissionDenied?: true
       usage: SDKResultMessage['usage']
       reasoningTokens?: number
       failure?: ClaudeResultFailure
@@ -49,11 +51,10 @@ export type ClaudeControl =
   | { type: 'background-results'; result: OperationResult<readonly string[]> }
   | { type: 'background-tasks'; tasks: BackgroundTask[] }
   | { type: 'background-task-event'; data: ClaudeTaskFact }
-  | { type: 'archive-changed' }
   | { type: 'compaction-start' }
   | {
       type: 'compaction-complete'
-      anchor?: SDKCompactBoundaryMessage['compact_metadata'] & { completedAt: string }
+      anchor?: SDKCompactBoundaryMessage['compact_metadata'] & { completedAt: string; summary?: string }
     }
   | { type: 'compaction-error'; error: string }
   | {
@@ -131,10 +132,7 @@ export class ClaudeControlState {
     return {
       active: this.isTurnActive,
       aborted: this.sawAbortedMessage,
-      backgroundTasks: this.backgroundTasks.map((task) => {
-        const toolCallId = this.backgroundTaskToolCallIds.get(task.run_id ?? task.task_id)
-        return toolCallId ? { ...task, toolCallId } : task
-      }),
+      backgroundTasks: this.readBackgroundTasks(),
       backgroundWorkActive: this.backgroundTasks.length > 0 || this.backgroundWorkReleasePending,
       backgroundResults: this.resultSources()
     }
@@ -149,7 +147,7 @@ export class ClaudeControlState {
     this.notificationRuns.clear()
   }
 
-  accept(message: SDKMessage): void {
+  accept(message: SDKMessage, compactionSummary?: string): void {
     if (message.type === 'assistant' && isSyntheticClaudeModel(message.message.model)) {
       this.sawAbortedMessage ||= message.aborted === true
       return
@@ -173,6 +171,8 @@ export class ClaudeControlState {
         sessionId: message.session_id,
         messageUuid: this.messageUuid,
         terminal: this.isTurnActive,
+        ...(message.stop_reason && { stopReason: message.stop_reason }),
+        ...(message.permission_denials?.length && { permissionDenied: true as const }),
         usage: message.usage,
         reasoningTokens: this.reasoningTokens,
         failure: resultFailure(message)
@@ -253,8 +253,7 @@ export class ClaudeControlState {
         this.handleStatusSystemMessage(message)
         return
       case 'compact_boundary':
-        this.handleCompactBoundarySystemMessage(message)
-        this.emit({ type: 'archive-changed' })
+        this.handleCompactBoundarySystemMessage(message, compactionSummary)
         return
       case 'session_state_changed':
         this.handleSessionStateChangedSystemMessage(message)
@@ -287,10 +286,17 @@ export class ClaudeControlState {
     }
     return undefined
   }
+  private readBackgroundTasks() {
+    return this.backgroundTasks.map((task) => {
+      const toolCallId = this.backgroundTaskToolCallIds.get(task.run_id ?? task.task_id)
+      return toolCallId ? { ...task, toolCallId } : task
+    })
+  }
+
   private publishBackgroundTasks(): void {
     this.emit({
       type: 'background-tasks',
-      tasks: this.snapshot.backgroundTasks
+      tasks: this.readBackgroundTasks()
     })
   }
 
@@ -402,10 +408,10 @@ export class ClaudeControlState {
     this.emit({ type: 'background-work-state', active: false })
   }
 
-  private handleCompactBoundarySystemMessage(message: SDKCompactBoundaryMessage): void {
+  private handleCompactBoundarySystemMessage(message: SDKCompactBoundaryMessage, summary?: string): void {
     this.emit({
       type: 'compaction-complete',
-      anchor: { ...message.compact_metadata, completedAt: new Date().toISOString() }
+      anchor: { ...message.compact_metadata, completedAt: new Date().toISOString(), ...(summary && { summary }) }
     })
   }
 }

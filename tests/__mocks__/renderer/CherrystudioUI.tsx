@@ -116,6 +116,16 @@ export const MockCherrystudioUI = {
       />
     </label>
   ),
+  Switch: ({ checked, disabled, onCheckedChange, 'aria-label': ariaLabel }: any) => (
+    <input
+      type="checkbox"
+      role="switch"
+      aria-label={ariaLabel}
+      checked={checked}
+      disabled={disabled}
+      onChange={(event) => onCheckedChange?.(event.target.checked)}
+    />
+  ),
   Dialog: ({ children, open }: { children?: ReactNode; open?: boolean }) => (open ? <>{children}</> : null),
   DialogContent: ({ children, closeOnOverlayClick, showCloseButton, ...props }: any) => {
     void closeOnOverlayClick
@@ -142,6 +152,28 @@ export const MockCherrystudioUI = {
   // Content deliberately dropped: a tooltip is not an accessible name, so a trigger that
   // depends on it for meaning is a bug the test should catch, not one the mock hides.
   NormalTooltip: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  HelpTooltip: ({ content }: { content?: ReactNode }) => (
+    <span role="img" aria-label={typeof content === 'string' ? content : undefined} tabIndex={0} />
+  ),
+  PageHeader: ({
+    title,
+    subtitle,
+    actions,
+    titleClassName,
+    ...props
+  }: {
+    title?: ReactNode
+    subtitle?: ReactNode
+    actions?: ReactNode
+    titleClassName?: string
+    className?: string
+  }) => (
+    <div {...props}>
+      <h1 className={titleClassName}>{title}</h1>
+      {subtitle && <p>{subtitle}</p>}
+      {actions}
+    </div>
+  ),
   RowFlex: ({ children, ...props }: { children?: ReactNode }) => <div {...props}>{children}</div>,
   ScrollArea: ({
     children,
@@ -244,5 +276,46 @@ export const MockCherrystudioUI = {
       ))}
     </div>
   ),
-  Skeleton: (props: Record<string, unknown>) => <div {...props} />
+  Skeleton: (props: Record<string, unknown>) => <div {...props} />,
+  ToggleGroup: ({ children, value, onValueChange, type, variant, size, ...props }: any) => {
+    void variant
+    void size
+    return (
+      <div data-slot="toggle-group" data-value={Array.isArray(value) ? value.join(',') : value} {...props}>
+        {React.Children.map(children, (child) =>
+          React.isValidElement(child)
+            ? React.cloneElement(child as React.ReactElement<any>, {
+                __groupValue: value,
+                __groupType: type,
+                __onGroupChange: onValueChange
+              })
+            : child
+        )}
+      </div>
+    )
+  },
+  ToggleGroupItem: ({ children, value, __groupValue, __groupType, __onGroupChange, variant, size, ...props }: any) => {
+    void variant
+    void size
+    const isSelected = Array.isArray(__groupValue) ? __groupValue.includes(value) : __groupValue === value
+    return (
+      <button
+        type="button"
+        role={__groupType === 'single' ? 'radio' : 'button'}
+        aria-checked={__groupType === 'single' ? isSelected : undefined}
+        aria-pressed={__groupType === 'multiple' ? isSelected : undefined}
+        data-state={isSelected ? 'on' : 'off'}
+        onClick={() => {
+          if (__groupType === 'multiple') {
+            const current = Array.isArray(__groupValue) ? __groupValue : []
+            __onGroupChange?.(isSelected ? current.filter((item: string) => item !== value) : [...current, value])
+          } else {
+            __onGroupChange?.(isSelected ? '' : value)
+          }
+        }}
+        {...props}>
+        {children}
+      </button>
+    )
+  }
 }

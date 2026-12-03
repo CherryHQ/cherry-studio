@@ -1,4 +1,5 @@
 name: CI
+run-name: ${{ github.event_name == 'schedule' && 'Nightly CI' || '' }}
 
 permissions:
   contents: read
@@ -6,7 +7,7 @@ permissions:
 on:
   workflow_dispatch:
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "17 18 * * *" # 02:17 Beijing time
   push:
     branches: [main, "release/v*"]
   pull_request:
@@ -33,6 +34,7 @@ jobs:
       renderer: ${{ steps.plan.outputs.renderer }}
       packages: ${{ steps.plan.outputs.packages }}
       platform: ${{ steps.plan.outputs.platform }}
+      affected-test-shards: ${{ steps.affected-test-shards.outputs.shards }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,16 +49,33 @@ jobs:
           BEFORE_SHA: ${{ github.event.before }}
         run: |
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            node scripts/validation/run.mjs --committed --base HEAD^1 --github-output
-          elif [[ "$EVENT_NAME" == "push" && -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
-            if git fetch --no-tags --depth=1 origin "$BEFORE_SHA"; then
-              node scripts/validation/run.mjs --committed --base "$BEFORE_SHA" --github-output
+            node scripts/validation/run.mjs --committed --base HEAD^1 --no-tests --github-output
+          elif [[ "$EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
+            if [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] &&
+               git fetch --no-tags --depth=1 origin "$BEFORE_SHA"; then
+              node scripts/validation/run.mjs --committed --base "$BEFORE_SHA" --no-tests --github-output
             else
-              node scripts/validation/run.mjs --all --github-output
+              node scripts/validation/run.mjs --all --no-tests --github-output
             fi
           else
             node scripts/validation/run.mjs --all --github-output
           fi
+
+      - name: Plan affected PR test shards
+        id: affected-test-shards
+        if: github.event_name == 'pull_request' && steps.plan.outputs.lint == 'true'
+        shell: bash
+        run: |
+          lines=$(git diff --numstat HEAD^1 HEAD -- | awk '{ total += $1 + $2 } END { print total + 0 }')
+          if (( lines >= 2000 )); then
+            shards='[1,2,3]'
+          elif (( lines >= 500 )); then
+            shards='[1,2]'
+          else
+            shards='[1]'
+          fi
+          echo "PR changed $lines lines. Affected test shards: $shards"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
 
       - name: "Validation scope: ${{ steps.plan.outputs.scope }}"
         run: ":"
@@ -123,6 +142,7 @@ jobs:
         if: "!cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.repository == 'true' || needs.changes.outputs.types == 'true' || needs.changes.outputs.lint == 'true' || needs.changes.outputs.i18n == 'true')"
         with:
           save-cache: ${{ github.event_name != 'pull_request' }}
+          build-workspace: ${{ join(fromJSON(needs.changes.outputs.plan).tasks, ',') != 'format,docs' }}
       - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}"
         run: ":"
 
@@ -134,7 +154,15 @@ jobs:
 
       - name: Check changeset release policy
         if: needs.changes.outputs.repository == 'true'
-        run: pnpm changeset:check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            pnpm changeset:check --base "origin/$BASE_REF"
+          else
+            pnpm changeset:check
+          fi
 
       - name: Check changesets
         if: needs.changes.outputs.repository == 'true' && github.event_name == 'pull_request' && github.head_ref != 'changeset-release/main'
@@ -145,7 +173,7 @@ jobs:
       - name: Repository checks
         id: repository-checks
         if: needs.changes.outputs.repository == 'true'
-        run: pnpm check --group repository
+        run: pnpm check --group repository --format-checked
 
       - name: DB Migrations Check
         if: needs.changes.outputs.repository == 'true' && contains(fromJSON(needs.changes.outputs.plan).tasks, 'migrations')
@@ -206,6 +234,25 @@ jobs:
           VALIDATION_JOBS: ${{ toJSON(needs) }}
           VALIDATION_STEPS: ${{ toJSON(steps) }}
         run: node scripts/validation/verify.mjs basic
+
+  affected-test-shard:
+    name: affected-test (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.lint == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.affected-test-shards) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/setup-validation
+        id: dependencies
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}"
+        run: ":"
+      - run: pnpm exec vitest run --changed HEAD^1 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   main-test-shard:
     name: main-test (${{ matrix.shard }}/2)
@@ -273,25 +320,72 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-2022]
+        os: [ubuntu-latest, windows-2025, windows-11-arm]
     steps:
       - uses: actions/checkout@v7
-      - name: macOS native build prerequisites
-        if: runner.os == 'macOS'
-        run: brew install python-setuptools
+      - name: Linux sandbox prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          bwrap --unshare-user --unshare-pid --unshare-net --ro-bind / / /usr/bin/true
       - uses: ./.github/actions/setup-validation
+        if: matrix.os != 'windows-11-arm'
         id: dependencies
       - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}"
+        if: matrix.os != 'windows-11-arm'
         shell: bash
         run: ":"
-      - name: Platform contracts
+      - uses: actions/setup-node@v7
+        if: matrix.os == 'windows-11-arm'
+        with:
+          node-version-file: .node-version
+          architecture: arm64
+      - uses: pnpm/action-setup@v5
+        if: matrix.os == 'windows-11-arm'
+      - name: Install sandbox dependencies
+        if: matrix.os == 'windows-11-arm'
+        run: |
+          pnpm --filter @cherrystudio/sandbox... install --frozen-lockfile --ignore-scripts
+          pnpm --filter @cherrystudio/sandbox build
+      - name: Verify Windows 11 native host
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        timeout-minutes: 1
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          $os | Select-Object Caption, Version, BuildNumber, ProductType | Format-List
+          if ($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 26100) { throw 'Windows 11 24H2 or newer is required' }
+          pnpm --dir packages/sandbox exec vitest run --config vitest.acceptance.config.ts tests/acceptance/windowsHost.test.ts
+      - name: Windows 11 sandbox and RPC
+        if: matrix.os == 'windows-11-arm'
+        timeout-minutes: 10
+        run: pnpm --dir packages/sandbox exec vitest run --config vitest.config.ts tests/cli.test.ts tests/rpc.test.ts tests/windows.test.ts
+      - name: Windows 11 CLI isolation acceptance
+        if: matrix.os == 'windows-11-arm'
+        timeout-minutes: 5
+        run: pnpm --dir packages/sandbox exec vitest run --config vitest.acceptance.config.ts tests/acceptance/cli.test.ts
+      - name: Windows Server sandbox contracts
+        if: matrix.os == 'windows-2025'
+        run: pnpm --dir packages/sandbox exec vitest run --config vitest.config.ts tests/contracts/
+
+      - name: Linux sandbox contracts and RPC
+        if: runner.os == 'Linux'
         env:
-          VALIDATION_PLAN: ${{ needs.changes.outputs.plan }}
-        run: pnpm check --group platform
+          SANDBOX_LINUX_TESTS: "1"
+        run: pnpm --dir packages/sandbox exec vitest run --config vitest.config.ts tests/contracts/instance.test.ts tests/contracts/lease.test.ts tests/contracts/manager.test.ts tests/contracts/peer.test.ts tests/contracts/proxy.test.ts tests/contracts/validateSpec.test.ts tests/contracts/linuxHost.test.ts tests/cli.test.ts tests/rpc.test.ts
+      - name: Linux sandbox isolation acceptance
+        if: runner.os == 'Linux'
+        env:
+          SANDBOX_LINUX_TESTS: "1"
+        run: pnpm --dir packages/sandbox exec vitest run --config vitest.acceptance.config.ts tests/acceptance/cli.test.ts tests/acceptance/linux.test.ts tests/acceptance/diagnostics.test.ts
 
   general-test:
     runs-on: ubuntu-latest
-    needs: [changes, main-test-shard, package-test, platform-test]
+    needs: [changes, affected-test-shard, main-test-shard, package-test, platform-test]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     steps:
       - uses: actions/checkout@v7
@@ -310,6 +404,29 @@ jobs:
         env:
           VALIDATION_JOBS: ${{ toJSON(needs) }}
         run: node scripts/validation/verify.mjs renderer
+
+  release-failure-summary:
+    name: Release CI failure summary
+    runs-on: ubuntu-latest
+    needs: [basic-checks, general-test, render-test]
+    if: "!cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v') && contains(needs.*.result, 'failure')"
+    permissions:
+      actions: read
+    steps:
+      - name: List failed checks for this run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            printf '## Release CI failures\n\nCommit %s\n\n' "$GITHUB_SHA"
+            gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" |
+              jq -r '[.[].jobs[]] | group_by(.name) | map(max_by(.run_attempt))[]
+                | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")
+                | "- [\(.name)](\(.html_url)) — \(.conclusion)",
+                  (.steps[] | select(.conclusion == "failure") | "  - \(.name)")'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   notify:
     runs-on: ubuntu-latest

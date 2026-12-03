@@ -4,16 +4,17 @@ import { describe, expect, it } from 'vitest'
 
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 
-describe('agentWorkspaceTable', () => {
-  const dbh = setupTestDatabase()
+describe('agent workspace directory migration', () => {
+  const migration = '0048_agent_workspace_additional_directories'
+  const dbh = setupTestDatabase({ beforeMigration: migration })
 
   it('preserves populated workspaces when adding additional directories', () => {
-    dbh.db
-      .insert(agentWorkspaceTable)
-      .values({ id: 'existing', name: 'Existing', path: '/existing', orderKey: 'a0' })
-      .run()
-    dbh.sqlite.exec('ALTER TABLE agent_workspace DROP COLUMN additional_directories')
-    replayMigration(dbh, '0038_gifted_khan')
+    dbh.sqlite
+      .prepare(
+        'INSERT INTO agent_workspace (id, name, path, order_key, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)'
+      )
+      .run('existing', 'Existing', '/existing', 'a0')
+    replayMigration(dbh, migration)
     expect(dbh.db.select().from(agentWorkspaceTable).where(eq(agentWorkspaceTable.id, 'existing')).get()).toMatchObject(
       {
         name: 'Existing',
@@ -22,6 +23,10 @@ describe('agentWorkspaceTable', () => {
       }
     )
   })
+})
+
+describe('agentWorkspaceTable', () => {
+  const dbh = setupTestDatabase()
 
   it('rejects workspace type values outside the supported enum', async () => {
     await expect(

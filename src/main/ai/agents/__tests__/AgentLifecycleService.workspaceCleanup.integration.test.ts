@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { mockJobManager } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,8 +13,10 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { loggerService } from '@logger'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 
+import { agentArchiveWorkspaceJobHandler } from '../agentArchiveWorkspaceJobHandler'
 import { AgentLifecycleService } from '../AgentLifecycleService'
 
 const mocks = vi.hoisted(() => ({ closeSession: vi.fn() }))
@@ -47,6 +50,7 @@ describe('Agent Lifecycle workspace cleanup', () => {
 
   beforeEach(() => {
     BaseService.resetInstances()
+    mockJobManager.enqueueTx.mockClear()
     mocks.closeSession.mockReset().mockResolvedValue(undefined)
     root = mkdtempSync(path.join(tmpdir(), 'cs-workspace-cleanup-'))
     vi.mocked(application.getPath).mockImplementation((key) => {
@@ -90,6 +94,20 @@ describe('Agent Lifecycle workspace cleanup', () => {
 
     if (source === 'recycle-bin') {
       await lifecycle.archiveSessions(sessionIds)
+      for (const [, type, input] of mockJobManager.enqueueTx.mock.calls) {
+        if (type !== 'agent.archive-system-workspace') continue
+        await agentArchiveWorkspaceJobHandler.execute({
+          jobId: 'test-job',
+          input: input as { sessionId: string },
+          attempt: 1,
+          parentId: null,
+          signal: new AbortController().signal,
+          metadata: {},
+          patchMetadata: async () => {},
+          reportProgress: () => {},
+          logger: loggerService.withContext('test')
+        })
+      }
       expect(readFileSync(path.join(shared.workspace.path, 'keep.txt'), 'utf8')).toBe('Workspace contents')
       expect(existsSync(`${unclaimed.workspace.path}.tar.gz`)).toBe(true)
       await lifecycle.purgeSessions(sessionIds)

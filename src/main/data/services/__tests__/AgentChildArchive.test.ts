@@ -18,12 +18,12 @@ import { agentSessionService as sessions } from '../AgentSessionService'
 
 function prepareContext(sessionId: string) {
   return application.get('DbService').withWriteTx((tx) => {
-    const backend = contexts.ensureBackendTx(tx, { version: 1, kind: 'pi' }, 'bound')
+    ensureAgentSessionRootTx(tx, sessionId)
     return contexts.reserveBranchTx(tx, {
       sessionId,
-      backendId: backend.id,
-      anchorMessageId: ensureAgentSessionRootTx(tx, sessionId),
-      nativeThreadId: uuid()
+      runtimeKind: 'pi',
+      nativeThreadId: uuid(),
+      status: 'active'
     })
   })
 }
@@ -34,10 +34,11 @@ describe('child archive migration', () => {
   // Catches a schema upgrade losing existing message trees or inferring native ownership from old display content.
   it('migrates populated parent history without inventing child bindings', () => {
     const workspaceId = uuid()
-    dbh.db
-      .insert(agentWorkspaceTable)
-      .values({ id: workspaceId, name: 'Work', type: 'user', path: '/test', orderKey: 'a0' })
-      .run()
+    dbh.sqlite
+      .prepare(
+        'INSERT INTO agent_workspace (id, name, type, path, order_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, 1)'
+      )
+      .run(workspaceId, 'Work', 'user', '/test', 'a0')
     const root = uuid()
     const contextId = uuid()
     const backendId = uuid()
@@ -92,7 +93,7 @@ describe('child archive ownership', () => {
     expect(contexts.child(parent.id, 'native-child', 'spawn', 'Child').id).toBe(child.id)
     expect(contexts.child(parent.id, 'native-child', 'continuation', 'Child').sessionId).toBe(child.sessionId)
     expect(child.sessionId).not.toBe(root)
-    expect(child.bindingState).toBe('bound')
+    expect(child.status).toBe('active')
     expect(() => sessions.assertIndependentSession(child.sessionId)).toThrow('native owner')
     const duplicateArchive = application
       .get('DbService')
@@ -102,10 +103,10 @@ describe('child archive ownership', () => {
         .insert(agentSessionContextTable)
         .values({
           sessionId: duplicateArchive,
-          backendId: parent.backendId,
+          runtimeKind: parent.runtimeKind,
           parentContextId: parent.id,
           nativeThreadId: child.nativeThreadId,
-          bindingState: 'bound'
+          status: 'active'
         })
         .run()
     ).toThrow(/UNIQUE constraint failed/)

@@ -69,29 +69,6 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: ipcRequestMock }
 }))
 
-vi.mock('@renderer/components/Selector', () => ({
-  default: ({
-    value,
-    onChange,
-    options
-  }: {
-    value: string | null
-    onChange: (value: 'system' | 'custom' | 'none') => void
-    options: Array<{ value: 'system' | 'custom' | 'none'; label: string }>
-  }) => (
-    <select
-      aria-label="settings.proxy.mode.title"
-      value={value ?? ''}
-      onChange={(event) => onChange(event.target.value as 'system' | 'custom' | 'none')}>
-      {options.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
-  )
-}))
-
 vi.mock('@renderer/components/ModelSelector', async () => {
   const selection = await import('@renderer/components/ModelSelector/selection')
   return {
@@ -121,6 +98,7 @@ vi.mock('@renderer/components/SettingsPrimitives', () => ({
   ),
   SettingRowTitle: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   SettingsContentColumn: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+  SettingsPageHeader: ({ title }: { title: ReactNode }) => <h1>{title}</h1>,
   SettingTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>
 }))
 
@@ -136,6 +114,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const { InputNumber, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } =
     await importOriginal<typeof CherryStudioUi>()
   return {
+    HelpTooltip: () => null,
+
     Button: ({ children, loading, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { loading?: boolean }) => (
       <button type="button" data-loading={loading || undefined} {...props}>
         {children}
@@ -734,18 +714,21 @@ describe('GeneralSettings', () => {
     expect(within(languageModule).queryByText('settings.general.sections.startup')).not.toBeInTheDocument()
   })
 
-  it('persists a selected interface language and applies it immediately', async () => {
+  it.each([
+    ['en-US', /English$/],
+    ['ko-KR', /한국어$/]
+  ] as const)('persists the selected interface language %s and applies it immediately', async (language, label) => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('app.language', 'zh-CN')
     render(<GeneralSettings />)
 
     screen.getByRole('combobox', { name: '中文' }).focus()
     await user.keyboard('{Enter}')
-    screen.getByRole('option', { name: /English$/ }).focus()
+    screen.getByRole('option', { name: label }).focus()
     await user.keyboard('{Enter}')
 
-    await waitFor(() => expect(MockUsePreferenceUtils.getPreferenceValue('app.language')).toBe('en-US'))
-    expect(i18nMock.changeLanguage).toHaveBeenCalledWith('en-US')
+    await waitFor(() => expect(MockUsePreferenceUtils.getPreferenceValue('app.language')).toBe(language))
+    expect(i18nMock.changeLanguage).toHaveBeenCalledWith(language)
   })
 
   it('renders the agent reply language row defaulting to follow conversation', () => {
@@ -854,7 +837,15 @@ describe('GeneralSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'settings.proxy.test.action' }))
     await waitFor(() => expect(screen.getByText('settings.proxy.test.success')).toBeInTheDocument())
 
-    fireEvent.change(screen.getByLabelText('settings.proxy.mode.title'), { target: { value: 'none' } })
+    if (!HTMLElement.prototype.hasPointerCapture) HTMLElement.prototype.hasPointerCapture = () => false
+    if (!HTMLElement.prototype.releasePointerCapture) HTMLElement.prototype.releasePointerCapture = () => {}
+    if (!HTMLElement.prototype.setPointerCapture) HTMLElement.prototype.setPointerCapture = () => {}
+    if (!HTMLElement.prototype.scrollIntoView) HTMLElement.prototype.scrollIntoView = () => {}
+
+    const proxyModeTrigger = screen.getByRole('combobox', { name: 'settings.proxy.mode.title' })
+    fireEvent.pointerDown(proxyModeTrigger)
+    fireEvent.click(proxyModeTrigger)
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.proxy.mode.none' }))
     expect(screen.queryByText('settings.proxy.test.success')).not.toBeInTheDocument()
   })
 })

@@ -8,21 +8,23 @@ const useProviderMock = vi.fn()
 const updateProviderMock = vi.fn()
 const syncProviderModelsMock = vi.fn()
 
-vi.mock('@cherrystudio/ui', () => {
+vi.mock('@cherrystudio/ui', async () => {
   const React = require('react')
+  const { MockCherrystudioUI } = await import('@test-mocks/renderer/CherrystudioUI')
 
   return {
+    HelpTooltip: MockCherrystudioUI.HelpTooltip,
     Badge: ({ children, ...props }: any) => React.createElement('span', props, children),
     Button: ({ children, onClick, ...props }: any) =>
       React.createElement('button', { ...props, onClick, type: props.type ?? 'button' }, children),
     InputGroup: ({ children, ...props }: any) => React.createElement('div', props, children),
     InputGroupInput: (props: any) => React.createElement('input', props),
     Label: ({ children, ...props }: any) => React.createElement('label', props, children),
-    MenuItem: ({ label, onClick }: any) => React.createElement('button', { onClick, type: 'button' }, label),
-    MenuList: ({ children }: any) => React.createElement('div', null, children),
-    Popover: ({ children }: any) => React.createElement('div', null, children),
-    PopoverContent: ({ children }: any) => React.createElement('div', null, children),
-    PopoverTrigger: ({ children }: any) => children,
+    DropdownMenu: ({ children }: any) => React.createElement('div', null, children),
+    DropdownMenuContent: ({ children }: any) => React.createElement('div', { role: 'menu' }, children),
+    DropdownMenuItem: ({ children, onSelect }: any) =>
+      React.createElement('button', { onClick: onSelect, role: 'menuitem', type: 'button' }, children),
+    DropdownMenuTrigger: ({ children }: any) => children,
     Tooltip: ({ children }: any) => children
   }
 })
