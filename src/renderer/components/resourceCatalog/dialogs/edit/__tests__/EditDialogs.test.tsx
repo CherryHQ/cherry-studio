@@ -13,6 +13,7 @@ import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import type * as UsePreferenceModule from '@data/hooks/usePreference'
 import type * as UseModelModule from '@renderer/hooks/useModel'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -36,6 +37,23 @@ vi.mock('@renderer/components/EmojiPicker', () => ({
     </button>
   )
 }))
+
+// Task-budget hint follows the global cap; other preference keys delegate to
+// the real hook so the remaining dialog tests keep their defaults.
+const globalTaskBudgetState = vi.hoisted(() => ({ value: 0 }))
+
+vi.mock('@data/hooks/usePreference', async (importOriginal) => {
+  const actual = await importOriginal<typeof UsePreferenceModule>()
+  return {
+    ...actual,
+    usePreference: ((...args: [key: string, options?: unknown]) => {
+      if (args[0] === 'chat.task.token_budget') {
+        return [globalTaskBudgetState.value, vi.fn()]
+      }
+      return (actual.usePreference as (...a: unknown[]) => unknown)(...args)
+    }) as unknown as typeof actual.usePreference
+  }
+})
 
 const {
   applyReorderedListMock,
@@ -455,6 +473,7 @@ vi.mock('react-i18next', async (importOriginal) => {
           'library.config.basic.tag_search': 'Search tags',
           'library.config.basic.task_confirm': 'Confirm before running tools',
           'library.config.basic.task_token_budget': 'Task token budget',
+          'library.config.basic.task_token_budget_inherit_global': 'Global budget (50000 tokens)',
           'library.config.basic.task_token_budget_unlimited': 'Unlimited',
           'library.config.basic.temperature': 'Temperature',
           'library.config.basic.top_p': 'Top-P',
@@ -645,6 +664,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   promptProcessorMock.mockReset().mockImplementation(({ prompt }: { prompt: string }) => prompt)
+  globalTaskBudgetState.value = 0
   // The settings page reads the heartbeat document on open; IPC always answers with a promise.
   ipcRequestMock
     .mockReset()
@@ -2102,6 +2122,45 @@ describe('edit dialogs', () => {
         })
       })
     )
+  })
+
+  it('labels the task budget as inherited when the assistant override is off', async () => {
+    globalTaskBudgetState.value = 50000
+    render(
+      <AssistantEditDialog
+        open
+        resource={{
+          ...ASSISTANT,
+          settings: {
+            ...ASSISTANT.settings,
+            enableTaskTokenBudget: false
+          }
+        }}
+        onOpenChange={vi.fn()}
+      />
+    )
+
+    // A positive global cap applies, so the editor shows the inherited value
+    // instead of "Unlimited".
+    expect(await screen.findByText('Global budget (50000 tokens)')).toBeInTheDocument()
+  })
+
+  it('labels the task budget as unlimited when no global cap applies', async () => {
+    render(
+      <AssistantEditDialog
+        open
+        resource={{
+          ...ASSISTANT,
+          settings: {
+            ...ASSISTANT.settings,
+            enableTaskTokenBudget: false
+          }
+        }}
+        onOpenChange={vi.fn()}
+      />
+    )
+
+    expect(await screen.findByText('Unlimited')).toBeInTheDocument()
   })
 
   it('finishes polishing off-page and restores the Assistant prompt when returning', async () => {

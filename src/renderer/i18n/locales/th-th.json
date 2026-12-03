@@ -2430,6 +2430,7 @@
   "library.config.basic.task_confirm": "ยืนยันก่อนเรียกใช้เครื่องมือ",
   "library.config.basic.task_token_budget": "งบประมาณโทเค็นต่องาน",
   "library.config.basic.task_token_budget_unlimited": "ไม่จำกัด",
+  "library.config.basic.task_token_budget_inherit_global": "งบประมาณส่วนกลาง ({{count}} โทเค็น)",
   "library.config.basic.temperature": "Temperature",
   "library.config.basic.top_p": "Top-P",
   "library.config.dialogs.create.agent_title": "เอเจนต์ใหม่",

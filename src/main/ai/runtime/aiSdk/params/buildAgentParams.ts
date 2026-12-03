@@ -215,15 +215,25 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
             : false,
           reasoningEffort: request.reasoningEffort ?? assistant?.settings.reasoning_effort
         })
-  const taskConfirmRequired = toolSignals
-    ? resolveTaskConfirmRequired(request, assistant, toolSignals, webToolPlan.routes, knowledgeBaseIds)
-    : false
+  // #25333: evaluate the confirm policy even when the model cannot consume
+  // function tools (`toolSignals` undefined — e.g. a native-search model
+  // without the function-call capability). Such models can still reach
+  // provider-native web search on the first request, which would run
+  // server-side before any approval card can fire — withhold the native
+  // capability instead (AC1).
+  const taskConfirmRequired =
+    request.contextOwner !== 'caller' && assistant
+      ? resolveTaskConfirmRequired(request, assistant, toolSignals, webToolPlan.routes, knowledgeBaseIds)
+      : false
   // #25333: a confirmed task must not expose provider-native web tools on the
   // first request — native search / URL-context runs server-side before any
   // approval card can fire. Prefer the approval-gated local tools, and fail
-  // closed to 'none' when no client backend is configured.
+  // closed to 'none' when no client backend is configured (or when the model
+  // cannot invoke local tools at all).
   const webToolRoutes = taskConfirmRequired
-    ? gateServerWebRoutesForTaskConfirm(webToolPlan.routes, webToolPlan)
+    ? gateServerWebRoutesForTaskConfirm(webToolPlan.routes, webToolPlan, {
+        canUseClientTools: toolSignals !== undefined
+      })
     : webToolPlan.routes
   const { tools, deferredEntries, hasCitableTools, mcpToolIds, mcpResourceServerIds, mcpServerIds } = toolSignals
     ? await resolveTools(
@@ -631,6 +641,10 @@ function isTaskConfirmTool(entry: ToolEntry): boolean {
   if (entry.namespace.startsWith('mcp:')) return true
   if (TASK_CONFIRM_TOOL_NAMES.has(entry.name)) return true
   if (entry.namespace === 'media') return true
+  // Browser/computer automation executes outside the model turn (persistent
+  // REPL run) once invoked — same approval requirement as the delegation
+  // policy signal that marks these tasks confirmed.
+  if (entry.namespace === 'automation') return true
   return entry.namespace === 'web' || entry.namespace === 'kb'
 }
 
@@ -710,16 +724,30 @@ async function resolveRequestWebToolRoutes(
  * before any approval card can fire, so a confirmed task routes through the
  * approval-gated local tools instead. Falls back to 'none' when no client
  * backend is configured — fail closed rather than look anything up
- * pre-approval. Existing `reasons` are preserved untouched.
+ * pre-approval. A model that cannot invoke local tools at all
+ * (`canUseClientTools: false`, e.g. no function-call capability) always falls
+ * back to 'none': a 'client' route would promise local tools the model can
+ * never call, while the native capability must stay withheld. Existing
+ * `reasons` are preserved untouched.
  */
 export function gateServerWebRoutesForTaskConfirm(
   routes: WebToolRoutes,
-  availability: { clientSearchAvailable: boolean; clientFetchAvailable: boolean }
+  availability: { clientSearchAvailable: boolean; clientFetchAvailable: boolean },
+  options?: { canUseClientTools?: boolean }
 ): WebToolRoutes {
+  const canUseClientTools = options?.canUseClientTools ?? true
   const webSearch =
-    routes.webSearch === 'server' ? (availability.clientSearchAvailable ? 'client' : 'none') : routes.webSearch
+    routes.webSearch === 'server'
+      ? canUseClientTools && availability.clientSearchAvailable
+        ? 'client'
+        : 'none'
+      : routes.webSearch
   const webFetch =
-    routes.webFetch === 'server' ? (availability.clientFetchAvailable ? 'client' : 'none') : routes.webFetch
+    routes.webFetch === 'server'
+      ? canUseClientTools && availability.clientFetchAvailable
+        ? 'client'
+        : 'none'
+      : routes.webFetch
   if (webSearch === routes.webSearch && webFetch === routes.webFetch) return routes
   return { ...routes, webSearch, webFetch }
 }
@@ -1077,11 +1105,16 @@ export function resolveTaskTokenBudget(assistant: Assistant | undefined): number
  * caller's own permission rules. Temporary topics cannot resume an approval
  * (`continue-conversation` is unsupported there), so the gates are mounted
  * only where the turn can actually resume.
+ *
+ * `toolSignals` is undefined when the model cannot consume function tools
+ * (or tools are disabled) — the policy still evaluates then, with empty
+ * local-tool signals, so a provider-native server route on its own can
+ * require confirm. Withholding happens in `gateServerWebRoutesForTaskConfirm`.
  */
 export function resolveTaskConfirmRequired(
   request: BuildAgentParamsInput['request'],
   assistant: Assistant | undefined,
-  toolSignals: Awaited<ReturnType<typeof resolveRequestToolSignals>>,
+  toolSignals: Awaited<ReturnType<typeof resolveRequestToolSignals>> | undefined,
   webToolRoutes: WebToolRoutes,
   knowledgeBaseIds: readonly string[]
 ): boolean {
@@ -1094,10 +1127,10 @@ export function resolveTaskConfirmRequired(
     const signals = buildTaskToolSignals({
       webSearchRoute: webToolRoutes.webSearch,
       webFetchRoute: webToolRoutes.webFetch,
-      mcpToolCount: toolSignals.mcpToolIds.size,
-      hasKnowledgeBase: toolSignals.hasAnyKnowledgeBase && knowledgeBaseIds.length > 0,
+      mcpToolCount: toolSignals?.mcpToolIds.size ?? 0,
+      hasKnowledgeBase: (toolSignals?.hasAnyKnowledgeBase ?? false) && knowledgeBaseIds.length > 0,
       hasFileTools: false,
-      hasDelegation: toolSignals.browserEnabled === true || toolSignals.computerUseEnabled === true,
+      hasDelegation: toolSignals?.browserEnabled === true || toolSignals?.computerUseEnabled === true,
       maxToolCalls: resolveToolCallLimit(assistant)
     })
     return shouldRequireTaskConfirm(signals, {
