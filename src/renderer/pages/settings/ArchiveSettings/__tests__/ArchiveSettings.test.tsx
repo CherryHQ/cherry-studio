@@ -179,7 +179,9 @@ function mockReferenceReads({
 }
 
 async function chooseCategory(user: ReturnType<typeof userEvent.setup>, next: string) {
-  await user.click(screen.getByRole('tab', { name: next }))
+  const filterLabel = i18n.language === 'zh-CN' ? '按类型筛选' : 'Filter by type'
+  await user.click(screen.getByRole('button', { name: filterLabel }))
+  await user.click(await screen.findByRole('menuitemradio', { name: next }))
 }
 
 async function openFileDelete(user: ReturnType<typeof userEvent.setup>) {
@@ -207,12 +209,14 @@ describe('ArchiveSettings', () => {
   it('defaults to All and returns to the combined list after filtering', async () => {
     const user = userEvent.setup()
     render(<ArchiveSettings />)
-    expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: 'Filter by type' })).toHaveTextContent('All')
     expect(screen.getByText('Deleted topic')).toBeVisible()
     expect(screen.getByText('Deleted session')).toBeVisible()
     await chooseCategory(user, 'Topics')
+    expect(screen.getByRole('button', { name: 'Filter by type' })).toHaveTextContent('Topics')
     expect(screen.queryByText('Deleted session')).not.toBeInTheDocument()
     await chooseCategory(user, 'All')
+    expect(screen.getByRole('button', { name: 'Filter by type' })).toHaveTextContent('All')
     expect(screen.getByText('Deleted topic')).toBeVisible()
     expect(screen.getByText('Deleted session')).toBeVisible()
   })
@@ -234,25 +238,29 @@ describe('ArchiveSettings', () => {
     expect(mocks.deleteItems).not.toHaveBeenCalled()
   })
 
-  it('switches visible category tabs by click and keyboard with localized labels', async () => {
+  it('switches category filter options by click and keyboard with localized labels', async () => {
     const user = userEvent.setup()
     await i18n.changeLanguage('zh-CN')
     render(<ArchiveSettings />)
-    await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
 
-    const tabs = within(screen.getByRole('tablist', { name: '归档' }))
+    const filterTrigger = screen.getByRole('button', { name: '按类型筛选' })
+    await user.click(filterTrigger)
+    const menu = await screen.findByRole('menu')
     for (const name of ['全部', '助手', '智能体', '话题', '任务', '绘图', '文件']) {
-      expect(tabs.getByRole('tab', { name })).toBeVisible()
+      expect(within(menu).getByRole('menuitemradio', { name })).toBeVisible()
     }
-    expect(screen.getByRole('tabpanel', { name: '话题' })).toHaveTextContent('Deleted topic')
+    await user.click(within(menu).getByRole('menuitemradio', { name: '话题' }))
+    expect(screen.getByRole('region', { name: '话题' })).toHaveTextContent('Deleted topic')
 
-    await user.click(tabs.getByRole('tab', { name: '任务' }))
-    expect(screen.getByRole('tabpanel', { name: '任务' })).toHaveTextContent('Deleted session')
+    await chooseCategory(user, '任务')
+    expect(screen.getByRole('region', { name: '任务' })).toHaveTextContent('Deleted session')
     expect(screen.queryByText('Deleted topic')).not.toBeInTheDocument()
 
-    await user.keyboard('{Home}{ArrowRight}{ArrowRight}{ArrowRight}')
-    expect(tabs.getByRole('tab', { name: '话题' })).toHaveFocus()
-    expect(screen.getByRole('tabpanel', { name: '话题' })).toHaveTextContent('Deleted topic')
+    filterTrigger.focus()
+    await user.keyboard('{Enter}')
+    await screen.findByRole('menuitemradio', { name: '任务', checked: true })
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{Enter}')
+    expect(screen.getByRole('region', { name: '话题' })).toHaveTextContent('Deleted topic')
     expect(screen.queryByText('Deleted session')).not.toBeInTheDocument()
   })
 
@@ -299,14 +307,11 @@ describe('ArchiveSettings', () => {
     render(<ArchiveSettings />)
     await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
 
-    expect(screen.queryByRole('menuitem', { name: 'Empty Archive' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'More' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Empty Archive' }))
+    await user.click(screen.getByRole('button', { name: 'Empty Archive' }))
     expect(mocks.ipcRequest).not.toHaveBeenCalled()
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
     expect(mocks.ipcRequest).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: 'More' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Empty Archive' }))
+    await user.click(screen.getByRole('button', { name: 'Empty Archive' }))
     const dialog = screen.getByRole('dialog')
     expect(dialog).toHaveTextContent('Everything in the Archive will be permanently deleted.')
     expect(dialog).toHaveTextContent('Files still in use are kept.')
@@ -374,12 +379,11 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
     expect(screen.getByRole('button', { name: 'Delete Permanently 1' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Clear selection' })).toBeEnabled()
 
-    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
-    expect(screen.queryByRole('tab')).not.toBeInTheDocument()
-    const panel = screen.getByRole('tabpanel')
-    expect(panel).not.toContainElement(screen.getByRole('button', { name: 'Restore 1' }))
+    expect(screen.queryByRole('button', { name: 'Filter by type' })).not.toBeInTheDocument()
+    const region = screen.getByRole('region', { name: 'Topics' })
+    expect(region).not.toContainElement(screen.getByRole('button', { name: 'Restore 1' }))
     await user.click(screen.getByRole('button', { name: 'Done' }))
-    expect(screen.getByRole('tab', { name: 'Topics' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: 'Filter by type' })).toHaveTextContent('Topics')
     expect(screen.queryByRole('button', { name: 'Restore 1' })).not.toBeInTheDocument()
     await chooseCategory(user, 'Tasks')
     await user.click(screen.getByRole('button', { name: 'Batch manage' }))
