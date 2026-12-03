@@ -8,6 +8,8 @@ const TREE_MUTATION_DEBOUNCE_MS = 500
 
 export interface UseGitChangesStatusOptions {
   workspaceId?: string | null
+  /** Switching sessions in the same workspace must still refresh. */
+  sessionId?: string | null
   enabled: boolean
   panelActive: boolean
   isStreaming: boolean
@@ -28,6 +30,7 @@ export interface UseGitChangesStatusResult {
  */
 export function useGitChangesStatus({
   workspaceId,
+  sessionId,
   enabled,
   panelActive,
   isStreaming
@@ -72,7 +75,7 @@ export function useGitChangesStatus({
     return () => {
       requestSeqRef.current += 1
     }
-  }, [refresh])
+  }, [refresh, sessionId])
 
   useEffect(() => {
     if (!enabled || !workspaceId) return

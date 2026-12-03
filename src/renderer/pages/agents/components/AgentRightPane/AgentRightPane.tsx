@@ -658,6 +658,7 @@ function AgentRightPaneStateProvider({
   const gitIsStreaming = Boolean(streamingLayers && streamingLayers.liveMessageIds.length > 0)
   const gitChanges = useGitChangesStatus({
     workspaceId,
+    sessionId,
     enabled: gitEnabled,
     panelActive: gitPanelActive,
     isStreaming: gitIsStreaming

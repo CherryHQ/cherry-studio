@@ -122,4 +122,24 @@ describe('useGitChangesStatus', () => {
     })
     expect(mocks.ipcRequest).toHaveBeenCalledTimes(4)
   })
+
+  it('refreshes when the session changes inside the same workspace', async () => {
+    const { rerender } = renderHook(
+      ({ sessionId }: { sessionId: string }) =>
+        useGitChangesStatus({ workspaceId: 'ws-1', sessionId, enabled: true, panelActive: true, isStreaming: false }),
+      { initialProps: { sessionId: 'session-1' } }
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(mocks.ipcRequest).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      rerender({ sessionId: 'session-2' })
+      await Promise.resolve()
+    })
+    expect(mocks.ipcRequest).toHaveBeenCalledTimes(2)
+    expect(mocks.ipcRequest).toHaveBeenLastCalledWith('git.changes.status', { workspaceId: 'ws-1' })
+  })
 })
