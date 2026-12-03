@@ -52,6 +52,7 @@ export const testProjects = [
   'remote-transport',
   'system-speech',
   'sandbox',
+  'protocol',
   'plugin-sdk'
 ]
 
@@ -103,6 +104,7 @@ export const checkTasks = {
   'types-system-speech': { group: 'types', args: ['--filter', '@cherrystudio/system-speech', 'typecheck'] },
   'types-web-search': { group: 'types', args: ['--filter', '@cherrystudio/web-search', 'typecheck'] },
   'types-file-preview': { group: 'types', args: ['--filter', '@cherrystudio/file-preview', 'typecheck'] },
+  'types-protocol': { group: 'types', args: ['--filter', '@cherrystudio/protocol', 'typecheck'] },
   'types-plugin-sdk': { group: 'types', args: ['--filter', '@cherrystudio/plugin-sdk', 'typecheck'] },
   'i18n-catalog': { group: 'i18n', args: ['i18n:check'] },
   'i18n-unused': { group: 'i18n', args: ['i18n:unused:check'] },
@@ -143,6 +145,7 @@ const consumers = {
   'remote-transport': ['remote-transport', 'main', 'preload', 'renderer'],
   'system-speech': ['system-speech', 'main', 'preload'],
   sandbox: ['sandbox', 'main', 'preload'],
+  protocol: ['protocol', 'plugin-sdk', 'main', 'renderer'],
   'plugin-sdk': ['plugin-sdk', 'main', 'renderer'],
   scripts: ['scripts']
 }
@@ -252,6 +255,7 @@ export function createPlan(files, fullReason) {
     if (affected.includes('system-speech')) add('types-system-speech', file)
     if (affected.includes('web-search')) add('types-web-search', file)
     if (affected.includes('file-preview')) add('types-file-preview', file)
+    if (affected.includes('protocol')) add('types-protocol', file)
     if (affected.includes('plugin-sdk')) add('types-plugin-sdk', file)
     if (scope === 'main' || scope === 'shared') add('migrations', file)
     const inTestDirectory = file.split('/').includes('__tests__')
