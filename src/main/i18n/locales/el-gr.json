@@ -259,6 +259,7 @@
   "file_processing.errors.open_mineru_unreachable": "Δεν ήταν δυνατή η σύνδεση στο Open MinerU. Ελέγξτε ότι ο διακομιστής λειτουργεί και η διεύθυνση είναι σωστή.",
   "file_processing.errors.pdf_page_limit_exceeded": "Αυτό το PDF υπερβαίνει το όριο των {{maxPages}} σελίδων για την τρέχουσα υπηρεσία ανάλυσης εγγράφων. Χωρίστε το PDF χειροκίνητα και έπειτα προσθέστε το ξανά.",
   "knowledge.source.invalid_url": "Εισαγάγετε μια έγκυρη διεύθυνση URL που ξεκινά με http:// ή https://.",
+  "knowledge.source.target_http_error": "Η εισαγωγή από το {{host}} απέτυχε (HTTP {{status}}). Χρησιμοποιήστε δημόσια προσβάσιμο σύνδεσμο ή επικολλήστε το περιεχόμενο σε μια σημείωση.",
   "local_agent.configuration_required": "Ρυθμίστε ένα μοντέλο και ένα κλειδί API στο τερματικό του πράκτορα και δοκιμάστε ξανά.",
   "local_agent.host_required": "Το {{agent}} απαιτεί να είναι εγκατεστημένο το {{host}} και διαθέσιμο στο PATH.",
   "local_agent.host_required_with_env": "Το {{agent}} απαιτεί να είναι εγκατεστημένο το {{host}} (ή να έχει οριστεί μέσω {{envVar}}).",

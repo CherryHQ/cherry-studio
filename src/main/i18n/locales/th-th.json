@@ -259,6 +259,7 @@
   "file_processing.errors.open_mineru_unreachable": "เชื่อมต่อ Open MinerU ไม่ได้ ตรวจว่าเซิร์ฟเวอร์ทำงานอยู่และที่อยู่ถูกต้อง",
   "file_processing.errors.pdf_page_limit_exceeded": "PDF นี้เกินขีดจำกัด {{maxPages}} หน้าสำหรับบริการประมวลผลเอกสารปัจจุบัน โปรดแบ่ง PDF ด้วยตนเองแล้วเพิ่มใหม่อีกครั้ง",
   "knowledge.source.invalid_url": "ป้อน URL ที่ถูกต้องซึ่งขึ้นต้นด้วย http:// หรือ https://",
+  "knowledge.source.target_http_error": "นำเข้าจาก {{host}} ไม่สำเร็จ (HTTP {{status}}) โปรดใช้ลิงก์ที่เข้าถึงได้แบบสาธารณะหรือวางเนื้อหาลงในโน้ต",
   "local_agent.configuration_required": "ตั้งค่าโมเดลและคีย์ API ในเทอร์มินัลของเอเจนต์ แล้วลองอีกครั้ง",
   "local_agent.host_required": "{{agent}} จำเป็นต้องติดตั้ง {{host}} และให้พร้อมใช้งานใน PATH",
   "local_agent.host_required_with_env": "{{agent}} จำเป็นต้องติดตั้ง {{host}} (หรือกำหนดค่าผ่านตัวแปร {{envVar}})",

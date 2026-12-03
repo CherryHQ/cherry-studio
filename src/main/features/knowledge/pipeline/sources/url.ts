@@ -2,7 +2,9 @@ import PQueue from 'p-queue'
 import { sanitizeUrl } from 'strict-url-sanitise'
 
 import { application } from '@application'
+import { isWebSearchError } from '@cherrystudio/web-search'
 import { loggerService } from '@logger'
+import { t } from '@main/i18n'
 
 const logger = loggerService.withContext('KnowledgeWebSearch')
 const DEFAULT_FETCH_TIMEOUT_MS = 30000
@@ -67,6 +69,11 @@ export async function fetchKnowledgeWebPage(url: string, signal?: AbortSignal): 
   } catch (error) {
     const normalizedError = error instanceof Error ? error : new Error(String(error))
     logger.error(`Failed to load knowledge web page: ${url}`, normalizedError)
+    if (isWebSearchError(error) && error.code === 'target_http_error' && error.status !== undefined) {
+      throw new Error(t('knowledge.source.target_http_error', { host: new URL(url).hostname, status: error.status }), {
+        cause: error
+      })
+    }
     throw error
   }
 }
