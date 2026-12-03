@@ -608,6 +608,7 @@ function AssistantSettingsCards({
   const values = form.watch()
   const { bases } = useKnowledgeBases()
   const { mcpServers } = useMcpServers()
+  const [globalTaskTokenBudget] = usePreference('chat.task.token_budget')
   const servers = mcpServers.filter((server) => !isBrowserMcpServer(server))
   const linkedBases = bases.filter((base) => values.knowledgeBaseIds.includes(base.id)).length
   const enabledServers = servers.filter((server) => values.mcpServerIds.includes(server.id)).length
@@ -810,7 +811,13 @@ function AssistantSettingsCards({
         </SettingsRow>
         <SettingsRow
           label={labels.taskTokenBudget}
-          hint={values.enableTaskTokenBudget ? undefined : t('library.config.basic.task_token_budget_unlimited')}>
+          hint={
+            values.enableTaskTokenBudget
+              ? undefined
+              : typeof globalTaskTokenBudget === 'number' && globalTaskTokenBudget > 0
+                ? t('library.config.basic.task_token_budget_inherit_global', { count: globalTaskTokenBudget })
+                : t('library.config.basic.task_token_budget_unlimited')
+          }>
           {values.enableTaskTokenBudget ? (
             <InputNumber
               min={MIN_TASK_TOKEN_BUDGET}

@@ -2476,6 +2476,7 @@
   "library.config.basic.task_confirm": "Xác nhận trước khi chạy công cụ",
   "library.config.basic.task_token_budget": "Ngân sách token cho mỗi tác vụ",
   "library.config.basic.task_token_budget_unlimited": "Không giới hạn",
+  "library.config.basic.task_token_budget_inherit_global": "Ngân sách chung ({{count}} token)",
   "library.config.basic.temperature": "Nhiệt độ",
   "library.config.basic.top_p": "Top-P",
   "library.config.dialogs.create.agent_title": "Agent mới",
