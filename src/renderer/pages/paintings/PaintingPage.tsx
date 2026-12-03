@@ -42,7 +42,11 @@ const PaintingPage: FC = () => {
   const logger = useMemo(() => loggerService.withContext('paintings/PaintingPage'), [])
 
   const [currentPainting, setCurrentPainting] = useState<PaintingData>(() => createDefaultPainting(draftDefaults))
-  const [iterateSignal, setIterateSignal] = useState<{ entry: FileEntry; nonce: number } | null>(null)
+  const [iterateSignal, setIterateSignal] = useState<{ entry: FileEntry; nonce: number; paintingId: string } | null>(
+    null
+  )
+  const currentPaintingIdRef = useRef(currentPainting.id)
+  currentPaintingIdRef.current = currentPainting.id
   const { models } = useModels()
   // After generate, collapse the prompt dock so the artboard keeps the space
   // long prompts used to steal (#20739). Blank drafts stay expanded for typing.
@@ -65,6 +69,9 @@ const PaintingPage: FC = () => {
    */
   const handleIterateAsInput = useCallback(
     async (file: FileMetadata) => {
+      const originId = currentPainting.id
+      const originProviderId = currentPainting.providerId
+      const originModelId = currentPainting.model
       let entry: FileEntry | null = null
       try {
         entry = (await dataApiService.get(`/files/entries/${file.id}` as never)) as FileEntry
@@ -88,24 +95,35 @@ const PaintingPage: FC = () => {
       }
       const resolved: FileEntry | null = entry
       if (!resolved) return
+      if (currentPaintingIdRef.current !== originId) return
       setCurrentPainting((current) => {
+        if (current.id !== originId) return current
         const existing = current.inputFiles ?? []
         if (existing.some((item) => item.id === resolved.id)) return current
         return { ...current, inputFiles: [...existing, resolved] }
       })
-      setIterateSignal({ entry: resolved, nonce: Date.now() })
+      setIterateSignal({ entry: resolved, nonce: Date.now(), paintingId: originId })
       // Guide to an edit-capable model instead of failing silently (#16637):
-      // generate-only models (e.g. gpt-image-2.5) declare no edit mode, so the
-      // input would otherwise be sent to a model that cannot consume it.
+      // generate-only models declare no edit mode, so the input would
+      // otherwise be sent to a model that cannot consume it. The reference is
+      // kept so the user can switch models without losing it; the composer
+      // blocks the unsupported send until then.
       const currentModel = models.find(
-        (model) => model.providerId === currentPainting.providerId && model.apiModelId === currentPainting.model
+        (model) => model.providerId === originProviderId && model.apiModelId === originModelId
       )
       if (currentModel && !isEditImageModel(currentModel)) {
-        toast.info(t('paintings.edit.image_required'))
+        toast.info(t('paintings.iterate_needs_edit_model'))
       }
     },
-    [currentPainting.model, currentPainting.providerId, logger, models, t]
+    [currentPainting.id, currentPainting.model, currentPainting.providerId, logger, models, t]
   )
+
+  // A delivered iterate signal belongs to its originating painting only. Clear
+  // it on navigation so a fresh draft (New image) or another painting never
+  // receives the retained entry, and returning to the origin does not replay it.
+  useEffect(() => {
+    setIterateSignal((current) => (current && current.paintingId !== currentPainting.id ? null : current))
+  }, [currentPainting.id])
 
   const history = usePaintingHistory()
 
@@ -311,7 +329,9 @@ const PaintingPage: FC = () => {
                           onCancel={onCancel}
                           onModelSelect={switchModel}
                           onConfigChange={patchPainting}
-                          iterateSignal={iterateSignal}
+                          iterateSignal={
+                            iterateSignal && iterateSignal.paintingId === currentPainting.id ? iterateSignal : null
+                          }
                           onGenerateRandomSeed={(key) =>
                             patchPainting({
                               params: {

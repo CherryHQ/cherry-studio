@@ -159,9 +159,10 @@ export interface PaintingComposerProps {
   /**
    * One-click iterate request from the Artboard. When set, the composer
    * appends the entry as a reference-image chip without disturbing other
-   * draft attachments.
+   * draft attachments. Bound to its originating painting id; stale signals
+   * for other paintings are ignored.
    */
-  iterateSignal?: { entry: FileEntry; nonce: number } | null
+  iterateSignal?: { entry: FileEntry; nonce: number; paintingId: string } | null
 }
 
 /** Bottom-toolbar popover hosting the image-generation parameter list. */
@@ -281,6 +282,11 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   // materialized entries, so this gate only has to match what the user can see.
   const draftImageCount = files.filter((file) => file.type === FILE_TYPE.IMAGE).length
   const missingRequiredImage = imageRequired && draftImageCount === 0
+  // A generate-only model (e.g. Imagen) cannot consume images: an iterate
+  // reference attached while it is selected must block the send with guidance
+  // instead of reaching the vendor adapter, which rejects image payloads.
+  // The reference is kept so switching to an edit-capable model preserves it.
+  const hasUnsupportedImage = !couldAddImageFile && draftImageCount > 0
 
   const placeholder = !couldAddImageFile
     ? t('paintings.prompt_placeholder')
@@ -338,9 +344,20 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         leadingContent={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
         placeholder={placeholder}
         sendDisabled={
-          generating || submitting || !model || (text.trim().length === 0 && files.length === 0) || missingRequiredImage
+          generating ||
+          submitting ||
+          !model ||
+          (text.trim().length === 0 && files.length === 0) ||
+          missingRequiredImage ||
+          hasUnsupportedImage
         }
-        sendBlockedReason={missingRequiredImage ? t('paintings.edit.image_required') : undefined}
+        sendBlockedReason={
+          missingRequiredImage
+            ? t('paintings.edit.image_required')
+            : hasUnsupportedImage
+              ? t('paintings.iterate_needs_edit_model')
+              : undefined
+        }
         isLoading={generating}
         onSendDraft={handleSendDraft}
         onPause={onCancel}
