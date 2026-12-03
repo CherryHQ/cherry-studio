@@ -1,6 +1,6 @@
 import { getRouteApi } from '@tanstack/react-router'
 import { isEmpty } from 'es-toolkit/compat'
-import { ChevronDown, ListFilter, MoreHorizontal, Undo2 } from 'lucide-react'
+import { ChevronDown, Filter, MoreHorizontal, Undo2 } from 'lucide-react'
 import type { FC, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -657,9 +657,12 @@ const ShortcutSettings: FC = () => {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="sm" className="h-8 shrink-0 gap-1.5 px-2.5 text-xs shadow-none">
-                  <ListFilter className="size-3.5" />
+                  <Filter
+                    className={cn('size-3.5', activeGroup !== 'all' ? 'text-primary' : 'text-muted-foreground')}
+                    aria-hidden="true"
+                  />
                   {activeGroupOption?.label}
-                  <ChevronDown className="size-3.5 text-muted-foreground" />
+                  <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-44">
