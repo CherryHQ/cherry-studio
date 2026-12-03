@@ -63,6 +63,7 @@ import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import type { ToolTerminalDelta } from '@shared/ai/messageProjection'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 import { DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
+import { MB } from '@shared/utils/constants'
 
 import {
   acquireLocalAgentBrowserLease,
@@ -110,6 +111,8 @@ const HOST_SCOPED_PERMISSION_OPTIONS: LocalPermissionOption[] = [
   { optionId: 'allow_session', decision: 'acceptForSession', label: 'allow_session', name: 'Allow for session' },
   { optionId: 'deny', decision: 'decline', label: 'deny', name: 'Deny' }
 ]
+const MAX_WHOLE_READ_BYTES = 5 * MB
+const MAX_PAGED_READ_BYTES = 50 * MB
 
 function selectedQuestionAnswer(input?: Record<string, unknown>): string | undefined {
   if (!input) return undefined
@@ -686,6 +689,16 @@ export class AcpConnection extends LocalConnection {
         const readPath = path.resolve(cwd, params.path)
         if (this.headless && !isPathWithinWorkspace(readPath, cwd)) {
           throw acpHostError.invalidRequest(this.denyUnattendedRequest().reason)
+        }
+        // Agents may write back what they read, so an oversized read must fail, never truncate.
+        const { size } = await fs.stat(readPath)
+        if (!params.limit && size > MAX_WHOLE_READ_BYTES) {
+          throw acpHostError.invalidRequest(
+            `File is ${size} bytes, above the ${MAX_WHOLE_READ_BYTES}-byte whole-file read limit; pass line and limit to read it in parts`
+          )
+        }
+        if (size > MAX_PAGED_READ_BYTES) {
+          throw acpHostError.invalidRequest(`File is ${size} bytes, above the ${MAX_PAGED_READ_BYTES}-byte read limit`)
         }
         const content = await fs.readFile(readPath, { encoding: 'utf8', signal }).catch((error) => {
           if (signal.aborted) throw acpHostError.cancelled()

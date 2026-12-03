@@ -925,6 +925,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           data: { details: 'No model selected; API_KEY=private-fixture-secret' }
         }
       })
+    if (scenario === 'fs-read-limits') {
+      void (async () => {
+        const sessionId = 'native-session'
+        const responses = [
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/big.txt` }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/big.txt`, line: 2, limit: 1 }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/huge.txt`, line: 1, limit: 1 })
+        ]
+        text(JSON.stringify(responses.map((response) => response.error ?? response.result)))
+        finish()
+      })()
+      return
+    }
     if (scenario.startsWith('request-cancel:')) {
       void (async () => {
         const kind = scenario.split(':')[1]

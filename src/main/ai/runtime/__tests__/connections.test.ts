@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -23,6 +23,7 @@ import {
   LocalPermissionOptionsSchema
 } from '@shared/ai/localAgent'
 import { CodeCli } from '@shared/types/codeCli'
+import { MB } from '@shared/utils/constants'
 
 import { LocalAgentAuthService } from '../../../services/LocalAgentAuthService'
 import { AcpConnection } from '../acp/AcpConnection'
@@ -2170,6 +2171,24 @@ describe('local protocol processes', () => {
     await expect((connection as AcpConnection).setConfigOption('context-size', 'small')).rejects.toThrow(
       'no longer available'
     )
+  })
+
+  it('rejects oversized fs/read_text_file reads instead of loading or truncating the file', async () => {
+    const big = path.join(cwd, 'big.txt')
+    await writeFile(big, 'line1\nline2\n')
+    await truncate(big, 5 * MB + 1)
+    const hugeFile = path.join(cwd, 'huge.txt')
+    await writeFile(hugeFile, '')
+    await truncate(hugeFile, 50 * MB + 1)
+    const { connection, text } = create('acp', 'fs-read-limits')
+    await connection.start(cwd)
+    await connection.send(input)
+
+    const [whole, paged, huge] = JSON.parse(text())
+    expect(whole).toMatchObject({ code: -32602 })
+    expect(JSON.stringify(whole)).toContain('pass line and limit')
+    expect(paged).toEqual({ content: 'line2' })
+    expect(huge).toMatchObject({ code: -32602 })
   })
 
   it.each(['permission', 'form', 'write', 'terminal', 'wait'])(
