@@ -156,6 +156,50 @@ describe('GitCommitComposer', () => {
     expect(onMutationSuccess).toHaveBeenCalledOnce()
   })
 
+  it('commits the files captured when the mixed warning was raised, not later selections', async () => {
+    let commitCall = 0
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'git.changes.commit') {
+        commitCall += 1
+        if (commitCall === 1) {
+          throw new IpcError(gitChangesErrorCodes.GIT_CHANGES_MIXED_STAGED_WARNING, 'Mixed staged/unstaged', {
+            paths: ['src/app.ts']
+          })
+        }
+        return { commitHash: 'abcdef1234', shortHash: 'abcdef1', branch: 'feat/demo', committedPaths: ['src/app.ts'] }
+      }
+      return null
+    })
+    const status = makeStatus({ hasRemote: false, upstream: null })
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <GitCommitComposer workspaceId="ws-1" status={status} checkedFiles={[modifiedFile]} onMutationSuccess={vi.fn()} />
+    )
+
+    await user.type(screen.getByLabelText('agent.git.commit.message_label'), 'feat: update app')
+    await user.click(screen.getByTestId('agent-git-commit-only-btn'))
+    expect(await screen.findByText('agent.git.commit.mixed_confirm_title')).toBeInTheDocument()
+
+    rerender(
+      <GitCommitComposer
+        workspaceId="ws-1"
+        status={status}
+        checkedFiles={[{ ...modifiedFile, path: 'src/other.ts' }]}
+        onMutationSuccess={vi.fn()}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'agent.git.commit.mixed_confirm_action' }))
+
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('git.changes.commit', {
+        workspaceId: 'ws-1',
+        message: 'feat: update app',
+        paths: [{ path: 'src/app.ts' }],
+        allowMixedStaged: true
+      })
+    )
+  })
+
   it('supports standalone push when ahead > 0 and maps auth, 403, and non-fast-forward push errors', async () => {
     const user = userEvent.setup()
 

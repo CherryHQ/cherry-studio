@@ -92,7 +92,11 @@ export function GitCommitComposer({
   const [message, setMessage] = useState('')
   const [generating, setGenerating] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const [mixedConfirm, setMixedConfirm] = useState<{ paths: string[]; andPush: boolean } | null>(null)
+  const [mixedConfirm, setMixedConfirm] = useState<{
+    files: GitChangedFile[]
+    paths: string[]
+    andPush: boolean
+  } | null>(null)
   const [pushGuidance, setPushGuidance] = useState<PushGuidanceState | null>(null)
   const [copiedAuthCmd, setCopiedAuthCmd] = useState(false)
   const [textareaHeight, setTextareaHeight] = useState(DEFAULT_TEXTAREA_HEIGHT)
@@ -210,9 +214,14 @@ export function GitCommitComposer({
     }
   }
 
-  const runCommit = async (options: { andPush: boolean; allowMixedStaged?: boolean }): Promise<void> => {
+  const runCommit = async (options: {
+    andPush: boolean
+    allowMixedStaged?: boolean
+    files?: GitChangedFile[]
+  }): Promise<void> => {
+    const files = options.files ?? checkedFiles
     const trimmed = message.trim()
-    if (!trimmed || checkedFiles.length === 0 || busy) return
+    if (!trimmed || files.length === 0 || busy) return
     setSubmitting(true)
     setPushGuidance(null)
     let committedHash: string | null = null
@@ -221,7 +230,7 @@ export function GitCommitComposer({
       const commitRes = await ipcApi.request('git.changes.commit', {
         workspaceId,
         message: trimmed,
-        paths: toSelections(checkedFiles),
+        paths: toSelections(files),
         ...(options.allowMixedStaged ? { allowMixedStaged: true } : {})
       })
       committedHash = commitRes.shortHash
@@ -248,6 +257,7 @@ export function GitCommitComposer({
       if (isGitChangesErrorCode(error, gitChangesErrorCodes.GIT_CHANGES_MIXED_STAGED_WARNING)) {
         const data = (error as { data?: { paths?: string[] } }).data
         setMixedConfirm({
+          files: files.slice(),
           paths: Array.isArray(data?.paths) ? data.paths : [],
           andPush: options.andPush
         })
@@ -432,9 +442,9 @@ export function GitCommitComposer({
         confirmLoading={submitting}
         onConfirm={async () => {
           if (!mixedConfirm) return
-          const { andPush } = mixedConfirm
+          const { andPush, files } = mixedConfirm
           setMixedConfirm(null)
-          await runCommit({ andPush, allowMixedStaged: true })
+          await runCommit({ andPush, allowMixedStaged: true, files })
         }}
       />
     </div>
