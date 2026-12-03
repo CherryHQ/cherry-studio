@@ -30,6 +30,7 @@ import {
 } from '@renderer/components/composer/quickPanel'
 import type { ComposerToolFooterAction, ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
 import { isMcpToolbarActive } from '@renderer/components/composer/tools/definitions/mcpToolbarState'
+import { getBuiltinSlashCommandDescriptionKey } from '@renderer/components/composer/tools/definitions/slashCommandsTool'
 import { getComposerToolConfig } from '@renderer/components/composer/tools/registry'
 import type { ToolContext } from '@renderer/components/composer/tools/types'
 import NewConversationIcon from '@renderer/components/icons/NewConversationIcon'
@@ -427,9 +428,14 @@ const AgentComposerRoot = ({
         catalog = [...catalog, goal]
       }
     }
-    catalog = catalog.map((command) =>
-      command.goalStatus ? { ...command, description: t('chat.input.slash_commands.commands.goal') } : command
-    )
+    catalog = catalog.map((command) => {
+      if (command.goalStatus) return { ...command, description: t('chat.input.slash_commands.commands.goal') }
+      const descriptionKey =
+        command.builtin === true && agent && agent.type !== 'local'
+          ? getBuiltinSlashCommandDescriptionKey(command.command)
+          : undefined
+      return descriptionKey ? { ...command, description: t(descriptionKey, command.description || '') } : command
+    })
     if (!compact || catalog.some(({ command }) => command === '/compact')) return catalog
     return [
       ...catalog,
