@@ -45,6 +45,7 @@ export const AgentWorkspaceWorktreeEntitySchema = z.strictObject({
   branch: z.string().min(1),
   baseRef: z.string().min(1),
   branchCreatedByCherry: z.boolean(),
+  includeFiles: z.array(z.string()),
   removedAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string()

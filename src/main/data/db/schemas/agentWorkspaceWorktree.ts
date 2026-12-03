@@ -14,6 +14,7 @@ export const agentWorkspaceWorktreeTable = sqliteTable(
     branch: text().notNull(),
     baseRef: text().notNull(),
     branchCreatedByCherry: integer({ mode: 'boolean' }).notNull().default(true),
+    includeFiles: text({ mode: 'json' }).$type<string[]>(),
     removedAt: integer(),
     ...createUpdateTimestamps
   },

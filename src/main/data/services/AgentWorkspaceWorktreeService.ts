@@ -17,6 +17,7 @@ export interface CreateAgentWorkspaceWorktreeInput {
   branch: string
   baseRef: string
   branchCreatedByCherry?: boolean
+  includeFiles?: string[]
 }
 
 export type ActiveAgentWorkspaceWorktree = AgentWorkspaceWorktreeEntity & {
@@ -31,6 +32,7 @@ export function rowToAgentWorkspaceWorktree(row: AgentWorkspaceWorktreeRow): Age
     branch: row.branch,
     baseRef: row.baseRef,
     branchCreatedByCherry: row.branchCreatedByCherry,
+    includeFiles: row.includeFiles ?? [],
     removedAt: row.removedAt !== null ? timestampToISO(row.removedAt) : null,
     createdAt: timestampToISO(row.createdAt),
     updatedAt: timestampToISO(row.updatedAt)
@@ -49,7 +51,8 @@ export class AgentWorkspaceWorktreeService {
             repoCommonDir: input.repoCommonDir,
             branch: input.branch,
             baseRef: input.baseRef,
-            branchCreatedByCherry: input.branchCreatedByCherry ?? true
+            branchCreatedByCherry: input.branchCreatedByCherry ?? true,
+            includeFiles: input.includeFiles ?? []
           })
           .returning()
           .all(),

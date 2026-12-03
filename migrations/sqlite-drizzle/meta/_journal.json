@@ -329,6 +329,13 @@
       "when": 1796267901006,
       "tag": "0046_agent_workspace_worktree",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1796284811689,
+      "tag": "0047_clammy_forgotten_one",
+      "breakpoints": true
     }
   ],
   "version": "7"

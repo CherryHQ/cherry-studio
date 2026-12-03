@@ -1,0 +1,1 @@
+ALTER TABLE `agent_workspace_worktree` ADD `include_files` text;
