@@ -691,6 +691,7 @@ const Sessions = ({
           kind: 'conversation',
           target: 'session',
           workspace: current?.workspace,
+          sessionId: id,
           name: current
             ? !current.isNameManuallyEdited && !current.name.trim()
               ? t('agent.session.new')

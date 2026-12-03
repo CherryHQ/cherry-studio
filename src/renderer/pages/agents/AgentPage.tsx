@@ -507,6 +507,16 @@ const AgentPage = () => {
     [closeConversationTabs, invalidateCache, resolveCreateWorkspaceSource, reuseOrCreateSession, visibleSession]
   )
 
+  const activateDerivedSession = useCallback(
+    (session: AgentSessionEntity) => {
+      void invalidateCache(['/agent-sessions', '/agent-workspaces', `/agent-sessions/${session.id}`]).catch((err) => {
+        logger.warn('Failed to refresh sessions after creating a derived workspace session', err as Error)
+      })
+      activateSession(session)
+    },
+    [activateSession, invalidateCache]
+  )
+
   const createAndActivateEmptySession = useCallback(
     async (defaults: CreateAgentSessionDefaults = {}): Promise<AgentSessionEntity | null> => {
       if (isCreatingEmptySessionRef.current) return null
@@ -1184,6 +1194,7 @@ const AgentPage = () => {
             onCreateEmptySession={createAndActivateEmptySession}
             onMissingAgentSelectionAgentChange={handleMissingAgentSelectionAgentChange}
             onSessionWorkspaceChange={replaceSessionWorkspace}
+            onDerivedSessionCreated={activateDerivedSession}
             onVisibleAgentChange={setLastUsedAgentId}
             onVisibleWorkspaceChange={setLastUsedWorkspaceId}
             locateMessageId={locateMessageId}

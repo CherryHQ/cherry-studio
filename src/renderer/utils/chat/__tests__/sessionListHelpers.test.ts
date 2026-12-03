@@ -209,6 +209,23 @@ describe('SessionList helpers', () => {
     })
   })
 
+  it('groups a derived workspace session under its parent project', () => {
+    const parent = makeWorkspace('/Users/jd/project-a', { name: 'Project A' })
+    const derived = makeWorkspace('/Users/jd/.worktrees/project-a-feature', {
+      id: 'derived-ws',
+      type: 'derived',
+      derived: { parentId: parent.id, origin: 'vcs:worktree', releasedAt: null }
+    })
+    const session = createSession({ id: 'derived-session', workspaceId: derived.id, workspace: derived })
+    const resolveGroup = createSessionDisplayGroupResolver({
+      labels: SESSION_GROUP_LABELS,
+      mode: 'workdir',
+      workdirDisplay: createSessionWorkdirDisplayMaps([session], [parent])
+    })
+
+    expect(resolveGroup(session)).toMatchObject({ label: 'Project A' })
+  })
+
   it('treats system workspaces as the dedicated no-project display group only in workdir mode', () => {
     const systemWorkspace = makeWorkspace('/Users/jd/Data/Agents/system/2026-05-25/120000-session', {
       id: 'system-ws',

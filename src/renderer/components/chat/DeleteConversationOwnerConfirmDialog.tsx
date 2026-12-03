@@ -8,6 +8,12 @@ import { toast } from '@renderer/services/toast'
 import { formatErrorMessage } from '@renderer/utils/error'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 
+import {
+  DerivedWorkspaceReleaseSection,
+  getReleasableDerivedWorkspaceId,
+  useDerivedWorkspaceRelease
+} from './DerivedWorkspaceReleaseSection'
+
 export interface DeleteConversationOwnerConfirmDialogProps {
   type: 'agent' | 'assistant'
   open: boolean
@@ -159,7 +165,8 @@ export function DeleteConversationOwnerConfirmDialog({
 export interface PermanentConversationDeleteDialogProps {
   target: 'topic' | 'session'
   /** Session workspace; a system workspace folder is removed from disk with its session. */
-  workspace?: Pick<AgentWorkspaceEntity, 'type' | 'path'>
+  workspace?: Pick<AgentWorkspaceEntity, 'type' | 'path'> & Partial<Pick<AgentWorkspaceEntity, 'id' | 'derived'>>
+  sessionId?: string
   name: string
   open: boolean
   pending: boolean
@@ -170,6 +177,7 @@ export interface PermanentConversationDeleteDialogProps {
 export function PermanentConversationDeleteDialog({
   target,
   workspace,
+  sessionId,
   name,
   open,
   pending,
@@ -179,6 +187,11 @@ export function PermanentConversationDeleteDialog({
   const { t } = useTranslation()
   const { runConfirm, handleOpenChange } = useDeletionConfirmGuard(open, pending, onOpenChange)
   const displayName = name.trim() || t('common.unnamed')
+  const derivedRelease = useDerivedWorkspaceRelease(
+    target === 'session' ? getReleasableDerivedWorkspaceId(workspace) : null,
+    sessionId,
+    open
+  )
 
   return (
     <ConfirmDialog
@@ -199,6 +212,9 @@ export function PermanentConversationDeleteDialog({
               {t('conversation.delete_permanently.user_workspace', { path: workspace.path })}
             </p>
           )}
+          {target === 'session' && workspace?.type === 'derived' && (
+            <DerivedWorkspaceReleaseSection path={workspace.path} state={derivedRelease} disabled={pending} />
+          )}
           <p className="text-muted-foreground">{t('conversation.delete_permanently.attachments')}</p>
         </div>
       }
@@ -207,9 +223,14 @@ export function PermanentConversationDeleteDialog({
       destructive
       cancelDisabled={pending}
       confirmLoading={pending}
-      confirmDisabled={pending}
+      confirmDisabled={pending || derivedRelease.loading}
       onOpenChange={handleOpenChange}
-      onConfirm={() => runConfirm(() => onConfirm())}
+      onConfirm={() =>
+        runConfirm(async () => {
+          await onConfirm()
+          await derivedRelease.release()
+        })
+      }
     />
   )
 }
@@ -265,7 +286,8 @@ export type PermanentDeletePopupParams =
   | {
       kind: 'conversation'
       target: 'topic' | 'session'
-      workspace?: Pick<AgentWorkspaceEntity, 'type' | 'path'>
+      workspace?: PermanentConversationDeleteDialogProps['workspace']
+      sessionId?: string
       name: string
       action: () => void | Promise<void>
     }
@@ -310,6 +332,7 @@ function PermanentDeletePopupContainer(props: PermanentDeletePopupParams & Popup
       <PermanentConversationDeleteDialog
         target={props.target}
         workspace={props.workspace}
+        sessionId={props.sessionId}
         name={props.name}
         open={open}
         pending={pending}

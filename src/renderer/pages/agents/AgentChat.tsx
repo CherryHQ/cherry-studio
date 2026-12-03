@@ -68,6 +68,7 @@ import {
   AgentTaskProgressCapsule,
   useAgentRightPaneActions
 } from './components/AgentRightPane'
+import { DerivedWorkspaceAction } from './components/DerivedWorkspaceAction'
 import { locateAgentMessageInList, scrollAgentMessageListToEnd } from './messages/agentMessageListAdapter'
 import type { CreateAgentSessionDefaults } from './types'
 import { type AgentChatRuntimeState, useAgentChatRuntimeState } from './useAgentChatRuntimeState'
@@ -154,6 +155,8 @@ interface AgentChatProps {
   onStartNewTaskConversation?: (agentId: string) => void
   onMissingAgentSelectionAgentChange?: (agentId: string | null) => void | Promise<void>
   onSessionWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
+  /** Activates a Session a plugin provisioner created in a derived workspace. */
+  onDerivedSessionCreated?: (session: AgentSessionEntity) => void
   onVisibleAgentChange?: (agentId: string) => void
   onVisibleWorkspaceChange?: (workspaceId: string) => void
   selectingMissingAgent?: boolean
@@ -224,6 +227,7 @@ const AgentChat = ({
   onStartNewTaskConversation,
   onMissingAgentSelectionAgentChange,
   onSessionWorkspaceChange,
+  onDerivedSessionCreated,
   onVisibleAgentChange,
   onVisibleWorkspaceChange,
   selectingMissingAgent,
@@ -529,27 +533,32 @@ const AgentChat = ({
         activeAgent={activeAgent ?? null}
         conversationControls={
           activeAgent ? (
-            <AgentTopBarControls
-              agent={activeAgent}
-              localSessionId={sessionSnapshot.id}
-              localView={localView}
-              model={activeModel}
-              workspace={sessionSnapshot.workspace}
-              workspaceId={sessionSnapshot.workspace?.type === 'system' ? null : sessionSnapshot.workspaceId}
-              workspaceChanging={replacingSessionWorkspace}
-              workspaceWarning={workspaceWarning}
-              selectAgentLabel={t('chat.alerts.select_agent')}
-              selectModelLabel={t('button.select_model')}
-              selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
-              shouldAutoSelectCreatedAgent
-              agentTriggerMode={isEmptyConversation ? 'selector' : 'edit'}
-              canChangeModel
-              onAgentChange={handleSessionAgentChange}
-              onModelSelect={(model) => handleAgentModelChange(model, true)}
-              onWorkspaceChange={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
-              modelFilter={agentModelFilter}
-              onAgentDialogCloseAutoFocus={handleRestoreComposerFocus}
-            />
+            <div className="flex min-w-0 items-center gap-1">
+              <AgentTopBarControls
+                agent={activeAgent}
+                localSessionId={sessionSnapshot.id}
+                localView={localView}
+                model={activeModel}
+                workspace={sessionSnapshot.workspace}
+                workspaceId={sessionSnapshot.workspace?.type === 'system' ? null : sessionSnapshot.workspaceId}
+                workspaceChanging={replacingSessionWorkspace}
+                workspaceWarning={workspaceWarning}
+                selectAgentLabel={t('chat.alerts.select_agent')}
+                selectModelLabel={t('button.select_model')}
+                selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
+                shouldAutoSelectCreatedAgent
+                agentTriggerMode={isEmptyConversation ? 'selector' : 'edit'}
+                canChangeModel
+                onAgentChange={handleSessionAgentChange}
+                onModelSelect={(model) => handleAgentModelChange(model, true)}
+                onWorkspaceChange={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
+                modelFilter={agentModelFilter}
+                onAgentDialogCloseAutoFocus={handleRestoreComposerFocus}
+              />
+              {onDerivedSessionCreated && (isEmptyConversation || sessionSnapshot.workspace.type === 'derived') && (
+                <DerivedWorkspaceAction session={sessionSnapshot} onCreated={onDerivedSessionCreated} />
+              )}
+            </div>
           ) : undefined
         }
         showSidebarControls={showResourceListControls}
