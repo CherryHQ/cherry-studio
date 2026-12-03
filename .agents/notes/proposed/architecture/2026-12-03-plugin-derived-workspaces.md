@@ -47,15 +47,17 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 
 - `provision` runs before and outside the write transaction, honours `ctx.signal`, and reports progress through `onProgress` (`agent.workspace.derived.progress`).
 - The host validates `options` with `optionsSchema` before provisioning and validates stored `state` with `stateSchema` on every read, so the plugin owns the shape of both.
-- The Renderer slot `agentWorkspaceProvisionerOptionsSlot` (`@cherrystudio/plugin-sdk/ui/agent`) lets a plugin collect options (branch name, base ref) before provisioning; without a contribution the host provisions with `{}`.
+- The Renderer slot `agentWorkspaceProvisionerOptionsSlot` (`@cherrystudio/plugin-sdk/ui/agent`) lets a plugin render a controlled inline options control (`{ parentPath, value, onChange, disabled }`) beside the empty-session workspace mode selector below the composer (for example choosing a base ref); without a contribution the host provisions with `{}`.
+- The Renderer slot `agentWorkspaceInlineStatusSlot` (`@cherrystudio/plugin-sdk/ui/agent`) lets a plugin render compact inline workspace status (`{ workspacePath, workspaceType }`, such as the current VCS branch) in that same empty-session bar when the session uses the current working copy or an existing derived workspace.
 
 ### 3. Creation, cancellation, and atomic commit
 
-`DerivedWorkspaceService` (Main, `agent.workspace.derived.*` IpcApi routes) creates the Session:
+`DerivedWorkspaceService` (Main, `agent.workspace.derived.*` IpcApi routes) provisions derived workspaces and binds Sessions:
 
-1. Resolve the provisioner, validate options, and call `provision`. Concurrent calls with the same `operationId` share one run; `agent.workspace.derived.cancel` aborts it.
-2. In one `withWriteTx`, insert the derived workspace row and the Session, then call `applyEntityWriteIntentsTx` with the host's `created-workspace` intent holding the provisioner state (namespace `agent.workspace.provisioner`, key = provisioner id) plus the plugin's own `entityWrites` (for example the `worktree` binding on `created-session`), all stamped with the provisioner's verified `pluginId`.
-3. If the run was cancelled or the transaction throws, call `rollback` so no orphan directory survives a failed create.
+1. `agent.workspace.derived.list_by_parent` lists unreleased derived workspaces under a parent user workspace so an empty Session can switch into and reuse an existing derived workspace (via `AgentSessionService.setWorkspace`) or switch back to the parent copy without deleting the derived workspace.
+2. When creating a new derived workspace via `agent.workspace.derived.create_session` (which accepts an optional `sessionId` so the UI can defer provisioning until the user sends the first message without remounting or leaving orphan placeholders): resolve the provisioner, validate options, and call `provision`. Concurrent calls with the same `operationId` share one run; `agent.workspace.derived.cancel` aborts it.
+3. In one `withWriteTx`, insert the derived workspace row, either bind the existing empty `sessionId` (asserting 0 messages) or insert a new Session, and call `applyEntityWriteIntentsTx` with the host's `created-workspace` intent holding the provisioner state (namespace `agent.workspace.provisioner`, key = provisioner id) plus the plugin's own `entityWrites` (for example the `worktree` binding on `created-session`), all stamped with the provisioner's verified `pluginId`.
+4. If the run was cancelled or the transaction throws, call `rollback` so no orphan directory survives a failed create.
 
 This satisfies the persistence Spec's same-transaction rule without a `session.create.before` hook: the provisioner is the only party that creates an external resource, and the host owns its compensation.
 
@@ -83,7 +85,7 @@ This satisfies the persistence Spec's same-transaction rule without a `session.c
 - AC2 — Creating a Session through a provisioner commits the derived workspace, the Session, the provisioner state, and the plugin's `entityWrites` in one transaction, and a cancelled or failed commit calls `rollback` and leaves no rows (verification: unit)
 - AC3 — Release refuses while a bound Session is active or settling, refuses reported risks without `force`, supports `keepFiles` while the plugin is inactive, and removes the provisioner state with `released_at` (verification: unit)
 - AC4 — Bulk purges release only unreferenced derived workspaces whose provisioner reports no risks; trash never releases one (verification: unit)
-- AC5 — The Agent UI offers applicable provisioners for a user-workspace Session, collects plugin options through `agentWorkspaceProvisionerOptionsSlot`, shows progress with cancel, groups derived Sessions under their parent, and the permanent-delete dialog offers remove or keep with the plugin's risks (verification: renderer)
+- AC5 — On an empty user- or derived-workspace Session, the Agent UI renders an inline bar below the composer to switch between the current working copy, applicable provisioners (deferring provisioning until the first message is sent, with progress and cancel), and existing unreleased derived workspaces, renders inline options via `agentWorkspaceProvisionerOptionsSlot` and inline status via `agentWorkspaceInlineStatusSlot`, groups derived Sessions under their parent, and offers remove or keep with the plugin's risks in the permanent-delete dialog (verification: renderer)
 
 ## Risks
 

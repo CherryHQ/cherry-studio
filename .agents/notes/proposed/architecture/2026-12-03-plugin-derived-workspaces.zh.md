@@ -47,15 +47,17 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 
 - `provision` 在写事务之前、事务之外运行，响应 `ctx.signal`，并通过 `onProgress`（`agent.workspace.derived.progress`）报告进度。
 - 宿主在 provision 前用 `optionsSchema` 校验 `options`，每次读取时用 `stateSchema` 校验已存储的 `state`，因此两者的结构都由插件掌控。
-- Renderer 插槽 `agentWorkspaceProvisionerOptionsSlot`（`@cherrystudio/plugin-sdk/ui/agent`）让插件在 provision 前收集选项（分支名、基准 ref）；没有贡献时宿主以 `{}` 直接 provision。
+- Renderer 插槽 `agentWorkspaceProvisionerOptionsSlot`（`@cherrystudio/plugin-sdk/ui/agent`）让插件在空 Session 输入框下方的工作区模式选择器旁渲染受控的内联选项控件（`{ parentPath, value, onChange, disabled }`，例如选择基准引用）；没有贡献时宿主以 `{}` 直接 provision。
+- Renderer 插槽 `agentWorkspaceInlineStatusSlot`（`@cherrystudio/plugin-sdk/ui/agent`）让插件在空 Session 处于当前工作副本或已有派生工作区时，在同一控制条中渲染紧凑的内联工作区状态（`{ workspacePath, workspaceType }`，例如当前 VCS 分支）。
 
 ### 3. 创建、取消与原子提交
 
-`DerivedWorkspaceService`（Main，`agent.workspace.derived.*` IpcApi 路由）负责创建 Session：
+`DerivedWorkspaceService`（Main，`agent.workspace.derived.*` IpcApi 路由）负责派生工作区的创建与 Session 绑定：
 
-1. 解析 provisioner、校验选项并调用 `provision`。相同 `operationId` 的并发调用共享一次运行；`agent.workspace.derived.cancel` 会中止它。
-2. 在同一个 `withWriteTx` 中插入派生工作区记录和 Session，然后调用 `applyEntityWriteIntentsTx`，写入宿主的 `created-workspace` intent（保存 provisioner 状态，namespace 为 `agent.workspace.provisioner`，key 为 provisioner id）以及插件自己的 `entityWrites`（例如 `created-session` 上的 `worktree` 绑定），全部打上 provisioner 经过校验的 `pluginId`。
-3. 如果运行被取消或事务抛错，调用 `rollback`，确保创建失败不会留下孤儿目录。
+1. `agent.workspace.derived.list_by_parent` 列出某个父用户工作区下尚未释放的派生工作区，使空 Session 可以切换到并复用已有派生工作区（通过 `AgentSessionService.setWorkspace`），或切回父工作副本而不删除派生工作区。
+2. 通过 `agent.workspace.derived.create_session` 创建新的派生工作区（接受可选 `sessionId`，从而允许 UI 将 provision 推迟到用户发送第一条消息时执行，避免组件重挂载或留下孤儿占位会话）：解析 provisioner、校验选项并调用 `provision`。相同 `operationId` 的并发调用共享一次运行；`agent.workspace.derived.cancel` 会中止它。
+3. 在同一个 `withWriteTx` 中插入派生工作区记录，绑定既有的空 `sessionId`（断言 0 条消息）或插入新 Session，然后调用 `applyEntityWriteIntentsTx`，写入宿主的 `created-workspace` intent（保存 provisioner 状态，namespace 为 `agent.workspace.provisioner`，key 为 provisioner id）以及插件自己的 `entityWrites`（例如 `created-session` 上的 `worktree` 绑定），全部打上 provisioner 经过校验的 `pluginId`。
+4. 如果运行被取消或事务抛错，调用 `rollback`，确保创建失败不会留下孤儿目录。
 
 这样无需 `session.create.before` hook 就满足了持久化 Spec 的同事务规则：provisioner 是唯一创建外部资源的一方，而补偿由宿主负责。
 
@@ -83,7 +85,7 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 - AC2 — 通过 provisioner 创建 Session 时，派生工作区、Session、provisioner 状态和插件的 `entityWrites` 在同一事务中提交；取消或提交失败会调用 `rollback` 且不留下任何记录 (verification: unit)
 - AC3 — 释放在绑定的 Session 仍活跃或收尾时被拒绝，在未 `force` 时拒绝已报告的风险，插件未激活时支持 `keepFiles`，并随 `released_at` 删除 provisioner 状态 (verification: unit)
 - AC4 — 批量清理只释放未被引用且 provisioner 报告无风险的派生工作区；移入回收站从不释放 (verification: unit)
-- AC5 — Agent UI 为用户工作区中的 Session 提供适用的 provisioner，通过 `agentWorkspaceProvisionerOptionsSlot` 收集插件选项，显示可取消的进度，把派生 Session 归入父工作区分组，永久删除对话框提供删除或保留并列出插件给出的风险 (verification: renderer)
+- AC5 — Agent UI 在用户工作区或派生工作区的空 Session 输入框下方提供内联控制条，可在当前工作副本、适用的 provisioner（推迟至发送首条消息时创建，并显示可取消的进度）及已有的未释放派生工作区之间切换；通过 `agentWorkspaceProvisionerOptionsSlot` 渲染内联选项、通过 `agentWorkspaceInlineStatusSlot` 渲染内联状态；把派生 Session 归入父工作区分组；永久删除对话框提供删除或保留并列出插件给出的风险 (verification: renderer)
 
 ## Risks
 
