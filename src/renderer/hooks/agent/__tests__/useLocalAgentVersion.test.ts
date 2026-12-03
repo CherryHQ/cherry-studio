@@ -1,6 +1,6 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
@@ -20,6 +20,8 @@ beforeEach(() => {
   vi.mocked(ipcApi.request).mockReset()
   vi.mocked(useIpcOn).mockClear()
 })
+
+afterEach(() => vi.restoreAllMocks())
 
 it('shows cached upgrades immediately on remount without hiding them during a background version check', async () => {
   vi.mocked(ipcApi.request).mockResolvedValueOnce(installed).mockResolvedValueOnce(available)
@@ -80,6 +82,48 @@ it('hides a cached passive DSH update offline and checks for it again when onlin
   await act(async () => cacheService.setShared('network.online', true))
   expect(request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'deepseek-harness', latest: true })
   expect(result.current).toMatchObject(miseAvailable)
+})
+
+it('hides a passive DSH update on browser disconnect and checks again on reconnect', async () => {
+  const browserOnline = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true)
+  cacheService.setShared('network.online', true)
+  const request = vi.mocked(ipcApi.request)
+  request.mockResolvedValueOnce(miseInstalled).mockResolvedValueOnce(miseAvailable)
+  const { result } = renderHook(() => useLocalAgentVersion('deepseek-harness', '/legacy/dsh'))
+  await waitFor(() => expect(result.current).toMatchObject(miseAvailable))
+
+  request.mockClear().mockResolvedValueOnce(miseInstalled)
+  act(() => {
+    browserOnline.mockReturnValue(false)
+    window.dispatchEvent(new Event('offline'))
+  })
+  expect(result.current).toMatchObject({ ...miseInstalled, path: '/legacy/dsh', latest: undefined })
+  await act(async () => {})
+  expect(request).not.toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'deepseek-harness', latest: true })
+
+  const refreshed = { ...miseAvailable, latest: '0.2.2-rc.7' }
+  request.mockResolvedValueOnce(miseInstalled).mockResolvedValueOnce(refreshed)
+  act(() => {
+    browserOnline.mockReturnValue(true)
+    window.dispatchEvent(new Event('online'))
+  })
+  await waitFor(() => expect(result.current).toMatchObject(refreshed))
+  expect(request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'deepseek-harness', latest: true })
+})
+
+it('keeps a cached system CLI upgrade on browser disconnect', async () => {
+  const browserOnline = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true)
+  const request = vi.mocked(ipcApi.request)
+  request.mockResolvedValueOnce(installed).mockResolvedValueOnce(available)
+  const { result } = renderHook(() => useLocalAgentVersion('kilo', '/bin/kilo'))
+  await waitFor(() => expect(result.current).toMatchObject(available))
+
+  request.mockResolvedValueOnce(installed)
+  await act(async () => {
+    browserOnline.mockReturnValue(false)
+    window.dispatchEvent(new Event('offline'))
+  })
+  expect(result.current).toMatchObject(available)
 })
 
 it.each(['current-only', 'rejected'])('clears a cached passive update after a %s online refresh', async (outcome) => {

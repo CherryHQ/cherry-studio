@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
 import { useCache, useSharedCacheValue } from '@data/hooks/useCache'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
@@ -6,10 +6,23 @@ import { loggerService } from '@renderer/services/LoggerService'
 
 const logger = loggerService.withContext('useLocalAgentVersion')
 
+const subscribeBrowserOnline = (onStoreChange: () => void) => {
+  window.addEventListener('online', onStoreChange)
+  window.addEventListener('offline', onStoreChange)
+  return () => {
+    window.removeEventListener('online', onStoreChange)
+    window.removeEventListener('offline', onStoreChange)
+  }
+}
+
+const getBrowserOnline = () => (typeof navigator === 'undefined' ? true : navigator.onLine)
+
 export function useLocalAgentVersion(presetId: string | undefined, path: string | undefined) {
   const [revision, setRevision] = useState(0)
   const [versions, setVersions] = useCache('local_agent.versions')
-  const online = useSharedCacheValue('network.online') ?? true
+  const sharedOnline = useSharedCacheValue('network.online') ?? true
+  const browserOnline = useSyncExternalStore(subscribeBrowserOnline, getBrowserOnline, () => true)
+  const online = sharedOnline && browserOnline
   useIpcOn('binary.availability_changed', () => setRevision((value) => value + 1))
   useEffect(() => {
     if (!presetId || !path) return

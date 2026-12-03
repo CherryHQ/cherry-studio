@@ -486,6 +486,11 @@ describe('local agent settings navigation', () => {
       expect(await screen.findByText('v0.2.2-rc.5')).toBeVisible()
       expect(await screen.findByRole('button', { name: '更新到 v0.2.2-rc.6' })).toBeDisabled()
       expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.install', expect.anything())
+
+      const update = screen.getByRole('button', { name: '更新到 v0.2.2-rc.6' })
+      await userEvent.hover(update.parentElement!)
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('请使用原安装方式更新。')
+      await userEvent.unhover(update.parentElement!)
     })
 
     it.each(['0.2.2-rc.5', '0.2.2-rc.4'])('keeps current-only UI when upstream reports %s', async (latest) => {
@@ -506,6 +511,29 @@ describe('local agent settings navigation', () => {
         presetId: 'deepseek-harness',
         latest: true
       })
+    })
+
+    it('immediately hides a passive update on browser disconnect and restores it on reconnect', async () => {
+      const browserOnline = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true)
+      try {
+        MockUseCacheUtils.setSharedCacheValue('network.online', true)
+        render(<LocalAgentDirectory />)
+        expect(await screen.findByRole('button', { name: '更新到 v0.2.2-rc.6' })).toBeDisabled()
+
+        act(() => {
+          browserOnline.mockReturnValue(false)
+          window.dispatchEvent(new Event('offline'))
+        })
+        expectCurrentOnly()
+
+        act(() => {
+          browserOnline.mockReturnValue(true)
+          window.dispatchEvent(new Event('online'))
+        })
+        expect(await screen.findByRole('button', { name: '更新到 v0.2.2-rc.6' })).toBeDisabled()
+      } finally {
+        browserOnline.mockRestore()
+      }
     })
 
     it.each(['offline', 'current-only', 'rejected'])('hides a warm passive update after %s', async (outcome) => {
