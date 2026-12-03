@@ -12,6 +12,7 @@ import NavbarIcon from '@renderer/components/NavbarIcon'
 import { getSettingsSectionTitleKey } from '@renderer/components/settingsMenu'
 import { WindowControls } from '@renderer/components/WindowControls'
 import { useTabs } from '@renderer/hooks/tab'
+import { useMacWindowControlsWidth } from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
 import { SidebarAvailableContext } from '@renderer/hooks/useSidebarAvailable'
@@ -39,6 +40,7 @@ export function MainWindowShell() {
   }
   const [launchpadOpen, setLaunchpadOpen] = useState(false)
   const fullscreen = useNativeFullscreen()
+  const windowControlsWidth = useMacWindowControlsWidth()
   const sidebarToolbarActions = (
     <>
       <CommandTooltip command="app.search" label={t('globalSearch.open')} placement="bottom" delay={800}>
@@ -64,9 +66,9 @@ export function MainWindowShell() {
       className={cn(
         'flex shrink-0 items-center gap-2 px-2 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]',
         isHome ? (isMac && !fullscreen ? 'h-11.5' : 'h-14') : 'h-11 border-b-[0.5px] border-border',
-        isHome && 'gap-0 transition-[padding-left] duration-300 ease-in-out motion-reduce:transition-none',
-        isMac && !fullscreen && !sidebarOpen && 'pl-[max(80px,env(titlebar-area-x))]'
-      )}>
+        isHome && 'gap-0 transition-[padding-left] duration-300 ease-in-out motion-reduce:transition-none'
+      )}
+      style={isMac && !fullscreen && !sidebarOpen ? { paddingLeft: `max(80px, ${windowControlsWidth})` } : undefined}>
       {!isHome && (
         <>
           <BackButton

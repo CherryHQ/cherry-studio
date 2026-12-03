@@ -5728,6 +5728,7 @@
   "settings.mcp.updateError": "Impossibile aggiornare il server",
   "settings.mcp.updateSuccess": "Server aggiornato",
   "settings.mcp.url": "URL",
+  "settings.menuGroups.account": "Account",
   "settings.menuGroups.automation": "Efficienza",
   "settings.menuGroups.builtinTools": "Strumenti integrati",
   "settings.menuGroups.capabilities": "Strumenti",

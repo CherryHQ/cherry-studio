@@ -5728,6 +5728,7 @@
   "settings.mcp.updateError": "อัปเดตเซิร์ฟเวอร์ไม่สำเร็จ",
   "settings.mcp.updateSuccess": "อัปเดตเซิร์ฟเวอร์สำเร็จ",
   "settings.mcp.url": "URL",
+  "settings.menuGroups.account": "บัญชี",
   "settings.menuGroups.automation": "ประสิทธิภาพ",
   "settings.menuGroups.builtinTools": "เครื่องมือในตัว",
   "settings.menuGroups.capabilities": "เครื่องมือ",

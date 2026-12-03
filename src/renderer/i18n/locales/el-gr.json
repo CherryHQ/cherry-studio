@@ -5728,6 +5728,7 @@
   "settings.mcp.updateError": "Αποτυχία ενημέρωσης διακομιστή",
   "settings.mcp.updateSuccess": "Ο διακομιστής ενημερώθηκε επιτυχώς",
   "settings.mcp.url": "URL",
+  "settings.menuGroups.account": "Λογαριασμός",
   "settings.menuGroups.automation": "Αποδοτικότητα",
   "settings.menuGroups.builtinTools": "Ενσωματωμένα εργαλεία",
   "settings.menuGroups.capabilities": "Εργαλεία",

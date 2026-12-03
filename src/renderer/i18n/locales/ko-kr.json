@@ -5728,6 +5728,7 @@
   "settings.mcp.updateError": "서버 업데이트 실패",
   "settings.mcp.updateSuccess": "서버를 업데이트했습니다",
   "settings.mcp.url": "URL",
+  "settings.menuGroups.account": "프로필",
   "settings.menuGroups.automation": "효율성",
   "settings.menuGroups.builtinTools": "내장 도구",
   "settings.menuGroups.capabilities": "도구",

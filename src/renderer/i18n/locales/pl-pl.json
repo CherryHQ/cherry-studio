@@ -5800,6 +5800,7 @@
   "settings.mcp.updateError": "Nie udało się zaktualizować serwera",
   "settings.mcp.updateSuccess": "Pomyślnie zaktualizowano serwer",
   "settings.mcp.url": "URL",
+  "settings.menuGroups.account": "Profil",
   "settings.menuGroups.automation": "Wydajność",
   "settings.menuGroups.builtinTools": "Wbudowane narzędzia",
   "settings.menuGroups.capabilities": "Narzędzia",

@@ -13,13 +13,14 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { toast } from '@renderer/services/toast'
 
-export function InterfaceModeControl({ labelledBy }: { labelledBy: string }) {
+export function InterfaceModeControl({ labelledBy, size }: { labelledBy: string; size?: 'sm' | 'default' }) {
   const { t } = useTranslation()
   const [mode, setMode] = usePreference('ui.mode', { optimistic: false })
 
   return (
     <SegmentedControl<'efficiency' | 'minimal'>
       aria-labelledby={labelledBy}
+      size={size}
       className="shrink-0"
       value={mode}
       options={[

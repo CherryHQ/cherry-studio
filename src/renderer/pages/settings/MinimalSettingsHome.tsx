@@ -1,20 +1,35 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ChevronRight } from 'lucide-react'
-import { useId, useState } from 'react'
+import {
+  ChevronRight,
+  Cloud,
+  DatabaseBackup,
+  Info,
+  Languages,
+  LayoutTemplate,
+  type LucideIcon,
+  MessageSquare,
+  Palette,
+  PictureInPicture2,
+  Plus,
+  Settings2,
+  TextCursorInput,
+  UserRound
+} from 'lucide-react'
+import { type ReactNode, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '@cherrystudio/ui'
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { DefaultModelSelector } from '@renderer/components/DefaultModelSelector'
 import {
   SettingDescription,
-  SettingDivider,
   SettingGroup,
   SettingRow,
   SettingRowTitle,
-  SettingsContentColumn,
-  SettingTitle
+  SettingsContentColumn
 } from '@renderer/components/SettingsPrimitives'
+import { UserAvatar } from '@renderer/components/Sidebar'
+import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
 import { useDefaultModel, useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
@@ -22,6 +37,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { getThemeModeLabelKey } from '@renderer/i18n/label'
 import { appLanguageOptions, isAppLanguage } from '@renderer/i18n/languages'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import type { Model } from '@shared/data/types/model'
 import { isNonChatModel } from '@shared/utils/model'
@@ -29,18 +45,69 @@ import { isNonChatModel } from '@shared/utils/model'
 import { InterfaceModeControl } from './LabsSettings'
 import { MinimalModelConnection } from './ProviderSettings'
 
-function SettingsLink({ label, value, onClick }: { label: string; value?: string; onClick: () => void }) {
+const groupClassName = cn(
+  'mt-0 overflow-hidden rounded-xl border-0 bg-accent/35 p-0',
+  '[&>*+*]:relative [&>*+*]:before:pointer-events-none [&>*+*]:before:absolute [&>*+*]:before:inset-x-4',
+  '[&>*+*]:before:top-0 [&>*+*]:before:h-px [&>*+*]:before:bg-border-subtle'
+)
+const rowClassName = 'min-h-12 px-4 py-1.5'
+
+function SettingsSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  const titleId = useId()
   return (
-    <SettingGroup className="p-0">
-      <Button
-        variant="ghost"
-        className="h-auto min-h-14 w-full justify-between gap-3 rounded-xl px-4 py-4 font-normal"
-        onClick={onClick}>
-        <span className="min-w-0 flex-1 truncate text-left">{label}</span>
-        {value && <span className="text-xs text-muted-foreground">{value}</span>}
-        <ChevronRight aria-hidden className="text-muted-foreground" />
-      </Button>
-    </SettingGroup>
+    <section aria-labelledby={titleId} className="flex min-w-0 flex-col gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4">
+        <h2 id={titleId} className="text-sm font-medium text-muted-foreground">
+          {title}
+        </h2>
+        {action}
+      </div>
+      <SettingGroup variant="plain" className={groupClassName}>
+        {children}
+      </SettingGroup>
+    </section>
+  )
+}
+
+function SettingsItemLabel({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2.5">
+      <Icon aria-hidden className="lucide-custom size-4 shrink-0 text-muted-foreground" />
+      <span>{children}</span>
+    </span>
+  )
+}
+
+function SettingsLink({
+  icon,
+  label,
+  children,
+  onClick
+}: {
+  icon: LucideIcon
+  label: string
+  children?: ReactNode
+  onClick: () => void
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      className={cn(
+        'group/settings-link h-auto min-h-12 w-full justify-between gap-3 rounded-none px-4 py-2 text-sm font-normal whitespace-normal',
+        'cursor-pointer transition-colors hover:bg-transparent hover:text-foreground focus-visible:bg-accent/70 motion-reduce:transition-none',
+        'before:transition-opacity first:before:hidden focus-visible:before:opacity-0 motion-reduce:before:transition-none'
+      )}
+      onClick={onClick}>
+      <span className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left">
+        <SettingsItemLabel icon={icon}>{label}</SettingsItemLabel>
+        {children}
+      </span>
+      <ChevronRight
+        aria-hidden
+        className="lucide-custom size-4 translate-x-1.25 text-muted-foreground group-hover/settings-link:text-foreground group-focus-visible/settings-link:text-foreground"
+      />
+    </Button>
   )
 }
 
@@ -49,8 +116,9 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
   const navigate = useNavigate()
   const { receipt } = useCherryCloudReceipt()
   const { settedTheme, setTheme } = useTheme()
+  const [userName] = usePreference('app.user.name')
+  const avatar = useAvatar()
   const [language, setLanguage] = usePreference('app.language')
-  const [completionNotifications, setCompletionNotifications] = usePreference('app.notification.assistant.enabled')
   const { defaultModel, isDefaultModelLoading, setDefaultModel } = useDefaultModel()
   const { providers, hasLoaded: providersLoaded, error: providersError } = useProviders()
   const { models, isLoading: modelsLoading, error: modelsError } = useModels({ enabled: true })
@@ -58,7 +126,6 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
   const modelLabelId = useId()
   const themeLabelId = useId()
   const languageLabelId = useId()
-  const notificationLabelId = useId()
   const [connecting, setConnecting] = useState(false)
   const currentLanguage = language ?? i18n?.resolvedLanguage
   const modelCatalogReady = providersLoaded && !providersError && !modelsLoading && !modelsError
@@ -75,28 +142,49 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
   const reportFailure = () => toast.error(t('common.error'))
 
   return (
-    <SettingsContentColumn>
-      <SettingsLink
-        label={t('settings.profile.title')}
-        value={receipt?.status.phase === 'signed-in' ? t('settings.provider.cherry_cloud.logged_in') : undefined}
-        onClick={() => open('/settings/profile')}
-      />
-      <SettingGroup>
-        <SettingTitle>{t('settings.model')}</SettingTitle>
-        <SettingDivider />
-        <SettingRow>
-          <div>
-            <SettingRowTitle id={modelLabelId}>{t('settings.minimal.chat_model')}</SettingRowTitle>
+    <SettingsContentColumn contentProps={{ className: 'py-3.5' }} innerClassName="flex flex-col gap-4">
+      <SettingsSection title={t('settings.menuGroups.account')}>
+        <SettingsLink icon={UserRound} label={t('settings.profile.title')} onClick={() => open('/settings/profile')}>
+          <span className="flex max-w-1/2 min-w-0 items-center gap-2">
+            <span className="shrink-0" aria-hidden>
+              <UserAvatar user={{ name: userName || t('settings.profile.title'), avatar }} className="size-6" />
+            </span>
+            {userName && <span className="min-w-0 truncate text-muted-foreground">{userName}</span>}
+          </span>
+        </SettingsLink>
+      </SettingsSection>
+      <SettingsSection
+        title={t('settings.model')}
+        action={
+          canSelectModel && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ml-auto pr-0 text-muted-foreground underline-offset-4 hover:bg-transparent hover:text-foreground focus-visible:bg-transparent focus-visible:text-foreground focus-visible:underline"
+              onClick={connect}>
+              <Plus aria-hidden className="size-3.5" />
+              {t('settings.minimal.connect_model')}
+            </Button>
+          )
+        }>
+        <SettingRow className={rowClassName}>
+          <div className="min-w-0">
+            <SettingRowTitle id={modelLabelId}>
+              <SettingsItemLabel icon={MessageSquare}>{t('settings.minimal.chat_model')}</SettingsItemLabel>
+            </SettingRowTitle>
             {modelCatalogReady && !canSelectModel && (
-              <SettingDescription>{t('settings.minimal.connect_model_hint')}</SettingDescription>
+              <SettingDescription className="ms-6.5 mt-1">
+                {t('settings.minimal.connect_model_hint')}
+              </SettingDescription>
             )}
           </div>
           {canSelectModel ? (
-            <div role="group" aria-labelledby={modelLabelId} className="flex w-full max-w-72 min-w-0">
+            <div role="group" aria-labelledby={modelLabelId} className="ml-auto flex w-full max-w-80 min-w-0">
               <DefaultModelSelector
                 model={selectedChatModel}
                 providers={providers}
                 filter={isAvailableChatModel}
+                className="h-8 px-3"
                 placeholder={t(isDefaultModelLoading ? 'common.loading' : 'settings.models.empty')}
                 onSelect={(model) => {
                   if (model) void setDefaultModel(model).catch(reportFailure)
@@ -104,13 +192,15 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
               />
             </div>
           ) : modelCatalogReady ? (
-            <div className="flex flex-wrap gap-2">
+            <div className="ml-auto flex flex-wrap justify-end gap-2">
               {receipt?.status.phase === 'signed-out' && (
-                <Button variant="outline" onClick={() => open('/settings/profile')}>
+                <Button size="sm" variant="outline" onClick={() => open('/settings/profile')}>
                   {t('onboarding.welcome.login_cherry_cloud')}
                 </Button>
               )}
-              <Button onClick={connect}>{t('settings.minimal.connect_model')}</Button>
+              <Button size="sm" onClick={connect}>
+                {t('settings.minimal.connect_model')}
+              </Button>
             </div>
           ) : (
             <span className="text-sm text-muted-foreground" role="status">
@@ -119,33 +209,14 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
           )}
         </SettingRow>
         {(canSelectModel || !modelCatalogReady) && (
-          <>
-            <SettingDivider />
-            <SettingRow>
-              <SettingRowTitle>{t('settings.provider.title')}</SettingRowTitle>
-              <div className="flex flex-wrap gap-2">
-                {canSelectModel && (
-                  <Button size="sm" variant="outline" onClick={connect}>
-                    {t('settings.minimal.connect_model')}
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t('settings.provider.title')}
-                  onClick={() => open('/settings/provider')}>
-                  {t('common.open')}
-                </Button>
-              </div>
-            </SettingRow>
-          </>
+          <SettingsLink icon={Cloud} label={t('settings.provider.title')} onClick={() => open('/settings/provider')} />
         )}
-      </SettingGroup>
-      <SettingGroup>
-        <SettingTitle>{t('settings.menuGroups.personal')}</SettingTitle>
-        <SettingDivider />
-        <SettingRow>
-          <SettingRowTitle id={themeLabelId}>{t('settings.theme.title')}</SettingRowTitle>
+      </SettingsSection>
+      <SettingsSection title={t('settings.menuGroups.personal')}>
+        <SettingRow className={rowClassName}>
+          <SettingRowTitle id={themeLabelId}>
+            <SettingsItemLabel icon={Palette}>{t('settings.theme.title')}</SettingsItemLabel>
+          </SettingRowTitle>
           <Select value={settedTheme} onValueChange={(value) => setTheme(value as ThemeMode)}>
             <SelectTrigger size="sm" className="w-40" aria-labelledby={themeLabelId}>
               <SelectValue />
@@ -159,9 +230,10 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             </SelectContent>
           </Select>
         </SettingRow>
-        <SettingDivider />
-        <SettingRow>
-          <SettingRowTitle id={languageLabelId}>{t('settings.general.interface_language')}</SettingRowTitle>
+        <SettingRow className={rowClassName}>
+          <SettingRowTitle id={languageLabelId}>
+            <SettingsItemLabel icon={Languages}>{t('settings.general.interface_language')}</SettingsItemLabel>
+          </SettingRowTitle>
           <Select
             value={currentLanguage}
             onValueChange={(value) => {
@@ -179,43 +251,56 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             </SelectContent>
           </Select>
         </SettingRow>
-        <SettingDivider />
-        <SettingRow>
-          <SettingRowTitle id={notificationLabelId}>{t('settings.notification.assistant')}</SettingRowTitle>
-          <Switch
-            aria-labelledby={notificationLabelId}
-            checked={completionNotifications}
-            onCheckedChange={(checked) => void setCompletionNotifications(checked).catch(reportFailure)}
-          />
+        <SettingRow className={rowClassName}>
+          <SettingRowTitle id={modeLabelId}>
+            <SettingsItemLabel icon={LayoutTemplate}>{t('settings.labs.mode')}</SettingsItemLabel>
+          </SettingRowTitle>
+          <InterfaceModeControl labelledBy={modeLabelId} size="sm" />
         </SettingRow>
-      </SettingGroup>
-      <SettingGroup>
-        <SettingTitle>{t('settings.general.backup.title')}</SettingTitle>
-        <SettingDivider />
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            onClick={() =>
-              void import('./DataSettings/BackupPopup').then(({ default: popup }) => popup.show()).catch(reportFailure)
-            }>
-            {t('settings.general.backup.button')}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() =>
-              void import('./DataSettings/RestorePopup').then(({ default: popup }) => popup.show()).catch(reportFailure)
-            }>
-            {t('settings.general.restore.button')}
-          </Button>
-        </div>
-      </SettingGroup>
-      <SettingGroup>
-        <SettingRow>
-          <SettingRowTitle id={modeLabelId}>{t('settings.labs.mode')}</SettingRowTitle>
-          <InterfaceModeControl labelledBy={modeLabelId} />
+        <SettingsLink
+          icon={PictureInPicture2}
+          label={t('settings.quickAssistant.title')}
+          onClick={() => open('/settings/quick-assistant')}
+        />
+        <SettingsLink
+          icon={TextCursorInput}
+          label={t('selection.name')}
+          onClick={() => open('/settings/selection-assistant')}
+        />
+      </SettingsSection>
+      <SettingsSection title={t('settings.menuGroups.system')}>
+        <SettingRow className={rowClassName}>
+          <SettingRowTitle>
+            <SettingsItemLabel icon={DatabaseBackup}>{t('settings.general.backup.title')}</SettingsItemLabel>
+          </SettingRowTitle>
+          <div className="ml-auto flex flex-wrap justify-end gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={() =>
+                void import('./DataSettings/BackupPopup')
+                  .then(({ default: popup }) => popup.show())
+                  .catch(reportFailure)
+              }>
+              {t('settings.general.backup.button')}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={() =>
+                void import('./DataSettings/RestorePopup')
+                  .then(({ default: popup }) => popup.show())
+                  .catch(reportFailure)
+              }>
+              {t('settings.general.restore.button')}
+            </Button>
+          </div>
         </SettingRow>
-      </SettingGroup>
-      <SettingsLink label={t('settings.minimal.all_settings')} onClick={onOpenAll} />
+        <SettingsLink icon={Info} label={t('settings.about.label')} onClick={() => open('/settings/about')} />
+        <SettingsLink icon={Settings2} label={t('settings.minimal.all_settings')} onClick={onOpenAll} />
+      </SettingsSection>
       {connecting && (
         <MinimalModelConnection
           providers={providers}

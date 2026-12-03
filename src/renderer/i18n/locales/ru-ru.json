@@ -5800,6 +5800,7 @@
   "settings.mcp.updateError": "Ошибка обновления сервера",
   "settings.mcp.updateSuccess": "Сервер успешно обновлен",
   "settings.mcp.url": "URL",
+  "settings.menuGroups.account": "Аккаунт",
   "settings.menuGroups.automation": "Эффективность",
   "settings.menuGroups.builtinTools": "Встроенные инструменты",
   "settings.menuGroups.capabilities": "Инструменты",

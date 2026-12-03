@@ -5732,6 +5732,7 @@
   "settings.mcp.updateError": "Server se nepodařilo aktualizovat",
   "settings.mcp.updateSuccess": "Server byl úspěšně aktualizován",
   "settings.mcp.url": "URL",
+  "settings.menuGroups.account": "Profil",
   "settings.menuGroups.automation": "Efektivita",
   "settings.menuGroups.builtinTools": "Vestavěné nástroje",
   "settings.menuGroups.capabilities": "Nástroje",

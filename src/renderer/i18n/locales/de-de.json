@@ -5728,6 +5728,7 @@
   "settings.mcp.updateError": "Server-Update fehlgeschlagen",
   "settings.mcp.updateSuccess": "Server erfolgreich aktualisiert",
   "settings.mcp.url": "URL",
+  "settings.menuGroups.account": "Konto",
   "settings.menuGroups.automation": "Effizienz",
   "settings.menuGroups.builtinTools": "Integrierte Werkzeuge",
   "settings.menuGroups.capabilities": "Werkzeuge",

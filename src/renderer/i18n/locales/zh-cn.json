@@ -5728,6 +5728,7 @@
   "settings.mcp.updateError": "更新服务器失败",
   "settings.mcp.updateSuccess": "服务器更新成功",
   "settings.mcp.url": "URL",
+  "settings.menuGroups.account": "账户",
   "settings.menuGroups.automation": "效率",
   "settings.menuGroups.builtinTools": "内置工具",
   "settings.menuGroups.capabilities": "工具",

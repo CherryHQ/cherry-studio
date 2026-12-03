@@ -5728,6 +5728,7 @@
   "settings.mcp.updateError": "Sunucu güncellenemedi",
   "settings.mcp.updateSuccess": "Sunucu başarıyla güncellendi",
   "settings.mcp.url": "URL",
+  "settings.menuGroups.account": "Hesap",
   "settings.menuGroups.automation": "Verimlilik",
   "settings.menuGroups.builtinTools": "Yerleşik Araçlar",
   "settings.menuGroups.capabilities": "Araçlar",

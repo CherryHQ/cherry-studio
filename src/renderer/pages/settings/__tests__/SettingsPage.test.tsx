@@ -1,6 +1,6 @@
 import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -156,7 +156,7 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('button', { name: '技能' })).toBeInTheDocument()
   })
 
-  it('saves the completion notification preference from the minimal settings overview', async () => {
+  it('leaves completion notifications in full settings', () => {
     locationMock.pathname = '/settings'
     MockUsePreferenceUtils.setPreferenceValue('app.notification.assistant.enabled', true)
     render(
@@ -165,10 +165,8 @@ describe('SettingsPage', () => {
       </MinimalModeContext>
     )
 
-    fireEvent.click(screen.getByRole('switch', { name: 'settings.notification.assistant' }))
-    await waitFor(() => {
-      expect(MockUsePreferenceUtils.getPreferenceValue('app.notification.assistant.enabled')).toBe(false)
-    })
+    expect(screen.queryByRole('switch', { name: 'settings.notification.assistant' })).not.toBeInTheDocument()
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.notification.assistant.enabled')).toBe(true)
   })
 
   it('keeps the full settings menu and existing detail in efficiency mode', () => {

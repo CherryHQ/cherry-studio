@@ -5728,6 +5728,7 @@
   "settings.mcp.updateError": "Fallo al actualizar servidor",
   "settings.mcp.updateSuccess": "Servidor actualizado exitosamente",
   "settings.mcp.url": "URL",
+  "settings.menuGroups.account": "Cuenta",
   "settings.menuGroups.automation": "Eficiencia",
   "settings.menuGroups.builtinTools": "Herramientas integradas",
   "settings.menuGroups.capabilities": "Herramientas",
