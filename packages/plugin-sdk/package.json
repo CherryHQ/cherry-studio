@@ -32,6 +32,10 @@
     "./ui": {
       "types": "./src/ui/index.ts",
       "default": "./src/ui/index.ts"
+    },
+    "./ui/agent": {
+      "types": "./src/ui/agent/index.ts",
+      "default": "./src/ui/agent/index.ts"
     }
   },
   "scripts": {

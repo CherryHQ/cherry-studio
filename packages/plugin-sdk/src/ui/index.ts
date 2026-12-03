@@ -15,49 +15,23 @@ import { type Disposable, DisposableStore, toDisposable } from '../shared'
 
 export type { AnyContractRouter, ContractRouterClient }
 
-export interface SessionScope {
-  readonly sessionId: string
-  readonly workspaceId: string | null
-  readonly workspacePath: string | null
-  readonly isStreaming: boolean
-}
-
-export interface RightPanelSlotResolvedInstance {
-  readonly instanceKey: string
-  readonly title: ReactNode
-  readonly readiness: 'ready' | 'pending' | 'unavailable'
-  readonly headerMode?: 'shell' | 'content'
-  readonly canMaximize?: boolean
-}
-
-export interface RightPanelSlotContribution {
+/**
+ * Domain-owned typed Slot Token. Core `/ui` stays agnostic of concrete host
+ * surfaces; each domain subpath (e.g. `@cherrystudio/plugin-sdk/ui/agent`)
+ * declares and exports its own slot tokens via `defineSlot`.
+ */
+export interface SlotContributionBase {
   readonly id: string
   readonly order?: number
-  readonly widthPreset?: 'inspector' | 'wide' | 'editor'
-  readonly resolve: (scope: SessionScope) => RightPanelSlotResolvedInstance | null
-  readonly component: ComponentType<{
-    readonly active: boolean
-    readonly panelId: string
-    readonly scope: SessionScope
-  }>
 }
 
-export interface ListSlotContribution {
+export interface SlotToken<TContribution extends SlotContributionBase = SlotContributionBase> {
   readonly id: string
-  readonly order?: number
-  readonly when?: string
-  readonly component: ComponentType<{ readonly scope: SessionScope }>
+  readonly __contribution?: TContribution
 }
 
-export interface SessionCreateOptionContribution<TOption = Record<string, unknown>> {
-  readonly id: string
-  readonly order?: number
-  readonly isApplicable: (workspacePath: string) => boolean
-  readonly component: ComponentType<{
-    readonly workspacePath: string
-    readonly value: TOption | undefined
-    readonly onChange: (next: TOption | undefined) => void
-  }>
+export function defineSlot<TContribution extends SlotContributionBase>(id: string): SlotToken<TContribution> {
+  return { id }
 }
 
 export interface SettingsFieldSchema {
@@ -77,15 +51,6 @@ export interface PluginSettingsContribution {
   readonly schema?: readonly SettingsFieldSchema[]
   readonly component?: ComponentType<{ readonly pluginId: string }>
 }
-
-export interface UiSlotMap {
-  'agent.rightPanel': RightPanelSlotContribution
-  'agent.session.header': ListSlotContribution
-  'agent.session.sidebarBadge': ListSlotContribution
-  'agent.session.createOptions': SessionCreateOptionContribution
-}
-
-export type UiSlotId = keyof UiSlotMap
 
 export interface UiPluginCommandDef {
   readonly id: string
@@ -112,56 +77,36 @@ export type PluginI18nChangeEvent =
     }
   | { readonly type: 'dispose'; readonly pluginId: string }
 
-const CANONICAL_LOCALE_BY_KEY: Readonly<Record<string, string>> = {
+const BASE_LOCALE_DEFAULTS: Readonly<Record<string, string>> = {
   en: 'en-US',
-  'en-us': 'en-US',
   zh: 'zh-CN',
-  'zh-cn': 'zh-CN',
   'zh-hans': 'zh-CN',
-  'zh-tw': 'zh-TW',
   'zh-hant': 'zh-TW',
   cs: 'cs-CZ',
-  'cs-cz': 'cs-CZ',
   de: 'de-DE',
-  'de-de': 'de-DE',
   el: 'el-GR',
-  'el-gr': 'el-GR',
   es: 'es-ES',
-  'es-es': 'es-ES',
   fr: 'fr-FR',
-  'fr-fr': 'fr-FR',
   it: 'it-IT',
-  'it-it': 'it-IT',
   ja: 'ja-JP',
-  'ja-jp': 'ja-JP',
   ko: 'ko-KR',
-  'ko-kr': 'ko-KR',
   pl: 'pl-PL',
-  'pl-pl': 'pl-PL',
   pt: 'pt-PT',
-  'pt-pt': 'pt-PT',
   ro: 'ro-RO',
-  'ro-ro': 'ro-RO',
   ru: 'ru-RU',
-  'ru-ru': 'ru-RU',
   th: 'th-TH',
-  'th-th': 'th-TH',
   tr: 'tr-TR',
-  'tr-tr': 'tr-TR',
-  vi: 'vi-VN',
-  'vi-vn': 'vi-VN'
+  vi: 'vi-VN'
 }
 
 /**
- * Normalize locale keys (`zh-cn`, `zh_CN`, `zh`, `en-us`) to Cherry Studio's
- * canonical BCP 47 casing (`zh-CN`, `en-US`) used under `load: 'currentOnly'`.
+ * Normalize locale keys (`zh-cn`, `zh_CN`, `zh`, `en-us`) to canonical BCP 47
+ * casing (`zh-CN`, `en-US`) used by Cherry Studio under `load: 'currentOnly'`.
  */
 export function normalizePluginLocale(locale: string): string {
   const normalized = locale.trim().replace(/_/g, '-').toLowerCase()
-  const exact = CANONICAL_LOCALE_BY_KEY[normalized]
-  if (exact) return exact
-  const base = normalized.split('-')[0]
-  if (base && CANONICAL_LOCALE_BY_KEY[base]) return CANONICAL_LOCALE_BY_KEY[base]
+  const mapped = BASE_LOCALE_DEFAULTS[normalized]
+  if (mapped) return mapped
   const [lang, region, ...rest] = normalized.split('-')
   if (!region) return lang
   return [lang, region.toUpperCase(), ...rest].join('-')
@@ -178,7 +123,10 @@ export function getPluginContextKey(pluginId: string, key: string): `plugin.${st
 export interface UiPluginContext {
   readonly pluginId: string
   readonly slots: {
-    register<K extends UiSlotId>(slotId: K, contribution: UiSlotMap[K]): Disposable
+    register<TContribution extends SlotContributionBase>(
+      token: SlotToken<TContribution>,
+      contribution: TContribution
+    ): Disposable
   }
   readonly settings: {
     register(contribution: PluginSettingsContribution): Disposable
@@ -202,9 +150,9 @@ export function defineUiPlugin(mod: UiPluginModule): UiPluginModule {
   return mod
 }
 
-export interface RegisteredSlotEntry<K extends UiSlotId = UiSlotId> {
+export interface RegisteredSlotEntry<TContribution extends SlotContributionBase = SlotContributionBase> {
   readonly pluginId: string
-  readonly contribution: UiSlotMap[K]
+  readonly contribution: TContribution
 }
 
 export interface RegisteredPluginSettingsEntry {
@@ -223,13 +171,13 @@ export interface UiPluginRegistrySnapshot {
 }
 
 /**
- * Renderer-side registry owning UI plugin slots, settings pages, commands, and
- * per-plugin `DisposableStore` lifetimes.
+ * Renderer-side registry owning UI plugin slots, settings pages, commands,
+ * i18n registrations, and per-plugin `DisposableStore` lifetimes.
  */
 export class UiPluginRegistry {
   private readonly modules = new Map<string, UiPluginModule>()
   private readonly stores = new Map<string, DisposableStore>()
-  private readonly slots = new Map<UiSlotId, RegisteredSlotEntry[]>()
+  private readonly slots = new Map<string, RegisteredSlotEntry[]>()
   private readonly settingsPages = new Map<string, RegisteredPluginSettingsEntry>()
   private readonly commands = new Map<string, RegisteredPluginCommandEntry>()
   private readonly listeners = new Set<() => void>()
@@ -302,21 +250,24 @@ export class UiPluginRegistry {
     const ctx: UiPluginContext = {
       pluginId,
       slots: {
-        register: <K extends UiSlotId>(slotId: K, contribution: UiSlotMap[K]) => {
-          const list = this.slots.get(slotId) ?? []
+        register: <TContribution extends SlotContributionBase>(
+          token: SlotToken<TContribution>,
+          contribution: TContribution
+        ) => {
+          const list = this.slots.get(token.id) ?? []
           if (list.some((item) => item.contribution.id === contribution.id)) {
-            throw new Error(`Duplicate slot contribution "${contribution.id}" for slot "${slotId}"`)
+            throw new Error(`Duplicate slot contribution "${contribution.id}" for slot "${token.id}"`)
           }
-          const entry: RegisteredSlotEntry<K> = { pluginId, contribution }
+          const entry: RegisteredSlotEntry<TContribution> = { pluginId, contribution }
           list.push(entry)
           list.sort((a, b) => (a.contribution.order ?? 100) - (b.contribution.order ?? 100))
-          this.slots.set(slotId, list)
+          this.slots.set(token.id, list)
           this.notify()
           return store.addCleanup(() => {
-            const current = this.slots.get(slotId)
+            const current = this.slots.get(token.id)
             if (!current) return
             this.slots.set(
-              slotId,
+              token.id,
               current.filter((item) => item !== entry)
             )
             this.notify()
@@ -405,8 +356,10 @@ export class UiPluginRegistry {
     return this.stores.has(pluginId)
   }
 
-  getSlotEntries<K extends UiSlotId>(slotId: K): readonly RegisteredSlotEntry<K>[] {
-    return (this.slots.get(slotId) ?? []) as unknown as readonly RegisteredSlotEntry<K>[]
+  getSlotEntries<TContribution extends SlotContributionBase>(
+    token: SlotToken<TContribution>
+  ): readonly RegisteredSlotEntry<TContribution>[] {
+    return (this.slots.get(token.id) ?? []) as unknown as readonly RegisteredSlotEntry<TContribution>[]
   }
 
   getSettingsPages(): readonly RegisteredPluginSettingsEntry[] {
@@ -427,9 +380,6 @@ export function useUiPluginRegistrySnapshot(registry: UiPluginRegistry): UiPlugi
 }
 
 export interface PluginHostActions {
-  openRightPanel(panelId: string): void
-  openFileInEditor(filePath: string, line?: number): void
-  sendAgentPrompt(prompt: string, opts?: { readonly sessionId?: string }): Promise<void>
   notify(input: {
     readonly level: 'info' | 'success' | 'warn' | 'error'
     readonly title: string
@@ -439,13 +389,12 @@ export interface PluginHostActions {
 }
 
 export interface PluginUiHostBridge {
-  useSessionScope(): SessionScope | null
   useHostActions(): PluginHostActions
   invokeRpc(pluginId: string, path: readonly string[], input: unknown, signal?: AbortSignal): Promise<unknown>
   subscribeEvent<TPayload>(
     pluginId: string,
     event: string,
-    listener: (payload: TPayload, meta: { readonly sessionId?: string }) => void
+    listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
   ): () => void
   usePersistCache<T>(namespaceKey: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
   useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
@@ -503,10 +452,6 @@ export function createPluginRpcClient<TContract extends AnyContractRouter>(
   return createORPCClient<ContractRouterClient<TContract>>(link)
 }
 
-export function useSessionContext(): SessionScope | null {
-  return useRequiredHostBridge().useSessionScope()
-}
-
 export function useHostActions(): PluginHostActions {
   return useRequiredHostBridge().useHostActions()
 }
@@ -521,7 +466,7 @@ export function usePluginRpcClient<TContract extends AnyContractRouter>(
 
 export function usePluginEvent<TPayload = unknown>(
   event: string,
-  handler: (payload: TPayload, meta: { readonly sessionId?: string }) => void,
+  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void,
   explicitPluginId?: string
 ): void {
   const bridge = useRequiredHostBridge()

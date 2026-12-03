@@ -15,9 +15,8 @@ export { eventIterator, implement, oc, ORPCError, os }
 export type { AnyContractRouter, AnyRouter }
 
 /**
- * Host-verified per-call control metadata. Business targets (such as
- * `sessionId`, `workspacePath`, or `repoKey`) belong in typed method inputs
- * rather than optional ambient fields on `CallContext`.
+ * Host-verified per-call control metadata. Business targets belong in typed
+ * method inputs rather than optional ambient fields on `CallContext`.
  */
 export interface CallContext {
   readonly signal: AbortSignal
@@ -189,8 +188,8 @@ export interface PluginCacheHandle {
 }
 
 /**
- * Open map augmented by domain subpaths (`/server/vcs`, `/server/code-hosting`,
- * etc.) so core `/server` stays free of domain-specific provider types.
+ * Open map augmented by domain subpaths so core `/server` stays free of
+ * domain-specific provider types.
  */
 export interface ServerProviderMap {}
 
@@ -203,7 +202,7 @@ export interface ServerPluginContext {
   readonly memoryCache: PluginCacheHandle
   readonly persistCache: PluginCacheHandle
   readonly events: {
-    emit<TPayload>(event: string, payload: TPayload, target?: { sessionId?: string }): void
+    emit<TPayload>(event: string, payload: TPayload, scope?: Readonly<Record<string, string>>): void
   }
   readonly hooks: {
     tap<TInput, TOutput, TMode extends HookMode>(
