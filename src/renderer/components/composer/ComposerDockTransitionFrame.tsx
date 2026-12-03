@@ -194,6 +194,7 @@ export default function ComposerDockTransitionFrame({
     <div ref={rootRef} data-composer-stage="" className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       <ChatBottomOverlayInsetProvider value={bottomOverlayInsets}>
         <div
+          data-composer-stage-main=""
           className={cn(
             'flex h-full min-h-0 flex-1 flex-col overflow-hidden',
             !mainVisible && 'pointer-events-none',

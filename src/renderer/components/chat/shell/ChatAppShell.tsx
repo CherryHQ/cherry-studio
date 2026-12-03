@@ -3,6 +3,7 @@ import type { ReactNode, Ref, RefObject } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
 import type { PaneManualToggleSignal } from '@renderer/types/conversationLayout'
@@ -307,6 +308,7 @@ export function ChatAppShell({
 }: ChatAppShellProps) {
   const minimal = useMinimalMode()
   const minimalMode = minimal?.enabled && minimal.isHome
+  const isMacTransparentWindow = useMacTransparentWindow()
   const listMinWidth = minimalMode && isMac ? MINIMAL_MAC_RESOURCE_LIST_PANE_MIN_WIDTH : RESOURCE_LIST_PANE_MIN_WIDTH
   const fullHeightRightPane = Boolean(minimalMode && mainHeader && rightPane)
   const hasCenterContent = centerContent !== undefined
@@ -318,6 +320,7 @@ export function ChatAppShell({
     !leftPaneOpen &&
     Boolean(rightPanelState?.presentationMaximized || rightPanelState?.fullWidthActive)
   const composerElevated = useRightPanelComposerElevated()
+  const transparentOverlay = fullHeightRightPane && composerElevated && isMacTransparentWindow
   // While the right pane maximizes/minimizes, its docked spacer snaps under the
   // covering surface; a FLIP layout animation would smear that snap across the
   // wipe as visible scale distortion, so the center reflows instantly instead.
@@ -354,7 +357,9 @@ export function ChatAppShell({
   }, [reserveLeadingToolbar])
 
   const header = mainHeader && (
-    <div ref={mainHeaderRef} className={cn('shrink-0', reserveLeadingToolbar && 'relative z-50')}>
+    <div
+      ref={mainHeaderRef}
+      className={cn('shrink-0', reserveLeadingToolbar ? 'relative z-50' : transparentOverlay && 'invisible')}>
       <ErrorBoundary>{mainHeader}</ErrorBoundary>
     </div>
   )
@@ -408,6 +413,7 @@ export function ChatAppShell({
                   'relative flex min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well',
                   centerClassName,
                   minimalMode && 'bg-transparent',
+                  transparentOverlay && '[&_[data-composer-stage-main]]:invisible',
                   // Let the elevated composer escape the center stacking context and paint
                   // above the full-height maximized panel without replacing its editor DOM.
                   composerElevated && '!transform-none !will-change-auto'

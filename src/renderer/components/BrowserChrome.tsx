@@ -9,7 +9,7 @@ type Props = ComponentProps<typeof WebviewNavigation> & {
 
 export function BrowserChrome({ banner, children, ...navigation }: Props) {
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background group-data-[transparent=true]/right-pane:bg-transparent">
       <WebviewNavigation {...navigation} />
       {banner}
       <div className="relative min-h-0 flex-1 bg-white">{children}</div>
