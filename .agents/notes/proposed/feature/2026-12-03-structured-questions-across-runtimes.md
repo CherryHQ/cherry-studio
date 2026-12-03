@@ -22,7 +22,9 @@ Reuse the existing renderers for every runtime that declares support: `AskUserQu
 
 ### Unsupported-runtime fallback
 
-When support is false, show an explicit capability notice before the plain-text fallback — in the composer (`agent.askUserQuestion.unsupportedNotice`) and in the remote projection (`remote.interaction.questionUnsupported` notice) — instead of choice controls. Never synthesize controls from unstructured prose.
+The trigger is the resolved session capability state — `supportsStructuredQuestions({ agentType, presetId }) === false` for the active session — not the arrival of an `AskUserQuestion` approval. The DeepSeek Harness preset never emits that approval; its skill steps surface as ordinary text.
+
+When support is false, show an explicit capability notice driven by that state before any plain-text fallback — in the composer (`agent.askUserQuestion.unsupportedNotice`) as a persistent agent-mode hint visible even with no pending question, and in the remote projection (`remote.interaction.questionUnsupported` notice) as part of the session capability. When a pending `AskUserQuestion` approval does exist under an unsupported preset (for example, forwarded after a runtime switch), the same notice precedes the fallback controls. Never synthesize controls from unstructured prose.
 
 ### Preservation across switch and retry
 
@@ -43,7 +45,7 @@ A structured question is the schema-validated `AskUserQuestion` contract only (1
 - AC1 — Every library runtime reports structured-question support, and the DeepSeek Harness preset reports unsupported. (verification: unit — capability owners)
 - AC2 — The same structured single-select request renders equivalent usable controls in every runtime that declares support. (verification: renderer and main — composer/projection owners)
 - AC3 — The same structured multi-select request renders equivalent usable controls in every runtime that declares support. (verification: renderer and main — composer/projection owners)
-- AC4 — An unsupported runtime explains the limitation before presenting the plain-text fallback. (verification: renderer and main — composer/projection owners)
+- AC4 — An unsupported preset explains the limitation from its capability state alone — verifiable by selecting the preset with no pending question — before presenting the plain-text fallback. (verification: renderer and main — composer/projection owners)
 - AC5 — Switching runtimes or retrying re-issues the same questions without losing the pending question or selected answer, and submits the answer exactly once. (verification: unit and renderer — draft-cache owner)
 - AC6 — The supported contract boundary (schema-validated questions only; no arbitrary A2UI, no prose-synthesized controls) is documented. (verification: docs gate — docs owner)
 

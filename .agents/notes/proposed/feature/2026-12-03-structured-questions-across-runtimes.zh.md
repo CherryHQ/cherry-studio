@@ -22,7 +22,9 @@ Status: proposed
 
 ### 不支持运行时的降级
 
-当判定为不支持时，在纯文本降级之前展示明确的能力说明——编辑器内为 `agent.askUserQuestion.unsupportedNotice`，远端投影为 `remote.interaction.questionUnsupported` 提示——而不展示选项控件。绝不从非结构化文本中合成控件。
+触发条件是当前会话解析后的能力状态——即该会话 `supportsStructuredQuestions({ agentType, presetId }) === false`——而不是 `AskUserQuestion` 审批的到达。DeepSeek Harness preset 从不产生该审批；其技能步骤以普通文本呈现。
+
+当判定为不支持时，由该状态驱动，在纯文本降级之前展示明确的能力说明——编辑器内以 `agent.askUserQuestion.unsupportedNotice` 作为常驻的 Agent 模式提示（即使没有待回答问题也可见），远端投影以 `remote.interaction.questionUnsupported` 提示作为会话能力的一部分。当不支持的 preset 下确实存在待处理的 `AskUserQuestion` 审批时（例如切换运行时后转发的请求），同样的提示出现在降级控件之前。绝不从非结构化文本中合成控件。
 
 ### 切换与重试时保留
 
@@ -43,7 +45,7 @@ Status: proposed
 - AC1 — 每个 library 运行时都声明支持结构化提问，且 DeepSeek Harness preset 声明不支持。(verification: unit — capability owners)
 - AC2 — 同一个结构化单选请求在每个声明支持的运行时渲染出等效可用的控件。(verification: renderer and main — composer/projection owners)
 - AC3 — 同一个结构化多选请求在每个声明支持的运行时渲染出等效可用的控件。(verification: renderer and main — composer/projection owners)
-- AC4 — 不支持的运行时在纯文本降级之前先说明该限制。(verification: renderer and main — composer/projection owners)
+- AC4 — 不支持的 preset 仅凭其能力状态即说明该限制——选择该 preset 且无待回答问题时即可验证——然后再呈现纯文本降级。(verification: renderer and main — composer/projection owners)
 - AC5 — 切换运行时或重试重新下发相同问题时，不丢失待回答的问题与已选答案，且答案只提交一次。(verification: unit and renderer — draft-cache owner)
 - AC6 — 受支持的契约边界（仅 schema 校验的问题；无任意 A2UI、无文本合成控件）已文档化。(verification: docs gate — docs owner)
 
