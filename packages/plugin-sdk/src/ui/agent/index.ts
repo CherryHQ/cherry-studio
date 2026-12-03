@@ -1,11 +1,11 @@
 import { type ComponentType, createContext, createElement, type ReactNode, use } from 'react'
 
-import type { AgentSessionScope } from '@cherrystudio/protocol/agent-session'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
   RightPanePublicWidthPreset,
   RightPanelHeaderMode,
   RightPanelReadiness
-} from '@cherrystudio/protocol/right-panel'
+} from '@cherrystudio/protocol/ui/right-panel'
 
 import { defineSlot, type SlotContributionBase } from '..'
 

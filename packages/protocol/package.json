@@ -6,13 +6,13 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    "./right-panel": {
-      "types": "./src/rightPanel/index.ts",
-      "default": "./src/rightPanel/index.ts"
+    "./domain/agent-session": {
+      "types": "./src/domain/agentSession.ts",
+      "default": "./src/domain/agentSession.ts"
     },
-    "./agent-session": {
-      "types": "./src/agentSession/index.ts",
-      "default": "./src/agentSession/index.ts"
+    "./ui/right-panel": {
+      "types": "./src/ui/rightPanel.ts",
+      "default": "./src/ui/rightPanel.ts"
     }
   },
   "scripts": {
