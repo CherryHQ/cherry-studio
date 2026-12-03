@@ -13,7 +13,7 @@
  *   #NAME? may come from either a returned value or a wrapped throw in the library; both are classified as
  *   unevaluated here, matching the documented result.
  */
-import type { ParserCellRef, ParserRangeRef } from 'fast-formula-parser'
+import type { FormulaErrorClass, ParserCellRef, ParserRangeRef } from 'fast-formula-parser'
 import FormulaParser from 'fast-formula-parser'
 
 import { CUSTOM_FORMULA_FUNCTIONS } from './formulaFunctions'
@@ -24,15 +24,17 @@ export interface FormulaCellRef {
   col: number
 }
 
+type FormulaValue = string | number | boolean | null | FormulaErrorClass
+
 export interface EvalContext {
   /** Returns the raw cell value. Formula cells return their evaluated result and trigger recursive evaluation. */
-  getCellValue(ref: FormulaCellRef): string | number | boolean | null
+  getCellValue(ref: FormulaCellRef): FormulaValue
 }
 
 export interface EvalOutcome {
   state: 'evaluated' | 'unevaluated'
-  /** Present when evaluated. Legal error results such as #DIV/0! are represented as strings. */
-  value?: string | number | boolean | null
+  /** Keep errors typed until the final display value so dependent formulas can inspect them. */
+  value?: FormulaValue
 }
 
 export interface FormulaEvaluator {
@@ -134,7 +136,7 @@ export function createFormulaEvaluator(ctx: EvalContext, budgetMs: number): Form
       if (UNEVALUATED_ERROR_CODES.has(result.error)) {
         return UNEVALUATED_OUTCOME
       }
-      return { state: 'evaluated', value: result.error }
+      return { state: 'evaluated', value: result }
     }
     return { state: 'evaluated', value: normalizeValue(result) }
   }

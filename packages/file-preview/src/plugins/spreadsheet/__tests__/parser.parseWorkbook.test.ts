@@ -24,6 +24,23 @@ const excelColor = (color: { theme?: number; tint?: number; indexed?: number }):
 describe('parseWorkbook — sheets, values, hidden', () => {
   let model: WorkbookRenderModel
 
+  it('distinguishes error cells and formula errors from text with the same spelling', async () => {
+    const wb = new ExcelJS.Workbook()
+    const sheet = wb.addWorksheet('Report')
+    sheet.getCell('A1').value = { error: '#N/A' }
+    sheet.getCell('A2').value = { formula: 'NA()', result: { error: '#N/A' } }
+    sheet.getCell('A3').value = { formula: '1/0' }
+    sheet.getCell('A4').value = '#N/A'
+    sheet.getCell('A5').value = { formula: '"#N/A"' }
+    for (let row = 1; row <= 5; row++) sheet.getCell(`B${row}`).value = { formula: `IFERROR(A${row},0)` }
+    sheet.getCell('C1').value = { formula: 'MAX(A4:A5,7)' }
+
+    const { sheets } = await parseWorkbook(await toArrayBuffer(wb), 'report.xlsx')
+    const { cells } = sheets[0]
+    expect([1, 2, 3, 4, 5].map((row) => cells[`${row}:2`].raw)).toEqual([0, 0, 0, '#N/A', '#N/A'])
+    expect(cells['1:3'].raw).toBe(7)
+  })
+
   beforeAll(async () => {
     const wb = new ExcelJS.Workbook()
 
