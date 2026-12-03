@@ -2608,6 +2608,82 @@ describe('local protocol processes', () => {
     expect(dispose).toHaveBeenCalledTimes(1)
   })
 
+  it.each([true, false])(
+    'switches a gateway model only if the same ACP session can use its credential (authorized: %s)',
+    async (authorized) => {
+      const patchPath = path.join(cwd, 'gateway.patch.yml')
+      await writeFile(patchPath, '[]')
+      let pending = false
+      MockApplicationUtils.setService('DeepSeekHarnessService', {
+        prepareAgent: async () => ({
+          nativeModel: 'fixture-default',
+          gateway: {
+            patchPath,
+            env: {},
+            dispose: async () => {},
+            modelSwitch: {
+              pending: () =>
+                pending
+                  ? {
+                      id: 'fixture-model',
+                      authorize: () => {
+                        pending = false
+                        return authorized
+                      }
+                    }
+                  : undefined
+            }
+          }
+        })
+      })
+      const { config, target } = localLaunch({
+        ...fixtureConfig('acp', authorized ? 'permission' : 'normal'),
+        presetId: 'deepseek-harness'
+      })
+      const binding = vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({ ...config, encryptedEnv: null })
+      try {
+        const connection = new AcpConnection('session', 'agent', config, target)
+        connections.push(connection)
+        const events: AgentRuntimeEvent[] = []
+        const drained = (async () => {
+          for await (const event of connection.events) events.push(event)
+        })()
+        await connection.start(cwd)
+        if (authorized) {
+          const first = connection.send(input)
+          const approval = await waitForApproval(events)
+          pending = true
+          await expect(connection.reconcile()).resolves.toBe('current')
+          expect(connection.localSessionInfo.activeModel?.id).toBe('fixture-default')
+          toolApprovalRegistry.dispatch(approval.request.approvalId, { approved: true })
+          await first
+
+          await expect(connection.reconcile()).resolves.toBe('current')
+          expect(connection.localSessionInfo.activeModel?.id).toBe('fixture-model')
+          const second = connection.send(input)
+          const nextApproval = await waitForApproval(events, 1)
+          toolApprovalRegistry.dispatch(nextApproval.request.approvalId, { approved: true })
+          await second
+        } else {
+          pending = true
+          await expect(connection.reconcile()).rejects.toThrow()
+          await expect(connection.send(input)).rejects.toThrow('connection is unavailable')
+        }
+        const wire = await readWire()
+        expect(wire.filter(({ method }) => method === 'initialize')).toHaveLength(1)
+        expect(wire.find(({ method }) => method === 'session/set_config_option')?.params).toMatchObject({
+          sessionId: 'native-session',
+          value: 'fixture-model'
+        })
+        expect(wire.filter(({ method }) => method === 'session/prompt')).toHaveLength(authorized ? 2 : 0)
+        await connection.close()
+        await drained
+      } finally {
+        binding.mockRestore()
+      }
+    }
+  )
+
   it.each([
     ['openai-compatible', true],
     ['anthropic', false]

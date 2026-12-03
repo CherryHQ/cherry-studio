@@ -331,6 +331,11 @@ the running service in a separate action. External services are open-only.
   session for ACP, released when the process exits. Only an explicitly chosen
   agent preset is written to `settings.yaml`. A gateway model needs the default
   ACP profile. Direct provider selections still write the DSH home.
+- The ACP overlay includes the available gateway model catalog so an existing
+  session can resolve its previous model during resume. Selecting a model
+  already advertised by the connected process applies it through ACP between
+  turns, alongside the session credential's model authorization. A model
+  outside that catalog requires a fresh launch.
 
 ## Installation and connection
 
