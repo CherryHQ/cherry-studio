@@ -153,6 +153,22 @@ export interface PluginEntityWriteIntent {
   - **Uninstall（卸载，仅外部插件）**：Quiesce（推进 `generation`） -> 释放运行态 -> 原子清除 `plugin_secret`、`plugin_kv`、`plugin_entity_state`、缓存与第 3 层私有目录（`feature.plugins.data/<pluginId>`）。
 - **第 3 层私有目录**：在 [pathRegistry.ts](../../../../src/main/core/paths/pathRegistry.ts) 注册 `'feature.plugins.data'`（放入 `NO_ENSURE`）预留给未来需自建 SQLite 或向量索引的重型插件；在真实消费者出现前暂不向 `ServerPluginContext` 暴露原始目录路径。
 
+### 5. 约束分层矩阵（编译期、Lint、测试门禁与运行期）
+
+持久化不变量不靠“记住看文档”，而是分四层做机械化强制校验：
+
+| 约束层级 | 具体落点与手段 | 强制保障的不变量 |
+| --- | --- | --- |
+| **编译期（TS 类型 / 接口 / 函数 / 类）** | `entityType.ts` 中的双向精确类型断言 `AssertExact<z.infer<typeof EntityTypeSchema>, EntityType>` 加 `@cherrystudio/plugin-sdk/server` 直接 `export type PluginEntityType = EntityType` | `EntityType`、Zod Schema 与 SDK `PluginEntityType` 永不漂移 |
+| **编译期** | 级联清理数据库单测中的穷尽映射表 `Record<EntityType, ...>` | 未来只要向 `EntityType` 新增类型，未补齐对应永久删除级联路径与 `setupTestDatabase()` 用例前直接 `typecheck` 编译失败 |
+| **编译期** | 同步事务辅助函数签名（`purgeForEntityTx`、`purgeForEntitiesTx`、`remapEntityTx`、`applyEntityWriteIntentsTx`）仅接收同步 `DbType` / `Pick<DbType, 'delete'>` 且返回 `void`（绝非 `Promise`） | 从类型层面禁止在 Drizzle `withWriteTx` 辅助路径中引入 `async`/`await` |
+| **编译期** | 能力封装接口：`ServerPluginContext` 仅暴露 `readonly storage` / `readonly secrets`（物理不含 `db`、`tx` 或路径）；句柄方法签名物理不含 `pluginId`（由宿主 `createPluginContext` 私有绑定）；`UiPluginContext` / `@cherrystudio/plugin-sdk/ui` 不导出存储与密钥句柄；`PluginStorageBatchOp` 与 `PluginEntityWriteIntent['target']` 采用封闭判别联合 | 插件无法触碰底层 SQLite/`tx`、无法伪造其他 `pluginId`、无法在 Renderer UI 读取密钥，也无法声明未接入同事务写路径的目标实体 |
+| **Lint（`.oxlintrc.json`，`oxlint --deny-warnings`）** | `plugins/**/*.{ts,tsx}` 禁止导入 `better-sqlite3`、`drizzle-orm/**`、`electron`、`@data/*`、`@main/*`、`@shared/*`、`@application`、相对路径 `src/**` 以及直接导入 `@cherrystudio/protocol` | 插件无法绕过 `ctx.storage` / `ctx.secrets` 或 SDK 边界直连数据库与宿主内部模块 |
+| **Lint** | `src/main/**` 与 `packages/plugin-sdk/src/server/**` 禁止导入 `@cherrystudio/protocol/ui/**`；`packages/plugin-sdk/src/ui/**` 与 `plugins/*/src/ui/**` 禁止导入 `@cherrystudio/plugin-sdk/server` 与 Node 内置模块 | 进程级静态隔离，阻止 UI 侧触碰服务端存储/密钥契约及主进程反向引入 UI 类型 |
+| **Lint** | `src/main/data/**`（及两个启动白名单外的全部 `src/main/**`）禁止导入 `@cherrystudio/plugin-*` 与 `plugins/**` | `PluginStorageService` 与核心实体服务永久保持领域中立，零具体插件硬编码耦合 |
+| **测试与 CI 门禁** | `packages/protocol` 边界单测（类型擦除后产物为空、零运行期依赖）；`packages/plugin-sdk` 边界单测（`@cherrystudio/protocol` 仅 `import type` + Second-Plugin Test）；`pnpm db:migrations:check`；`setupTestDatabase()` 穷尽 `Record<EntityType, ...>` 级联测试；IPC Schema 单测确认不暴露 `plugin.secret.*` 读取端点 | 保障零运行期协议包、前向迁移链完整性、全部 7 类实体真实 SQLite 级联行为与凭据不越界 |
+| **运行期硬护栏（`PluginStorageService` 与 `PluginRegistryService`）** | 写事务前校验（单值/密钥 UTF-8 `<= 256 KiB`、非空 `key`/`namespace` `<= 128` 字符、单批 `<= 100` 条、严格 JSON 可序列化） -> `PluginError(INVALID_INPUT)`；`BEGIN IMMEDIATE` `withWriteTx` 内乐观 `revision` CAS -> `PluginError(CONFLICT)`；`withWriteTx` 前零 `await` 同步校验 `generation` -> `PluginError(UNAVAILABLE)`；`inArray` 统一按 500 分片 | 限制主库载荷膨胀、防止并发覆盖与停用后僵尸写回，并避免 SQLite 绑定参数超限 |
+
 ## Alternatives considered
 
 - **通过 `ctx` 直接向插件注入 Drizzle `tx` 句柄**：不采用，因为 `better-sqlite3` 禁止在事务回调中 `await`，跨进程沙盒插件无法持有宿主 `tx` 对象，且在 `BEGIN IMMEDIATE` 写锁期间等待慢插件或异常插件会锁死整个主库。
@@ -172,5 +188,5 @@ export interface PluginEntityWriteIntent {
 ## Risks
 
 - **超大 JSON 载荷写入 `plugin_kv` / `plugin_entity_state`**：若插件滥用 SQLite KV 存数 MB 二进制或缓存会撑大主库。通过严格单值字节上限（256 KiB）、单批条数上限（100 条）以及文档明确区分可丢失 `Cache` 与第 3 层独立目录来缓解。
-- **未来新增 `EntityType` 漏接级联清理**：扩展 `EntityType` 时需同步在对应实体的删除事务中接入 `pluginStorageService.purgeForEntity(ies)Tx`（与 `PinService` / `TagService` 一致）。通过清晰的 JSDoc/README 约束与覆盖全 `EntityType` 的 `setupTestDatabase()` 级联单测缓解。
+- **未来新增 `EntityType` 漏接级联清理**：扩展 `EntityType` 时需同步在对应实体的删除事务中接入 `pluginStorageService.purgeForEntity(ies)Tx`（与 `PinService` / `TagService` 一致）。通过 `setupTestDatabase()` 级联单测中的编译期穷尽映射 `Record<EntityType, ...>` 机械兜底（新增 `EntityType` 未补齐真实永久删除级联用例前直接 `typecheck` 失败），辅以清晰的服务 JSDoc。
 - **统一加密落地前的 SQLite 凭据存放**：`plugin_secret` 沿用 Cherry 现有主进程 SQLite 凭据约定（对齐 `userProvider.authConfig`，不单独走 `safeStorage`）；独立成表后，未来统一加密层上线时可一次性覆盖全部插件凭据。
