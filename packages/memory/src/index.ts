@@ -38,3 +38,5 @@ export {
   type MemoryExtractionRange,
   type MemoryCandidate
 } from './types'
+export * from './store'
+export type { MemoryStorage, MemoryBackupStorage, MemoryClock } from './storage'
