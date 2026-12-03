@@ -99,7 +99,7 @@
                 "message": "Import plugin contracts only through @cherrystudio/plugin-sdk public exports."
               },
               {
-                "regex": "(?:^|\\.\\./)plugins/",
+                "regex": "^(?:(?:\\.\\./){2,})?plugins/",
                 "message": "Core main code must not import from workspace plugins/* directly. Register built-ins only in src/main/services/plugins/registerBuiltinPlugins.ts."
               }
             ]
@@ -148,7 +148,7 @@
                 "message": "Renderer code must import only @cherrystudio/plugin-sdk or @cherrystudio/plugin-sdk/ui."
               },
               {
-                "regex": "(?:^|\\.\\./)plugins/",
+                "regex": "^(?:(?:\\.\\./){2,})?plugins/",
                 "message": "Core renderer code must not import from workspace plugins/* directly. Register built-ins only in src/renderer/services/plugins/registerBuiltinUiPlugins.ts."
               }
             ]
@@ -216,7 +216,7 @@
                 "message": "Plugins are physically isolated from host internals and sibling implementations. Depend only on @cherrystudio/plugin-sdk public exports or @cherrystudio/plugin-*/contract."
               },
               {
-                "regex": "(?:^|\\.\\./)plugins/",
+                "regex": "^(?:(?:\\.\\./){2,})?plugins/",
                 "message": "Plugins must not import sibling plugins via relative paths."
               }
             ]
