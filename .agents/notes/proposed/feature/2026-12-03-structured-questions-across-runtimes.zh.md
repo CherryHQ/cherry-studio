@@ -8,7 +8,7 @@ Status: proposed
 
 [Issue #20215](https://github.com/CherryHQ/cherry-studio/issues/20215)：用户安装的技能会提出结构化的多选问题，以引导长时间的 Agent 工作流。同一个工作流在 Claude Agent 下渲染为交互式问题（通过其 `AskUserQuestion` 工具），而在 DeepSeek Harness（DSH）下退化为纯文本选项。用户无法判断是技能配置错误，还是所选运行时缺少该交互能力。
 
-相关归属保持不变：`AskUserQuestion` 的校验与语义归 `packages/agent-behavior`（见 [agent-behavior 决策](../architecture/2026-10-18-agent-runtime-package.md)）；各运行时的能力描述归 `src/shared/ai/agentRuntimeCapabilities.ts`（见 [运行时能力决策](../architecture/2026-11-26-desktop-agent-runtime-capabilities.md)）；委派任务中经由父会话路由的结构化问题归 [本地委派决策](2026-11-09-local-agent-delegation.md) 覆盖。但它们都没有声明各运行时的结构化提问支持情况、降级契约以及与 A2UI 的边界。
+相关归属保持不变：`AskUserQuestion` 的校验与语义归 `packages/agent-behavior`（见 [agent-behavior 决策](../architecture/2026-10-18-agent-behavior-package.md)）；各运行时的能力描述归 `src/shared/ai/agentRuntimeCapabilities.ts`（见 [运行时能力决策](../architecture/2026-11-26-desktop-agent-runtime-capabilities.md)）；委派任务中经由父会话路由的结构化问题归 [本地委派决策](2026-11-09-local-agent-delegation.md) 覆盖。但它们都没有声明各运行时的结构化提问支持情况、降级契约以及与 A2UI 的边界。
 
 ## Proposal
 
