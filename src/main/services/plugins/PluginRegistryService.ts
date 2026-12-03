@@ -27,6 +27,8 @@ import {
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { findCommandInShellEnv, findExecutable } from '@main/utils/commandResolver'
+import { getShellEnv } from '@main/utils/shellEnv'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 
 import { getBuiltinServerPlugins } from './registerBuiltinPlugins'
@@ -344,6 +346,14 @@ export class PluginRegistryService extends BaseService {
       persistCache: this.createPersistCacheHandle(pluginId, isStale),
       storage: this.createStorageHandle(pluginId, isStale),
       secrets: this.createSecretsHandle(pluginId, isStale),
+      paths: { data: application.getPath('feature.plugins.data', pluginId) },
+      system: {
+        shellEnv: (signal) => getShellEnv(signal),
+        findExecutable: async (name, signal) => {
+          const env = await getShellEnv(signal)
+          return (await findCommandInShellEnv(name, env, signal)) ?? findExecutable(name, { env })
+        }
+      },
       events: {
         emit: (event, payload, scope) => {
           if (isStale()) return
