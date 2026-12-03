@@ -161,6 +161,12 @@ export const mainResolveAlias = {
   '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),
   '@cherrystudio/web-search/tools/content': resolve('packages/web-search/src/tools/content.ts'),
   '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+  '@cherrystudio/plugin-sdk/server/session': resolve('packages/plugin-sdk/src/server/session/index.ts'),
+  '@cherrystudio/plugin-sdk/server/agent': resolve('packages/plugin-sdk/src/server/agent/index.ts'),
+  '@cherrystudio/plugin-sdk/server/vcs': resolve('packages/plugin-sdk/src/server/vcs/index.ts'),
+  '@cherrystudio/plugin-sdk/server/code-hosting': resolve('packages/plugin-sdk/src/server/codeHosting/index.ts'),
+  '@cherrystudio/plugin-sdk/server': resolve('packages/plugin-sdk/src/server/index.ts'),
+  '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
   '@test-mocks': resolve('tests/__mocks__'),
   '@test-helpers': resolve('tests/helpers')
 }
@@ -411,6 +417,8 @@ const allConfigs: UserConfig = {
         '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
         '@cherrystudio/file-preview/core': resolve('packages/file-preview/src/core.ts'),
         '@cherrystudio/file-preview/react': resolve('packages/file-preview/src/react.ts'),
+        '@cherrystudio/plugin-sdk/ui': resolve('packages/plugin-sdk/src/ui/index.ts'),
+        '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
         '@cherrystudio/ui/icons/providers': resolve('packages/ui/src/components/icons/providers'),
         '@cherrystudio/ui/icons': resolve('packages/ui/src/components/icons'),
         '@cherrystudio/ui': resolve('packages/ui/src'),
