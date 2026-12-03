@@ -74,13 +74,18 @@ describe('GitWorktreeService', () => {
 
   function createService(
     managedRoot: string,
-    overrides: { isSessionBusy?: (sessionId: string) => boolean; getBranchPrefix?: () => string } = {}
+    overrides: {
+      isSessionBusy?: (sessionId: string) => boolean
+      getBranchPrefix?: () => string
+      getAutoCleanDeleteBranch?: () => boolean
+    } = {}
   ): GitWorktreeService {
     BaseService.resetInstances()
     return new GitWorktreeService({
       gitCli,
       getWorktreesRoot: () => managedRoot,
       getBranchPrefix: overrides.getBranchPrefix,
+      getAutoCleanDeleteBranch: overrides.getAutoCleanDeleteBranch ?? (() => false),
       isSessionBusy: overrides.isSessionBusy ?? (() => false),
       onCreateProgress: () => {}
     })
@@ -337,6 +342,110 @@ describe('GitWorktreeService', () => {
 
     expect(await service.autoCleanIfCleanAndPushed(dirtySession.workspaceId)).toBe(false)
     expect(await pathExists(dirtySession.workspace.path)).toBe(true)
+  })
+
+  async function setupPushedRepo(prefix: string) {
+    const root = await createTempDir(prefix)
+    const repo = path.join(root, 'repo')
+    const bareRemote = path.join(root, 'remote.git')
+    const managedRoot = path.join(root, 'worktrees')
+    await mkdir(repo, { recursive: true })
+    await mkdir(managedRoot, { recursive: true })
+    await initCommittedRepo(repo)
+    await gitCli.exec(['init', '--bare', bareRemote], { cwd: root })
+    await gitCli.exec(['remote', 'add', 'origin', bareRemote], { cwd: repo })
+    await gitCli.exec(['push', '-u', 'origin', 'main'], { cwd: repo })
+    return { repo, managedRoot, parentWs: agentWorkspaceService.findOrCreateByPath(repo) }
+  }
+
+  it('bulk cleanup removes safe copies that still have a session, keeps unsafe ones and every branch', async () => {
+    const { repo, managedRoot, parentWs } = await setupPushedRepo('cherry-wt-bulk-')
+    const agentId = seedAgent()
+    const busySessionIds = new Set<string>()
+    const service = createService(managedRoot, { isSessionBusy: (sessionId) => busySessionIds.has(sessionId) })
+    const create = (name: string, branch: string) =>
+      service.createWorktreeSession({
+        agentId,
+        name,
+        workspace: { type: AGENT_WORKSPACE_TYPE.WORKTREE, parentWorkspaceId: parentWs.id, branch }
+      })
+
+    const clean = await create('Clean', 'feat/bulk-clean')
+    const dirty = await create('Dirty', 'feat/bulk-dirty')
+    const unpushed = await create('Unpushed', 'feat/bulk-unpushed')
+    const busy = await create('Busy', 'feat/bulk-busy')
+    await writeFile(path.join(dirty.workspace.path, 'wip.txt'), 'keep me\n')
+    await writeFile(path.join(unpushed.workspace.path, 'done.txt'), 'committed\n')
+    await gitCli.exec(['add', 'done.txt'], { cwd: unpushed.workspace.path })
+    await gitCli.exec(['commit', '-m', 'local only'], { cwd: unpushed.workspace.path })
+    busySessionIds.add(busy.id)
+
+    const result = await service.cleanSafeWorktrees()
+
+    expect(result).toEqual({ removedWorkspaceIds: [clean.workspaceId], keptCount: 3 })
+    expect(await pathExists(clean.workspace.path)).toBe(false)
+    expect(await pathExists(dirty.workspace.path)).toBe(true)
+    expect(await pathExists(unpushed.workspace.path)).toBe(true)
+    expect(await pathExists(busy.workspace.path)).toBe(true)
+    // The session survives and reports its copy as removed.
+    expect(agentSessionService.getById(clean.id).worktree?.removedAt).not.toBeNull()
+    const branches = await gitCli.exec(['branch', '--list', 'feat/bulk-clean'], { cwd: repo })
+    expect(branches.stdout).toContain('feat/bulk-clean')
+  })
+
+  it('idle cleanup only removes copies unused since the threshold', async () => {
+    const { managedRoot, parentWs } = await setupPushedRepo('cherry-wt-idle-')
+    const agentId = seedAgent()
+    const service = createService(managedRoot)
+    const session = await service.createWorktreeSession({
+      agentId,
+      name: 'Recent',
+      workspace: { type: AGENT_WORKSPACE_TYPE.WORKTREE, parentWorkspaceId: parentWs.id, branch: 'feat/idle' }
+    })
+
+    const dayMs = 24 * 60 * 60 * 1000
+    expect(await service.cleanSafeWorktrees({ idleSince: Date.now() - 7 * dayMs })).toEqual({
+      removedWorkspaceIds: [],
+      keptCount: 1
+    })
+    expect(await pathExists(session.workspace.path)).toBe(true)
+
+    // A session used recently keeps a copy that was created long ago.
+    dbh.db
+      .update(agentWorkspaceWorktreeTable)
+      .set({ createdAt: Date.now() - 30 * dayMs })
+      .where(eq(agentWorkspaceWorktreeTable.workspaceId, session.workspaceId))
+      .run()
+    expect((await service.cleanSafeWorktrees({ idleSince: Date.now() - 7 * dayMs })).removedWorkspaceIds).toEqual([])
+
+    dbh.db
+      .update(agentSessionTable)
+      .set({ lastActivityAt: Date.now() - 20 * dayMs })
+      .where(eq(agentSessionTable.id, session.id))
+      .run()
+    expect((await service.cleanSafeWorktrees({ idleSince: Date.now() - 7 * dayMs })).removedWorkspaceIds).toEqual([
+      session.workspaceId
+    ])
+    expect(await pathExists(session.workspace.path)).toBe(false)
+  })
+
+  it('deletes the branch on automatic cleanup only when opted in and only for Cherry-created branches', async () => {
+    const { repo, managedRoot, parentWs } = await setupPushedRepo('cherry-wt-branch-')
+    await gitCli.exec(['branch', 'user/existing'], { cwd: repo })
+    const agentId = seedAgent()
+    const service = createService(managedRoot, { getAutoCleanDeleteBranch: () => true })
+    for (const branch of ['feat/created', 'user/existing']) {
+      await service.createWorktreeSession({
+        agentId,
+        name: branch,
+        workspace: { type: AGENT_WORKSPACE_TYPE.WORKTREE, parentWorkspaceId: parentWs.id, branch }
+      })
+    }
+
+    expect((await service.cleanSafeWorktrees()).removedWorkspaceIds).toHaveLength(2)
+
+    const branches = await gitCli.exec(['branch', '--format=%(refname:short)'], { cwd: repo })
+    expect(branches.stdout.split('\n').filter(Boolean).sort()).toEqual(['main', 'user/existing'])
   })
 
   it('blocks auto-clean when .worktreeinclude copies change and keeps the branch afterward', async () => {

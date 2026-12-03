@@ -740,6 +740,7 @@ export class AgentLifecycleService extends BaseService {
 
   private async autoCleanPurgedWorktrees(workspaceIds: readonly string[]): Promise<void> {
     if (workspaceIds.length === 0) return
+    if (application.get('PreferenceService').get('agent.git.worktree.session_delete_behavior') === 'keep') return
     const worktreeService = application.get('GitWorktreeService')
     for (const workspaceId of workspaceIds) {
       try {

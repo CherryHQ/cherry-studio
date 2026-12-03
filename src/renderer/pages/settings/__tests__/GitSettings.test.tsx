@@ -1,5 +1,5 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +8,7 @@ import type * as CherryStudioUi from '@cherrystudio/ui'
 import { TooltipProvider } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
 import type { GitWorktreeOverview } from '@shared/ipc/schemas/gitWorktree'
 
 import { GitSettings } from '../GitSettings'
@@ -157,5 +158,48 @@ describe('GitSettings', () => {
     await user.click(screen.getByTestId('settings-git-changes-view-select'))
     await user.click(await screen.findByRole('option', { name: 'Flat list' }))
     expect(MockUsePreferenceUtils.getPreferenceValue('agent.git.changes.default_view')).toBe('flat')
+  })
+
+  it('persists the worktree cleanup preferences', async () => {
+    vi.mocked(ipcApi.request).mockResolvedValue({ ...overviewFixture, worktrees: [] })
+    const user = userEvent.setup()
+
+    renderGitSettings()
+    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('git.worktree.overview'))
+
+    await user.click(screen.getByTestId('settings-git-session-delete-select'))
+    await user.click(await screen.findByRole('option', { name: 'Keep the copy' }))
+    expect(MockUsePreferenceUtils.getPreferenceValue('agent.git.worktree.session_delete_behavior')).toBe('keep')
+
+    await user.click(screen.getByTestId('settings-git-idle-clean-select'))
+    await user.click(await screen.findByRole('option', { name: 'After 14 days' }))
+    expect(MockUsePreferenceUtils.getPreferenceValue('agent.git.worktree.auto_clean_idle_days')).toBe(14)
+
+    await user.click(screen.getByTestId('settings-git-auto-delete-branch-switch'))
+    expect(MockUsePreferenceUtils.getPreferenceValue('agent.git.worktree.auto_clean_delete_branch')).toBe(true)
+  })
+
+  it('cleans up safe copies only after confirmation, then reports the outcome and refreshes the list', async () => {
+    let cleaned = false
+    vi.mocked(ipcApi.request).mockImplementation(async (route: string) => {
+      if (route === 'git.worktree.clean_safe') {
+        cleaned = true
+        return { removedWorkspaceIds: ['ws-wt-1'], keptCount: 2 }
+      }
+      return cleaned ? { ...overviewFixture, worktrees: [] } : overviewFixture
+    })
+    const user = userEvent.setup()
+
+    renderGitSettings()
+    await screen.findByTestId('settings-git-worktree-item-ws-wt-1')
+
+    await user.click(screen.getByTestId('settings-git-clean-safe'))
+    expect(cleaned).toBe(false)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Clean up safe copies' }))
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Isolated copies removed: 1, kept: 2'))
+    expect(await screen.findByTestId('settings-git-worktrees-empty')).toBeInTheDocument()
+    expect(screen.getByTestId('settings-git-clean-safe')).toBeDisabled()
   })
 })

@@ -1927,6 +1927,17 @@ export class AgentSessionService {
       .map((row) => row.id)
   }
 
+  getLastActivityAtByWorkspace(workspaceId: string): number | null {
+    const row = application
+      .get('DbService')
+      .getDb()
+      .select({ lastActivityAt: sql<number | null>`max(${sessionsTable.lastActivityAt})` })
+      .from(sessionsTable)
+      .where(eq(sessionsTable.workspaceId, workspaceId))
+      .get()
+    return row?.lastActivityAt ?? null
+  }
+
   listActiveIdsByAgent(agentId: string, options: { sessionTypes?: readonly AgentSessionType[] } = {}): string[] {
     return application
       .get('DbService')

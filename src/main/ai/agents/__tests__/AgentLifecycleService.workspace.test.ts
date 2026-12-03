@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -98,6 +99,7 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     mocks.busyForArchive.mockReturnValue(false)
     mocks.closeSessionForArchive.mockResolvedValue(undefined)
     mocks.autoCleanWorktree.mockClear()
+    MockMainPreferenceServiceUtils.resetMocks()
     root = await mkdtemp(path.join(os.tmpdir(), 'lifecycle-workspace-'))
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
     vi.spyOn(application, 'getPath').mockImplementation((key, filename) =>
@@ -368,6 +370,36 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     await lifecycle.purgeExpiredSessions(Date.now(), 10)
 
     expect(mocks.autoCleanWorktree).toHaveBeenCalledExactlyOnceWith('worktree')
+  })
+
+  it('leaves the worktree alone on the retention purge when copies are set to be kept', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('agent.git.worktree.session_delete_behavior', 'keep')
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({
+        id: 'worktree',
+        name: 'feature',
+        type: 'worktree',
+        path: path.join(root, 'worktrees', 'feature'),
+        orderKey: 'a2'
+      })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'wt-expired',
+        agentId: 'agent',
+        workspaceId: 'worktree',
+        name: 'Expired',
+        orderKey: 'a3',
+        deletedAt: 1
+      })
+      .run()
+
+    await lifecycle.purgeExpiredSessions(Date.now(), 10)
+
+    expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'wt-expired')).get()).toBeUndefined()
+    expect(mocks.autoCleanWorktree).not.toHaveBeenCalled()
   })
 
   it('registers through IPC idempotently without renaming an existing workspace', async () => {

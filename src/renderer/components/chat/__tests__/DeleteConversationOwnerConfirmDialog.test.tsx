@@ -653,6 +653,104 @@ describe('permanent deletion confirmation', () => {
     })
   })
 
+  const worktreeFixture = {
+    workspaceId: 'ws-1',
+    parentWorkspaceId: 'parent-1',
+    repoCommonDir: '/repos/app/.git',
+    branch: 'feature',
+    baseRef: 'main',
+    branchCreatedByCherry: true,
+    includeFiles: [],
+    removedAt: null,
+    createdAt: '2026-12-03T00:00:00.000Z',
+    updatedAt: '2026-12-03T00:00:00.000Z'
+  }
+  const safeInspection = {
+    canRemoveWithoutForce: true,
+    isPushedOrMerged: true,
+    defaultDeleteBranch: true,
+    containedInManagedRoot: true,
+    activeSessionIds: [],
+    isClean: true,
+    dirtyCount: 0,
+    untrackedCount: 0,
+    unpushedCount: 0
+  }
+
+  function renderWorktreeSessionDelete(onConfirm: () => void) {
+    render(
+      <PermanentConversationDeleteDialog
+        target="session"
+        workspace={{ type: 'worktree', path: '/data/Agents/worktrees/ws-1' }}
+        worktree={worktreeFixture}
+        name="Feature"
+        open
+        pending={false}
+        onOpenChange={() => {}}
+        onConfirm={onConfirm}
+      />
+    )
+  }
+
+  it('removes a safe isolated copy without asking when copies are set to be cleaned up', async () => {
+    const user = userEvent.setup()
+    const onConfirm = vi.fn()
+    MockUsePreferenceUtils.setPreferenceValue('agent.git.worktree.session_delete_behavior', 'clean')
+    inspectRemoval.mockResolvedValue(safeInspection)
+
+    renderWorktreeSessionDelete(onConfirm)
+
+    expect(await screen.findByText(/will be removed from disk/)).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+
+    expect(onConfirm).toHaveBeenCalledWith({
+      removeWorktree: true,
+      forceRemoveWorktree: false,
+      deleteWorktreeBranch: false
+    })
+  })
+
+  it('still asks before removing a copy with uncommitted work when copies are set to be cleaned up', async () => {
+    const user = userEvent.setup()
+    const onConfirm = vi.fn()
+    MockUsePreferenceUtils.setPreferenceValue('agent.git.worktree.session_delete_behavior', 'clean')
+    inspectRemoval.mockResolvedValue({
+      ...safeInspection,
+      canRemoveWithoutForce: false,
+      isClean: false,
+      dirtyCount: 2,
+      untrackedCount: 1
+    })
+
+    renderWorktreeSessionDelete(onConfirm)
+
+    expect(await screen.findByRole('checkbox', { name: /Also remove isolated copy/ })).not.toBeChecked()
+    expect(screen.getByText(/2 modified and 1 untracked/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+
+    expect(onConfirm).toHaveBeenCalledWith(undefined)
+  })
+
+  it('keeps the isolated copy without inspecting it when copies are set to be kept', async () => {
+    const user = userEvent.setup()
+    const onConfirm = vi.fn()
+    MockUsePreferenceUtils.setPreferenceValue('agent.git.worktree.session_delete_behavior', 'keep')
+    inspectRemoval.mockClear()
+
+    renderWorktreeSessionDelete(onConfirm)
+
+    expect(screen.getByText(/stays on disk/)).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+
+    expect(onConfirm).toHaveBeenCalledWith(undefined)
+    expect(inspectRemoval).not.toHaveBeenCalled()
+  })
+
   it('does not delete a conversation until the permanent action is confirmed', async () => {
     const user = userEvent.setup()
     const action = vi.fn()

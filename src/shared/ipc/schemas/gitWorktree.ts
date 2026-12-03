@@ -65,6 +65,12 @@ export const GitWorktreeReconcileResultSchema = z.strictObject({
 })
 export type GitWorktreeReconcileResult = z.infer<typeof GitWorktreeReconcileResultSchema>
 
+export const GitWorktreeBulkCleanResultSchema = z.strictObject({
+  removedWorkspaceIds: z.array(z.string()),
+  keptCount: z.number().int().nonnegative()
+})
+export type GitWorktreeBulkCleanResult = z.infer<typeof GitWorktreeBulkCleanResultSchema>
+
 export const GitWorktreeManagedItemSchema = z.strictObject({
   workspaceId: z.string().min(1),
   workspaceName: z.string(),
@@ -143,6 +149,10 @@ export const gitWorktreeRequestSchemas = {
   'git.worktree.reconcile': defineRoute({
     input: z.void(),
     output: GitWorktreeReconcileResultSchema
+  }),
+  'git.worktree.clean_safe': defineRoute({
+    input: z.void(),
+    output: GitWorktreeBulkCleanResultSchema
   }),
   'git.worktree.overview': defineRoute({
     input: z.void(),

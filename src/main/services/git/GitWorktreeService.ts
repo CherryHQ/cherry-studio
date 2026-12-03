@@ -19,6 +19,7 @@ import {
 import { type GitWorktreeErrorCode, gitWorktreeErrorCodes } from '@shared/ipc/errors/gitWorktree'
 import type {
   GitWorktreeBranch,
+  GitWorktreeBulkCleanResult,
   GitWorktreeCreateProgressEvent,
   GitWorktreeCreateProgressStage,
   GitWorktreeManagedItem,
@@ -45,6 +46,8 @@ import {
 
 const logger = loggerService.withContext('GitWorktreeService')
 const STARTUP_RECONCILE_DELAY_MS = 1_500
+const IDLE_CLEAN_INTERVAL_MS = 6 * 60 * 60 * 1_000
+const DAY_MS = 24 * 60 * 60 * 1_000
 
 export type CreateWorktreeAgentSessionDto = Omit<CreateDirectAgentSessionDto, 'workspace'> & {
   workspace: WorktreeWorkspaceSource
@@ -55,6 +58,8 @@ export interface GitWorktreeServiceDeps {
   resolver?: GitExecutableResolver
   getWorktreesRoot?: () => string
   getBranchPrefix?: () => string
+  getAutoCleanIdleDays?: () => number
+  getAutoCleanDeleteBranch?: () => boolean
   isSessionBusy?: (sessionId: string) => boolean
   onCreateProgress?: (event: GitWorktreeCreateProgressEvent) => void
 }
@@ -181,6 +186,8 @@ export class GitWorktreeService extends BaseService {
   private readonly resolver: GitExecutableResolver
   private readonly getWorktreesRoot: () => string
   private readonly getBranchPrefix: () => string
+  private readonly getAutoCleanIdleDays: () => number
+  private readonly getAutoCleanDeleteBranch: () => boolean
   private readonly isSessionBusyFn: (sessionId: string) => boolean
   private readonly onCreateProgressFn: (event: GitWorktreeCreateProgressEvent) => void
   private readonly activeCreations = new Map<
@@ -203,6 +210,12 @@ export class GitWorktreeService extends BaseService {
           return DEFAULT_WORKTREE_BRANCH_PREFIX
         }
       })
+    this.getAutoCleanIdleDays =
+      deps.getAutoCleanIdleDays ??
+      (() => application.get('PreferenceService').get('agent.git.worktree.auto_clean_idle_days'))
+    this.getAutoCleanDeleteBranch =
+      deps.getAutoCleanDeleteBranch ??
+      (() => application.get('PreferenceService').get('agent.git.worktree.auto_clean_delete_branch'))
     this.isSessionBusyFn =
       deps.isSessionBusy ??
       ((sid: string) =>
@@ -217,12 +230,18 @@ export class GitWorktreeService extends BaseService {
 
   protected override onReady(): void {
     const timer = setTimeout(() => {
-      void this.reconcileNow().catch((error) => {
-        logger.warn('Startup Git worktree reconciliation failed', { error })
-      })
+      void this.reconcileNow()
+        .catch((error) => {
+          logger.warn('Startup Git worktree reconciliation failed', { error })
+        })
+        .then(() => this.autoCleanIdleWorktrees())
+        .catch((error) => {
+          logger.warn('Startup idle Git worktree cleanup failed', { error })
+        })
     }, STARTUP_RECONCILE_DELAY_MS)
     timer.unref?.()
     this.registerDisposable(() => clearTimeout(timer))
+    this.registerInterval(() => this.autoCleanIdleWorktrees(), IDLE_CLEAN_INTERVAL_MS)
   }
 
   protected override onStop(): void {
@@ -824,13 +843,54 @@ export class GitWorktreeService extends BaseService {
   /**
    * Auto-clean an unreferenced worktree during bulk permanent session purge ONLY
    * when it is strictly clean and pushed/merged; leaves dirty or unpushed copies
-   * intact so user work is never lost, and never deletes the branch.
+   * intact so user work is never lost. The branch goes only when the user opted in.
    */
   async autoCleanIfCleanAndPushed(workspaceId: string): Promise<boolean> {
     if (agentSessionService.listIdsByWorkspace(workspaceId).length > 0) {
       return false
     }
+    return this.cleanIfSafe(workspaceId)
+  }
 
+  /**
+   * Remove every managed worktree that is clean, pushed or merged, and has no
+   * running turn. With `idleSince`, only copies unused since that time qualify.
+   */
+  async cleanSafeWorktrees(options: { idleSince?: number } = {}): Promise<GitWorktreeBulkCleanResult> {
+    const removedWorkspaceIds: string[] = []
+    let keptCount = 0
+    for (const record of agentWorkspaceWorktreeService.listActive()) {
+      let removed = false
+      if (options.idleSince === undefined || this.lastUsedAt(record) < options.idleSince) {
+        removed = await this.cleanIfSafe(record.workspaceId).catch((error) => {
+          logger.warn('Skipped worktree during bulk cleanup', { workspaceId: record.workspaceId, error })
+          return false
+        })
+      }
+      if (removed) removedWorkspaceIds.push(record.workspaceId)
+      else keptCount++
+    }
+    return { removedWorkspaceIds, keptCount }
+  }
+
+  private lastUsedAt(record: AgentWorkspaceWorktreeEntity): number {
+    const createdAt = Date.parse(record.createdAt)
+    return Math.max(
+      Number.isFinite(createdAt) ? createdAt : 0,
+      agentSessionService.getLastActivityAtByWorkspace(record.workspaceId) ?? 0
+    )
+  }
+
+  private async autoCleanIdleWorktrees(): Promise<void> {
+    const idleDays = this.getAutoCleanIdleDays()
+    if (!(idleDays > 0)) return
+    const { removedWorkspaceIds } = await this.cleanSafeWorktrees({ idleSince: Date.now() - idleDays * DAY_MS })
+    if (removedWorkspaceIds.length > 0) {
+      logger.info('Removed idle Git worktrees', { idleDays, removedWorkspaceIds })
+    }
+  }
+
+  private async cleanIfSafe(workspaceId: string): Promise<boolean> {
     let inspection: GitWorktreeRemovalInspection
     try {
       inspection = await this.inspectRemoval(workspaceId)
@@ -871,7 +931,7 @@ export class GitWorktreeService extends BaseService {
     await this.removeWorktree({
       workspaceId,
       force: false,
-      deleteBranch: false
+      deleteBranch: inspection.branchCreatedByCherry && this.getAutoCleanDeleteBranch()
     })
     return true
   }

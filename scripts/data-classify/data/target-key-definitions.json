@@ -1648,6 +1648,27 @@
       "description": "Default branch prefix when creating a new isolated Git worktree"
     },
     {
+      "targetKey": "agent.git.worktree.session_delete_behavior",
+      "type": "PreferenceTypes.GitWorktreeSessionDeleteBehavior",
+      "defaultValue": "ask",
+      "status": "classified",
+      "description": "What happens to an isolated Git worktree when its session is permanently deleted"
+    },
+    {
+      "targetKey": "agent.git.worktree.auto_clean_idle_days",
+      "type": "number",
+      "defaultValue": 0,
+      "status": "classified",
+      "description": "Days of inactivity before a clean, pushed isolated Git worktree is removed automatically (0 disables)"
+    },
+    {
+      "targetKey": "agent.git.worktree.auto_clean_delete_branch",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Whether automatic worktree cleanup also deletes the branch Cherry Studio created for it"
+    },
+    {
       "targetKey": "agent.git.branch.dirty_switch_behavior",
       "type": "PreferenceTypes.GitDirtySwitchBehavior",
       "defaultValue": "ask",

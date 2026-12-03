@@ -193,9 +193,17 @@ export function PermanentConversationDeleteDialog({
   const [worktreeInspection, setWorktreeInspection] = useState<GitWorktreeRemovalInspection | null>(null)
   const [removeWorktree, setRemoveWorktree] = useState(false)
   const [deleteBranch, setDeleteBranch] = useState(false)
+  const [sessionDeleteBehavior] = usePreference('agent.git.worktree.session_delete_behavior')
+  const [autoCleanDeleteBranch] = usePreference('agent.git.worktree.auto_clean_delete_branch')
+  const keepWorktree = sessionDeleteBehavior === 'keep'
 
   const shouldInspectWorktree = Boolean(
-    open && target === 'session' && workspace?.type === 'worktree' && worktree && worktree.removedAt === null
+    open &&
+    target === 'session' &&
+    workspace?.type === 'worktree' &&
+    worktree &&
+    worktree.removedAt === null &&
+    !keepWorktree
   )
 
   useEffect(() => {
@@ -237,6 +245,14 @@ export function PermanentConversationDeleteDialog({
   const worktreeBlocked = Boolean(
     worktreeInspection && (!worktreeInspection.containedInManagedRoot || worktreeInspection.activeSessionIds.length > 0)
   )
+  // "Clean" never forces: a copy holding unsaved or unpushed work falls back to the explicit choice.
+  const autoRemoveWorktree = Boolean(
+    sessionDeleteBehavior === 'clean' &&
+    worktreeInspection &&
+    !worktreeBlocked &&
+    worktreeInspection.canRemoveWithoutForce &&
+    worktreeInspection.isPushedOrMerged
+  )
 
   return (
     <ConfirmDialog
@@ -263,8 +279,16 @@ export function PermanentConversationDeleteDialog({
                 <p className="text-muted-foreground">
                   {t('agent.worktree.delete_session.already_removed', { branch: worktree.branch })}
                 </p>
+              ) : keepWorktree ? (
+                <p className="text-muted-foreground">
+                  {t('agent.worktree.delete_session.kept', { branch: worktree.branch })}
+                </p>
               ) : inspectingWorktree ? (
                 <p className="text-muted-foreground">{t('common.loading')}</p>
+              ) : autoRemoveWorktree ? (
+                <p className="text-muted-foreground">
+                  {t('agent.worktree.delete_session.auto_removed', { branch: worktree.branch })}
+                </p>
               ) : (
                 <>
                   <div className="flex items-center gap-2">
@@ -323,13 +347,19 @@ export function PermanentConversationDeleteDialog({
       onConfirm={() =>
         runConfirm(() =>
           onConfirm(
-            workspace?.type === 'worktree' && worktree?.removedAt === null && removeWorktree
+            autoRemoveWorktree
               ? {
                   removeWorktree: true,
-                  forceRemoveWorktree: worktreeInspection ? !worktreeInspection.canRemoveWithoutForce : false,
-                  deleteWorktreeBranch: deleteBranch
+                  forceRemoveWorktree: false,
+                  deleteWorktreeBranch: Boolean(autoCleanDeleteBranch && worktree?.branchCreatedByCherry)
                 }
-              : undefined
+              : workspace?.type === 'worktree' && worktree?.removedAt === null && !keepWorktree && removeWorktree
+                ? {
+                    removeWorktree: true,
+                    forceRemoveWorktree: worktreeInspection ? !worktreeInspection.canRemoveWithoutForce : false,
+                    deleteWorktreeBranch: deleteBranch
+                  }
+                : undefined
           )
         )
       }

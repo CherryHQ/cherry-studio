@@ -2,7 +2,17 @@ import { Folder, GitBranch, Loader2, RefreshCw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
+import {
+  Button,
+  ConfirmDialog,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch
+} from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { OpenTargetButton } from '@renderer/components/OpenTarget'
@@ -22,11 +32,16 @@ import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
-import type { GitChangesDefaultView, GitDirtySwitchBehavior } from '@shared/data/preference/preferenceTypes'
+import type {
+  GitChangesDefaultView,
+  GitDirtySwitchBehavior,
+  GitWorktreeSessionDeleteBehavior
+} from '@shared/data/preference/preferenceTypes'
 import type { GitWorktreeManagedItem, GitWorktreeOverview } from '@shared/ipc/schemas/gitWorktree'
 
 const logger = loggerService.withContext('GitSettings')
 const DEFAULT_BRANCH_PREFIX = 'cherry/'
+const IDLE_CLEAN_DAY_OPTIONS = [7, 14, 30]
 
 function normalizeBranchPrefixDraft(raw: string): string {
   const trimmed = raw.trim()
@@ -56,6 +71,9 @@ export function GitSettings() {
   const [dirtyBehavior, setDirtyBehavior] = usePreference('agent.git.branch.dirty_switch_behavior')
   const [changesDefaultView, setChangesDefaultView] = usePreference('agent.git.changes.default_view')
   const [branchPrefix, setBranchPrefix] = usePreference('agent.git.worktree.branch_prefix', { optimistic: false })
+  const [sessionDeleteBehavior, setSessionDeleteBehavior] = usePreference('agent.git.worktree.session_delete_behavior')
+  const [autoCleanIdleDays, setAutoCleanIdleDays] = usePreference('agent.git.worktree.auto_clean_idle_days')
+  const [autoCleanDeleteBranch, setAutoCleanDeleteBranch] = usePreference('agent.git.worktree.auto_clean_delete_branch')
 
   const [branchPrefixDraft, setBranchPrefixDraft] = useState(
     typeof branchPrefix === 'string' && branchPrefix ? branchPrefix : DEFAULT_BRANCH_PREFIX
@@ -66,6 +84,8 @@ export function GitSettings() {
   const [loadingOverview, setLoadingOverview] = useState(true)
   const [overviewError, setOverviewError] = useState<string | null>(null)
   const [cleanupTarget, setCleanupTarget] = useState<GitWorktreeManagedItem | null>(null)
+  const [confirmingCleanSafe, setConfirmingCleanSafe] = useState(false)
+  const [cleaningSafe, setCleaningSafe] = useState(false)
 
   const tRef = useRef(t)
   tRef.current = t
@@ -105,6 +125,24 @@ export function GitSettings() {
       toast.error(formatErrorMessageWithPrefix(error, t('settings.git.worktrees.branch_prefix.save_error')))
     } finally {
       setSavingPrefix(false)
+    }
+  }
+
+  const cleanSafeWorktrees = async () => {
+    setCleaningSafe(true)
+    try {
+      const result = await ipcApi.request('git.worktree.clean_safe')
+      toast.success(
+        t('settings.git.worktrees.clean_safe.result', {
+          removed: result.removedWorkspaceIds.length,
+          kept: result.keptCount
+        })
+      )
+    } catch (error) {
+      toast.error(formatErrorMessageWithPrefix(error, t('settings.git.worktrees.clean_safe.error')))
+    } finally {
+      setCleaningSafe(false)
+      void loadOverview()
     }
   }
 
@@ -288,12 +326,114 @@ export function GitSettings() {
 
         <SettingDivider className="my-3.5" />
 
-        <div className="space-y-3">
-          <div>
-            <SettingRowTitle>
-              {t('settings.git.worktrees.list.title', { count: overview?.worktrees.length ?? 0 })}
+        <SettingRow className="flex-nowrap items-start">
+          <div className="min-w-0 flex-1">
+            <SettingRowTitle id="settings-git-session-delete-title">
+              {t('settings.git.worktrees.session_delete.title')}
             </SettingRowTitle>
-            <SettingDescription>{t('settings.git.worktrees.list.description')}</SettingDescription>
+            <SettingDescription id="settings-git-session-delete-desc">
+              {t('settings.git.worktrees.session_delete.description')}
+            </SettingDescription>
+          </div>
+          <Select
+            value={sessionDeleteBehavior ?? 'ask'}
+            onValueChange={(value) => {
+              void setSessionDeleteBehavior(value as GitWorktreeSessionDeleteBehavior)
+            }}>
+            <SelectTrigger
+              size="sm"
+              data-testid="settings-git-session-delete-select"
+              aria-labelledby="settings-git-session-delete-title"
+              aria-describedby="settings-git-session-delete-desc"
+              className={settingsControlClasses.field}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ask">{t('settings.git.worktrees.session_delete.options.ask')}</SelectItem>
+              <SelectItem value="clean">{t('settings.git.worktrees.session_delete.options.clean')}</SelectItem>
+              <SelectItem value="keep">{t('settings.git.worktrees.session_delete.options.keep')}</SelectItem>
+            </SelectContent>
+          </Select>
+        </SettingRow>
+
+        <SettingDivider className="my-3.5" />
+
+        <SettingRow className="flex-nowrap items-start">
+          <div className="min-w-0 flex-1">
+            <SettingRowTitle id="settings-git-idle-clean-title">
+              {t('settings.git.worktrees.idle_clean.title')}
+            </SettingRowTitle>
+            <SettingDescription id="settings-git-idle-clean-desc">
+              {t('settings.git.worktrees.idle_clean.description')}
+            </SettingDescription>
+          </div>
+          <Select
+            value={String(autoCleanIdleDays ?? 0)}
+            onValueChange={(value) => {
+              void setAutoCleanIdleDays(Number(value))
+            }}>
+            <SelectTrigger
+              size="sm"
+              data-testid="settings-git-idle-clean-select"
+              aria-labelledby="settings-git-idle-clean-title"
+              aria-describedby="settings-git-idle-clean-desc"
+              className={settingsControlClasses.field}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="0">{t('settings.git.worktrees.idle_clean.options.off')}</SelectItem>
+              {IDLE_CLEAN_DAY_OPTIONS.map((days) => (
+                <SelectItem key={days} value={String(days)}>
+                  {t('settings.git.worktrees.idle_clean.options.days', { count: days })}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </SettingRow>
+
+        <SettingDivider className="my-3.5" />
+
+        <SettingRow className="flex-nowrap items-start">
+          <div className="min-w-0 flex-1">
+            <SettingRowTitle id="settings-git-auto-delete-branch-title">
+              {t('settings.git.worktrees.auto_delete_branch.title')}
+            </SettingRowTitle>
+            <SettingDescription id="settings-git-auto-delete-branch-desc">
+              {t('settings.git.worktrees.auto_delete_branch.description')}
+            </SettingDescription>
+          </div>
+          <Switch
+            checked={autoCleanDeleteBranch ?? false}
+            data-testid="settings-git-auto-delete-branch-switch"
+            aria-labelledby="settings-git-auto-delete-branch-title"
+            aria-describedby="settings-git-auto-delete-branch-desc"
+            onCheckedChange={(checked) => {
+              void setAutoCleanDeleteBranch(checked)
+            }}
+          />
+        </SettingRow>
+
+        <SettingDivider className="my-3.5" />
+
+        <div className="space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <SettingRowTitle>
+                {t('settings.git.worktrees.list.title', { count: overview?.worktrees.length ?? 0 })}
+              </SettingRowTitle>
+              <SettingDescription>{t('settings.git.worktrees.list.description')}</SettingDescription>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={cleaningSafe || !overview || overview.worktrees.length === 0}
+              data-testid="settings-git-clean-safe"
+              onClick={() => setConfirmingCleanSafe(true)}
+              className="shrink-0">
+              {cleaningSafe && <Loader2 size={14} aria-hidden className="mr-1.5 animate-spin" />}
+              {t('settings.git.worktrees.clean_safe.action')}
+            </Button>
           </div>
 
           {!overview || overview.worktrees.length === 0 ? (
@@ -348,6 +488,18 @@ export function GitSettings() {
           )}
         </div>
       </SettingGroup>
+
+      <ConfirmDialog
+        open={confirmingCleanSafe}
+        title={t('settings.git.worktrees.clean_safe.confirm_title')}
+        description={t('settings.git.worktrees.clean_safe.confirm_description')}
+        confirmText={t('settings.git.worktrees.clean_safe.action')}
+        cancelText={t('common.cancel')}
+        onOpenChange={setConfirmingCleanSafe}
+        onConfirm={() => {
+          void cleanSafeWorktrees()
+        }}
+      />
 
       <WorktreeCleanupDialog
         open={cleanupTarget !== null}
