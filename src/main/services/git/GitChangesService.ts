@@ -78,7 +78,7 @@ export interface GitChangesServiceDeps {
   isSessionBusy?: (sessionId: string) => boolean
   resolveWorkspace?: (workspaceId: string) => AgentWorkspaceEntity
   listSessionIdsByWorkspace?: (workspaceId: string) => string[]
-  updateWorktreeBranch?: (workspaceId: string, branch: string) => void
+  updateWorktreeBranch?: (workspaceId: string, branch: string, branchCreatedByCherry: boolean) => void
   generateText?: (input: GitChangesGenerateTextInput) => Promise<string>
 }
 
@@ -225,7 +225,7 @@ export class GitChangesService {
   private readonly isSessionBusyFn: (sessionId: string) => boolean
   private readonly resolveWorkspaceFn: (workspaceId: string) => AgentWorkspaceEntity
   private readonly listSessionIdsFn: (workspaceId: string) => string[]
-  private readonly updateWorktreeBranchFn: (workspaceId: string, branch: string) => void
+  private readonly updateWorktreeBranchFn: (workspaceId: string, branch: string, branchCreatedByCherry: boolean) => void
   private readonly generateTextFn: (input: GitChangesGenerateTextInput) => Promise<string>
   private readonly workspaceLocks = new KeyedMutex()
 
@@ -243,7 +243,8 @@ export class GitChangesService {
     this.listSessionIdsFn = deps.listSessionIdsByWorkspace ?? ((id) => agentSessionService.listIdsByWorkspace(id))
     this.updateWorktreeBranchFn =
       deps.updateWorktreeBranch ??
-      ((workspaceId, branch) => agentWorkspaceWorktreeService.updateBranch(workspaceId, branch))
+      ((workspaceId, branch, branchCreatedByCherry) =>
+        agentWorkspaceWorktreeService.updateBranch(workspaceId, branch, branchCreatedByCherry))
     this.generateTextFn = deps.generateText ?? defaultGenerateText
   }
 
@@ -949,11 +950,15 @@ export class GitChangesService {
         await this.git.exec(['switch', '--track', remoteMatch.name], { cwd: ctx.repoRoot })
       }
 
+      // `git switch --track origin/x` checks out local `x`; persist the real HEAD, not the requested ref.
+      const headBranch = (await this.git.exec(['symbolic-ref', '--short', 'HEAD'], { cwd: ctx.repoRoot })).stdout.trim()
+      const resolvedBranch = headBranch || branchName
+
       if (ctx.workspace.type === AGENT_WORKSPACE_TYPE.WORKTREE) {
-        this.updateWorktreeBranchFn(ctx.workspace.id, branchName)
+        this.updateWorktreeBranchFn(ctx.workspace.id, resolvedBranch, created)
       }
 
-      return { branch: branchName, created }
+      return { branch: resolvedBranch, created }
     })
   }
 }

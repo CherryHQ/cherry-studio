@@ -389,7 +389,10 @@ describe('GitChangesService', () => {
 
     const created = await service.switchBranch({ workspaceId: ws.id, branch: 'feat/new', create: true })
     expect(created).toEqual({ branch: 'feat/new', created: true })
-    expect(agentWorkspaceWorktreeService.getByWorkspaceId(ws.id)?.branch).toBe('feat/new')
+    expect(agentWorkspaceWorktreeService.getByWorkspaceId(ws.id)).toMatchObject({
+      branch: 'feat/new',
+      branchCreatedByCherry: true
+    })
 
     await expect(service.switchBranch({ workspaceId: ws.id, branch: 'feat/new', create: true })).rejects.toMatchObject({
       code: gitChangesErrorCodes.GIT_CHANGES_BRANCH_EXISTS
@@ -397,6 +400,23 @@ describe('GitChangesService', () => {
 
     const switchedBack = await service.switchBranch({ workspaceId: ws.id, branch: 'main' })
     expect(switchedBack).toEqual({ branch: 'main', created: false })
-    expect(agentWorkspaceWorktreeService.getByWorkspaceId(ws.id)?.branch).toBe('main')
+    expect(agentWorkspaceWorktreeService.getByWorkspaceId(ws.id)).toMatchObject({
+      branch: 'main',
+      branchCreatedByCherry: false
+    })
+
+    // A remote-tracking switch checks out a local branch: store that name, not the remote ref, and drop ownership.
+    const bareDir = await createTempDir('cherry-changes-bare-')
+    await gitCli.exec(['init', '--bare', bareDir], { cwd: os.tmpdir() })
+    await gitCli.exec(['remote', 'add', 'origin', bareDir], { cwd: repoDir })
+    await gitCli.exec(['push', 'origin', 'main', 'feat/new'], { cwd: repoDir })
+    await gitCli.exec(['branch', '-D', 'feat/new'], { cwd: repoDir })
+
+    const remoteSwitch = await service.switchBranch({ workspaceId: ws.id, branch: 'origin/feat/new' })
+    expect(remoteSwitch).toEqual({ branch: 'feat/new', created: false })
+    expect(agentWorkspaceWorktreeService.getByWorkspaceId(ws.id)).toMatchObject({
+      branch: 'feat/new',
+      branchCreatedByCherry: false
+    })
   })
 })
