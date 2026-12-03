@@ -1133,7 +1133,7 @@ const commandCodeFetcher: ModelFetcher = {
           name: m.name || m.id,
           ownedBy: m.owned_by,
           ...(m.context_length ? { contextWindow: m.context_length } : {}),
-          endpointTypes: resolveCommandCodeChatEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
+          endpointTypes: resolveDeclaredChatEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
         })
       })
     )
