@@ -52,6 +52,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   private unattendedDenial?: string
   private context?: AgentSessionContextRow
   private confirmedContextId?: string
+  private turnHasProductInput = false
   private nativeThreadId?: string
   private activeSource?: LocalSource
   private contentPart?: { type: 'text' | 'reasoning'; part: number }
@@ -169,8 +170,8 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     return true
   }
 
-  private confirmPendingAdmission() {
-    if (!this.context || !this.context.nativeThreadId) return
+  private confirmPendingAdmission(admittedProductInput = this.turnHasProductInput) {
+    if (!admittedProductInput || !this.context || !this.context.nativeThreadId) return
     if (
       this.confirmedContextId === this.context.id &&
       this.context.status === 'active' &&
@@ -195,6 +196,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       bindNativeInput(this.sessionId, this.context.id, input.message)
     this.activeSource = this.openSource()
     this.active = true
+    this.turnHasProductInput = typeof input !== 'string'
     this.unattendedDenial = undefined
     this.turnAbort = new AbortController()
     this.turnDone = new Promise((resolve) => {
@@ -261,14 +263,16 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   }
   protected finish(error?: unknown, finishReason: FinishReason | 'cancelled' = 'stop', publish = true) {
     if (!this.active) return
+    const admittedProductInput = this.turnHasProductInput
     this.active = false
+    this.turnHasProductInput = false
     this.turnAbort.abort()
     this.completeTurn?.()
     this.endContent()
     this.tools.clear()
     this.activeSource = undefined
     if (!publish) return
-    if (!error) this.confirmPendingAdmission()
+    if (!error) this.confirmPendingAdmission(admittedProductInput)
     if (!error && finishReason !== 'cancelled' && this.unattendedDenial) error = new Error(this.unattendedDenial)
     if (error) this.events.push({ type: 'error', error })
     else {

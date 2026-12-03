@@ -784,3 +784,121 @@ it('supersedes a prior Claude root only after a real post-/clear local prompt is
   expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
   expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
 })
+
+it('keeps a prior Claude transcript claimed through post-/clear Codex /review until a prompt is admitted', async () => {
+  await service._doInit()
+  setup('codex')
+  const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
+  const hClaude = agentSessionContextService.bindContext(
+    prepareClaudeBranch('session', '', 'cc-before-review', rootId).id,
+    'cc-before-review'
+  )
+  agentSessionContextService.activateContextTx(dbh.db, hClaude.id, 'cc-before-review')
+  const u1 = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: rootId,
+    contextId: hClaude.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'before clear' }] } }
+  })
+  const a1 = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: u1.id,
+    contextId: hClaude.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'claude reply' }] } }
+  })
+  const clearMsg = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: a1.id,
+    message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+  })
+  agentSessionMessageService.selectBranch('session', clearMsg.id)
+
+  MockApplicationUtils.setService('AiStreamManager', {
+    startRuntimeTurn: (turnInput: {
+      topicId: string
+      request: { messageId?: string; runtime?: { kind: string; sessionId: string; turnId: string } }
+      abortController?: AbortController
+      listeners: Array<{
+        onDone?: (result: {
+          status: 'success'
+          isTopicDone: true
+          finalMessage: { id: string; role: 'assistant'; parts: Array<{ type: 'text'; text: string }> }
+        }) => Promise<void> | void
+      }>
+    }) => {
+      void (async () => {
+        const runtime = turnInput.request.runtime
+        if (!runtime || runtime.kind !== 'agent-session') return
+        const { stream } = service.openTurnStream({
+          sessionId: runtime.sessionId,
+          turnId: runtime.turnId,
+          signal: turnInput.abortController?.signal ?? new AbortController().signal
+        })
+        for await (const event of stream) {
+          if (event.type === 'error') throw event.error
+        }
+        for (const listener of turnInput.listeners) {
+          await listener.onDone?.({
+            status: 'success',
+            isTopicDone: true,
+            finalMessage: {
+              id: turnInput.request.messageId!,
+              role: 'assistant',
+              parts: [{ type: 'text', text: 'review output' }]
+            }
+          })
+        }
+      })()
+      return { topicId: turnInput.topicId }
+    }
+  })
+
+  await service.refreshSessionCommands('session')
+  await expect(service.runSlashCommand('session', '/review', undefined, undefined, 'review')).resolves.toMatchObject({
+    accepted: true
+  })
+  await vi.waitFor(() => expect(events).toContainEqual({ type: 'autonomous-turn-state', state: 'finished' }))
+  await vi.waitFor(() => expect(service.isSessionBusy('session')).toBe(false))
+  expect((await readAcpRequests()).some(({ method }) => method === 'review/start')).toBe(true)
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-review')).toBe(true)
+
+  const userMessage = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: clearMsg.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first codex prompt' }] } }
+  })
+  const assistant = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: userMessage.id,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const turn = service.beginTurn({
+    sessionId: 'session',
+    topicId: buildAgentSessionTopicId('session'),
+    agentId: 'agent',
+    agentType: 'local',
+    modelId: 'runtime:agent',
+    assistantMessageId: assistant.id,
+    userMessage
+  })
+  const { stream } = service.openTurnStream({
+    sessionId: 'session',
+    turnId: turn.turnId,
+    signal: turn.abortController.signal
+  })
+  for await (const event of stream) {
+    if (event.type === 'error') throw event.error
+  }
+  for (const listener of turn.listeners) {
+    await listener.onDone?.({
+      status: 'success',
+      isTopicDone: true,
+      finalMessage: { id: assistant.id, role: 'assistant', parts: [{ type: 'text', text: 'codex reply' }] }
+    })
+  }
+
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-review')).toBe(false)
+  expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
+})
