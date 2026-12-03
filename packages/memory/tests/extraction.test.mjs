@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { ExtractionQueue, extractAndSave } from '../dist/index.mjs'
+import { ExtractionQueue, extractAndSave, reviseMemory } from '../dist/index.mjs'
 import { fixture } from './host.mjs'
 
 export const model = {
@@ -61,6 +61,58 @@ void test('alternative Markdown list markers preserve exact duplicate detection'
     assert.equal((await store.read(access, 'MEMORY.md')).content, null)
   }
 })
+for (const action of ['add', 'correct']) {
+  void test('retired dated additions do not interfere with a separate ' + action, async () => {
+    const { store, access, files, approve } = fixture()
+    const text = 'I currently prefer tea'
+    const anchored = text + ' (stated: 2025-03-15)'
+    const source = { kind: 'chat', conversationId: 'c', messageId: 'u', sourceVersion: '1' }
+    const createdAt = Date.UTC(2025, 2, 15)
+    const history = reviseMemory(
+      '- ' + anchored + '\n- I prefer mornings\n',
+      [
+        {
+          quote: anchored,
+          text: 'I prefer water',
+          reason: 'changed',
+          recordedAt: new Date(createdAt).toISOString(),
+          sources: [source]
+        }
+      ],
+      () => 'revision'
+    )
+    files.set('MEMORY.md', new TextEncoder().encode(history))
+    const response = JSON.parse((await model.generate()).text)
+    const fresh = response.candidates[0]
+    fresh.text = 'I prefer evenings'
+    fresh.evidence[0].quote = fresh.text
+    response.candidates.unshift({ ...fresh, text, evidence: [{ messageId: 'u', quote: text }] })
+    if (action === 'correct') {
+      Object.assign(fresh, {
+        action,
+        correction: 'changed',
+        existing: [{ path: 'MEMORY.md', quote: 'I prefer mornings' }]
+      })
+    }
+    const messages = [{ id: 'u', version: '1', role: 'user', createdAt, text: text + '. ' + fresh.text }]
+    const { proposal } = await extractAndSave(
+      store,
+      access,
+      { kind: 'chat', conversationId: 'c', hash: 'v', timeZone: 'UTC', messages },
+      { ...model, generate: async () => ({ finishReason: 'stop', text: JSON.stringify(response) }) },
+      new AbortController().signal,
+      async () => {},
+      approve
+    )
+    assert.deepEqual(
+      proposal.candidates.map(({ action }) => action),
+      ['insufficient', action]
+    )
+    const { content } = await store.read(access, 'MEMORY.md')
+    assert.ok(content.includes('- ' + JSON.stringify(fresh.text)))
+    assert.ok(!content.includes('- ' + JSON.stringify(anchored)))
+  })
+}
 void test('ordinary restart resumes registered turns at local 21:00', async () => {
   let saved,
     at = new Date(2025, 0, 1, 20, 59).getTime()
