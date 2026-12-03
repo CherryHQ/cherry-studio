@@ -468,4 +468,32 @@ describe('subscription usage caching and backoff', () => {
     await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(recovered)
     expect(mocks.readCursorQuota).toHaveBeenCalledTimes(4)
   })
+
+  it('records a deadline timeout as a failure so backoff applies and the last snapshot survives', async () => {
+    const agent = createCursorAgent('cursor-deadline')
+    const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
+    mocks.readCursorQuota.mockResolvedValueOnce(snapshot).mockImplementation(
+      (signal: AbortSignal) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+    )
+
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+
+    vi.advanceTimersByTime(5 * 60_000)
+    const timedOut = quotaService.readSubscriptionUsage(agent.id)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await expect(timedOut).resolves.toEqual(snapshot)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+
+    // The timeout must start a fresh 30s backoff instead of allowing an immediate re-probe.
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+
+    vi.advanceTimersByTime(30_000)
+    mocks.readCursorQuota.mockResolvedValueOnce(snapshot)
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(3)
+  })
 })
