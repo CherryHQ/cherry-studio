@@ -1641,6 +1641,7 @@
   "deviceConnections.pairing.requiresRunning": "เปิดการเข้าถึงผ่าน LAN เพื่อจับคู่อุปกรณ์",
   "deviceConnections.pairing.title": "จับคู่โทรศัพท์",
   "deviceConnections.relay.address": "ที่อยู่เซิร์ฟเวอร์ Relay",
+  "deviceConnections.relay.customize": "ปรับแต่ง",
   "deviceConnections.relay.enable": "เปิด Cherry Relay",
   "deviceConnections.relay.invalid": "ป้อนที่อยู่ HTTPS โดยไม่มีพาธ พารามิเตอร์การค้นหา หรือข้อมูลรับรอง",
   "deviceConnections.relay.mode": "ประเภทการเชื่อมต่อ",

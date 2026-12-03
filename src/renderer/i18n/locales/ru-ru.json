@@ -1665,6 +1665,7 @@
   "deviceConnections.pairing.requiresRunning": "Разрешите сетевой доступ для сопряжения устройств.",
   "deviceConnections.pairing.title": "Привязать телефон",
   "deviceConnections.relay.address": "Адрес сервера Relay",
+  "deviceConnections.relay.customize": "Настроить",
   "deviceConnections.relay.enable": "Включить Cherry Relay",
   "deviceConnections.relay.invalid": "Введите HTTPS-адрес без пути, параметров запроса и учётных данных.",
   "deviceConnections.relay.mode": "Тип подключения",

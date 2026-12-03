@@ -1641,6 +1641,7 @@
   "deviceConnections.pairing.requiresRunning": "请先允许网络访问，再配对设备。",
   "deviceConnections.pairing.title": "配对手机",
   "deviceConnections.relay.address": "Relay 服务地址",
+  "deviceConnections.relay.customize": "自定义",
   "deviceConnections.relay.enable": "开启 Cherry Relay",
   "deviceConnections.relay.invalid": "请输入 HTTPS 服务地址，不包含路径、查询参数或凭据。",
   "deviceConnections.relay.mode": "连接类型",

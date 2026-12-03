@@ -1643,6 +1643,7 @@
   "deviceConnections.pairing.requiresRunning": "Permite accesul prin rețea pentru a asocia dispozitive.",
   "deviceConnections.pairing.title": "Asociază un telefon",
   "deviceConnections.relay.address": "Adresa serverului Relay",
+  "deviceConnections.relay.customize": "Personalizează",
   "deviceConnections.relay.enable": "Activează Cherry Relay",
   "deviceConnections.relay.invalid": "Introduceți o origine HTTPS fără cale, parametri de interogare sau date de autentificare.",
   "deviceConnections.relay.mode": "Tip de conexiune",

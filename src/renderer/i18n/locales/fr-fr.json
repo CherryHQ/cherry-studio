@@ -1641,6 +1641,7 @@
   "deviceConnections.pairing.requiresRunning": "Autorisez l’accès réseau pour appairer des appareils.",
   "deviceConnections.pairing.title": "Associer un téléphone",
   "deviceConnections.relay.address": "Adresse du serveur Relay",
+  "deviceConnections.relay.customize": "Personnaliser",
   "deviceConnections.relay.enable": "Activer Cherry Relay",
   "deviceConnections.relay.invalid": "Saisissez une origine HTTPS sans chemin, paramètres de requête ni identifiants.",
   "deviceConnections.relay.mode": "Type de connexion",

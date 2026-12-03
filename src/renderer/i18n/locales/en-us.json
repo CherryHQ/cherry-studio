@@ -1641,6 +1641,7 @@
   "deviceConnections.pairing.requiresRunning": "Allow network access to pair devices.",
   "deviceConnections.pairing.title": "Pair a phone",
   "deviceConnections.relay.address": "Relay server address",
+  "deviceConnections.relay.customize": "Customize",
   "deviceConnections.relay.enable": "Enable Cherry Relay",
   "deviceConnections.relay.invalid": "Enter an HTTPS origin without a path, query or credentials.",
   "deviceConnections.relay.mode": "Connection type",

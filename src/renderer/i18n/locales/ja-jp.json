@@ -1641,6 +1641,7 @@
   "deviceConnections.pairing.requiresRunning": "デバイスをペアリングするには、ネットワークアクセスを許可してください。",
   "deviceConnections.pairing.title": "スマートフォンをペアリング",
   "deviceConnections.relay.address": "Relay サーバーのアドレス",
+  "deviceConnections.relay.customize": "カスタマイズ",
   "deviceConnections.relay.enable": "Cherry Relay を有効にする",
   "deviceConnections.relay.invalid": "パス、クエリパラメーター、認証情報を含まない HTTPS オリジンを入力してください。",
   "deviceConnections.relay.mode": "接続方式",

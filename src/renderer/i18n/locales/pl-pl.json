@@ -1665,6 +1665,7 @@
   "deviceConnections.pairing.requiresRunning": "Zezwól na dostęp sieciowy, aby parować urządzenia.",
   "deviceConnections.pairing.title": "Sparuj telefon",
   "deviceConnections.relay.address": "Adres serwera Relay",
+  "deviceConnections.relay.customize": "Dostosuj",
   "deviceConnections.relay.enable": "Włącz Cherry Relay",
   "deviceConnections.relay.invalid": "Podaj adres HTTPS bez ścieżki, parametrów zapytania ani danych uwierzytelniających.",
   "deviceConnections.relay.mode": "Typ połączenia",

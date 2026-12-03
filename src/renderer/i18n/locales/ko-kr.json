@@ -1641,6 +1641,7 @@
   "deviceConnections.pairing.requiresRunning": "기기를 페어링하려면 네트워크 접근을 허용하세요.",
   "deviceConnections.pairing.title": "휴대폰 페어링",
   "deviceConnections.relay.address": "Relay 서버 주소",
+  "deviceConnections.relay.customize": "사용자 지정",
   "deviceConnections.relay.enable": "Cherry Relay 켜기",
   "deviceConnections.relay.invalid": "경로, 쿼리 또는 인증 정보가 없는 HTTPS 주소를 입력하세요.",
   "deviceConnections.relay.mode": "연결 유형",

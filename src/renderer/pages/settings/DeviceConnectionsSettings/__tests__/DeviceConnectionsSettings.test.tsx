@@ -114,9 +114,8 @@ afterAll(() => {
 })
 
 async function openDirectSettings(user: ReturnType<typeof userEvent.setup>) {
-  const name = enUS['deviceConnections.relay.settings']
-  if (!screen.queryByRole('dialog', { name })) {
-    await user.click(screen.getByRole('button', { name }))
+  if (!screen.queryByRole('dialog', { name: enUS['deviceConnections.relay.settings'] })) {
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.relay.customize'] }))
   }
   const direct = screen.getByRole('button', { name: enUS['deviceConnections.lan.title'] })
   if (direct.getAttribute('aria-expanded') !== 'true') await user.click(direct)
@@ -135,7 +134,7 @@ describe('DeviceConnectionsSettings', () => {
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', false)
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'custom')
     render(<DeviceConnectionsSettings />)
-    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.relay.settings'] }))
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.relay.customize'] }))
     const settings = within(screen.getByRole('dialog', { name: enUS['deviceConnections.relay.settings'] }))
     const address = settings.getByRole('textbox', { name: enUS['deviceConnections.relay.address'] })
     await user.type(address, origin)
@@ -144,7 +143,7 @@ describe('DeviceConnectionsSettings', () => {
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(origin)
     )
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)
-    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.relay.settings'] }))
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.relay.customize'] }))
     const reopened = within(screen.getByRole('dialog', { name: enUS['deviceConnections.relay.settings'] }))
     await user.click(reopened.getByRole('switch', { name: enUS['deviceConnections.relay.title'] }))
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)
@@ -160,10 +159,10 @@ describe('DeviceConnectionsSettings', () => {
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', '')
     const user = userEvent.setup()
     const { rerender } = render(<DeviceConnectionsSettings />)
-    expect(screen.queryByRole('button', { name: enUS['deviceConnections.relay.settings'] })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: enUS['deviceConnections.relay.customize'] })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] }))
     rerender(<DeviceConnectionsSettings />)
-    const configure = screen.getByRole('button', { name: enUS['deviceConnections.relay.settings'] })
+    const configure = screen.getByRole('button', { name: enUS['deviceConnections.relay.customize'] })
     await user.click(configure)
     const settings = within(screen.getByRole('dialog', { name: enUS['deviceConnections.relay.settings'] }))
     await user.click(settings.getByRole('radio', { name: enUS['deviceConnections.relay.self_hosted'] }))

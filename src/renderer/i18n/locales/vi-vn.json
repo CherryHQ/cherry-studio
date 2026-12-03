@@ -1641,6 +1641,7 @@
   "deviceConnections.pairing.requiresRunning": "Cho phép truy cập mạng để ghép đôi thiết bị.",
   "deviceConnections.pairing.title": "Ghép đôi điện thoại",
   "deviceConnections.relay.address": "Địa chỉ máy chủ Relay",
+  "deviceConnections.relay.customize": "Tùy chỉnh",
   "deviceConnections.relay.enable": "Bật Cherry Relay",
   "deviceConnections.relay.invalid": "Nhập địa chỉ gốc HTTPS không chứa đường dẫn, tham số truy vấn hoặc thông tin xác thực.",
   "deviceConnections.relay.mode": "Loại kết nối",

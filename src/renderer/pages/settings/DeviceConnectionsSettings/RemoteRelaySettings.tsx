@@ -121,7 +121,7 @@ export function RemoteRelaySettings({
           <Button onClick={() => void startCherryCloudSubscription()}>{t('deviceConnections.relay.view_plans')}</Button>
         )}
         <Button size="sm" variant="ghost" disabled={saving} onClick={() => openSettings()}>
-          {t('deviceConnections.relay.settings')}
+          {t('deviceConnections.relay.customize')}
         </Button>
       </div>
       <Dialog

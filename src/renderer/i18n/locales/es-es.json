@@ -1641,6 +1641,7 @@
   "deviceConnections.pairing.requiresRunning": "Permite el acceso a la red para vincular dispositivos.",
   "deviceConnections.pairing.title": "Vincular un teléfono",
   "deviceConnections.relay.address": "Dirección del servidor Relay",
+  "deviceConnections.relay.customize": "Personalizar",
   "deviceConnections.relay.enable": "Activar Cherry Relay",
   "deviceConnections.relay.invalid": "Introduce un origen HTTPS sin ruta, parámetros de consulta ni credenciales.",
   "deviceConnections.relay.mode": "Tipo de conexión",

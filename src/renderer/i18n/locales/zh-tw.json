@@ -1641,6 +1641,7 @@
   "deviceConnections.pairing.requiresRunning": "請先允許網路存取，再配對裝置。",
   "deviceConnections.pairing.title": "配對手機",
   "deviceConnections.relay.address": "Relay 服務位址",
+  "deviceConnections.relay.customize": "自訂",
   "deviceConnections.relay.enable": "開啟 Cherry Relay",
   "deviceConnections.relay.invalid": "請輸入 HTTPS 服務位址，不含路徑、查詢參數或憑證。",
   "deviceConnections.relay.mode": "連線類型",

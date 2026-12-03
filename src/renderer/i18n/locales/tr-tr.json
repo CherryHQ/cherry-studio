@@ -1641,6 +1641,7 @@
   "deviceConnections.pairing.requiresRunning": "Cihazları eşleştirmek için ağ erişimine izin verin.",
   "deviceConnections.pairing.title": "Telefon eşleştir",
   "deviceConnections.relay.address": "Relay sunucu adresi",
+  "deviceConnections.relay.customize": "Özelleştir",
   "deviceConnections.relay.enable": "Cherry Relay’i etkinleştir",
   "deviceConnections.relay.invalid": "Yol, sorgu parametresi veya kimlik bilgisi içermeyen bir HTTPS adresi girin.",
   "deviceConnections.relay.mode": "Bağlantı türü",

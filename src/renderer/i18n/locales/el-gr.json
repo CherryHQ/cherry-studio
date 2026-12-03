@@ -1641,6 +1641,7 @@
   "deviceConnections.pairing.requiresRunning": "Επιτρέψτε την πρόσβαση δικτύου για σύζευξη συσκευών.",
   "deviceConnections.pairing.title": "Σύζευξη τηλεφώνου",
   "deviceConnections.relay.address": "Διεύθυνση διακομιστή Relay",
+  "deviceConnections.relay.customize": "Προσαρμογή",
   "deviceConnections.relay.enable": "Ενεργοποίηση Cherry Relay",
   "deviceConnections.relay.invalid": "Εισαγάγετε μια διεύθυνση HTTPS χωρίς διαδρομή, παραμέτρους ερωτήματος ή διαπιστευτήρια.",
   "deviceConnections.relay.mode": "Τύπος σύνδεσης",
