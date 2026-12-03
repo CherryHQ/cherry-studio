@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
+import { useCommandHandler } from '@renderer/hooks/command'
 import type * as ExternalOpenTargetServiceModule from '@renderer/services/externalOpenTargetService'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -67,7 +68,11 @@ vi.mock('@renderer/hooks/useCodeStyle', () => ({
 }))
 
 vi.mock('@renderer/components/FilePreview', () => ({
-  FilePreview: ({ filePath }: { filePath: string }) => <div data-testid="file-preview">{filePath}</div>,
+  FilePreview: ({ filePath }: { filePath: string }) => (
+    <div data-testid="file-preview" tabIndex={-1}>
+      {filePath}
+    </div>
+  ),
   hasRenderedFilePreview: (filePath: string) => /\.(md|html?|svg)$/.test(filePath),
   FilePreviewModeToolbarPortalHost: () => null,
   FilePreviewModeToolbarPortalProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>
@@ -271,6 +276,7 @@ function renderHarness(props: {
 describe('ArtifactPane Context Menu Integration', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    for (const key of Object.keys(mocks.preferenceValues)) delete mocks.preferenceValues[key]
     mocks.preferenceValues['menu.presentation_mode'] = 'cherry'
     mocks.listOpenTargets.mockResolvedValue({
       targetPath: '/tmp/workspace/README.md',
@@ -299,6 +305,209 @@ describe('ArtifactPane Context Menu Integration', () => {
 
   afterEach(() => {
     cleanup()
+  })
+
+  describe('Files pane shortcuts', () => {
+    const workspacePath = '/tmp/workspace'
+    const a = { workspacePath, filePath: 'a.md' }
+    const b = { workspacePath, filePath: 'b.md' }
+    const c = { workspacePath, filePath: 'c.md' }
+    const closeTab = { key: 'w', code: 'KeyW', metaKey: true }
+    const reboundClose = { key: 'w', code: 'KeyW', ctrlKey: true, shiftKey: true }
+    const closeFile = { key: 'j', code: 'KeyJ', ctrlKey: true, shiftKey: true }
+    const closeOthers = { key: 'k', code: 'KeyK', ctrlKey: true, shiftKey: true }
+    const closeAll = { key: 'l', code: 'KeyL', ctrlKey: true, shiftKey: true }
+
+    async function pressShortcut(chord: KeyboardEventInit) {
+      const event = new KeyboardEvent('keydown', { ...chord, bubbles: true, cancelable: true })
+      const target = document.activeElement
+      expect(target).toBeInstanceOf(HTMLElement)
+      await act(async () => {
+        target?.dispatchEvent(event)
+      })
+      return event.defaultPrevented
+    }
+
+    function assignFileShortcuts() {
+      mocks.preferenceValues['preview.tab.close'] = { binding: ['Ctrl', 'Shift', 'J'], enabled: true }
+      mocks.preferenceValues['preview.tab.close_others'] = { binding: ['Ctrl', 'Shift', 'K'], enabled: true }
+      mocks.preferenceValues['preview.tab.close_all'] = { binding: ['Ctrl', 'Shift', 'L'], enabled: true }
+    }
+
+    function renderShortcutHarness(
+      initialTabs: ArtifactPaneFileSelection[] = [a, b],
+      initialActive: ArtifactPaneFileSelection | null = initialTabs.at(-1) ?? null
+    ) {
+      const onOuterClose = vi.fn()
+      const model = createMockModel()
+      model.filteredTree = [{ id: 'tree.md', name: 'tree.md', kind: 'file', path: 'tree.md' }]
+
+      function FilesAndConversation() {
+        useCommandHandler('tab.close', onOuterClose, { allowInKeyboardLayer: true })
+        const [fileTabs, setFileTabs] = React.useState(initialTabs)
+        const [active, setActive] = React.useState(initialActive)
+        const close = (tab: ArtifactPaneFileSelection) => {
+          const index = fileTabs.indexOf(tab)
+          const remaining = fileTabs.filter((item) => item !== tab)
+          setFileTabs(remaining)
+          if (tab === active) setActive(remaining[index] ?? remaining[index - 1] ?? null)
+        }
+        return (
+          <>
+            <textarea aria-label="Conversation composer" />
+            <ArtifactPaneView
+              paneTitle="Files"
+              paneActions={null}
+              workspacePath={workspacePath}
+              selectedFile={null}
+              onSelectedFileChange={vi.fn()}
+              previewFileSelection={active}
+              fileTabs={fileTabs}
+              onActivateFileTab={setActive}
+              onPreviewClose={() => {
+                if (active) close(active)
+              }}
+              onCloseFileTab={close}
+              onRetainFileTab={(tab) => {
+                setFileTabs(tab ? [tab] : [])
+                setActive(tab)
+              }}
+              model={model}
+              searchKeyword=""
+              onSearchKeywordChange={vi.fn()}
+            />
+          </>
+        )
+      }
+
+      const view = () => (
+        <CommandContextKeyProvider>
+          <CommandProvider>
+            <FilesAndConversation />
+          </CommandProvider>
+        </CommandContextKeyProvider>
+      )
+      const { rerender } = render(view())
+      return { onOuterClose, refreshBindings: () => rerender(view()) }
+    }
+
+    it('closes consecutive previews before closing the outer tab without refocusing', async () => {
+      const { onOuterClose } = renderShortcutHarness()
+      screen.getByTestId('file-preview').focus()
+
+      expect(await pressShortcut(closeTab)).toBe(true)
+      expect(screen.queryByRole('tab', { name: 'b.md' })).not.toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: 'a.md', selected: true })).toBeInTheDocument()
+      expect(onOuterClose).not.toHaveBeenCalled()
+
+      expect(await pressShortcut(closeTab)).toBe(true)
+      expect(screen.queryAllByRole('tab')).toHaveLength(0)
+      expect(onOuterClose).not.toHaveBeenCalled()
+
+      expect(await pressShortcut(closeTab)).toBe(true)
+      expect(onOuterClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('closes the active file when its document tab has focus', async () => {
+      const { onOuterClose } = renderShortcutHarness()
+      screen.getByRole('tab', { name: 'b.md' }).focus()
+
+      expect(await pressShortcut(closeTab)).toBe(true)
+      expect(screen.queryByRole('tab', { name: 'b.md' })).not.toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: 'a.md', selected: true })).toBeInTheDocument()
+      expect(onOuterClose).not.toHaveBeenCalled()
+    })
+
+    it('falls back to the outer tab from the empty Files tree', async () => {
+      const { onOuterClose } = renderShortcutHarness([])
+      screen.getByRole('button', { name: 'tree.md' }).focus()
+
+      expect(await pressShortcut(closeTab)).toBe(true)
+      expect(onOuterClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('routes the shared shortcut to the outer tab and leaves file shortcuts inactive in the composer', async () => {
+      assignFileShortcuts()
+      const { onOuterClose } = renderShortcutHarness()
+      screen.getByRole('textbox', { name: 'Conversation composer' }).focus()
+
+      expect(await pressShortcut(closeTab)).toBe(true)
+      expect(onOuterClose).toHaveBeenCalledTimes(1)
+      for (const chord of [closeFile, closeOthers, closeAll]) expect(await pressShortcut(chord)).toBe(false)
+      expect(screen.getByRole('tab', { name: 'a.md' })).toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: 'b.md', selected: true })).toBeInTheDocument()
+      expect(onOuterClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('honors rebinding and disabling the shared shortcut in both focus scopes', async () => {
+      const { onOuterClose, refreshBindings } = renderShortcutHarness()
+      const binding = ['Ctrl', 'Shift', 'W']
+      mocks.preferenceValues['tab.close'] = { binding, enabled: true }
+      refreshBindings()
+
+      screen.getByTestId('file-preview').focus()
+      expect(await pressShortcut(closeTab)).toBe(false)
+      expect(screen.getByRole('tab', { name: 'b.md', selected: true })).toBeInTheDocument()
+      expect(await pressShortcut(reboundClose)).toBe(true)
+      expect(screen.queryByRole('tab', { name: 'b.md' })).not.toBeInTheDocument()
+      expect(onOuterClose).not.toHaveBeenCalled()
+
+      const composer = screen.getByRole('textbox', { name: 'Conversation composer' })
+      composer.focus()
+      expect(await pressShortcut(closeTab)).toBe(false)
+      expect(await pressShortcut(reboundClose)).toBe(true)
+      expect(onOuterClose).toHaveBeenCalledTimes(1)
+
+      mocks.preferenceValues['tab.close'] = { binding, enabled: false }
+      refreshBindings()
+      expect(await pressShortcut(reboundClose)).toBe(false)
+      screen.getByTestId('file-preview').focus()
+      expect(await pressShortcut(reboundClose)).toBe(false)
+      expect(screen.getByRole('tab', { name: 'a.md', selected: true })).toBeInTheDocument()
+      expect(onOuterClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('retains only the active file and consumes file shortcuts only when applicable', async () => {
+      assignFileShortcuts()
+      const { onOuterClose } = renderShortcutHarness([a, b, c], b)
+      screen.getByTestId('file-preview').focus()
+
+      expect(await pressShortcut(closeOthers)).toBe(true)
+      expect(screen.queryByRole('tab', { name: 'a.md' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('tab', { name: 'c.md' })).not.toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: 'b.md', selected: true })).toBeInTheDocument()
+      expect(await pressShortcut(closeOthers)).toBe(false)
+      expect(await pressShortcut(closeFile)).toBe(true)
+      expect(screen.queryAllByRole('tab')).toHaveLength(0)
+
+      screen.getByRole('button', { name: 'tree.md' }).focus()
+      for (const chord of [closeFile, closeOthers, closeAll]) expect(await pressShortcut(chord)).toBe(false)
+      expect(onOuterClose).not.toHaveBeenCalled()
+    })
+
+    it('closes all open files with the assigned shortcut', async () => {
+      assignFileShortcuts()
+      const { onOuterClose } = renderShortcutHarness()
+      screen.getByTestId('file-preview').focus()
+
+      expect(await pressShortcut(closeAll)).toBe(true)
+      expect(screen.queryAllByRole('tab')).toHaveLength(0)
+      expect(onOuterClose).not.toHaveBeenCalled()
+    })
+
+    it('closes the targeted tab from its context menu or with Delete', async () => {
+      const { onOuterClose } = renderShortcutHarness()
+      fireEvent.contextMenu(screen.getByRole('tab', { name: 'a.md' }))
+      const closeItem = await screen.findByRole('menuitem', { name: 'agent.preview_pane.tabs.close' })
+      fireEvent.click(closeItem)
+      await waitFor(() => expect(screen.queryByRole('tab', { name: 'a.md' })).not.toBeInTheDocument())
+
+      const active = screen.getByRole('tab', { name: 'b.md', selected: true })
+      active.focus()
+      expect(await pressShortcut({ key: 'Delete', code: 'Delete' })).toBe(true)
+      expect(screen.queryAllByRole('tab')).toHaveLength(0)
+      expect(onOuterClose).not.toHaveBeenCalled()
+    })
   })
 
   it('renders tab actions and resolved open targets in cherry mode and executes actions', async () => {

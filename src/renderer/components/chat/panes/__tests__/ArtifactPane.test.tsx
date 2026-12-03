@@ -11,7 +11,7 @@ import type * as CherryStudioUi from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
-import type { CommandContextMenuExtraItem, MaybePromise } from '@renderer/components/command'
+import type { CommandContextMenuExtraItem, CommandFocusScope, MaybePromise } from '@renderer/components/command'
 import type * as FileEditorModule from '@renderer/components/FileEditor'
 import { hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import type * as OpenTargetModule from '@renderer/components/OpenTarget'
@@ -713,7 +713,8 @@ const commandMenuMocks = vi.hoisted(() => ({
   }>
 }))
 
-vi.mock('@renderer/components/command', () => ({
+vi.mock('@renderer/components/command', async (importOriginal) => ({
+  CommandFocusScope: (await importOriginal<{ CommandFocusScope: typeof CommandFocusScope }>()).CommandFocusScope,
   CommandContextMenu: ({
     children,
     disabled,
