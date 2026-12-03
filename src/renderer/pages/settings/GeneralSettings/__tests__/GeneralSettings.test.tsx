@@ -69,29 +69,6 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: ipcRequestMock }
 }))
 
-vi.mock('@renderer/components/Selector', () => ({
-  default: ({
-    value,
-    onChange,
-    options
-  }: {
-    value: string | null
-    onChange: (value: 'system' | 'custom' | 'none') => void
-    options: Array<{ value: 'system' | 'custom' | 'none'; label: string }>
-  }) => (
-    <select
-      aria-label="settings.proxy.mode.title"
-      value={value ?? ''}
-      onChange={(event) => onChange(event.target.value as 'system' | 'custom' | 'none')}>
-      {options.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
-  )
-}))
-
 vi.mock('@renderer/components/ModelSelector', async () => {
   const selection = await import('@renderer/components/ModelSelector/selection')
   return {
@@ -859,7 +836,16 @@ describe('GeneralSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'settings.proxy.test.action' }))
     await waitFor(() => expect(screen.getByText('settings.proxy.test.success')).toBeInTheDocument())
 
-    fireEvent.change(screen.getByLabelText('settings.proxy.mode.title'), { target: { value: 'none' } })
+    const user = userEvent.setup()
+    const modePicker = screen.getByRole('combobox', { name: 'settings.proxy.mode.title' })
+    modePicker.focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('listbox')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('option', { name: 'settings.proxy.mode.custom' })).toHaveFocus())
+    await user.keyboard('{ArrowDown}{Enter}')
+
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.proxy.mode')).toBe('none')
+    expect(modePicker).toHaveFocus()
     expect(screen.queryByText('settings.proxy.test.success')).not.toBeInTheDocument()
   })
 })

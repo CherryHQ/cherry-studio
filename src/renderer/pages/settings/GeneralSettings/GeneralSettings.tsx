@@ -28,7 +28,6 @@ import {
   type ModelSelectorFilter
 } from '@renderer/components/ModelSelector'
 import { AgentLanguageField } from '@renderer/components/resourceCatalog/dialogs/components/AgentLanguageField'
-import Selector from '@renderer/components/Selector'
 import {
   SettingDescription,
   SettingDivider,
@@ -450,14 +449,24 @@ const GeneralSettings: FC = () => {
               onClick={() => void handleProxyTest()}>
               {t('settings.proxy.test.action')}
             </Button>
-            <Selector
+            <Select
               value={storeProxyMode}
-              onChange={(mode) => {
+              onValueChange={(value) => {
+                const mode = value as (typeof proxyModeOptions)[number]['value']
                 updateProxyTestInput({ ...proxyTestInput.current, mode })
                 void setProxyMode(mode)
-              }}
-              options={proxyModeOptions}
-            />
+              }}>
+              <SelectTrigger size="sm" aria-label={t('settings.proxy.mode.title')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {proxyModeOptions.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </SettingRow>
         {proxyTestResult && (
