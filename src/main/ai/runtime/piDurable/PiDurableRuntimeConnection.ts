@@ -1138,9 +1138,9 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       if (!this.desktop || !this.handle || this.closing) return 'rebuild'
       try {
         const nextInput = { ...this.input, ...input, permissionModeOverride: input.permissionModeOverride }
-        const next = await this.desktop!.reconcile(nextInput, this.active)
+        const next = await this.desktop.reconcile(nextInput, this.active)
         if (next.permissionChanged) {
-          await this.handle!.durable.permissionModeChanged()
+          await this.handle.durable.permissionModeChanged()
           await toolApprovalRegistry.reevaluate(this.input.sessionId, this.context?.id)
         }
         if (
@@ -1155,7 +1155,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           nextInput.permissionModeOverride !== this.input.permissionModeOverride ||
           nextInput.headless !== this.input.headless
         ) {
-          await saveDurableRequest(this.runtime!, this.handle!.thread.id, nextInput)
+          await saveDurableRequest(this.runtime!, this.handle.thread.id, nextInput)
           this.input.permissionModeOverride = nextInput.permissionModeOverride
           this.input.headless = nextInput.headless
         }
