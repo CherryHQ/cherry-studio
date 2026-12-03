@@ -321,12 +321,19 @@ function pruneExpiredPersistedChatDrafts() {
 export function readChatDraftCache(topicId: string): ChatComposerDraftCache {
   pruneExpiredPersistedChatDrafts()
 
+  const rawCached = cacheService.get(getChatDraftCacheKey(topicId))
+
   try {
     const pendingKey = `${getChatDraftCacheKey(topicId)}.pending`
     const raw = sessionStorage.getItem(pendingKey)
     if (raw) {
       const pending: unknown = JSON.parse(raw)
+      // The journal only restores a draft the memory tier lost (a reload). While memory holds the
+      // draft it is the newer truth, and replaying here would overwrite it and, because a read
+      // runs on every render and the replay notifies subscribers, loop until the lock clears it.
+      const memoryHoldsDraft = rawCached != null
       if (
+        !memoryHoldsDraft &&
         isRecord(pending) &&
         typeof pending.expiresAt === 'number' &&
         pending.expiresAt > Date.now() &&
@@ -347,12 +354,11 @@ export function readChatDraftCache(topicId: string): ChatComposerDraftCache {
           return value
         }
       }
-      sessionStorage.removeItem(pendingKey)
+      if (!memoryHoldsDraft) sessionStorage.removeItem(pendingKey)
     }
   } catch {
     /* Storage is unavailable. */
   }
-  const rawCached = cacheService.get(getChatDraftCacheKey(topicId))
   const cached = normalizeDraftCache(rawCached)
   if (cached) {
     snapshotRevisions.set(cached, isRecord(rawCached) ? (snapshotRevisions.get(rawCached) ?? null) : null)

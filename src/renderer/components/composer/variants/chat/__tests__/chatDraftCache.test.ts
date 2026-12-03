@@ -120,9 +120,25 @@ describe('chatDraftCache', () => {
       writeChatDraftCache(topic, { ...sampleDraft(), text: 'second' })
       callbacks.shift()!()
       if (foreign) localStorage.setItem(`${getChatDraftCacheKey(topic)}.revision`, 'foreign')
+      vi.mocked(cacheService.get).mockReturnValueOnce(undefined) // A reload: the memory tier is empty.
       expect(readChatDraftCache(topic).text).toBe(foreign ? 'first' : 'second')
     }
   )
+
+  it('does not replay the journal over a draft the memory tier still holds', () => {
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: { request: () => new Promise(() => {}) }
+    })
+    const topic = 'topic-memory-wins'
+    writeChatDraftCache(topic, { ...sampleDraft(), text: 'journal text' })
+    const memory = { ...sampleDraft(), text: 'newer memory text' }
+    vi.mocked(cacheService.get).mockReturnValueOnce(memory).mockReturnValueOnce(memory)
+    vi.mocked(cacheService.set).mockClear()
+    expect(readChatDraftCache(topic).text).toBe('newer memory text')
+    expect(readChatDraftCache(topic).text).toBe('newer memory text')
+    expect(cacheService.set).not.toHaveBeenCalled()
+  })
 
   it('preserves the absolute pending deadline through replay and memory hydration', () => {
     const callbacks: (() => void)[] = []
@@ -142,6 +158,7 @@ describe('chatDraftCache', () => {
       const deadline = JSON.parse(sessionStorage.getItem(`${getChatDraftCacheKey(topic)}.pending`)!).expiresAt
       callbacks.length = 0 // A reload discards the old renderer's queued callbacks.
       now.mockReturnValue(deadline - 100)
+      vi.mocked(cacheService.get).mockReturnValueOnce(undefined) // A reload: the memory tier is empty.
       expect(readChatDraftCache(topic)).toEqual(sampleDraft())
       callbacks.shift()!()
       expect(JSON.parse(localStorage.getItem(getChatDraftCacheKey(topic))!).expiresAt).toBe(deadline)
