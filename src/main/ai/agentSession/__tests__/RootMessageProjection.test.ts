@@ -9,18 +9,30 @@ import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentSessionToolOutputTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode'
 import type { RuntimeMessageProjection } from '@main/ai/runtime/types'
 import { PersistenceListener } from '@main/ai/streamManager/listeners/PersistenceListener'
+import { registry } from '@main/ai/tools/adapters/aiSdk/registry'
 import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
+import { blobRefsOf, isPersistedToolOutput, type PersistedToolOutput } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 import { AgentSessionMessageBackend } from '../persistence/AgentSessionMessageBackend'
 import { RootMessageProjection } from '../RootMessageProjection'
 import { ThreadProjection } from '../ThreadProjection'
+
+const { persistToolOutputTextMock } = vi.hoisted(() => ({ persistToolOutputTextMock: vi.fn() }))
+
+// Terminal trim writes blobs through FileManager — mock the store boundary so
+// settlement tests stay hermetic (the completion/deferral path needs no blobs).
+vi.mock('@main/ai/contextBuild/toolOutputStore', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  persistToolOutputText: persistToolOutputTextMock
+}))
 
 const dbh = setupTestDatabase()
 function fixture() {
@@ -1448,6 +1460,82 @@ it('archives and reopens two oversized tool outputs sharing the same toolCallId 
     completedTool(outputA),
     completedTool(outputB)
   ])
+})
+
+it('settles two completed tool outputs sharing the same toolCallId without cross-wiring their bodies', async () => {
+  const f = fixture()
+  const replyId = f.reply()
+  // Plain strings over the persist threshold: the terminal trim converts each
+  // completed sidecar body into its own `$persistedToolOutput` envelope.
+  const textA = 'A'.repeat(60_000)
+  const textB = 'B'.repeat(60_000)
+  const completedTool = (output: string): CherryUIMessage['parts'][number] => ({
+    type: 'dynamic-tool',
+    toolName: 'Read',
+    toolCallId: 'dup-call',
+    state: 'output-available',
+    input: {},
+    output
+  })
+
+  f.projection.accept(
+    f.update([{ id: 'src-dup', role: 'assistant', parts: [completedTool(textA), completedTool(textB)] }]),
+    replyId
+  )
+  f.save(replyId)
+
+  // The completion write archives both bodies to the sidecar and releases the
+  // live parts: terminal settlement only sees deferred refs addressed by
+  // distinct part IDs under one shared toolCallId.
+  const stored = messages.getStoredMessageParts(f.sessionId, replyId)
+  expect(stored).toHaveLength(2)
+  expect(stored[0].partId).not.toBe(stored[1].partId)
+  persistToolOutputTextMock.mockReset()
+  persistToolOutputTextMock.mockImplementation(async () => {
+    const n = persistToolOutputTextMock.mock.calls.length
+    return { entry: { id: `tool-output-entry-${n}` }, vfsFilename: `vfs_mock${n}.txt` }
+  })
+  // No codec is registered for the native `Read` shape in this harness, so the
+  // trim takes the generic text-field lane deterministically.
+  const getAllSpy = vi.spyOn(registry, 'getAll').mockReturnValue([])
+  try {
+    const terminalBody = MessagePartBody.fromEntries(
+      stored.map(({ partId, pos, payload }) => [asMessagePartId(partId), { payload, pos: pos ?? null }] as const)
+    )
+    await new AgentSessionMessageBackend({
+      sessionId: f.sessionId,
+      assistantMessageId: replyId,
+      partBody: () => terminalBody
+    }).persistAssistant({
+      status: 'success',
+      finalMessage: { id: replyId, role: 'assistant', parts: stored.map(({ payload }) => payload) }
+    })
+  } finally {
+    getAllSpy.mockRestore()
+  }
+
+  // Both completed bodies were trimmed (not skipped as deferred refs), each
+  // into its own blob — keying hydration by toolCallId alone would settle both
+  // parts with textB and leave the full sidecar rows behind.
+  expect(persistToolOutputTextMock).toHaveBeenCalledTimes(2)
+  expect(persistToolOutputTextMock).toHaveBeenNthCalledWith(1, textA)
+  expect(persistToolOutputTextMock).toHaveBeenNthCalledWith(2, textB)
+  const settled = messages.getSessionMessage(f.sessionId, replyId).data.parts
+  expect(settled).toHaveLength(2)
+  for (const part of settled ?? []) {
+    expect(isToolUIPart(part)).toBe(true)
+    expect(JSON.stringify(part)).not.toContain('$deferredToolResult')
+    expect(isPersistedToolOutput((part as { output: unknown }).output)).toBe(true)
+  }
+  const fileEntryIds = (settled ?? []).flatMap((part) =>
+    isToolUIPart(part)
+      ? blobRefsOf((part.output as PersistedToolOutput).$persistedToolOutput).map((blob) => blob.fileEntryId)
+      : []
+  )
+  expect(fileEntryIds).toEqual(['tool-output-entry-1', 'tool-output-entry-2'])
+  expect(
+    dbh.db.select().from(agentSessionToolOutputTable).where(eq(agentSessionToolOutputTable.messageId, replyId)).all()
+  ).toEqual([])
 })
 
 it('restores checkpoints with coexisting legacy/canonical sources or overlapping sources without corrupting save or part:1 edits', () => {
