@@ -29,9 +29,9 @@ function buildWholeWordPattern(escapedTerm: string): string {
   if (containsCJK(escapedTerm)) {
     return escapedTerm
   }
-  // Whole word means "not inside a larger alphanumeric token"; this avoids
+  // Whole word means "not inside a larger alphanumeric token, including combining marks"; this avoids
   // false positives like API-key fragments and suffix-only matches.
-  return `(?<![\\p{L}\\p{N}])${escapedTerm}(?![\\p{L}\\p{N}])`
+  return `(?<![\\p{L}\\p{N}\\p{M}])${escapedTerm}(?![\\p{L}\\p{N}\\p{M}])`
 }
 
 function addRegexFlag(flags: string, flag: string): string {

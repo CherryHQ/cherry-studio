@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import type {
   SDKAssistantMessage,
+  SDKMessage,
   SDKPartialAssistantMessage,
   SDKResultMessage,
   SDKUserMessage,
@@ -336,11 +337,15 @@ export class ClaudeProjection {
     return [{ type: 'message.tool-output', ref: this.ref(owner.id), part: call.index, tool: part }]
   }
 
-  result(message: SDKResultMessage): ObservationPayload[] {
-    if (message.subtype !== 'success' || message.structured_output === undefined) return []
-    return this.updateContent(message.uuid, 'assistant', [
-      projectBlock({ type: 'text', text: JSON.stringify(message.structured_output) }, false)
-    ])
+  result(message: SDKResultMessage, correlatedCommand = false): ObservationPayload[] {
+    if (message.subtype !== 'success') return []
+    const text =
+      message.structured_output !== undefined
+        ? JSON.stringify(message.structured_output)
+        : correlatedCommand && message.local_command && !message.is_error
+          ? message.result || `/${message.local_command}`
+          : undefined
+    return text ? this.updateContent(message.uuid, 'assistant', [projectBlock({ type: 'text', text }, false)]) : []
   }
 
   private preview(): ObservationPayload[] {
@@ -546,10 +551,16 @@ export class ClaudeProjection {
     this.feed.publish([], [], this.legacy, this.invocations.close())
   }
 
+  publishCompactionUsage(message: SDKMessage): void {
+    const invocations = this.invocations.accept(message)
+    if (invocations.length) this.feed.publish([], [], undefined, invocations)
+  }
+
   publish(
     events: readonly ObservationPayload[],
     message?: ClaudeNativeMessage,
-    controls: readonly ClaudeControl[] = []
+    controls: readonly ClaudeControl[] = [],
+    compactionSummary?: string
   ): void {
     const invocations =
       message?.source === 'live' && message.message.type !== 'command_lifecycle'
@@ -571,7 +582,7 @@ export class ClaudeProjection {
       ) {
         this.compactionActive = false
       }
-      this.control.accept(native)
+      this.control.accept(native, compactionSummary)
     }
     this.feed.publish(
       this.withoutCompaction(events),

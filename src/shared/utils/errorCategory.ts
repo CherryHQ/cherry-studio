@@ -24,6 +24,7 @@ export const ERROR_CATEGORIES = [
   'knowledge',
   'ocr',
   'mcp',
+  'dsh',
   'parse',
   'unknown'
 ] as const
@@ -94,6 +95,19 @@ export function isMcpErrorMessage(message: string): boolean {
   )
 }
 
+export function isDshErrorMessage(message: string): boolean {
+  const msg = message.toLowerCase()
+  // The harness service has its own startup failure family; these are runtime-local, never network.
+  // Config-class failures (not installed, model disabled, user-cancelled) are deliberately NOT
+  // matched: retry/restart guidance would mislead there.
+  return (
+    msg.includes('deepseek harness startup timed out') ||
+    msg.includes('deepseek harness web ui is unavailable') ||
+    msg.includes('deepseek harness exited before it was ready') ||
+    msg.includes('deepseek harness failed during startup')
+  )
+}
+
 export function isProxyErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
   // A failed proxy tunnel carries no `proxy` token (Chromium `ERR_TUNNEL_CONNECTION_FAILED`).
@@ -140,6 +154,11 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   }
 
   const msg = (text ?? '').toLowerCase()
+
+  // The SDK includes the tool input after this prefix, where arbitrary text can resemble other errors.
+  if (status === undefined && /^invalid input for tool [^\r\n]+?: json parsing failed:/u.test(msg.trimStart())) {
+    return 'parse'
+  }
 
   // Geo-block responses often use HTTP 403, so region signals must win over auth.
   if (
@@ -193,11 +212,12 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'auth'
   }
 
-  // Model not found (404)
+  // Model or local provider not found (404 / local DataApiError without HTTP status)
   if (
     status === 404 ||
     msg.includes('model_not_found') ||
-    /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg)
+    /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg) ||
+    (status === undefined && /\bprovider with id '.+?' not found\b/s.test(msg))
   ) {
     return 'model'
   }
@@ -240,7 +260,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   // Payload too large (413)
   if (
     status === 413 ||
-    msg.includes('payload too large') ||
+    /(?<!\bresponse\s+(?:body\s+)?)\bpayload (?:is )?too large/.test(msg) ||
     msg.includes('request entity too large') ||
     msg.includes('failed to buffer the request body: length limit exceeded')
   ) {
@@ -268,6 +288,10 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   // Feature-specific timeouts must win over generic network classification.
   if (isMcpErrorMessage(msg)) {
     return 'mcp'
+  }
+
+  if (isDshErrorMessage(msg)) {
+    return 'dsh'
   }
 
   if (msg.includes('ocr') || msg.includes('recognition failed') || msg.includes('engine not initialized')) {

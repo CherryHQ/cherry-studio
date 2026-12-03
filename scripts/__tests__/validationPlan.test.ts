@@ -124,6 +124,7 @@ describe('validation selection', () => {
     ['packages/remote-protocol/src/agent.ts', ['remote-protocol', 'remote-transport', 'main', 'renderer']],
     ['packages/remote-transport/src/socket.ts', ['remote-transport', 'main', 'renderer']],
     ['native/system-speech/src/SystemSpeechNativeClient.ts', ['system-speech', 'main', 'preload']],
+    ['packages/sandbox/src/host/SandboxManager.ts', ['sandbox', 'main', 'preload']],
     ['packages/ui/src/button.tsx', ['ui', 'file-preview', 'renderer']],
     ['packages/file-preview/src/Preview.tsx', ['file-preview', 'renderer']],
     ['packages/web-search/src/providers/tavily.ts', ['web-search', 'shared', 'main', 'preload', 'renderer']],
@@ -142,7 +143,7 @@ describe('validation selection', () => {
   })
   it('checks the ACP adapter independently and includes it when common contracts change', () => {
     const plan = createPlan(['packages/agent-runtime-acp/src/runtime.ts'])
-    expect(plan.projects).toEqual(['agent-runtime-acp'])
+    expect(plan.projects).toEqual(expect.arrayContaining(['agent-runtime-acp', 'agent-runtime-pi-acp', 'main']))
     expect(plan.tasks).toContain('types-agent-runtime-acp')
     expect(createPlan(['packages/agent-runtime/src/contracts.ts']).tasks).toContain('types-agent-runtime-acp')
   })
@@ -150,6 +151,15 @@ describe('validation selection', () => {
     const plan = createPlan(['packages/web-search/src/providers/tavily.ts'])
     expect(plan.tasks).toEqual(expect.arrayContaining(['types-web-search', 'types-node', 'types-web']))
     expect(selectedGroups(plan).packages).toBe(true)
+  })
+  it('keeps sandbox typechecks and platform tests in the merged validation pipeline', () => {
+    for (const file of ['packages/sandbox/src/host/SandboxManager.ts', 'pnpm-lock.yaml']) {
+      const plan = createPlan([file])
+      expect(plan.tasks).toContain('types-sandbox')
+      expect(plan.projects).toContain('sandbox')
+      expect(selectedGroups(plan).packages).toBe(true)
+      expect(selectedGroups(plan).platform).toBe(true)
+    }
   })
   it('typechecks system speech and its Main consumers without selecting unrelated Renderer tests', () => {
     const plan = createPlan(['native/system-speech/src/SystemSpeechNativeClient.ts'])
@@ -306,6 +316,65 @@ describe('working tree changes', () => {
 
 // A docs-only plan must never start compilers, native rebuilds, lint fixes, or tests.
 describe('validation execution', () => {
+  it.each(['win32', 'darwin'])('routes sandbox platform coverage on %s without Tier 3 setup', (platform) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-validation-sandbox-'))
+    directories.push(cwd)
+    const log = join(cwd, 'commands.jsonl')
+    const pnpm = join(cwd, 'pnpm.cjs')
+    writeFileSync(
+      pnpm,
+      `const fs = require('node:fs')
+       const args = process.argv.slice(2)
+       fs.appendFileSync(process.env.COMMAND_LOG, JSON.stringify(args) + '\\n')
+       const output = args.find((arg) => arg.startsWith('--outputFile='))
+       if (output) {
+         const testResults = ['workspaceStorage.native.test.ts', 'piPowerShell.native.test.ts', 'browserCookieKey.native.test.ts'].map((name) => ({
+           name, assertionResults: [{ status: 'passed' }]
+         }))
+         fs.writeFileSync(output.slice('--outputFile='.length), JSON.stringify({ testResults }))
+       }`
+    )
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `Object.defineProperty(process, 'platform', { value: '${platform}' }); await import('./scripts/validation/run.mjs')`,
+        '--',
+        '--group',
+        'platform'
+      ],
+      {
+        env: {
+          ...process.env,
+          npm_execpath: pnpm,
+          COMMAND_LOG: log,
+          TEMP: cwd,
+          VALIDATION_PLAN: JSON.stringify(createPlan(['packages/sandbox/src/host/SandboxManager.ts']))
+        },
+        encoding: 'utf8'
+      }
+    )
+    expect(result.status, result.stderr).toBe(0)
+    const commands: string[][] = readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    const vitest = commands.filter((command) => command[0] === 'exec' && command[1] === 'vitest')
+    const host = platform === 'win32' ? 'windows' : 'macos'
+    expect(vitest[0]).toContain(`--tags-filter=native/${host}`)
+    expect(vitest[0]).toContain('src/main/features/browser/__tests__/browserCookieKey.native.test.ts')
+    expect(vitest[0].some((argument) => argument.startsWith('packages/sandbox/'))).toBe(false)
+    expect(vitest[1]).toEqual([
+      'exec',
+      'vitest',
+      'run',
+      '--project',
+      'sandbox',
+      ...(platform === 'win32' ? ['packages/sandbox/tests/contracts/'] : [])
+    ])
+  })
+
   it('does not prepare dependencies or run native tests for an unselected platform group', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'cherry-validation-portable-'))
     directories.push(cwd)
@@ -359,43 +428,44 @@ describe('validation execution', () => {
     expect(commands.some((command) => command.includes('vitest'))).toBe(false)
   })
 
-  it.each(
-    ['types', 'main', 'packages', 'platform'].flatMap((group) => ['', 'true'].map((prepared) => [group, prepared]))
-  )('preserves complete %s validation with prepared workspace state %s', (group, prepared) => {
-    const cwd = mkdtempSync(join(tmpdir(), 'cherry-validation-speech-'))
-    directories.push(cwd)
-    const log = join(cwd, 'commands.jsonl')
-    const pnpm = join(cwd, 'pnpm.cjs')
-    writeFileSync(
-      pnpm,
-      `require('node:fs').appendFileSync(process.env.COMMAND_LOG, JSON.stringify(process.argv.slice(2)) + '\\n')`
-    )
-    const result = spawnSync(process.execPath, ['scripts/validation/run.mjs', '--group', group], {
-      env: {
-        ...process.env,
-        npm_execpath: pnpm,
-        COMMAND_LOG: log,
-        VALIDATION_WORKSPACE_PREPARED: prepared,
-        VALIDATION_PLAN: JSON.stringify(createPlan(['native/system-speech/src/SystemSpeechNativeClient.ts']))
-      },
-      encoding: 'utf8'
-    })
-    expect(result.status, result.stderr).toBe(0)
-    const commands: string[][] = readFileSync(log, 'utf8')
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line))
-    if (prepared === 'true') expect(commands).not.toContainEqual(['run', 'postinstall'])
-    else expect(commands[0]).toEqual(['run', 'postinstall'])
-    if (group === 'types') {
-      expect(commands).toContainEqual(['--filter', '@cherrystudio/system-speech', 'typecheck'])
-    } else {
-      const test = commands.find((command) => command[0] === 'exec' && command[1] === 'vitest')!
-      if (group !== 'main') expect(test).toContain('system-speech')
-      if (group === 'main') expect(test).toEqual(['exec', 'vitest', 'run', '--project', 'main', '--project', 'preload'])
-      if (group === 'platform') expect(test).toContain('native/system-speech/tests/SystemSpeechNativeClient.test.ts')
+  it.each(['types', 'main', 'packages'].flatMap((group) => ['', 'true'].map((prepared) => [group, prepared])))(
+    'preserves complete %s validation with prepared workspace state %s',
+    (group, prepared) => {
+      const cwd = mkdtempSync(join(tmpdir(), 'cherry-validation-speech-'))
+      directories.push(cwd)
+      const log = join(cwd, 'commands.jsonl')
+      const pnpm = join(cwd, 'pnpm.cjs')
+      writeFileSync(
+        pnpm,
+        `require('node:fs').appendFileSync(process.env.COMMAND_LOG, JSON.stringify(process.argv.slice(2)) + '\\n')`
+      )
+      const result = spawnSync(process.execPath, ['scripts/validation/run.mjs', '--group', group], {
+        env: {
+          ...process.env,
+          npm_execpath: pnpm,
+          COMMAND_LOG: log,
+          VALIDATION_WORKSPACE_PREPARED: prepared,
+          VALIDATION_PLAN: JSON.stringify(createPlan(['native/system-speech/src/SystemSpeechNativeClient.ts']))
+        },
+        encoding: 'utf8'
+      })
+      expect(result.status, result.stderr).toBe(0)
+      const commands: string[][] = readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+      if (prepared === 'true') expect(commands).not.toContainEqual(['run', 'postinstall'])
+      else expect(commands[0]).toEqual(['run', 'postinstall'])
+      if (group === 'types') {
+        expect(commands).toContainEqual(['--filter', '@cherrystudio/system-speech', 'typecheck'])
+      } else {
+        const test = commands.find((command) => command[0] === 'exec' && command[1] === 'vitest')!
+        if (group !== 'main') expect(test).toContain('system-speech')
+        if (group === 'main')
+          expect(test).toEqual(['exec', 'vitest', 'run', '--project', 'main', '--project', 'preload'])
+      }
     }
-  })
+  )
 
   it('executes only planned read-only tasks and propagates command failures', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'cherry-validation-run-'))

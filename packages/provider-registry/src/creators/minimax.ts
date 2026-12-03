@@ -12,7 +12,7 @@ const m3Parameters = {
   systemMessage: true
 }
 
-const m31Efforts: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max']
+const adaptiveEfforts: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
 export default defineCreator({
   id: 'minimax',
@@ -20,10 +20,20 @@ export default defineCreator({
   modelsDevProviders: ['minimax', 'minimax-cn'],
   idPrefixes: ['minimax', 'abab'],
   reasoningFamilies: [
-    { pattern: '^minimax-m3[.-]1-flash$', effort: m31Efforts, toggle: false },
+    { pattern: '^minimax-m(?:4|3[.-]1-flash)$', effort: adaptiveEfforts, toggle: false },
     { pattern: 'minimax-m\\d' }
   ],
   models: [
+    {
+      id: 'minimax-m4',
+      name: 'MiniMax-M4',
+      capabilities: ['reasoning', 'function-call', 'image-recognition', 'video-recognition'],
+      inputModalities: ['text', 'image', 'video'],
+      outputModalities: ['text'],
+      contextWindow: 1_000_000,
+      maxOutputTokens: 262_144,
+      reasoning: { controls: [{ kind: 'effort', values: adaptiveEfforts, default: 'max' }] }
+    },
     {
       id: 'minimax-m3-1-flash',
       name: 'MiniMax-M3.1-Flash',
@@ -32,7 +42,7 @@ export default defineCreator({
       outputModalities: ['text'],
       contextWindow: 1_000_000,
       parameterSupport: m3Parameters,
-      reasoning: { controls: [{ kind: 'effort', values: m31Efforts, default: 'max' }] }
+      reasoning: { controls: [{ kind: 'effort', values: adaptiveEfforts, default: 'max' }] }
     },
     { id: 'minimax-m2-1' },
     {

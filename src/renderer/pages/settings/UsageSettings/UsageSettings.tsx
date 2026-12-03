@@ -1,5 +1,5 @@
 import { ChartColumn, ChartLine, ChartPie, type LucideIcon } from 'lucide-react'
-import { memo, useCallback, useMemo } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -15,16 +15,23 @@ import {
   Skeleton
 } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
+import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudModelAvailability'
+import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
+import { useCurrentDayStart } from '@renderer/hooks/useCurrentDayStart'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { formatCompactNumber } from '@renderer/utils/number'
 import { cn } from '@renderer/utils/style'
 import type {
+  AiUsageRecordGroupFilter,
   AiUsageRecordGroupIdentity,
   AiUsageRecordListSortBy,
   AiUsageRecordStatsBucket
 } from '@shared/data/api/schemas/aiUsageRecords'
-import type { Currency } from '@shared/data/types/model'
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import type { Currency, UniqueModelId } from '@shared/data/types/model'
 
+import { LocalAgentUsage } from './LocalAgentUsage'
 import {
   type BoundedTimeRange,
   CHART_TYPE_KEYS,
@@ -33,7 +40,6 @@ import {
   getCacheUsageMetrics,
   getLongestStreak,
   getMetricValue,
-  getPreviousWindowRange,
   getRatioChange,
   getTimelineSeries,
   getWindowRange,
@@ -41,16 +47,18 @@ import {
   GROUP_BY_LABEL_KEYS,
   METRIC_KEYS,
   METRIC_LABEL_KEYS,
+  rangeFromPeriodKey,
   ROLLUP_KEYS,
   ROLLUP_LABEL_KEYS,
   TOP_COUNT_KEYS,
+  toUsageEntryGroupFilter,
   type UsageChartType,
   type UsageTopCount,
   WINDOW_KEYS,
   WINDOW_LABEL_KEYS
 } from './usageAnalytics'
 import { formatCost, parseDateKey } from './usageDisplay'
-import { UsageDistributionChart } from './UsageDistributionChart'
+import { type UsageChartPointSelection, UsageDistributionChart } from './UsageDistributionChart'
 import { UsageEntriesTable } from './UsageEntriesTable'
 import UsageHeatmap from './UsageHeatmap'
 import {
@@ -80,27 +88,69 @@ const CHART_TYPE_ICONS: Record<UsageChartType, LucideIcon> = {
   pie: ChartPie
 }
 
+interface UsageEntryFilter {
+  selectionKey: string
+  range?: BoundedTimeRange
+  groupFilter?: AiUsageRecordGroupFilter
+  label: string
+}
+
 const UsageEntriesSection = memo(function UsageEntriesSection({
   range,
   currency,
+  groupFilter,
+  activeFilterLabel,
+  onClearFilter,
   getProviderInfo,
   dateFormatter,
   timeFormatter
 }: {
   range: BoundedTimeRange
   currency: Currency | undefined
+  groupFilter?: AiUsageRecordGroupFilter
+  activeFilterLabel?: string
+  onClearFilter?: () => void
   getProviderInfo: (id: string, snapshotName?: string | null) => { id: string; name: string }
   dateFormatter: Intl.DateTimeFormat
   timeFormatter: Intl.DateTimeFormat
 }) {
   const [sortBy, setSortBy] = usePersistCache('settings.usage.entry_sort_by')
   const [sortOrder, setSortOrder] = usePersistCache('settings.usage.entry_sort_order')
-  const { entries, total, isLoading, isRefreshing, hasNext, loadNext } = useUsageEntriesData({
+  const { entries, total, isLoading, isRefreshing, error, hasNext, loadNext } = useUsageEntriesData({
     windowRange: range,
     currency,
     sortBy,
-    sortOrder
+    sortOrder,
+    groupFilter
   })
+  const hasUnresolvedCherryCloudEntries = useMemo(
+    () =>
+      entries.some(
+        (entry) =>
+          entry.costSource !== 'provider' &&
+          entry.pricingSnapshot?.isFreeQuota === undefined &&
+          entry.providerId !== null &&
+          isManagedCherryCloudModel(entry.providerId)
+      ),
+    [entries]
+  )
+  useCherryCloudModelAvailability(hasUnresolvedCherryCloudEntries)
+  const { receipt } = useCherryCloudReceipt(hasUnresolvedCherryCloudEntries)
+  const isCherryCloudModelFree = useCallback(
+    (uniqueModelId: UniqueModelId): boolean | undefined => {
+      const modelsFact = receipt?.models
+      if (!modelsFact || modelsFact.freshness === 'unknown') return undefined
+      if (modelsFact.value.freeModelIds.includes(uniqueModelId)) return true
+      if (
+        modelsFact.value.entitledModelIds.includes(uniqueModelId) ||
+        modelsFact.value.catalogModelIds?.includes(uniqueModelId)
+      ) {
+        return false
+      }
+      return undefined
+    },
+    [receipt?.models]
+  )
   const handleSort = (nextSortBy: AiUsageRecordListSortBy) => {
     setSortOrder((currentOrder) => (sortBy === nextSortBy && currentOrder === 'desc' ? 'asc' : 'desc'))
     setSortBy(nextSortBy)
@@ -112,6 +162,7 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
       entryTotal={total}
       isLoading={isLoading}
       isRefreshing={isRefreshing}
+      error={error}
       hasNextPage={hasNext}
       sortBy={sortBy}
       sortOrder={sortOrder}
@@ -120,6 +171,9 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
       getProviderInfo={getProviderInfo}
       dateFormatter={dateFormatter}
       timeFormatter={timeFormatter}
+      activeFilterLabel={activeFilterLabel}
+      onClearFilter={onClearFilter}
+      isCherryCloudModelFree={isCherryCloudModelFree}
     />
   )
 })
@@ -133,12 +187,18 @@ function UsageSettings() {
   const [rollup, setRollup] = usePersistCache('settings.usage.rollup')
   const [topCount, setTopCount] = usePersistCache('settings.usage.top_count')
   const [persistedCurrency, setSelectedCurrency] = usePersistCache('settings.usage.currency')
+  // Drill-down filter is session-scoped: restoring a past date would reopen the page on an empty range.
+  const [entryFilter, setEntryFilter] = useState<UsageEntryFilter | undefined>()
   const selectedCurrency = persistedCurrency ?? undefined
   const chartType: UsageChartType =
     selectedChartType === 'pie' ? 'pie' : selectedChartType === 'line' && rollup !== 'total' ? 'line' : 'bar'
 
-  const windowRange = useMemo(() => getWindowRange(windowKey), [windowKey])
-  const previousWindowRange = useMemo(() => getPreviousWindowRange(windowKey), [windowKey])
+  const today = useCurrentDayStart()
+  const windowRange = useMemo(() => getWindowRange(windowKey, today), [windowKey, today])
+  const previousWindowRange = useMemo(
+    () => getWindowRange(windowKey, windowRange.from - 1),
+    [windowKey, windowRange.from]
+  )
 
   const { providers } = useProviders()
   const providerMap = useMemo(() => new Map(providers.map((provider) => [provider.id, provider])), [providers])
@@ -331,54 +391,93 @@ function UsageSettings() {
     },
     [providerMap]
   )
-  const getProviderName = (id: string, snapshotName?: string | null) => getProviderInfo(id, snapshotName).name
-  const getApiKeyLabel = (apiKey: UsageApiKeyDisplay): string => {
-    if (apiKey.apiKeyAttribution === 'auth') {
-      return apiKey.authMethod
-        ? `${t('settings.usage.cards.providerAuth')} · ${apiKey.authMethod}`
-        : t('settings.usage.cards.providerAuth')
-    }
+  const getProviderName = useCallback(
+    (id: string, snapshotName?: string | null) => getProviderInfo(id, snapshotName).name,
+    [getProviderInfo]
+  )
+  const getApiKeyLabel = useCallback(
+    (apiKey: UsageApiKeyDisplay): string => {
+      if (apiKey.apiKeyAttribution === 'auth') {
+        return apiKey.authMethod
+          ? `${t('settings.usage.cards.providerAuth')} · ${apiKey.authMethod}`
+          : t('settings.usage.cards.providerAuth')
+      }
 
-    if (!apiKey.apiKeyId) {
-      return t('settings.usage.cards.unattributedApiKey')
-    }
+      if (!apiKey.apiKeyId) {
+        return t('settings.usage.cards.unattributedApiKey')
+      }
 
-    const keyLabel = apiKey.apiKeyLabel || apiKey.apiKeyMasked || apiKey.apiKeyId
-    const attributionLabel =
-      apiKey.apiKeyAttribution === 'matched'
-        ? t('settings.usage.cards.matchedApiKey')
-        : t('settings.usage.cards.explicitApiKey')
-    return `${keyLabel} · ${attributionLabel}`
-  }
-  const getSourceLabel = (bucket: AiUsageRecordGroupIdentity): string => {
-    if (!bucket.sourceType || !bucket.sourceId) {
-      return t('settings.usage.cards.unattributedSource')
-    }
+      const keyLabel = apiKey.apiKeyLabel || apiKey.apiKeyMasked || apiKey.apiKeyId
+      const attributionLabel =
+        apiKey.apiKeyAttribution === 'matched'
+          ? t('settings.usage.cards.matchedApiKey')
+          : t('settings.usage.cards.explicitApiKey')
+      return `${keyLabel} · ${attributionLabel}`
+    },
+    [t]
+  )
+  const getSourceLabel = useCallback(
+    (bucket: AiUsageRecordGroupIdentity): string => {
+      if (!bucket.sourceType || !bucket.sourceId) {
+        return t('settings.usage.cards.unattributedSource')
+      }
 
-    return bucket.sourceName || bucket.sourceId
-  }
-  const getBucketLabel = (bucket: AiUsageRecordGroupIdentity): string => {
-    if (groupBy === 'provider') {
-      return getProviderName(bucket.providerId ?? '', bucket.providerName)
-    }
+      return bucket.sourceName || bucket.sourceId
+    },
+    [t]
+  )
+  const getBucketLabel = useCallback(
+    (bucket: AiUsageRecordGroupIdentity): string => {
+      if (groupBy === 'provider') {
+        return getProviderName(bucket.providerId ?? '', bucket.providerName)
+      }
 
-    if (groupBy === 'model') {
-      const modelName = displayModelId(bucket.modelId)
-      return modelName || t('settings.usage.cards.none')
-    }
+      if (groupBy === 'model') {
+        const modelName = displayModelId(bucket.modelId)
+        return modelName || t('settings.usage.cards.none')
+      }
 
-    if (groupBy === 'source') {
-      return getSourceLabel(bucket)
-    }
+      if (groupBy === 'source') {
+        return getSourceLabel(bucket)
+      }
 
-    return getApiKeyLabel({
-      apiKeyId: bucket.apiKeyId ?? null,
-      apiKeyLabel: bucket.apiKeyLabel ?? null,
-      apiKeyMasked: bucket.apiKeyMasked ?? null,
-      apiKeyAttribution: bucket.apiKeyAttribution ?? 'unknown',
-      authMethod: bucket.authMethod ?? null
-    })
-  }
+      return getApiKeyLabel({
+        apiKeyId: bucket.apiKeyId ?? null,
+        apiKeyLabel: bucket.apiKeyLabel ?? null,
+        apiKeyMasked: bucket.apiKeyMasked ?? null,
+        apiKeyAttribution: bucket.apiKeyAttribution ?? 'unknown',
+        authMethod: bucket.authMethod ?? null
+      })
+    },
+    [getApiKeyLabel, getProviderName, getSourceLabel, groupBy, t]
+  )
+  const handleWindowChange = useCallback(
+    (nextWindowKey: typeof windowKey) => {
+      setWindowKey(nextWindowKey)
+      setEntryFilter(undefined)
+    },
+    [setWindowKey]
+  )
+  const handleClearEntryFilter = useCallback(() => setEntryFilter(undefined), [])
+  const handleSelectChartPoint = useCallback(
+    (selection: UsageChartPointSelection) => {
+      setEntryFilter((current) => {
+        if (current?.selectionKey === selection.selectionKey) return undefined
+        const range = selection.periodKey ? rangeFromPeriodKey(selection.periodKey, rollup, windowRange) : undefined
+        const groupFilter = selection.identity ? toUsageEntryGroupFilter(groupBy, selection.identity) : undefined
+        const groupLabel = selection.identity ? getBucketLabel(selection.identity) : undefined
+        const label = [selection.periodLabel, groupLabel].filter(Boolean).join(' · ')
+        if (!range && !groupFilter) return
+        return {
+          selectionKey: selection.selectionKey,
+          range,
+          groupFilter,
+          label
+        }
+      })
+    },
+    [getBucketLabel, groupBy, rollup, windowRange]
+  )
 
   const formatChartValue = (value: number) =>
     chartMetric === 'cost' ? formatCost(value, exploreTotals.costCurrency) : formatCompactNumber(value)
@@ -386,31 +485,35 @@ function UsageSettings() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <UsageResponsiveShell>
-        <div
-          id="setting-usage-overview"
-          className="flex min-w-0 @[640px]/usage:flex-row flex-col @[640px]/usage:items-start @[640px]/usage:justify-between gap-3">
-          <div className="min-w-0">
-            <UsageSectionTitle>{t('settings.usage.overview.title')}</UsageSectionTitle>
-            <p className="mt-1 text-muted-foreground text-sm">
-              {t('settings.usage.summary', {
-                window: t(WINDOW_LABEL_KEYS[windowKey]),
-                tokens: formatCompactNumber(totalTokens),
-                requests: formatCompactNumber(totalRequests)
-              })}
-            </p>
-          </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {currencyOptions.length > 1 && (
-              <SegmentedControl
-                aria-label={t('settings.usage.currency')}
-                options={currencyOptions}
-                value={costCurrency}
-                onValueChange={setSelectedCurrency}
-                size="sm"
-              />
-            )}
-            <SegmentedControl options={windowOptions} value={windowKey} onValueChange={setWindowKey} size="sm" />
-          </div>
+        <div id="setting-usage-overview" className="scroll-mt-6">
+          <SettingsPageHeader
+            className="mb-0"
+            title={t('settings.usage.overview.title')}
+            description={t('settings.usage.summary', {
+              window: t(WINDOW_LABEL_KEYS[windowKey]),
+              tokens: formatCompactNumber(totalTokens),
+              requests: formatCompactNumber(totalRequests)
+            })}
+            action={
+              <>
+                {currencyOptions.length > 1 && (
+                  <SegmentedControl
+                    aria-label={t('settings.usage.currency')}
+                    options={currencyOptions}
+                    value={costCurrency}
+                    onValueChange={setSelectedCurrency}
+                    size="sm"
+                  />
+                )}
+                <SegmentedControl
+                  options={windowOptions}
+                  value={windowKey}
+                  onValueChange={handleWindowChange}
+                  size="sm"
+                />
+              </>
+            }
+          />
         </div>
 
         <UsageSection>
@@ -420,8 +523,8 @@ function UsageSettings() {
             ) : (
               <div
                 className={cn(
-                  'grid min-w-0 @[560px]/usage:grid-cols-2 @[900px]/usage:grid-cols-4 grid-cols-1 gap-px bg-border',
-                  hasUsage && 'border-border border-b'
+                  'grid min-w-0 grid-cols-1 gap-px bg-border @[560px]/usage:grid-cols-2 @[900px]/usage:grid-cols-4',
+                  hasUsage && 'border-b border-border'
                 )}>
                 <MetricCell
                   label={t('settings.usage.cards.totalCost')}
@@ -473,7 +576,7 @@ function UsageSettings() {
             )}
 
             {!isInitialLoading && hasUsage && (
-              <div className="grid min-w-0 @[560px]/usage:grid-cols-2 @[900px]/usage:grid-cols-4 grid-cols-1 gap-px bg-border">
+              <div className="grid min-w-0 grid-cols-1 gap-px bg-border @[560px]/usage:grid-cols-2 @[900px]/usage:grid-cols-4">
                 <InsightCell
                   label={t('settings.usage.cards.activeDays')}
                   value={activeDays}
@@ -518,7 +621,7 @@ function UsageSettings() {
           )}
 
           {!hasUsage && !isInitialLoading && (
-            <UsagePanel className="@[640px]/usage:p-4 p-3">
+            <UsagePanel className="p-3 @[640px]/usage:p-4">
               <EmptyState
                 compact
                 title={t('settings.usage.empty.title')}
@@ -532,7 +635,7 @@ function UsageSettings() {
           <UsageSectionHeader>
             <div className="min-w-0">
               <UsageSectionTitle>{t('settings.usage.explore.analysis')}</UsageSectionTitle>
-              <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1 text-foreground-tertiary text-xs">
+              <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1 text-xs text-foreground-tertiary">
                 <span>{t(WINDOW_LABEL_KEYS[windowKey])}</span>
                 {exploreStatsError ? (
                   <span className="ml-1 text-muted-foreground">· {t('common.error')}</span>
@@ -636,18 +739,23 @@ function UsageSettings() {
                 dateFormatter={dateFormatter}
                 monthFormatter={monthFormatter}
                 getBucketLabel={getBucketLabel}
+                onSelectPoint={handleSelectChartPoint}
               />
             </UsagePanel>
 
             <UsageEntriesSection
-              range={windowRange}
+              range={entryFilter?.range ?? windowRange}
               currency={costCurrency}
+              groupFilter={entryFilter?.groupFilter}
+              activeFilterLabel={entryFilter?.label}
+              onClearFilter={handleClearEntryFilter}
               getProviderInfo={getProviderInfo}
               dateFormatter={entryDateFormatter}
               timeFormatter={entryTimeFormatter}
             />
           </div>
         </UsageSection>
+        <LocalAgentUsage range={windowRange} />
       </UsageResponsiveShell>
     </div>
   )

@@ -28,6 +28,7 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { savedChildView } from '@main/ai/agentSession/childArchive'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
+import { bindNativeInput } from '@main/ai/agentSession/nativeSubmission'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode/claudeContext'
@@ -332,7 +333,14 @@ it('joins native steer to the shared answer while keeping foreground child histo
     })
   expect(refresh).not.toHaveBeenCalled()
   const second = test.input('Use the revised requirement')
-  expect(connection.redirect!({ ...second, systemReminder: true })).toBe(true)
+  bindNativeInput(test.sessionId, connection.contextId!, second.message)
+  await expect(
+    connection.threadInput!.steer!.submit({
+      inputId: runtimeId(second.message.id),
+      ...second,
+      systemReminder: true
+    })
+  ).resolves.toMatchObject({ status: 'acknowledged' })
   await expect
     .poll(() =>
       test.nativeInputs.some((state) => state.inputId === second.message.id && state.facts.includes('dispatch-started'))
@@ -399,12 +407,20 @@ it('accepts steer across native completion and closes the actual subprocess', as
   request.reply.finish()
   await test.wait('turn-complete')
   const second = test.input('Next')
-  expect(connection.redirect!(second)).toBe(true)
+  bindNativeInput(test.sessionId, connection.contextId!, second.message)
+  await expect(
+    connection.threadInput!.steer!.submit({
+      inputId: runtimeId(second.message.id),
+      ...second
+    })
+  ).resolves.toMatchObject({ status: 'acknowledged' })
   const next = await test.request()
   next.reply.block({ type: 'text', text: 'Second answer' })
   next.reply.finish()
   await expect.poll(() => test.events.filter((event) => event.type === 'turn-complete').length).toBe(2)
-  expect(test.events.filter((event) => event.type === 'steer-boundary')).toHaveLength(1)
+  expect(test.events.filter((event) => event.type === 'run-started')).toEqual([
+    expect.objectContaining({ inputIds: [second.message.id] })
+  ])
   await connection.closeForEdit!()
   expect(test.children.every((child) => child.exitCode !== null || child.signalCode !== null)).toBe(true)
   expect(test.events.filter((event) => event.type === 'error')).toEqual([])
@@ -818,7 +834,7 @@ it.each(['rejected', 'unsupported', 'unknown'] as const)(
     const connection = await test.connect()
     const user = test.input('not accepted')
     const handle = (connection as unknown as { handle: ClaudeThreadHandle }).handle
-    vi.spyOn(handle.claude, 'submit').mockResolvedValue({
+    vi.spyOn(handle.claude.input!.followUp!, 'submit').mockResolvedValue({
       status,
       inputId: runtimeId(user.message.id),
       error: { operation: 'submit', code: 'fixture', message: status }
@@ -843,12 +859,12 @@ it.each(['rejected', 'unsupported', 'unknown'] as const)(
 it('creates a reserved empty Claude branch and reopens it after its first answer', async () => {
   const test = await desktop()
   const original = prepareClaudeBranch(test.sessionId, test.configDir)
-  contexts.bindContext(original.id, original.nativeThreadId!)
+  contexts.activateContext(original.id, original.nativeThreadId!, { supersedeSession: false })
   const edited = test.input('Edited first request')
   const nativeId = randomUUID()
   dbh.db.transaction((tx) => {
-    reserveClaudeBranchTx(tx, test.sessionId, edited.message.id, nativeId)
-    messages.setEditRuntimeTx(tx, test.sessionId, edited.message.id, nativeId)
+    const reserved = reserveClaudeBranchTx(tx, test.sessionId, edited.message.id, nativeId)
+    messages.stampMessageContextTx(tx, test.sessionId, [edited.message.id], reserved.id)
   })
   const request = await ports.build()
   ports.build.mockImplementation(async (_sessionId: string, resume?: string | null) => ({
@@ -864,7 +880,7 @@ it('creates a reserved empty Claude branch and reopens it after its first answer
   await connection.closeForEdit!()
   expect(messages.getLastRuntimeResumeToken(test.sessionId, edited.message.id)).toBe(nativeId)
   const selected = prepareClaudeBranch(test.sessionId, test.configDir)
-  expect(selected).toMatchObject({ nativeThreadId: nativeId, bindingState: 'bound' })
+  expect(selected).toMatchObject({ nativeThreadId: nativeId, status: 'active' })
   expect(contexts.context(original.id).nativeThreadId).toBe(original.nativeThreadId)
   test.events.length = 0
   const reopened = await test.connect(nativeId, edited.message.id)
@@ -872,6 +888,93 @@ it('creates a reserved empty Claude branch and reopens it after its first answer
   const continuation = await test.request()
   expect(JSON.stringify(continuation.body.messages)).toContain('Edited branch answer')
   continuation.reply.block({ type: 'text', text: 'Restored edited branch' })
+  continuation.reply.finish()
+  await test.wait('turn-complete')
+}, 30000)
+
+it.each(['missing archive', 'invalid token', 'missing binding'])(
+  'rebuilds Claude context from the selected product history after %s',
+  async (failure) => {
+    const test = await desktop()
+    const token = failure === 'invalid token' ? 'invalid-session-id' : randomUUID()
+    const previous = test.input('Remember the blue notebook')
+    const original = prepareClaudeBranch(test.sessionId, test.configDir, token, previous.message.id)
+    if (failure === 'missing archive') contexts.activateContext(original.id, token, { supersedeSession: false })
+    if (failure === 'missing binding') dbh.db.transaction((tx) => contexts.detachBranchTx(tx, original.id))
+    const answer = messages.saveMessage({
+      sessionId: test.sessionId,
+      contextId: original.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Notebook saved' }] } }
+    })
+    const request = await ports.build()
+    ports.build.mockImplementation(async (_sessionId: string, resume?: string | null) => ({
+      ...request,
+      options: { ...request.options, resume: resume ?? undefined }
+    }))
+    const next = test.input('What should you remember?')
+    if (failure === 'missing archive') {
+      dbh.db.transaction((tx) => {
+        messages.bindInputContextTx(tx, test.sessionId, next.message.id, original.id)
+        tx.update(sessionMessagesTable)
+          .set({ nativeInputId: 'stale-input' })
+          .where(eq(sessionMessagesTable.id, next.message.id))
+          .run()
+      })
+    }
+    const connection = await test.connect(undefined, answer.id)
+    expect(connection.contextId).not.toBe(original.id)
+    await connection.send({
+      ...next,
+      context: await readSessionHistory(test.sessionId, next.message.id, connection.contextId)
+    })
+    const response = await test.request()
+    expect(JSON.stringify(response.body.messages)).toContain('Remember the blue notebook')
+    expect(JSON.stringify(response.body.messages)).toContain('Notebook saved')
+    response.reply.block({ type: 'text', text: 'Context recovered' })
+    response.reply.finish()
+    await test.wait('turn-complete')
+    expect(messages.inputBinding(test.sessionId, next.message.id)).toMatchObject({ contextId: connection.contextId })
+    expect(messages.inputBinding(test.sessionId, next.message.id)?.nativeInputId).not.toBe('stale-input')
+    await connection.closeForEdit!()
+    const reopened = await test.connect(undefined, answer.id)
+    expect(reopened.contextId).toBe(connection.contextId)
+    const followup = test.input('Continue again')
+    expect(await readSessionHistory(test.sessionId, followup.message.id, reopened.contextId)).toBeUndefined()
+  },
+  30000
+)
+
+it('reuses the original Claude archive with a stale hint or missing product binding', async () => {
+  const test = await desktop()
+  const first = await test.connect()
+  await first.send(test.input('Remember the blue notebook'))
+  const response = await test.request()
+  response.reply.block({ type: 'text', text: 'Notebook saved' })
+  response.reply.finish()
+  await test.wait('turn-complete')
+  await first.closeForEdit!()
+  const original = contexts.context(first.contextId!)
+  const answer = messages.saveMessage({
+    sessionId: test.sessionId,
+    contextId: original.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Notebook saved' }] } }
+  })
+  const reopened = await test.connect('stale-token', answer.id)
+  expect(reopened.contextId).toBe(original.id)
+  await reopened.closeForEdit!()
+  dbh.db.transaction((tx) => contexts.detachBranchTx(tx, original.id))
+
+  const restored = await test.connect('stale-token', answer.id)
+  expect(restored.contextId).not.toBe(original.id)
+  expect(contexts.context(restored.contextId!).nativeThreadId).not.toBe(original.nativeThreadId)
+  const next = test.input('What should you remember?')
+  const history = await readSessionHistory(test.sessionId, next.message.id, restored.contextId)
+  expect(history).toBeDefined()
+  test.events.length = 0
+  await restored.send({ ...next, context: history })
+  const continuation = await test.request()
+  expect(JSON.stringify(continuation.body.messages)).toContain('Remember the blue notebook')
+  continuation.reply.block({ type: 'text', text: 'Context kept' })
   continuation.reply.finish()
   await test.wait('turn-complete')
 }, 30000)
@@ -1150,6 +1253,8 @@ it.each(['unmappable child', 'root compaction'] as const)(
       usage: {
         input_tokens: 1,
         output_tokens: 1,
+        output_tokens_details: { thinking_tokens: 0 },
+        fallback_credit: null,
         cache_creation_input_tokens: 0,
         cache_read_input_tokens: 0,
         cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
@@ -1223,6 +1328,8 @@ it.each(['current-answer', 'history-only', 'user-only'])(
         usage: {
           input_tokens: 1,
           output_tokens: 1,
+          output_tokens_details: { thinking_tokens: 0 },
+          fallback_credit: null,
           cache_creation_input_tokens: 0,
           cache_read_input_tokens: 0,
           cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
@@ -1378,6 +1485,8 @@ it.each([
       usage: {
         input_tokens: 1,
         output_tokens: 0,
+        output_tokens_details: { thinking_tokens: 0 },
+        fallback_credit: null,
         cache_creation_input_tokens: 0,
         cache_read_input_tokens: 0,
         cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },

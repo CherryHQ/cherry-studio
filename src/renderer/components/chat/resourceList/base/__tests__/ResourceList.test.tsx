@@ -773,6 +773,7 @@ describe('ResourceList', () => {
 
   it('keeps inline rename open while an IME is composing so the pinyin buffer is never committed', () => {
     const onRenameItem = vi.fn()
+    const onBubbledKeyDown = vi.fn()
     const Provider = ResourceList.Provider<TestItem>
 
     function Row({ item }: { item: TestItem }) {
@@ -793,31 +794,96 @@ describe('ResourceList', () => {
     }
 
     render(
-      <Provider items={ITEMS} onRenameItem={onRenameItem}>
-        <ResourceList.Frame>
-          <ResourceList.VirtualItems<TestItem> renderItem={(item) => <Row item={item} />} />
-        </ResourceList.Frame>
-      </Provider>
+      <div onKeyDown={onBubbledKeyDown}>
+        <Provider items={ITEMS} onRenameItem={onRenameItem}>
+          <ResourceList.Frame>
+            <ResourceList.VirtualItems<TestItem> renderItem={(item) => <Row item={item} />} />
+          </ResourceList.Frame>
+        </Provider>
+      </div>
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'Rename Alpha' }))
     const input = screen.getByLabelText('Rename Alpha')
+    onBubbledKeyDown.mockClear()
 
     // Confirming a CJK candidate types Enter while the input still holds the raw pinyin.
     fireEvent.change(input, { target: { value: "dui'bi" } })
     expect(fireEvent.keyDown(input, { key: 'Enter', isComposing: true })).toBe(true)
     expect(onRenameItem).not.toHaveBeenCalled()
+    // A composing Space picks the IME candidate; it must not bubble to the
+    // sortable keyboard sensor either, or it starts a stuck keyboard drag (#18700).
+    expect(fireEvent.keyDown(input, { key: ' ', isComposing: true })).toBe(true)
+    expect(onRenameItem).not.toHaveBeenCalled()
+    expect(onBubbledKeyDown).not.toHaveBeenCalled()
     // Legacy fallback: browsers that don't expose isComposing report keyCode 229.
     expect(fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })).toBe(true)
     expect(onRenameItem).not.toHaveBeenCalled()
+    expect(onBubbledKeyDown).not.toHaveBeenCalled()
     // Escape only dismisses the candidate window mid-composition; the rename stays open.
     fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
     expect(screen.getByLabelText('Rename Alpha')).toBeInTheDocument()
+    expect(onBubbledKeyDown).not.toHaveBeenCalled()
 
     // Composition ends, the composed text lands in the input, and Enter commits it.
     fireEvent.change(input, { target: { value: '对比' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(onRenameItem).toHaveBeenCalledWith('alpha', '对比')
+  })
+
+  it('disables sortable drags while a row is being renamed', async () => {
+    const onReorder = vi.fn()
+    const canDragItem = vi.fn(() => true)
+    const Provider = ResourceList.Provider<TestItem>
+
+    function RenameProbe() {
+      const { actions } = useResourceList<TestItem>()
+      return (
+        <button type="button" onClick={() => actions.startRename('alpha')}>
+          Start rename
+        </button>
+      )
+    }
+
+    function Row({ item }: { item: TestItem }) {
+      return (
+        <ResourceList.Item item={item}>
+          <ResourceList.RenameField item={item} aria-label={`Rename ${item.name}`} />
+          <span>{item.name}</span>
+        </ResourceList.Item>
+      )
+    }
+
+    render(
+      <Provider
+        items={ITEMS}
+        canDragItem={canDragItem}
+        dragCapabilities={{ items: true, itemCrossGroup: true, itemSameGroup: true }}
+        onReorder={onReorder}>
+        <ResourceList.Frame>
+          <RenameProbe />
+          <ResourceList.VirtualDraggableItems<TestItem> renderItem={(item) => <Row item={item} />} />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    // Baseline: rows drag before the rename starts.
+    await dragRow({ source: 'item:beta', target: 'item:alpha', side: 'before' })
+    expect(onReorder).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start rename' }))
+    expect(screen.getByLabelText('Rename Alpha')).toBeInTheDocument()
+
+    // Neither the renaming row nor a sibling may start a drag (#18700).
+    await expect(startRowDrag('item:alpha')).rejects.toThrow()
+    await expect(startRowDrag('item:beta')).rejects.toThrow()
+    expect(onReorder).toHaveBeenCalledTimes(1)
+
+    // Once the rename ends the rows drag again.
+    fireEvent.keyDown(screen.getByLabelText('Rename Alpha'), { key: 'Escape' })
+    expect(screen.queryByLabelText('Rename Alpha')).not.toBeInTheDocument()
+    await dragRow({ source: 'item:beta', target: 'item:alpha', side: 'before' })
+    expect(onReorder).toHaveBeenCalledTimes(2)
   })
 
   it('cancels inline rename with Escape without committing the draft name', () => {
@@ -1095,6 +1161,7 @@ describe('ResourceList', () => {
     )
     await waitFor(() => expect(draggableRowOf(screen.getByText('session'))).not.toBeNull())
     const header = draggableRowOf(screen.getByText('session'))!
+    vi.useFakeTimers()
     const startsDrag = async (target: Element) => {
       const dispatch = (node: Element | Document, type: string, clientY: number) =>
         act(() => {
@@ -1112,10 +1179,10 @@ describe('ResourceList', () => {
         })
       dispatch(target, 'pointerdown', 10)
       dispatch(document, 'pointermove', 40)
-      await act(() => new Promise((resolve) => setTimeout(resolve, 10)))
+      await act(() => vi.advanceTimersByTimeAsync(10))
       const dragging = header.hasAttribute('data-dragging')
       dispatch(document, 'pointerup', 40)
-      await act(() => new Promise((resolve) => setTimeout(resolve, 10)))
+      await act(() => vi.advanceTimersByTimeAsync(10))
       return dragging
     }
 
@@ -1609,6 +1676,38 @@ describe('ResourceList', () => {
     expect(screen.queryByText('Group Context Menu')).not.toBeInTheDocument()
   })
 
+  it('keeps group header actions with alwaysVisible laid out instead of hover-only', () => {
+    const Provider = ResourceList.Provider<TestItem>
+
+    render(
+      <Provider
+        items={ITEMS}
+        groupBy={(item) => ({ id: item.kind, label: item.kind })}
+        getGroupHeaderAction={() => (
+          <>
+            <ResourceList.GroupHeaderActionButton aria-label="Group more" />
+            <ResourceList.GroupHeaderActionButton alwaysVisible aria-label="Persistent create" />
+          </>
+        )}>
+        <ResourceList.Frame>
+          <ResourceList.VirtualItems<TestItem>
+            renderItem={(item) => (
+              <ResourceList.Item item={item}>
+                <span>{item.name}</span>
+              </ResourceList.Item>
+            )}
+          />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    const createButton = screen.getAllByRole('button', { name: 'Persistent create' })[0]
+    const cluster = createButton.closest('div.-ml-1\\.5')
+    expect(cluster).not.toBeNull()
+    expect(cluster!.className).toContain('opacity-100')
+    expect(cluster!.className).not.toContain('opacity-0')
+  })
+
   it('routes group header context menu items to the right group', async () => {
     const onAction = vi.fn()
     const Provider = ResourceList.Provider<TestItem>
@@ -1638,6 +1737,74 @@ describe('ResourceList', () => {
     fireEvent.contextMenu(screen.getByRole('button', { name: 'topic' }))
     fireEvent.click(screen.getByRole('button', { name: 'Run topic' }))
     await waitFor(() => expect(onAction).toHaveBeenCalledWith('topic'))
+  })
+
+  it('defers getGroupHeaderContextMenu evaluation until a group header is right-clicked', () => {
+    const getGroupHeaderContextMenu = vi.fn(() => [
+      { type: 'item' as const, id: 'lazy-group-menu', label: 'Lazy Group Menu', onSelect: () => {} }
+    ])
+    const Provider = ResourceList.Provider<TestItem>
+
+    render(
+      <Provider
+        items={ITEMS}
+        groupBy={(item) => ({ id: item.kind, label: item.kind })}
+        getGroupHeaderContextMenu={getGroupHeaderContextMenu}>
+        <ResourceList.Frame>
+          <ResourceList.VirtualItems<TestItem>
+            renderItem={(item) => (
+              <ResourceList.Item item={item}>
+                <span>{item.name}</span>
+              </ResourceList.Item>
+            )}
+          />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    expect(getGroupHeaderContextMenu).not.toHaveBeenCalled()
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'session' }))
+    expect(getGroupHeaderContextMenu).toHaveBeenCalledWith(expect.objectContaining({ id: 'session' }))
+    expect(screen.getByText('Lazy Group Menu')).toBeInTheDocument()
+  })
+
+  it('skips wrapping non-menu group headers when hasGroupHeaderContextMenu returns false', () => {
+    const outerContextMenu = vi.fn()
+    const getGroupHeaderContextMenu = vi.fn((group: { id: string; label: string }) => [
+      { type: 'item' as const, id: 'entity-menu', label: `Manage ${group.label}`, onSelect: () => {} }
+    ])
+    const Provider = ResourceList.Provider<TestItem>
+
+    render(
+      <div onContextMenu={outerContextMenu}>
+        <Provider
+          items={ITEMS}
+          groupBy={(item) => ({ id: item.kind, label: item.kind })}
+          hasGroupHeaderContextMenu={(group) => group.id === 'session'}
+          getGroupHeaderContextMenu={getGroupHeaderContextMenu}>
+          <ResourceList.Frame>
+            <ResourceList.VirtualItems<TestItem>
+              renderItem={(item) => (
+                <ResourceList.Item item={item}>
+                  <span>{item.name}</span>
+                </ResourceList.Item>
+              )}
+            />
+          </ResourceList.Frame>
+        </Provider>
+      </div>
+    )
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'topic' }))
+    expect(getGroupHeaderContextMenu).not.toHaveBeenCalled()
+    expect(outerContextMenu).toHaveBeenCalledOnce()
+
+    outerContextMenu.mockClear()
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'session' }))
+    expect(getGroupHeaderContextMenu).toHaveBeenCalledWith(expect.objectContaining({ id: 'session' }))
+    expect(outerContextMenu).not.toHaveBeenCalled()
+    expect(screen.getByText('Manage session')).toBeInTheDocument()
   })
 
   it('loads each group in configured increments and collapses it to the default count', () => {

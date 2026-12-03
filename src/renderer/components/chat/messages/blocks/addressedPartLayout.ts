@@ -30,12 +30,14 @@ export interface HistoryRun {
   hasIntent?: boolean
   folds?: Runs<ToolFold>
 }
+export type HistorySection =
+  | { key: string; kind: 'process'; runs: Runs<HistoryRun>; hasUnsettledPart: boolean }
+  | { key: string; kind: 'inline'; entry: AddressedEntry }
+
 export interface PartLayout {
-  history?: Runs<HistoryRun>
-  tailHistory?: Runs<HistoryRun>
-  kept?: Range<AddressedEntry>
+  history?: Runs<HistorySection>
+  tailHistory?: Runs<HistorySection>
   tail?: Range<AddressedEntry>
-  tailText?: Range<AddressedEntry>
   lastProcess?: string
   openTail?: string
   trailingAnswer?: boolean
@@ -78,20 +80,34 @@ function joinHistory(left: HistoryRun, right: HistoryRun): HistoryRun | undefine
   }
 }
 
-const history = (a?: Runs<HistoryRun>, b?: Runs<HistoryRun>) => joinRuns(a, b, joinHistory)
+const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
+  joinRuns(a, b, (left, right) =>
+    left.kind === 'process' && right.kind === 'process'
+      ? {
+          ...left,
+          runs: joinRuns(left.runs, right.runs, joinHistory)!,
+          hasUnsettledPart: left.hasUnsettledPart || right.hasUnsettledPart
+        }
+      : undefined
+  )
 
 export const EMPTY_LAYOUT: PartLayout = {}
+
+export function isUnsettledProcessPart(part: CherryMessagePart, tool?: ToolRenderItem): boolean {
+  const status = tool?.toolResponse.status
+  return part.type === 'reasoning'
+    ? part.state === 'streaming'
+    : status === 'pending' || status === 'invoking' || status === 'streaming'
+}
 
 export function joinPartLayout(left: PartLayout, right: PartLayout): PartLayout {
   if (left === EMPTY_LAYOUT) return right
   if (right === EMPTY_LAYOUT) return left
   const sealed = !!right.lastProcess
   return {
-    history: sealed ? history(history(left.history, left.tailHistory), right.history) : left.history,
-    tailHistory: sealed ? right.tailHistory : history(left.tailHistory, right.tailHistory),
-    kept: sealed ? concat(concat(left.kept, left.tailText), right.kept) : left.kept,
+    history: sealed ? joinSections(joinSections(left.history, left.tailHistory), right.history) : left.history,
+    tailHistory: sealed ? right.tailHistory : joinSections(left.tailHistory, right.tailHistory),
     tail: sealed ? right.tail : concat(left.tail, right.tail),
-    tailText: sealed ? right.tailText : concat(left.tailText, right.tailText),
     lastProcess: right.lastProcess ?? left.lastProcess,
     openTail: right.lastBody !== undefined ? right.openTail : left.openTail,
     lastBody: right.lastBody ?? left.lastBody,
@@ -106,12 +122,13 @@ export function joinPartLayout(left: PartLayout, right: PartLayout): PartLayout 
 export function layoutPart(
   entry: AddressedEntry,
   kind: HistoryRun['kind'],
-  keepText: boolean,
+  keepInline: boolean,
   tool?: ToolRenderItem,
   intentTitle?: string
 ): PartLayout {
   const { key, part } = entry
   const entries = single(key, entry)
+  const hasUnsettledPart = isUnsettledProcessPart(part, tool)
   const fold = tool && { key, title: intentTitle, first: tool, last: tool, items: single(key, tool) }
   const run: HistoryRun = {
     key,
@@ -123,22 +140,18 @@ export function layoutPart(
     firstTool: tool,
     lastTool: tool,
     waiting: tool && 'state' in part && part.state === 'approval-requested' ? tool : undefined,
-    running:
-      tool &&
-      (tool.toolResponse.status === 'invoking' ||
-        tool.toolResponse.status === 'streaming' ||
-        tool.toolResponse.status === 'pending')
-        ? tool
-        : undefined,
+    running: hasUnsettledPart ? tool : undefined,
     hasIntent: !!intentTitle,
     folds: fold ? { first: fold } : undefined
   }
   const process = kind === 'process'
+  const section: HistorySection = keepInline
+    ? { key, kind: 'inline', entry }
+    : { key, kind: 'process', runs: { first: run }, hasUnsettledPart }
   return {
-    history: process ? { first: run } : undefined,
-    tailHistory: !process && !keepText ? { first: run } : undefined,
+    history: process ? { first: section } : undefined,
+    tailHistory: process ? undefined : { first: section },
     tail: process || kind === 'barrier' ? undefined : entries,
-    tailText: keepText ? entries : undefined,
     lastProcess: process ? key : undefined,
     lastBody: key,
     openTail: part.type === 'data-code' || (part.type === 'text' && part.state === 'streaming') ? key : undefined

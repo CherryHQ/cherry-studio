@@ -31,7 +31,7 @@ beforeEach(() => {
 /** A delivery interrupted before dispatch or before the native receipt reached Main. */
 function interruptedDelivery(dispatched: boolean) {
   const branch = prepareDurableBranch('target')
-  const context = contexts.bindContext(branch.id, '1')
+  const context = contexts.activateContext(branch.id, '1', { supersedeSession: false }).activated
   const request = messages.acceptSessionDelivery({
     senderAgentId: 'agent',
     senderSessionId: 'sender',
@@ -66,6 +66,15 @@ it('ends a Durable delivery turn whose input never reached the runtime', () => {
 
   recoverSessionDeliveries()
 
+  expect(messages.getSessionMessage('target', reply.id).status).toBe('error')
+  expect(messages.getSessionMessage('target', request.id).delivery?.status).not.toBe('delivering')
+})
+
+it('ends a dispatched delivery whose native context was detached', () => {
+  const { request, reply, context } = interruptedDelivery(true)
+  application.get('DbService').withWriteTx((tx) => contexts.detachBranchTx(tx, context.id))
+
+  recoverSessionDeliveries()
   expect(messages.getSessionMessage('target', reply.id).status).toBe('error')
   expect(messages.getSessionMessage('target', request.id).delivery?.status).not.toBe('delivering')
 })

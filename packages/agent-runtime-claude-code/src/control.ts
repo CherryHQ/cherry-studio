@@ -40,6 +40,8 @@ export type ClaudeControl =
       sessionId: string
       messageUuid?: string
       terminal: boolean
+      stopReason?: SDKResultMessage['stop_reason']
+      permissionDenied?: true
       usage: SDKResultMessage['usage']
       reasoningTokens?: number
       failure?: ClaudeResultFailure
@@ -52,7 +54,7 @@ export type ClaudeControl =
   | { type: 'compaction-start' }
   | {
       type: 'compaction-complete'
-      anchor?: SDKCompactBoundaryMessage['compact_metadata'] & { completedAt: string }
+      anchor?: SDKCompactBoundaryMessage['compact_metadata'] & { completedAt: string; summary?: string }
     }
   | { type: 'compaction-error'; error: string }
   | {
@@ -145,7 +147,7 @@ export class ClaudeControlState {
     this.notificationRuns.clear()
   }
 
-  accept(message: SDKMessage): void {
+  accept(message: SDKMessage, compactionSummary?: string): void {
     if (message.type === 'assistant' && isSyntheticClaudeModel(message.message.model)) {
       this.sawAbortedMessage ||= message.aborted === true
       return
@@ -169,6 +171,8 @@ export class ClaudeControlState {
         sessionId: message.session_id,
         messageUuid: this.messageUuid,
         terminal: this.isTurnActive,
+        ...(message.stop_reason && { stopReason: message.stop_reason }),
+        ...(message.permission_denials?.length && { permissionDenied: true as const }),
         usage: message.usage,
         reasoningTokens: this.reasoningTokens,
         failure: resultFailure(message)
@@ -249,7 +253,7 @@ export class ClaudeControlState {
         this.handleStatusSystemMessage(message)
         return
       case 'compact_boundary':
-        this.handleCompactBoundarySystemMessage(message)
+        this.handleCompactBoundarySystemMessage(message, compactionSummary)
         return
       case 'session_state_changed':
         this.handleSessionStateChangedSystemMessage(message)
@@ -404,10 +408,10 @@ export class ClaudeControlState {
     this.emit({ type: 'background-work-state', active: false })
   }
 
-  private handleCompactBoundarySystemMessage(message: SDKCompactBoundaryMessage): void {
+  private handleCompactBoundarySystemMessage(message: SDKCompactBoundaryMessage, summary?: string): void {
     this.emit({
       type: 'compaction-complete',
-      anchor: { ...message.compact_metadata, completedAt: new Date().toISOString() }
+      anchor: { ...message.compact_metadata, completedAt: new Date().toISOString(), ...(summary && { summary }) }
     })
   }
 }
