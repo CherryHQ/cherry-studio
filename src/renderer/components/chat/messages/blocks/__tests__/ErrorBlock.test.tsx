@@ -160,6 +160,25 @@ describe('ErrorBlock', () => {
     }
   )
 
+  it('offers provider settings when Pi Durable cannot resolve a subagent model', async () => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    const diagnosis = enUS['error.diagnosis.pi_durable_subagent_model']
+    mocks.translations.set('error.diagnosis.pi_durable_subagent_model', diagnosis)
+    const failure = createLocalError(
+      'Pi Durable initialize: native-error — Unknown subagent model: new-api/new-api:gpt-6-astra'
+    )
+    failure.name = 'PiDurableInitializationError'
+    const error = JSON.parse(JSON.stringify({ ...serializeError(failure), streamStage: 'response-stream' }))
+
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(diagnosis)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider')
+  })
+
   it.each([false, true])('gates model requests on privacy and a user click (data collection: %s)', async (enabled) => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', enabled)

@@ -1725,6 +1725,7 @@
   "error.diagnosis.parse": "AI a returnat un răspuns nevalid; încearcă din nou sau schimbă modelul",
   "error.diagnosis.payload": "Conținutul cererii este prea mare, reduceți dimensiunea fișierului sau a textului.",
   "error.diagnosis.permission": "Furnizorul a refuzat această cerere. Verificați detaliile erorii, planul contului, permisiunile cheii API sau accesul la această resursă.",
+  "error.diagnosis.pi_durable_subagent_model": "Un model de subagent nu este disponibil în această sesiune. Verifică-l în setările furnizorilor de modele.",
   "error.diagnosis.prefill_memory": "Memorie insuficientă pentru a procesa această solicitare. Scurtați conversația sau folosiți un model mai mic.",
   "error.diagnosis.provider_unavailable": "Furnizorul {{provider}} nu mai există în această aplicație. Alege un model de la alt furnizor pentru această conversație.",
   "error.diagnosis.proxy": "Eroare de proxy sau certificat SSL; verifică setările de proxy și rețea",

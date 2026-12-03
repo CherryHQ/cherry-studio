@@ -1723,6 +1723,7 @@
   "error.diagnosis.parse": "Yapay zekâ geçersiz bir yanıt döndürdü; yeniden deneyin veya modeli değiştirin",
   "error.diagnosis.payload": "İstek içeriği çok büyük; dosya veya metin boyutunu azaltın",
   "error.diagnosis.permission": "Sağlayıcı bu isteği reddetti. Hata ayrıntılarını, hesap planını, API anahtarı izinlerini veya bu kaynağa erişim durumunu kontrol edin",
+  "error.diagnosis.pi_durable_subagent_model": "Bu oturumda bir alt ajan modeli kullanılamıyor. Model sağlayıcısı ayarlarından kontrol edin.",
   "error.diagnosis.prefill_memory": "Bu isteği işlemek için yeterli bellek yok. Sohbeti kısaltın veya daha küçük bir model kullanın.",
   "error.diagnosis.provider_unavailable": "{{provider}} sağlayıcısı artık bu uygulamada bulunmuyor. Bu konuşma için başka bir sağlayıcının modelini seçin.",
   "error.diagnosis.proxy": "Proxy veya SSL sertifikası hatası; proxy ve ağ ayarlarını kontrol edin",

@@ -1723,6 +1723,7 @@
   "error.diagnosis.parse": "A IA retornou uma resposta inválida, tente novamente ou mude de modelo",
   "error.diagnosis.payload": "Conteúdo do pedido muito grande, reduza o tamanho do ficheiro ou do texto",
   "error.diagnosis.permission": "O provedor recusou esta solicitação. Verifique os detalhes do erro, seu plano de conta, as permissões da chave de API ou o acesso a este recurso.",
+  "error.diagnosis.pi_durable_subagent_model": "Um modelo de subagente está indisponível nesta sessão. Verifique-o nas definições dos fornecedores de modelos.",
   "error.diagnosis.prefill_memory": "Memória insuficiente para processar este pedido. Encurte a conversa ou utilize um modelo mais pequeno.",
   "error.diagnosis.provider_unavailable": "O fornecedor {{provider}} já não existe nesta aplicação. Escolha um modelo de outro fornecedor para esta conversa.",
   "error.diagnosis.proxy": "Erro de proxy ou certificado SSL, verifique as configurações de proxy e de rede",
