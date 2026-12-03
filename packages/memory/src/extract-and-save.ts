@@ -1,4 +1,12 @@
-import { memoryFactText, memoryItems, memoryModelView, type MemoryRevision } from './entries'
+import {
+  entriesIn,
+  memoryFactText,
+  memoryItems,
+  memoryModelView,
+  parseMemoryEntries,
+  retiredMemoryFacts,
+  type MemoryRevision
+} from './entries'
 import { extractContextCandidates, type MemoryModel, type ConversationWindow } from './extraction'
 import { MEMORY_ENTRY, utf8Length } from './files'
 import type { MemoryAccess, MemoryStore, MemoryRead, MemoryMutation, MemoryApproval } from './store'
@@ -40,10 +48,11 @@ export async function prepareExtraction(
     for (const file of files) await file.validate()
   }
   const proposal = await extractContextCandidates(source, files, signal, current, model)
-  proposal.candidates = proposal.candidates.map((candidate) => ({
-    ...candidate,
-    text: anchorMemoryTime(candidate, source.messages, timeZone)
-  }))
+  const retired = retiredMemoryFacts(files.flatMap((file) => entriesIn(parseMemoryEntries(file.content ?? ''))))
+  for (const candidate of proposal.candidates) {
+    candidate.text = anchorMemoryTime(candidate, source.messages, timeZone)
+    if (candidate.action === 'add' && retired.has(candidate.text)) candidate.action = 'insufficient'
+  }
   return { proposal, files, entry, existingPaths, current }
 }
 
