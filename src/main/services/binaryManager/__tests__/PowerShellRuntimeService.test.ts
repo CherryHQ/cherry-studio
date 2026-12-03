@@ -269,7 +269,7 @@ describe('PowerShellRuntimeService', () => {
     const hasVirtualOrManagedFile = (candidate: string) => {
       const lower = candidate.toLowerCase()
       if (lower === storeAlias.toLowerCase() || lower === legacyPs.toLowerCase()) return true
-      const nativeCandidate = candidate.replaceAll('\\', '/')
+      const nativeCandidate = candidate.replaceAll('\\', path.sep)
       return nativeCandidate.startsWith(root) && fs.existsSync(nativeCandidate)
     }
 
