@@ -997,11 +997,31 @@ describe('local agent settings navigation', () => {
     render(<LocalAgentDirectory />)
     const toggle = await screen.findByRole('switch', { name: '启用此智能体' })
     expect(toggle).not.toBeChecked()
-    expect(screen.getByRole('button', { name: '高级设置' })).toBeDisabled()
+    // A disabled preset agent stays configurable so it can be restored or uninstalled.
+    expect(screen.getByRole('button', { name: '高级设置' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: '高级设置' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await userEvent.click(toggle)
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeEnabled())
     expect(screen.getByRole('switch', { name: '启用此智能体' })).toHaveAttribute('aria-checked', String(!fails))
     expect(screen.getByRole('button', { name: '对话' })).toHaveProperty('disabled', fails)
+  })
+
+  it('keeps uninstall reachable for a disabled preset agent', async () => {
+    publishAgent({
+      ...localAgent('Claude Code', { presetId: 'claude' }),
+      deletedAt: new Date().toISOString()
+    })
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', path: '/test/cli' }] as never
+      return { models: [] } as never
+    })
+    const user = userEvent.setup()
+    render(<LocalAgentDirectory />)
+    await user.click(await screen.findByRole('button', { name: '高级设置' }))
+    expect(await screen.findByRole('button', { name: '卸载' })).toBeEnabled()
   })
 
   it.each([

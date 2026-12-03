@@ -1,0 +1,31 @@
+# Agent Note: 已禁用的预设智能体在智能体服务中保持可配置
+
+Status: implemented
+
+[English](2026-12-04-disabled-local-agent-settings.md) | 中文
+
+## Problem
+
+禁用一个预设的本地智能体会归档其 Agent 记录。此后智能体服务详情页会禁用已归档预设的高级设置入口并拒绝打开编辑器，导致已禁用的智能体无法从设置中恢复，其已检测到的 CLI 也无法在设置中卸载。用户将其理解为内置的 Claude Code、Codex 和 Cursor 智能体既不能启用也不能删除（CherryHQ/cherry-studio#26052）。
+
+另外，安装 Pi、Kimi 等 npm/uv 智能体时，托管环境错误既没有给出具体路径，也没有说明纠正步骤，而 opencode 走同一策略安装到了系统环境。
+
+## Decision
+
+- 已归档的预设智能体保留可用的高级设置入口。在智能体禁用状态下，打开设置、恢复（保存即重新启用）以及卸载已检测到的系统 CLI 都可用。
+- 每个 `managed_runtime` 安装失败现在都把触犯的托管路径作为 `detail` 返回，提示信息要求用户将包管理器指向系统安装位置。通过 registry 安装的智能体（例如 opencode）与预设 npm 包走同样的托管环境检查。
+
+## Alternatives considered
+
+- 对已禁用的智能体隐藏卸载，只用启用开关恢复：被拒绝，因为 CLI 未安装时开关无法恢复，而且卸载仍会被禁用的设置入口挡住。
+- 把智能体服务的安装重定向到 Cherry 托管工具链而非拦截：被拒绝，因为这类安装按设计是系统级的（会影响使用同一 CLI 的其他应用）；托管安装归“依赖管理”视图负责。
+
+## Consequences
+
+预设行永久保留；禁用只归档 Agent，卸载只移除检测到的系统 CLI。检测来源为 `bundled` 的安装仍然不提供卸载入口，与 [SDK 回退说明](2026-11-28-claude-cli-sdk-fallback.md) 一致：Cherry Studio 不会经由包管理器路径删除自带的二进制文件。
+
+## Verification
+
+- Regression — `pnpm test:main src/main/services/codeCli/__tests__/LocalAgentInstallService.test.ts -t "managed"`：8 项通过，覆盖托管全局 prefix、托管包管理器命令以及 opencode registry 三种情形，均返回带托管路径 `detail` 的 `managed_runtime`。
+- Regression — `pnpm test:renderer src/renderer/pages/code/components/__tests__/LocalAgentDirectory.test.tsx -t "archived agent"`（2 项通过）与 `-t "keeps uninstall reachable for a disabled preset agent"`（1 项通过）：已归档预设智能体的设置入口保持可用，对话框可打开，检测到 CLI 路径时提供卸载。
+- `pnpm i18n:check`、`pnpm typecheck:node`、`pnpm typecheck:web`，以及相关文件的 oxlint/ESLint/oxfmt：全部通过。
