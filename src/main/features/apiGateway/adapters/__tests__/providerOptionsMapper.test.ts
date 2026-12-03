@@ -6,6 +6,8 @@ import {
   type ReasoningWireProfile
 } from '@cherrystudio/provider-registry'
 import type * as ProviderRegistryServiceModule from '@data/services/ProviderRegistryService'
+import { captureWithFetch } from '@main/ai/provider/custom/__tests__/boundary/captureRequest'
+import { createOllamaWithImageModel } from '@main/ai/provider/custom/ollama/ollamaProvider'
 import { ENDPOINT_TYPE, type EndpointType, type Model, type RuntimeReasoning } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -448,6 +450,31 @@ describe('ollama think guard (#18695)', () => {
       ollama: { think: 'high' }
     })
   })
+
+  it.each(['minimal', 'xhigh', 'max', 'ultra'] as const)(
+    'uses the Ollama model default when the adapter cannot encode %s',
+    async (selectedEffort) => {
+      const modelId = 'qwen3.8:27b'
+      const targetModel = model('ollama', modelId, ENDPOINT_TYPE.OLLAMA_CHAT, {
+        selectableEfforts: [selectedEffort],
+        controls: [{ kind: 'effort', values: [selectedEffort] }]
+      })
+      const providerOptions = mapAnthropicThinkingToProviderOptions(
+        ollamaTarget,
+        targetModel,
+        undefined,
+        selectedEffort
+      )
+      const request = await captureWithFetch((fetch) =>
+        createOllamaWithImageModel({ baseURL: 'https://ollama.example/api', fetch })
+          .languageModel(modelId)
+          .doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], providerOptions })
+      )
+
+      expect(request.url).toBe('https://ollama.example/api/chat')
+      expect(request.body).not.toHaveProperty('think')
+    }
+  )
 
   it('emits think when user explicitly enabled thinking with budget', () => {
     expect(

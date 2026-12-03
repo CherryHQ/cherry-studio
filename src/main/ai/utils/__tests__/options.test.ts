@@ -575,13 +575,13 @@ describe('buildCapabilityProviderOptions', () => {
     }
   )
 
-  it('forwards the configured contextWindow as num_ctx for Ollama models', () => {
+  it('keeps the Ollama context window when a saved effort cannot be encoded', () => {
     const result = buildCapabilityProviderOptions(
       {
         id: 'ollama::qwen3:32b',
         providerId: 'ollama',
         name: 'qwen3:32b',
-        capabilities: [],
+        capabilities: [MODEL_CAPABILITY.REASONING],
         contextWindow: 32_768
       } as unknown as Model,
       {
@@ -590,7 +590,7 @@ describe('buildCapabilityProviderOptions', () => {
         reportsActualCost: false
       } as Provider,
       {
-        enableReasoning: false,
+        enableReasoning: true,
         enableWebSearch: false,
         enableGenerateImage: false
       },
@@ -598,16 +598,17 @@ describe('buildCapabilityProviderOptions', () => {
         aiSdkProviderId: 'ollama',
         runtimeProviderId: 'ollama',
         providerOptionsKey: 'ollama',
-        endpointType: undefined,
+        endpointType: ENDPOINT_TYPE.OLLAMA_CHAT,
         reasoning: {
-          kind: 'omit',
-          selection: 'default',
-          emissions: []
+          kind: 'effort',
+          selection: 'xhigh',
+          emissions: [{ target: 'think', value: 'xhigh' }]
         }
       }
     )
 
-    expect(result).toMatchObject({ ollama: { options: { num_ctx: 32_768 } } })
+    expect(result.ollama.options).toEqual({ num_ctx: 32_768 })
+    expect(result.ollama).not.toHaveProperty('think')
   })
 
   it('omits num_ctx for an Ollama model whose contextWindow could not be read', () => {
