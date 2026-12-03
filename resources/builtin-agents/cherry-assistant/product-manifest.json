@@ -1282,6 +1282,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "uncensoredlabs",
+        "name": "UncensoredLabs"
       }
     ]
   },
