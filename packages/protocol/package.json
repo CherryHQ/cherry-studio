@@ -10,6 +10,10 @@
       "types": "./src/domain/agentSession.ts",
       "default": "./src/domain/agentSession.ts"
     },
+    "./domain/entity": {
+      "types": "./src/domain/entity.ts",
+      "default": "./src/domain/entity.ts"
+    },
     "./ui/right-panel": {
       "types": "./src/ui/rightPanel.ts",
       "default": "./src/ui/rightPanel.ts"

@@ -288,6 +288,9 @@ export function buildPathRegistry() {
       'product-manifest.json'
     ),
 
+    // Plugins (Tier 3 private data root; materialized on demand by future heavy plugins)
+    'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
+
     // Files / Notes / Knowledgebase
     'feature.files.data': path.join(appUserDataData, 'Files'),
     'feature.notes.data': path.join(appUserDataData, 'Notes'),
@@ -563,7 +566,9 @@ const NO_ENSURE = [
   // the concrete session directory later, keeping database writes filesystem-free.
   'feature.agents.system_workspaces',
   // Claude Code owns materialization of its transcript store.
-  'feature.agents.claude.projects'
+  'feature.agents.claude.projects',
+  // Reserved Tier 3 private plugin data root; materialized only by future heavy plugins.
+  'feature.plugins.data'
 ] as const satisfies readonly NoEnsureEntry[]
 
 /** Whether Application.getPath() should auto-create the directory for this key. */

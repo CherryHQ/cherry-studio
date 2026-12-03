@@ -51,6 +51,15 @@ export const pluginRequestSchemas = {
   'plugin.clear_cache': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
     output: z.void()
+  }),
+  'plugin.clear_data': defineRoute({
+    input: z
+      .object({
+        pluginId: z.string().min(1).max(128),
+        includeSecrets: z.boolean().optional()
+      })
+      .strict(),
+    output: z.void()
   })
 }
 
