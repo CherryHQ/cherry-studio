@@ -1,0 +1,75 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+import ts from 'typescript'
+import { describe, expect, it } from 'vitest'
+
+const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
+const manifest = JSON.parse(read('../../package.json')) as {
+  dependencies?: Record<string, string>
+  peerDependencies?: Record<string, string>
+  optionalDependencies?: Record<string, string>
+  exports?: Record<string, unknown>
+}
+const lockfile = read('../../../../pnpm-lock.yaml')
+
+function importerDependencies(importer: string): string[] {
+  const lines = lockfile.split('\n')
+  const start = lines.indexOf(`  ${importer}:`)
+  if (start < 0) throw new Error(`${importer} is not in pnpm-lock.yaml`)
+  const names: string[] = []
+  let inDependencies = false
+  for (const line of lines.slice(start + 1)) {
+    if (line === '' || /^ {2}\S/.test(line)) break
+    if (/^ {4}\S/.test(line)) inDependencies = line === '    dependencies:'
+    else if (inDependencies && /^ {6}\S/.test(line)) {
+      names.push(
+        line
+          .trim()
+          .replace(/:$/, '')
+          .replace(/^'(.*)'$/, '$1')
+      )
+    }
+  }
+  return names
+}
+
+function transpile(entryRelativePath: string): string {
+  const fileUrl = new URL(entryRelativePath, import.meta.url)
+  return ts.transpileModule(readFileSync(fileUrl, 'utf8'), {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      verbatimModuleSyntax: true
+    }
+  }).outputText
+}
+
+describe('@cherrystudio/protocol package boundary', () => {
+  it('declares zero runtime, peer, or optional dependencies and matches pnpm-lock.yaml', () => {
+    expect(manifest.dependencies).toBeUndefined()
+    expect(manifest.peerDependencies).toBeUndefined()
+    expect(manifest.optionalDependencies).toBeUndefined()
+    expect(importerDependencies('packages/protocol')).toEqual([])
+  })
+
+  it('exposes only the documented sealed protocol subpaths', () => {
+    expect(Object.keys(manifest.exports ?? {})).toEqual(['./right-panel', './agent-session'])
+  })
+
+  it('erases to empty runtime modules with zero runtime imports', () => {
+    for (const entry of ['../../src/rightPanel/index.ts', '../../src/agentSession/index.ts']) {
+      const emitted = transpile(entry)
+        .replace(/^\s*export\s*\{\s*\}\s*;?\s*$/gm, '')
+        .trim()
+      expect(emitted, `Protocol subpath must be type-only: ${entry}`).toBe('')
+    }
+  })
+
+  it('stays free of concrete plugin or domain-specific SPI leaks', () => {
+    const forbidden = /\b(?:git|github|gitlab|ghCli|gh-cli|vcs|codeHosting|code-hosting|worktree|pullRequest)\b/i
+    for (const entry of ['../../src/rightPanel/index.ts', '../../src/agentSession/index.ts']) {
+      expect(read(entry)).not.toMatch(forbidden)
+    }
+  })
+})

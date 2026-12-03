@@ -1,13 +1,15 @@
 import { type ComponentType, createContext, createElement, type ReactNode, use } from 'react'
 
+import type { AgentSessionScope } from '@cherrystudio/protocol/agent-session'
+import type {
+  RightPanePublicWidthPreset,
+  RightPanelHeaderMode,
+  RightPanelReadiness
+} from '@cherrystudio/protocol/right-panel'
+
 import { defineSlot, type SlotContributionBase } from '..'
 
-export interface AgentSessionScope {
-  readonly sessionId: string
-  readonly workspaceId: string | null
-  readonly workspacePath: string | null
-  readonly isStreaming: boolean
-}
+export type { AgentSessionScope, RightPanelHeaderMode, RightPanelReadiness, RightPanePublicWidthPreset }
 
 export interface AgentSessionActions {
   openRightPanel(panelId: string): void
@@ -18,13 +20,13 @@ export interface AgentSessionActions {
 export interface AgentRightPanelResolvedInstance {
   readonly instanceKey: string
   readonly title: ReactNode
-  readonly readiness: 'ready' | 'pending' | 'unavailable'
-  readonly headerMode?: 'shell' | 'content'
+  readonly readiness: RightPanelReadiness
+  readonly headerMode?: RightPanelHeaderMode
   readonly canMaximize?: boolean
 }
 
 export interface AgentRightPanelSlotContribution extends SlotContributionBase {
-  readonly widthPreset?: 'inspector' | 'wide' | 'editor'
+  readonly widthPreset?: RightPanePublicWidthPreset
   readonly resolve: (scope: AgentSessionScope) => AgentRightPanelResolvedInstance | null
   readonly component: ComponentType<{
     readonly active: boolean

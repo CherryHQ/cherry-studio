@@ -245,6 +245,7 @@ export default defineConfig({
         ['remote-protocol', 'tests'],
         ['remote-transport', 'tests'],
         ['gen-ui-protocol', 'tests'],
+        ['protocol', 'tests'],
         ['plugin-sdk', 'tests']
       ].map(([name, directory]) => ({
         extends: true as const,
