@@ -2275,6 +2275,32 @@ describe('AgentSessionMessageService', () => {
       ])
     })
 
+    it('finds boot orphans through indexes instead of scanning every message and part', () => {
+      const plan: string[] = []
+      const prepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+      const spy = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((source: string) => {
+        const statement = prepare(source)
+        if (!source.includes("'approval-requested'")) return statement
+        const all = statement.all.bind(statement)
+        statement.all = (...params: unknown[]) => {
+          const rows = prepare('EXPLAIN QUERY PLAN ' + source).all(...params) as Array<{ detail: string }>
+          plan.push(...rows.map((row) => row.detail))
+          return all(...params)
+        }
+        return statement
+      })
+
+      try {
+        agentSessionMessageService.findCrashOrphanedAssistantMessages(['pi'])
+      } finally {
+        spy.mockRestore()
+      }
+
+      expect(plan).toContain('SCAN part USING INDEX agent_session_message_part_approval_requested_idx')
+      expect(plan).not.toContain('SCAN agent_session_message')
+      expect(plan).not.toContain('SCAN part')
+    })
+
     it('discards resume tokens only for the affected sessions', async () => {
       const OTHER_SESSION_ID = 'session-2'
       await seedSession({ id: OTHER_SESSION_ID, name: 'Other', orderKey: 'a1' })
