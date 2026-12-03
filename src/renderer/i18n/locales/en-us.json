@@ -2835,7 +2835,7 @@
   "local_agents.host_permission.bypass_description": "Cherry automatically approves eligible tool requests, file writes, and terminal commands for this session. The local agent’s own restrictions still apply.",
   "local_agents.incompatible": "The installed CLI is incompatible",
   "local_agents.install_error.failed": "Installation failed. Check your network and installation permissions.",
-  "local_agents.install_error.managed_runtime": "{{manager}} uses a Cherry-managed environment. Configure a system installation first.",
+  "local_agents.install_error.managed_runtime": "{{manager}} is using a Cherry-managed environment. Point it at a system install location instead (details below), then retry.",
   "local_agents.install_error.missing_runtime": "Install {{manager}} in your system first, then retry.",
   "local_agents.install_error.not_detected": "The installer completed, but the command was not found. Check your PATH and detect again.",
   "local_agents.install_error.registry": "Could not load installation information. Please retry.",
