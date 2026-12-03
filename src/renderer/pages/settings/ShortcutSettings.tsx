@@ -16,14 +16,13 @@ import {
   DropdownMenuTrigger,
   Kbd,
   RowFlex,
-  ScrollArea,
   Switch,
   Tooltip
 } from '@cherrystudio/ui'
 import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
-import { SettingGroup, SettingsContentBody } from '@renderer/components/SettingsPrimitives'
+import { SettingGroup, SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import {
   getAllShortcutDefaultPreferences,
   type ShortcutSettingsGroup,
@@ -31,11 +30,6 @@ import {
 } from '@renderer/hooks/command'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useTimer } from '@renderer/hooks/useTimer'
-import {
-  settingsContentHeaderClassName,
-  settingsContentHeaderTitleClassName,
-  settingsContentScrollClassName
-} from '@renderer/pages/settings/settingsStyles'
 import { shortcutAnchorId } from '@renderer/pages/settings/shortcut.search'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -515,7 +509,7 @@ const ShortcutSettings: FC = () => {
             {pendingDisplay || t('settings.shortcuts.press_shortcut')}
           </Button>
           {hasConflict && (
-            <span className="absolute top-full right-0 mt-1 whitespace-nowrap text-error text-xs">
+            <span className="absolute top-full right-0 mt-1 text-xs whitespace-nowrap text-error">
               {conflictLabel ? t('settings.shortcuts.conflict_with', { name: conflictLabel }) : conflictMessage}
             </span>
           )}
@@ -549,7 +543,7 @@ const ShortcutSettings: FC = () => {
                 <Kbd
                   key={key}
                   className={cn(
-                    'min-w-6 rounded-md border border-border-subtle bg-card px-1.5 py-0.75 text-card-foreground text-xs shadow-none',
+                    'min-w-6 rounded-md border border-border-subtle bg-card px-1.5 py-0.75 text-xs text-card-foreground shadow-none',
                     hasSystemConflict && 'border-error-border text-error'
                   )}>
                   {formatKeyDisplay(key, isMac)}
@@ -558,7 +552,7 @@ const ShortcutSettings: FC = () => {
             </RowFlex>
           </RowFlex>
           {hasSystemConflict && (
-            <span className="absolute top-full right-0 mt-1 whitespace-nowrap text-error text-xs">
+            <span className="absolute top-full right-0 mt-1 text-xs whitespace-nowrap text-error">
               {conflictMessage}
             </span>
           )}
@@ -570,7 +564,7 @@ const ShortcutSettings: FC = () => {
       <div className="relative flex flex-col items-end">
         <span
           className={cn(
-            'rounded-lg border border-transparent border-dashed bg-transparent px-2.5 py-1.5 text-muted-foreground text-sm transition-colors hover:border-border-subtle hover:bg-muted/30',
+            'rounded-lg border border-dashed border-transparent bg-transparent px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:border-border-subtle hover:bg-muted/30',
             hasSystemConflict && 'border-error-border text-error',
             isEditable ? 'cursor-pointer hover:bg-accent/50' : 'cursor-not-allowed opacity-50'
           )}
@@ -578,7 +572,7 @@ const ShortcutSettings: FC = () => {
           {t('settings.shortcuts.press_shortcut')}
         </span>
         {hasSystemConflict && (
-          <span className="absolute top-full right-0 mt-1 whitespace-nowrap text-error text-xs">{conflictMessage}</span>
+          <span className="absolute top-full right-0 mt-1 text-xs whitespace-nowrap text-error">{conflictMessage}</span>
         )}
       </div>
     )
@@ -623,7 +617,7 @@ const ShortcutSettings: FC = () => {
         className={cn(
           'grid scroll-mt-6 grid-cols-[minmax(0,1fr)_14rem_2.5rem] items-center gap-3 py-2.5',
           !record.preference.enabled && 'opacity-60',
-          !isLast && 'border-border-subtle border-b',
+          !isLast && 'border-b border-border-subtle',
           record.command === focusedCommand &&
             !focusFaded &&
             '-mx-2 rounded-md bg-primary/10 px-2 ring-1 ring-primary/40'
@@ -646,98 +640,94 @@ const ShortcutSettings: FC = () => {
   }
 
   return (
-    <div className="flex flex-1" data-theme-mode={theme}>
-      <div className="flex h-[calc(100vh-var(--navbar-height)-6px)] w-full flex-1 overflow-hidden">
-        <ScrollArea className={settingsContentScrollClassName}>
-          <SettingsContentBody className="pt-4">
-            <div className={cn(settingsContentHeaderClassName, 'flex items-center justify-between gap-3')}>
-              <h1 className={cn(settingsContentHeaderTitleClassName, 'shrink-0')}>{t('settings.shortcuts.title')}</h1>
-              <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-                <CollapsibleSearchBar
-                  value={searchQuery}
-                  onSearch={setSearchQuery}
-                  placeholder={t('settings.shortcuts.search_placeholder')}
-                  tooltip={t('common.search')}
-                  clearLabel={t('common.clear')}
-                  maxWidth={260}
-                  collapsedSize={32}
-                />
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="sm" className="h-8 shrink-0 gap-1.5 px-2.5 text-xs shadow-none">
-                      <ListFilter className="size-3.5" />
-                      {activeGroupOption?.label}
-                      <ChevronDown className="size-3.5 text-muted-foreground" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="min-w-44">
-                    <DropdownMenuRadioGroup
-                      value={activeGroup}
-                      onValueChange={(value) => {
-                        setActiveGroup(value as ShortcutSettingsFilterGroup)
-                        setSearchQuery('')
-                      }}>
-                      {groupOptions.map((option) => (
-                        <DropdownMenuRadioItem key={option.value} value={option.value} className="gap-2">
-                          <span>{option.label}</span>
-                          <span className="ml-auto text-[11px] text-foreground-tertiary">{option.count}</span>
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-8 shrink-0 text-muted-foreground shadow-none"
-                      aria-label={t('common.more')}>
-                      <MoreHorizontal className="size-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="min-w-36">
-                    <DropdownMenuItem onSelect={() => void handleToggleVisibleShortcuts(true)}>
-                      {t('settings.shortcuts.all_enable')}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => void handleToggleVisibleShortcuts(false)}>
-                      {t('settings.shortcuts.all_disable')}
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="destructive" onSelect={handleResetAllShortcuts}>
-                      {t('settings.shortcuts.reset')}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            </div>
+    <SettingsContentColumn theme={theme}>
+      <SettingsPageHeader
+        title={t('settings.shortcuts.title')}
+        action={
+          <>
+            <CollapsibleSearchBar
+              value={searchQuery}
+              onSearch={setSearchQuery}
+              placeholder={t('settings.shortcuts.search_placeholder')}
+              tooltip={t('common.search')}
+              clearLabel={t('common.clear')}
+              maxWidth={260}
+              collapsedSize={32}
+            />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm" className="h-8 shrink-0 gap-1.5 px-2.5 text-xs shadow-none">
+                  <ListFilter className="size-3.5" />
+                  {activeGroupOption?.label}
+                  <ChevronDown className="size-3.5 text-muted-foreground" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-44">
+                <DropdownMenuRadioGroup
+                  value={activeGroup}
+                  onValueChange={(value) => {
+                    setActiveGroup(value as ShortcutSettingsFilterGroup)
+                    setSearchQuery('')
+                  }}>
+                  {groupOptions.map((option) => (
+                    <DropdownMenuRadioItem key={option.value} value={option.value} className="gap-2">
+                      <span>{option.label}</span>
+                      <span className="ml-auto text-[11px] text-foreground-tertiary">{option.count}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-8 shrink-0 text-muted-foreground shadow-none"
+                  aria-label={t('common.more')}>
+                  <MoreHorizontal className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-36">
+                <DropdownMenuItem onSelect={() => void handleToggleVisibleShortcuts(true)}>
+                  {t('settings.shortcuts.all_enable')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void handleToggleVisibleShortcuts(false)}>
+                  {t('settings.shortcuts.all_disable')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={handleResetAllShortcuts}>
+                  {t('settings.shortcuts.reset')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+      />
 
-            {showNumberSettings && (
-              <div ref={focusedCommand && isNumberShortcut(focusedCommand) ? focusedRowRef : undefined}>
-                <NumberShortcutSettings
-                  mode={numberMode}
-                  saving={savingNumberMode}
-                  onChange={(mode) => void handleNumberModeChange(mode)}
-                />
-              </div>
-            )}
-            {(visibleShortcuts.length > 0 || !showNumberSettings) && (
-              <SettingGroup theme={theme} className="mt-0 p-0">
-                {visibleShortcuts.length > 0 ? (
-                  <div className="px-4">
-                    {visibleShortcuts.map((record, index) =>
-                      renderShortcutRow(record, index === visibleShortcuts.length - 1)
-                    )}
-                  </div>
-                ) : (
-                  <div className="py-10 text-center text-muted-foreground text-sm">{t('settings.shortcuts.empty')}</div>
-                )}
-              </SettingGroup>
-            )}
-          </SettingsContentBody>
-        </ScrollArea>
-      </div>
-    </div>
+      {showNumberSettings && (
+        <div ref={focusedCommand && isNumberShortcut(focusedCommand) ? focusedRowRef : undefined}>
+          <NumberShortcutSettings
+            mode={numberMode}
+            saving={savingNumberMode}
+            onChange={(mode) => void handleNumberModeChange(mode)}
+          />
+        </div>
+      )}
+      {(visibleShortcuts.length > 0 || !showNumberSettings) && (
+        <SettingGroup theme={theme} className="mt-0 p-0">
+          {visibleShortcuts.length > 0 ? (
+            <div className="px-4">
+              {visibleShortcuts.map((record, index) =>
+                renderShortcutRow(record, index === visibleShortcuts.length - 1)
+              )}
+            </div>
+          ) : (
+            <div className="py-10 text-center text-sm text-muted-foreground">{t('settings.shortcuts.empty')}</div>
+          )}
+        </SettingGroup>
+      )}
+    </SettingsContentColumn>
   )
 }
 
