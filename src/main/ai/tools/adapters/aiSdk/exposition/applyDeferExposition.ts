@@ -15,6 +15,7 @@
 
 import type { ToolSet } from 'ai'
 
+import { createToolExecTool, TOOL_EXEC_TOOL_NAME } from '../meta/toolExec'
 import { createToolInspectTool, TOOL_INSPECT_TOOL_NAME } from '../meta/toolInspect'
 import { createToolInvokeTool, TOOL_INVOKE_TOOL_NAME } from '../meta/toolInvoke'
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from '../meta/toolSearch'
@@ -27,10 +28,21 @@ export interface ApplyDeferExpositionResult {
   deferredEntries: ToolEntry[]
 }
 
+export interface ApplyDeferExpositionOptions {
+  /**
+   * Opt-in Code Mode (issue #25379, per-assistant `enableCodeMode`).
+   * Forces deferral of `auto` tools and injects `tool_exec` so the model can
+   * chain calls in one JS cell. Approval-gated tools stay inline and are
+   * refused inside `tool_exec` / `tool_invoke`.
+   */
+  readonly codeModeEnabled?: boolean
+}
+
 export async function applyDeferExposition(
   tools: ToolSet | undefined,
   registry: ToolRegistry,
-  contextWindow: number | undefined
+  contextWindow: number | undefined,
+  options?: ApplyDeferExpositionOptions
 ): Promise<ApplyDeferExpositionResult> {
   if (!tools || Object.keys(tools).length === 0) return { tools, deferredEntries: [] }
 
@@ -42,8 +54,11 @@ export async function applyDeferExposition(
   // `defer: 'never'` when force-prompt (see `mcp/mcpTools.ts`), so the SDK's native gate fires on
   // the inline tool. `tool_invoke` / `tool_exec` still guard at execution time as the runtime
   // backstop for the `registry.getByName(any-name)` vector.
-  const { deferredNames } = await shouldDefer(candidateEntries, contextWindow)
-  if (deferredNames.size === 0) return { tools, deferredEntries: [] }
+  const codeModeEnabled = options?.codeModeEnabled === true
+  const { deferredNames } = await shouldDefer(candidateEntries, contextWindow, {
+    forceDeferAuto: codeModeEnabled
+  })
+  if (deferredNames.size === 0 && !codeModeEnabled) return { tools, deferredEntries: [] }
 
   // Per-request scope for the meta-tools: every tool the request exposed (inline or deferred).
   // `tool_invoke` / `tool_inspect` reach the process-wide registry, so without this they could
@@ -61,13 +76,18 @@ export async function applyDeferExposition(
   for (const [name, entry] of Object.entries(tools)) {
     if (!deferredNames.has(name)) inlineTools[name] = entry
   }
-  inlineTools[TOOL_SEARCH_TOOL_NAME] = createToolSearchTool(registry, deferredNames, inspectedNames)
-  inlineTools[TOOL_INSPECT_TOOL_NAME] = createToolInspectTool(registry, allowedNames, inspectedNames)
-  inlineTools[TOOL_INVOKE_TOOL_NAME] = createToolInvokeTool(registry, allowedNames, inspectedNames)
-  // `tool_exec` (worker-thread JS sandbox with full registry access) is
-  // intentionally NOT injected by default — it is a meaningful privilege-
-  // escalation surface vs the renderer's prior restrictions. Re-enable
-  // behind an explicit Preference key when there is a concrete need.
+  if (deferredNames.size > 0) {
+    inlineTools[TOOL_SEARCH_TOOL_NAME] = createToolSearchTool(registry, deferredNames, inspectedNames)
+    inlineTools[TOOL_INSPECT_TOOL_NAME] = createToolInspectTool(registry, allowedNames, inspectedNames)
+    inlineTools[TOOL_INVOKE_TOOL_NAME] = createToolInvokeTool(registry, allowedNames, inspectedNames)
+  }
+  // Opt-in Code Mode only: `tool_exec` chains eligible calls in one JS cell and
+  // returns just the filtered result. Kept behind the explicit per-assistant
+  // switch — it runs model-authored code with full registry access in a worker
+  // thread, a privilege surface the default path deliberately avoids.
+  if (codeModeEnabled) {
+    inlineTools[TOOL_EXEC_TOOL_NAME] = createToolExecTool(registry)
+  }
   const deferredEntries = candidateEntries.filter((e) => deferredNames.has(e.name))
   return { tools: inlineTools, deferredEntries }
 }

@@ -2416,6 +2416,8 @@
   "library.config.agent.section.tools.tab.mcp": "MCP",
   "library.config.agent.section.tools.tab.skills": "스킬",
   "library.config.agent.section.tools.tab.tools": "내장 도구",
+  "library.config.basic.code_mode": "Code Mode",
+  "library.config.basic.code_mode_hint": "Chain multiple tool calls in one JavaScript cell to cut context on small local models. Approval-gated tools still run inline.",
   "library.config.basic.context_compress_enabled": "자동 압축",
   "library.config.basic.context_compress_model": "압축 모델",
   "library.config.basic.context_compress_model_follow": "현재 모델 따름",

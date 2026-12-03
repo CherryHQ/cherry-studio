@@ -68,6 +68,32 @@ describe('assembleSystemPrompt', () => {
     // tool_exec is intentionally NOT advertised to the model (privilege-escalation surface).
   })
 
+  it('advertises tool_exec only when the Code Mode switch exposed it', async () => {
+    const withoutExec = await assembleSystemPrompt({
+      assistant: makeAssistant({ prompt: 'base' }),
+      model,
+      tools: { tool_search: {} } as unknown as ToolSet
+    })
+    expect(withoutExec).not.toContain('tool_exec')
+
+    const withExec = await assembleSystemPrompt({
+      assistant: makeAssistant({ prompt: 'base' }),
+      model,
+      tools: { tool_search: {}, tool_exec: {} } as unknown as ToolSet
+    })
+    expect(withExec).toContain('tool_exec')
+    expect(withExec).toContain('approval')
+  })
+
+  it('teaches the tool_exec contract when Code Mode is on with no deferred pool', async () => {
+    const out = await assembleSystemPrompt({
+      assistant: makeAssistant({ prompt: 'base' }),
+      model,
+      tools: { tool_exec: {} } as unknown as ToolSet
+    })
+    expect(out).toContain('tool_exec')
+  })
+
   describe('reply language', () => {
     const withLanguage = (replyLanguage?: AssistantReplyLanguage) =>
       makeAssistant({ prompt: 'base', settings: { ...makeAssistant().settings, replyLanguage } })

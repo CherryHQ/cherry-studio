@@ -2416,6 +2416,8 @@
   "library.config.agent.section.tools.tab.mcp": "MCP",
   "library.config.agent.section.tools.tab.skills": "技能",
   "library.config.agent.section.tools.tab.tools": "内置工具",
+  "library.config.basic.code_mode": "代码模式",
+  "library.config.basic.code_mode_hint": "在一个 JavaScript 单元内串联多次工具调用，以降低本地小模型的上下文占用。需要用户确认的工具仍将直接以内联方式运行。",
   "library.config.basic.context_compress_enabled": "自动压缩",
   "library.config.basic.context_compress_model": "压缩模型",
   "library.config.basic.context_compress_model_follow": "跟随当前模型",
