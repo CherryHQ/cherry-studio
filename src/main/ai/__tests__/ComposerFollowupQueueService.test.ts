@@ -136,13 +136,22 @@ describe('ComposerFollowupQueueService', () => {
     expect(dispatch.mock.calls[0][1]).toMatchObject({ trigger: 'submit-message', modelPrompts })
   })
 
-  it('leaves modelPrompts off the dispatch request for an ordinary follow-up', async () => {
-    service.enqueue({ topicId, draft, payload: payload({ modelPrompts: [] }) })
+  it('leaves modelPrompts off the dispatch request when the payload has none', async () => {
+    service.enqueue({ topicId, draft, payload: payload() })
 
     completeTurn()
     await flush()
 
     expect(dispatch.mock.calls[0][1]).not.toHaveProperty('modelPrompts')
+  })
+
+  it('keeps an empty modelPrompts list so a comparison with no overrides still saves its prompts', async () => {
+    service.enqueue({ topicId, draft, payload: payload({ modelPrompts: [] }) })
+
+    completeTurn()
+    await flush()
+
+    expect(dispatch.mock.calls[0][1]).toHaveProperty('modelPrompts', [])
   })
 
   it('resolves concurrent cross-window edit and remove operations in main memory', () => {
