@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { relayOriginSchema } from '@cherrystudio/remote-protocol'
@@ -31,16 +31,22 @@ const relayKeys = {
 } as const
 const preferenceOptions = { optimistic: false }
 
-export function RemoteRelaySettings() {
+export function RemoteRelaySettings({
+  connectionReady,
+  directSettings
+}: {
+  connectionReady: boolean
+  directSettings: ReactNode
+}) {
   const { t } = useTranslation()
   const [{ enabled, mode, origin }, update] = useMultiplePreferences(relayKeys, preferenceOptions)
-  const currentMode = mode === 'auto' ? (origin ? 'custom' : 'official') : mode
+  const currentMode = mode === 'official' || mode === 'custom' ? mode : origin ? 'custom' : 'official'
   const runtimeStatus = useSharedCacheValue('feature.remote_access.relay_status')?.status
   const status = runtimeStatus && runtimeStatus !== 'disabled' ? runtimeStatus : 'connecting'
-  const needsSignIn = enabled && status === 'sign_in_required'
-  const needsPlan = enabled && status === 'entitlement_required'
+  const needsSignIn = !connectionReady && enabled && status === 'sign_in_required'
+  const needsPlan = !connectionReady && enabled && status === 'entitlement_required'
   const { login, isAuthorizing } = useCherryAccountSession(needsSignIn)
-  const [draft, setDraft] = useState<{ mode: 'official' | 'custom'; origin: string; enableOnSave: boolean }>()
+  const [draft, setDraft] = useState<{ mode: 'official' | 'custom'; origin: string; enabled: boolean }>()
   const [invalid, setInvalid] = useState(false)
   const [saving, setSaving] = useState(false)
   const opener = useRef<HTMLElement | null>(null)
@@ -56,10 +62,10 @@ export function RemoteRelaySettings() {
     custom: t('deviceConnections.relay.self_hosted')
   }
 
-  const openSettings = (selectedMode = currentMode, enableOnSave = false) => {
+  const openSettings = (selectedMode = currentMode, nextEnabled = enabled) => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setInvalid(false)
-    setDraft({ mode: selectedMode, origin, enableOnSave })
+    setDraft({ mode: selectedMode, origin, enabled: nextEnabled })
   }
 
   const save = async (updates: Parameters<typeof update>[0]) => {
@@ -77,68 +83,46 @@ export function RemoteRelaySettings() {
   const applyDraft = () => {
     if (!draft) return
     const parsed = relayOriginSchema.safeParse(draft.origin.trim())
-    if (draft.mode === 'custom' && !parsed.success) {
+    if (draft.mode === 'custom' && (draft.enabled || draft.origin.trim()) && !parsed.success) {
       setInvalid(true)
       return
     }
     void save({
       mode: draft.mode,
-      ...(draft.enableOnSave ? { enabled: true } : {}),
-      ...(draft.mode === 'custom' && parsed.success ? { origin: parsed.data } : {})
+      enabled: draft.enabled,
+      ...(draft.mode === 'custom' ? { origin: parsed.success ? parsed.data : '' } : {})
     })
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <div className="min-w-0 grow basis-36">
-        <div className="text-sm font-medium" id="remote-relay-title">
-          {t('deviceConnections.relay.title')}
-        </div>
-        <p aria-live="polite" className="mt-1 text-muted-foreground text-xs leading-relaxed">
-          {!enabled
-            ? t('deviceConnections.relay.purpose')
-            : needsSignIn || needsPlan
-              ? statusLabels[status]
-              : `${modeLabels[currentMode]} · ${statusLabels[status]}`}
+    <div className="flex flex-col items-start gap-3">
+      {!connectionReady && (
+        <p aria-live="polite" className="text-muted-foreground text-sm">
+          {enabled ? statusLabels[status] : t('deviceConnections.pairing.enable_connection')}
         </p>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        {!connectionReady && !enabled && (
+          <Button
+            loading={saving}
+            onClick={() => {
+              if (currentMode === 'custom' && !relayOriginSchema.safeParse(origin).success) openSettings('custom', true)
+              else void save({ enabled: true })
+            }}>
+            {t('deviceConnections.relay.enable')}
+          </Button>
+        )}
         {needsSignIn && (
-          <Button size="sm" variant="outline" loading={isAuthorizing} onClick={() => void login()}>
+          <Button loading={isAuthorizing} onClick={() => void login()}>
             {t('settings.provider.cherry_cloud.login')}
           </Button>
         )}
         {needsPlan && (
-          <>
-            <Button size="sm" variant="outline" onClick={() => void startCherryCloudSubscription()}>
-              {t('deviceConnections.relay.view_plans')}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => openSettings('custom')}>
-              {t('deviceConnections.relay.self_hosted')}
-            </Button>
-          </>
+          <Button onClick={() => void startCherryCloudSubscription()}>{t('deviceConnections.relay.view_plans')}</Button>
         )}
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={saving}
-          aria-label={t('deviceConnections.relay.settings')}
-          onClick={() => openSettings()}>
-          {t('common.settings')}
+        <Button size="sm" variant="ghost" disabled={saving} onClick={() => openSettings()}>
+          {t('deviceConnections.relay.settings')}
         </Button>
-        <Switch
-          id="remote-relay-enabled"
-          aria-labelledby="remote-relay-title"
-          checked={enabled}
-          disabled={saving}
-          onCheckedChange={(value) => {
-            if (value && currentMode === 'custom' && !relayOriginSchema.safeParse(origin).success) {
-              openSettings('custom', true)
-            } else {
-              void save({ enabled: value })
-            }
-          }}
-        />
       </div>
       <Dialog
         open={!!draft}
@@ -159,11 +143,28 @@ export function RemoteRelaySettings() {
               <DialogDescription className="sr-only">{t('deviceConnections.relay.mode')}</DialogDescription>
             </DialogHeader>
             <form
-              className="flex flex-col gap-5"
+              id="relay-connection-settings"
+              className="flex flex-col gap-4"
               onSubmit={(event) => {
                 event.preventDefault()
                 applyDraft()
               }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <FieldLabel htmlFor="remote-relay-enabled">{t('deviceConnections.relay.title')}</FieldLabel>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {enabled && draft.enabled && draft.mode === currentMode
+                      ? statusLabels[status]
+                      : t('deviceConnections.relay.purpose')}
+                  </p>
+                </div>
+                <Switch
+                  id="remote-relay-enabled"
+                  checked={draft.enabled}
+                  disabled={saving}
+                  onCheckedChange={(value) => setDraft({ ...draft, enabled: value })}
+                />
+              </div>
               <RadioGroup
                 aria-label={t('deviceConnections.relay.mode')}
                 value={draft.mode}
@@ -201,28 +202,30 @@ export function RemoteRelaySettings() {
                   {invalid && <FieldError id="remote-relay-error">{t('deviceConnections.relay.invalid')}</FieldError>}
                 </Field>
               )}
-              <DialogFooter>
-                <Button type="button" variant="outline" disabled={saving} onClick={() => setDraft(undefined)}>
-                  {t('common.cancel')}
-                </Button>
-                <Button
-                  type="submit"
-                  loading={saving}
-                  disabled={
-                    !draft.enableOnSave &&
-                    draft.mode === currentMode &&
-                    (draft.mode === 'official' || draft.origin === origin)
-                  }>
-                  {t(
-                    enabled
-                      ? 'deviceConnections.relay.save_reconnect'
-                      : draft.enableOnSave
-                        ? 'deviceConnections.relay.save_enable'
-                        : 'common.save'
-                  )}
-                </Button>
-              </DialogFooter>
             </form>
+            {directSettings}
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={saving} onClick={() => setDraft(undefined)}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                type="submit"
+                form="relay-connection-settings"
+                loading={saving}
+                disabled={
+                  draft.enabled === enabled &&
+                  draft.mode === currentMode &&
+                  (draft.mode === 'official' || draft.origin === origin)
+                }>
+                {t(
+                  enabled && draft.enabled
+                    ? 'deviceConnections.relay.save_reconnect'
+                    : draft.enabled
+                      ? 'deviceConnections.relay.save_enable'
+                      : 'common.save'
+                )}
+              </Button>
+            </DialogFooter>
           </DialogContent>
         )}
       </Dialog>

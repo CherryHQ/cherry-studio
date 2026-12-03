@@ -113,15 +113,28 @@ afterAll(() => {
   })
 })
 
+async function openDirectSettings(user: ReturnType<typeof userEvent.setup>) {
+  const name = enUS['deviceConnections.relay.settings']
+  if (!screen.queryByRole('dialog', { name })) {
+    await user.click(screen.getByRole('button', { name }))
+  }
+  const direct = screen.getByRole('button', { name: enUS['deviceConnections.lan.title'] })
+  if (direct.getAttribute('aria-expanded') !== 'true') await user.click(direct)
+}
+
+async function closeConnectionSettings(user: ReturnType<typeof userEvent.setup>) {
+  const dialog = within(screen.getByRole('dialog', { name: enUS['deviceConnections.relay.settings'] }))
+  await user.click(dialog.getByRole('button', { name: enUS['common.close'] }))
+}
+
 describe('DeviceConnectionsSettings', () => {
-  it('saves the Relay address and only enables Relay through the switch', async () => {
+  it('saves the Relay address without enabling it and applies the switch only on confirmation', async () => {
     const user = userEvent.setup()
     const origin = 'https://relay.example.com'
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', '')
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', false)
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'custom')
     render(<DeviceConnectionsSettings />)
-    const relaySwitch = screen.getByRole('switch', { name: enUS['deviceConnections.relay.title'] })
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.relay.settings'] }))
     const settings = within(screen.getByRole('dialog', { name: enUS['deviceConnections.relay.settings'] }))
     const address = settings.getByRole('textbox', { name: enUS['deviceConnections.relay.address'] })
@@ -131,7 +144,11 @@ describe('DeviceConnectionsSettings', () => {
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(origin)
     )
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)
-    await user.click(relaySwitch)
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.relay.settings'] }))
+    const reopened = within(screen.getByRole('dialog', { name: enUS['deviceConnections.relay.settings'] }))
+    await user.click(reopened.getByRole('switch', { name: enUS['deviceConnections.relay.title'] }))
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)
+    await user.click(reopened.getByRole('button', { name: enUS['deviceConnections.relay.save_enable'] }))
     await vi.waitFor(() =>
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(true)
     )
@@ -143,7 +160,7 @@ describe('DeviceConnectionsSettings', () => {
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', '')
     const user = userEvent.setup()
     const { rerender } = render(<DeviceConnectionsSettings />)
-    expect(screen.queryByRole('switch', { name: 'Cherry Relay' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: enUS['deviceConnections.relay.settings'] })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] }))
     rerender(<DeviceConnectionsSettings />)
     const configure = screen.getByRole('button', { name: enUS['deviceConnections.relay.settings'] })
@@ -188,6 +205,21 @@ describe('DeviceConnectionsSettings', () => {
     expect(screen.queryByRole('combobox', { name: enUS['deviceConnections.pairing.address'] })).not.toBeInTheDocument()
   })
 
+  it('offers sign-in only while pairable paths are unavailable', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', true)
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', { status: 'sign_in_required' })
+    MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
+    const view = render(<DeviceConnectionsSettings />)
+    const login = { name: enUS['settings.provider.cherry_cloud.login'] }
+    expect(screen.getByRole('button', login)).toBeVisible()
+    expect(screen.queryByText(enUS['deviceConnections.devices.title'])).not.toBeInTheDocument()
+
+    MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', true)
+    view.rerender(<DeviceConnectionsSettings />)
+    expect(await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })).toBeVisible()
+    expect(screen.queryByRole('button', login)).not.toBeInTheDocument()
+  })
+
   afterEach(() => {
     vi.useRealTimers()
     vi.stubGlobal('__APP_EDITION__', 'global')
@@ -207,8 +239,10 @@ describe('DeviceConnectionsSettings', () => {
       invitationMock.mockResolvedValue(automatic)
       const { rerender } = render(<DeviceConnectionsSettings />)
       await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
+      await openDirectSettings(user)
       await user.click(screen.getByRole('combobox', { name: enUS['deviceConnections.pairing.address'] }))
       await user.click(screen.getByRole('option', { name: '192.168.1.8 (en0)' }))
+      await openDirectSettings(user)
       await user.click(await screen.findByRole('combobox', { name: enUS['deviceConnections.pairing.address'] }))
       await user.click(screen.getByRole('option', { name: enUS['deviceConnections.endpoint.title'] }))
       await user.type(screen.getByRole('textbox', { name: enUS['deviceConnections.pairing.address'] }), inputUrl)
@@ -226,6 +260,7 @@ describe('DeviceConnectionsSettings', () => {
         })
       )
       rerender(<DeviceConnectionsSettings />)
+      await closeConnectionSettings(user)
       await vi.waitFor(() => {
         const qr = JSON.parse(
           screen.getByRole('img', { name: enUS['deviceConnections.pairing.title'] }).getAttribute('data-value')!
@@ -238,13 +273,16 @@ describe('DeviceConnectionsSettings', () => {
         })
         expect(qr).not.toHaveProperty('ips')
       })
+      await openDirectSettings(user)
       expect(screen.getByRole('combobox', { name: enUS['deviceConnections.pairing.address'] })).toHaveTextContent(
         inputUrl
       )
+      await openDirectSettings(user)
       await user.click(screen.getByRole('combobox', { name: enUS['deviceConnections.pairing.address'] }))
       await user.click(screen.getByRole('option', { name: enUS['deviceConnections.endpoint.title'] }))
       expect(screen.getByRole('textbox', { name: enUS['deviceConnections.pairing.address'] })).toHaveValue(inputUrl)
       await user.click(screen.getByRole('button', { name: enUS['common.cancel'] }))
+      await openDirectSettings(user)
       await user.click(await screen.findByRole('combobox', { name: enUS['deviceConnections.pairing.address'] }))
       if (resetMethod === 'blank address after interface removal') {
         automatic.addresses = ['100.94.33.58']
@@ -262,6 +300,7 @@ describe('DeviceConnectionsSettings', () => {
         expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.advertised_endpoint')).toBeNull()
       )
       rerender(<DeviceConnectionsSettings />)
+      await closeConnectionSettings(user)
       await vi.waitFor(() =>
         expect(
           JSON.parse(
@@ -269,6 +308,7 @@ describe('DeviceConnectionsSettings', () => {
           )
         ).toMatchObject({ v: 2, ips: automatic.addresses, port: 24444 })
       )
+      await openDirectSettings(user)
       expect(screen.getByRole('combobox', { name: enUS['deviceConnections.pairing.address'] })).toHaveTextContent(
         enUS['deviceConnections.pairing.automatic']
       )
@@ -285,6 +325,7 @@ describe('DeviceConnectionsSettings', () => {
     })
     const user = userEvent.setup()
     render(<DeviceConnectionsSettings />)
+    await openDirectSettings(user)
     await user.click(await screen.findByRole('combobox', { name: enUS['deviceConnections.pairing.address'] }))
     await user.click(screen.getByRole('option', { name: enUS['deviceConnections.endpoint.title'] }))
     expect(screen.getByRole('textbox', { name: enUS['deviceConnections.pairing.address'] })).toHaveValue(
@@ -295,6 +336,7 @@ describe('DeviceConnectionsSettings', () => {
   it('keeps the saved destination unchanged after an invalid loopback edit', async () => {
     const user = userEvent.setup()
     render(<DeviceConnectionsSettings />)
+    await openDirectSettings(user)
     await user.click(await screen.findByRole('combobox', { name: enUS['deviceConnections.pairing.address'] }))
     await user.click(screen.getByRole('option', { name: enUS['deviceConnections.endpoint.title'] }))
     await user.type(
@@ -520,7 +562,7 @@ describe('DeviceConnectionsSettings', () => {
     view.unmount()
 
     render(<DeviceConnectionsSettings />)
-    expect(screen.getByText(enUS['deviceConnections.devices.empty'])).toBeVisible()
+    expect(screen.queryByText(enUS['deviceConnections.devices.title'])).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.downloadMobile'] }))
     expect(screen.getByRole('dialog', { name: enUS['deviceConnections.downloadMobile'] })).toBeVisible()
   })
@@ -578,15 +620,19 @@ describe('DeviceConnectionsSettings', () => {
     const qr = () =>
       JSON.parse(screen.getByRole('img', { name: enUS['deviceConnections.pairing.title'] }).getAttribute('data-value')!)
     expect(qr().ips).toEqual(invitation.addresses)
+    await openDirectSettings(user)
     await user.click(await screen.findByRole('combobox', { name: enUS['deviceConnections.pairing.address'] }))
     await user.click(screen.getByRole('option', { name: '100.94.33.58 (utun6)' }))
+    await closeConnectionSettings(user)
     expect(qr()).toMatchObject({
       ips: ['100.94.33.58'],
       invitationId: invitation.invitationId,
       invitationSecret: invitation.invitationSecret
     })
+    await openDirectSettings(user)
     await user.click(await screen.findByRole('combobox', { name: enUS['deviceConnections.pairing.address'] }))
     await user.click(screen.getByRole('option', { name: enUS['deviceConnections.pairing.automatic'] }))
+    await closeConnectionSettings(user)
     expect(qr().ips).toEqual(invitation.addresses)
   })
 
@@ -607,7 +653,9 @@ describe('DeviceConnectionsSettings', () => {
     render(<DeviceConnectionsSettings />)
     await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
     invitationMock.mockRejectedValueOnce(new Error('No connection address is available'))
+    await openDirectSettings(user)
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.pairing.refreshAddresses'] }))
+    await closeConnectionSettings(user)
     expect(screen.queryByRole('img', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: enUS['common.refresh'] })).toBeEnabled()
   })
@@ -617,6 +665,7 @@ describe('DeviceConnectionsSettings', () => {
     invitationMock.mockResolvedValueOnce(createInvitation('original'))
     render(<DeviceConnectionsSettings />)
     await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
+    await openDirectSettings(user)
     await user.click(await screen.findByRole('combobox', { name: enUS['deviceConnections.pairing.address'] }))
     await user.click(screen.getByRole('option', { name: '192.168.1.8 (en0)' }))
     const refreshed = {
@@ -625,14 +674,18 @@ describe('DeviceConnectionsSettings', () => {
       addressOptions: [{ address: '100.94.33.58', interfaceName: 'utun6' }]
     }
     invitationMock.mockResolvedValueOnce(refreshed)
+    await openDirectSettings(user)
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.pairing.refreshAddresses'] }))
+    await closeConnectionSettings(user)
     expect(await screen.findByText(enUS['deviceConnections.pairing.addressUnavailable'])).toHaveAttribute(
       'role',
       'alert'
     )
     expect(screen.queryByRole('img', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
+    await openDirectSettings(user)
     await user.click(await screen.findByRole('combobox', { name: enUS['deviceConnections.pairing.address'] }))
     await user.click(screen.getByRole('option', { name: enUS['deviceConnections.pairing.automatic'] }))
+    await closeConnectionSettings(user)
     expect(
       JSON.parse(screen.getByRole('img', { name: enUS['deviceConnections.pairing.title'] }).getAttribute('data-value')!)
         .ips
@@ -646,7 +699,7 @@ describe('DeviceConnectionsSettings', () => {
     })
     MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
     render(<DeviceConnectionsSettings />)
-    await userEvent.setup().click(screen.getByRole('button', { name: enUS['deviceConnections.lan.title'] }))
+    await openDirectSettings(userEvent.setup())
     expect(screen.getByText(enUS['deviceConnections.toggle.description'])).toBeVisible()
     expect(screen.getByRole('button', { name: 'Allow network access' })).toBeEnabled()
   })
@@ -666,7 +719,7 @@ describe('DeviceConnectionsSettings', () => {
 
     expect(screen.queryByText(enUS['deviceConnections.toggle.risk'])).not.toBeInTheDocument()
     expect(screen.queryByText(enUS['deviceConnections.gateway.required'])).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.lan.title'] }))
+    await openDirectSettings(user)
     expect(screen.getAllByText(enUS['deviceConnections.gateway.required'])[0]).toBeVisible()
     expect(screen.queryByText(enUS['deviceConnections.pairing.requiresRunning'])).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Open Unified Gateway settings' }))
@@ -678,7 +731,7 @@ describe('DeviceConnectionsSettings', () => {
   it('blocks changing LAN access while a gateway command is in flight', async () => {
     useApiGatewayMock.mockReturnValue({ ...useApiGatewayMock(), apiGatewayLoading: true })
     render(<DeviceConnectionsSettings />)
-    await userEvent.setup().click(screen.getByRole('button', { name: enUS['deviceConnections.lan.title'] }))
+    await openDirectSettings(userEvent.setup())
 
     expect(screen.getByRole('button', { name: 'Disable network access' })).toBeDisabled()
   })
@@ -691,7 +744,7 @@ describe('DeviceConnectionsSettings', () => {
     const user = userEvent.setup()
     render(<DeviceConnectionsSettings />)
 
-    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.lan.title'] }))
+    await openDirectSettings(user)
     await user.click(screen.getByRole('button', { name: enabled ? 'Allow network access' : 'Disable network access' }))
 
     expect(requestMock.mock.calls.filter(([name]) => name === 'api_gateway.lan.set_enabled')).toEqual([
@@ -848,7 +901,7 @@ describe('DeviceConnectionsSettings', () => {
     rerender(<DeviceConnectionsSettings />)
 
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
-    expect(screen.getByText('No devices have been paired yet.')).toBeInTheDocument()
+    expect(screen.queryByText(enUS['deviceConnections.devices.title'])).not.toBeInTheDocument()
   })
 
   it('offers retry after a list failure and shows devices when the retry succeeds', async () => {
@@ -878,7 +931,7 @@ describe('DeviceConnectionsSettings', () => {
     const user = userEvent.setup()
     render(<DeviceConnectionsSettings />)
 
-    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.lan.title'] }))
+    await openDirectSettings(user)
     expect(screen.getByRole('button', { name: 'Disable network access' })).toBeEnabled()
     await user.click(screen.getByRole('button', { name: 'Retry' }))
 
