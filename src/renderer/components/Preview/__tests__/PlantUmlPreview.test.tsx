@@ -90,7 +90,7 @@ describe('PlantUmlPreview', () => {
       await reply({ svgs: missingSvgs })
       expect(getHost(container).shadowRoot?.querySelector('svg')).toBeFalsy()
       expect(onImageReadyChange).not.toHaveBeenCalledWith(true)
-      expect(screen.getByText('error.render.block')).toBeInTheDocument()
+      expect(screen.getByText(i18next.t('error.render.block'))).toBeInTheDocument()
     }
   )
 
