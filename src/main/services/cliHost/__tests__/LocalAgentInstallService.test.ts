@@ -1,6 +1,6 @@
 import '@data/services/AgentGlobalSkillService'
 import fs from 'node:fs'
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -595,9 +595,45 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
 
   it('blocks package managers configured to write to Cherry-managed directories', async () => {
     state.target = path.join(application.getPath('feature.binary.data'), 'npm')
-    expect(await new LocalAgentInstallService().install('kilo')).toMatchObject({
+    expect(await new LocalAgentInstallService().install('kilo')).toEqual({
       ok: false,
-      reason: 'managed_runtime'
+      reason: 'managed_runtime',
+      manager: 'npm',
+      detail: state.target
+    })
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+  })
+
+  it('blocks a package manager executable living in Cherry-managed directories', async () => {
+    const managedDir = application.getPath('feature.binary.data')
+    await mkdir(managedDir, { recursive: true })
+    const managedNpm = path.join(managedDir, 'npm')
+    await copyFile(state.manager, managedNpm)
+    await chmod(managedNpm, 0o755)
+    state.manager = managedNpm
+    expect(await new LocalAgentInstallService().install('kilo')).toEqual({
+      ok: false,
+      reason: 'managed_runtime',
+      manager: 'npm',
+      detail: managedNpm
+    })
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+  })
+
+  it('holds registry-installed agents such as opencode to the same managed-environment policy', async () => {
+    const managedTarget = path.join(application.getPath('feature.binary.data'), 'npm')
+    state.target = managedTarget
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        agents: [{ id: 'opencode', distribution: { npx: { package: 'opencode-ai' } } }]
+      })
+    } as never)
+    expect(await new LocalAgentInstallService().install('opencode')).toEqual({
+      ok: false,
+      reason: 'managed_runtime',
+      manager: 'npm',
+      detail: managedTarget
     })
     expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
   })
