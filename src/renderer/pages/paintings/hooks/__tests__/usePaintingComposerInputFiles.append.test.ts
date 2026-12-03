@@ -18,7 +18,7 @@ describe('usePaintingComposerInputFiles appendSignal (iterate #25593)', () => {
     window.api = {
       ...window.api,
       file: { ...window.api.file, getPhysicalPath, createInternalEntry }
-    } as typeof window.api
+    }
   })
 
   it('appends an iterate entry as a chip without wiping existing draft attachments', async () => {
