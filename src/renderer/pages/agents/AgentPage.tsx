@@ -85,7 +85,7 @@ type AgentConversationResourceKind = 'agent'
 const AGENT_CONVERSATION_RESOURCE_KINDS = ['agent'] as const satisfies readonly AgentConversationResourceKind[]
 
 function isUserWorkspaceSession(session: AgentSessionEntity | null | undefined): boolean {
-  return !!session?.workspaceId && session.workspace?.type !== 'system'
+  return !!session?.workspaceId && session.workspace?.type === AGENT_WORKSPACE_TYPE.USER
 }
 
 function isSystemWorkspaceSession(session: AgentSessionEntity | null | undefined): boolean {
@@ -99,6 +99,11 @@ function isSystemWorkspaceSession(session: AgentSessionEntity | null | undefined
 function getWorkspaceSourceFromSession(session: AgentSessionEntity): AgentSessionWorkspaceSource {
   if (session.workspace?.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
     return { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+  }
+  if (session.workspace?.type === AGENT_WORKSPACE_TYPE.WORKTREE) {
+    return session.worktree?.parentWorkspaceId
+      ? { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: session.worktree.parentWorkspaceId }
+      : { type: AGENT_WORKSPACE_TYPE.SYSTEM }
   }
 
   return session.workspaceId
@@ -476,7 +481,10 @@ const AgentPage = () => {
       setPendingSessionDefaults(null)
       const agentId = session.agentId ?? fallbackAgentId
       if (agentId) {
-        rememberLastUsedSession(agentId, isUserWorkspaceSession(session) ? session.workspaceId : undefined)
+        const rememberedWorkspaceId = isUserWorkspaceSession(session)
+          ? session.workspaceId
+          : (session.worktree?.parentWorkspaceId ?? undefined)
+        rememberLastUsedSession(agentId, rememberedWorkspaceId)
       }
       setActiveSession(session)
       closeSurface()
@@ -1182,6 +1190,7 @@ const AgentPage = () => {
             onSidebarToggle={toggleShellPane}
             missingAgentSelection={missingAgentSelection && !visibleSession}
             onCreateEmptySession={createAndActivateEmptySession}
+            onWorktreeSessionCreated={(created) => activateSession(created, created.agentId)}
             onMissingAgentSelectionAgentChange={handleMissingAgentSelectionAgentChange}
             onSessionWorkspaceChange={replaceSessionWorkspace}
             onVisibleAgentChange={setLastUsedAgentId}

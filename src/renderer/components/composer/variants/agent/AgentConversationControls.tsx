@@ -280,6 +280,9 @@ function WorkspaceControl({
 >) {
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
+  if (workspace?.type === 'worktree') {
+    return null
+  }
   const baseTriggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS
   const hasWarning = Boolean(workspaceWarning)
   const isSystemWorkspace = workspace?.type === 'system'

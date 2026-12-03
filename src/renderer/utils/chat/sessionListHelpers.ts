@@ -66,7 +66,7 @@ export type SessionListItem = AgentSessionEntity & {
   pinned?: boolean
 }
 
-type SessionWorkdirSource = Pick<AgentSessionEntity, 'workspace' | 'workspaceId'>
+type SessionWorkdirSource = Pick<AgentSessionEntity, 'workspace' | 'workspaceId' | 'worktree'>
 type WorkspaceDisplaySource = Pick<AgentWorkspaceEntity, 'id' | 'name' | 'path' | 'type'>
 
 export type SessionWorkdirDisplayMaps = {
@@ -155,6 +155,11 @@ function getKnownSessionWorkspaceGroupId(
   groupIdByWorkspaceId: ReadonlyMap<string, string>,
   groupIdByPath: ReadonlyMap<string, string>
 ) {
+  if (session.workspace?.type === 'worktree' && session.worktree?.parentWorkspaceId) {
+    const parentGroupId = groupIdByWorkspaceId.get(session.worktree.parentWorkspaceId)
+    if (parentGroupId) return parentGroupId
+  }
+
   if (session.workspaceId) {
     const groupId = groupIdByWorkspaceId.get(session.workspaceId)
     if (groupId) return groupId
@@ -223,7 +228,7 @@ export function createSessionWorkdirDisplayMaps(
   const rankByGroupId = new Map<string, number>()
   const workspaceIdByGroupId = new Map<string, string>()
   for (const workspace of workspaces) {
-    if (workspace.type === 'system') continue
+    if (workspace.type === 'system' || workspace.type === 'worktree') continue
     const path = normalizeSessionWorkdirPath(workspace.path)
     if (!path || groupIdByWorkspaceId.has(workspace.id)) continue
 

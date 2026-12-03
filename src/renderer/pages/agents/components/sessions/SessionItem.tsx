@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { Archive, Folder, PinIcon } from 'lucide-react'
+import { Archive, Folder, GitBranch, PinIcon, TriangleAlert } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { memo, useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -120,6 +120,8 @@ const SessionItem = ({
   // was last active, and the workspace it runs in (absent for system workspaces).
   const workspacePath = session.workspace?.path
   const primaryWorkdir = getPrimarySessionWorkdir(session)
+  const worktree = session.workspace?.type === 'worktree' ? session.worktree : undefined
+  const isCopyUnavailable = Boolean(worktree && worktree.removedAt !== null)
   const hoverCard = (
     <div className="flex max-w-72 flex-col gap-0.5 text-left">
       <span className="font-medium">{sessionName}</span>
@@ -128,6 +130,22 @@ const SessionItem = ({
           time: dayjs(session.lastActivityAt).format('YYYY-MM-DD HH:mm')
         })}
       </span>
+      {worktree && (
+        <span
+          className={cn(
+            'flex items-center gap-1',
+            isCopyUnavailable ? 'text-warning-subtle-foreground' : 'text-muted-foreground'
+          )}>
+          {isCopyUnavailable ? (
+            <TriangleAlert aria-hidden="true" size={12} className="shrink-0" />
+          ) : (
+            <GitBranch aria-hidden="true" size={12} className="shrink-0" />
+          )}
+          <span className="truncate">
+            {isCopyUnavailable ? t('agent.worktree.unavailable_hint', { branch: worktree.branch }) : worktree.branch}
+          </span>
+        </span>
+      )}
       {workspacePath && (
         <span className="text-muted-foreground flex items-center gap-1">
           <Folder aria-hidden="true" size={12} className="shrink-0" />
@@ -338,6 +356,32 @@ const SessionItem = ({
             {sessionName}
           </ResourceList.ItemTitle>
         </SessionHoverPreview>
+      )}
+
+      {!rowState.renaming && worktree && (
+        <span
+          data-testid="agent-session-worktree-badge"
+          title={
+            isCopyUnavailable ? t('agent.worktree.unavailable_hint', { branch: worktree.branch }) : worktree.branch
+          }
+          className={cn(
+            'inline-flex max-w-24 shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] leading-none font-medium',
+            isCopyUnavailable
+              ? 'border border-warning-border bg-warning-subtle text-warning-subtle-foreground'
+              : 'bg-muted text-muted-foreground'
+          )}>
+          {isCopyUnavailable ? (
+            <>
+              <TriangleAlert size={11} aria-hidden className="shrink-0" />
+              <span className="truncate">{t('agent.worktree.unavailable')}</span>
+            </>
+          ) : (
+            <>
+              <GitBranch size={11} aria-hidden className="shrink-0" />
+              <span className="truncate">{worktree.branch}</span>
+            </>
+          )}
+        </span>
       )}
 
       {!rowState.renaming && (showStreamIndicator || showAwaitingApprovalBadge) && (

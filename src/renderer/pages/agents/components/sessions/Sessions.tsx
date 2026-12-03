@@ -9,6 +9,7 @@ import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/action
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import {
   deleteConversationOwnerPopup,
+  type PermanentDeleteConversationOptions,
   permanentDeletePopup
 } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import {
@@ -634,7 +635,7 @@ const Sessions = ({
   )
 
   const runPermanentDelete = useCallback(
-    async (id: string) => {
+    async (id: string, options?: PermanentDeleteConversationOptions) => {
       const latest = sessionItemsRef.current.find((session) => session.id === id)
       if (!latest) {
         await reload().catch(() => undefined)
@@ -642,6 +643,14 @@ const Sessions = ({
       }
       if (latest.pinned) throw new Error(t('recycle_bin.delete.pinned'))
       if (isAgentSessionBusy(id)) throw new Error(t('recycle_bin.delete.busy'))
+
+      if (options?.removeWorktree && latest.worktree && latest.worktree.removedAt === null) {
+        await ipcApi.request('git.worktree.remove', {
+          workspaceId: latest.workspaceId,
+          force: options.forceRemoveWorktree,
+          deleteBranch: options.deleteWorktreeBranch
+        })
+      }
 
       const { replacement, wasActive } = planSessionRemoval(id)
       // Hold missing-session recovery until this attempt settles. The by-id NOT_FOUND
@@ -691,12 +700,13 @@ const Sessions = ({
           kind: 'conversation',
           target: 'session',
           workspace: current?.workspace,
+          ...(current?.worktree ? { worktree: current.worktree } : {}),
           name: current
             ? !current.isNameManuallyEdited && !current.name.trim()
               ? t('agent.session.new')
               : current.name
             : t('common.unnamed'),
-          action: () => runPermanentDelete(id)
+          action: (options) => runPermanentDelete(id, options)
         })
       } finally {
         permanentDeleteLockRef.current = false

@@ -68,6 +68,7 @@ import {
   AgentTaskProgressCapsule,
   useAgentRightPaneActions
 } from './components/AgentRightPane'
+import { AgentWorktreeCapsule, AgentWorktreeCreateControl } from './components/worktree'
 import { locateAgentMessageInList, scrollAgentMessageListToEnd } from './messages/agentMessageListAdapter'
 import type { CreateAgentSessionDefaults } from './types'
 import { type AgentChatRuntimeState, useAgentChatRuntimeState } from './useAgentChatRuntimeState'
@@ -110,6 +111,11 @@ function getNewSessionWorkspaceDefaults(
   if (session.workspace?.type === 'system') {
     return { workspaceMode: 'system' }
   }
+  if (session.workspace?.type === 'worktree') {
+    return session.worktree?.parentWorkspaceId
+      ? { workspaceId: session.worktree.parentWorkspaceId }
+      : { workspaceMode: 'system' }
+  }
   return session.workspaceId ? { workspaceId: session.workspaceId } : {}
 }
 
@@ -151,6 +157,7 @@ interface AgentChatProps {
   paneManualToggle?: PaneManualToggleSignal
   missingAgentSelection?: boolean
   onCreateEmptySession?: (defaults?: CreateAgentSessionDefaults) => void | Promise<unknown>
+  onWorktreeSessionCreated?: (session: AgentSessionEntity) => void
   onStartNewTaskConversation?: (agentId: string) => void
   onMissingAgentSelectionAgentChange?: (agentId: string | null) => void | Promise<void>
   onSessionWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
@@ -221,6 +228,7 @@ const AgentChat = ({
   paneManualToggle,
   missingAgentSelection = false,
   onCreateEmptySession,
+  onWorktreeSessionCreated,
   onStartNewTaskConversation,
   onMissingAgentSelectionAgentChange,
   onSessionWorkspaceChange,
@@ -280,7 +288,11 @@ const AgentChat = ({
   const { updateSession } = useUpdateSession()
   const { updateAgent } = useUpdateAgent()
   const agentModelFilter = useAgentModelFilter(activeAgent?.type)
-  const workspacePath = visibleWorkspace?.type === 'user' ? visibleWorkspace.path : undefined
+  const workspacePath =
+    visibleWorkspace?.type === 'user' ||
+    (visibleWorkspace?.type === 'worktree' && !sessionSnapshot?.worktree?.removedAt)
+      ? visibleWorkspace.path
+      : undefined
   const workspaceWarning = useAgentWorkspaceWarning(workspacePath)
   const citationPanelCitations =
     citationPanelState && citationPanelState.sessionId === currentSessionId ? citationPanelState.citations : null
@@ -289,7 +301,7 @@ const AgentChat = ({
     if (visibleAgentId) onVisibleAgentChange?.(visibleAgentId)
   }, [onVisibleAgentChange, visibleAgentId])
   useEffect(() => {
-    if (visibleWorkspaceId && visibleWorkspace?.type !== 'system') onVisibleWorkspaceChange?.(visibleWorkspaceId)
+    if (visibleWorkspaceId && visibleWorkspace?.type === 'user') onVisibleWorkspaceChange?.(visibleWorkspaceId)
   }, [onVisibleWorkspaceChange, visibleWorkspace, visibleWorkspaceId])
   useEffect(() => {
     setCitationPanelState(null)
@@ -349,7 +361,9 @@ const AgentChat = ({
     !runtime.hasOlder &&
     runtime.uiMessages.length === 0
   )
-  const canChangeWorkspace = Boolean(onSessionWorkspaceChange && isEmptyConversation)
+  const canChangeWorkspace = Boolean(
+    onSessionWorkspaceChange && isEmptyConversation && visibleWorkspace?.type !== 'worktree'
+  )
   const runAfterFileNavigation = useCallback(
     (transition: () => void) => {
       if (requestFileNavigation) {
@@ -529,27 +543,44 @@ const AgentChat = ({
         activeAgent={activeAgent ?? null}
         conversationControls={
           activeAgent ? (
-            <AgentTopBarControls
-              agent={activeAgent}
-              localSessionId={sessionSnapshot.id}
-              localView={localView}
-              model={activeModel}
-              workspace={sessionSnapshot.workspace}
-              workspaceId={sessionSnapshot.workspace?.type === 'system' ? null : sessionSnapshot.workspaceId}
-              workspaceChanging={replacingSessionWorkspace}
-              workspaceWarning={workspaceWarning}
-              selectAgentLabel={t('chat.alerts.select_agent')}
-              selectModelLabel={t('button.select_model')}
-              selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
-              shouldAutoSelectCreatedAgent
-              agentTriggerMode={isEmptyConversation ? 'selector' : 'edit'}
-              canChangeModel
-              onAgentChange={handleSessionAgentChange}
-              onModelSelect={(model) => handleAgentModelChange(model, true)}
-              onWorkspaceChange={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
-              modelFilter={agentModelFilter}
-              onAgentDialogCloseAutoFocus={handleRestoreComposerFocus}
-            />
+            <>
+              <AgentTopBarControls
+                agent={activeAgent}
+                localSessionId={sessionSnapshot.id}
+                localView={localView}
+                model={activeModel}
+                workspace={sessionSnapshot.workspace}
+                workspaceId={sessionSnapshot.workspace?.type === 'system' ? null : sessionSnapshot.workspaceId}
+                workspaceChanging={replacingSessionWorkspace}
+                workspaceWarning={workspaceWarning}
+                selectAgentLabel={t('chat.alerts.select_agent')}
+                selectModelLabel={t('button.select_model')}
+                selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
+                shouldAutoSelectCreatedAgent
+                agentTriggerMode={isEmptyConversation ? 'selector' : 'edit'}
+                canChangeModel
+                onAgentChange={handleSessionAgentChange}
+                onModelSelect={(model) => handleAgentModelChange(model, true)}
+                onWorkspaceChange={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
+                modelFilter={agentModelFilter}
+                onAgentDialogCloseAutoFocus={handleRestoreComposerFocus}
+              />
+              {sessionSnapshot.workspace?.type === 'worktree' && sessionSnapshot.worktree ? (
+                <AgentWorktreeCapsule session={sessionSnapshot} />
+              ) : (
+                isEmptyConversation &&
+                visibleWorkspace?.type === 'user' &&
+                visibleWorkspaceId &&
+                sessionAgentId &&
+                onWorktreeSessionCreated && (
+                  <AgentWorktreeCreateControl
+                    agentId={sessionAgentId}
+                    workspaceId={visibleWorkspaceId}
+                    onWorktreeSessionCreated={onWorktreeSessionCreated}
+                  />
+                )
+              )}
+            </>
           ) : undefined
         }
         showSidebarControls={showResourceListControls}

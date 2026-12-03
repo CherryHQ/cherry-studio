@@ -1,12 +1,20 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox, ConfirmDialog, Label } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { ipcApi } from '@renderer/ipc'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessage } from '@renderer/utils/error'
-import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
+import type { AgentWorkspaceEntity, AgentWorkspaceWorktreeEntity } from '@shared/data/api/schemas/agentWorkspaces'
+import type { GitWorktreeRemovalInspection } from '@shared/ipc/schemas/gitWorktree'
+
+export interface PermanentDeleteConversationOptions {
+  removeWorktree?: boolean
+  forceRemoveWorktree?: boolean
+  deleteWorktreeBranch?: boolean
+}
 
 export interface DeleteConversationOwnerConfirmDialogProps {
   type: 'agent' | 'assistant'
@@ -160,16 +168,18 @@ export interface PermanentConversationDeleteDialogProps {
   target: 'topic' | 'session'
   /** Session workspace; a system workspace folder is removed from disk with its session. */
   workspace?: Pick<AgentWorkspaceEntity, 'type' | 'path'>
+  worktree?: AgentWorkspaceWorktreeEntity
   name: string
   open: boolean
   pending: boolean
   onOpenChange: (open: boolean) => void
-  onConfirm: () => void | Promise<void>
+  onConfirm: (options?: PermanentDeleteConversationOptions) => void | Promise<void>
 }
 
 export function PermanentConversationDeleteDialog({
   target,
   workspace,
+  worktree,
   name,
   open,
   pending,
@@ -177,8 +187,51 @@ export function PermanentConversationDeleteDialog({
   onConfirm
 }: PermanentConversationDeleteDialogProps) {
   const { t } = useTranslation()
+  const worktreeCheckboxId = useId()
+  const [inspectingWorktree, setInspectingWorktree] = useState(false)
+  const [worktreeInspection, setWorktreeInspection] = useState<GitWorktreeRemovalInspection | null>(null)
+  const [removeWorktree, setRemoveWorktree] = useState(false)
+
+  const shouldInspectWorktree = Boolean(
+    open && target === 'session' && workspace?.type === 'worktree' && worktree && worktree.removedAt === null
+  )
+
+  useEffect(() => {
+    if (!shouldInspectWorktree || !worktree) {
+      setInspectingWorktree(false)
+      setWorktreeInspection(null)
+      setRemoveWorktree(false)
+      return
+    }
+
+    let cancelled = false
+    setInspectingWorktree(true)
+    void ipcApi
+      .request('git.worktree.inspect_removal', { workspaceId: worktree.workspaceId })
+      .then((res) => {
+        if (cancelled) return
+        setWorktreeInspection(res)
+        setRemoveWorktree(res.canRemoveWithoutForce && res.isPushedOrMerged)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setWorktreeInspection(null)
+        setRemoveWorktree(false)
+      })
+      .finally(() => {
+        if (!cancelled) setInspectingWorktree(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [shouldInspectWorktree, worktree])
+
   const { runConfirm, handleOpenChange } = useDeletionConfirmGuard(open, pending, onOpenChange)
   const displayName = name.trim() || t('common.unnamed')
+  const worktreeBlocked = Boolean(
+    worktreeInspection && (!worktreeInspection.containedInManagedRoot || worktreeInspection.activeSessionIds.length > 0)
+  )
 
   return (
     <ConfirmDialog
@@ -199,6 +252,45 @@ export function PermanentConversationDeleteDialog({
               {t('conversation.delete_permanently.user_workspace', { path: workspace.path })}
             </p>
           )}
+          {target === 'session' && workspace?.type === 'worktree' && worktree && (
+            <div className="space-y-1.5 rounded border border-border-subtle bg-background-subtle p-2.5">
+              {worktree.removedAt !== null ? (
+                <p className="text-muted-foreground">
+                  {t('agent.worktree.delete_session.already_removed', { branch: worktree.branch })}
+                </p>
+              ) : inspectingWorktree ? (
+                <p className="text-muted-foreground">{t('common.loading')}</p>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2">
+                    <Checkbox
+                      id={worktreeCheckboxId}
+                      size="sm"
+                      checked={removeWorktree}
+                      disabled={pending || worktreeBlocked || !worktreeInspection}
+                      onCheckedChange={(checked) => setRemoveWorktree(checked === true)}
+                    />
+                    <Label htmlFor={worktreeCheckboxId} className="cursor-pointer text-xs font-normal">
+                      {t('agent.worktree.delete_session.also_remove', { branch: worktree.branch })}
+                    </Label>
+                  </div>
+                  {worktreeInspection && !worktreeInspection.isClean && (
+                    <p className="pl-6 text-warning-subtle-foreground">
+                      {t('agent.worktree.cleanup.dirty_warning', {
+                        dirtyCount: worktreeInspection.dirtyCount,
+                        untrackedCount: worktreeInspection.untrackedCount
+                      })}
+                    </p>
+                  )}
+                  {worktreeInspection && worktreeInspection.unpushedCount > 0 && (
+                    <p className="pl-6 text-warning-subtle-foreground">
+                      {t('agent.worktree.cleanup.unpushed_warning', { count: worktreeInspection.unpushedCount })}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
           <p className="text-muted-foreground">{t('conversation.delete_permanently.attachments')}</p>
         </div>
       }
@@ -209,7 +301,19 @@ export function PermanentConversationDeleteDialog({
       confirmLoading={pending}
       confirmDisabled={pending}
       onOpenChange={handleOpenChange}
-      onConfirm={() => runConfirm(() => onConfirm())}
+      onConfirm={() =>
+        runConfirm(() =>
+          onConfirm(
+            workspace?.type === 'worktree' && worktree?.removedAt === null && removeWorktree
+              ? {
+                  removeWorktree: true,
+                  forceRemoveWorktree: worktreeInspection ? !worktreeInspection.canRemoveWithoutForce : false,
+                  deleteWorktreeBranch: worktreeInspection?.defaultDeleteBranch ?? false
+                }
+              : undefined
+          )
+        )
+      }
     />
   )
 }
@@ -266,8 +370,9 @@ export type PermanentDeletePopupParams =
       kind: 'conversation'
       target: 'topic' | 'session'
       workspace?: Pick<AgentWorkspaceEntity, 'type' | 'path'>
+      worktree?: AgentWorkspaceWorktreeEntity
       name: string
-      action: () => void | Promise<void>
+      action: (options?: PermanentDeleteConversationOptions) => void | Promise<void>
     }
   | {
       kind: 'owner'
@@ -310,11 +415,12 @@ function PermanentDeletePopupContainer(props: PermanentDeletePopupParams & Popup
       <PermanentConversationDeleteDialog
         target={props.target}
         workspace={props.workspace}
+        worktree={props.worktree}
         name={props.name}
         open={open}
         pending={pending}
         onOpenChange={handleOpenChange}
-        onConfirm={() => runAction(async () => props.action())}
+        onConfirm={(options) => runAction(async () => props.action(options))}
       />
     )
   }
