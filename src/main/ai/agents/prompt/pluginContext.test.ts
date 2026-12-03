@@ -15,7 +15,7 @@ describe('collectAgentPluginContext', () => {
     BaseService.resetInstances()
     registry = new PluginRegistryService()
     vi.spyOn(application, 'getExisting').mockImplementation((name: string) =>
-      name === 'PluginRegistryService' ? (registry as never) : undefined
+      name === 'PluginRegistryService' ? registry : undefined
     )
   })
 
