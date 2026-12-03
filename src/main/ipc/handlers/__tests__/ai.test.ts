@@ -844,7 +844,12 @@ describe('aiHandlers — agent sessions & tasks', () => {
     createAgent.mockResolvedValue(agent)
 
     await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(agent)
-    expect(createAgent).toHaveBeenCalledWith(request, ctx)
+    expect(createAgent).toHaveBeenCalledWith(request)
+
+    const localAgent = { id: 'agent-local', type: 'local' as const, localRuntime: { enabled: true } }
+    createAgent.mockResolvedValue(localAgent)
+    await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(localAgent)
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
   })
 
   // Relative paths reported by a session's tools are resolved against that session's workspace,
