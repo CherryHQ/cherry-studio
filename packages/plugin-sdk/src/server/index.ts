@@ -3,16 +3,18 @@ import { type AnyContractRouter, eventIterator, oc } from '@orpc/contract'
 import { type AnyRouter, call, implement, isProcedure, os } from '@orpc/server'
 
 import {
+  defineProvider,
   type Disposable,
   DisposableStore,
   PluginError,
   PluginErrorCode,
   type PluginRpcCallResponse,
+  type ProviderToken,
   toDisposable
 } from '../shared'
 
-export { eventIterator, implement, oc, ORPCError, os }
-export type { AnyContractRouter, AnyRouter }
+export { defineProvider, eventIterator, implement, oc, ORPCError, os }
+export type { AnyContractRouter, AnyRouter, ProviderToken }
 
 /**
  * Host-verified per-call control metadata. Business targets belong in typed
@@ -187,14 +189,6 @@ export interface PluginCacheHandle {
   clear(): void
 }
 
-/**
- * Open map augmented by domain subpaths so core `/server` stays free of
- * domain-specific provider types.
- */
-export interface ServerProviderMap {}
-
-export type ServerProviderKind = keyof ServerProviderMap
-
 export interface ServerPluginContext {
   readonly pluginId: string
   readonly version: string
@@ -211,7 +205,8 @@ export interface ServerPluginContext {
     ): Disposable
   }
   registerRpcRouter(router: AnyRouter): Disposable
-  registerProvider<K extends ServerProviderKind>(kind: K, provider: ServerProviderMap[K]): Disposable
+  registerProvider<TProvider>(token: ProviderToken<TProvider>, provider: TProvider): Disposable
+  getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[]
   onDispose(cleanup: () => void | Promise<void>): Disposable
 }
 

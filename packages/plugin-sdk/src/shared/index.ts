@@ -135,6 +135,19 @@ export interface CallOptions {
   readonly timeoutMs?: number
 }
 
+/**
+ * Runtime-neutral typed Provider Token so domain plugins can export pure
+ * `./contract` subpaths without pulling Node, React, or oRPC runtimes.
+ */
+export interface ProviderToken<TProvider> {
+  readonly id: string
+  readonly __provider?: TProvider
+}
+
+export function defineProvider<TProvider>(id: string): ProviderToken<TProvider> {
+  return { id }
+}
+
 export type PluginInstallState =
   | 'installed-enabled'
   | 'installed-disabled'

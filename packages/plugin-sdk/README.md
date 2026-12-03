@@ -1,13 +1,12 @@
 # `@cherrystudio/plugin-sdk`
 
-Contract-only package defining Cherry Studio's plugin runtime boundaries, typed Hook Tokens, typed Slot Tokens, oRPC helpers, and domain provider SPIs.
+Contract-only host platform SDK defining Cherry Studio's plugin runtime boundaries, typed Hook Tokens, typed Slot Tokens, typed Provider Tokens, oRPC helpers, and host-owned extension points (`session`, `agent`).
 
 ## Architectural invariants (Second-Plugin Test)
 
-Before changing any file in this package, verify that adding a second unrelated plugin (for example, a different VCS tool, a different code hosting vendor, or a non-coding domain plugin) requires **zero** edits to core SDK files:
+Before changing any file in this package, verify that adding a second unrelated plugin (for example, a different VCS tool, a different code hosting vendor, or a non-coding domain plugin) requires **zero** edits to `packages/plugin-sdk`:
 
-1. **Core subpaths stay domain- and plugin-agnostic**: `src/shared/index.ts`, `src/server/index.ts`, and `src/ui/index.ts` must never reference concrete plugin IDs, vendor names, or domain-specific prefixes.
-2. **Domain SPIs stay vendor-agnostic**: `src/server/vcs/` and `src/server/codeHosting/` model abstract capabilities only (never single-vendor concepts such as `gh-cli` or `non-git`).
-3. **Extensibility via Tokens and declaration merging**: add new hooks with `define*Hook`, new UI slots with `defineSlot` under domain subpaths (such as `src/ui/agent/`), and new server providers by augmenting `ServerProviderMap` from their own subpath. Never introduce monolithic global maps (`ServerHookMap`, `UiSlotMap`).
-4. **Automatic plugin-scoped namespacing**: context keys (`plugin.<pluginId>.<key>`), i18n namespaces (`plugin:<pluginId>`), and persist caches (`plugin:<pluginId>:<key>`) are always scoped by `pluginId` in the host bridge rather than prefix allowlists.
-5. **Fixture-only foundation tests**: keep unit and boundary tests free of real product plugin names; `tests/boundary/dependencies.test.ts` mechanically enforces dependency allowlists, sealed exports, and zero concrete leaks.
+1. **Host-owned contracts only**: `packages/plugin-sdk` exports only host runtime primitives and host-owned surfaces (`.`, `./server`, `./server/session`, `./server/agent`, `./ui`, `./ui/agent`). Business-domain provider SPIs belong in their owning domain plugin's pure `./contract` subpath (for example `@cherrystudio/plugin-vcs/contract`), never in `packages/plugin-sdk`.
+2. **Unified Token extensibility**: add hooks with `define*Hook`, UI slots with `defineSlot`, and server providers with `defineProvider<T>(id)` (exported from `.` so `./contract` subpaths stay runtime-neutral). Never introduce monolithic global maps (`ServerHookMap`, `UiSlotMap`, `ServerProviderMap`).
+3. **Automatic plugin-scoped namespacing**: context keys (`plugin.<pluginId>.<key>`), i18n namespaces (`plugin:<pluginId>`), and persist caches (`plugin:<pluginId>:<key>`) are always scoped by `pluginId` in the host bridge rather than prefix allowlists.
+4. **Fixture-only foundation tests**: keep unit and boundary tests free of real product plugin names; `tests/boundary/dependencies.test.ts` mechanically enforces dependency allowlists, sealed exports, and zero domain or concrete plugin leaks across every file in `src/`.
