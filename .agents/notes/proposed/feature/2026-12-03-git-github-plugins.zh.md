@@ -64,14 +64,14 @@ plugins/
   - **VCS 设置（`plugins/vcs`）**：Git 可执行文件路径覆盖（系统 PATH / Windows MinGit / 自定义路径）、Worktree 默认目录与分支命名模板、Per-Turn 快照开关与阈值、插件启用/停用。
   - **代码托管设置（`plugins/code-hosting`）**：CLI（`gh`）检测状态、交互式 OAuth Device Flow 登录/登出、PAT 管理、GitHub Enterprise host 列表、PR 轮询间隔、默认合并策略（`merge` / `squash` / `rebase`）、插件启用/停用。
 
-### 3. 数据模型（仅 2 张 SQLite 表 + 可丢失状态走 `Cache`）
+### 3. 数据模型（通用宿主插件持久化 + 可丢失状态走 `Cache`）
 
-严格遵循 Cherry 的数据分层原则（仅不可丢失的核心业务配置落 SQLite，可丢失或受 GC 约束的辅助状态走 `Cache`），本特性**仅新增两张** SQLite 表（`vcs_worktree_binding` 与 `code_hosting_account`）。两张表均位于 `src/main/data/db/schemas/`，不向 `agent_session` 或 `agent_workspace` 增加 Git/GitHub 列，且所有仓库级键均包含 **`repoKey`**（由规范 `repoCommonDir` / 项目根生成），确保未来单 Workspace 扩展到多 Project 时零迁移成本。
+严格遵循 Cherry 的数据分层原则与通用插件持久化架构（[2026-12-03-plugin-persistence.md](../architecture/2026-12-03-plugin-persistence.md)），`plugins/vcs` 与 `plugins/code-hosting` **不新增任何按插件拆分的专用 SQLite 表或迁移**。第一方插件与第三方插件完全 dogfood 同一套 `ctx.storage`（`plugin_kv`、`plugin_entity_state`）与 `ctx.secrets`（`plugin_secret`）能力，且所有仓库级键均包含 **`repoKey`**（由规范 `repoCommonDir` / 项目根生成），确保未来单 Workspace 扩展到多 Project 时零迁移成本。
 
 | 存储项 | 存储层与键 | 业务语义 |
 | --- | --- | --- |
-| `vcs_worktree_binding` | **SQLite** 卫星表；唯一键 `(sessionId, repoKey)`；外键 `sessionId -> agent_session(id) ON DELETE CASCADE` | 不可丢失的会话配置：记录 `workspaceId`、`providerId`、`repoCommonDir`、`primaryRoot`、`worktreePath`、`branchName`、`targetBranch`、`managedByCherry` 及健康状态（`healthy` / `missing` / `invalid`）。 |
-| `code_hosting_account` | **SQLite** 表；主键 `(providerId, host)` | 不可丢失的登录配置：按 Cherry 统一主进程 SQLite 模式存储 `{ authSource: 'gh-cli' | 'oauth-device' | 'pat', login, avatarUrl, authConfig }`（对齐 [userProvider.ts](../../../../src/main/data/db/schemas/userProvider.ts)，不用 `safeStorage`）。`gh-cli` 模式按需调用 `gh auth token` 不落库；原始令牌绝不出主进程，也不进日志。 |
+| Worktree 与目标分支绑定 | **`ctx.storage.entity`**（`plugin_entity_state`）；`(entityType: 'session', entityId: sessionId, namespace: 'worktree', key: repoKey)` | 不可丢失的会话配置：记录 `workspaceId`、`providerId`、`repoCommonDir`、`primaryRoot`、`worktreePath`、`branchName`、`targetBranch`、`managedByCherry` 及健康状态（`healthy` / `missing` / `invalid`）。新建会话时经 `PluginEntityWriteIntent` 与会话记录在同一 SQLite 事务内原子提交，永久删除会话时自动级联清理。 |
+| 代码托管账号元数据与令牌 | **`ctx.storage.kv`**（`plugin_kv`，键 `account:<providerId>:<host>`）+ **`ctx.secrets`**（`plugin_secret`，键 `token:<providerId>:<host>`） | 不可丢失的登录元数据（`{ authSource: 'gh-cli' | 'oauth-device' | 'pat', login, avatarUrl }`）存 `plugin_kv`，OAuth/PAT 令牌存仅主进程可见的 `plugin_secret`（对齐 Cherry 统一主进程 SQLite 凭据约定，不按表单独用 `safeStorage`）。`gh-cli` 模式按需调用 `gh auth token` 不落库；原始令牌绝不出主进程，也不进日志。 |
 | `TurnVcsSnapshot` | **主进程持久 `Cache`**（LRU 有界，不建 SQLite 表）；键 `(sessionId, repoKey, assistantMessageId)` | 可丢失且受 Git GC 约束的辅助状态：`{ beforeTreeOid, afterTreeOid, headOidBefore, headOidAfter, status, capturedAt }`。无引用松散 tree 对象本就会被 `git gc` 回收，放入持久缓存既支持重启回看又省去建表和迁移；OID 已被 GC 回收时展示“快照已过期”。 |
 | `ChangeReviewState` | **渲染层/主进程持久 `Cache`**（`usePersistCache`，LRU 有界，不建 SQLite 表）；键 `(sessionId, repoKey, scopeKey, filePath)` | 可丢失的 UI 审阅进度：`{ reviewedFingerprint, reviewedAt }`。跨刷新/重启保留，零 SQLite 迁移开销；后续编辑导致指纹失配时自动重置未审。 |
 | PR / CI / Timeline 投影 | **内存 `Cache`**（不建 SQLite 表）；键 `(repoRef, headBranch)` | 远端权威数据投影，主进程缓存，按需或在 PR 面板可见时刷新。 |
@@ -80,19 +80,19 @@ plugins/
 
 作为第一方内置领域插件，`plugins/vcs` 与 `plugins/code-hosting` 提供 **启用 / 停用**、**清除缓存** 以及显式领域操作（**登出账号**、**移除 Worktree**），**不提供卸载**（通用外部插件的卸载与清理顺序定义在 [模块边界与统一插件系统](../architecture/2026-12-02-plugin-module-boundaries.md)）：
 
-- **停用 `plugins/vcs`**：立即释放其 `DisposableStore`（卸载 `Changes` 右侧面板、顶栏分支胶囊、侧栏 worktree 徽标、`agent.session.createOptions`、`plugin.builtin.vcs.*` Context Keys、`agent.turn.*` 快照钩子、`agent.context.provide` 与 `vcsProviderToken` 提供者），但**完整保留**用户的 Git 仓库、磁盘上的 worktree 目录与 `vcs_worktree_binding` 记录，重新启用后无缝恢复。
-- **停用 `plugins/code-hosting`**：立即释放 `PR` 右侧面板、停止后台 PR/CI 轮询、移除 `plugin.builtin.code-hosting.*` Context Keys、PR 上下文注入与 `codeHostingProviderToken` 提供者，但**保留** `code_hosting_account`（仅在用户显式点击 **登出（Sign Out）** 时删除该 host 的凭据）。
-- **清除缓存（Clear Cache）**：仅清空可丢失的 `TurnVcsSnapshot`、`ChangeReviewState` 与 PR/CI/Timeline 缓存，绝不触碰用户 worktree、`vcs_worktree_binding` 或 `code_hosting_account`。
+- **停用 `plugins/vcs`**：立即释放其 `DisposableStore`（卸载 `Changes` 右侧面板、顶栏分支胶囊、侧栏 worktree 徽标、`agent.session.createOptions`、`plugin.builtin.vcs.*` Context Keys、`agent.turn.*` 快照钩子、`agent.context.provide` 与 `vcsProviderToken` 提供者），但**完整保留**用户的 Git 仓库、磁盘上的 worktree 目录与 `plugin_entity_state` 绑定记录，重新启用后无缝恢复。
+- **停用 `plugins/code-hosting`**：立即释放 `PR` 右侧面板、停止后台 PR/CI 轮询、移除 `plugin.builtin.code-hosting.*` Context Keys、PR 上下文注入与 `codeHostingProviderToken` 提供者，但**保留** `plugin_kv` 账号元数据与 `plugin_secret` 凭据（仅在用户显式点击 **登出（Sign Out）** 时删除该 host 的凭据）。
+- **清除缓存（Clear Cache）**：仅清空可丢失的 `TurnVcsSnapshot`、`ChangeReviewState` 与 PR/CI/Timeline 缓存，绝不触碰用户 worktree、`plugin_entity_state`、`plugin_kv` 或 `plugin_secret`。
 
 ### 4. 业务逻辑：Git Worktree 与 Target Branch
 
 1. **新建会话与真工作区绑定**：
    - 在 Git 仓库工作区新建会话时，通过 `agent.session.createOptions` slot 让用户选择 **当前目录**、**新建 Git Worktree** 或关联已有 linked worktree。
-   - 选择 **新建 Git Worktree** 时，Cherry 按 `origin/HEAD` -> `main`/`master` -> 当前分支顺序推导默认 `targetBranch`，生成新分支建议名（冲突时明确提示或加后缀），在 `session.create.before` 于 `application.getPath('feature.vcs.worktrees')/<repoHash>/<slug>`（或用户自定义目录）创建 worktree，直接将该目录注册为新会话的真实 `agent_workspace`（`type: 'user'`），并在 `session.created` 写入 `vcs_worktree_binding`。
+   - 选择 **新建 Git Worktree** 时，Cherry 按 `origin/HEAD` -> `main`/`master` -> 当前分支顺序推导默认 `targetBranch`，生成新分支建议名（冲突时明确提示或加后缀），在 `session.create.before` 于 `application.getPath('feature.vcs.worktrees')/<repoHash>/<slug>`（或用户自定义目录）创建 worktree，直接将该目录注册为新会话的真实 `agent_workspace`（`type: 'user'`），并返回声明式 `PluginEntityWriteIntent`，由宿主在与会话创建同一个 SQLite 事务内原子写入 `plugin_entity_state` 绑定记录。
    - 所有智能体运行时（Pi Durable、Claude Code、Codex、ACP）、文件树、`Changes` 与 `PR` 面板统一作用于该 worktree 目录。
 2. **Target Branch 管理**：
    - 在会话顶栏（`agent.session.header`）、`Changes` 与 `PR` 面板展示可切换的 `targetBranch` 胶囊（如 `feat/auth -> main`）。
-   - 切换后持久化到 `vcs_worktree_binding.targetBranch`（非 worktree Git 会话同样持久化），即时驱动 `vs <targetBranch>` diff、提交列表范围、PR 匹配与 `Create PR` 的默认基准分支。
+   - 切换后持久化到 `ctx.storage.entity`（`namespace: 'worktree'`，非 worktree Git 会话同样持久化），即时驱动 `vs <targetBranch>` diff、提交列表范围、PR 匹配与 `Create PR` 的默认基准分支。
 3. **健康检查、上下文注入与安全清理**：
    - 会话激活与回合前通过 `git rev-parse --git-common-dir` 与 `--show-toplevel` 复检仓库身份；显式支持 detached HEAD，不将其误判为分支错误。
    - 通过 `agent.context.provide` 在每回合注入精简的分支、`targetBranch`、worktree 路径与冲突状态；若 worktree 被外部删除或损坏，状态标为 `missing`/`invalid` 并注入不可用警告，禁止静默回退到主仓库目录继续写入。
@@ -120,7 +120,7 @@ plugins/
 ### 6. 业务逻辑：GitHub 鉴权与 `PR` 右侧边栏
 
 1. **双轨 GitHub 鉴权（按 host 隔离，默认 `github.com`，支持 GHE）**：
-   - 解析顺序：先读 `code_hosting_account` 已保存凭据（`oauth-device` / `pat` / 显式选中的 `gh-cli`），未配置时自动探测本机 `gh auth status --hostname <host>` 提供零配置一键启用。
+   - 解析顺序：先读 `ctx.storage.kv` 与 `ctx.secrets` 已保存账号凭据（`oauth-device` / `pat` / 显式选中的 `gh-cli`），未配置时自动探测本机 `gh auth status --hostname <host>` 提供零配置一键启用。
    - **Device Flow（RFC 8628）**：通过 Electron `net.fetch` 调用 `/login/device/code` 并轮询 `/login/oauth/access_token`，在 PR 面板与 `Settings > Plugins > GitHub` 展示授权码、一键复制与浏览器打开入口。
    - **错误态**：令牌过期、HTTP 401 或权限不足（缺少 `repo` / `workflow` / `read:org`）时展示清晰的重登或切换鉴权横幅，绝不静默失败。
 2. **PR 匹配、创建与可选上下文注入**：
@@ -227,12 +227,13 @@ export interface CodeHostingProvider {
 
 | 层级 | 范围 | 验证边界 |
 | --- | --- | --- |
-| PR 0（Spec） | 本双语 Spec（`2026-12-03-git-github-plugins`）与 `2026-12-02-plugin-module-boundaries` 的插件总架构同步 | `pnpm docs:check` 与语义评审 |
-| PR 1 | 纯宿主 `packages/plugin-sdk`（`.`、`./server`、`./server/session`、`./server/agent`、`./ui`、`./ui/agent`；开放 `PluginErrorCode`、`define*Hook`、`defineSlot`、`defineProvider` 加 `ctx.getProviders`、`defineServerPlugin`、`defineUiPlugin`、`DisposableStore`）、基于 `plugin.rpc.*`/`plugin.event` 的 oRPC `IpcApiLink` / `RPCHandler`、`RightPanel` slot 桥接、`Settings > Plugins` 路由/slot、自动冠名的 `CommandContextKeyProvider` 与 `plugin:<id>` i18n 桥接、`PluginRegistryService`、`"plugins/*"` workspace 接入、`.oxlintrc.json` 隔离规则（仅放行 `./contract`）与边界防泄漏单测 | 包单元与边界测试 + `oxlint --deny-warnings` + `AgentRightPane` 与 `SettingsPage` 回归测试 |
-| PR 2 | `plugins/vcs`（`./contract` `VcsProvider` 与 `vcsProviderToken`、`./server` 内置 Git 适配器 + worktree/回合快照 hooks + `agent.context.provide` + oRPC router）、`vcs_worktree_binding` SQLite 表、主进程持久缓存回合快照、`plugins/vcs` Worktree + Target Branch UI 与 VCS 设置页 | 真实 `git init` 夹具测试、`setupTestDatabase()` 迁移测试与 Electron worktree 测试 |
-| PR 3 | `plugins/vcs` `ui/` `Changes` 右侧边栏（unstaged / staged / working / vs target / commit / per-turn 筛选、树形/平铺切换、持久 `Cache` 指纹失效 Reviewed 快捷按钮、stage/discard/commit、`@pierre/diffs`） | 渲染层契约测试 + Electron 实机 diff/已审走查 |
-| PR 4 | `plugins/code-hosting`（`./contract` `CodeHostingProvider` 与 `codeHostingProviderToken`、`./server` 内置 GitHub 适配器 + PR 上下文注入 + 查询 `vcsProviderToken` 的 oRPC router）、`code_hosting_account` 表、双轨鉴权（`gh` CLI + RFC 8628 Device Flow + PAT 统一存 SQLite `authConfig`）、GitHub REST/GraphQL 客户端与代码托管设置页 | 模拟 HTTP、数据库与令牌脱敏测试 + 真实 `gh`/OAuth 验证 |
-| PR 5 | `plugins/code-hosting` `ui/` `PR` 右侧边栏（CI 状态/日志 + Autofix、PR Review/Approve/回复/Resolve、Merge、经 `vcsProviderToken` 执行 Commit/Push/Pull、Resolve Conflict、Timeline、Create PR） | 渲染层契约测试 + Electron 实机 PR 全流程走查 |
+| PR 0（Spec） | 三份双语 Spec（`2026-12-02-plugin-module-boundaries`、`2026-12-03-plugin-persistence` 与 `2026-12-03-git-github-plugins`） | `pnpm docs:check` 与语义评审 |
+| PR 1 | 零运行时 `packages/protocol`、纯宿主 `packages/plugin-sdk`（`.`、`./server`、`./ui`、`./ui/agent`；开放 `PluginErrorCode`、`define*Hook`、`defineSlot`、`defineProvider` 加 `ctx.getProviders`、`defineServerPlugin`、`defineUiPlugin`、`DisposableStore`）、基于 `plugin.rpc.*`/`plugin.event` 的 oRPC `IpcApiLink` / `RPCHandler`、`RightPanel` slot 桥接、`Settings > Plugins` 路由/slot、自动冠名的 `CommandContextKeyProvider` 与 `plugin:<id>` i18n 桥接、`PluginRegistryService`、`"plugins/*"` workspace 接入、`.oxlintrc.json` 隔离规则（仅放行 `./contract`）与边界防泄漏单测 | 包单元与边界测试 + `oxlint --deny-warnings` + `AgentRightPane` 与 `SettingsPage` 回归测试 |
+| PR 2 | 通用宿主插件持久化（[2026-12-03-plugin-persistence.md](../architecture/2026-12-03-plugin-persistence.md)）：`@cherrystudio/protocol/domain/entity`（`EntityType`）、`@cherrystudio/plugin-sdk/server` 中的 `PluginStorageHandle`/`PluginSecretsHandle`/`PluginEntityWriteIntent`、3 张通用 SQLite 表（`plugin_kv`、`plugin_entity_state`、`plugin_secret`）、`PluginStorageService`（原子 `batch` + 乐观 `revision` CAS + `remapEntityTx` + `applyEntityWriteIntentsTx`）、`plugin.clear_data` IPC 以及全量实体永久删除同事务级联清理 | `pnpm db:migrations:check`、`setupTestDatabase()` 存储/级联测试以及 `PluginRegistryService` 隔离与防僵尸测试 |
+| PR 3 | `plugins/vcs`（`./contract` `VcsProvider` 与 `vcsProviderToken`、`./server` 内置 Git 适配器 + worktree/回合快照 hooks + `agent.context.provide` + oRPC router）、基于 `ctx.storage.entity` + `PluginEntityWriteIntent` 的 worktree 绑定、主进程持久缓存回合快照、`plugins/vcs` Worktree + Target Branch UI 与 VCS 设置页 | 真实 `git init` 夹具测试、`setupTestDatabase()` 持久化测试与 Electron worktree 测试 |
+| PR 4 | `plugins/vcs` `ui/` `Changes` 右侧边栏（unstaged / staged / working / vs target / commit / per-turn 筛选、树形/平铺切换、持久 `Cache` 指纹失效 Reviewed 快捷按钮、stage/discard/commit、`@pierre/diffs`） | 渲染层契约测试 + Electron 实机 diff/已审走查 |
+| PR 5 | `plugins/code-hosting`（`./contract` `CodeHostingProvider` 与 `codeHostingProviderToken`、`./server` 内置 GitHub 适配器 + PR 上下文注入 + 查询 `vcsProviderToken` 的 oRPC router）、双轨鉴权（`gh` CLI + RFC 8628 Device Flow + PAT 存于 `ctx.storage.kv` 与 `ctx.secrets`）、GitHub REST/GraphQL 客户端与代码托管设置页 | 模拟 HTTP、数据库与令牌脱敏测试 + 真实 `gh`/OAuth 验证 |
+| PR 6 | `plugins/code-hosting` `ui/` `PR` 右侧边栏（CI 状态/日志 + Autofix、PR Review/Approve/回复/Resolve、Merge、经 `vcsProviderToken` 执行 Commit/Push/Pull、Resolve Conflict、Timeline、Create PR） | 渲染层契约测试 + Electron 实机 PR 全流程走查 |
 
 ## Alternatives considered
 
@@ -257,7 +258,7 @@ export interface CodeHostingProvider {
 - AC4 — `Changes` 右侧边栏支持按 `unstaged`、`staged`、`all working`、`vs targetBranch`（merge-base 三点 diff）、单个 `commit` 与 `per turn` 精确筛选，支持文件树与平铺视图切换，并使用 `@pierre/diffs` 渲染文件 diff (verification: renderer and Electron tests; owner: Changes panel)
 - AC5 — 点击快捷 **Reviewed** 按钮按 `(sessionId, repoKey, scopeKey, filePath)` 与 diff 指纹写入持久 `Cache`、更新已审计数及“隐藏已审”/“标记已审并跳下一个”，且文件再次修改后自动失效已审标记 (verification: unit and renderer tests; owner: Changes panel)
 - AC6 — Stage、unstage、discard、commit、push（自动 `-u`，分叉时仅经显式确认才走 `--force-with-lease`）、pull 与 target branch 切换通过 `VcsProvider` 参数数组执行（兼容系统 Git 与 Windows MinGit 回退），同步刷新 `Changes` 与 `PR` 状态并清晰呈报冲突 (verification: real Git fixture tests on macOS/Windows/Linux CI; owner: Git provider)
-- AC7 — GitHub `CodeHostingProvider` 支持自动复用 `gh` CLI 登录、RFC 8628 GitHub OAuth Device Flow 与 PAT 兜底，Cherry 持有凭据统一持久化在 `code_hosting_account.authConfig` SQLite 表中（不用 `safeStorage`），绝不向渲染进程状态、诊断或日志泄露原始令牌 (verification: main unit, database, and redaction tests; owner: CodeHosting auth)
+- AC7 — GitHub `CodeHostingProvider` 支持自动复用 `gh` CLI 登录、RFC 8628 GitHub OAuth Device Flow 与 PAT 兜底，账号元数据持久化在 `ctx.storage.kv`，凭据隔离持久化在仅主进程可见的 `ctx.secrets`（不用 `safeStorage`），绝不向渲染进程状态、诊断或日志泄露原始令牌 (verification: main unit, database, and redaction tests; owner: CodeHosting auth)
 - AC8 — `PR` 右侧边栏按会话分支与 `targetBranch` 自动关联或创建 PR，展示 CI 检查与截断日志、评审线程与时间线，并支持 Approve/Request Changes/Comment、行内回复与 Resolve、Merge/Squash/Rebase（受阻或冲突时禁用并说明原因）以及 Commit/Push/Pull (verification: mocked HTTP contract tests and Electron walkthrough; owner: GitHub provider and PR panel)
 - AC9 — 在失败 CI 检查上触发 **Autofix**、触发 **Resolve Conflict** 或在评审线程上触发 **Address with Agent** 时，通过标准运行时准入向当前智能体会话派发有界结构化提示，不绕过工具审批也不静默改写文件 (verification: main and Electron integration tests; owner: PR panel and Agent handoff)
 - AC10 — 非 Git 工作区与非 GitHub 远端平滑降级（展示清晰空态/不支持态且零后台轮询），可选 GitHub Skill/MCP 在显式决定前保持未捆绑 (verification: renderer and unit tests; owner: UI slots and CodeHosting service)
