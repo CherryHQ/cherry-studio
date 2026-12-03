@@ -51,6 +51,10 @@ function getRawModelId(model: Pick<Partial<Model>, 'apiModelId' | 'id'>): string
   return model.apiModelId ?? (model.id ? parseUniqueModelId(model.id).modelId : '')
 }
 
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
+}
+
 export function toCreateModelDto(
   providerId: string,
   model: Model,
@@ -67,9 +71,12 @@ export function toCreateModelDto(
     group: model.group,
     ...(capabilities ? { capabilities: [...capabilities] } : {}),
     ...(resolvedEndpointTypes?.length ? { endpointTypes: [...resolvedEndpointTypes] } : {}),
-    // Discovered rather than registry-supplied for local providers — Ollama's window comes from
-    // `/api/show`, and dropping it here leaves the row without one, so no `num_ctx` is ever sent.
-    ...(model.contextWindow ? { contextWindow: model.contextWindow } : {})
+    // Preserve discovered limits (e.g. Ollama `/api/show`, oMLX, UncensoredLabs `/v1/models`)
+    // through creation; for preset-backed models matching the registry baseline, ModelService
+    // strips baseline-equal fields from the stored delta so registry defaults stay inherited.
+    ...(isPositiveInteger(model.contextWindow) ? { contextWindow: model.contextWindow } : {}),
+    ...(isPositiveInteger(model.maxInputTokens) ? { maxInputTokens: model.maxInputTokens } : {}),
+    ...(isPositiveInteger(model.maxOutputTokens) ? { maxOutputTokens: model.maxOutputTokens } : {})
   }
 }
 
@@ -140,6 +147,12 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
         continue
       }
       if (field === 'name' && keepFetchedName) {
+        continue
+      }
+      if (
+        (field === 'contextWindow' || field === 'maxInputTokens' || field === 'maxOutputTokens') &&
+        isPositiveInteger(base[field])
+      ) {
         continue
       }
       const value = registry[field]

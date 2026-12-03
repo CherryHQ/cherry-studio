@@ -748,6 +748,74 @@ describe('ModelService.create', () => {
     expect(row.supportsStreaming).toBeNull()
   })
 
+  it('preserves fetched contextWindow and maxOutputTokens on saved preset-backed and unmatched models', async () => {
+    await dbh.db.insert(userProviderTable).values(providerRow('uncensoredlabs', 'UncensoredLabs'))
+
+    const minimaxRegistryData = {
+      presetModel: {
+        id: 'minimax-m3-1-flash',
+        name: 'MiniMax-M3.1-Flash',
+        capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+        contextWindow: 1_000_000,
+        maxOutputTokens: 524_288
+      } as any,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+    const unmatchedRegistryData = {
+      presetModel: null,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+
+    resolveModelMock.mockImplementation((_ctx, modelId) =>
+      modelId === 'minimax-m3.1-flash' ? minimaxRegistryData : unmatchedRegistryData
+    )
+
+    const created = modelService.create([
+      {
+        dto: {
+          providerId: 'uncensoredlabs',
+          modelId: 'minimax-m3.1-flash',
+          name: 'MiniMax M3.1 Flash',
+          contextWindow: 1_048_576,
+          maxOutputTokens: 512_000
+        },
+        registryData: minimaxRegistryData
+      },
+      {
+        dto: {
+          providerId: 'uncensoredlabs',
+          modelId: 'deepseek-v4.1-flash-1017-abliterated',
+          name: 'DeepSeek V4.1 Flash 1017 Abliterated',
+          contextWindow: 1_048_576,
+          maxOutputTokens: 131_072
+        },
+        registryData: unmatchedRegistryData
+      }
+    ])
+
+    expect(created).toHaveLength(2)
+    expect(created[0]).toMatchObject({
+      apiModelId: 'minimax-m3.1-flash',
+      contextWindow: 1_048_576,
+      maxOutputTokens: 512_000
+    })
+    expect(created[1]).toMatchObject({
+      apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+      contextWindow: 1_048_576,
+      maxOutputTokens: 131_072
+    })
+
+    const savedMinimax = modelService.getByKey('uncensoredlabs', 'minimax-m3.1-flash')
+    expect(savedMinimax.contextWindow).toBe(1_048_576)
+    expect(savedMinimax.maxOutputTokens).toBe(512_000)
+
+    const savedDeepSeek = modelService.getByKey('uncensoredlabs', 'deepseek-v4.1-flash-1017-abliterated')
+    expect(savedDeepSeek.contextWindow).toBe(1_048_576)
+    expect(savedDeepSeek.maxOutputTokens).toBe(131_072)
+  })
+
   it('does not freeze baseline-equal fields sent by the create flow', async () => {
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
 

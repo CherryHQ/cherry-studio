@@ -1,6 +1,7 @@
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CreateModelSchema } from '@shared/data/api/schemas/models'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { fetchResolvedProviderModels, resolveCreateModelEndpointTypes, toCreateModelDto } from '../modelSync'
@@ -305,7 +306,7 @@ describe('toCreateModelDto', () => {
     expect(dto.contextWindow).toBe(40960)
   })
 
-  it('omits contextWindow when the model has none', () => {
+  it('omits contextWindow and maxOutputTokens when the model has none', () => {
     const dto = toCreateModelDto('ollama', {
       id: 'ollama::acme:latest',
       providerId: 'ollama',
@@ -318,6 +319,29 @@ describe('toCreateModelDto', () => {
     })
 
     expect(dto).not.toHaveProperty('contextWindow')
+    expect(dto).not.toHaveProperty('maxOutputTokens')
+  })
+
+  it('forwards discovered contextWindow and maxOutputTokens in the create payload', () => {
+    const dto = toCreateModelDto('uncensoredlabs', {
+      id: 'uncensoredlabs::deepseek-v4.1-flash-1017-abliterated',
+      providerId: 'uncensoredlabs',
+      apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+      name: 'DeepSeek V4.1 Flash 1017 Abliterated',
+      capabilities: [],
+      contextWindow: 1_048_576,
+      maxOutputTokens: 131_072,
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    })
+
+    expect(CreateModelSchema.parse(dto)).toMatchObject({
+      providerId: 'uncensoredlabs',
+      modelId: 'deepseek-v4.1-flash-1017-abliterated',
+      contextWindow: 1_048_576,
+      maxOutputTokens: 131_072
+    })
   })
 
   it('keeps registry capabilities inherited for a preset-backed thinking model', () => {
@@ -356,5 +380,99 @@ it('preserves fetched Poe routing through registry enrichment and the create DTO
     providerId: 'poe',
     modelId: row.apiModelId,
     endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+  })
+})
+
+it('gives fetched token limits precedence over registry enrichment and preserves both through creation', async () => {
+  listModelsMock.mockResolvedValueOnce({
+    models: [
+      {
+        id: 'uncensoredlabs::minimax-m3.1-flash',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'minimax-m3.1-flash',
+        name: 'MiniMax M3.1 Flash',
+        contextWindow: 1_048_576,
+        maxOutputTokens: 512_000,
+        endpointTypes: [
+          ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          ENDPOINT_TYPE.OPENAI_RESPONSES,
+          ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        ]
+      },
+      {
+        id: 'uncensoredlabs::deepseek-v4.1-flash-1017-abliterated',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+        name: 'DeepSeek V4.1 Flash 1017 Abliterated',
+        contextWindow: 1_048_576,
+        maxOutputTokens: 131_072,
+        endpointTypes: [
+          ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          ENDPOINT_TYPE.OPENAI_RESPONSES,
+          ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        ]
+      },
+      {
+        id: 'uncensoredlabs::registry-only-limits',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'registry-only-limits',
+        name: 'registry-only-limits'
+      }
+    ]
+  })
+  dataApiGetMock.mockResolvedValueOnce([
+    {
+      id: 'uncensoredlabs::minimax-m3.1-flash',
+      providerId: 'uncensoredlabs',
+      apiModelId: 'minimax-m3.1-flash',
+      presetModelId: 'minimax-m3-1-flash',
+      name: 'MiniMax-M3.1-Flash',
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+      contextWindow: 1_000_000,
+      maxOutputTokens: 524_288
+    },
+    {
+      id: 'uncensoredlabs::registry-only-limits',
+      providerId: 'uncensoredlabs',
+      apiModelId: 'registry-only-limits',
+      presetModelId: 'registry-only-limits',
+      name: 'Registry Only Limits',
+      contextWindow: 256_000,
+      maxOutputTokens: 16_384
+    }
+  ])
+
+  const { models } = await fetchResolvedProviderModels('uncensoredlabs')
+
+  expect(models[0]).toMatchObject({
+    apiModelId: 'minimax-m3.1-flash',
+    presetModelId: 'minimax-m3-1-flash',
+    capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+    contextWindow: 1_048_576,
+    maxOutputTokens: 512_000
+  })
+  expect(CreateModelSchema.parse(toCreateModelDto('uncensoredlabs', models[0]))).toMatchObject({
+    providerId: 'uncensoredlabs',
+    modelId: 'minimax-m3.1-flash',
+    contextWindow: 1_048_576,
+    maxOutputTokens: 512_000
+  })
+
+  expect(models[1]).toMatchObject({
+    apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+    contextWindow: 1_048_576,
+    maxOutputTokens: 131_072
+  })
+  expect(CreateModelSchema.parse(toCreateModelDto('uncensoredlabs', models[1]))).toMatchObject({
+    providerId: 'uncensoredlabs',
+    modelId: 'deepseek-v4.1-flash-1017-abliterated',
+    contextWindow: 1_048_576,
+    maxOutputTokens: 131_072
+  })
+
+  expect(models[2]).toMatchObject({
+    apiModelId: 'registry-only-limits',
+    contextWindow: 256_000,
+    maxOutputTokens: 16_384
   })
 })

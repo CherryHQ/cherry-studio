@@ -265,19 +265,48 @@ export const CommandCodeModelsResponseSchema = z.object({
 
 // === UncensoredLabs (OpenAI-compatible with context_length and max_output_tokens) ===
 
-export const UncensoredLabsModelsResponseSchema = z.object({
-  data: z.array(
-    z.looseObject({
-      id: z.string(),
-      name: z.string().optional(),
-      owned_by: z.string().optional(),
-      description: z.string().optional(),
-      context_length: z.number().optional(),
-      max_output_tokens: z.number().optional(),
-      status: z.string().optional()
-    })
-  )
+const nullableOptionalString = z
+  .string()
+  .nullable()
+  .optional()
+  .transform((v) => v ?? undefined)
+
+const nullableOptionalNumber = z
+  .number()
+  .nullable()
+  .optional()
+  .transform((v) => v ?? undefined)
+
+const UncensoredLabsModelSchema = z.looseObject({
+  id: z.string().refine((v) => v.trim().length > 0),
+  name: nullableOptionalString,
+  owned_by: nullableOptionalString,
+  description: nullableOptionalString,
+  context_length: nullableOptionalNumber,
+  max_output_tokens: nullableOptionalNumber,
+  status: nullableOptionalString
 })
+
+export const UncensoredLabsModelsResponseSchema = z
+  .looseObject({
+    data: z.array(
+      z.unknown().transform((model) => {
+        const parsed = UncensoredLabsModelSchema.safeParse(model)
+        return parsed.success ? parsed.data : undefined
+      })
+    ),
+    object: z.string().optional()
+  })
+  .transform((response) => {
+    const data = response.data.filter(
+      (model): model is z.output<typeof UncensoredLabsModelSchema> => model !== undefined
+    )
+    return {
+      ...response,
+      data,
+      skippedModelCount: response.data.length - data.length
+    }
+  })
 
 // === OVMS (OpenVINO Model Server) ===
 
