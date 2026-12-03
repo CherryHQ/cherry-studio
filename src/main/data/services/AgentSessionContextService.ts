@@ -18,10 +18,27 @@ import {
   type AgentSessionCheckpoints,
   type ClaudeCodeReplayEntry
 } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessageTable as sessionMessages } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { ensureAgentSessionRootTx, getAgentSessionHead } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
+
+export function localProviderMatchesBinding(
+  provider: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride'> | undefined,
+  binding: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride'> | undefined
+): boolean {
+  if (!provider || !binding) return false
+  return provider.presetId === binding.presetId && provider.executableOverride === binding.executableOverride
+}
+
+export interface RuntimeCompatibilityTarget {
+  agentType: string
+  agentId?: string
+  configDir?: string
+}
 
 const locatorSchema = z.discriminatedUnion('kind', [
   z.object({ version: z.literal(1), kind: z.literal('local') }),
@@ -338,15 +355,64 @@ class AgentSessionContextService {
 
   branchTx(tx: DbOrTx, sessionId: string, messageId: string) {
     const [anchor] = tx.all<{ id: string }>(sql`
-      WITH RECURSIVE path(id, parent_id) AS (
-        SELECT id, parent_id FROM agent_session_message WHERE session_id = ${sessionId} AND id = ${messageId}
-        UNION SELECT m.id, m.parent_id FROM path JOIN agent_session_message m ON m.id = path.parent_id
+      WITH RECURSIVE path(id, parent_id, depth) AS (
+        SELECT id, parent_id, 0 FROM agent_session_message WHERE session_id = ${sessionId} AND id = ${messageId}
+        UNION ALL SELECT m.id, m.parent_id, path.depth + 1 FROM path JOIN agent_session_message m ON m.id = path.parent_id
         WHERE m.session_id = ${sessionId}
       )
       SELECT c.id FROM path CROSS JOIN agent_session_context c
-      WHERE c.session_id = ${sessionId} AND c.anchor_message_id = path.id LIMIT 1
+      WHERE c.session_id = ${sessionId} AND c.anchor_message_id = path.id
+      ORDER BY path.depth ASC
+      LIMIT 1
     `)
     return anchor && tx.select().from(contexts).where(eq(contexts.id, anchor.id)).get()
+  }
+
+  isBackendCompatibleTx(tx: DbOrTx, backendId: string, target: RuntimeCompatibilityTarget): boolean {
+    const backend = this.backendTx(tx, backendId)
+    if (backend.locator.kind !== target.agentType) return false
+    if (backend.locator.kind === 'claude-code') {
+      return target.configDir === undefined || backend.locator.configDir === target.configDir
+    }
+    if (backend.locator.kind === 'local') {
+      if (!backend.localProviderId || !target.agentId) return false
+      return localProviderMatchesBinding(
+        agentProviderService.getProviderConfigurationTx(tx, backend.localProviderId),
+        agentProviderService.getProjectionTx(tx, target.agentId)
+      )
+    }
+    return true
+  }
+
+  isBranchCompatible(sessionId: string, target: RuntimeCompatibilityTarget, head?: string): boolean {
+    const db = application.get('DbService').getDb()
+    const anchor = head ?? getAgentSessionHead(db, sessionId)
+    const context = anchor ? this.branchTx(db, sessionId, anchor) : undefined
+    return !context || this.isBackendCompatibleTx(db, context.backendId, target)
+  }
+
+  prepareHandoffAnchorTx(
+    tx: DbOrTx,
+    existing: AgentSessionContextRow,
+    handoffAnchor: string | undefined,
+    errorMessage: string
+  ): string {
+    if (!handoffAnchor) throw new Error(errorMessage)
+    if (existing.anchorMessageId === handoffAnchor) {
+      const hasInput = Boolean(
+        tx
+          .select({ id: sessionMessages.id })
+          .from(sessionMessages)
+          .where(
+            and(eq(sessionMessages.sessionId, existing.sessionId), eq(sessionMessages.inputContextId, existing.id))
+          )
+          .limit(1)
+          .get()
+      )
+      if (existing.bindingState !== 'pending' || hasInput) throw new Error(errorMessage)
+      this.detachBranchTx(tx, existing.id)
+    }
+    return handoffAnchor
   }
 
   detachBranchTx(tx: DbOrTx, contextId: string): void {

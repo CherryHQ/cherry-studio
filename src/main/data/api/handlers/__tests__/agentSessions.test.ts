@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { getConversationByIdMock, getLatestActiveMock, updateMock, setWorkspaceMock, reorderMock, reorderBatchMock } =
   vi.hoisted(() => ({
@@ -26,8 +27,13 @@ import { agentSessionHandlers } from '../agentSessions'
 describe('agentSessionHandlers', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockApplicationUtils.resetServices()
     // `getConversationById` is synchronous; scope violations throw inline.
-    getConversationByIdMock.mockReturnValue({ id: 'session-1' })
+    getConversationByIdMock.mockReturnValue({ id: 'session-1', agentId: 'agent-1' })
+  })
+
+  afterEach(() => {
+    MockApplicationUtils.resetServices()
   })
 
   describe('/agent-sessions/latest', () => {
@@ -76,6 +82,39 @@ describe('agentSessionHandlers', () => {
       ).rejects.toThrow('not found')
 
       expect(updateMock).not.toHaveBeenCalled()
+    })
+
+    it('routes agent reassignment through AgentSessionRuntimeService when registered', async () => {
+      const switched = { id: 'session-1', agentId: 'agent-2' }
+      const switchSessionAgent = vi.fn().mockResolvedValue(switched)
+      MockApplicationUtils.setService('AgentSessionRuntimeService', { switchSessionAgent })
+
+      await expect(
+        agentSessionHandlers['/agent-sessions/:sessionId'].PATCH({
+          params: { sessionId: 'session-1' },
+          body: { agentId: 'agent-2' }
+        })
+      ).resolves.toEqual(switched)
+
+      expect(switchSessionAgent).toHaveBeenCalledWith('session-1', { agentId: 'agent-2' })
+      expect(updateMock).not.toHaveBeenCalled()
+    })
+
+    it('uses AgentSessionService.update directly when agentId is unchanged', async () => {
+      const switchSessionAgent = vi.fn()
+      MockApplicationUtils.setService('AgentSessionRuntimeService', { switchSessionAgent })
+      const updated = { id: 'session-1', agentId: 'agent-1', name: 'Renamed' }
+      updateMock.mockReturnValueOnce(updated)
+
+      await expect(
+        agentSessionHandlers['/agent-sessions/:sessionId'].PATCH({
+          params: { sessionId: 'session-1' },
+          body: { agentId: 'agent-1', name: 'Renamed' }
+        })
+      ).resolves.toEqual(updated)
+
+      expect(switchSessionAgent).not.toHaveBeenCalled()
+      expect(updateMock).toHaveBeenCalledWith('session-1', { agentId: 'agent-1', name: 'Renamed' })
     })
   })
 

@@ -4,7 +4,10 @@ import { application } from '@application'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
-import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
+import {
+  agentSessionContextService as contexts,
+  localProviderMatchesBinding
+} from '@data/services/AgentSessionContextService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import {
@@ -40,11 +43,13 @@ export function resolveLocalContext(sessionId: string, head?: string) {
 }
 
 export function resolveLocalLaunch(sessionId: string, agentId: string, head?: string) {
-  const selected = resolveLocalContext(sessionId, head)
   const binding = agentProviderService.getProjection(agentId)
   if (!binding?.enabled) return
+  const candidate = resolveLocalContext(sessionId, head)
+  const candidateProvider = candidate ? agentProviderService.getProviderConfiguration(candidate.providerId) : undefined
+  const selected = candidate && localProviderMatchesBinding(candidateProvider, binding) ? candidate : undefined
   const providerId = selected?.providerId ?? binding.providerId
-  const provider = agentProviderService.getProviderConfiguration(providerId)
+  const provider = selected ? candidateProvider : agentProviderService.getProviderConfiguration(providerId)
   if (!provider) return
   const model =
     selected && providerId !== binding.providerId
@@ -113,12 +118,20 @@ export function localContext(
     const existing = contexts.branchTx(tx, sessionId, anchorMessageId)
     const backend = contexts.ensureLocalBackendTx(tx, target.providerId)
     const replaces = target.kind === 'new' ? target.replaces : undefined
+    let referenceHistory = Boolean(replaces)
     if (replaces) {
       if (existing?.id !== replaces.id || existing.backendId !== backend.id) return
       contexts.detachBranchTx(tx, existing.id)
     } else if (existing) {
-      if (existing.backendId !== backend.id) throw new Error('The selected branch belongs to another runtime backend')
-      if (!nativeId || !existing.nativeThreadId || existing.nativeThreadId === nativeId) {
+      if (existing.backendId !== backend.id) {
+        contexts.prepareHandoffAnchorTx(
+          tx,
+          existing,
+          anchorMessageId,
+          'The selected branch belongs to another runtime backend'
+        )
+        referenceHistory = true
+      } else if (!nativeId || !existing.nativeThreadId || existing.nativeThreadId === nativeId) {
         return isDeepStrictEqual(existing.localModel, target.model)
           ? existing
           : contexts.setLocalModelTx(tx, existing.id, target.model)
@@ -132,7 +145,7 @@ export function localContext(
       nativeThreadId: nativeId,
       bindingState: nativeId && provisional?.nativeConfirmed !== false ? 'bound' : 'pending',
       localModel: target.model,
-      ...(replaces && { checkpointMapping: { referenceHistory: true } })
+      ...(referenceHistory && { checkpointMapping: { referenceHistory: true } })
     })
   }
   return db ? reserve(db) : application.get('DbService').withWriteTx(reserve)

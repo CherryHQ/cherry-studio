@@ -13,7 +13,8 @@ export function prepareClaudeBranch(
   nativeId?: string,
   messageId?: string,
   opening = false,
-  db?: DbOrTx
+  db?: DbOrTx,
+  handoffAnchor?: string
 ) {
   agentSessionService.assertIndependentSession(sessionId)
   const reserve = (tx: DbOrTx) => {
@@ -22,7 +23,21 @@ export function prepareClaudeBranch(
     const existing = contexts.branchTx(tx, sessionId, anchor)
     const backend = contexts.ensureBackendTx(tx, { version: 1, kind: 'claude-code', configDir }, 'bound')
     if (existing && (opening || !nativeId || existing.nativeThreadId === nativeId)) {
-      if (existing.backendId !== backend.id) throw new Error('The selected branch belongs to another runtime backend')
+      if (existing.backendId !== backend.id) {
+        const handoff = contexts.prepareHandoffAnchorTx(
+          tx,
+          existing,
+          handoffAnchor,
+          'The selected branch belongs to another runtime backend'
+        )
+        return contexts.reserveBranchTx(tx, {
+          sessionId,
+          backendId: backend.id,
+          nativeThreadId: uuid(),
+          anchorMessageId: handoff,
+          checkpointMapping: { referenceHistory: true }
+        })
+      }
       return existing
     }
     return contexts.reserveBranchTx(tx, {
@@ -49,10 +64,33 @@ export function reserveClaudeBranchTx(
   anchor: string,
   nativeId: string,
   sourceBackendId?: string
+): AgentSessionContextRow
+export function reserveClaudeBranchTx(
+  tx: DbOrTx,
+  sessionId: string,
+  anchor: string,
+  nativeId: string,
+  sourceBackendId: string | undefined,
+  allowMissingBackend: true
+): AgentSessionContextRow | undefined
+export function reserveClaudeBranchTx(
+  tx: DbOrTx,
+  sessionId: string,
+  anchor: string,
+  nativeId: string,
+  sourceBackendId?: string,
+  allowMissingBackend = false
 ) {
-  const backendId = contexts.branchTx(tx, sessionId, anchor)?.backendId ?? sourceBackendId
-  if (!backendId || contexts.backendTx(tx, backendId).locator.kind !== 'claude-code')
+  const existing = contexts.branchTx(tx, sessionId, anchor)
+  const existingBackendId =
+    existing && contexts.backendTx(tx, existing.backendId).locator.kind === 'claude-code'
+      ? existing.backendId
+      : undefined
+  const backendId = existingBackendId ?? sourceBackendId
+  if (!backendId || contexts.backendTx(tx, backendId).locator.kind !== 'claude-code') {
+    if (allowMissingBackend) return undefined
     throw new Error('Claude edit requires an existing native backend')
+  }
   return contexts.reserveBranchTx(tx, {
     sessionId,
     backendId,

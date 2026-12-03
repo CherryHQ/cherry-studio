@@ -251,8 +251,21 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     if (finalSnapshot.signature !== initialSnapshot.signature)
       throw new Error('Pi configuration changed during startup')
     this.connectionSignature = initialSnapshot.signature
-    const resume = messages.getLastRuntimeResumeToken(this.input.sessionId, this.input.branchHead)
-    this.context = preparePiBranch(this.input.sessionId, this.input.branchHead, resume ?? undefined, true)
+    const branchCompatible = contexts.isBranchCompatible(
+      this.input.sessionId,
+      { agentType: 'pi' },
+      this.input.branchHead
+    )
+    const resume = branchCompatible
+      ? messages.getLastRuntimeResumeToken(this.input.sessionId, this.input.branchHead)
+      : undefined
+    this.context = preparePiBranch(
+      this.input.sessionId,
+      this.input.branchHead,
+      resume ?? undefined,
+      true,
+      this.input.handoffAnchor
+    )
     const nativeId = this.context.nativeThreadId
     if (!nativeId || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(nativeId))
       return unavailableNativeContext(this.context, 'Invalid Pi session identity')

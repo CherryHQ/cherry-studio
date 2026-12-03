@@ -360,9 +360,10 @@ const AgentChat = ({
     },
     [requestFileNavigation]
   )
+  const agentSwitchDisabled = sessionAgentChanging || runtime.editBusy || Boolean(runtime.editing)
   const handleSessionAgentChange = useCallback(
     async (nextAgentId: string | null) => {
-      if (sessionAgentChanging || !sessionSnapshot || !nextAgentId || nextAgentId === sessionSnapshot.agentId) return
+      if (agentSwitchDisabled || !sessionSnapshot || !nextAgentId || nextAgentId === sessionSnapshot.agentId) return
       setSessionAgentChanging(true)
       try {
         await updateSession({ id: sessionSnapshot.id, agentId: nextAgentId }, { showSuccessToast: false })
@@ -370,7 +371,7 @@ const AgentChat = ({
         setSessionAgentChanging(false)
       }
     },
-    [sessionAgentChanging, sessionSnapshot, updateSession]
+    [agentSwitchDisabled, sessionSnapshot, updateSession]
   )
   const applyModelSwitch = useCallback(
     ({ sessionId, agentId, model, updateAgentDefault }: ModelSwitchTarget) =>
@@ -541,8 +542,9 @@ const AgentChat = ({
               selectAgentLabel={t('chat.alerts.select_agent')}
               selectModelLabel={t('button.select_model')}
               selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
+              agentChanging={agentSwitchDisabled}
               shouldAutoSelectCreatedAgent
-              agentTriggerMode={isEmptyConversation ? 'selector' : 'edit'}
+              agentTriggerMode="selector"
               canChangeModel
               onAgentChange={handleSessionAgentChange}
               onModelSelect={(model) => handleAgentModelChange(model, true)}
@@ -583,7 +585,7 @@ const AgentChat = ({
         isMultiSelectMode={isMultiSelectMode}
         sessionMessagesEnabled={sessionMessagesEnabled}
         onAgentChange={handleSessionAgentChange}
-        agentChanging={sessionAgentChanging}
+        agentChanging={agentSwitchDisabled}
         onOpenCitationsPanel={handleOpenCitationsPanel}
         onCreateEmptySession={sessionAgentId && onCreateEmptySession ? handleCreateEmptySession : undefined}
         onStartNewTaskConversation={onStartNewTaskConversation}
@@ -720,7 +722,19 @@ const AgentChatSessionCenter = ({
   openDiagnosticReport
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
-  const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
+  const restoreScopeKey = `${session.id}:${agentId ?? ''}`
+  const [localRestoreState, setLocalRestoreState] = useState<{ scopeKey: string; unavailable: boolean }>()
+  const localRestoreUnavailable =
+    localRestoreState?.scopeKey === restoreScopeKey ? localRestoreState.unavailable : undefined
+  const handleLocalRestoreChecked = useCallback(
+    (unavailable: boolean) => {
+      setLocalRestoreState({ scopeKey: restoreScopeKey, unavailable })
+    },
+    [restoreScopeKey]
+  )
+  useEffect(() => {
+    setLocalRestoreState((current) => (current?.scopeKey === restoreScopeKey ? current : undefined))
+  }, [restoreScopeKey])
   const localRuntime = activeAgent?.type === 'local' ? activeAgent.localRuntime : undefined
   const protocol = localRuntime && getLocalAgentProtocol(localPresetId)
   const checkLocalRestore = !!onStartNewTaskConversation && (protocol === 'acp' || protocol === 'cursor')
@@ -832,7 +846,7 @@ const AgentChatSessionCenter = ({
       editBusy={runtime.editBusy}
       respondToolApproval={runtime.respondToolApproval}
       readOnly={checkingRestore || historyOnly}
-      onLocalRestoreChecked={checkLocalRestore ? setLocalRestoreUnavailable : undefined}
+      onLocalRestoreChecked={checkLocalRestore ? handleLocalRestoreChecked : undefined}
     />
   )
   const main = (

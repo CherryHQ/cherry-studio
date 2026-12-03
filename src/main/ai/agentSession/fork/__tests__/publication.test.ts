@@ -16,11 +16,12 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { appStateTable } from '@data/db/schemas/appState'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
+import { readAgentSessionPath, replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { RuntimeForkInput, RuntimeForkResult } from '@main/ai/runtime/fork'
 import { PiForkCheckpointSchema } from '@main/ai/runtime/pi/forkCheckpoint'
 import { preparePiBranch, reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
+import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import * as fileUtils from '@main/utils/file'
 
@@ -705,5 +706,154 @@ describe('Agent fork publication', () => {
     await new AgentSessionForkOperations().recover()
     expect(await readdir(forkRoot)).toEqual([])
     expect(dbh.db.select().from(appStateTable).all()).toEqual([])
+  })
+
+  it('forks after a cross-runtime switch by skipping foreign checkpoints and stripping foreign metadata', async () => {
+    const crossSessionId = randomUUID()
+    const piAgentId = dbh.db.select({ id: agentTable.id }).from(agentTable).limit(1).get()!.id
+    const workspaceId = dbh.db.select({ id: agentWorkspaceTable.id }).from(agentWorkspaceTable).limit(1).get()!.id
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: crossSessionId, agentId: piAgentId, workspaceId, name: 'Cross-runtime', orderKey: 'b0' })
+      .run()
+
+    // Segment 1: pi-durable turn anchored at root
+    const durableContext = prepareDurableBranch(crossSessionId)
+    agentSessionContextService.bindContext(durableContext.id, 'durable-thread-1')
+    const u1 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Durable prompt' }] } }
+    })
+    const a1 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      runtimeResumeToken: 'durable-thread-1',
+      nativeContextId: durableContext.id,
+      runtimeAnchor: {
+        checkpoint: {
+          runtime: 'pi-durable',
+          backendId: durableContext.backendId,
+          conversationId: 'durable-thread-1',
+          entryId: 'entry-1'
+        }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Durable answer' }] } }
+    })
+
+    // Segment 2: switched to pi, anchored at u2
+    const u2 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Pi prompt' }] } }
+    })
+    const piContext = preparePiBranch(crossSessionId, u2.id, undefined, true, u2.id)
+    agentSessionContextService.bindContext(piContext.id, piContext.nativeThreadId!)
+    const a2 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      runtimeResumeToken: piContext.nativeThreadId!,
+      nativeContextId: piContext.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'pi', runtimeSessionId: piContext.nativeThreadId!, leafId: 'pi-leaf-1' }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Pi answer' }] } }
+    })
+
+    const forkedId = await new AgentSessionForkOperations().fork(crossSessionId, a2.id)
+    const forkedRows = readAgentSessionPath(dbh.db, forkedId).filter((row) => row.role !== 'root')
+    expect(forkedRows.map((row) => row.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
+
+    const [forkedU1, forkedA1, forkedU2, forkedA2] = forkedRows
+    expect(forkedU1.data.parts).toEqual(u1.data.parts)
+    expect(forkedA1.data.parts).toEqual(a1.data.parts)
+    expect(forkedA1.runtimeResumeToken).toBeNull()
+    expect(forkedA1.data.runtimeAnchor).toBeUndefined()
+    expect(forkedU2.data.parts).toEqual(u2.data.parts)
+    expect(forkedA2.runtimeResumeToken).toBe('native-child')
+    expect(forkedA2.data.runtimeAnchor).toMatchObject({
+      checkpoint: { runtime: 'pi', runtimeSessionId: 'native-child', leafId: 'pi-leaf-1' }
+    })
+  })
+
+  it('edits a turn after a cross-runtime switch without failing on earlier foreign checkpoints', async () => {
+    const crossSessionId = randomUUID()
+    const piAgentId = dbh.db.select({ id: agentTable.id }).from(agentTable).limit(1).get()!.id
+    const workspaceId = dbh.db.select({ id: agentWorkspaceTable.id }).from(agentWorkspaceTable).limit(1).get()!.id
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: crossSessionId, agentId: piAgentId, workspaceId, name: 'Cross-runtime edit', orderKey: 'b1' })
+      .run()
+
+    const durableContext = prepareDurableBranch(crossSessionId)
+    agentSessionContextService.bindContext(durableContext.id, 'durable-thread-edit')
+    agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Durable prompt' }] } }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      runtimeResumeToken: 'durable-thread-edit',
+      nativeContextId: durableContext.id,
+      runtimeAnchor: {
+        checkpoint: {
+          runtime: 'pi-durable',
+          backendId: durableContext.backendId,
+          conversationId: 'durable-thread-edit',
+          entryId: 'entry-edit-1'
+        }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Durable answer' }] } }
+    })
+
+    const u2 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Pi turn 1' }] } }
+    })
+    const piContext = preparePiBranch(crossSessionId, u2.id, undefined, true, u2.id)
+    agentSessionContextService.bindContext(piContext.id, piContext.nativeThreadId!)
+    agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      runtimeResumeToken: piContext.nativeThreadId!,
+      nativeContextId: piContext.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'pi', runtimeSessionId: piContext.nativeThreadId!, leafId: 'pi-leaf-1' }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Pi answer 1' }] } }
+    })
+
+    const u3 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Pi turn 2' }] } }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      runtimeResumeToken: piContext.nativeThreadId!,
+      nativeContextId: piContext.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'pi', runtimeSessionId: piContext.nativeThreadId!, leafId: 'pi-leaf-2' }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Pi answer 2' }] } }
+    })
+
+    const snapshot = dbh.db.transaction((tx) =>
+      agentSessionMessageService.readEditSnapshotTx(tx, crossSessionId, u3.id)
+    )
+    const edited = await new AgentSessionForkOperations().edit(
+      crossSessionId,
+      { messageId: u3.id, version: snapshot.version },
+      async () => {},
+      (tx, nativeId) => {
+        const replacement = agentSessionMessageService.saveMessage(
+          {
+            sessionId: crossSessionId,
+            message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Edited Pi turn 2' }] } }
+          },
+          { db: tx }
+        )
+        reservePiBranchTx(tx, crossSessionId, replacement.id, nativeId)
+        agentSessionMessageService.setEditRuntimeTx(tx, crossSessionId, replacement.id, nativeId)
+        return replacement
+      }
+    )
+
+    expect(edited.data.parts).toEqual([{ type: 'text', text: 'Edited Pi turn 2' }])
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(crossSessionId)).toBe('native-child')
   })
 })

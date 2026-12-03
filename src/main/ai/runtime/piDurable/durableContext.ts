@@ -36,15 +36,33 @@ export function reserveDurableBranchTx(
   })
 }
 
-export function prepareDurableBranch(sessionId: string, messageId?: string, missingContextId?: string) {
+export function prepareDurableBranch(
+  sessionId: string,
+  messageId?: string,
+  missingContextId?: string,
+  handoffAnchor?: string
+) {
   agentSessionService.assertIndependentSession(sessionId)
   return application.get('DbService').withWriteTx((tx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
     const anchorMessageId = messageId ?? root
     const existing = contexts.branchTx(tx, sessionId, anchorMessageId)
     if (existing) {
-      if (contexts.backendTx(tx, existing.backendId).locator.kind !== 'pi-durable')
-        throw new Error('The selected branch belongs to another runtime')
+      if (contexts.backendTx(tx, existing.backendId).locator.kind !== 'pi-durable') {
+        const handoff = contexts.prepareHandoffAnchorTx(
+          tx,
+          existing,
+          handoffAnchor,
+          'The selected branch belongs to another runtime'
+        )
+        const backend = allocateDurableBackendTx(tx)
+        return contexts.reserveBranchTx(tx, {
+          sessionId,
+          backendId: backend.id,
+          anchorMessageId: handoff,
+          checkpointMapping: { referenceHistory: true }
+        })
+      }
       if (existing.id !== missingContextId) return existing
       contexts.detachBranchTx(tx, existing.id)
     }
