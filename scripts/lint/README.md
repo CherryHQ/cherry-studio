@@ -88,6 +88,7 @@ Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 - `cherry-ui/no-popover-menu` rejects `<MenuList>` / `<MenuItem>` nested inside `<PopoverContent>` from `@cherrystudio/ui`; use `<DropdownMenu>` (`<DropdownMenuItem>`, `<DropdownMenuRadioGroup>`, or `<DropdownMenuCheckboxItem>`) for native ARIA menu roles, keyboard navigation, and shared menu tokens.
 - `cherry-ui/dropdown-consistent-inset` requires `inset` (or a leading icon child) on plain `<DropdownMenuSubTrigger>` / `<DropdownMenuItem>` siblings inside any `<DropdownMenuContent>` or `<DropdownMenuSubContent>` that also renders `<DropdownMenuCheckboxItem>` or `<DropdownMenuRadioItem>`, keeping text aligned on one left axis.
 - `cherry-ui/no-header-in-setting-group` rejects `<SettingsPageHeader>` nested inside `<SettingGroup>`; render `<SettingsPageHeader>` directly inside `<SettingsContentColumn>` above the first card.
+- `cherry-ui/no-dark-variant-shadowing` rejects bare `dark:<color>` utilities paired with un-darked interactive/state utilities on the same color property slot (`bg`, `text`, `border`, `ring`, `fill`, `stroke`) without a matching `dark:<state>` override, because `@custom-variant dark (&:is(.dark *))` shadows state variants in dark mode. Scope the dark base to the mutually exclusive state (e.g., `dark:data-[state=off]:...`), add a paired `dark:<state>` utility, or use a semantic token.
 
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/ui-composition.test.ts`.
 

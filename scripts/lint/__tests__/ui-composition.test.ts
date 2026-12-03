@@ -13,7 +13,8 @@ function lint(source: string, filename?: string) {
       rules: {
         'cherry-ui/no-popover-menu': 'error',
         'cherry-ui/no-header-in-setting-group': 'error',
-        'cherry-ui/dropdown-consistent-inset': 'error'
+        'cherry-ui/dropdown-consistent-inset': 'error',
+        'cherry-ui/no-dark-variant-shadowing': 'error'
       }
     },
     filename
@@ -168,6 +169,45 @@ describe('cherry-ui/dropdown-consistent-inset', () => {
           <DropdownMenuCheckboxItem checked>Auto Save</DropdownMenuCheckboxItem>
           <DropdownMenuItem><RotateCcw />Reset</DropdownMenuItem>
         </DropdownMenuContent>
+      )
+    `)
+    expect(good).toEqual([])
+  })
+})
+
+describe('cherry-ui/no-dark-variant-shadowing', () => {
+  it('rejects bare dark: color utilities shadowing un-darked state variants in className and cva', () => {
+    const jsxBad = lint(`
+      export const Pill = () => (
+        <button className="bg-foreground/[0.06] dark:bg-foreground/[0.07] data-[state=on]:bg-foreground" />
+      )
+    `)
+    expect(jsxBad).toHaveLength(1)
+    expect(jsxBad[0].ruleId).toBe('cherry-ui/no-dark-variant-shadowing')
+
+    const cvaBad = lint(`
+      export const pillVariants = cva('text-muted-foreground dark:text-muted-foreground', {
+        variants: {
+          tone: {
+            default: 'hover:text-foreground'
+          }
+        }
+      })
+    `)
+    expect(cvaBad).toHaveLength(1)
+    expect(cvaBad[0].ruleId).toBe('cherry-ui/no-dark-variant-shadowing')
+  })
+
+  it('allows scoped dark states, paired dark overrides, ternary branches, non-color utilities, and identical values', () => {
+    const good = lint(`
+      export const Good = ({ active }) => (
+        <>
+          <button className="data-[state=off]:bg-foreground/[0.06] dark:data-[state=off]:bg-foreground/[0.07] data-[state=on]:bg-foreground" />
+          <button className="bg-neutral-900 hover:bg-neutral-800 dark:bg-neutral-100 dark:hover:bg-neutral-200" />
+          <button className={cn(active ? 'data-[state=on]:bg-foreground' : 'dark:bg-muted/80')} />
+          <button className="text-sm dark:text-muted-foreground hover:text-base" />
+          <button className="dark:text-foreground hover:text-foreground" />
+        </>
       )
     `)
     expect(good).toEqual([])

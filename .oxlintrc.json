@@ -418,6 +418,7 @@
       "rules": {
         "cherry-scroll-area/no-container-padding": "error",
         "cherry-ui/dropdown-consistent-inset": "error",
+        "cherry-ui/no-dark-variant-shadowing": "error",
         "cherry-ui/no-header-in-setting-group": "error",
         "cherry-ui/no-popover-menu": "error",
         "shadcn/no-restyle": [
