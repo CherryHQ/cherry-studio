@@ -2,6 +2,8 @@
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type * as DocxPreview from 'docx-preview'
+import JSZip from 'jszip'
 import type React from 'react'
 import type { PropsWithChildren } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -145,6 +147,48 @@ describe('WordFilePreview', () => {
     const wrapper = screen.getByTestId('docx-preview-content').querySelector<HTMLElement>('.docx-preview-wrapper')
     expect(wrapper?.style.background).toBe('transparent')
     expect(wrapper?.style.padding).toBe('0px')
+  })
+
+  it('shows the full content without a page count for a long DOCX with no page breaks', async () => {
+    const zip = new JSZip()
+    zip.file(
+      '[Content_Types].xml',
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+    )
+    zip.file(
+      '_rels/.rels',
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+    )
+    const paragraphs = Array.from(
+      { length: 60 },
+      (_, index) =>
+        `<w:p><w:pPr><w:spacing w:line="560" w:lineRule="exact"/></w:pPr><w:r><w:t>Paragraph ${index + 1}</w:t></w:r></w:p>`
+    ).join('')
+    zip.file(
+      'word/document.xml',
+      `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>`
+    )
+    const bytes = await zip.generateAsync({ type: 'uint8array' })
+    const { renderAsync } = await vi.importActual<typeof DocxPreview>('docx-preview')
+    mocks.renderAsync.mockImplementationOnce(renderAsync)
+    mocks.fsRead.mockResolvedValueOnce(bytes)
+    const user = userEvent.setup()
+    render(
+      <WordFilePreview
+        sourceId={filePath}
+        fileName="report.docx"
+        document={previewTestDocument(bytes.length, 7, mocks.fsRead)}
+      />
+    )
+
+    expect(await screen.findByText('Paragraph 60')).toBeVisible()
+    expect(screen.getByText('Paragraph 1')).toBeVisible()
+    const zoomIn = screen.getByRole('button', { name: 'preview.zoom_in' })
+    await waitFor(() => expect(zoomIn).toBeEnabled())
+    expect(screen.queryByTestId('docx-preview-page-indicator')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.next' })).not.toBeInTheDocument()
+    await user.click(zoomIn)
+    expect(screen.getByText('110%')).toBeInTheDocument()
   })
 
   it('retains zoom, page and scroll on replacement and clamps a shorter document', async () => {
