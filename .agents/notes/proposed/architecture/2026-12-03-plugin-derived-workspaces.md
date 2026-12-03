@@ -1,0 +1,92 @@
+# Agent Note: Plugin-provisioned derived Agent workspaces
+
+Status: proposed
+
+English | [中文](2026-12-03-plugin-derived-workspaces.zh.md)
+
+## Problem
+
+[Git and GitHub plugins](../feature/2026-12-03-git-github-plugins.md) need to run a Session in an isolated Git worktree. That Spec creates the worktree in `session.create.before`, registers it as an ordinary `type: 'user'` `agent_workspace`, and keeps the binding in plugin entity state. The host then cannot tell the directory apart from a folder the user picked:
+
+- the worktree appears in workspace pickers and sidebar grouping as an unrelated project instead of under the repository it came from;
+- nothing owns its end of life: trashing or permanently deleting the Session, purging trash, or deleting the Agent leaves the directory on disk until the user finds a plugin-specific **Remove Worktree** action;
+- every other isolation mechanism (another VCS such as `jj`, a copy-on-write clone, a container volume) would have to rebuild the same create, cancel, rollback, risk check, and cleanup flow inside its own plugin.
+
+The [plugin persistence](2026-12-03-plugin-persistence.md) substrate already commits plugin state in the same transaction as host entity creation (`PluginEntityWriteIntent`), but a pre-create transform hook has no host-owned answer for what happens to an external resource it created when the Session later goes away.
+
+## Proposal
+
+### 1. Host-owned derived workspace rows
+
+- `agent_workspace.type` gains `'derived'`, with three nullable columns used only by that type: `parent_id` (the user workspace it was derived from, `ON DELETE SET NULL`), `origin` (`<pluginId>:<provisionerId>`, required exactly when `type = 'derived'`), and `released_at`.
+- Derived workspaces are hidden from workspace pickers; their Sessions group under the parent workspace and carry a derived badge. Sessions bind with the ordinary `{ type: 'user', workspaceId }` source, so forks, reuse, and autonomy tools treat an unreleased derived workspace like a user workspace. A released one rejects new Sessions and stays only as history.
+- The host never interprets the directory. It records which plugin owns it and asks that plugin for every directory operation.
+
+### 2. Provisioner contract (`@cherrystudio/plugin-sdk/server/agent`)
+
+Plugins contribute through `agentWorkspaceProvisionerToken` (`ctx.registerProvider`):
+
+```ts
+interface AgentWorkspaceProvisioner<TOptions, TState> {
+  readonly id: string
+  readonly labelKey: string
+  readonly optionsSchema: StandardSchemaV1<unknown, TOptions>
+  readonly stateSchema: StandardSchemaV1<unknown, TState>
+  isApplicable(input: { parentPath }, ctx): Promise<boolean>
+  provision(input: { parentPath, options, onProgress }, ctx): Promise<{
+    path: string
+    name: string
+    state: TState
+    entityWrites?: readonly PluginEntityWriteIntent[]
+  }>
+  rollback(input: { path, state }, ctx): Promise<void>
+  inspectRelease(input: { path, state }, ctx): Promise<{ risks, options }>
+  release(input: { path, state, force, options }, ctx): Promise<void>
+}
+```
+
+- `provision` runs before and outside the write transaction, honours `ctx.signal`, and reports progress through `onProgress` (`agent.workspace.derived.progress`).
+- The host validates `options` with `optionsSchema` before provisioning and validates stored `state` with `stateSchema` on every read, so the plugin owns the shape of both.
+- The Renderer slot `agentWorkspaceProvisionerOptionsSlot` (`@cherrystudio/plugin-sdk/ui/agent`) lets a plugin collect options (branch name, base ref) before provisioning; without a contribution the host provisions with `{}`.
+
+### 3. Creation, cancellation, and atomic commit
+
+`DerivedWorkspaceService` (Main, `agent.workspace.derived.*` IpcApi routes) creates the Session:
+
+1. Resolve the provisioner, validate options, and call `provision`. Concurrent calls with the same `operationId` share one run; `agent.workspace.derived.cancel` aborts it.
+2. In one `withWriteTx`, insert the derived workspace row and the Session, then call `applyEntityWriteIntentsTx` with the host's `created-workspace` intent holding the provisioner state (namespace `agent.workspace.provisioner`, key = provisioner id) plus the plugin's own `entityWrites` (for example the `worktree` binding on `created-session`), all stamped with the provisioner's verified `pluginId`.
+3. If the run was cancelled or the transaction throws, call `rollback` so no orphan directory survives a failed create.
+
+This satisfies the persistence Spec's same-transaction rule without a `session.create.before` hook: the provisioner is the only party that creates an external resource, and the host owns its compensation.
+
+### 4. Release
+
+- `inspectRelease(workspaceId, excludeSessionId?)` reports whether any bound Session is still active or settling (`inUse`), whether the provisioning plugin is active (`available`), and the plugin's `risks` (uncommitted changes, unpushed commits) and release `options`.
+- `release(workspaceId, { keepFiles, force, options })` requires every bound Session to be trashed and settled. `keepFiles` only sets `released_at` and leaves the directory to the user, which also works while the plugin is inactive. Otherwise the plugin's `release` removes the directory; without `force` the host refuses while risks exist. The provisioner state is deleted in the same transaction that sets `released_at`.
+- Trashing a Session never releases its workspace. The permanent-delete dialog for a Session in a derived workspace offers **remove** (pre-checked only when there are no risks, with the risks listed) or **keep**.
+- Bulk purges (`purgeSessions`, retention purge, permanent Agent deletion with its Sessions) then sweep derived workspaces left without Sessions and release the ones whose provisioner reports no risks. Risky ones stay unreleased on disk.
+
+### 5. Effect on the Git and GitHub plugins
+
+`plugins/vcs` registers a `worktree` provisioner instead of creating worktrees in `session.create.before` or contributing `agent.session.createOptions` for that choice. Its `release` implements the existing **Remove Worktree** safety rules (dirty tree and `ahead > 0` become risks, `--force` only after confirmation), and it writes the session `worktree` binding through `entityWrites`. Non-worktree Git Sessions keep writing their binding through `ctx.storage.entity` as before.
+
+## Alternatives considered
+
+- **`session.create.before` creates the worktree and registers a `type: 'user'` workspace** (current Git Spec): rejected because the host cannot hide, group, or clean up a directory it does not know is derived, and every isolation plugin would reimplement cancellation, rollback, and release.
+- **Plugin keeps all derived-directory bookkeeping in `ctx.storage` and exposes its own cleanup UI**: rejected because Session trash, purge, and Agent deletion are host flows; a plugin can only react after the fact, and the confirmation belongs in the host's permanent-delete dialog.
+- **Delete the directory when the Session is trashed**: rejected because trash is reversible and the worktree may hold the only copy of uncommitted work.
+- **Git-specific columns on `agent_workspace` (`branch`, `repo_common_dir`)**: rejected because the host must stay VCS-agnostic; plugin-specific state lives in plugin entity state.
+
+## Acceptance criteria
+
+- AC1 — A migrated populated database accepts `type = 'derived'` rows with `parent_id`, `origin`, and `released_at`, rejects a derived row without `origin`, and keeps existing rows unchanged under `setupTestDatabase()` (verification: unit)
+- AC2 — Creating a Session through a provisioner commits the derived workspace, the Session, the provisioner state, and the plugin's `entityWrites` in one transaction, and a cancelled or failed commit calls `rollback` and leaves no rows (verification: unit)
+- AC3 — Release refuses while a bound Session is active or settling, refuses reported risks without `force`, supports `keepFiles` while the plugin is inactive, and removes the provisioner state with `released_at` (verification: unit)
+- AC4 — Bulk purges release only unreferenced derived workspaces whose provisioner reports no risks; trash never releases one (verification: unit)
+- AC5 — The Agent UI offers applicable provisioners for a user-workspace Session, collects plugin options through `agentWorkspaceProvisionerOptionsSlot`, shows progress with cancel, groups derived Sessions under their parent, and the permanent-delete dialog offers remove or keep with the plugin's risks (verification: renderer)
+
+## Risks
+
+- A plugin that stays disabled leaves its derived directories unreleasable except through `keepFiles`; the host lists them but cannot remove files it does not understand.
+- `provision` may leave a partial directory if the plugin crashes before returning; that cleanup stays inside the plugin because the host never learned the path.
+- Adding a workspace type touches every `type` switch in workspace pickers, Session grouping, and autonomy tools; each must treat `derived` like `user` for reads and exclude it from selection.

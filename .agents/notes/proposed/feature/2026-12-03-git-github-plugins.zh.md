@@ -52,7 +52,7 @@ plugins/
 | `VcsProvider` / `CodeHostingProvider` | Main（启动注册） | 领域插件 `./contract` 导出的强类型 `ProviderToken`（`vcsProviderToken` / `codeHostingProviderToken`），经 `ctx.registerProvider(token, impl)` 与 `ctx.getProviders(token)` 协作 | `PluginRegistryService` |
 | 回合与会话钩子（`sessionBeforeCreateHook`、`sessionCreatedHook`、`agentTurnBeforeHook`、`agentTurnAfterHook`） | Main（启动注册） | 按领域分治的强类型 Hook Token，经 `ctx.hooks.tap(token, fn)` 订阅（不维护全局聚合 Map） | [AgentSessionRuntimeService.ts](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts)、`AgentSessionService` |
 | Agent Prompt Context 注入（`agentContextProviderHook`） | Main（启动注册） | 收集型 Hook Token，经 `ctx.hooks.tap(agentContextProviderHook, fn)` 注入 | `AgentChatContextProvider`（注入分支/目标分支/worktree/冲突状态与可选 PR 摘要） |
-| 强类型 UI Slot（`agentRightPanelSlot`、`agentSessionHeaderSlot`、`agentSessionSidebarBadgeSlot`、`agentSessionCreateOptionsSlot`、`settingsPage`） | Renderer（启动注册） | 领域自持 `SlotToken`（`@cherrystudio/plugin-sdk/ui/agent`），经 `ctx.slots.register(token, contribution)` 注册（一律由宿主包 `ErrorBoundary`） | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx)、[SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx)、`AgentChat` |
+| 强类型 UI Slot（`agentRightPanelSlot`、`agentSessionHeaderSlot`、`agentSessionSidebarBadgeSlot`、`agentWorkspaceProvisionerOptionsSlot`、`settingsPage`） | Renderer（启动注册） | 领域自持 `SlotToken`（`@cherrystudio/plugin-sdk/ui/agent`），经 `ctx.slots.register(token, contribution)` 注册（一律由宿主包 `ErrorBoundary`） | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx)、[SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx)、`AgentChat` |
 | UI Context Keys（自动冠名 `plugin.<pluginId>.<key>`，如 `plugin.builtin.vcs.isRepo`、`plugin.builtin.code-hosting.hasPr`） | Renderer（组件渲染） | `usePluginContextKey(pluginId, key, value)` 栈式注册（自动按插件隔离并在卸载或停用时释放） | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx) |
 | 命令、QuickPanel 条目与插件 i18n | Renderer（启动注册） | `ctx.commands.register(...)`、`ctx.i18n.registerLoaders(...)` / `registerResources(...)` 写入隔离命名空间 `plugin:<pluginId>`（`plugins/*/src/locales/*.json` 接入 `i18n:sync` 与 `i18n:check` 自动校验） | `CommandProvider`、`QuickPanel`、`i18next` |
 | 会话状态、宿主交互、oRPC 客户端、事件、持久 Cache、文案 | Renderer（组件渲染） | React Hooks：`useSessionContext`、`useHostActions`（`toast`、`confirm`、`openExternal`、`submitAgentTurn`、`rightPanel`）、`usePluginRpcClient`、`usePluginEvent`、`usePersistCache`、`usePluginTranslation` | 宿主 `PluginUiHostProvider` |
@@ -80,15 +80,15 @@ plugins/
 
 作为第一方内置领域插件，`plugins/vcs` 与 `plugins/code-hosting` 提供 **启用 / 停用**、**清除缓存** 以及显式领域操作（**登出账号**、**移除 Worktree**），**不提供卸载**（通用外部插件的卸载与清理顺序定义在 [模块边界与统一插件系统](../architecture/2026-12-02-plugin-module-boundaries.md)）：
 
-- **停用 `plugins/vcs`**：立即释放其 `DisposableStore`（卸载 `Changes` 右侧面板、顶栏分支胶囊、侧栏 worktree 徽标、`agent.session.createOptions`、`plugin.builtin.vcs.*` Context Keys、`agent.turn.*` 快照钩子、`agent.context.provide` 与 `vcsProviderToken` 提供者），但**完整保留**用户的 Git 仓库、磁盘上的 worktree 目录与 `plugin_entity_state` 绑定记录，重新启用后无缝恢复。
+- **停用 `plugins/vcs`**：立即释放其 `DisposableStore`（卸载 `Changes` 右侧面板、顶栏分支胶囊、侧栏 worktree 徽标、`worktree` provisioner、`plugin.builtin.vcs.*` Context Keys、`agent.turn.*` 快照钩子、`agent.context.provide` 与 `vcsProviderToken` 提供者），但**完整保留**用户的 Git 仓库、磁盘上的 worktree 目录与 `plugin_entity_state` 绑定记录，重新启用后无缝恢复。
 - **停用 `plugins/code-hosting`**：立即释放 `PR` 右侧面板、停止后台 PR/CI 轮询、移除 `plugin.builtin.code-hosting.*` Context Keys、PR 上下文注入与 `codeHostingProviderToken` 提供者，但**保留** `plugin_kv` 账号元数据与 `plugin_secret` 凭据（仅在用户显式点击 **登出（Sign Out）** 时删除该 host 的凭据）。
 - **清除缓存（Clear Cache）**：仅清空可丢失的 `TurnVcsSnapshot`、`ChangeReviewState` 与 PR/CI/Timeline 缓存，绝不触碰用户 worktree、`plugin_entity_state`、`plugin_kv` 或 `plugin_secret`。
 
 ### 4. 业务逻辑：Git Worktree 与 Target Branch
 
 1. **新建会话与真工作区绑定**：
-   - 在 Git 仓库工作区新建会话时，通过 `agent.session.createOptions` slot 让用户选择 **当前目录**、**新建 Git Worktree** 或关联已有 linked worktree。
-   - 选择 **新建 Git Worktree** 时，Cherry 按 `origin/HEAD` -> `main`/`master` -> 当前分支顺序推导默认 `targetBranch`，生成新分支建议名（冲突时明确提示或加后缀），在 `session.create.before` 于 `application.getPath('feature.vcs.worktrees')/<repoHash>/<slug>`（或用户自定义目录）创建 worktree，直接将该目录注册为新会话的真实 `agent_workspace`（`type: 'user'`），并返回声明式 `PluginEntityWriteIntent`，由宿主在与会话创建同一个 SQLite 事务内原子写入 `plugin_entity_state` 绑定记录。
+   - Git 仓库工作区中的会话默认运行在 **当前目录**；`plugins/vcs` 注册一个 `worktree` provisioner（[派生工作区](../architecture/2026-12-03-plugin-derived-workspaces.md)），宿主将其作为 **新建 Git Worktree** 提供，分支选项通过 `agentWorkspaceProvisionerOptionsSlot` 收集。
+   - 选择 **新建 Git Worktree** 时，provisioner 按 `origin/HEAD` -> `main`/`master` -> 当前分支顺序推导默认 `targetBranch`，生成新分支建议名（冲突时明确提示或加后缀），并在 `application.getPath('feature.vcs.worktrees')/<repoHash>/<slug>`（或用户自定义目录）创建 worktree。宿主把该目录注册为仓库工作区下的 `derived` `agent_workspace`，并在同一个 SQLite 事务内提交它、会话以及 provisioner 的 `worktree` 绑定 `PluginEntityWriteIntent`；提交失败或用户取消时调用 provisioner 的 `rollback`。
    - 所有智能体运行时（Pi Durable、Claude Code、Codex、ACP）、文件树、`Changes` 与 `PR` 面板统一作用于该 worktree 目录。
 2. **Target Branch 管理**：
    - 在会话顶栏（`agent.session.header`）、`Changes` 与 `PR` 面板展示可切换的 `targetBranch` 胶囊（如 `feat/auth -> main`）。
@@ -96,7 +96,7 @@ plugins/
 3. **健康检查、上下文注入与安全清理**：
    - 会话激活与回合前通过 `git rev-parse --git-common-dir` 与 `--show-toplevel` 复检仓库身份；显式支持 detached HEAD，不将其误判为分支错误。
    - 通过 `agent.context.provide` 在每回合注入精简的分支、`targetBranch`、worktree 路径与冲突状态；若 worktree 被外部删除或损坏，状态标为 `missing`/`invalid` 并注入不可用警告，禁止静默回退到主仓库目录继续写入。
-   - 会话移入回收站或删除时**绝不**静默删除 worktree。显式点击 **移除 Worktree** 时，先检查脏工作区与未推送提交（`ahead > 0`），经用户确认后执行 `git worktree remove`（仅在明确强制确认时传 `--force`）。
+   - 会话移入回收站时**绝不**删除 worktree。释放派生工作区（永久删除对话框，或批量清理时对无风险 worktree 的扫描）经由 provisioner 的 `release`，它把脏工作区与未推送提交（`ahead > 0`）报告为风险，经用户明确确认后才执行 `git worktree remove`（仅在明确强制确认时传 `--force`）。
 
 ### 5. 业务逻辑：Per-Turn 快照与 `Changes` 右侧边栏
 
