@@ -2,7 +2,9 @@ import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 
 import type { Effect, Step, TxOp } from '../core/decisions'
 import type { ConversationFacts } from '../core/facts'
-import type { ApprovalOutcome, CallInputs, HostSettingsSnapshot } from '../core/hostFacts'
+import { currentGoal } from '../core/goal/goalHistory'
+import { projectGoalStatus } from '../core/goal/goalStatus'
+import type { CallInputs, HostSettingsSnapshot } from '../core/hostFacts'
 import { subagentViews } from '../core/subagents/subagentLedger'
 import type { BoundPorts, MessageResult, RetractResult, StartResult, TransactResult } from '../ports/harness'
 import type { HostPorts, Settings } from '../ports/host'
@@ -56,12 +58,18 @@ async function execute(
 export async function step<R extends JsonValue>(
   context: Context,
   thread: ThreadId,
-  decide: (facts: ConversationFacts) => Step<R>
+  decide: (facts: ConversationFacts) => Step<R>,
+  refreshGoal = false
 ): Promise<Executed<R>> {
-  let touched = false
+  let touchedChildren = false
+  let touchedGoal = false
   const committed = await context.ports.ledger.transact(thread, (facts) => {
     const decided = dedupe(facts, decide(facts))
-    touched = touchesChildren(decided)
+    touchedChildren = touchesChildren(decided)
+    touchedGoal =
+      facts.lineage.kind === 'root' &&
+      ((refreshGoal && currentGoal(facts.history) !== undefined) ||
+        decided.ops.some((op) => op.type === 'append-record' && op.record.type === 'goal'))
     return decided
   })
   let started: StartResult | undefined
@@ -74,7 +82,7 @@ export async function step<R extends JsonValue>(
     else if (effect.type === 'message-child') messaged = await helpers.message(effect.child, effect.input, effect.key)
     else await execute(context, effect)
   }
-  if (touched) await emitViews(context, thread)
+  if (touchedChildren || touchedGoal) await emitViews(context, thread, touchedChildren, touchedGoal)
   return {
     ...committed,
     ...(started === undefined ? {} : { started }),
@@ -93,31 +101,26 @@ const settingsSnapshot = (settings: Settings, thread: ThreadId): HostSettingsSna
   offloadThreshold: settings.offloadThreshold()
 })
 
-/** L6: the outcomes the host persisted for the thread's calls and for its children's, which show a child waiting. */
-async function outcomesFor(host: HostPorts, facts: ConversationFacts): Promise<ApprovalOutcome[]> {
-  const threads = [facts.thread, ...facts.children.keys()]
-  const lists = await Promise.all(threads.map((thread) => host.approvals.outcomes(thread, [])))
-  return lists.flat()
-}
-
 /** Design §7.1 point 1: the host facts one decision needs, gathered before its commit. */
-export async function gatherInputs(
+export function gatherInputs(
   context: Context,
   thread: ThreadId,
   extra: Pick<CallInputs, 'models' | 'verdict' | 'args'> = {}
-): Promise<CallInputs> {
-  const facts = await context.ports.ledger.read(thread)
-  return {
-    now: context.ports.clock.now(),
-    settings: settingsSnapshot(context.host.settings, thread),
-    approvals: await outcomesFor(context.host, facts),
-    ...extra
-  }
+): CallInputs {
+  return { now: context.ports.clock.now(), settings: settingsSnapshot(context.host.settings, thread), ...extra }
 }
 
-/** P7: the thread's background children as the host shows them, from fresh facts. */
-export async function emitViews(context: Context, thread: ThreadId): Promise<void> {
+/** Publish presentation snapshots from committed facts. */
+export async function emitViews(
+  context: Context,
+  thread: ThreadId,
+  includeSubagents = true,
+  includeEmptyGoal = true
+): Promise<void> {
   const facts = await context.ports.ledger.read(thread)
-  const views = subagentViews(facts, await outcomesFor(context.host, facts))
-  context.host.observation.emit({ type: 'subagents', thread, views })
+  const { observation } = context.host
+  if (includeSubagents) observation.emit({ type: 'subagents', thread, views: subagentViews(facts) })
+  if (facts.lineage.kind === 'subagent') return
+  const status = projectGoalStatus(facts)
+  if (status || includeEmptyGoal) observation.emit({ type: 'goal-status', thread, status })
 }

@@ -10,9 +10,10 @@ import { ipcApi } from '@renderer/ipc'
 import type { AgentSessionExportOptions } from '@renderer/services/agentSessionExport'
 import { showImageActionFeedback } from '@renderer/services/imageActionFeedback'
 import { toast } from '@renderer/services/toast'
-import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
 import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
+import { getPrimarySessionWorkdir } from '@renderer/utils/chat/sessionListHelpers'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
 import {
@@ -122,6 +123,43 @@ export function useSessionItemMenuActions({
       return copyAgentSessionAsPlainText(session, getSessionExportOptions(session))
     },
     [getSessionExportOptions]
+  )
+
+  const copySessionText = useCallback(
+    async (text: string, field: 'title' | 'id' | 'workspacePath', sessionId: string) => {
+      try {
+        await navigator.clipboard.writeText(text)
+        toast.success(t('message.copy.success'))
+      } catch (error) {
+        logger.error('Failed to copy agent session metadata', error as Error, { field, sessionId })
+        toast.error(t('common.copy_failed'))
+      }
+    },
+    [t]
+  )
+
+  const handleCopySessionTitle = useCallback(
+    async (session: AgentSessionEntity) => {
+      const title = session.name.trim() || t('agent.session.new')
+      await copySessionText(title, 'title', session.id)
+    },
+    [copySessionText, t]
+  )
+
+  const handleCopySessionId = useCallback(
+    async (session: AgentSessionEntity) => {
+      await copySessionText(session.id, 'id', session.id)
+    },
+    [copySessionText]
+  )
+
+  const handleCopySessionWorkspacePath = useCallback(
+    async (session: AgentSessionEntity) => {
+      const workspacePath = getPrimarySessionWorkdir(session)
+      if (!workspacePath) return
+      await copySessionText(workspacePath, 'workspacePath', session.id)
+    },
+    [copySessionText]
   )
 
   const handleExportSessionMarkdown = useCallback(
@@ -234,9 +272,12 @@ export function useSessionItemMenuActions({
     () => ({
       exportMenuOptions: exportMenuOptions,
       onAutoRename: handleAutoRenameSession,
+      onCopyId: handleCopySessionId,
       onCopyImage: handleCopySessionImage,
       onCopyMarkdown: handleCopySessionMarkdown,
       onCopyPlainText: handleCopySessionPlainText,
+      onCopyTitle: handleCopySessionTitle,
+      onCopyWorkspacePath: handleCopySessionWorkspacePath,
       onExportImage: handleExportSessionImage,
       onExportJoplin: handleExportSessionJoplin,
       onExportMarkdown: handleExportSessionMarkdown,
@@ -252,9 +293,12 @@ export function useSessionItemMenuActions({
     [
       exportMenuOptions,
       handleAutoRenameSession,
+      handleCopySessionId,
+      handleCopySessionImage,
       handleCopySessionMarkdown,
       handleCopySessionPlainText,
-      handleCopySessionImage,
+      handleCopySessionTitle,
+      handleCopySessionWorkspacePath,
       handleExportSessionImage,
       handleExportSessionJoplin,
       handleExportSessionMarkdown,

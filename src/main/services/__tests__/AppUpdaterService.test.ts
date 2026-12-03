@@ -1,21 +1,15 @@
 import type { UpdateInfo } from 'builder-util-runtime'
+import { CancellationError, HttpError } from 'builder-util-runtime'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const {
-  appEditionState,
-  loggerErrorMock,
-  netFetchMock,
-  releaseNotesCheckMock,
-  releaseNotesUpdaterInstances,
-  trackAppUpdateMock
-} = vi.hoisted(() => ({
-  appEditionState: { current: 'global' },
-  loggerErrorMock: vi.fn(),
-  netFetchMock: vi.fn(),
-  releaseNotesCheckMock: vi.fn(),
-  releaseNotesUpdaterInstances: [] as Array<Record<string, unknown>>,
-  trackAppUpdateMock: vi.fn()
-}))
+const { loggerErrorMock, netFetchMock, releaseNotesCheckMock, releaseNotesUpdaterInstances, trackAppUpdateMock } =
+  vi.hoisted(() => ({
+    loggerErrorMock: vi.fn(),
+    netFetchMock: vi.fn(),
+    releaseNotesCheckMock: vi.fn(),
+    releaseNotesUpdaterInstances: [] as Array<Record<string, unknown>>,
+    trackAppUpdateMock: vi.fn()
+  }))
 
 vi.mock('@logger', () => ({
   loggerService: {
@@ -58,10 +52,6 @@ vi.mock('@main/core/lifecycle', () => {
 
 vi.mock('@main/core/platform', () => ({
   isWin: false
-}))
-
-vi.mock('@main/utils/appEdition', () => ({
-  getAppEdition: () => appEditionState.current
 }))
 
 vi.mock('@main/services/RegionService', () => ({
@@ -132,8 +122,9 @@ import { application } from '@application'
 import { regionService } from '@main/services/RegionService'
 import { UpgradeChannel } from '@shared/data/preference/preferenceTypes'
 import { APP_NAME } from '@shared/utils/constants'
+import { shouldReportFailure } from '@shared/utils/errorReporting'
 
-import { AppUpdaterService } from '../AppUpdaterService'
+import { AppUpdaterService, classifyUpdateFailure } from '../AppUpdaterService'
 
 describe('AppUpdaterService', () => {
   let appUpdater: AppUpdaterService
@@ -148,7 +139,6 @@ describe('AppUpdaterService', () => {
     vi.mocked(regionService.getCountry).mockResolvedValue('US')
     vi.mocked(autoUpdater.checkForUpdates).mockResolvedValue(null)
     netFetchMock.mockReset()
-    appEditionState.current = 'global'
     releaseNotesCheckMock.mockReset().mockResolvedValue(null)
     releaseNotesUpdaterInstances.length = 0
     autoUpdater.requestHeaders = {}
@@ -256,18 +246,6 @@ describe('AppUpdaterService', () => {
       expect(autoUpdater.requestHeaders).not.toHaveProperty('X-Release-Channel')
     })
 
-    it('uses the China edition stable channel', async () => {
-      appEditionState.current = 'cn'
-
-      await (appUpdater as any).configureUpdaterForCheck()
-
-      expect(autoUpdater.channel).toBe('latest-cn')
-      expect(autoUpdater.requestHeaders).toMatchObject({
-        'X-Edition': 'cn',
-        'X-Region': 'global'
-      })
-    })
-
     it('keeps existing updater request headers', async () => {
       autoUpdater.requestHeaders = { Authorization: 'existing-header' }
 
@@ -290,22 +268,6 @@ describe('AppUpdaterService', () => {
 
       expect(autoUpdater.channel).toBe(channel)
     })
-
-    it.each([
-      ['RC', UpgradeChannel.RC, 'rc-cn'],
-      ['Beta', UpgradeChannel.BETA, 'beta-cn']
-    ])(
-      'requests the China edition %s manifest when that test channel is enabled',
-      async (_label, channel, expected) => {
-        appEditionState.current = 'cn'
-        MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.enabled', true)
-        MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.channel', channel)
-
-        await (appUpdater as any).configureUpdaterForCheck()
-
-        expect(autoUpdater.channel).toBe(expected)
-      }
-    )
 
     it('uses the selected test channel when the installed prerelease came from another channel', async () => {
       vi.mocked(app.getVersion).mockReturnValue('2.0.0-rc.1')
@@ -353,21 +315,6 @@ describe('AppUpdaterService', () => {
           signal: expect.any(AbortSignal)
         })
       )
-    })
-
-    it('uses the China edition channel for the latest release notes request', async () => {
-      appEditionState.current = 'cn'
-      MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.enabled', true)
-      MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.channel', UpgradeChannel.RC)
-      releaseNotesCheckMock.mockResolvedValue(null)
-
-      await appUpdater.getLatestReleaseNotes()
-
-      expect(releaseNotesUpdaterInstances).toHaveLength(1)
-      expect(releaseNotesUpdaterInstances[0]).toMatchObject({
-        channel: 'rc-cn',
-        requestHeaders: expect.objectContaining({ 'X-Edition': 'cn' })
-      })
     })
 
     it('merges a newer channel release with stable release history', async () => {
@@ -532,5 +479,26 @@ describe('AppUpdaterService', () => {
 
       expect((appUpdater as any).processReleaseInfo(releaseInfo).releaseNotes).toBe(releaseInfo.releaseNotes)
     })
+  })
+})
+
+describe('update failure classification', () => {
+  it.each([
+    new CancellationError(),
+    new HttpError(429),
+    new HttpError(503),
+    Object.assign(new Error('offline'), { code: 'ENOTFOUND' })
+  ])('keeps cancellation and temporary external failures local', (error) => {
+    expect(shouldReportFailure(classifyUpdateFailure(error))).toBe(false)
+  })
+  it.each(['ERR_CHECKSUM_MISMATCH', 'ERR_UPDATER_INVALID_SIGNATURE', 'ERR_UPDATER_INVALID_VERSION'])(
+    'reports invalid update artifacts: %s',
+    (code) => {
+      expect(classifyUpdateFailure(Object.assign(new Error('private download'), { code })).kind).toBe('reliability')
+    }
+  )
+  it('retains broken feeds and implementation errors', () => {
+    expect(shouldReportFailure(classifyUpdateFailure(new HttpError(404)))).toBe(true)
+    expect(classifyUpdateFailure(new TypeError('network failed')).kind).toBe('defect')
   })
 })

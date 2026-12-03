@@ -22,6 +22,11 @@ import {
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { ipcApi } from '@renderer/ipc'
+import {
+  findPreferredObsidianVault,
+  getObsidianVaultOptions,
+  type ObsidianVaultOption
+} from '@renderer/utils/obsidianVault'
 
 const logger = loggerService.withContext('ObsidianSettings')
 
@@ -30,7 +35,7 @@ const ObsidianSettings: FC = () => {
 
   const [defaultObsidianVault, setDefaultObsidianVault] = usePreference('data.integration.obsidian.default_vault')
 
-  const [vaults, setVaults] = useState<Array<{ path: string; name: string }>>([])
+  const [vaults, setVaults] = useState<ObsidianVaultOption[]>([])
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -39,7 +44,7 @@ const ObsidianSettings: FC = () => {
       try {
         setLoading(true)
         setError(null)
-        const vaultsData = await ipcApi.request('export.obsidian.get_vaults')
+        const vaultsData = getObsidianVaultOptions(await ipcApi.request('export.obsidian.get_vaults'))
 
         if (vaultsData.length === 0) {
           setError(t('settings.data.obsidian.default_vault_no_vaults'))
@@ -50,7 +55,7 @@ const ObsidianSettings: FC = () => {
         setVaults(vaultsData)
 
         if (!defaultObsidianVault && vaultsData.length > 0) {
-          void setDefaultObsidianVault(vaultsData[0].name)
+          void setDefaultObsidianVault(vaultsData[0].preference)
         }
       } catch (error) {
         logger.error('Failed to fetch Obsidian vaults', error as Error)
@@ -63,8 +68,9 @@ const ObsidianSettings: FC = () => {
     void fetchVaults()
   }, [defaultObsidianVault, setDefaultObsidianVault, t])
 
-  const handleChange = (value: string) => {
-    void setDefaultObsidianVault(value)
+  const handleChange = (id: string) => {
+    const vault = vaults.find((item) => item.id === id)
+    if (vault) void setDefaultObsidianVault(vault.preference)
   }
 
   return (
@@ -77,24 +83,20 @@ const ObsidianSettings: FC = () => {
           {loading ? (
             <Spinner text={t('common.loading')} />
           ) : vaults.length > 0 ? (
-            <Select value={defaultObsidianVault || undefined} onValueChange={handleChange}>
+            <Select value={findPreferredObsidianVault(vaults, defaultObsidianVault)?.id} onValueChange={handleChange}>
               <SelectTrigger className="w-75 max-w-full">
                 <SelectValue placeholder={t('settings.data.obsidian.default_vault_placeholder')} />
               </SelectTrigger>
               <SelectContent>
                 {vaults.map((vault) => (
-                  <SelectItem key={vault.name} value={vault.name}>
-                    {vault.name}
+                  <SelectItem key={vault.id} value={vault.id}>
+                    {vault.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           ) : (
-            <EmptyState
-              compact
-              preset="no-resource"
-              description={error || t('settings.data.obsidian.default_vault_no_vaults')}
-            />
+            <EmptyState compact description={error || t('settings.data.obsidian.default_vault_no_vaults')} />
           )}
         </RowFlex>
       </SettingRow>

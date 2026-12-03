@@ -4,7 +4,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import * as regressionCases from '../cases'
-import { completeE2eCase, createRun, finalizeRun, getRunVerdict, readRun, updatePhase, writeRun } from '../state'
+import {
+  completeE2eCase,
+  createRun,
+  finalizeRun,
+  getRunVerdict,
+  readRun,
+  recordSelection,
+  updatePhase,
+  writeRun
+} from '../state'
 import type { RegressionRun } from '../types'
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -172,6 +181,29 @@ describe('Playwright run state', () => {
       summary: 'Not selected by task startup-smoke'
     })
   })
+
+  it('records the executed selection per phase and rejects empty or duplicated sets', () => {
+    const run = createRun({
+      appVersion: 'development',
+      mockVersion: '1.46.0',
+      commitSha: 'sha',
+      mode: 'branch',
+      platform: 'macos',
+      ref: 'main',
+      runner: 'macos-latest',
+      task: 'startup-smoke'
+    })
+
+    const recorded = recordSelection(run, 'startup', ['S-01'], '2026-11-17T00:00:00.000Z')
+    expect(recorded.selections).toEqual({ startup: { ids: ['S-01'], recordedAt: '2026-11-17T00:00:00.000Z' } })
+    // The original run is untouched: other phases and the cases map stay as they were.
+    expect(run.selections).toBeUndefined()
+    expect(recorded.cases['S-01'].status).toBe('pending')
+
+    expect(() => recordSelection(run, 'startup', [])).toThrow('collected no cases')
+    expect(() => recordSelection(run, 'startup', ['S-01', 'S-01'])).toThrow('collected duplicate cases')
+    expect(() => recordSelection(run, 'notes', ['S-01'])).toThrow('Unknown or unselected regression phase')
+  })
 })
 
 describe('atomic run-state writes', () => {
@@ -202,6 +234,7 @@ describe('atomic run-state writes', () => {
     rmSync(directory, { recursive: true, force: true })
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The E2E regression suite manages its own host selection.
   it.runIf(process.platform === 'win32')('publishes the new result after a temporary Windows file lock', () => {
     vi.mocked(renameSync).mockImplementationOnce(() => {
       throw Object.assign(new Error('File is temporarily in use'), { code: 'EPERM' })
@@ -212,6 +245,7 @@ describe('atomic run-state writes', () => {
     expect(readRun(filePath).metadata.commitSha).toBe('next')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The E2E regression suite manages its own host selection.
   it.runIf(process.platform === 'win32')('preserves the old result when a Windows file lock never releases', () => {
     const error = Object.assign(new Error('File remains in use'), { code: 'EPERM' })
     vi.mocked(renameSync).mockImplementation(() => {

@@ -4,9 +4,9 @@ import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUiModule from '@cherrystudio/ui'
+import type { AvailableChannel } from '@renderer/components/channel/channelTypes'
 
 import ChannelDetail from '../ChannelDetail'
-import type { AvailableChannel } from '../channelTypes'
 
 const channelMocks = vi.hoisted(() => ({
   channels: [] as Array<Record<string, unknown>>,
@@ -17,7 +17,7 @@ const channelMocks = vi.hoisted(() => ({
 }))
 
 const agentMocks = vi.hoisted(() => ({
-  agents: [{ id: 'agent-1', name: 'Agent One' }]
+  agents: [] as Array<Record<string, unknown>>
 }))
 
 vi.mock('@logger', () => ({
@@ -34,7 +34,7 @@ vi.mock('@renderer/components/CopyButton', () => ({
   default: () => <button type="button">copy</button>
 }))
 
-vi.mock('@renderer/components/resourceCatalog/selectors', () => ({
+vi.mock('@renderer/components/resourceCatalog/WorkspaceSelector', () => ({
   WorkspaceSelector: ({ trigger }: { trigger: React.ReactNode }) => <>{trigger}</>
 }))
 
@@ -141,6 +141,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       </div>
     ),
     DialogContent: passthrough('div'),
+    DialogDescription: passthrough('p'),
     DialogHeader: passthrough('div'),
     DialogTitle: passthrough('h2'),
     EmptyState: ({ description }: { description?: React.ReactNode }) => <div>{description}</div>,
@@ -220,10 +221,19 @@ describe('ChannelDetail', () => {
     available: true,
     defaultConfig: { token_path: '', allowed_chat_ids: [] }
   }
+  const qqChannelDef: AvailableChannel = {
+    type: 'qq',
+    name: 'QQ',
+    titleKey: 'agent.channels.qq.title',
+    description: 'agent.channels.qq.description',
+    available: true,
+    defaultConfig: { app_id: '', client_secret: '', allowed_chat_ids: [] }
+  }
 
   beforeEach(() => {
     vi.clearAllMocks()
     HTMLElement.prototype.scrollIntoView = vi.fn()
+    agentMocks.agents = [{ id: 'agent-1', name: 'Agent One', type: 'claude-code', configuration: {} }]
     channelMocks.channels = [
       {
         id: 'channel-1',
@@ -438,6 +448,27 @@ describe('ChannelDetail', () => {
     }
   })
 
+  it('preserves a QQ allowlist saved just before changing mention-only in the same stale dialog', async () => {
+    const user = userEvent.setup()
+    let saved = { app_id: 'app-id', client_secret: 'secret', allowed_chat_ids: [] as string[], mention_only: true }
+    channelMocks.channels = [{ ...channelMocks.channels[0], type: 'qq', config: saved }]
+    const applyUpdate = async (
+      _id: string,
+      { config, configPatch }: { config?: typeof saved; configPatch?: Partial<typeof saved> }
+    ) => {
+      saved = config ?? { ...saved, ...configPatch }
+      return { ...channelMocks.channels[0], config: saved }
+    }
+    channelMocks.updateChannel.mockImplementationOnce(applyUpdate).mockImplementationOnce(applyUpdate)
+    render(<ChannelDetail channelDef={qqChannelDef} />)
+    await user.click(await screen.findByRole('button', { name: 'common.edit' }))
+
+    await user.type(screen.getByPlaceholderText('agent.channels.qq.chatIdsPlaceholder'), 'chat-1')
+    await user.click(screen.getByRole('switch', { name: 'agent.channels.qq.mentionOnlyLabel' }))
+
+    await waitFor(() => expect(saved).toMatchObject({ allowed_chat_ids: ['chat-1'], mention_only: false }))
+  })
+
   it('keeps the mention toggle when a companion Feishu field is saved while updates are pending', async () => {
     const user = userEvent.setup()
     const config = { app_id: 'app-id', app_secret: 'old-secret', mention_only: true, allowed_chat_ids: [] }
@@ -488,6 +519,20 @@ describe('ChannelDetail', () => {
     }
   })
 
+  // Pi has no Plan mode; a saved Plan override made every inbound turn on the channel fail.
+  it('offers only the permission modes the bound Agent runtime can run', async () => {
+    agentMocks.agents = [{ id: 'agent-1', name: 'Agent One', type: 'pi', configuration: {} }]
+    channelMocks.channels = [{ ...channelMocks.channels[0], permissionMode: 'default' }]
+    render(<ChannelDetail channelDef={channelDef} />)
+
+    const editTooltip = await screen.findByText('common.edit')
+    fireEvent.click(within(editTooltip.closest('[data-testid="tooltip"]') as HTMLElement).getByRole('button'))
+    await screen.findByDisplayValue('Telegram channel')
+
+    expect(screen.getByText('agent.settings.tooling.permissionMode.acceptEdits.title')).toBeInTheDocument()
+    expect(screen.queryByText('agent.settings.tooling.permissionMode.plan.title')).not.toBeInTheDocument()
+  })
+
   it('sends null permissionMode when clearing an existing override to inherit', async () => {
     render(<ChannelDetail channelDef={channelDef} />)
 
@@ -499,7 +544,7 @@ describe('ChannelDetail', () => {
     expect(nameInput).toHaveFocus()
     expect(nameInput.selectionStart).toBe(nameInput.selectionEnd)
 
-    fireEvent.click(screen.getByText('agent.channels.security.inheritFromAgent'))
+    fireEvent.click(screen.getByText('agent.channels.security.inheritFromAgentMode'))
 
     await waitFor(() => {
       expect(channelMocks.updateChannel).toHaveBeenCalledWith('channel-1', { permissionMode: null })
@@ -527,6 +572,70 @@ describe('ChannelDetail', () => {
           isActive: true
         })
       )
+    })
+  })
+
+  describe('log modal', () => {
+    type LogEntry = { timestamp: number; level: 'info'; message: string; channelId: string }
+    const logEntry = (channelId: string, timestamp: number, message: string): LogEntry => ({
+      timestamp,
+      level: 'info',
+      message,
+      channelId
+    })
+
+    let listeners: Map<string, (payload: unknown) => void>
+    let pendingLogs: Map<string, (entries: LogEntry[]) => void>
+
+    beforeEach(() => {
+      listeners = new Map()
+      pendingLogs = new Map()
+      window.api = {
+        ipcApi: {
+          request: vi.fn((route: string, channelId: string) =>
+            route === 'channel.get_logs'
+              ? new Promise((resolve) => pendingLogs.set(channelId, (data) => resolve({ ok: true, data })))
+              : Promise.resolve({ ok: true, data: undefined })
+          ),
+          on: vi.fn((event: string, callback: (payload: unknown) => void) => {
+            listeners.set(event, callback)
+            return () => {}
+          })
+        }
+      } as never
+    })
+
+    it('keeps live log entries that arrive while the history request is in flight', async () => {
+      render(<ChannelDetail channelDef={channelDef} />)
+      fireEvent.click(screen.getByRole('button', { name: 'agent.channels.logs' }))
+      await waitFor(() => expect(pendingLogs.has('channel-1')).toBe(true))
+
+      act(() => listeners.get('channel.log')?.(logEntry('channel-1', 2, 'live entry')))
+      await act(async () => pendingLogs.get('channel-1')?.([logEntry('channel-1', 1, 'history entry')]))
+
+      expect(screen.getByText('history entry')).toBeInTheDocument()
+      expect(screen.getByText('live entry')).toBeInTheDocument()
+    })
+
+    it("ignores a previous channel's history that resolves after another channel's logs open", async () => {
+      channelMocks.channels = [
+        channelMocks.channels[0],
+        { ...channelMocks.channels[0], id: 'channel-2', name: 'Second channel' }
+      ]
+      render(<ChannelDetail channelDef={channelDef} />)
+      const [firstLogs, secondLogs] = screen.getAllByRole('button', { name: 'agent.channels.logs' })
+
+      fireEvent.click(firstLogs)
+      await waitFor(() => expect(pendingLogs.has('channel-1')).toBe(true))
+      fireEvent.click(screen.getByRole('button', { name: 'close dialog' }))
+      fireEvent.click(secondLogs)
+      await waitFor(() => expect(pendingLogs.has('channel-2')).toBe(true))
+
+      await act(async () => pendingLogs.get('channel-2')?.([logEntry('channel-2', 2, 'second channel entry')]))
+      await act(async () => pendingLogs.get('channel-1')?.([logEntry('channel-1', 1, 'first channel entry')]))
+
+      expect(screen.getByText('second channel entry')).toBeInTheDocument()
+      expect(screen.queryByText('first channel entry')).not.toBeInTheDocument()
     })
   })
 

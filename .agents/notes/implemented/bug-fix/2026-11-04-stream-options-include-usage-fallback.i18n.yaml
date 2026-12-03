@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-04-stream-options-include-usage-fallback.md
+2026-11-04-stream-options-include-usage-fallback.md: 0b7a286c87b704a782c1a3ed38c9b91f1aec5a1c
+2026-11-04-stream-options-include-usage-fallback.zh.md: a9a7b355c79b23295ec6d6742f547d01adfaf0ad

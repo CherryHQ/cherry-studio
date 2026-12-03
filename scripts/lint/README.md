@@ -1,5 +1,22 @@
 # Lint rules
 
+## Native platform tests
+
+`native-platform/explicit-tags` requires `native/macos` and `native/windows`
+tags to appear in `.native.test` or `.native.spec` TypeScript files. A Vitest
+`runIf` or `skipIf` on a direct `process.platform` or `os.platform()` predicate
+needs a tag on the case or an enclosing suite, including in ordinary test files.
+Use a single-registration suppression with a reason for fixture compatibility,
+Linux-only cases, or contracts selected by a dedicated workflow.
+Run native tests locally with `pnpm check --all --group platform` on the host under test.
+
+`native-platform/no-posix-path-mock` rejects hardcoded POSIX-rooted
+strings returned by direct Vitest overrides of `application.getPath()` in
+Application and file service tests. Use `mkdtemp(join(tmpdir(), prefix))`
+for filesystem fixtures, build paths with `node:path`, and remove the temporary
+directory after the test. Explicit `path.posix` and `path.win32` assertions
+can still describe platform-specific path strings.
+
 ## Structured cloning
 
 The built-in Oxlint rules `no-restricted-globals` and `no-restricted-properties`
@@ -27,6 +44,18 @@ comment descriptions. Avoid file-wide or directory-wide exceptions.
 Run `pnpm test:scripts scripts/lint/__tests__/structured-clone.test.ts` to check
 the actual repository configuration against rejected accesses, single-line
 exceptions and unrelated local identifiers.
+
+`copy/no-json-roundtrip` rejects direct `JSON.parse(JSON.stringify(value))`
+calls in application, package and tooling code. Share immutable data, construct
+the fields the caller owns, or encode once at the wire boundary. The rule has
+no autofix. JSON normalization can drop fields and invoke `toJSON`.
+
+The rule recognizes the global JSON methods, including static bracket and
+qualified global access. A replacer or reviver can intentionally transform the
+data. Standalone encoding and decoding, wire tests and the generated provider
+compatibility validators remain valid. Aliases and calls split across
+statements are outside this syntactic check. Existing boundaries that need the
+round trip document the reason with a single-call suppression.
 
 ## UI rules
 
@@ -62,3 +91,19 @@ padding rule remains an error. Re-enabling shadcn warnings will block CI under
 `.oxlintrc.json` cover existing global CSS and DOM hooks; they do not allow arbitrary
 Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks,
 not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
+
+## Import layout
+
+Oxlint's `import/first` keeps imports before exports and other statements.
+Test files (`*.test.*`, `*.spec.*`, and `__tests__/**`) are exempt so mock setup
+can remain next to the tested import.
+
+`import-layout/no-block-comments-between-imports` rejects block comments between
+adjacent import declarations, including type imports. It also applies to tests.
+Keep file documentation before the import group and API documentation on its
+actual declaration. Line comments and comments inside import specifiers remain
+allowed. The rule deliberately has no automatic fix: moving documentation or
+lint directives requires checking their intended scope.
+
+Run `pnpm test:scripts scripts/lint/__tests__/import-layout.test.ts` for rule and
+repository configuration coverage.

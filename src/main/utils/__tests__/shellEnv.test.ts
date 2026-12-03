@@ -192,6 +192,28 @@ describe('shellEnv – Windows registry PATH', () => {
 
   // -- Cherry Studio tool directories appended ------------------------------
 
+  it('sanitizes registry PATH before caching the raw environment', async () => {
+    mockRegistryPaths({ system: 'C:\\Windows;C:\\Tools\0', user: 'C:\\User\0' })
+    const env = await refreshShellEnv()
+    expect(env.Path).not.toContain('\0')
+    const raw = await getRawShellEnv()
+    expect(raw.Path).toBe('C:\\Windows;C:\\Tools;C:\\User')
+    expect(raw.Path).not.toContain('.cherrystudio')
+    raw.Path = 'mutated'
+    expect((await getRawShellEnv()).Path).toBe('C:\\Windows;C:\\Tools;C:\\User')
+  })
+
+  it('sanitizes every PATH casing on a cancellable cold raw read', async () => {
+    vi.resetModules()
+    const { getRawShellEnv: coldRead } = await import('../shellEnv')
+    process.env.PATH = 'C:\\Other'
+    mockRegistryPaths({ system: 'C:\\Tools\0' })
+    const raw = await coldRead(new AbortController().signal)
+    expect(raw.Path).toBe('C:\\Tools')
+    expect(raw.PATH).toBe('C:\\Tools')
+    expect((await coldRead()).Path).toBe('C:\\Tools')
+  })
+
   it('should preserve the unmodified user environment for system tools', async () => {
     process.env.MISE_DATA_DIR = 'C:\\Users\\TestUser\\mise-data'
     mockRegistryPaths({ system: 'C:\\Windows;C:\\UserNode' })
@@ -237,6 +259,19 @@ describe('shellEnv – Windows registry PATH', () => {
     // Present, and dead last so system git (C:\Git\cmd) and the managed tool dirs win ahead of it.
     expect(segments[segments.length - 1]).toBe(bundledGitDir)
     expect(segments.indexOf('C:\\Git\\cmd')).toBeLessThan(segments.length - 1)
+  })
+
+  it('strips NUL bytes from captured env values so spawn accepts them', async () => {
+    // Windows registry PATH values (REG_EXPAND_SZ) and corrupted profiles can
+    // carry embedded NULs; Node rejects spawn env values containing them.
+    mockRegistryPaths({ system: 'C:\\Windows;C:\\Tools\0' })
+
+    const env = await refreshShellEnv()
+    for (const [key, value] of Object.entries(env)) {
+      expect(key).not.toContain('\0')
+      expect(value).not.toContain('\0')
+    }
+    expect(env.Path).toContain('C:\\Tools')
   })
 
   // -- cache isolation ------------------------------------------------------
