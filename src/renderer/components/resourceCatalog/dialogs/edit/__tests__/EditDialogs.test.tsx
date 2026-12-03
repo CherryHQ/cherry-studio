@@ -453,6 +453,9 @@ vi.mock('react-i18next', async (importOriginal) => {
           'library.config.basic.tag_empty': 'No tags',
           'library.config.basic.tag_placeholder': 'Select tag',
           'library.config.basic.tag_search': 'Search tags',
+          'library.config.basic.task_confirm': 'Confirm before running tools',
+          'library.config.basic.task_token_budget': 'Task token budget',
+          'library.config.basic.task_token_budget_unlimited': 'Unlimited',
           'library.config.basic.temperature': 'Temperature',
           'library.config.basic.top_p': 'Top-P',
           'library.config.dialogs.edit.advanced_tab': 'Advanced',
@@ -2052,6 +2055,49 @@ describe('edit dialogs', () => {
           settings: expect.objectContaining({
             enableMaxToolCalls: true,
             maxToolCalls: 1000
+          })
+        })
+      })
+    )
+  })
+
+  it('saves the task confirm opt-out and a per-task token budget', async () => {
+    render(
+      <AssistantEditDialog
+        open
+        resource={{
+          ...ASSISTANT,
+          settings: {
+            ...ASSISTANT.settings,
+            enableTaskConfirm: false,
+            enableTaskTokenBudget: false
+          }
+        }}
+        onOpenChange={vi.fn()}
+      />
+    )
+
+    const taskConfirmSwitch = await screen.findByRole('switch', { name: 'Confirm before running tools' })
+    expect(taskConfirmSwitch).not.toBeChecked()
+    fireEvent.click(taskConfirmSwitch)
+
+    const budgetSwitch = await screen.findByRole('switch', { name: 'Task token budget' })
+    expect(budgetSwitch).not.toBeChecked()
+    fireEvent.click(budgetSwitch)
+
+    const budgetInput = await screen.findByDisplayValue('0')
+    fireEvent.focus(budgetInput)
+    fireEvent.change(budgetInput, { target: { value: '50000' } })
+    fireEvent.blur(budgetInput)
+    expect(budgetInput).toHaveValue('50000')
+
+    await waitFor(() =>
+      expect(updateAssistantMock).toHaveBeenCalledWith({
+        body: expect.objectContaining({
+          settings: expect.objectContaining({
+            enableTaskConfirm: true,
+            enableTaskTokenBudget: true,
+            taskTokenBudget: 50000
           })
         })
       })
