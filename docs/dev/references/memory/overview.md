@@ -1,6 +1,7 @@
 ---
 description: Current shared/private memory behavior, conversation extraction and recall, Dreaming, recovery, and legacy-file boundaries
 sources:
+  - packages/memory/src/extract-and-save.ts
   - src/main/ai/agents/prompt/promptContext.ts
   - src/main/ai/memory
   - src/main/ai/mcp/servers/cherryAutonomyTools.ts
@@ -101,6 +102,8 @@ Selection is based on concrete future value. Supported personal experiences, pla
 `exists`, `conflict`, `insufficient`, `omit` and `out_of_scope` are separate outcomes. Compatible fields narrow duplicate checks, and the model judges semantic equivalence. Ambiguous conflicting additions are withheld. An explicit correction must cite a uniquely matched complete old item and user evidence. Retirement distinguishes a changed fact, a mistaken claim, and a still-valid rule qualified by an explicit condition or exception; current reads omit the retired claim.
 
 Saved additions are ordinary Markdown list content. Evidence and source versions are used during validation. Correction records retain their reason, replacement and correction sources. They coexist with ordinary Markdown and remain immutable during native editing and organization. Explicit goals retain unresolved conditions; category uncertainty alone does not discard supported personal evidence. Saved temporal facts include source-message dates without interpretation-timezone labels, retaining imprecise dates rather than inventing a day. A full entry stops saving and preserves existing content.
+
+Applications using `@cherrystudio/memory` can preview which candidates qualify before saving. See the [package extraction rules](../../../../packages/memory/README.md#extraction-previews) for how a dated addition is checked against retired facts and how that affects the rest of the batch.
 
 ### Scheduling, cancellation and limits
 
