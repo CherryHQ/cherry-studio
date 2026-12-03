@@ -1886,6 +1886,7 @@ describe('desktop Pi Durable connection', () => {
     try {
       await service._doInit()
       sharedHosts()
+      message('Short saved conversation')
       const head = messages.captureHead(input.sessionId)
 
       await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
