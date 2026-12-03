@@ -50,7 +50,7 @@ function assertArchive(
     string,
     unknown
   >
-  // 0037 moves the body into ordered part rows; 0046 drops runtime_resume_token and attributes context_id.
+  // 0037 moves the body into ordered part rows; 0047 drops runtime_resume_token and attributes context_id.
   const { data: beforeData, ...beforeColumns } = before as Record<string, unknown>
   delete beforeColumns.runtime_resume_token
   delete beforeColumns.context_id

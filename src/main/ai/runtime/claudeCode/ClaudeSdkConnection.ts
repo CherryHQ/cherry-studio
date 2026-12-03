@@ -371,10 +371,10 @@ export abstract class ClaudeSdkConnection<
         }
   }
 
-  async getSupportedCommands(): Promise<AgentSessionSlashCommand[] | null> {
+  async getSupportedCommands(refresh?: boolean): Promise<AgentSessionSlashCommand[] | null> {
     if (!this.handle) return null
     try {
-      const result = await this.handle.claude.supportedCommands()
+      const result = await this.handle.claude.supportedCommands(refresh)
       return result.status === 'confirmed' ? result.value.filter((command) => this.commandAllowed(command)) : null
     } catch (error) {
       logger.warn('getSupportedCommands failed', { sessionId: this.input.sessionId, error })

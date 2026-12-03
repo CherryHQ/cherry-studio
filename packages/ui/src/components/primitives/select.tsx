@@ -1,3 +1,4 @@
+import { composeEventHandlers } from '@radix-ui/primitive'
 import * as SelectPrimitive from '@radix-ui/react-select'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
@@ -95,6 +96,8 @@ function SelectTrigger({
   className,
   size = 'default',
   children,
+  onClick,
+  onPointerDown,
   ref,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Trigger> &
@@ -102,6 +105,7 @@ function SelectTrigger({
     size?: 'sm' | 'default'
   }) {
   const selectContext = React.use(SelectContext)
+  const openAtPointerDown = React.useRef(false)
   const state = props.disabled ? 'disabled' : props['aria-invalid'] ? 'error' : 'default'
   const handleRef = React.useCallback(
     (node: HTMLButtonElement | null) => {
@@ -121,6 +125,23 @@ function SelectTrigger({
         "w-fit whitespace-nowrap data-[placeholder]:text-muted-foreground *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
         className
       )}
+      onPointerDown={composeEventHandlers(
+        onPointerDown,
+        () => {
+          openAtPointerDown.current = selectContext?.open ?? false
+        },
+        { checkForDefaultPrevented: false }
+      )}
+      onClick={composeEventHandlers(onClick, (event) => {
+        if (!selectContext) return
+
+        // Radix opens on mouse down, before the corresponding click reaches the trigger.
+        const wasOpen = event.detail === 0 ? selectContext.open : openAtPointerDown.current
+        if (!wasOpen) return
+
+        event.preventDefault()
+        if (selectContext.open) selectContext.setOpen(false)
+      })}
       {...props}>
       {children}
       <SelectPrimitive.Icon asChild>

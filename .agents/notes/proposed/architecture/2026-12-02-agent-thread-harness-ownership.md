@@ -155,7 +155,7 @@ export type ForbiddenHarnessFields = {
 
 ### 2. Target data model (append-only SQLite migration)
 
-Deliver the single-track schema collapse through appended migration `0046_agent_thread_harness_ownership.sql` in `migrations/sqlite-drizzle/` without rewriting shipped migrations and without adding an `agent_session.runtime_type` column:
+Deliver the single-track schema collapse through appended migration `0047_agent_thread_harness_ownership.sql` in `migrations/sqlite-drizzle/` without rewriting shipped migrations and without adding an `agent_session.runtime_type` column:
 
 ```text
 agent (target config: type, instructions, model, tools)
@@ -249,7 +249,7 @@ Because real user databases span multiple historical schema eras (`data.parts` i
    - Do NOT evaluate recursive CTEs per message row. Backfill `message.context_id` in linear passes from legacy `agent_session_context` anchors/trees and message lineage, preserving `input_context_id` where valid.
    - Backfill `agent_session_context_checkpoint` with `fork` mappings taking precedence over `message.data.runtimeAnchor` (`INSERT ... ON CONFLICT DO UPDATE`), filtering with `WHERE EXISTS (SELECT 1 FROM agent_session_message ...)` and `json_valid(...)` guards so deleted or malformed legacy rows cannot trigger `FOREIGN KEY` or JSON parse failures.
    - Normalize `dsh` / `pi` agents to `pi-durable`, mark retired `pi` contexts and dangling-anchor contexts (`anchor_message_id` missing from `agent_session_message`) as `reclaimable`, and mark valid bound contexts as `active`.
-   - Drop deprecated columns (`runtime_resume_token`, `anchor_message_id`, `binding_state`, `backend_id`, `local_model`) and `agent_runtime_backend` table cleanly in `0046`.
+   - Drop deprecated columns (`runtime_resume_token`, `anchor_message_id`, `binding_state`, `backend_id`, `local_model`) and `agent_runtime_backend` table cleanly in `0047`.
 2. **Six-baseline upgrade matrix:** Using real file-backed SQLite databases via `setupTestDatabase({ beforeMigration })` and `baselineMigrationsFolder` (following [applyMigrations.populated.test.ts](../../../../src/main/data/db/__tests__/applyMigrations.populated.test.ts) and [agentNativeContextMigration.test.ts](../../../../src/main/data/db/__tests__/agentNativeContextMigration.test.ts)), verify direct migrate-forward from all six shipped baselines:
    - `v2.1.6` (`0026_clammy_the_renegades`) — pre-context, inline `data.parts`, `dsh`/`pi`/`claude-code`, `runtime_resume_token`-only.
    - `v2.1.10` (`0029_sloppy_pandemic`) — last baseline before `0031_agent_native_contexts`.
@@ -276,7 +276,7 @@ Because real user databases span multiple historical schema eras (`data.parts` i
 ### 7. Delivery structure
 
 1. **PR #24304 alignment:** Exclude uncommitted `data.runtimeHistoryOnly` / eager `PATCH` detachment from `origin/main` so product messages never receive temporary tombstones.
-2. **Spec + Single-track Cutover:** Land this Spec alongside the single-track migration (`0046`), `agent_durable_store` + `agent_session_context`, unified `resolveBranchContextTx` + `resolveExecutionTransition`, seamless cross-Agent / cross-provider `create_fresh` handoff, post-cutover scoped autoGC, `Map<contextId, RuntimeEntry>` convergence, and the 6-baseline dirty-data & scale stress suite in one clean schema collapse.
+2. **Spec + Single-track Cutover:** Land this Spec alongside the single-track migration (`0047`), `agent_durable_store` + `agent_session_context`, unified `resolveBranchContextTx` + `resolveExecutionTransition`, seamless cross-Agent / cross-provider `create_fresh` handoff, post-cutover scoped autoGC, `Map<contextId, RuntimeEntry>` convergence, and the 6-baseline dirty-data & scale stress suite in one clean schema collapse.
 
 ## Alternatives considered
 

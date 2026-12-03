@@ -334,8 +334,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     return !UNSUPPORTED_CLAUDE_SLASH_COMMANDS.has(command.name)
   }
 
-  override async getSupportedCommands() {
-    const commands = await super.getSupportedCommands()
+  override async getSupportedCommands(refresh?: boolean) {
+    const commands = await super.getSupportedCommands(refresh)
     return commands?.length ? commands : [...localClaudeBuiltinCommands]
   }
 

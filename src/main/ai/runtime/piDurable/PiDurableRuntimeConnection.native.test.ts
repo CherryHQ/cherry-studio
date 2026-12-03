@@ -1920,6 +1920,7 @@ describe('desktop Pi Durable connection', () => {
     try {
       await service._doInit()
       sharedHosts()
+      message('Short saved conversation')
       const head = messages.captureHead(input.sessionId)
 
       await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
@@ -2007,7 +2008,10 @@ describe('desktop Pi Durable connection', () => {
     await connection.send({ message: message('Recent context '.repeat(8000)) })
     await done(events)
 
-    await expect(connection.compact!()).resolves.toEqual({ status: 'confirmed', value: { compacted: true } })
+    await expect(connection.compact!()).resolves.toEqual({
+      status: 'confirmed',
+      value: { compacted: true, summary: 'Compacted history' }
+    })
     expect(script.calls).toHaveLength(3)
   })
 

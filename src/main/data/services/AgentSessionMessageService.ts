@@ -2824,14 +2824,13 @@ export class AgentSessionMessageService {
       .where(
         and(
           eq(sessionMessagesTable.role, 'assistant'),
-          or(
-            eq(sessionMessagesTable.status, 'pending'),
-            sql<boolean>`exists (
-              select 1 from agent_session_message_part as part
-              where part.message_id = ${sessionMessagesTable.id}
-                and json_extract(part.payload, '$.state') = 'approval-requested'
-            )`
-          ),
+          // OR over a correlated EXISTS forces a full message scan; this UNION lets each arm hit its index.
+          sql<boolean>`${sessionMessagesTable.id} in (
+            select id from agent_session_message where role = 'assistant' and status = 'pending'
+            union
+            select part.message_id from agent_session_message_part as part
+            where json_extract(part.payload, '$.state') = 'approval-requested'
+          )`,
           canRepairAfterCrash(nativeKinds),
           sql`NOT EXISTS (
             SELECT 1 FROM agent_session_message AS delivery_message

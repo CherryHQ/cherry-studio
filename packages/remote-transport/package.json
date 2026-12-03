@@ -17,6 +17,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./p2p": {
+      "types": "./dist/p2p.d.ts",
+      "default": "./dist/p2p.js"
     }
   },
   "publishConfig": {

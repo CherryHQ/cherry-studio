@@ -155,7 +155,7 @@ export type ForbiddenHarnessFields = {
 
 ### 2. 目标数据模型（追加式 SQLite 迁移）
 
-通过 `migrations/sqlite-drizzle/` 中的追加迁移 `0046_agent_thread_harness_ownership.sql` 一次性完成单轨表结构收敛，不重写已发布迁移，也不在 `agent_session` 上新增 `runtime_type` 列：
+通过 `migrations/sqlite-drizzle/` 中的追加迁移 `0047_agent_thread_harness_ownership.sql` 一次性完成单轨表结构收敛，不重写已发布迁移，也不在 `agent_session` 上新增 `runtime_type` 列：
 
 ```text
 agent (target config: type, instructions, model, tools)
@@ -249,7 +249,7 @@ agent_session (Product Thread: id, ownerSessionId, type, agentId, workspaceId, m
    - 严禁按消息行逐行执行递归 CTE。`message.context_id` 回填必须采用基于历史 `agent_session_context` 锚点与拓扑的线性批量传递，并在有效时保留已有 `input_context_id`。
    - `agent_session_context_checkpoint` 回填时让 `fork` 映射优先于 `message.data.runtimeAnchor`（`INSERT ... ON CONFLICT DO UPDATE`），并用 `WHERE EXISTS (SELECT 1 FROM agent_session_message ...)` 与 `json_valid(...)` 过滤悬空或损坏记录，确保脏数据不会触发 `FOREIGN KEY` 或 JSON 解析异常。
    - 将 `dsh`/`pi` 智能体规范化为 `pi-durable`，将退场 `pi` 上下文以及锚点悬空（`anchor_message_id` 在消息表中已不存在）的上下文直接标为 `reclaimable`，有效已绑定上下文标为 `active`。
-   - 在 `0046` 中直接删除废弃列（`runtime_resume_token`、`anchor_message_id`、`binding_state`、`backend_id`、`local_model`）与 `agent_runtime_backend` 表。
+   - 在 `0047` 中直接删除废弃列（`runtime_resume_token`、`anchor_message_id`、`binding_state`、`backend_id`、`local_model`）与 `agent_runtime_backend` 表。
 2. **6 个历史发布基线直升矩阵：** 复用 [applyMigrations.populated.test.ts](../../../../src/main/data/db/__tests__/applyMigrations.populated.test.ts) 与 [agentNativeContextMigration.test.ts](../../../../src/main/data/db/__tests__/agentNativeContextMigration.test.ts) 的 `setupTestDatabase({ beforeMigration })` 与 `baselineMigrationsFolder`，在真实文件型 SQLite 上验证从 6 个已发布版本基线一步升级到最新：
    - `v2.1.6`（`0026_clammy_the_renegades`）：无 context 表、内联 `data.parts`、`dsh`/`pi`/`claude-code` 共存、纯 `runtime_resume_token`。
    - `v2.1.10`（`0029_sloppy_pandemic`）：引入 `0031_agent_native_contexts` 前的最后一个基线。
@@ -276,7 +276,7 @@ agent_session (Product Thread: id, ownerSessionId, type, agentId, workspaceId, m
 ### 7. 交付结构
 
 1. **PR #24304 对齐：** 不从 `origin/main` 合入未提交的 `data.runtimeHistoryOnly` / `PATCH` 阶段急切解绑逻辑，确保产品消息绝不写入临时封条。
-2. **Spec 与单轨收敛一次完成：** 将本 Spec 与单轨迁移（`0046`）、`agent_durable_store` + `agent_session_context`、统一 `resolveBranchContextTx` + `resolveExecutionTransition`、跨智能体/跨 provider 无缝 `create_fresh` 接力、切换后定向 AutoGC、`Map<contextId, RuntimeEntry>` 收敛，以及 6 基线脏数据与性能压测套件随单次清洁收敛一并交付。
+2. **Spec 与单轨收敛一次完成：** 将本 Spec 与单轨迁移（`0047`）、`agent_durable_store` + `agent_session_context`、统一 `resolveBranchContextTx` + `resolveExecutionTransition`、跨智能体/跨 provider 无缝 `create_fresh` 接力、切换后定向 AutoGC、`Map<contextId, RuntimeEntry>` 收敛，以及 6 基线脏数据与性能压测套件随单次清洁收敛一并交付。
 
 ## 备选方案
 

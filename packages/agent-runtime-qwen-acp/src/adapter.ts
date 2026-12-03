@@ -1,4 +1,5 @@
 import { acpConfigRecord, type AcpJsonModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
+import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { qwenCli } from './cli'
 
@@ -19,5 +20,19 @@ const qwenProfile = {
 export const qwenPreset = {
   id: qwenCli.id,
   profile: qwenProfile,
-  catalogId: qwenModelId
+  catalogId: qwenModelId,
+  protocol: {
+    bind: () => ({
+      describeCommand({ _meta }) {
+        const source = _meta?.source
+        const aliases = Array.isArray(_meta?.altNames)
+          ? _meta.altNames.filter((alias): alias is string => typeof alias === 'string' && /^[^/\s]+$/.test(alias))
+          : []
+        return {
+          ...(source === 'skill-dir-command' || source === 'bundled-skill' ? { skill: true } : {}),
+          ...(aliases.length > 0 && { aliases })
+        }
+      }
+    })
+  } satisfies AcpHarnessAdapter
 } as const

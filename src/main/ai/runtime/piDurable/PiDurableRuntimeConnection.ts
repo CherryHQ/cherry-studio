@@ -307,6 +307,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
                 status: 'done',
                 phase: 'agent-session',
                 trigger,
+                ...(compacted.value.summary && { summary: compacted.value.summary }),
                 completedAt: new Date().toISOString()
               }
             })
