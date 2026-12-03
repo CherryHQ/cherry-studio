@@ -297,6 +297,22 @@ describe('PluginRegistryService', () => {
       expect(await fourthCtxA.secrets.get('api_token')).toBeUndefined()
       expect(await fourthCtxA.secrets.has('api_token')).toBe(false)
       expect(await ctxB.secrets.get('api_token')).toBe('tok-b')
+
+      // Settings KV IPC reads/writes both when enabled (visible to server plugin ctx.storage) and when disabled
+      await pluginHandlers['plugin.settings.set'](
+        { pluginId: 'fixture.persist.a', key: 'mode.default', value: 'strict' },
+        {} as never
+      )
+      expect((await fourthCtxA.storage.kv.get('settings.mode.default'))?.value).toBe('strict')
+      await service.disablePlugin('fixture.persist.a')
+      await pluginHandlers['plugin.settings.set'](
+        { pluginId: 'fixture.persist.a', key: 'mode.flag', value: true },
+        {} as never
+      )
+      expect(await pluginHandlers['plugin.settings.get']({ pluginId: 'fixture.persist.a' }, {} as never)).toEqual({
+        'mode.default': 'strict',
+        'mode.flag': true
+      })
     })
   })
 })
