@@ -243,6 +243,25 @@ describe('local agent model search', () => {
     expect(onSelect).toHaveBeenCalledWith('gateway')
   })
 
+  it('closes the picker without saving when selecting the current model', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn(async () => true)
+    render(
+      <LocalAgentModelSelector
+        trigger={<button type="button">Models</button>}
+        models={[{ id: 'native', name: 'Native model' }]}
+        value="native"
+        loaded
+        onLoad={async () => {}}
+        onSelect={onSelect}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Models' }))
+    await user.click(screen.getByRole('option', { name: 'Native model', selected: true }))
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
   it('keeps the active gateway option available to the search field during keyboard navigation', async () => {
     const user = userEvent.setup()
     const onSelect = vi.fn(async () => true)

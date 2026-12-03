@@ -19,6 +19,8 @@ import type { UpdateAgentDto } from '@shared/data/api/schemas/agents'
 import { getLocalAgentPreset } from '@shared/data/presets/localAgents'
 import { isSensitiveKey } from '@shared/utils/redaction'
 
+import { timestampToISO } from './utils/rowMappers'
+
 export type LocalAgentBindingPatch = NonNullable<UpdateAgentDto['localRuntime']> & {
   account?: LocalAgentAccount | null
   encryptedEnv?: string | null
@@ -47,7 +49,8 @@ function bindingConfiguration(binding: BindingRow, provider: ProviderRow): Local
     ...localAgentModelConfig(LocalAgentModelSelectionSchema.parse(binding.model)),
     enabled: binding.enabled,
     browserControl: binding.browserControl ?? undefined,
-    providerId: binding.providerId
+    providerId: binding.providerId,
+    providerUpdatedAt: timestampToISO(provider.updatedAt)
   }
 }
 
@@ -179,7 +182,12 @@ class AgentProviderService {
     if (!provider || (!launchUnchanged && !signingIn)) {
       provider = tx.insert(providers).values(providerValues).returning().get()
     } else if (launchChanged || accountChanged) {
-      provider = tx.update(providers).set(providerValues).where(eq(providers.id, provider.id)).returning().get()
+      provider = tx
+        .update(providers)
+        .set({ ...providerValues, updatedAt: Math.max(Date.now(), provider.updatedAt + 1) })
+        .where(eq(providers.id, provider.id))
+        .returning()
+        .get()
     }
 
     const binding = {

@@ -3,18 +3,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePersistCache } from '@data/hooks/useCache'
 import { ipcApi } from '@renderer/ipc'
 import type { LocalAgentConfiguration, LocalAgentModelCatalog } from '@shared/ai/localAgent'
+import type { AgentEntity } from '@shared/data/types/agent'
 
 export function useLocalAgentModelCatalog(
   identity: string,
   config: LocalAgentConfiguration | undefined,
   enabled: boolean,
-  agent?: { id: string; updatedAt: string }
+  agent?: Pick<AgentEntity, 'id' | 'localRuntime'>
 ) {
   const [catalogs, setCatalogs] = usePersistCache('local_agent.model_catalogs')
   const signature = JSON.stringify([
     identity,
     agent?.id,
-    agent?.updatedAt,
+    [agent?.localRuntime?.providerId, agent?.localRuntime?.providerUpdatedAt],
     config?.presetId,
     config?.executableOverride,
     config?.args,

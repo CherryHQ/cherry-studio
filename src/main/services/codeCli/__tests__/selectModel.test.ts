@@ -85,6 +85,20 @@ describe('local Agent model selection', () => {
     }
   )
 
+  it('keeps the stored Codex selection unchanged when selecting the same option again', async () => {
+    const agent = createLocalAgent('codex-repeat-model', 'Codex', { presetId: 'codex' })
+    expect((await selectLocalAgentModel(agent.id)).updatedAt).toBe(agent.updatedAt)
+
+    const selected = await selectLocalAgentModel(agent.id, 'explicit')
+    expect(selected.localRuntime?.nativeModel).toBe('explicit')
+    expect(selected.localRuntime?.providerUpdatedAt).toBe(agent.localRuntime?.providerUpdatedAt)
+    expect((await selectLocalAgentModel(agent.id, 'explicit')).updatedAt).toBe(selected.updatedAt)
+
+    const restored = await selectLocalAgentModel(agent.id)
+    expect(restored.localRuntime?.nativeModel).toBeUndefined()
+    expect((await selectLocalAgentModel(agent.id)).updatedAt).toBe(restored.updatedAt)
+  })
+
   it('keeps individual Agent selections when editing their shared native config', async () => {
     const first = createLocalAgent('pi-first', 'Pi', { presetId: 'pi-acp', nativeModel: 'one/model' })
     const second = createLocalAgent('pi-second', 'Pi', { presetId: 'pi-acp', nativeModel: 'two/model' })
