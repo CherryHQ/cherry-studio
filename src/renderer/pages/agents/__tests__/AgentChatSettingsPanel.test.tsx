@@ -158,7 +158,8 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
   useMutation: () => ({
     trigger: vi.fn(),
     isLoading: false
-  })
+  }),
+  useQuery: () => ({ data: undefined })
 }))
 
 vi.mock('@renderer/hooks/agent/useAgent', () => ({

@@ -86,6 +86,28 @@ describe('locked conversation workspace', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
+  it('shows an isolated copy as a read-only folder that opens the copy directory', async () => {
+    const user = userEvent.setup()
+    renderControls({
+      id: 'workspace-copy',
+      type: 'worktree',
+      name: 'My workspace (cherry/feat-top)',
+      path: '/copies/my-workspace/feat-top'
+    })
+
+    const openCopy = screen.getByRole('button', { name: 'My workspace (cherry/feat-top)' })
+    expect(openCopy.querySelector('svg.lucide-folder')).toBeInTheDocument()
+    expect(openCopy).not.toHaveAttribute('aria-haspopup')
+    await waitFor(() => expect(openCopy).toBeEnabled())
+    await user.click(openCopy)
+
+    expect(window.api.ipcApi.request).toHaveBeenCalledWith('external_app.target.open', {
+      targetPath: '/copies/my-workspace/feat-top',
+      pathKind: 'directory',
+      targetId: 'file_manager'
+    })
+  })
+
   it('labels a system workspace as no work directory without a user-folder opener', () => {
     renderControls({ id: 'system-workspace', type: 'system', name: 'Internal workspace', path: '/internal/system' })
 

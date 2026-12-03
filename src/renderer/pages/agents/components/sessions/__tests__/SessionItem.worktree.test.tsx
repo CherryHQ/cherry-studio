@@ -83,13 +83,37 @@ function createSession(overrides: Partial<AgentSessionEntity> = {}): AgentSessio
   }
 }
 
-function renderRow(session: AgentSessionEntity) {
+function createWorktreeSession(removedAt: string | null): AgentSessionEntity {
+  return createSession({
+    workspaceId: 'ws-wt',
+    workspace: {
+      ...createSession().workspace,
+      id: 'ws-wt',
+      type: 'worktree'
+    },
+    worktree: {
+      workspaceId: 'ws-wt',
+      parentWorkspaceId: 'ws-1',
+      repoCommonDir: '/tmp/repo/.git',
+      branch: 'cherry/feat-ui',
+      baseRef: 'main',
+      branchCreatedByCherry: true,
+      includeFiles: [],
+      removedAt,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    }
+  })
+}
+
+function renderRow(session: AgentSessionEntity, reserveLeadingIconSlot?: boolean) {
   const Provider = ResourceList.Provider<AgentSessionEntity>
   return render(
     <Provider items={[session]} selectedId={session.id}>
       <SessionHoverPreviewGroup>
         <SessionItem
           session={session}
+          reserveLeadingIconSlot={reserveLeadingIconSlot}
           sessionMenuActions={noopMenuActions}
           onDelete={vi.fn()}
           onOpenRenameDialog={vi.fn()}
@@ -100,63 +124,27 @@ function renderRow(session: AgentSessionEntity) {
   )
 }
 
-describe('SessionItem worktree badge', () => {
-  it('renders no worktree badge for regular user sessions', () => {
+describe('SessionItem worktree icon', () => {
+  it('renders no worktree icon for regular user sessions', () => {
     renderRow(createSession())
-    expect(screen.queryByTestId('agent-session-worktree-badge')).toBeNull()
+    expect(screen.queryByTestId('agent-session-worktree-icon')).toBeNull()
   })
 
-  it('renders branch name badge for active worktree sessions', () => {
-    renderRow(
-      createSession({
-        workspaceId: 'ws-wt',
-        workspace: {
-          ...createSession().workspace,
-          id: 'ws-wt',
-          type: 'worktree'
-        },
-        worktree: {
-          workspaceId: 'ws-wt',
-          parentWorkspaceId: 'ws-1',
-          repoCommonDir: '/tmp/repo/.git',
-          branch: 'cherry/feat-ui',
-          baseRef: 'main',
-          branchCreatedByCherry: true,
-          includeFiles: [],
-          removedAt: null,
-          createdAt: '2026-01-01T00:00:00.000Z',
-          updatedAt: '2026-01-01T00:00:00.000Z'
-        }
-      })
-    )
+  it('marks a worktree session with a branch-labelled icon before its name', () => {
+    renderRow(createWorktreeSession(null))
 
-    expect(screen.getByTestId('agent-session-worktree-badge')).toHaveTextContent('cherry/feat-ui')
+    const icon = screen.getByRole('img', { name: 'cherry/feat-ui' })
+    const name = screen.getByText('Session')
+    expect(icon.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('renders unavailable badge when the worktree copy has been removed', () => {
-    renderRow(
-      createSession({
-        workspaceId: 'ws-wt',
-        workspace: {
-          ...createSession().workspace,
-          id: 'ws-wt',
-          type: 'worktree'
-        },
-        worktree: {
-          workspaceId: 'ws-wt',
-          parentWorkspaceId: 'ws-1',
-          repoCommonDir: '/tmp/repo/.git',
-          branch: 'cherry/removed',
-          baseRef: 'main',
-          branchCreatedByCherry: true,
-          includeFiles: [],
-          removedAt: '2026-01-02T00:00:00.000Z',
-          createdAt: '2026-01-01T00:00:00.000Z',
-          updatedAt: '2026-01-02T00:00:00.000Z'
-        }
-      })
-    )
+  it('keeps the icon on rows that reserve no leading slot, such as pinned sessions', () => {
+    renderRow(createWorktreeSession(null), false)
+    expect(screen.getByRole('img', { name: 'cherry/feat-ui' })).toBeInTheDocument()
+  })
 
-    expect(screen.getByTestId('agent-session-worktree-badge')).toHaveTextContent('agent.worktree.unavailable')
+  it('labels the icon as unavailable when the worktree copy has been removed', () => {
+    renderRow(createWorktreeSession('2026-01-02T00:00:00.000Z'))
+    expect(screen.getByRole('img', { name: 'agent.worktree.unavailable_hint' })).toBeInTheDocument()
   })
 })

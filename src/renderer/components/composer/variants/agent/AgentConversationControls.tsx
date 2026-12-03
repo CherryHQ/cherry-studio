@@ -280,9 +280,6 @@ function WorkspaceControl({
 >) {
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
-  if (workspace?.type === 'worktree') {
-    return null
-  }
   const baseTriggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS
   const hasWarning = Boolean(workspaceWarning)
   const isSystemWorkspace = workspace?.type === 'system'
@@ -291,7 +288,8 @@ function WorkspaceControl({
     ? t('agent.session.workspace_selector.no_project')
     : (workspace?.name ?? selectWorkspaceLabel)
   const canQuickClearWorkspace = Boolean(onWorkspaceChange && workspace && !iconOnly)
-  if (!onWorkspaceChange && workspace?.type === 'user' && workspace.path) {
+  const isIsolatedCopy = workspace?.type === 'worktree'
+  if (workspace?.path && (isIsolatedCopy || (!onWorkspaceChange && workspace.type === 'user'))) {
     const openButtonContent = (
       <>
         {hasWarning ? (
@@ -320,7 +318,7 @@ function WorkspaceControl({
           'px-0 text-muted-foreground',
           hasWarning && 'text-warning hover:text-warning'
         )}
-        tooltip={workspaceWarning}
+        tooltip={workspaceWarning ?? (isIsolatedCopy ? workspace.path : undefined)}
       />
     )
   }

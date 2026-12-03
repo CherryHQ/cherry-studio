@@ -179,7 +179,12 @@ const SessionItem = ({
           : null
   const showStreamIndicator = !shortcutHint && conversationRowStatus !== null && conversationRowStatus !== 'approval'
   const showPinAction = !rowState.renaming && !!onTogglePin
-  const showLeadingSlot = reserveLeadingIconSlot || !!channelIcon
+  const showLeadingSlot = reserveLeadingIconSlot || !!channelIcon || !!worktree
+  const worktreeLabel = !worktree
+    ? undefined
+    : isCopyUnavailable
+      ? t('agent.worktree.unavailable_hint', { branch: worktree.branch })
+      : worktree.branch
   const startInlineEdit = useCallback(() => actions.startRename(session.id), [actions, session.id])
   const startMenuEdit = useCallback(() => onOpenRenameDialog(session), [onOpenRenameDialog, session])
   const handleDelete = useCallback(() => onDelete(session.id), [onDelete, session.id])
@@ -319,12 +324,25 @@ const SessionItem = ({
       onAuxClick={handleAuxClick}>
       {showLeadingSlot && (
         <ResourceList.ItemLeadingSlot className={cn('relative', !rowState.renaming && channelIcon && 'rounded-sm')}>
-          {!rowState.renaming && channelIcon ? (
+          {rowState.renaming ? null : channelIcon ? (
             <img
               src={channelIcon}
               alt=""
               className="pointer-events-none absolute inset-0 m-auto size-3.5 rounded-[2px] object-contain transition-opacity duration-150 group-focus-within:opacity-0 group-hover:opacity-0"
             />
+          ) : worktree ? (
+            <span
+              data-testid="agent-session-worktree-icon"
+              role="img"
+              aria-label={worktreeLabel}
+              title={worktreeLabel}
+              className={cn('flex', isCopyUnavailable && 'text-warning-subtle-foreground')}>
+              {isCopyUnavailable ? (
+                <TriangleAlert aria-hidden className="size-3.5!" />
+              ) : (
+                <GitBranch aria-hidden className="size-3.5!" />
+              )}
+            </span>
           ) : null}
         </ResourceList.ItemLeadingSlot>
       )}
@@ -356,32 +374,6 @@ const SessionItem = ({
             {sessionName}
           </ResourceList.ItemTitle>
         </SessionHoverPreview>
-      )}
-
-      {!rowState.renaming && worktree && (
-        <span
-          data-testid="agent-session-worktree-badge"
-          title={
-            isCopyUnavailable ? t('agent.worktree.unavailable_hint', { branch: worktree.branch }) : worktree.branch
-          }
-          className={cn(
-            'inline-flex max-w-24 shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] leading-none font-medium',
-            isCopyUnavailable
-              ? 'border border-warning-border bg-warning-subtle text-warning-subtle-foreground'
-              : 'bg-muted text-muted-foreground'
-          )}>
-          {isCopyUnavailable ? (
-            <>
-              <TriangleAlert size={11} aria-hidden className="shrink-0" />
-              <span className="truncate">{t('agent.worktree.unavailable')}</span>
-            </>
-          ) : (
-            <>
-              <GitBranch size={11} aria-hidden className="shrink-0" />
-              <span className="truncate">{worktree.branch}</span>
-            </>
-          )}
-        </span>
       )}
 
       {!rowState.renaming && (showStreamIndicator || showAwaitingApprovalBadge) && (

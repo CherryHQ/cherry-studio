@@ -106,11 +106,14 @@ const bootstrap: AgentConversationBootstrap = {
   }
 }
 
-function renderConversation(onSessionWorkspaceChange: (workspaceId: string | null) => void) {
+function renderConversation(
+  onSessionWorkspaceChange: (workspaceId: string | null) => void,
+  conversationBootstrap = bootstrap
+) {
   return render(
     <SWRConfig value={{ provider: () => new Map() }}>
       <AgentChat
-        conversationBootstrap={bootstrap}
+        conversationBootstrap={conversationBootstrap}
         onSessionWorkspaceChange={onSessionWorkspaceChange}
         showResourceListControls={false}
       />
@@ -167,6 +170,59 @@ describe('AgentChat top-bar workspace identity', () => {
       targetId: 'file_manager'
     })
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
+  })
+
+  it('names the source project and opens the copy directory for an isolated-copy conversation', async () => {
+    const copy = {
+      ...workspace,
+      id: 'workspace-copy',
+      type: 'worktree' as const,
+      name: 'My workspace (cherry/feat-top)',
+      path: '/copies/my-workspace/feat-top'
+    }
+    mockUseQuery.mockImplementation((path, options) => {
+      const result = defaultQuery(path, options)
+      const params = (options as { params?: { workspaceId?: string } } | undefined)?.params
+      return path === '/agent-workspaces/:workspaceId' && params?.workspaceId === workspace.id
+        ? { ...result, data: workspace }
+        : result
+    })
+    const user = userEvent.setup()
+    const onSessionWorkspaceChange = vi.fn()
+    renderConversation(onSessionWorkspaceChange, {
+      ...bootstrap,
+      session: {
+        ...bootstrap.session!,
+        workspaceId: copy.id,
+        workspace: copy,
+        worktree: {
+          workspaceId: copy.id,
+          parentWorkspaceId: workspace.id,
+          repoCommonDir: '/projects/my-workspace/.git',
+          branch: 'cherry/feat-top',
+          baseRef: 'main',
+          branchCreatedByCherry: true,
+          includeFiles: [],
+          removedAt: null,
+          createdAt: timestamp,
+          updatedAt: timestamp
+        }
+      }
+    })
+
+    const topBar = within(screen.getByRole('banner'))
+    const openCopy = topBar.getByRole('button', { name: workspace.name })
+    expect(openCopy).not.toHaveAttribute('aria-haspopup')
+    expect(topBar.queryByTestId('clear-workspace-button')).not.toBeInTheDocument()
+    await waitFor(() => expect(openCopy).toBeEnabled())
+    await user.click(openCopy)
+
+    expect(window.api.ipcApi.request).toHaveBeenCalledWith('external_app.target.open', {
+      targetPath: copy.path,
+      pathKind: 'directory',
+      targetId: 'file_manager'
+    })
     expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
   })
 

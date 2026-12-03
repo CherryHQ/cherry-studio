@@ -52,22 +52,15 @@ export function AgentWorktreeCapsule({ session }: AgentWorktreeCapsuleProps) {
       className="flex min-w-0 items-center gap-0.5 [-webkit-app-region:no-drag]"
       data-testid="agent-worktree-capsule">
       {gitReady && gitCtx?.status ? (
-        <>
-          <GitBranchSelector
-            workspaceId={session.workspaceId}
-            workspaceType="worktree"
-            status={gitCtx.status}
-            onBranchChanged={() => void gitCtx.refresh()}
-            onOpenGitPanel={rightPanelActions ? () => rightPanelActions.requestOpen('git') : undefined}
-            triggerClassName={cn(COMPOSER_BELOW_SELECTOR_BUTTON_CLASS, COMPOSER_TOP_BAR_SHRINK_CLASS, 'max-w-44')}
-            testId="agent-topbar-git-branch-trigger"
-          />
-          <OpenTargetButton
-            targetPath={session.workspace.path}
-            pathKind="directory"
-            tooltip={t('agent.worktree.open_copy_tooltip', { branch: displayBranch, path: session.workspace.path })}
-          />
-        </>
+        <GitBranchSelector
+          workspaceId={session.workspaceId}
+          workspaceType="worktree"
+          status={gitCtx.status}
+          onBranchChanged={() => void gitCtx.refresh()}
+          onOpenGitPanel={rightPanelActions ? () => rightPanelActions.requestOpen('git') : undefined}
+          triggerClassName={cn(COMPOSER_BELOW_SELECTOR_BUTTON_CLASS, COMPOSER_TOP_BAR_SHRINK_CLASS, 'max-w-44')}
+          testId="agent-topbar-git-branch-trigger"
+        />
       ) : (
         <OpenTargetButton
           targetPath={session.workspace.path}

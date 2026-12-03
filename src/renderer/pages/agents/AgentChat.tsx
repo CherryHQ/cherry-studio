@@ -41,6 +41,7 @@ import { DoctorPopup } from '@renderer/components/doctor'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useCache, useSharedCache } from '@renderer/data/hooks/useCache'
+import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
@@ -321,6 +322,17 @@ const AgentChat = ({
       ? visibleWorkspace.path
       : undefined
   const workspaceWarning = useAgentWorkspaceWarning(workspacePath)
+  const sourceWorkspaceId =
+    visibleWorkspace?.type === 'worktree' ? (sessionSnapshot?.worktree?.parentWorkspaceId ?? null) : null
+  const { data: sourceWorkspace } = useQuery('/agent-workspaces/:workspaceId', {
+    params: { workspaceId: sourceWorkspaceId! },
+    enabled: !!sourceWorkspaceId
+  })
+  // An isolated copy is named "<project> (<branch>)"; the branch already sits beside it in the top bar.
+  const topBarWorkspace =
+    visibleWorkspace && sourceWorkspace?.id === sourceWorkspaceId
+      ? { ...visibleWorkspace, name: sourceWorkspace.name }
+      : visibleWorkspace
   const citationPanelCitations =
     citationPanelState && citationPanelState.sessionId === currentSessionId ? citationPanelState.citations : null
 
@@ -576,7 +588,7 @@ const AgentChat = ({
                 localSessionId={sessionSnapshot.id}
                 localView={localView}
                 model={activeModel}
-                workspace={sessionSnapshot.workspace}
+                workspace={topBarWorkspace}
                 workspaceId={sessionSnapshot.workspace?.type === 'system' ? null : sessionSnapshot.workspaceId}
                 workspaceChanging={replacingSessionWorkspace}
                 workspaceWarning={workspaceWarning}
