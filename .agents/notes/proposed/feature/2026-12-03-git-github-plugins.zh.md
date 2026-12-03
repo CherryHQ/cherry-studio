@@ -53,7 +53,7 @@ plugins/
 | Agent Prompt Context 注入（`agentContextProviderHook`） | Main（启动注册） | 收集型 Hook Token，经 `ctx.hooks.tap(agentContextProviderHook, fn)` 注入 | `AgentChatContextProvider`（注入分支/目标分支/worktree/冲突状态与可选 PR 摘要） |
 | 多形态 UI Slot（`rightPanel`、`list`、`keyed`、`settingsPage`、`sessionCreateOption`） | Renderer（启动注册） | `defineUiPlugin` 的 `ctx.slots.register*`（一律由宿主包 `ErrorBoundary`） | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx)、[SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx)、`AgentChat` |
 | UI Context Keys（`vcs.isGitRepo`、`vcs.isWorktree`、`vcs.hasChanges`、`vcs.hasConflicts`、`codeHosting.isSignedIn`、`codeHosting.hasPr`、`codeHosting.hasFailingChecks`） | Renderer（组件渲染） | `usePluginContextKey(key, value)` 栈式注册（随卸载或停用自动释放） | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx) |
-| 命令、QuickPanel 条目与插件 i18n | Renderer（启动注册） | `ctx.commands.register(...)`、`ctx.i18n.addResources(...)` | `CommandProvider`、`QuickPanel`、`i18next` |
+| 命令、QuickPanel 条目与插件 i18n | Renderer（启动注册） | `ctx.commands.register(...)`、`ctx.i18n.registerLoaders(...)` / `registerResources(...)` 写入隔离命名空间 `plugin:<pluginId>`（`plugins/*/src/locales/*.json` 接入 `i18n:sync` 与 `i18n:check` 自动校验） | `CommandProvider`、`QuickPanel`、`i18next` |
 | 会话状态、宿主交互、oRPC 客户端、事件、持久 Cache、文案 | Renderer（组件渲染） | React Hooks：`useSessionContext`、`useHostActions`（`toast`、`confirm`、`openExternal`、`submitAgentTurn`、`rightPanel`）、`usePluginRpcClient`、`usePluginEvent`、`usePersistCache`、`usePluginTranslation` | 宿主 `PluginUiHostProvider` |
 
 **双层设置页 Slot（`Settings > Plugins`）**：

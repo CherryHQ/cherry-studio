@@ -129,8 +129,15 @@ UI 容器声明每个 slot 的 ID、接受的贡献形状、作用域、顺序�
 
 1. **多形态 Slot 加 `ErrorBoundary` 隔离**：支持 `rightPanel`（携带 `readiness`、`instanceKey`、`widthPreset`、`canMaximize` 桥接入 `RightPanel.tsx`）、有序 `list`（`agent.session.header`、`agent.session.sidebarBadge`）、`keyed`（带版本的工具/时间线预览）与 `settingsPage`，区分 `root`/`session` 作用域并一律由宿主包裹 `ErrorBoundary`。
 2. **双层设置页 Slot（`Settings > Plugins`）**：复用 `SettingsPage.tsx` 的二级子菜单模式（路由 `/settings/plugins/$pluginId`，接入 `settingsSearch` 搜索索引），同时支持声明式 `settingsSchema` 自动表单（适合简单与第三方插件）和自定义 `settingsPage` Slot（适合 GitHub Device Flow 登录卡片或 Git 路径探测等交互页，且页内可嵌入宿主渲染的 schema 表单块）。
-3. **宿主上下文、动作与 UI Context Keys**：启动注册期提供 `ctx.contextKeys.register(...)`（桥接入 `CommandContextKeyProvider`）、`ctx.commands.register(...)`、`ctx.i18n.addResources(...)` 及参与表单准备的 `agent.session.createOptions`；组件渲染期通过宿主 `PluginUiHostProvider` 注入 React Hooks（`useSessionContext`、`useHostActions` 提供 `toast`/`confirm`/`openExternal`/`submitAgentTurn`、`usePluginRpc`、`usePluginEvent`、`usePersistCache`、`usePluginTranslation`）。
-4. **实例级 `Disposable`**：停用插件时统一反注册其全部 slot、上下文键、命令、事件订阅与设置项。
+3. **宿主上下文、动作、UI Context Keys 与隔离插件 i18n**：启动注册期提供 `ctx.commands.register(...)`、`ctx.i18n.registerLoaders(...)` / `ctx.i18n.registerResources(...)` 及参与表单准备的 `agent.session.createOptions`；组件渲染期通过宿主 `PluginUiHostProvider` 注入 React Hooks（`useSessionContext`、`useHostActions` 提供 `toast`/`confirm`/`openExternal`/`submitAgentTurn`、`usePluginRpcClient`、`usePluginEvent`、`usePersistCache`、`usePluginContextKey` 桥接入 `CommandContextKeyProvider`、`usePluginTranslation`）。
+4. **实例级 `Disposable`**：停用插件时统一反注册其全部 slot、上下文键、命令、事件订阅、设置项与已加载的 i18n 资源包。
+
+**插件 i18n 命名空间隔离、按需加载与词典校验**：
+
+- **每插件独立命名空间（`plugin:<pluginId>`）**：插件翻译绝不合并写入宿主默认 `'translation'` 命名空间（防止覆盖宿主或兄弟插件词条，并支持停用/卸载时彻底清理）。词典沿用扁平 `key -> string` 格式以对齐 [resolver.ts](../../../../src/renderer/i18n/resolver.ts)（`keySeparator: false`），且 `resolver.ts` 的 `resourcesToBackend` 仅响应 `'translation'`，避免访问插件命名空间时误加载宿主全量 JSON。
+- **查词优先级与宿主代渲染文案**：`usePluginTranslation()` 以及宿主代渲染的插件声明文案（设置页标题/描述、命令名称）统一使用 `ns: ['plugin:<pluginId>', 'translation']`，优先命中插件自有词条，未命中再回退宿主共享词条（如 `common.*`）。
+- **语言码归一化、懒加载与停用清理**：语言码（`zh-cn`、`zh_CN`、`zh`）统一归一化为 Cherry 的精确 BCP 47 写法（`zh-CN`、`en-US`，对齐 `load: 'currentOnly'`）。内置插件默认通过 `ctx.i18n.registerLoaders(...)` 按语言懒加载，仅拉取当前语言与 `en-US` 回退包，并在监听 `languageChanged` 时按需加载新语言（带代次围栏防止停用后异步写回）；轻量场景与单测可用 `ctx.i18n.registerResources(...)`。插件停用或释放时自动调用 `removeResourceBundle` 清理全部已加载语种。
+- **词典校验与主进程边界**：第一方内置插件将词典放在 `plugins/<name>/src/locales/*.json`（`en-us.json` 为真源），由 `scripts/i18n-sync.ts`、`scripts/i18n-check.ts` 与 `scripts/i18n-check-values.ts` 自动发现并校验（对齐 `packages/file-preview/src/locales`）。外部第三方插件仅强制要求提供 `en-US` 回退包，不强制 18 语种齐全。主进程插件只返回结构化错误/状态 `code` 与 `data` 交由渲染层本地化，不在主进程维护重复词典。
 
 第一个完整例子是工具预览：运行时事实 → 客户端工具模型 → 按 `(kind, version, schema)` 选择预览 → 内置或隔离插件视图。未知类型、schema 不匹配、插件停用和渲染失败时，保留宿主拥有的基础输入/输出/状态视图。预览代码不能判定执行完成或批准工具。
 
