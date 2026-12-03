@@ -259,7 +259,6 @@ describe('DeviceConnectionsSettings', () => {
     accountMock.mockReturnValue({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
     const user = userEvent.setup()
     render(<DeviceConnectionsSettings />)
-    expect(screen.getByText(enUS['deviceConnections.relay.status.sign_in_required'])).toBeVisible()
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] }))
     await vi.waitFor(() => expect(requestMock).toHaveBeenCalledWith('cherry_cloud.login.start'))
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(true)

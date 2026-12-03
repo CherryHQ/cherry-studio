@@ -1651,7 +1651,6 @@
   "deviceConnections.relay.status.connecting": "Relay bağlantısı kuruluyor…",
   "deviceConnections.relay.status.disconnected": "Bağlı değil",
   "deviceConnections.relay.status.entitlement_required": "Planınız resmî Relay hizmetini içermiyor.",
-  "deviceConnections.relay.status.sign_in_required": "Resmî Relay kullanmak için oturum açın.",
   "deviceConnections.relay.status.unavailable": "Relay kullanılamıyor. Sunucu adresini ve bağlantıyı kontrol edin.",
   "deviceConnections.relay.title": "Cherry Relay",
   "deviceConnections.relay.view_plans": "Planları görüntüle",

@@ -1653,7 +1653,6 @@
   "deviceConnections.relay.status.connecting": "Se conectează la Relay…",
   "deviceConnections.relay.status.disconnected": "Neconectat",
   "deviceConnections.relay.status.entitlement_required": "Planul dvs. nu include Relay oficial.",
-  "deviceConnections.relay.status.sign_in_required": "Autentificați-vă pentru a utiliza Relay oficial.",
   "deviceConnections.relay.status.unavailable": "Relay nu este disponibil. Verificați adresa serverului și conexiunea.",
   "deviceConnections.relay.title": "Cherry Relay",
   "deviceConnections.relay.view_plans": "Vezi planurile",

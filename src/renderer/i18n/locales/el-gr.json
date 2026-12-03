@@ -1651,7 +1651,6 @@
   "deviceConnections.relay.status.connecting": "Σύνδεση στο Relay…",
   "deviceConnections.relay.status.disconnected": "Χωρίς σύνδεση",
   "deviceConnections.relay.status.entitlement_required": "Το πρόγραμμά σας δεν περιλαμβάνει το επίσημο Relay.",
-  "deviceConnections.relay.status.sign_in_required": "Συνδεθείτε για να χρησιμοποιήσετε το επίσημο Relay.",
   "deviceConnections.relay.status.unavailable": "Το Relay δεν είναι διαθέσιμο. Ελέγξτε τη διεύθυνση διακομιστή και τη σύνδεση.",
   "deviceConnections.relay.title": "Cherry Relay",
   "deviceConnections.relay.view_plans": "Προβολή προγραμμάτων",

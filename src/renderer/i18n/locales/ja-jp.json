@@ -1651,7 +1651,6 @@
   "deviceConnections.relay.status.connecting": "Relay に接続中…",
   "deviceConnections.relay.status.disconnected": "未接続",
   "deviceConnections.relay.status.entitlement_required": "ご利用のプランには公式 Relay が含まれていません。",
-  "deviceConnections.relay.status.sign_in_required": "公式 Relay を使用するにはログインしてください。",
   "deviceConnections.relay.status.unavailable": "Relay を利用できません。サーバーのアドレスと接続を確認してください。",
   "deviceConnections.relay.title": "Cherry Relay",
   "deviceConnections.relay.view_plans": "プランを見る",

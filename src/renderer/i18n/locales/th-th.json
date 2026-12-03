@@ -1651,7 +1651,6 @@
   "deviceConnections.relay.status.connecting": "กำลังเชื่อมต่อกับ Relay…",
   "deviceConnections.relay.status.disconnected": "ยังไม่ได้เชื่อมต่อ",
   "deviceConnections.relay.status.entitlement_required": "แพ็กเกจของคุณไม่รวม Relay ทางการ",
-  "deviceConnections.relay.status.sign_in_required": "เข้าสู่ระบบเพื่อใช้ Relay ทางการ",
   "deviceConnections.relay.status.unavailable": "Relay ไม่พร้อมใช้งาน โปรดตรวจสอบที่อยู่เซิร์ฟเวอร์และการเชื่อมต่อ",
   "deviceConnections.relay.title": "Cherry Relay",
   "deviceConnections.relay.view_plans": "ดูแพ็กเกจ",

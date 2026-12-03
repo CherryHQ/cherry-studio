@@ -1651,7 +1651,6 @@
   "deviceConnections.relay.status.connecting": "Connexion à Relay…",
   "deviceConnections.relay.status.disconnected": "Déconnecté",
   "deviceConnections.relay.status.entitlement_required": "Votre forfait ne comprend pas le Relay officiel.",
-  "deviceConnections.relay.status.sign_in_required": "Connectez-vous pour utiliser le Relay officiel.",
   "deviceConnections.relay.status.unavailable": "Relay est indisponible. Vérifiez l’adresse du serveur et la connexion.",
   "deviceConnections.relay.title": "Cherry Relay",
   "deviceConnections.relay.view_plans": "Voir les forfaits",

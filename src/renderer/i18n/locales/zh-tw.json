@@ -1651,7 +1651,6 @@
   "deviceConnections.relay.status.connecting": "正在連線至 Relay…",
   "deviceConnections.relay.status.disconnected": "尚未連線",
   "deviceConnections.relay.status.entitlement_required": "目前的方案未包含官方 Relay。",
-  "deviceConnections.relay.status.sign_in_required": "請登入後使用官方 Relay。",
   "deviceConnections.relay.status.unavailable": "Relay 無法使用，請檢查服務位址和網路連線。",
   "deviceConnections.relay.title": "Cherry Relay",
   "deviceConnections.relay.view_plans": "查看方案",

@@ -1675,7 +1675,6 @@
   "deviceConnections.relay.status.connecting": "Подключение к Relay…",
   "deviceConnections.relay.status.disconnected": "Нет подключения",
   "deviceConnections.relay.status.entitlement_required": "Ваш тариф не включает официальный Relay.",
-  "deviceConnections.relay.status.sign_in_required": "Войдите, чтобы использовать официальный Relay.",
   "deviceConnections.relay.status.unavailable": "Relay недоступен. Проверьте адрес сервера и соединение.",
   "deviceConnections.relay.title": "Cherry Relay",
   "deviceConnections.relay.view_plans": "Посмотреть тарифы",

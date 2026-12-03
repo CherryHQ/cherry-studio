@@ -1651,7 +1651,6 @@
   "deviceConnections.relay.status.connecting": "Relay에 연결 중…",
   "deviceConnections.relay.status.disconnected": "연결되지 않음",
   "deviceConnections.relay.status.entitlement_required": "현재 요금제에는 공식 Relay가 포함되어 있지 않습니다.",
-  "deviceConnections.relay.status.sign_in_required": "공식 Relay를 사용하려면 로그인하세요.",
   "deviceConnections.relay.status.unavailable": "Relay를 사용할 수 없습니다. 서버 주소와 연결 상태를 확인하세요.",
   "deviceConnections.relay.title": "Cherry Relay",
   "deviceConnections.relay.view_plans": "요금제 보기",

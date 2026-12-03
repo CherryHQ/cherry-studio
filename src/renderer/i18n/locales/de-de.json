@@ -1651,7 +1651,6 @@
   "deviceConnections.relay.status.connecting": "Verbindung mit Relay wird hergestellt…",
   "deviceConnections.relay.status.disconnected": "Nicht verbunden",
   "deviceConnections.relay.status.entitlement_required": "Ihr Tarif umfasst den offiziellen Relay nicht.",
-  "deviceConnections.relay.status.sign_in_required": "Melden Sie sich an, um den offiziellen Relay zu verwenden.",
   "deviceConnections.relay.status.unavailable": "Relay ist nicht verfügbar. Prüfen Sie Serveradresse und Verbindung.",
   "deviceConnections.relay.title": "Cherry Relay",
   "deviceConnections.relay.view_plans": "Tarife ansehen",

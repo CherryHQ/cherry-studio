@@ -1653,7 +1653,6 @@
   "deviceConnections.relay.status.connecting": "Připojování k Relay…",
   "deviceConnections.relay.status.disconnected": "Nepřipojeno",
   "deviceConnections.relay.status.entitlement_required": "Váš tarif nezahrnuje oficiální Relay.",
-  "deviceConnections.relay.status.sign_in_required": "Přihlaste se, chcete-li použít oficiální Relay.",
   "deviceConnections.relay.status.unavailable": "Služba Relay není dostupná. Zkontrolujte adresu serveru a připojení.",
   "deviceConnections.relay.title": "Cherry Relay",
   "deviceConnections.relay.view_plans": "Zobrazit tarify",

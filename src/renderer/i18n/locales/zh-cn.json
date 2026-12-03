@@ -1651,7 +1651,6 @@
   "deviceConnections.relay.status.connecting": "正在连接 Relay…",
   "deviceConnections.relay.status.disconnected": "尚未连接",
   "deviceConnections.relay.status.entitlement_required": "当前套餐未包含官方 Relay。",
-  "deviceConnections.relay.status.sign_in_required": "请登录后使用官方 Relay。",
   "deviceConnections.relay.status.unavailable": "Relay 不可用，请检查服务地址和网络连接。",
   "deviceConnections.relay.title": "Cherry Relay",
   "deviceConnections.relay.view_plans": "查看套餐",

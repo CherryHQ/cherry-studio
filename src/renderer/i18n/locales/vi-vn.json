@@ -1651,7 +1651,6 @@
   "deviceConnections.relay.status.connecting": "Đang kết nối với Relay…",
   "deviceConnections.relay.status.disconnected": "Chưa kết nối",
   "deviceConnections.relay.status.entitlement_required": "Gói của bạn không bao gồm Relay chính thức.",
-  "deviceConnections.relay.status.sign_in_required": "Đăng nhập để sử dụng Relay chính thức.",
   "deviceConnections.relay.status.unavailable": "Relay không khả dụng. Hãy kiểm tra địa chỉ máy chủ và kết nối.",
   "deviceConnections.relay.title": "Cherry Relay",
   "deviceConnections.relay.view_plans": "Xem các gói",

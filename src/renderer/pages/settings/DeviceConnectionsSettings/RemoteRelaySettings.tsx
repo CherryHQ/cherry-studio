@@ -29,7 +29,6 @@ const STATUS_MESSAGES = {
   connecting: 'deviceConnections.relay.status.connecting',
   disconnected: 'deviceConnections.relay.status.disconnected',
   entitlement_required: 'deviceConnections.relay.status.entitlement_required',
-  sign_in_required: 'deviceConnections.relay.status.sign_in_required',
   unavailable: 'deviceConnections.relay.status.unavailable'
 } as const
 
@@ -178,7 +177,7 @@ export function RemoteRelaySettings({
       )}
       {path !== 'lan' && (
         <div className="flex flex-col items-start gap-3">
-          {(isOfficial || enabled) && (
+          {(isOfficial || enabled) && status !== 'sign_in_required' && (
             <span aria-live="polite" className={isReady ? 'text-sm text-success' : 'text-sm text-muted-foreground'}>
               {isAccountLoading ? t('common.loading') : t(STATUS_MESSAGES[status])}
             </span>
