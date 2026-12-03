@@ -42,6 +42,7 @@ function PluginSchemaFieldRow({ pluginId, field }: { readonly pluginId: string; 
         {field.type === 'string' && (
           <Input
             className="w-60"
+            placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
             value={typeof value === 'string' ? value : ''}
             onChange={(event) => setValue(event.target.value)}
           />
