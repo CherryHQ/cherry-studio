@@ -202,9 +202,11 @@ describe('AgentWorktreeCreateControl', () => {
           ]
         }
       }
+      if (route === 'git.worktree.create_session') {
+        return { id: 'session-wt-remote' }
+      }
       return null
     })
-    mocks.dataApiPost.mockResolvedValue({ id: 'session-wt-remote' })
 
     const user = userEvent.setup()
     const { onWorktreeSessionCreated } = renderControl()
@@ -231,14 +233,12 @@ describe('AgentWorktreeCreateControl', () => {
 
     await user.click(screen.getByTestId('agent-worktree-create-submit'))
     await waitFor(() =>
-      expect(mocks.dataApiPost).toHaveBeenCalledWith(
-        '/agent-sessions',
+      expect(mocks.ipcRequest).toHaveBeenCalledWith(
+        'git.worktree.create_session',
         expect.objectContaining({
-          body: expect.objectContaining({
-            workspace: expect.objectContaining({
-              type: 'worktree',
-              baseRef: 'origin/release/v2'
-            })
+          workspace: expect.objectContaining({
+            type: 'worktree',
+            baseRef: 'origin/release/v2'
           })
         })
       )
@@ -247,19 +247,26 @@ describe('AgentWorktreeCreateControl', () => {
   })
 
   it('supports compact mid-conversation variant without segmented current-directory pill', async () => {
-    mocks.ipcRequest.mockResolvedValue({
-      isGitRepo: true,
-      gitAvailable: true,
-      repoRoot: '/repos/app',
-      repoCommonDir: '/repos/app/.git',
-      kind: 'main',
-      hasCommits: true,
-      currentBranch: 'main',
-      defaultBaseRef: 'main',
-      defaultBranchName: 'cherry/worktree-mid',
-      branches: [{ name: 'main', fullRef: 'refs/heads/main', isCurrent: true, isRemote: false }]
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'git.worktree.inspect_workspace') {
+        return {
+          isGitRepo: true,
+          gitAvailable: true,
+          repoRoot: '/repos/app',
+          repoCommonDir: '/repos/app/.git',
+          kind: 'main',
+          hasCommits: true,
+          currentBranch: 'main',
+          defaultBaseRef: 'main',
+          defaultBranchName: 'cherry/worktree-mid',
+          branches: [{ name: 'main', fullRef: 'refs/heads/main', isCurrent: true, isRemote: false }]
+        }
+      }
+      if (route === 'git.worktree.create_session') {
+        return { id: 'session-wt-mid' }
+      }
+      return null
     })
-    mocks.dataApiPost.mockResolvedValue({ id: 'session-wt-mid' })
 
     const user = userEvent.setup()
     const { onWorktreeSessionCreated } = renderControl(vi.fn(), 'compact')
@@ -270,7 +277,7 @@ describe('AgentWorktreeCreateControl', () => {
     await user.click(trigger)
     await user.click(await screen.findByTestId('agent-worktree-create-submit'))
 
-    await waitFor(() => expect(mocks.dataApiPost).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledWith('git.worktree.create_session', expect.anything()))
     expect(onWorktreeSessionCreated).toHaveBeenCalledWith({ id: 'session-wt-mid' })
   })
 })
