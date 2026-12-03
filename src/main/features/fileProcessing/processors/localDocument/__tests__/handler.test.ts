@@ -321,7 +321,11 @@ describe('localDocumentToMarkdownHandler', () => {
       ).resolves.toEqual({ kind: 'markdown', markdownContent: 'page one\n\npage two\n\npage three' })
     })
 
-    it('falls back to pdfjs text layer when anydoc rejects a text-layer PDF as malformed', async () => {
+    it.each([
+      ['malformed', "malformed document: couldn't parse input: invalid file trailer"],
+      ['encrypted', 'document is encrypted'],
+      ['unsupported', 'unsupported input: PDF has no extractable text (Scanned, 0 pages)']
+    ])('falls back to the text layer when anydoc reports %s', async (code, message) => {
       getTextMock
         .mockResolvedValueOnce({
           total: 3,
@@ -340,9 +344,7 @@ describe('localDocumentToMarkdownHandler', () => {
           ]
         })
       const prepared = await prepareBackground()
-      toMarkdownBytesMock.mockRejectedValueOnce(
-        anydocError('malformed', "malformed document: couldn't parse input: invalid file trailer")
-      )
+      toMarkdownBytesMock.mockRejectedValueOnce(anydocError(code, message))
       const reportProgress = vi.fn()
 
       await expect(prepared.execute({ signal: new AbortController().signal, reportProgress })).resolves.toEqual({
@@ -356,10 +358,14 @@ describe('localDocumentToMarkdownHandler', () => {
       expect(destroyMock).toHaveBeenCalledTimes(2)
     })
 
+    it('surfaces password protection when the PDF cannot be read during inspection', async () => {
+      getTextMock.mockRejectedValueOnce(new Error('No password given'))
+
+      await expect(prepareBackground()).rejects.toThrow('No password given')
+    })
+
     it.each([
-      ['encrypted', 'document is encrypted'],
       ['unsupported', 'unsupported input: unrecognized file content: name the format explicitly'],
-      ['unsupported', 'unsupported input: PDF has no extractable text (Scanned, 0 pages): OCR is required'],
       ['io', 'io error: permission denied'],
       ['resourceLimit', 'resource limit exceeded (max_entry_bytes): 1']
     ])('rethrows %s instead of wasting minutes on OCR that cannot help', async (code, message) => {
