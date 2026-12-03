@@ -49,6 +49,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import { allocateDurableBackendTx, prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
+import { serializeError } from '@main/ai/utils/serializeError'
 
 import { createTestBehavior } from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
 import {
@@ -287,6 +288,26 @@ describe('native context storage and reconciliation', () => {
       }
     }
   )
+
+  it('reports the store path when opening a missing work session database', async () => {
+    const intent = prepareDurableBranch(sessionId)
+    const prepared = await prepareDurableRoot(intent.id)
+    if ('status' in prepared) throw new Error(prepared.reason)
+    await prepared.storage.close(BACKGROUND_CONTEXT)
+
+    const backend = contexts.backend(intent.backendId)
+    if (backend.locator.kind !== 'pi-durable') throw new Error('Expected Durable backend')
+    const path = application.getPath('feature.agents.durable.stores', backend.locator.fileName)
+    rmSync(path)
+
+    const failure = await openDurableStorage(backend).catch((error: unknown) => error)
+    expect(serializeError(failure)).toMatchObject({
+      message: `Could not open the work session database at "${path}"`,
+      cause: expect.stringContaining('unable to open database file'),
+      i18nKey: 'durable_storage_failed'
+    })
+    expect(existsSync(path)).toBe(false)
+  })
 
   it.each(['schema', 'identity'] as const)(
     'retries a Durable %s initialization failure on the same branch',
