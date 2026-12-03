@@ -36,13 +36,6 @@ export function PluginSessionScopeProvider({
   return <PluginSessionBridgeContext value={value}>{children}</PluginSessionBridgeContext>
 }
 
-function toPluginContextKey(key: string): PluginCommandContextKey {
-  if (key.startsWith('vcs.') || key.startsWith('codeHosting.') || key.startsWith('plugin.')) {
-    return key as PluginCommandContextKey
-  }
-  return `plugin.${key}`
-}
-
 function usePluginSessionScope(): SessionScope | null {
   return use(PluginSessionBridgeContext).scope
 }
@@ -93,8 +86,8 @@ function usePluginPersistCacheBridge<T>(
   return [value, setValue] as const
 }
 
-function usePluginContextKeyBridge(key: string, value: boolean | number | string | undefined): void {
-  useCommandContextKey(toPluginContextKey(key), value)
+function usePluginContextKeyBridge(key: PluginCommandContextKey, value: boolean | number | string | undefined): void {
+  useCommandContextKey(key, value)
 }
 
 function usePluginTranslationBridge(pluginId: string): {
