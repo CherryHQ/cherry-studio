@@ -146,6 +146,7 @@ export async function evaluateTaskGuard(
           killTimer.unref?.()
         }
 
+        let closed = false
         const settleAbort = () => {
           if (settled) return
           settled = true
@@ -153,7 +154,23 @@ export async function evaluateTaskGuard(
           const reason = options.signal?.reason
           // Cancellation is not a failed predicate: propagate it so the job
           // finalizes as cancelled instead of recording a guard skip.
-          reject(reason instanceof Error ? reason : new Error(String(reason ?? 'Task aborted')))
+          const cancellation = reason instanceof Error ? reason : new Error(String(reason ?? 'Task aborted'))
+          // Quit waits for job settlement, so settle only once the shell has exited or the kill
+          // grace has run out, then force the whole owned group: an unref'd escalation timer would
+          // not keep the app alive long enough to stop a command that ignores TERM.
+          let finished = false
+          const finish = () => {
+            if (finished) return
+            finished = true
+            signalTree(true)
+            reject(cancellation)
+          }
+          if (closed) return finish()
+          const graceTimer = setTimeout(finish, GUARD_KILL_GRACE_MS)
+          child.once('close', () => {
+            clearTimeout(graceTimer)
+            finish()
+          })
         }
         const settleOutcome = (outcome: TaskGuardOutcome) => {
           if (settled) return
@@ -212,6 +229,7 @@ export async function evaluateTaskGuard(
         child.on('error', onError)
         child.on('exit', onExit)
         child.once('close', () => {
+          closed = true
           options.signal?.removeEventListener('abort', onAbort)
           child.removeListener('error', onError)
           child.removeListener('exit', onExit)

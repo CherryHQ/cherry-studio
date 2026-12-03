@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -124,6 +124,34 @@ describe('evaluateTaskGuard', () => {
       setTimeout(() => controller.abort(reason), 20)
       await expect(promise).rejects.toBe(reason)
     })
+
+    it.skipIf(process.platform === 'win32')(
+      'settles a cancellation only after the owned group is stopped, even when the command ignores TERM',
+      async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'task-guard-term-'))
+        const pidFile = join(dir, 'pid')
+        const script = `process.on('SIGTERM',()=>{});require('fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setTimeout(()=>{},60000)`
+        const controller = new AbortController()
+        const reason = new Error('quit')
+        try {
+          const promise = evaluateTaskGuard(
+            { type: 'command', command: `"${process.execPath}" -e "${script.replace(/"/g, '\\"')}"` },
+            { lastRunStartedAt: null, signal: controller.signal }
+          )
+          await vi.waitFor(async () => expect(Number(await readFile(pidFile, 'utf8'))).toBeGreaterThan(0), {
+            timeout: 5000
+          })
+          const pid = Number(await readFile(pidFile, 'utf8'))
+          controller.abort(reason)
+          await expect(promise).rejects.toBe(reason)
+          // The rejection is the quit path's signal that the command is gone.
+          await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 3000 })
+        } finally {
+          await rm(dir, { recursive: true, force: true })
+        }
+      },
+      15_000
+    )
   })
 })
 
