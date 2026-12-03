@@ -17,7 +17,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { SessionScope } from '@cherrystudio/plugin-sdk/ui'
+import { AgentSessionPluginProvider, type AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import { ScrollArea } from '@cherrystudio/ui'
 import {
   Badge,
@@ -74,7 +74,6 @@ import { EmptyState } from '@renderer/components/chat/primitives'
 import type { ResourceListRevealRequest } from '@renderer/components/chat/resourceList/base'
 import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloatingCapsule'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
-import { PluginSessionScopeProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import { usePreference } from '@renderer/data/hooks/usePreference'
@@ -1051,7 +1050,7 @@ function AgentRightPaneStateProvider({
   )
 
   const toPluginSessionScope = useCallback(
-    (panelScope: AgentRightPanelScope): SessionScope | null => {
+    (panelScope: AgentRightPanelScope): AgentSessionScope | null => {
       if (!panelScope.meta.sessionId) return null
       return {
         sessionId: panelScope.meta.sessionId,
@@ -1079,7 +1078,7 @@ function AgentRightPaneStateProvider({
       <AgentRightPaneMetaContext value={meta}>
         <AgentRightPaneFileStateContext value={fileState}>
           <AgentRightPaneRuntimeContext value={runtime}>
-            <PluginSessionScopeProvider scope={pluginSessionScope}>
+            <AgentSessionPluginProvider scope={pluginSessionScope}>
               <RightPanelProvider
                 capabilities={capabilities}
                 scope={scope}
@@ -1109,7 +1108,7 @@ function AgentRightPaneStateProvider({
                   <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
                 </AgentRightPaneActionsProvider>
               </RightPanelProvider>
-            </PluginSessionScopeProvider>
+            </AgentSessionPluginProvider>
             <ConfirmDialog
               open={pendingLeave !== null}
               onOpenChange={(open) => {

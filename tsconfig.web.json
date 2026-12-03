@@ -31,6 +31,7 @@
       "@cherrystudio/provider-registry": ["./packages/provider-registry/src/index.ts"],
       "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
       "@cherrystudio/plugin-sdk/ui": ["./packages/plugin-sdk/src/ui/index.ts"],
+      "@cherrystudio/plugin-sdk/ui/agent": ["./packages/plugin-sdk/src/ui/agent/index.ts"],
       "@cherrystudio/ui": ["./packages/ui/src/index.ts"],
       "@cherrystudio/ui/*": ["./packages/ui/src/*"],
       "@cherrystudio/ui/icons": ["./packages/ui/src/components/icons/index.ts"],

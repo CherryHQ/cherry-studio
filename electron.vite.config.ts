@@ -417,6 +417,7 @@ const allConfigs: UserConfig = {
         '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
         '@cherrystudio/file-preview/core': resolve('packages/file-preview/src/core.ts'),
         '@cherrystudio/file-preview/react': resolve('packages/file-preview/src/react.ts'),
+        '@cherrystudio/plugin-sdk/ui/agent': resolve('packages/plugin-sdk/src/ui/agent/index.ts'),
         '@cherrystudio/plugin-sdk/ui': resolve('packages/plugin-sdk/src/ui/index.ts'),
         '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
         '@cherrystudio/ui/icons/providers': resolve('packages/ui/src/components/icons/providers'),

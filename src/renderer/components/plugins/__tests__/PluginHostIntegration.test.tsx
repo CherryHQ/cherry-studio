@@ -9,18 +9,22 @@ import {
   getPluginContextKey,
   getPluginI18nNamespace,
   PluginScopeProvider,
-  type SessionScope,
   UiPluginRegistry,
   usePluginContextKey,
   usePluginRpcClient
 } from '@cherrystudio/plugin-sdk/ui'
+import {
+  agentRightPanelSlot,
+  AgentSessionPluginProvider,
+  type AgentSessionScope
+} from '@cherrystudio/plugin-sdk/ui/agent'
 import { RightPanelProvider, RightPanelViewport } from '@renderer/components/chat/panes/Shell'
 import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
 import { useCommandContextSnapshot } from '@renderer/hooks/command'
 import { ipcApi } from '@renderer/ipc'
 import { attachPluginI18nBridge } from '@renderer/services/plugins/uiPluginRegistry'
 
-import { CherryPluginUiHostProvider, PluginSessionScopeProvider } from '../CherryPluginUiHostProvider'
+import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 import { usePluginRightPanelCapabilities } from '../usePluginRightPanelCapabilities'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -46,10 +50,10 @@ describe('Renderer plugin host bridges', () => {
 
   it('bridges plugin right-panel slots into RightPanelProvider and isolates render crashes in ErrorBoundary', () => {
     const registry = new UiPluginRegistry()
-    const scope: SessionScope = {
+    const scope: AgentSessionScope = {
       sessionId: 'sess-1',
       workspaceId: 'ws-1',
-      workspacePath: '/repo',
+      workspacePath: '/workspace',
       isStreaming: false
     }
 
@@ -59,10 +63,10 @@ describe('Renderer plugin host bridges', () => {
 
     registry.registerPlugin(
       defineUiPlugin({
-        id: 'test.crashy',
+        id: 'fixture.crashy',
         setup(ctx) {
-          ctx.slots.register('agent.rightPanel', {
-            id: 'plugin.crashy.panel',
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'fixture.crashy.panel',
             resolve: (s) => ({
               instanceKey: `crashy:${s.sessionId}`,
               title: 'Crashy Panel',
@@ -76,19 +80,19 @@ describe('Renderer plugin host bridges', () => {
     )
 
     function Harness() {
-      const capabilities = usePluginRightPanelCapabilities<SessionScope>((s) => s, registry)
+      const capabilities = usePluginRightPanelCapabilities<AgentSessionScope>((s) => s, registry)
       return (
         <CherryPluginUiHostProvider>
-          <PluginSessionScopeProvider scope={scope}>
+          <AgentSessionPluginProvider scope={scope}>
             <RightPanelProvider
               capabilities={capabilities}
               scope={scope}
-              defaultPanelId="plugin.crashy.panel"
+              defaultPanelId="fixture.crashy.panel"
               defaultOpen>
               <div data-testid="host-sibling">Host stays alive</div>
               <RightPanelViewport />
             </RightPanelProvider>
-          </PluginSessionScopeProvider>
+          </AgentSessionPluginProvider>
         </CherryPluginUiHostProvider>
       )
     }
@@ -102,11 +106,11 @@ describe('Renderer plugin host bridges', () => {
   })
 
   it('scopes usePluginContextKey under plugin.<pluginId>.<key> in CommandContextKeyProvider and cleans up on unmount', () => {
-    const expectedKey = getPluginContextKey('builtin.git', 'hasChanges')
-    expect(expectedKey).toBe('plugin.builtin.git.hasChanges')
+    const expectedKey = getPluginContextKey('fixture.alpha', 'hasItems')
+    expect(expectedKey).toBe('plugin.fixture.alpha.hasItems')
 
     function ContextWriter({ active }: { active: boolean }) {
-      usePluginContextKey('hasChanges', active)
+      usePluginContextKey('hasItems', active)
       return null
     }
 
@@ -118,7 +122,7 @@ describe('Renderer plugin host bridges', () => {
     const { rerender } = render(
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
-          <PluginScopeProvider pluginId="builtin.git">
+          <PluginScopeProvider pluginId="fixture.alpha">
             <ContextWriter active />
           </PluginScopeProvider>
           <ContextReader />
@@ -142,12 +146,12 @@ describe('Renderer plugin host bridges', () => {
   it('invokes plugin.rpc.call via oRPC Proxy client and propagates domain PluginError codes', async () => {
     const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route: any, input: any) => {
       if (route === 'plugin.rpc.call' && input.path.join('.') === 'status.get') {
-        return { ok: true, data: { branch: 'feat/test' } } as any
+        return { ok: true, data: { label: 'ready' } } as any
       }
       if (route === 'plugin.rpc.call' && input.path.join('.') === 'status.fail') {
         return {
           ok: false,
-          error: { code: 'GIT_NOT_A_REPO', message: 'Not a git repo', outcome: 'response-received' }
+          error: { code: 'DEMO_NOT_READY', message: 'Not ready', outcome: 'response-received' }
         } as any
       }
       if (route === 'plugin.rpc.cancel') {
@@ -160,20 +164,20 @@ describe('Renderer plugin host bridges', () => {
     let capturedErrorCode = ''
 
     function RpcConsumer() {
-      const client = usePluginRpcClient('builtin.git') as unknown as {
+      const client = usePluginRpcClient('fixture.alpha') as unknown as {
         status: {
-          get(input: { repoRoot: string }): Promise<{ branch: string }>
-          fail(input: { repoRoot: string }): Promise<void>
+          get(input: { root: string }): Promise<{ label: string }>
+          fail(input: { root: string }): Promise<void>
         }
       }
       return (
         <button
           type="button"
           onClick={async () => {
-            const ok = await client.status.get({ repoRoot: '/repo' })
-            capturedResult = ok.branch
+            const ok = await client.status.get({ root: '/workspace' })
+            capturedResult = ok.label
             try {
-              await client.status.fail({ repoRoot: '/tmp' })
+              await client.status.fail({ root: '/tmp' })
             } catch (err: any) {
               capturedErrorCode = err.code
             }
@@ -196,12 +200,12 @@ describe('Renderer plugin host bridges', () => {
     })
 
     await waitFor(() => {
-      expect(capturedResult).toBe('feat/test')
-      expect(capturedErrorCode).toBe('GIT_NOT_A_REPO')
+      expect(capturedResult).toBe('ready')
+      expect(capturedErrorCode).toBe('DEMO_NOT_READY')
     })
     expect(requestSpy).toHaveBeenCalledWith(
       'plugin.rpc.call',
-      expect.objectContaining({ pluginId: 'builtin.git', path: ['status', 'get'], input: { repoRoot: '/repo' } })
+      expect.objectContaining({ pluginId: 'fixture.alpha', path: ['status', 'get'], input: { root: '/workspace' } })
     )
   })
 
@@ -220,19 +224,19 @@ describe('Renderer plugin host bridges', () => {
     })
 
     const zhLoader = vi.fn(async () => ({
-      default: { 'changes.title': '变更列表', 'common.save': '插件保存' }
+      default: { 'panel.title': '示例面板', 'common.save': '插件保存' }
     }))
-    const jaLoader = vi.fn(async () => ({ 'changes.title': '変更' }))
+    const jaLoader = vi.fn(async () => ({ 'panel.title': 'サンプル' }))
 
     const registry = new UiPluginRegistry()
     const bridgeDisposable = attachPluginI18nBridge(registry, testI18n)
 
     registry.registerPlugin(
       defineUiPlugin({
-        id: 'builtin.git',
+        id: 'fixture.alpha',
         setup(ctx) {
           ctx.i18n.registerLoaders({
-            'en-us': async () => ({ 'changes.title': 'Changes', 'common.save': 'Plugin Save' }),
+            'en-us': async () => ({ 'panel.title': 'Demo Panel', 'common.save': 'Plugin Save' }),
             'zh-cn': zhLoader,
             'ja-jp': jaLoader
           })
@@ -240,31 +244,27 @@ describe('Renderer plugin host bridges', () => {
       })
     )
 
-    const ns = [getPluginI18nNamespace('builtin.git'), 'translation']
+    const ns = [getPluginI18nNamespace('fixture.alpha'), 'translation']
     await waitFor(() => {
-      expect(testI18n.t('changes.title', { ns })).toBe('Changes')
+      expect(testI18n.t('panel.title', { ns })).toBe('Demo Panel')
     })
-    // Host namespace stays untouched even when plugin defines the same key.
     expect(testI18n.t('common.save', { ns: 'translation' })).toBe('Host Save')
     expect(testI18n.t('common.save', { ns })).toBe('Plugin Save')
     expect(testI18n.t('shared.only', { ns })).toBe('From Host')
-    // Unselected locales are not eagerly loaded.
     expect(zhLoader).not.toHaveBeenCalled()
     expect(jaLoader).not.toHaveBeenCalled()
 
-    // Switching language triggers lazy loader for zh-CN only.
     await testI18n.changeLanguage('zh-CN')
     await waitFor(() => {
-      expect(testI18n.t('changes.title', { ns })).toBe('变更列表')
+      expect(testI18n.t('panel.title', { ns })).toBe('示例面板')
     })
     expect(zhLoader).toHaveBeenCalledTimes(1)
     expect(jaLoader).not.toHaveBeenCalled()
     expect(testI18n.t('common.save', { ns: 'translation' })).toBe('宿主保存')
 
-    // Disabling the plugin removes its namespace bundles cleanly.
-    registry.disablePlugin('builtin.git')
-    expect(testI18n.hasResourceBundle('en-US', getPluginI18nNamespace('builtin.git'))).toBe(false)
-    expect(testI18n.hasResourceBundle('zh-CN', getPluginI18nNamespace('builtin.git'))).toBe(false)
+    registry.disablePlugin('fixture.alpha')
+    expect(testI18n.hasResourceBundle('en-US', getPluginI18nNamespace('fixture.alpha'))).toBe(false)
+    expect(testI18n.hasResourceBundle('zh-CN', getPluginI18nNamespace('fixture.alpha'))).toBe(false)
     bridgeDisposable.dispose()
   })
 })
