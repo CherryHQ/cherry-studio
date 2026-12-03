@@ -3,7 +3,7 @@ import type { ComponentProps, ComponentType, MouseEvent, ReactNode } from 'react
 import { Activity, createContext, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { RightPanelHeaderMode, RightPanelReadiness } from '@cherrystudio/protocol/right-panel'
+import type { RightPanelHeaderMode, RightPanelReadiness } from '@cherrystudio/protocol/ui/right-panel'
 import { Tooltip, TooltipSurface } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { RightSidebarCollapseIcon } from '@renderer/components/icons/SidebarToggleIcons'
