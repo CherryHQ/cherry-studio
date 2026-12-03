@@ -475,14 +475,14 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
 
         {addableEndpointTypes.length > 0 && (
           <Popover open={addEndpointOpen} onOpenChange={setAddEndpointOpen}>
-            <PopoverTrigger asChild>
+            <PopoverTrigger asChild aria-haspopup="menu">
               <Button type="button" variant="ghost" className={customHeaderDrawerClasses.addRowButton}>
                 <Plus className="size-2.5 shrink-0" aria-hidden />
                 <span>{t('settings.provider.more_endpoints.add')}</span>
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="start" className="w-56 p-1.5">
-              <MenuList>
+            <PopoverContent asChild align="start" className="w-56 p-1.5">
+              <MenuList menu>
                 {addableEndpointTypes.map((type) => (
                   <MenuItem
                     key={type}

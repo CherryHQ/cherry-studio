@@ -269,7 +269,7 @@ const McpServersList: FC = () => {
             <div className="flex min-w-0 items-center gap-1.5">
               <SettingTitle className="shrink-0">{t('settings.mcp.shortTitle')}</SettingTitle>
               <Popover open={isFilterMenuOpen} onOpenChange={setIsFilterMenuOpen}>
-                <PopoverTrigger asChild>
+                <PopoverTrigger asChild aria-haspopup="menu">
                   <button
                     type="button"
                     aria-label={t('settings.mcp.filter.label')}
@@ -281,8 +281,8 @@ const McpServersList: FC = () => {
                     />
                   </button>
                 </PopoverTrigger>
-                <PopoverContent align="start" side="bottom" className="w-auto min-w-36 p-1">
-                  <MenuList className="gap-1">
+                <PopoverContent asChild align="start" side="bottom" className="w-auto min-w-36 p-1">
+                  <MenuList menu className="gap-1">
                     {FILTER_OPTIONS.map((option) => (
                       <MenuItem
                         key={option.value}

@@ -409,7 +409,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
               {effectiveCanCapturePreview && (
                 <Popover open={captureOpen} onOpenChange={setCaptureOpen}>
                   <Tooltip content={t('html_artifacts.capture.label')}>
-                    <PopoverTrigger asChild>
+                    <PopoverTrigger asChild aria-haspopup="menu">
                       <Button
                         variant="ghost"
                         size="icon-sm"
@@ -419,8 +419,8 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
                       </Button>
                     </PopoverTrigger>
                   </Tooltip>
-                  <PopoverContent align="end" className="w-56 p-1.5">
-                    <MenuList>
+                  <PopoverContent asChild align="end" className="w-56 p-1.5">
+                    <MenuList menu>
                       <MenuItem
                         label={t('html_artifacts.capture.to_file')}
                         icon={<FilePngIcon size={14} className="lucide-custom" />}
