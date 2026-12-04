@@ -858,6 +858,82 @@ class AgentSessionContextService {
     return reserved
   }
 
+  /**
+   * Confirmed-missing archive rebuild (#23421, #23519): the native archive is
+   * gone, so the dead native binding is retired, a stale-reset boundary is
+   * pinned, and a successor is reserved. All of it commits in ONE transaction
+   * AFTER resolving the selected product branch — retiring first in separate
+   * transactions leaves `resolveBranchContextTx` with nothing to resolve and
+   * the rebuild fails with `The branch no longer exists`.
+   *
+   * The boundary resolves from the selected product branch
+   * (`branchHead ?? sessionHead`) under the current thread-ownership model —
+   * contexts no longer carry `anchorMessageId` (#26252). When `branchHead`
+   * is omitted the session head is the selected branch; the context's own
+   * latest message (falling back to its handoff cutoff) only pins the failed
+   * branch's boundary when the selected branch has diverged from it.
+   */
+  rebuildFileBranchAfterConfirmedMissing(
+    sessionId: string,
+    failedContext: AgentSessionContextRow,
+    deadNativeId: string,
+    branchHead?: string
+  ): AgentSessionContextRow {
+    let detached: AgentSessionContextRow | undefined
+    let cleared: AgentSessionContextRow[] = []
+    const reserved = application.get('DbService').withWriteTx((tx) => {
+      const failedLatest = this.latestMessageIdForContextTx(tx, sessionId, failedContext.id)
+      const sessionHead = getAgentSessionHead(tx, sessionId)
+      const selectedHead =
+        branchHead ?? sessionHead ?? failedLatest ?? failedContext.handoffCutoffMessageId ?? undefined
+      const current = selectedHead
+        ? this.resolveBranchContextTx(tx, sessionId, selectedHead).branchContext?.row
+        : undefined
+      if (!selectedHead || !current) throw new Error('The branch no longer exists')
+      // Scoped invalidation: retire only bindings carrying the dead native
+      // id so healthy sibling branches keep theirs.
+      cleared = tx
+        .update(contexts)
+        .set({
+          nativeThreadId: null,
+          status: 'reclaimable',
+          handoffStatus: 'none',
+          handoffCutoffMessageId: null,
+          updatedAt: Date.now()
+        })
+        .where(and(eq(contexts.sessionId, sessionId), eq(contexts.nativeThreadId, deadNativeId)))
+        .returning()
+        .all()
+      const markBoundary = (messageId: string) => {
+        tx.update(messages)
+          .set({ data: sql`json_set(${messages.data}, '$.staleResumeReset', 1)` })
+          .where(and(eq(messages.sessionId, sessionId), eq(messages.id, messageId)))
+          .run()
+      }
+      markBoundary(selectedHead)
+      const failedHead = failedLatest ?? branchHead ?? sessionHead ?? failedContext.handoffCutoffMessageId ?? undefined
+      if (failedHead && failedHead !== selectedHead) markBoundary(failedHead)
+      if (current.id !== failedContext.id) return current
+      const cutoff = selectedHead ?? null
+      detached = this.detachBranchTx(tx, failedContext.id)
+      return this.reserveBranchTx(tx, {
+        sessionId: failedContext.sessionId,
+        runtimeKind: failedContext.runtimeKind,
+        durableStoreId: failedContext.durableStoreId,
+        localProviderId: failedContext.localProviderId,
+        runtimeMeta: failedContext.runtimeMeta,
+        nativeThreadId: uuid(),
+        status: 'pending',
+        handoffCutoffMessageId: cutoff,
+        handoffStatus: cutoff ? 'pending' : 'none'
+      })
+    })
+    this.notifyReclaimable([
+      ...new Map([...cleared, ...(detached ? [detached] : [])].map((row) => [row.id, row])).values()
+    ])
+    return reserved
+  }
+
   publishBranchTx(
     tx: DbOrTx,
     sessionId: string,
