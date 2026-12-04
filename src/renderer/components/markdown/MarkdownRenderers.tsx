@@ -171,7 +171,7 @@ export function MarkdownLinkRenderer({
     )
   }
 
-  if (isBareImageUrlLink(props.href, props.children)) {
+  if (host.allowRemotePreviews !== false && isBareImageUrlLink(props.href, props.children)) {
     // The link this replaces was keyboard-focusable, so expose the preview with button
     // semantics: focusable, named, and activated by Enter/Space (the img click action).
     return (
@@ -213,6 +213,7 @@ export function MarkdownLinkRenderer({
   }
 
   const linkContent =
+    host.allowRemotePreviews !== false &&
     hostname &&
     !Children.toArray(props.children).some((child) => isValidElement(child) && child.type === Favicon) &&
     shouldShowMarkdownLinkFavicon(props.node) ? (
@@ -254,7 +255,7 @@ export function MarkdownLinkRenderer({
     </a>
   )
 
-  if (protocol && protocol !== 'http:' && protocol !== 'https:') return anchor
+  if (host.allowRemotePreviews === false || (protocol && protocol !== 'http:' && protocol !== 'https:')) return anchor
 
   return (
     <MarkdownHyperlink href={props.href ?? ''} onOpenLink={hostname ? openExternalUrl : undefined}>
@@ -285,11 +286,12 @@ function MarkdownCodeRenderer({ children: rawChildren, className, node: _node }:
 
 export function MarkdownImageRenderer(props: MarkdownRendererProps<'img'>) {
   const { alt, node: _node, onError, src, style, ...imageProps } = props
-  const { resolveImageSrc } = useMarkdownHost()
+  const { resolveImageSrc, allowRemotePreviews } = useMarkdownHost()
   const [failedSource, setFailedSource] = useState<string | null>(null)
   void _node
 
   if (!src) return null
+  if (allowRemotePreviews === false) return <span>{alt || src}</span>
 
   const effectiveSrc = resolveImageSrc ? resolveImageSrc(src) : src
   const isResolvedRelative = Boolean(resolveImageSrc && effectiveSrc !== src)

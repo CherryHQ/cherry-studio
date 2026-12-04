@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { shell } from 'electron'
 
 import { application } from '@application'
+import { agentService } from '@data/services/AgentService'
 import { editorMemoryAuthority } from '@main/ai/memory/memoryAuthority'
 import {
   assertMemoryPath,
@@ -13,6 +14,7 @@ import {
   MemoryError
 } from '@main/ai/memory/memoryFiles'
 import type { MemoryApproval } from '@main/ai/memory/MemoryStore'
+import { WindowType } from '@main/core/window/types'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { memoryErrorCodes } from '@shared/ipc/errors/memory'
 import type { memoryRequestSchemas } from '@shared/ipc/schemas/memory'
@@ -31,6 +33,22 @@ async function operation<T>(run: () => T | Promise<T>): Promise<T> {
   }
 }
 
+function privateBrowserAccess(senderId: string | null, agentId: string) {
+  const assertAuthorized = (): undefined => {
+    const windows = application.get('WindowManager')
+    const type = senderId && windows.getWindowType(senderId)
+    if (
+      !senderId ||
+      (type !== WindowType.Main && type !== WindowType.SubWindow) ||
+      !windows.getWindow(senderId) ||
+      !agentService.getAgent(agentId)
+    )
+      throw new Error('Private memory unavailable')
+    return undefined
+  }
+  return { assertAuthorized }
+}
+
 export const memoryHandlers: IpcHandlersFor<typeof memoryRequestSchemas> = {
   'memory.dreaming.preview_extraction': (range, { senderId }) =>
     operation(() => {
@@ -47,6 +65,29 @@ export const memoryHandlers: IpcHandlersFor<typeof memoryRequestSchemas> = {
       editorMemoryAuthority(senderId, scope).assertAuthorized()
       application.get('MemoryDreamingService').cancel(scope)
     }),
+  'memory.private.list': ({ agentId }, { senderId }) =>
+    operation(() =>
+      application
+        .get('MemoryService')
+        .inspectPrivateFiles(agentId, privateBrowserAccess(senderId, agentId), async (files) => {
+          const status = application.get('MemoryMigrationService').status(agentId)
+          return { status, files: status === 'complete' ? await files.list() : [] }
+        })
+    ),
+  'memory.private.read': ({ agentId, path }, { senderId }) =>
+    operation(() =>
+      application
+        .get('MemoryService')
+        .inspectPrivateFiles(agentId, privateBrowserAccess(senderId, agentId), async (files) => {
+          if (!application.get('MemoryMigrationService').isMigrated(agentId))
+            throw new Error('Private memory unavailable')
+          const { content } = await files.read(path)
+          const bytes = content === null ? null : Buffer.from(content)
+          const limit = 1_000_000
+          if (!bytes || bytes.length <= limit) return { content, truncated: false }
+          return { content: new TextDecoder().decode(bytes.subarray(0, limit), { stream: true }), truncated: true }
+        })
+    ),
   'memory.open_folder': (_, { senderId }) =>
     operation(async () => {
       const authority = editorMemoryAuthority(senderId, { kind: 'shared' })

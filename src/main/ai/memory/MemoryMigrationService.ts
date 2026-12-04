@@ -59,6 +59,10 @@ export class MemoryMigrationService extends BaseService {
     )
   }
 
+  status(agentId: string) {
+    return this.failed.has(agentId) ? 'failed' : (this.readState(agentId)?.status ?? 'not_started')
+  }
+
   isMigrated(agentId: string): boolean {
     return this.readState(agentId)?.status === 'complete'
   }
@@ -91,9 +95,14 @@ export class MemoryMigrationService extends BaseService {
         logger.warn('Private migration is incomplete; legacy FACT is retained', { agentId, error })
         try {
           const previous = this.readState(agentId)
-          if (previous && previous.status !== 'complete')
+          if (
+            !this.stopped &&
+            generation === this.generation &&
+            agentService.getAgent(agentId) &&
+            previous?.status !== 'complete'
+          )
             this.writeState(agentId, {
-              ...previous,
+              ...(previous ?? { version: 1, sourceHash: null, files: [] }),
               status: 'failed',
               error: error instanceof MemoryError ? error.code : 'unavailable'
             })
@@ -152,7 +161,7 @@ export class MemoryMigrationService extends BaseService {
     try {
       let currentEntry = await session.read(MEMORY_ENTRY)
       const previous = this.readState(agentId)
-      if (previous) {
+      if (previous?.files.length) {
         const actual = await Promise.all(previous.files.map((file) => session.read(file.path)))
         const allAfter = actual.every((file, index) => file.hash === previous.files[index].afterHash)
         const backups = application.getPath('feature.memory.backups')

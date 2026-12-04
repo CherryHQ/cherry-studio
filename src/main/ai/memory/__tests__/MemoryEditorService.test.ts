@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -6,12 +6,14 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentService } from '@data/services/AgentService'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import { memoryHandlers } from '@main/ipc/handlers/memory'
 
 import { MemoryEditorService } from '../MemoryEditorService'
 import { parseMemoryEntries } from '../memoryEntries'
 import { MemoryService } from '../MemoryService'
+import { MemoryStore } from '../MemoryStore'
 
 let fixture: string
 let memory: MemoryService
@@ -34,11 +36,11 @@ beforeEach(async () => {
   BaseService.resetInstances()
   fixture = await mkdtemp(path.join(os.tmpdir(), 'cherry-memory-editor-'))
   vi.spyOn(application, 'getPath').mockImplementation((key, name) => path.join(fixture, key, name ?? ''))
-  windows = new Set(['main', 'second', 'quick'])
+  windows = new Set(['main', 'second', 'quick', 'detached'])
   destroyed = new Emitter()
   MockApplicationUtils.setService('WindowManager', {
     getWindow: (id: string) => (windows.has(id) ? {} : undefined),
-    getWindowType: (id: string) => (id === 'quick' ? 'quickAssistant' : 'main'),
+    getWindowType: (id: string) => (id === 'quick' ? 'quickAssistant' : id === 'detached' ? 'subWindow' : 'main'),
     onWindowDestroyedByType: (_type: string, listener: (event: { id: string }) => void) => destroyed.event(listener)
   })
   memory = new MemoryService()
@@ -58,6 +60,70 @@ afterEach(async () => {
 })
 
 describe('memory editor command boundary', () => {
+  it('reports private migration state without initializing files or granting another window access', async () => {
+    vi.spyOn(agentService, 'getAgent').mockReturnValue({ id: 'agent' } as ReturnType<typeof agentService.getAgent>)
+    MockApplicationUtils.setService('MemoryMigrationService', { status: () => 'pending', isMigrated: () => false })
+    const input = { agentId: 'agent' }
+    await expect(memoryHandlers['memory.private.list'](input, main)).resolves.toEqual({ status: 'pending', files: [] })
+    await expect(memoryHandlers['memory.private.list'](input, { senderId: 'quick' })).rejects.toThrow()
+    await expect(memoryHandlers['memory.private.read']({ ...input, path: 'MEMORY.md' }, main)).rejects.toThrow()
+    expect(await readdir(fixture)).toEqual([])
+  })
+
+  it('browses a migrated agent from a detached window without recreating a missing entry', async () => {
+    vi.spyOn(agentService, 'getAgent').mockReturnValue({ id: 'agent' } as ReturnType<typeof agentService.getAgent>)
+    MockApplicationUtils.setService('MemoryMigrationService', { status: () => 'complete', isMigrated: () => true })
+    const root = path.join(fixture, 'feature.agents.data', 'agent')
+    await mkdir(root, { recursive: true })
+    const sender = { senderId: 'detached' }
+    await expect(memoryHandlers['memory.private.list']({ agentId: 'agent' }, sender)).resolves.toEqual({
+      status: 'complete',
+      files: []
+    })
+    await expect(
+      memoryHandlers['memory.private.read']({ agentId: 'agent', path: 'MEMORY.md' }, sender)
+    ).resolves.toEqual({ content: null, truncated: false })
+    expect(await readdir(root)).toEqual([])
+    expect(await readdir(fixture)).toEqual(['feature.agents.data'])
+  })
+
+  it('pauses private browsing and drains an already admitted read before restore', async () => {
+    vi.spyOn(agentService, 'getAgent').mockReturnValue({ id: 'agent' } as ReturnType<typeof agentService.getAgent>)
+    MockApplicationUtils.setService('MemoryMigrationService', { status: () => 'complete', isMigrated: () => true })
+    const root = path.join(fixture, 'feature.agents.data', 'agent')
+    await mkdir(root, { recursive: true })
+    await writeFile(path.join(root, 'MEMORY.md'), 'before restore')
+    const input = { agentId: 'agent', path: 'MEMORY.md' }
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const read = MemoryStore.prototype.read
+    vi.spyOn(MemoryStore.prototype, 'read').mockImplementationOnce(async function (this: MemoryStore, access, target) {
+      started.resolve()
+      await release.promise
+      return read.call(this, access, target)
+    })
+
+    const inFlight = memoryHandlers['memory.private.read'](input, main)
+    await started.promise
+    const pause = memory.pause('restore')
+    try {
+      await expect(memory.drainInFlight({ timeoutMs: 0 })).resolves.toEqual({ settled: false })
+      await expect(memoryHandlers['memory.private.list']({ agentId: 'agent' }, main)).rejects.toThrow()
+      await expect(memoryHandlers['memory.private.read'](input, main)).rejects.toThrow()
+    } finally {
+      release.resolve()
+      await Promise.allSettled([inFlight])
+      pause.dispose()
+    }
+    await expect(inFlight).rejects.toThrow()
+    await expect(memory.drainInFlight({ timeoutMs: 0 })).resolves.toEqual({ settled: true })
+    await expect(memoryHandlers['memory.private.read'](input, main)).resolves.toEqual({
+      content: 'before restore',
+      truncated: false
+    })
+    expect(await readdir(fixture)).toEqual(['feature.agents.data'])
+  })
+
   it('denies unmanaged and quick windows before creating memory files', async () => {
     await expect(memoryHandlers['memory.editor.open']({ kind: 'shared' }, { senderId: null })).rejects.toMatchObject({
       data: { reason: 'unavailable' }

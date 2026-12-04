@@ -8,6 +8,7 @@ interface MarkdownHostProviderProps extends MarkdownHost {
 
 export function MarkdownHostProvider({
   children,
+  allowRemotePreviews,
   resolveImageSrc,
   openFilePath,
   openExternalUrl,
@@ -18,6 +19,7 @@ export function MarkdownHostProvider({
 }: MarkdownHostProviderProps) {
   const value = useMemo(
     () => ({
+      allowRemotePreviews,
       resolveImageSrc,
       openFilePath,
       openExternalUrl,
@@ -26,7 +28,16 @@ export function MarkdownHostProvider({
       notifySuccess,
       notifyError
     }),
-    [resolveImageSrc, openFilePath, openExternalUrl, copyRichContent, exportTableAsExcel, notifySuccess, notifyError]
+    [
+      allowRemotePreviews,
+      resolveImageSrc,
+      openFilePath,
+      openExternalUrl,
+      copyRichContent,
+      exportTableAsExcel,
+      notifySuccess,
+      notifyError
+    ]
   )
   return <MarkdownHostContext value={value}>{children}</MarkdownHostContext>
 }
