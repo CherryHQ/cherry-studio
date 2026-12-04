@@ -445,6 +445,7 @@ describe('notesRelocation', () => {
     await expect(assertNotesRelocationPaths(source, target)).resolves.toBeUndefined()
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture needs macOS case-insensitive path semantics.
   it.runIf(process.platform === 'darwin')(
     'rejects an app-data destination that only differs by path segment casing',
     async () => {
