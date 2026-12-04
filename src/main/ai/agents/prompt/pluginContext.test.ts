@@ -56,18 +56,21 @@ describe('collectAgentPluginContext', () => {
     expect(await collectAgentPluginContext('/repo')).toBeUndefined()
   })
 
-  it('stops waiting for a slow plugin and aborts its call', async () => {
+  it('stops waiting for a slow plugin and aborts only its call without dropping fast plugins', async () => {
     vi.useFakeTimers()
-    let signal: AbortSignal | undefined
+    let slowSignal: AbortSignal | undefined
+    await register('fixture.fast', async () => ({ id: 'fast', content: 'branch=feat' }))
     await register('fixture.slow', (_input, callSignal) => {
-      signal = callSignal
+      slowSignal = callSignal
       return new Promise(() => {})
     })
 
     const pending = collectAgentPluginContext('/repo')
     await vi.advanceTimersByTimeAsync(PLUGIN_CONTEXT_TIMEOUT_MS)
 
-    expect(await pending).toBeUndefined()
-    expect(signal?.aborted).toBe(true)
+    expect(await pending).toBe(
+      '## Workspace Context from Plugins\n\n<plugin_context id="fast">\nbranch=feat\n</plugin_context>'
+    )
+    expect(slowSignal?.aborted).toBe(true)
   })
 })

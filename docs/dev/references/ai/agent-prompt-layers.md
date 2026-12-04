@@ -70,8 +70,8 @@ Pi and Pi Durable send the current workspace path in a `<cwd>` section.
 Plugins add workspace context through `agentContextProviderHook`
 (`@cherrystudio/plugin-sdk/server/agent`). `buildAgentPrompt` collects it for
 every runtime as the read-only `plugin_context` live block, one
-`<plugin_context id="…">` section per item ordered by id. Collection waits at
-most 1.5 seconds; failing plugins are skipped and a timeout drops the block.
+`<plugin_context id="…">` section per item ordered by id. Each plugin waits at
+most 1.5 seconds; failing or timed-out plugins are skipped individually without dropping other plugins' context.
 The Agent editor shows the workspace path as read-only. A preview opened from
 a conversation uses that session's workspace. The catalog uses the Agent's
 latest session or the system workspace.

@@ -14,27 +14,16 @@ export async function collectAgentPluginContext(workspacePath: string): Promise<
   const registry = application.getExisting('PluginRegistryService')
   if (!registry) return undefined
 
-  const controller = new AbortController()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timedOut = new Promise<null>((resolve) => {
-    timer = setTimeout(() => {
-      controller.abort()
-      resolve(null)
-    }, PLUGIN_CONTEXT_TIMEOUT_MS)
-  })
-  const items = await Promise.race([
-    registry.getHooks().runCollector(
-      agentContextProviderHook,
-      { workspacePath },
-      (pluginId, generation) => registry.makeHookContext(pluginId, generation, controller.signal),
-      (pluginId, error) => logger.warn(`Agent context from plugin "${pluginId}" failed`, error as Error)
-    ),
-    timedOut
-  ]).finally(() => clearTimeout(timer))
-  if (!items) {
-    logger.warn('Agent context from plugins timed out')
-    return undefined
-  }
+  const items = await registry.getHooks().runCollector(
+    agentContextProviderHook,
+    { workspacePath },
+    (pluginId, generation, signal) => registry.makeHookContext(pluginId, generation, signal),
+    (pluginId, error) => logger.warn(`Agent context from plugin "${pluginId}" failed`, error as Error),
+    {
+      timeoutMs: PLUGIN_CONTEXT_TIMEOUT_MS,
+      onTimeout: (pluginId) => logger.warn(`Agent context from plugin "${pluginId}" timed out`)
+    }
+  )
 
   const sections = items
     .filter((item) => item.content.trim())
