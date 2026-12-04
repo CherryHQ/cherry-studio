@@ -612,7 +612,10 @@ export class LocalAgentInstallService extends BaseService {
     // system npm path instead of shadowing/rejecting via BinaryManager
     // (#19313).
     if (isDshTarget(preset) && !systemOnly && (await this.isBrokenManagedDsh())) {
-      this.abort.signal.throwIfAborted()
+      // The snapshot preflight receives no abort signal: an abort that lands
+      // after a `broken` result must settle as typed `stopping` instead of
+      // rejecting the install promise outside the delegated handler (#19313).
+      if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
       await refreshShellEnv()
       const existing = await this.detect(preset, { systemOnly, includeIncompatible: !!targetVersion })
       if (!targetVersion) {
@@ -953,7 +956,11 @@ export class LocalAgentInstallService extends BaseService {
                 NPM_CONFIG_AUDIT: 'false'
               }
             : installEnv
-        await this.run(command, recipe.args, dshEnv, installEnv === env ? primaryTimeoutMs : 3 * 60_000)
+        // A slow mirror install can still truncate DSH's ~455-package graph, so
+        // the regional-mirror attempt carries the same 30-minute DSH budget as
+        // the official-registry attempt; other tools keep the 3-minute mirror
+        // budget as a fast failure signal (#19313).
+        await this.run(command, recipe.args, dshEnv, installEnv === env || isDsh ? primaryTimeoutMs : 3 * 60_000)
         break
       } catch (error) {
         this.abort.signal.throwIfAborted()

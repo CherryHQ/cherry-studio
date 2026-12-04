@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 
-import { MockMainPreferenceServiceExport } from '@test-mocks/main/PreferenceService'
+import { MockMainPreferenceServiceExport, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 import { parse } from 'yaml'
 
@@ -663,6 +663,7 @@ describe('DeepSeekHarnessService', () => {
 
   it('fails fast with a repair action when the managed install is missing dsh-scope (#19313)', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'BinaryManager') {
         return {
           getToolSnapshots: vi.fn(async () => ({
@@ -697,8 +698,53 @@ describe('DeepSeekHarnessService', () => {
     expect(mocks.writeConfig).not.toHaveBeenCalled()
   })
 
+  it('localizes the missing-peer repair action instead of hardcoding English (#19313)', async () => {
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
+      if (name === 'BinaryManager') {
+        return {
+          getToolSnapshots: vi.fn(async () => ({
+            dsh: {
+              availability: { source: 'mise', path: '/mock/mise/shims/dsh', version: '0.1.1-rc.2' },
+              application: { status: 'broken', version: '0.1.1-rc.2' }
+            }
+          })),
+          isToolPeerMissing: vi.fn(async () => true)
+        }
+      }
+      if (name === 'ApiGatewayService') {
+        return {
+          start: mocks.gatewayStart,
+          ensureValidApiKey: mocks.gatewayEnsureKey,
+          getCurrentConfig: mocks.gatewayGetConfig
+        }
+      }
+      if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
+      if (name === 'CacheService') return { setShared: mocks.setShared }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+    try {
+      const result = await new DeepSeekHarnessService().start(startInput)
+
+      expect(result.success).toBe(false)
+      if (!result.success) {
+        // Package identifiers stay literal; the surrounding guidance is localized.
+        expect(result.message).toContain('@deepseek-ai/dsh-scope')
+        expect(result.message).toContain('@deepseek-ai/dsh-agent-loop')
+        expect(result.message).toContain('托管的 DeepSeek Harness 安装不完整')
+        expect(result.message).not.toContain('Managed DeepSeek Harness installation is incomplete')
+      }
+    } finally {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', null)
+    }
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(mocks.writeConfig).not.toHaveBeenCalled()
+  })
+
   it('fails fast when the managed install state cannot be determined (#19313)', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'BinaryManager') {
         return {
           getToolSnapshots: vi.fn(async () => ({
@@ -799,6 +845,7 @@ describe('DeepSeekHarnessService', () => {
 
   it('carries a verified peer failure with no fallback into an actionable repair (#19313)', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'BinaryManager') {
         return {
           getToolSnapshots: vi.fn(async () => ({
@@ -838,6 +885,7 @@ describe('DeepSeekHarnessService', () => {
     // snapshot as a verified peer loss. Only a verified peer may name
     // `dsh-scope`; otherwise keep the Install guidance with a generic message.
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'BinaryManager') {
         return {
           getToolSnapshots: vi.fn(async () => ({
@@ -873,6 +921,7 @@ describe('DeepSeekHarnessService', () => {
 
   it('reports a generic runnable error for a managed mise broken install when the peer is present (#19313)', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'BinaryManager') {
         return {
           getToolSnapshots: vi.fn(async () => ({
