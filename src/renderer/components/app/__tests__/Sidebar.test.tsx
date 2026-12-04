@@ -398,19 +398,19 @@ describe('app Sidebar', () => {
     const accountMenu = screen.getByLabelText('sidebar.account_menu')
     await user.click(within(accountMenu).getByRole('button', { name: 'help.title' }))
 
-    expect(screen.getByRole('button', { name: 'help.whats_new' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'help.guide' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'settings.about.feedback.diagnostics.title' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'help.feedback' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'settings.doctor.entry.title' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'help.whats_new' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'help.guide' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'settings.about.feedback.diagnostics.title' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'help.feedback' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'settings.doctor.entry.title' })).toBeVisible()
 
     await user.keyboard('{Escape}')
-    expect(screen.queryByRole('button', { name: 'help.whats_new' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'help.whats_new' })).not.toBeInTheDocument()
     expect(screen.getByLabelText('sidebar.account_menu')).toBeVisible()
     expect(within(accountMenu).getByRole('button', { name: 'help.title' })).toHaveFocus()
 
     await user.click(within(accountMenu).getByRole('button', { name: 'help.title' }))
-    await user.click(screen.getByRole('button', { name: 'help.whats_new' }))
+    await user.click(screen.getByRole('menuitem', { name: 'help.whats_new' }))
     await waitFor(() => expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument())
   })
 
@@ -420,7 +420,7 @@ describe('app Sidebar', () => {
 
     await user.click(screen.getByRole('button', { name: 'User' }))
     await user.click(screen.getByRole('button', { name: 'help.title' }))
-    await user.click(screen.getByRole('button', { name: 'help.feedback' }))
+    await user.click(screen.getByRole('menuitem', { name: 'help.feedback' }))
 
     const dialog = await screen.findByRole('dialog', { name: 'settings.about.feedback.dialog.title' })
     expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument()

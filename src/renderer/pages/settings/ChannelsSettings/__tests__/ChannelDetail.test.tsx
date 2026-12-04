@@ -39,14 +39,25 @@ vi.mock('@renderer/components/resourceCatalog/WorkspaceSelector', () => ({
 }))
 
 vi.mock('@renderer/components/SettingsPrimitives', () => ({
-  SettingDivider: (props: React.HTMLAttributes<HTMLHRElement>) => <hr {...props} />,
   SettingGroup: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
     <section {...props}>{children}</section>
   ),
-  SettingsContentBody: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-    <div {...props}>{children}</div>
-  ),
-  SettingTitle: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => <div {...props}>{children}</div>
+  SettingsContentColumn: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SettingsPageHeader: ({
+    title,
+    description,
+    action
+  }: {
+    title: React.ReactNode
+    description?: React.ReactNode
+    action?: React.ReactNode
+  }) => (
+    <div>
+      <h1>{title}</h1>
+      {description && <p>{description}</p>}
+      {action}
+    </div>
+  )
 }))
 
 vi.mock('@renderer/data/hooks/useDataApi', async () => ({
@@ -572,6 +583,70 @@ describe('ChannelDetail', () => {
           isActive: true
         })
       )
+    })
+  })
+
+  describe('log modal', () => {
+    type LogEntry = { timestamp: number; level: 'info'; message: string; channelId: string }
+    const logEntry = (channelId: string, timestamp: number, message: string): LogEntry => ({
+      timestamp,
+      level: 'info',
+      message,
+      channelId
+    })
+
+    let listeners: Map<string, (payload: unknown) => void>
+    let pendingLogs: Map<string, (entries: LogEntry[]) => void>
+
+    beforeEach(() => {
+      listeners = new Map()
+      pendingLogs = new Map()
+      window.api = {
+        ipcApi: {
+          request: vi.fn((route: string, channelId: string) =>
+            route === 'channel.get_logs'
+              ? new Promise((resolve) => pendingLogs.set(channelId, (data) => resolve({ ok: true, data })))
+              : Promise.resolve({ ok: true, data: undefined })
+          ),
+          on: vi.fn((event: string, callback: (payload: unknown) => void) => {
+            listeners.set(event, callback)
+            return () => {}
+          })
+        }
+      } as never
+    })
+
+    it('keeps live log entries that arrive while the history request is in flight', async () => {
+      render(<ChannelDetail channelDef={channelDef} />)
+      fireEvent.click(screen.getByRole('button', { name: 'agent.channels.logs' }))
+      await waitFor(() => expect(pendingLogs.has('channel-1')).toBe(true))
+
+      act(() => listeners.get('channel.log')?.(logEntry('channel-1', 2, 'live entry')))
+      await act(async () => pendingLogs.get('channel-1')?.([logEntry('channel-1', 1, 'history entry')]))
+
+      expect(screen.getByText('history entry')).toBeInTheDocument()
+      expect(screen.getByText('live entry')).toBeInTheDocument()
+    })
+
+    it("ignores a previous channel's history that resolves after another channel's logs open", async () => {
+      channelMocks.channels = [
+        channelMocks.channels[0],
+        { ...channelMocks.channels[0], id: 'channel-2', name: 'Second channel' }
+      ]
+      render(<ChannelDetail channelDef={channelDef} />)
+      const [firstLogs, secondLogs] = screen.getAllByRole('button', { name: 'agent.channels.logs' })
+
+      fireEvent.click(firstLogs)
+      await waitFor(() => expect(pendingLogs.has('channel-1')).toBe(true))
+      fireEvent.click(screen.getByRole('button', { name: 'close dialog' }))
+      fireEvent.click(secondLogs)
+      await waitFor(() => expect(pendingLogs.has('channel-2')).toBe(true))
+
+      await act(async () => pendingLogs.get('channel-2')?.([logEntry('channel-2', 2, 'second channel entry')]))
+      await act(async () => pendingLogs.get('channel-1')?.([logEntry('channel-1', 1, 'first channel entry')]))
+
+      expect(screen.getByText('second channel entry')).toBeInTheDocument()
+      expect(screen.queryByText('first channel entry')).not.toBeInTheDocument()
     })
   })
 

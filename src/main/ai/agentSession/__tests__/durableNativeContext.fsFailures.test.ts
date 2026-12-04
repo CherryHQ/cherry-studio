@@ -32,7 +32,7 @@ describe('durable publication filesystem failures', () => {
   const dbh = setupTestDatabase()
   let contextId: string
   let directory: string
-  let backend: ReturnType<typeof contexts.backend>
+  let backend: ReturnType<typeof contexts.durableStore>
   let target: string
   const real = () => vi.importActual<typeof fs>('node:fs')
   const quarantines = () => fs.readdirSync(directory).filter((name) => name.startsWith('.quarantine-'))
@@ -55,7 +55,7 @@ describe('durable publication filesystem failures', () => {
   const markedStore = async () => {
     const storage = await reconcileDurableBackend(backend.id)
     await storage.close(BACKGROUND_CONTEXT)
-    expect(contexts.backend(backend.id).state).toBe('bound')
+    expect(contexts.durableStore(backend.id).state).toBe('bound')
   }
   const assertTerminal = async (error: Error, operation: string, attempt = 'initial') => {
     const stack = error.stack
@@ -94,9 +94,8 @@ describe('durable publication filesystem failures', () => {
     dbh.db.insert(agentSessionTable).values({ id: sessionId, workspaceId, name: 'Durable', orderKey: 'a0' }).run()
     const context = prepareDurableBranch(sessionId)
     contextId = context.id
-    backend = contexts.backend(context.backendId)
-    if (backend.locator.kind !== 'pi-durable') throw new Error('Expected Durable backend')
-    target = join(directory, backend.locator.fileName)
+    backend = contexts.durableStore(context.durableStoreId!)
+    target = join(directory, backend.fileName)
   })
   afterEach(() => {
     vi.restoreAllMocks()
@@ -123,7 +122,7 @@ describe('durable publication filesystem failures', () => {
     })
     await assertTerminal(error, 'rename')
     expect(fs.readFileSync(join(target, 'sentinel'), 'utf8')).toBe('keep me')
-    expect(contexts.backend(backend.id).state).toBe('creating')
+    expect(contexts.durableStore(backend.id).state).toBe('creating')
   })
 
   it('retains the quarantine after a terminal retry failure', async () => {
@@ -151,12 +150,9 @@ describe('durable publication filesystem failures', () => {
     // Reproduce an interrupted binding without changing the valid native marker.
     const actual = await real()
     const db = application.get('DbService').getDb()
-    const { agentRuntimeBackendTable } = await import('@data/db/schemas/agentRuntimeBackend')
+    const { agentDurableStoreTable } = await import('@data/db/schemas/agentDurableStore')
     const { eq } = await import('drizzle-orm')
-    db.update(agentRuntimeBackendTable)
-      .set({ state: 'creating' })
-      .where(eq(agentRuntimeBackendTable.id, backend.id))
-      .run()
+    db.update(agentDurableStoreTable).set({ state: 'creating' }).where(eq(agentDurableStoreTable.id, backend.id)).run()
     sentinel()
     const bytes = fs.readFileSync(winner)
     vi.mocked(fs.linkSync)
@@ -190,7 +186,7 @@ describe('durable publication filesystem failures', () => {
     fs.rmSync(target)
     sentinel()
     await expect(prepareDurableRoot(contextId)).rejects.toMatchObject({ i18nKey: 'durable_storage_failed' })
-    expect(contexts.backend(backend.id).state).toBe('bound')
+    expect(contexts.durableStore(backend.id).state).toBe('bound')
     expect(fs.readFileSync(join(target, 'sentinel'), 'utf8')).toBe('keep me')
     expect(quarantines()).toEqual([])
   })

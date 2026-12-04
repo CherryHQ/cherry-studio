@@ -441,15 +441,15 @@ export async function createPiRuntime(options: PiRuntimeOptions): Promise<Operat
       },
       compact: entry.owner
         ? (instructions) => {
-            const work = entry.admission.then(async (): Promise<OperationResult<void>> => {
+            const work = entry.admission.then(async (): Promise<OperationResult<{ summary: string }>> => {
               if (unavailable()) return rejected('compact', 'closed')
               if (entry.session.isStreaming) return rejected('compact', 'busy')
-              let compacted = false
+              let summary: string | undefined
               let compactionFailure: PiRuntimeErrorContext['compactionFailure']
               const unsubscribe = entry.session.subscribe((event) => {
                 if (event.type !== 'compaction_end' || event.reason !== 'manual') return
-                compacted = event.result !== undefined
-                if (!compacted && (event.aborted || event.errorMessage)) {
+                summary = event.result?.summary
+                if (!event.result && (event.aborted || event.errorMessage)) {
                   compactionFailure = {
                     aborted: event.aborted === true,
                     ...(event.errorMessage && { errorMessage: event.errorMessage })
@@ -458,8 +458,8 @@ export async function createPiRuntime(options: PiRuntimeOptions): Promise<Operat
               })
               try {
                 await entry.behavior.harness.compact(entry.ref.id, instructions)
-                if (!compacted) return rejected('compact', 'declined')
-                return { status: 'confirmed', value: undefined }
+                if (summary === undefined) return rejected('compact', 'declined')
+                return { status: 'confirmed', value: { summary } }
               } catch (cause) {
                 report(cause, {
                   operation: 'compact',

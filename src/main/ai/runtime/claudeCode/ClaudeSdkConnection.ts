@@ -31,6 +31,7 @@ import {
   applyNativeSubmissionResult
 } from '@main/ai/agentSession/nativeSubmission'
 import { projectRuntimeMessage } from '@main/ai/agentSession/ThreadMessageProjection'
+import { contextRuntimeBackendKey } from '@main/ai/agentSession/threadOwnership'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { collectAssistantFileAttachments } from '@main/ai/messages/assistantFileAttachments'
 import { collectFileAttachments, prepareChatMessages } from '@main/ai/messages/attachmentRouting'
@@ -130,6 +131,7 @@ export abstract class ClaudeSdkConnection<
     | { state: 'attached' | 'closing'; resource: ClaudeChildResource }
   >()
   private runActive = false
+  private pendingAdmissionContextId?: string
   private slashCommand?: {
     requestId: string
     branchHead: string
@@ -188,8 +190,9 @@ export abstract class ClaudeSdkConnection<
     const { resume, cwd, ...nativeOptions } = options
     if (!cwd) throw new Error('Claude Code workspace is unavailable')
     const config = { ...nativeOptions, cwd }
+    const runtimeBackendId = runtimeId<'backend'>(contextRuntimeBackendKey(this.context))
     this.runtime = createClaudeCodeRuntime({
-      backendId: runtimeId(this.context.backendId),
+      backendId: runtimeBackendId,
       configDir: resolveClaudeConfigDirectory(options.env),
       contextWindow,
       load: async () => config,
@@ -198,7 +201,7 @@ export abstract class ClaudeSdkConnection<
       }
     })
     const opened = resume
-      ? await this.runtime.open({ backendId: runtimeId(this.context.backendId), id: runtimeId(resume) })
+      ? await this.runtime.open({ backendId: runtimeBackendId, id: runtimeId(resume) })
       : await this.runtime.create(config)
     if (opened.status !== 'confirmed') {
       if (resume && opened.error.code === 'native-storage-missing')
@@ -261,7 +264,15 @@ export abstract class ClaudeSdkConnection<
     if (!operation) throw new Error('Claude follow-up is unavailable')
     this.runActive = true
     const result = await operation.submit({ inputId: draft.inputId, content: sdkMessage.message.content })
-    applyNativeSubmissionResult(this.input.sessionId, contextId, result)
+    const admitted = applyNativeSubmissionResult(this.input.sessionId, contextId, result)
+    if (result.status === 'acknowledged') {
+      if (admitted) {
+        this.context = admitted
+        if (this.pendingAdmissionContextId === contextId) this.pendingAdmissionContextId = undefined
+      } else if (this.context?.id === contextId && this.context.status === 'pending') {
+        this.pendingAdmissionContextId = contextId
+      }
+    }
     if (result.status !== 'acknowledged') throw new Error(result.error?.message ?? result.status)
   }
 
@@ -297,7 +308,7 @@ export abstract class ClaudeSdkConnection<
       inputId,
       this.runtime &&
         this.context && {
-          backendId: this.context.backendId,
+          backendId: contextRuntimeBackendKey(this.context),
           lookupInput: this.runtime.lookupInput
         }
     )
@@ -360,10 +371,10 @@ export abstract class ClaudeSdkConnection<
         }
   }
 
-  async getSupportedCommands(): Promise<AgentSessionSlashCommand[] | null> {
+  async getSupportedCommands(refresh?: boolean): Promise<AgentSessionSlashCommand[] | null> {
     if (!this.handle) return null
     try {
-      const result = await this.handle.claude.supportedCommands()
+      const result = await this.handle.claude.supportedCommands(refresh)
       return result.status === 'confirmed' ? result.value.filter((command) => this.commandAllowed(command)) : null
     } catch (error) {
       logger.warn('getSupportedCommands failed', { sessionId: this.input.sessionId, error })
@@ -431,6 +442,7 @@ export abstract class ClaudeSdkConnection<
   private async closeQuery(): Promise<void> {
     this.promptSuggestion.clear()
     this.closing = true
+    this.pendingAdmissionContextId = undefined
     this.slashCommand?.receipt.reject(new Error('Claude closed before confirming the command'))
     if (this.parkedQuery) {
       await this.parkedQuery.warmQuery[Symbol.asyncDispose]()
@@ -712,8 +724,12 @@ export abstract class ClaudeSdkConnection<
         this.handle = opened.value
         await this.observeRoot(this.handle)
       }
-      if (this.context.bindingState !== 'bound' || this.context.nativeThreadId !== control.sessionId)
+      if (this.context.nativeThreadId !== control.sessionId)
         this.context = this.bindNativeContext(this.context, control.sessionId)
+      if (this.pendingAdmissionContextId === this.context.id && this.context.nativeThreadId) {
+        this.context = contexts.confirmNativeAdmission(this.context.id)?.activated ?? this.context
+        if (this.context.status === 'active') this.pendingAdmissionContextId = undefined
+      }
       this.updateResumeToken(control.sessionId)
     } else if (control.type === 'diagnostic') {
       logger.warn(control.message, { detail: control.detail })
@@ -721,6 +737,7 @@ export abstract class ClaudeSdkConnection<
       if (control.sessionId !== this.handle?.claude.sessionId) return
       if (control.terminal || control.failure) this.runActive = false
       if (control.failure) {
+        this.pendingAdmissionContextId = undefined
         const error = new ClaudeCodeResultError(control.failure)
         logAiFailure(logger, 'Claude Code result failed', error, 'agent.claude.prompt', classifyClaudeFailure(error))
         return { type: 'error', error }
@@ -747,9 +764,9 @@ export abstract class ClaudeSdkConnection<
 
   private restoreChildren(parent: ReturnType<typeof contexts.context>): void {
     for (const context of contexts.children(parent.id)) {
-      if (context.bindingState !== 'bound' || !context.nativeThreadId || !context.spawnToolCallId) continue
+      if (context.status !== 'active' || !context.nativeThreadId || !context.spawnToolCallId) continue
       void this.observeChild(
-        { backendId: runtimeId(context.backendId), id: runtimeId(context.nativeThreadId) },
+        { backendId: runtimeId(contextRuntimeBackendKey(context)), id: runtimeId(context.nativeThreadId) },
         undefined,
         context
       )
@@ -842,7 +859,7 @@ export abstract class ClaudeSdkConnection<
                   for (const control of batch.controls ?? []) {
                     if (control.type !== 'response-start' || !control.messageUuid) continue
                     await projection.flush()
-                    const productId = contexts.context(childContext.id).checkpointMapping?.child?.sources
+                    const productId = contexts.context(childContext.id).projectionState?.child?.sources
                     const ownerId = productId?.[control.messageUuid]
                     if (ownerId && !responseOwners.has(control.responseId)) {
                       responseOwners.add(control.responseId)

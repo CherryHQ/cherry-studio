@@ -11,6 +11,7 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { AiService } from '@main/ai/AiService'
 import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -74,7 +75,7 @@ function fixture() {
   const context = contexts.child(parent.id, 'child', 'spawn', 'Child')
   messages.saveMessagesTx(dbh.db, {
     sessionId: context.sessionId,
-    parentId: context.anchorMessageId!,
+    parentId: ensureAgentSessionRootTx(dbh.db, context.sessionId),
     messages: [
       { id: replyId, role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Saved answer' }] } }
     ]
@@ -158,9 +159,19 @@ it('sends to the archived child owner while another branch is selected', async (
   const f = fixture()
   const sessionId = 'root'
   const root = contexts.context(f.context.parentContextId!)
+  const sessionRoot = ensureAgentSessionRootTx(dbh.db, sessionId)
+  const rootMessage = messages.saveMessage({
+    sessionId,
+    parentId: sessionRoot,
+    contextId: root.id,
+    message: {
+      role: 'user',
+      data: { parts: [{ type: 'text', text: 'Root branch' }] }
+    }
+  })
   const other = messages.saveMessage({
     sessionId,
-    parentId: root.anchorMessageId!,
+    parentId: sessionRoot,
     message: {
       role: 'user',
       data: { parts: [{ type: 'text', text: 'Different branch' }] }
@@ -168,10 +179,11 @@ it('sends to the archived child owner while another branch is selected', async (
   })
   contexts.reserveBranchTx(dbh.db, {
     sessionId,
-    backendId: root.backendId,
+    runtimeKind: root.runtimeKind,
     nativeThreadId: 'other-native-root',
-    anchorMessageId: other.id
+    handoffCutoffMessageId: other.id
   })
+  messages.selectBranch(sessionId, other.id)
   const sent: string[] = []
   f.connection.messageChild = async (contextId, text) => {
     sent.push(contextId, text)
@@ -179,10 +191,10 @@ it('sends to the archived child owner while another branch is selected', async (
   f.ready.resolve(f.connection)
   try {
     await f.service.messageChild(sessionId, f.context.id, 'Continue the archived child')
-    expect(f.connect.mock.calls[0]).toMatchObject([{ sessionId, branchHead: root.anchorMessageId }])
+    expect(f.connect.mock.calls[0]).toMatchObject([{ sessionId, branchHead: rootMessage.id }])
     expect(sent).toEqual([f.context.id, 'Continue the archived child'])
     expect(f.service.inspect(sessionId)).toBeUndefined()
-    expect(messages.branchTip(sessionId, root.anchorMessageId!, dbh.db, root.id)).toBe(root.anchorMessageId)
+    expect(messages.branchTip(sessionId, rootMessage.id, dbh.db, root.id)).toBe(rootMessage.id)
   } finally {
     await f.service._doDestroy()
   }
