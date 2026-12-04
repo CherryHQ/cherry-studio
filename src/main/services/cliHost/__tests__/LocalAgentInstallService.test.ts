@@ -1328,7 +1328,9 @@ else process.exit(1);
   it('returns typed stopping when abort lands during the DSH preflight snapshot (#19313)', async () => {
     // Quitting while the broken-managed-DSH snapshot is still pending must
     // settle Code Install as `{ ok: false, reason: 'stopping' }` instead of
-    // rejecting the install promise outside the delegated handler.
+    // rejecting the install promise outside the delegated handler. The
+    // preflight wait races the service abort so `onStop` settles within the
+    // 5s budget even while the snapshot query is still pending.
     const binaryManager = application.get('BinaryManager') as any
     let releaseSnapshot!: () => void
     const gate = new Promise<void>((resolve) => {
@@ -1355,11 +1357,17 @@ else process.exit(1);
     // Hold the preflight pending, then quit as onStop does.
     await vi.waitFor(() => expect(getToolSnapshots).toHaveBeenCalled())
     const stopping = (service as any).onStop()
-    releaseSnapshot()
+    // The stop hook must settle without waiting for the pending snapshot.
     await expect(
       Promise.race([stopping, new Promise((_, reject) => setTimeout(() => reject(new Error('stop timed out')), 2000))])
     ).resolves.toBeUndefined()
-    await expect(installing).resolves.toMatchObject({ ok: false, reason: 'stopping' })
+    await expect(
+      Promise.race([
+        installing,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('install did not settle on abort')), 2000))
+      ])
+    ).resolves.toMatchObject({ ok: false, reason: 'stopping' })
+    releaseSnapshot()
     expect(installByName).not.toHaveBeenCalled()
   })
 
