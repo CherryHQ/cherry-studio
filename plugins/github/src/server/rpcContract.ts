@@ -40,6 +40,31 @@ export const PrLabelSchema = z.object({
 })
 export type PrLabel = z.infer<typeof PrLabelSchema>
 
+export const PrReactionContentSchema = z.enum([
+  'THUMBS_UP',
+  'THUMBS_DOWN',
+  'LAUGH',
+  'HOORAY',
+  'CONFUSED',
+  'HEART',
+  'ROCKET',
+  'EYES'
+])
+export type PrReactionContent = z.infer<typeof PrReactionContentSchema>
+
+export const PrReactionGroupSchema = z.object({
+  content: PrReactionContentSchema,
+  count: z.number().int().nonnegative(),
+  viewerHasReacted: z.boolean()
+})
+export type PrReactionGroup = z.infer<typeof PrReactionGroupSchema>
+
+export const PrDiffSideSchema = z.enum(['LEFT', 'RIGHT'])
+export type PrDiffSide = z.infer<typeof PrDiffSideSchema>
+
+export const PrFileViewedStateSchema = z.enum(['VIEWED', 'UNVIEWED', 'DISMISSED'])
+export type PrFileViewedState = z.infer<typeof PrFileViewedStateSchema>
+
 export const PrReviewerSchema = z.object({
   login: z.string(),
   avatarUrl: z.string().nullable(),
@@ -51,7 +76,8 @@ export const PrChangedFileSchema = z.object({
   path: z.string(),
   additions: z.number().int().nonnegative(),
   deletions: z.number().int().nonnegative(),
-  changeType: z.string()
+  changeType: z.string(),
+  viewerViewedState: PrFileViewedStateSchema.optional()
 })
 export type PrChangedFile = z.infer<typeof PrChangedFileSchema>
 
@@ -111,7 +137,11 @@ export const PullRequestCommentSchema = z.object({
   author: z.string(),
   body: z.string(),
   createdAt: z.string(),
-  url: z.string().optional()
+  url: z.string().optional(),
+  authorAvatarUrl: z.string().nullable().optional(),
+  isBot: z.boolean().optional(),
+  viewerCanUpdate: z.boolean().optional(),
+  reactions: z.array(PrReactionGroupSchema).optional()
 })
 export type PullRequestComment = z.infer<typeof PullRequestCommentSchema>
 
@@ -120,7 +150,9 @@ export const PullRequestReviewSchema = z.object({
   author: z.string(),
   state: z.string(),
   body: z.string(),
-  submittedAt: z.string().optional()
+  submittedAt: z.string().optional(),
+  authorAvatarUrl: z.string().nullable().optional(),
+  isBot: z.boolean().optional()
 })
 export type PullRequestReview = z.infer<typeof PullRequestReviewSchema>
 
@@ -130,7 +162,11 @@ export const PullRequestThreadCommentSchema = z.object({
   body: z.string(),
   createdAt: z.string(),
   diffHunk: z.string().optional(),
-  url: z.string().optional()
+  url: z.string().optional(),
+  authorAvatarUrl: z.string().nullable().optional(),
+  isBot: z.boolean().optional(),
+  viewerCanUpdate: z.boolean().optional(),
+  reactions: z.array(PrReactionGroupSchema).optional()
 })
 export type PullRequestThreadComment = z.infer<typeof PullRequestThreadCommentSchema>
 
@@ -139,6 +175,7 @@ export const PullRequestReviewThreadSchema = z.object({
   path: z.string(),
   line: z.number().int().positive().nullable(),
   startLine: z.number().int().positive().nullable(),
+  side: PrDiffSideSchema.optional(),
   isResolved: z.boolean(),
   isOutdated: z.boolean(),
   comments: z.array(PullRequestThreadCommentSchema)
@@ -235,9 +272,55 @@ export const AccountPullRequestDetailSchema = PullRequestDetailSchema.extend({
   labels: z.array(PrLabelSchema),
   reviewers: z.array(PrReviewerSchema),
   files: z.array(PrChangedFileSchema),
-  commits: z.array(PrCommitSummarySchema).default([])
+  commits: z.array(PrCommitSummarySchema).default([]),
+  id: z.string().default(''),
+  headRefOid: z.string().default(''),
+  headRefExists: z.boolean().default(true),
+  isCrossRepository: z.boolean().default(false),
+  viewerLogin: z.string().nullable().default(null),
+  viewerCanWrite: z.boolean().default(false),
+  viewerCanUpdate: z.boolean().default(false),
+  viewerCanUpdateBranch: z.boolean().default(false),
+  viewerCanEnableAutoMerge: z.boolean().default(false),
+  viewerCanDisableAutoMerge: z.boolean().default(false),
+  autoMerge: z
+    .object({
+      method: PrMergeMethodSchema.nullable(),
+      enabledBy: z.string().nullable()
+    })
+    .nullable()
+    .default(null),
+  allowedMergeMethods: z.array(PrMergeMethodSchema).default(['merge', 'squash', 'rebase'])
 })
 export type AccountPullRequestDetail = z.infer<typeof AccountPullRequestDetailSchema>
+
+export const PrUserCandidateSchema = z.object({
+  login: z.string(),
+  name: z.string().nullable(),
+  avatarUrl: z.string().nullable()
+})
+export type PrUserCandidate = z.infer<typeof PrUserCandidateSchema>
+
+export const PrLabelCandidateSchema = PrLabelSchema.extend({
+  description: z.string().nullable()
+})
+export type PrLabelCandidate = z.infer<typeof PrLabelCandidateSchema>
+
+export const PrDraftReviewCommentSchema = z.object({
+  path: z.string().min(1),
+  line: z.number().int().positive(),
+  side: PrDiffSideSchema,
+  startLine: z.number().int().positive().optional(),
+  startSide: PrDiffSideSchema.optional(),
+  body: z.string().trim().min(1)
+})
+export type PrDraftReviewComment = z.infer<typeof PrDraftReviewCommentSchema>
+
+const GITHUB_NODE_ID = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9_=-]+$/)
 
 export const AccountIssueScopeSchema = z.enum(['involves', 'assigned', 'authored', 'mentioned', 'repo'])
 export type AccountIssueScope = z.infer<typeof AccountIssueScopeSchema>
@@ -495,7 +578,12 @@ export const githubRpcContract = {
           repo: z.string().min(1),
           number: z.number().int().positive(),
           event: ReviewEventSchema,
-          body: z.string().optional()
+          body: z.string().optional(),
+          comments: z.array(PrDraftReviewCommentSchema).max(100).optional(),
+          commitId: z
+            .string()
+            .regex(/^[0-9a-f]{40}$/i)
+            .optional()
         })
       )
       .output(z.object({ ok: z.boolean() })),
@@ -528,6 +616,124 @@ export const githubRpcContract = {
         })
       )
       .output(z.object({ ok: z.boolean() })),
+    update: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive(),
+          title: z.string().trim().min(1).max(256).optional(),
+          body: z.string().max(65_536).optional()
+        })
+      )
+      .output(z.object({ ok: z.boolean() })),
+    setReviewer: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive(),
+          login: z.string().min(1),
+          requested: z.boolean()
+        })
+      )
+      .output(z.object({ ok: z.boolean() })),
+    setLabel: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive(),
+          label: z.string().min(1),
+          added: z.boolean()
+        })
+      )
+      .output(z.object({ ok: z.boolean() })),
+    reviewerCandidates: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          query: z.string().max(100).optional()
+        })
+      )
+      .output(z.array(PrUserCandidateSchema)),
+    labelCandidates: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1)
+        })
+      )
+      .output(z.array(PrLabelCandidateSchema)),
+    updateBranch: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive(),
+          method: z.enum(['MERGE', 'REBASE'])
+        })
+      )
+      .output(z.object({ ok: z.boolean() })),
+    setAutoMerge: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive(),
+          enabled: z.boolean(),
+          method: PrMergeMethodSchema.optional()
+        })
+      )
+      .output(z.object({ ok: z.boolean() })),
+    revert: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive()
+        })
+      )
+      .output(z.object({ number: z.number().int().positive(), url: z.string() })),
+    deleteBranch: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          headRefName: z.string().min(1)
+        })
+      )
+      .output(z.object({ ok: z.boolean() })),
+    editComment: oc
+      .input(
+        z.object({
+          commentId: GITHUB_NODE_ID,
+          kind: z.enum(['issue', 'review']),
+          body: z.string().trim().min(1).max(65_536)
+        })
+      )
+      .output(z.object({ ok: z.boolean() })),
+    react: oc
+      .input(
+        z.object({
+          subjectId: GITHUB_NODE_ID,
+          content: PrReactionContentSchema,
+          add: z.boolean()
+        })
+      )
+      .output(z.object({ ok: z.boolean() })),
+    setFileViewed: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive(),
+          path: z.string().min(1),
+          viewed: z.boolean()
+        })
+      )
+      .output(z.object({ ok: z.boolean() })),
     merge: oc
       .input(
         z.object({
@@ -556,7 +762,8 @@ export const githubRpcContract = {
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),
-          state: z.enum(['OPEN', 'CLOSED'])
+          state: z.enum(['OPEN', 'CLOSED']),
+          comment: z.string().trim().min(1).optional()
         })
       )
       .output(z.object({ ok: z.boolean() }))

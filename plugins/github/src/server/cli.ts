@@ -39,6 +39,8 @@ export interface CliRunOptions {
   readonly host?: string
   readonly signal?: AbortSignal
   readonly timeoutMs?: number
+  /** Written to the child's stdin, e.g. a JSON body for `gh api --input -`. */
+  readonly input?: string
 }
 
 export interface CliRunResult {
@@ -75,7 +77,7 @@ function runExecFile(
       delete env.GH_HOST
     }
 
-    execFile(
+    const child = execFile(
       filePath,
       [...args],
       {
@@ -104,6 +106,7 @@ function runExecFile(
         reject(new CliCommandError(filePath, args, exitCode, stdout ?? '', stderr ?? ''))
       }
     )
+    if (opts.input !== undefined) child.stdin?.end(opts.input)
   })
 }
 
