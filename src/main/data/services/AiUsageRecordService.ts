@@ -568,7 +568,8 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
         ) AS rank
       FROM agent_session_message m JOIN agent_session s ON s.id = m.session_id
       WHERE m.data ->> ${path('.reportedAt')} BETWEEN ${query.from} AND ${query.to}
-        AND (${query.scope} = 'session-cost' OR m.role = 'assistant') AND json_type(m.data, ${path()}) = 'object'
+        AND (${query.scope} = 'session-cost' OR m.role = 'assistant')
+        AND json_valid(m.data) AND json_type(m.data, ${path()}) = 'object'
     ), observations AS (
       SELECT id, sessionId, sessionName, agentName, model, reportedAt, payload, scope FROM native WHERE rank = 1
       UNION ALL

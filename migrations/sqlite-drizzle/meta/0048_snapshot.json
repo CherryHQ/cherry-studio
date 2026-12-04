@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "255553cd-28bb-44c3-a898-68c8bbe0db8c",
+  "id": "a99f2357-77cf-4a72-810d-c9f61827c376",
   "prevId": "f33b5c1d-c4d6-4739-847d-0ef556abee6b",
   "tables": {
     "agent": {
@@ -1857,7 +1857,7 @@
             "\"data\" ->> '$.localTurnUsage.reportedAt'"
           ],
           "isUnique": false,
-          "where": "json_type(\"agent_session_message\".\"data\", '$.localTurnUsage') = 'object'"
+          "where": "json_valid(\"agent_session_message\".\"data\") AND json_type(\"agent_session_message\".\"data\", '$.localTurnUsage') = 'object'"
         },
         "agent_session_message_local_session_cost_idx": {
           "name": "agent_session_message_local_session_cost_idx",
@@ -1865,7 +1865,7 @@
             "\"data\" ->> '$.localSessionCost.reportedAt'"
           ],
           "isUnique": false,
-          "where": "json_type(\"agent_session_message\".\"data\", '$.localSessionCost') = 'object'"
+          "where": "json_valid(\"agent_session_message\".\"data\") AND json_type(\"agent_session_message\".\"data\", '$.localSessionCost') = 'object'"
         },
         "agent_session_message_model_id_idx": {
           "name": "agent_session_message_model_id_idx",
