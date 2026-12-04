@@ -84,6 +84,23 @@ const DIFF_VIEW_UNSAFE_CSS = `
   font-family: var(--font-sans) !important;
   font-size: 11px !important;
 }
+[data-utility-button] {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  fill: currentColor;
+  width: 16px;
+  height: 16px;
+  margin-block: calc((1lh - 16px) / 2);
+  margin-right: -8px;
+  border-radius: 4px;
+}
+[data-utility-button]:hover {
+  filter: brightness(1.08);
+}
+[data-utility-button] [data-icon] {
+  width: 12px;
+  height: 12px;
+}
 `
 
 const STATUS_LETTER_CLS: Record<DiffFileStatusLetter, string> = {
@@ -148,6 +165,7 @@ type CodeTabAnnotation =
   | { readonly kind: 'composer'; readonly path: string; readonly anchor: DraftAnchor }
 
 type TypedAnnotation = DiffLineAnnotation<CodeTabAnnotation>
+const EMPTY_ANNOTATIONS: TypedAnnotation[] = []
 
 function buildInitialViewedMap(
   storageKey: string,
@@ -864,7 +882,7 @@ export function GitHubPrCodeTab({
                   const collapsed = isFileCollapsed(file.path)
                   const isViewed = Boolean(viewedMap[file.path])
                   const { dir, fileName } = formatCompactDiffPath(file.path)
-                  const lineAnnotations = annotationsByFile.get(file.path)
+                  const lineAnnotations = annotationsByFile.get(file.path) ?? EMPTY_ANNOTATIONS
 
                   return (
                     <div
