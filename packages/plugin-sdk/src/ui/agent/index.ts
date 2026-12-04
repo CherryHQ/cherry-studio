@@ -40,20 +40,46 @@ export interface AgentSessionListSlotContribution extends SlotContributionBase {
   readonly component: ComponentType<{ readonly scope: AgentSessionScope }>
 }
 
-export interface AgentSessionCreateOptionContribution<TOption = Record<string, unknown>> extends SlotContributionBase {
-  readonly isApplicable: (workspacePath: string) => boolean
-  readonly component: ComponentType<{
-    readonly workspacePath: string
-    readonly value: TOption | undefined
-    readonly onChange: (next: TOption | undefined) => void
-  }>
+export interface AgentWorkspaceProvisionerOptionsProps {
+  readonly parentPath: string
+  readonly value: unknown
+  /** `options` must satisfy the server provisioner's `optionsSchema`. */
+  readonly onChange: (options: unknown) => void
+  readonly disabled?: boolean
+}
+
+/**
+ * Controlled inline options control shown beside the empty-session workspace mode
+ * selector before the host provisions a derived workspace with this plugin's
+ * provisioner. Without a contribution the host provisions with `{}` options.
+ */
+export interface AgentWorkspaceProvisionerOptionsContribution extends SlotContributionBase {
+  readonly provisionerId: string
+  readonly component: ComponentType<AgentWorkspaceProvisionerOptionsProps>
+}
+
+export interface AgentWorkspaceInlineStatusProps {
+  readonly workspacePath: string
+  readonly isIsolated: boolean
+}
+
+/**
+ * Compact inline status indicator rendered beside the empty-session workspace
+ * mode selector when the session runs on the current working copy or an
+ * isolated workspace environment.
+ */
+export interface AgentWorkspaceInlineStatusContribution extends SlotContributionBase {
+  readonly component: ComponentType<AgentWorkspaceInlineStatusProps>
 }
 
 export const agentRightPanelSlot = defineSlot<AgentRightPanelSlotContribution>('agent.rightPanel')
 export const agentSessionHeaderSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.header')
 export const agentSessionSidebarBadgeSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.sidebarBadge')
-export const agentSessionCreateOptionsSlot =
-  defineSlot<AgentSessionCreateOptionContribution>('agent.session.createOptions')
+export const agentWorkspaceProvisionerOptionsSlot = defineSlot<AgentWorkspaceProvisionerOptionsContribution>(
+  'agent.workspace.provisionerOptions'
+)
+export const agentWorkspaceInlineStatusSlot =
+  defineSlot<AgentWorkspaceInlineStatusContribution>('agent.workspace.inlineStatus')
 
 export interface AgentSessionPluginBridgeValue {
   readonly scope: AgentSessionScope | null

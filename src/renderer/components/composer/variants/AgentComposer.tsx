@@ -205,6 +205,7 @@ const createSkillQuickPanelItems = (
 
 type AgentComposerSessionSnapshot = {
   workspace?: AgentConversationWorkspace | null
+  environment?: { path: string } | null
   workspaceId?: string | null
 }
 
@@ -259,6 +260,7 @@ type Props = {
   steerWhileBusy?: boolean
   /** The latest reply failed because a provider other than Cherry Cloud ran out of quota. */
   providerQuotaExhausted?: boolean
+  belowControls?: React.ReactNode
 }
 
 type AgentComposerRootProps = Props & {
@@ -293,6 +295,7 @@ const AgentComposerRoot = ({
   onEditQueuedFollowup,
   steerWhileBusy = false,
   providerQuotaExhausted = false,
+  belowControls,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false
@@ -461,7 +464,9 @@ const AgentComposerRoot = ({
   }, [agent, commands, compact, t])
   const sessionData = useMemo(() => {
     if (!session || !agent) return undefined
-    const accessiblePaths = toAccessiblePaths(session.workspace?.type === 'user' ? session.workspace.path : undefined)
+    const accessiblePaths = toAccessiblePaths(
+      session.workspace?.type === 'user' ? (session.environment?.path ?? session.workspace.path) : undefined
+    )
     return {
       agentId,
       sessionId,
@@ -508,6 +513,7 @@ const AgentComposerRoot = ({
         sessionData={sessionData}
         agentSlashCommands={sessionSlashCommands}
         workspace={session?.workspace ?? null}
+        workingDirectory={session?.environment?.path ?? session?.workspace?.path}
         workspaceId={resolvedWorkspaceId}
         actionsRef={actionsRef}
         chatSendMessage={sendMessage}
@@ -528,6 +534,7 @@ const AgentComposerRoot = ({
         onEditQueuedFollowup={onEditQueuedFollowup}
         steerWhileBusy={steerWhileBusy}
         providerQuotaExhausted={providerQuotaExhausted}
+        belowControls={belowControls}
         renderControls={renderControls}
         forceNarrowLayout={forceNarrowLayout}
         deferQuickPanel={deferQuickPanel}
@@ -562,6 +569,7 @@ interface InnerProps {
   sessionData?: ToolContext['session']
   agentSlashCommands?: ComposerSurfaceProps['agentSlashCommands']
   workspace?: AgentConversationWorkspace | null
+  workingDirectory?: string
   workspaceId?: string | null
   actionsRef: React.MutableRefObject<ProviderActionHandlers>
   chatSendMessage: Props['sendMessage']
@@ -582,6 +590,7 @@ interface InnerProps {
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   steerWhileBusy: boolean
   providerQuotaExhausted: boolean
+  belowControls?: React.ReactNode
   renderControls: AgentComposerControlsRenderer
   forceNarrowLayout?: boolean
   deferQuickPanel?: boolean
@@ -657,6 +666,7 @@ const AgentComposerInner = ({
   sessionData,
   agentSlashCommands,
   workspace,
+  workingDirectory,
   workspaceId,
   actionsRef,
   chatSendMessage,
@@ -677,6 +687,7 @@ const AgentComposerInner = ({
   onEditQueuedFollowup,
   steerWhileBusy,
   providerQuotaExhausted,
+  belowControls,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false,
@@ -850,7 +861,7 @@ const AgentComposerInner = ({
   })
   const accessiblePaths = sessionData?.accessiblePaths ?? EMPTY_ACCESSIBLE_PATHS
   const enableResourceMention = accessiblePaths.length > 0
-  const userWorkspacePath = workspace?.type === 'user' ? workspace.path : undefined
+  const userWorkspacePath = workspace?.type === 'user' ? (workingDirectory ?? workspace.path) : undefined
   const workspaceWarning = resolvedWorkspaceWarning ?? undefined
   const compaction = useAgentSessionCompaction(sessionId)
   const quickPanel = useOptionalQuickPanel()
@@ -2409,6 +2420,16 @@ const AgentComposerInner = ({
           previewInputFile={previewInputFile}
           deferQuickPanel={deferQuickPanel}
           {...controlSlots}
+          renderBelowControls={
+            belowControls || controlSlots.renderBelowControls
+              ? (inputAdapter, unifiedPanelControl) => (
+                  <>
+                    {belowControls}
+                    {controlSlots.renderBelowControls?.(inputAdapter, unifiedPanelControl)}
+                  </>
+                )
+              : undefined
+          }
         />
       </ComposerPinnedToolsProvider>
     </ComposerToolDerivedStateProvider>
