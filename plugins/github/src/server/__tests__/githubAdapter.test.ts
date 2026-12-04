@@ -11,6 +11,7 @@ import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from '..
 import {
   createGhCliGitHubAdapter,
   deleteMergedPrHeadBranch,
+  extractPrNumberFromBranch,
   formatRepoSpec,
   mapGraphqlReviewThreads,
   mapRawChecks,
@@ -1823,5 +1824,13 @@ describe('review workflow mutations', () => {
       await rm(tmpDataDir, { recursive: true, force: true })
       await rm(tmpReposDir, { recursive: true, force: true })
     }
+  })
+
+  it('extracts PR numbers from PR worktree branch names', () => {
+    expect(extractPrNumberFromBranch('pr/26349-feat-derived-workspace')).toBe(26349)
+    expect(extractPrNumberFromBranch('pr/42')).toBe(42)
+    expect(extractPrNumberFromBranch('feat/pr-123')).toBeNull()
+    expect(extractPrNumberFromBranch('main')).toBeNull()
+    expect(extractPrNumberFromBranch(null)).toBeNull()
   })
 })
