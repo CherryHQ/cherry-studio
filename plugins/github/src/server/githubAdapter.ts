@@ -23,6 +23,7 @@ import type {
   IssueAssignee,
   IssueComment,
   PrChangedFile,
+  PrCommitSummary,
   PrLabel,
   PrMergeMethod,
   PrReviewer,
@@ -120,6 +121,7 @@ export interface GitHubAdapter {
     owner: string,
     repo: string,
     number: number,
+    commitOid?: string,
     signal?: AbortSignal
   ): Promise<{ readonly diff: string; readonly truncated: boolean }>
   submitRepoReview(
@@ -592,6 +594,19 @@ query($owner: String!, $name: String!, $number: Int!) {
           }
         }
       }
+      commitList: commits(first: 100) {
+        nodes {
+          commit {
+            oid
+            messageHeadline
+            committedDate
+            author {
+              name
+              user { login }
+            }
+          }
+        }
+      }
       reviews(last: 50) {
         nodes {
           id
@@ -718,6 +733,15 @@ query($owner: String!, $name: String!, $number: Int!) {
 `
 
 const LOGIN_RE = /^[A-Za-z0-9-]+$/
+const COMMIT_OID_RE = /^[0-9a-f]{7,40}$/i
+
+function assertValidCommitOid(oid: string): void {
+  if (!COMMIT_OID_RE.test(oid)) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid commit OID: "${oid}"`, {
+      outcome: 'response-received'
+    })
+  }
+}
 
 function assertValidLogin(login: string): void {
   if (!LOGIN_RE.test(login)) {
@@ -1878,6 +1902,16 @@ export function createGhCliGitHubAdapter(
                     commit?: { statusCheckRollup?: { contexts?: { nodes?: unknown[] } } | null }
                   }>
                 }
+                commitList?: {
+                  nodes?: Array<{
+                    commit?: {
+                      oid?: string
+                      messageHeadline?: string
+                      committedDate?: string
+                      author?: { name?: string | null; user?: { login?: string } | null } | null
+                    }
+                  }>
+                }
                 reviews?: { nodes?: Array<Record<string, unknown>> }
                 comments?: { nodes?: unknown[] }
                 files?: {
@@ -1923,6 +1957,16 @@ export function createGhCliGitHubAdapter(
             changeType: f.changeType ?? 'MODIFIED'
           }))
 
+        const commits: PrCommitSummary[] = (pr.commitList?.nodes ?? [])
+          .map((entry) => entry.commit)
+          .filter((c): c is NonNullable<typeof c> => Boolean(c?.oid))
+          .map((c) => ({
+            oid: c.oid!,
+            messageHeadline: c.messageHeadline ?? '',
+            committedDate: c.committedDate ?? '',
+            author: c.author?.user?.login ?? c.author?.name ?? 'ghost'
+          }))
+
         return {
           owner,
           repo,
@@ -1947,6 +1991,7 @@ export function createGhCliGitHubAdapter(
           labels: mapRawLabels(pr.labels?.nodes),
           reviewers: [...reviewerMap.values()],
           files,
+          commits,
           checks,
           reviews,
           reviewThreads,
@@ -1958,11 +2003,16 @@ export function createGhCliGitHubAdapter(
       }
     },
 
-    async getRepoPullRequestDiff(owner, repo, number, signal) {
+    async getRepoPullRequestDiff(owner, repo, number, commitOid, signal) {
       assertValidOwnerRepo(owner, repo)
+      if (commitOid !== undefined) assertValidCommitOid(commitOid)
       const settings = await getSettings()
+      const args =
+        commitOid !== undefined
+          ? ['api', `repos/${owner}/${repo}/commits/${commitOid}`, '-H', 'Accept: application/vnd.github.diff']
+          : ['pr', 'diff', String(number), '-R', `${owner}/${repo}`]
       try {
-        const res = await cli.runGh(['pr', 'diff', String(number), '-R', `${owner}/${repo}`], {
+        const res = await cli.runGh(args, {
           host: settings.githubHost,
           signal,
           timeoutMs: 30_000
