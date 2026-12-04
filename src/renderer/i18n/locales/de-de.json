@@ -910,6 +910,7 @@
   "chat.input.prefill.replace": "Ersetzen",
   "chat.input.prefill.replace_content": "Der Text, den Sie eingegeben haben, wird ersetzt.",
   "chat.input.prefill.replace_title": "Entwurf ersetzen?",
+  "chat.input.quota_notice.free_daily_limit": "Dieses kostenlose Modell hat ein tägliches Nutzungslimit. Versuche es morgen erneut oder wechsle zu einem Abo-Modell.",
   "chat.input.quota_notice.model_delisted": "Dieses Modell ist nicht mehr verfügbar. Wechsle zu einem anderen Modell",
   "chat.input.quota_notice.not_in_plan": "Dein Plan enthält dieses Modell nicht",
   "chat.input.quota_notice.provider_quota": "Kontingent nicht ausreichend. Bitte lade Guthaben auf oder wechsle den Anbieter, oder abonniere Cherry AI, um fortzufahren",

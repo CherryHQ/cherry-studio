@@ -924,6 +924,7 @@
   "chat.input.prefill.replace": "Zastąp",
   "chat.input.prefill.replace_content": "Wpisany tekst zostanie zastąpiony.",
   "chat.input.prefill.replace_title": "Zastąpić wersję roboczą?",
+  "chat.input.quota_notice.free_daily_limit": "Ten darmowy model ma dzienny limit użycia. Spróbuj ponownie jutro lub przełącz się na model w subskrypcji.",
   "chat.input.quota_notice.model_delisted": "Ten model nie jest już dostępny. Wybierz inny model",
   "chat.input.quota_notice.not_in_plan": "Twój plan nie obejmuje tego modelu",
   "chat.input.quota_notice.provider_quota": "Niewystarczający limit konta. Doładuj saldo lub zmień dostawcę albo zasubskrybuj Cherry AI, aby kontynuować",

@@ -910,6 +910,7 @@
   "chat.input.prefill.replace": "Înlocuiește",
   "chat.input.prefill.replace_content": "Textul pe care l-ați introdus va fi înlocuit.",
   "chat.input.prefill.replace_title": "Înlocuiți ciorna?",
+  "chat.input.quota_notice.free_daily_limit": "Acest model gratuit are o limită zilnică de utilizare. Încearcă din nou mâine sau comută la un model cu abonament.",
   "chat.input.quota_notice.model_delisted": "Acest model nu mai este disponibil. Comută la alt model",
   "chat.input.quota_notice.not_in_plan": "Planul tău nu include acest model",
   "chat.input.quota_notice.provider_quota": "Cota contului este insuficientă. Reîncarcă creditul sau schimbă furnizorul, ori abonează-te la Cherry AI pentru a continua",

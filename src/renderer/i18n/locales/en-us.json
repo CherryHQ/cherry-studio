@@ -910,6 +910,7 @@
   "chat.input.prefill.replace": "Replace",
   "chat.input.prefill.replace_content": "The text you have typed will be replaced.",
   "chat.input.prefill.replace_title": "Replace your draft?",
+  "chat.input.quota_notice.free_daily_limit": "This free model has a daily usage limit. Try again tomorrow, or switch to a subscription model.",
   "chat.input.quota_notice.model_delisted": "This model is no longer available. Switch to another model.",
   "chat.input.quota_notice.not_in_plan": "Your plan does not include this model",
   "chat.input.quota_notice.provider_quota": "Insufficient account quota. Please top up or switch providers, or subscribe to Cherry AI to continue",
