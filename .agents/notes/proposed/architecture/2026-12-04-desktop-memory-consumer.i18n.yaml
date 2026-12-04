@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-04-desktop-memory-consumer.md
+2026-12-04-desktop-memory-consumer.md: ceec05efb8efc79c055c5b02a8375db55aa80e2a
+2026-12-04-desktop-memory-consumer.zh.md: 8ef34a7e2f3663fa2805519f11a24d742ca681d0
