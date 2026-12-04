@@ -648,9 +648,22 @@ export class AgentService {
       this.claimBuiltinSupportIdentityTx(tx, { restoreDeleted: true })
       restored = preClaim?.deletedAt != null
     }
-    const existing = this.findBuiltinAgentByRoleTx(tx, input.builtinRole)
+    let existing = this.findBuiltinAgentByRoleTx(tx, input.builtinRole)
 
     if (existing) {
+      if (
+        input.builtinRole === BUILTIN_AGENT_ROLE.DOCTOR &&
+        existing.type === 'claude-code' &&
+        input.type === 'pi-durable'
+      ) {
+        const runtime = {
+          type: input.type,
+          disabledTools: [...new Set([...existing.disabledTools, ...(input.disabledTools ?? [])])],
+          updatedAt: Math.max(Date.now(), existing.updatedAt + 1)
+        }
+        this.updateAgentTx(tx, existing.id, runtime)
+        existing = { ...existing, ...runtime }
+      }
       const mcps = fetchMcpsForAgents(tx, [existing.id]).get(existing.id) ?? []
       const knowledgeBaseIds = fetchKnowledgeBasesForAgents(tx, [existing.id]).get(existing.id) ?? []
       const modelName = existing.model
