@@ -44,7 +44,7 @@ export async function listGitRefs(
         [
           'for-each-ref',
           '--sort=-committerdate',
-          '--format=%(refname)%09%(refname:short)%09%(HEAD)',
+          '--format=%(refname)%09%(refname:lstrip=2)%09%(HEAD)',
           'refs/heads',
           'refs/remotes'
         ],
@@ -68,7 +68,7 @@ export async function listGitRefs(
     rawItems.push({
       refname,
       shortName,
-      isCurrent: headMarker === '*',
+      isCurrent: headMarker?.trim() === '*',
       kind: refname.startsWith('refs/remotes/') ? 'remote' : 'local'
     })
   }
@@ -106,6 +106,14 @@ export async function getWorkspaceCurrentBranch(
   const repo = await readRepo(git, workspacePath, signal)
   if (!repo) return { branch: null }
   return { branch: await currentBranch(git, repo.root, signal) }
+}
+
+function assertSafeRefName(ref: string): void {
+  const hasControlOrWhitespace =
+    /\s/.test(ref) || [...ref].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)
+  if (!ref || ref.startsWith('-') || hasControlOrWhitespace || ref.includes('..')) {
+    throw new Error(`Invalid Git ref: ${ref}`)
+  }
 }
 
 export function resolveTargetBranchName(targetRef: string, targetKind: 'local' | 'remote'): string {
@@ -148,6 +156,7 @@ export async function inspectBranchSwitch(
   targetKind: 'local' | 'remote',
   signal?: AbortSignal
 ): Promise<InspectBranchSwitchResult> {
+  assertSafeRefName(targetRef)
   const targetBranchName = resolveTargetBranchName(targetRef, targetKind)
   const repo = await readRepo(git, workspacePath, signal)
   if (!repo) throw new Error(`Not a Git repository: ${workspacePath}`)
@@ -173,6 +182,7 @@ export async function switchBranch(
   strategy: 'normal' | 'stash',
   signal?: AbortSignal
 ): Promise<SwitchBranchResult> {
+  assertSafeRefName(targetRef)
   const repo = await readRepo(git, workspacePath, signal)
   if (!repo) throw new Error(`Not a Git repository: ${workspacePath}`)
 
@@ -181,40 +191,69 @@ export async function switchBranch(
     throw new Error(`Branch ${targetBranchName} is already checked out in another worktree`)
   }
 
-  let stashed = false
+  let checkoutArgs: string[]
+  if (targetKind === 'local') {
+    const localExists = await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${targetRef}`], {
+      cwd: repo.root,
+      signal
+    })
+    if (!localExists) throw new Error(`Local branch not found: ${targetRef}`)
+    checkoutArgs = ['checkout', targetRef]
+  } else {
+    const remoteExists = await git.succeeds(['show-ref', '--verify', '--quiet', `refs/remotes/${targetRef}`], {
+      cwd: repo.root,
+      signal
+    })
+    if (!remoteExists) throw new Error(`Remote branch not found: ${targetRef}`)
+    if (!(await git.succeeds(['check-ref-format', `refs/heads/${targetBranchName}`], { cwd: repo.root, signal }))) {
+      throw new Error(`Invalid target branch name: ${targetBranchName}`)
+    }
+    const localExists = await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${targetBranchName}`], {
+      cwd: repo.root,
+      signal
+    })
+    checkoutArgs = localExists
+      ? ['checkout', targetBranchName]
+      : ['checkout', '--track', '-b', targetBranchName, targetRef]
+  }
+
+  let createdStashOid: string | null = null
   if (strategy === 'stash') {
     const dirtyCount = await countDirtyPaths(git, repo.root, signal)
     if (dirtyCount > 0) {
+      const beforeStashOid = (
+        await git.run(['rev-parse', '--verify', '--quiet', 'refs/stash'], { cwd: repo.root, signal }).catch(() => '')
+      ).trim()
       await git.run(['stash', 'push', '--include-untracked', '-m', `Cherry Studio: switch to ${targetBranchName}`], {
         cwd: repo.root,
         signal
       })
-      stashed = true
+      const afterStashOid = (
+        await git.run(['rev-parse', '--verify', '--quiet', 'refs/stash'], { cwd: repo.root, signal }).catch(() => '')
+      ).trim()
+      if (afterStashOid && afterStashOid !== beforeStashOid) {
+        createdStashOid = afterStashOid
+      }
     }
   }
-
-  const checkoutArgs =
-    targetKind === 'local'
-      ? ['checkout', targetRef]
-      : (await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${targetBranchName}`], {
-            cwd: repo.root,
-            signal
-          }))
-        ? ['checkout', targetBranchName]
-        : ['checkout', '--track', '-b', targetBranchName, targetRef]
 
   try {
     await git.run(checkoutArgs, { cwd: repo.root, signal })
   } catch (err) {
-    if (stashed) {
-      await git.run(['stash', 'pop'], { cwd: repo.root }).catch(() => {})
+    if (createdStashOid) {
+      const currentStashOid = (
+        await git.run(['rev-parse', '--verify', '--quiet', 'refs/stash'], { cwd: repo.root }).catch(() => '')
+      ).trim()
+      if (currentStashOid === createdStashOid) {
+        await git.run(['stash', 'pop'], { cwd: repo.root }).catch(() => {})
+      }
     }
     throw err
   }
 
   return {
     branch: await currentBranch(git, repo.root, signal),
-    stashed
+    stashed: createdStashOid !== null
   }
 }
 

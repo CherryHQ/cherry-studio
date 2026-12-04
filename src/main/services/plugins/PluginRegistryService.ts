@@ -27,7 +27,7 @@ import {
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { findCommandInShellEnv, findExecutable } from '@main/utils/commandResolver'
+import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { getShellEnv } from '@main/utils/shellEnv'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 
@@ -348,10 +348,29 @@ export class PluginRegistryService extends BaseService {
       secrets: this.createSecretsHandle(pluginId, isStale),
       paths: { data: application.getPath('feature.plugins.data', pluginId) },
       system: {
-        shellEnv: (signal) => getShellEnv(signal),
+        shellEnv: async (signal) => {
+          if (isStale()) {
+            throw new PluginError(
+              PluginErrorCode.UNAVAILABLE,
+              `Plugin "${pluginId}" system handle is no longer active`,
+              {
+                outcome: 'not-dispatched'
+              }
+            )
+          }
+          return getShellEnv(signal)
+        },
         findExecutable: async (name, signal) => {
-          const env = await getShellEnv(signal)
-          return (await findCommandInShellEnv(name, env, signal)) ?? findExecutable(name, { env })
+          if (isStale()) {
+            throw new PluginError(
+              PluginErrorCode.UNAVAILABLE,
+              `Plugin "${pluginId}" system handle is no longer active`,
+              {
+                outcome: 'not-dispatched'
+              }
+            )
+          }
+          return findExecutableInEnv(name, { signal })
         }
       },
       events: {

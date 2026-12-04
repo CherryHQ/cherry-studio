@@ -1,3 +1,4 @@
+import { GitBranch } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
@@ -26,7 +27,7 @@ interface PendingDirtySwitch {
  * Shows the active Git branch in the inline empty-session workspace bar and lets the
  * user switch branches safely (prompting when the working tree has uncommitted edits).
  */
-export function GitBranchStatusPill({ workspacePath }: AgentWorkspaceInlineStatusProps) {
+export function GitBranchStatusPill({ workspacePath, workspaceType }: AgentWorkspaceInlineStatusProps) {
   const { t } = usePluginTranslation()
   const { notify } = useHostActions()
   const rpc = usePluginRpcClient<VcsRpcContract>()
@@ -116,6 +117,18 @@ export function GitBranchStatusPill({ workspacePath }: AgentWorkspaceInlineStatu
   }
 
   if (!branch) return null
+
+  if (workspaceType === 'derived') {
+    return (
+      <span
+        data-testid="git-branch-readonly-pill"
+        title={branch}
+        className="inline-flex h-7 max-w-56 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground">
+        <GitBranch className="size-3.5 shrink-0" />
+        <span className="truncate">{branch}</span>
+      </span>
+    )
+  }
 
   return (
     <>

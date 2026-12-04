@@ -78,12 +78,26 @@ export function createWorktreeProvisioner(deps: {
         repoBucket(repo.root, repo.commonDir),
         `${slug(branch, 'branch', 40)}-${randomBytes(4).toString('hex')}`
       )
-      await mkdir(path.dirname(worktreePath), { recursive: true })
-      onProgress({ stageKey: 'worktree.progress.creating' })
-      await git.run(
-        created ? ['worktree', 'add', '-b', branch, worktreePath, baseRef] : ['worktree', 'add', worktreePath, branch],
-        { cwd, signal, timeoutMs: 120_000 }
-      )
+      try {
+        await mkdir(path.dirname(worktreePath), { recursive: true })
+        onProgress({ stageKey: 'worktree.progress.creating' })
+        await git.run(
+          created
+            ? ['worktree', 'add', '-b', branch, worktreePath, baseRef]
+            : ['worktree', 'add', worktreePath, branch],
+          { cwd, signal, timeoutMs: 120_000 }
+        )
+      } catch (error) {
+        if (await isInside(activeWorktreesRoot, worktreePath)) {
+          await git.run(['worktree', 'remove', '--force', worktreePath], { cwd, timeoutMs: 30_000 }).catch(() => {})
+          await rm(worktreePath, { recursive: true, force: true }).catch(() => {})
+        }
+        await git.run(['worktree', 'prune'], { cwd, timeoutMs: 30_000 }).catch(() => {})
+        if (created) {
+          await git.run(['branch', '-D', branch], { cwd, timeoutMs: 30_000 }).catch(() => {})
+        }
+        throw error
+      }
 
       return {
         path: worktreePath,
@@ -93,6 +107,7 @@ export function createWorktreeProvisioner(deps: {
     },
 
     async rollback({ path: worktreePath, state }) {
+      await assertInsideManagedRoot(worktreePath)
       await runInRepo(state, ['worktree', 'remove', '--force', worktreePath]).catch(async (error: unknown) => {
         logger.warn('git worktree remove failed during rollback; deleting the directory', { worktreePath, error })
         await rm(worktreePath, { recursive: true, force: true })
@@ -135,11 +150,7 @@ export function createWorktreeProvisioner(deps: {
     },
 
     async release({ path: worktreePath, state, force, options }) {
-      const settings = await loadSettings()
-      const activeWorktreesRoot = resolveWorktreesRoot(worktreesRoot, settings.worktreeRootDir)
-      if (!(await isInside(activeWorktreesRoot, worktreePath)) && !(await isInside(worktreesRoot, worktreePath))) {
-        throw new Error(`Refusing to remove a worktree outside ${activeWorktreesRoot}: ${worktreePath}`)
-      }
+      await assertInsideManagedRoot(worktreePath)
       if (await isDirectory(worktreePath)) {
         await runInRepo(state, ['worktree', 'remove', ...(force ? ['--force'] : []), worktreePath])
       } else {
@@ -150,6 +161,14 @@ export function createWorktreeProvisioner(deps: {
           logger.warn('Failed to delete the worktree branch', { branch: state.branch, error })
         })
       }
+    }
+  }
+
+  async function assertInsideManagedRoot(worktreePath: string): Promise<void> {
+    const settings = await loadSettings()
+    const activeWorktreesRoot = resolveWorktreesRoot(worktreesRoot, settings.worktreeRootDir)
+    if (!(await isInside(activeWorktreesRoot, worktreePath)) && !(await isInside(worktreesRoot, worktreePath))) {
+      throw new Error(`Refusing to remove a worktree outside ${activeWorktreesRoot}: ${worktreePath}`)
     }
   }
 
@@ -245,9 +264,27 @@ async function isDirectory(target: string): Promise<boolean> {
   )
 }
 
+async function canonicalizePath(target: string): Promise<string> {
+  const trailing: string[] = []
+  let current = path.resolve(target)
+  while (true) {
+    try {
+      const resolved = await realpath(current)
+      return trailing.length === 0 ? resolved : path.join(resolved, ...trailing.reverse())
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) {
+        return trailing.length === 0 ? current : path.join(current, ...trailing.reverse())
+      }
+      trailing.push(path.basename(current))
+      current = parent
+    }
+  }
+}
+
 async function isInside(root: string, target: string): Promise<boolean> {
-  const resolvedRoot = await realpath(root).catch(() => path.resolve(root))
-  const resolvedTarget = await realpath(target).catch(() => path.resolve(target))
+  const resolvedRoot = await canonicalizePath(root)
+  const resolvedTarget = await canonicalizePath(target)
   const relative = path.relative(resolvedRoot, resolvedTarget)
   return relative !== '' && relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative)
 }

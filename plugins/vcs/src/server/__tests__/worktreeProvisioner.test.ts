@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -29,8 +29,8 @@ const git = createGit({
   shellEnv: async () => env,
   findExecutable: async (name) => (name === 'git' ? gitPath : null)
 })
-const call = (): CallContext => ({
-  signal: new AbortController().signal,
+const call = (signal = new AbortController().signal): CallContext => ({
+  signal,
   pluginId: 'builtin.vcs',
   generation: 1,
   requestId: 'r'
@@ -222,5 +222,44 @@ describe('createWorktreeProvisioner with settings', () => {
     expect(inspectAlways.options[0]?.defaultChecked).toBe(true)
 
     await p.release({ path: created.path, state: created.state, force: true, options: { deleteBranch: true } }, call())
+  })
+
+  it('cleans up partial directory and created branch when provision fails or is aborted mid-flight', async () => {
+    const controller = new AbortController()
+    let sawWorktreeAdd = false
+    const abortingGit = {
+      ...git,
+      async run(args: readonly string[], opts: Parameters<typeof git.run>[1]) {
+        if (args[0] === 'worktree' && args[1] === 'add') {
+          sawWorktreeAdd = true
+          // Let git create the worktree, then abort as if cancellation arrived mid-step
+          await git.run(args, { cwd: opts.cwd, timeoutMs: opts.timeoutMs })
+          controller.abort(new Error('cancelled'))
+          throw new Error('Aborted during worktree add')
+        }
+        return git.run(args, opts)
+      }
+    }
+
+    const p = createWorktreeProvisioner({
+      git: abortingGit,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    await expect(
+      p.provision(
+        { parentPath: repo, options: { branch: 'abort-branch' }, onProgress: () => {} },
+        call(controller.signal)
+      )
+    ).rejects.toThrow(/Aborted/)
+
+    expect(sawWorktreeAdd).toBe(true)
+    expect(sh(repo, 'branch', '--list', 'abort-branch')).toBe('')
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).not.toContain('abort-branch')
+    const buckets = await readdir(worktreesRoot)
+    for (const bucket of buckets) {
+      expect(await readdir(path.join(worktreesRoot, bucket))).toEqual([])
+    }
   })
 })

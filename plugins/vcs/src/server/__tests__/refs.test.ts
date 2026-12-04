@@ -180,4 +180,30 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     })
     expect(sh(repo, 'stash', 'list')).toContain('Cherry Studio: switch to origin-only')
   })
+
+  it('rejects option-like or nonexistent refs and preserves pre-existing stash on failure', async () => {
+    for (const badRef of ['--force', '-f', 'main..origin/main', 'has space', '']) {
+      await expect(switchBranch(git, repo, badRef, 'local', 'normal')).rejects.toThrow(/Invalid Git ref/)
+    }
+    await expect(switchBranch(git, repo, 'does-not-exist', 'local', 'normal')).rejects.toThrow(/Local branch not found/)
+    await expect(switchBranch(git, repo, 'origin/does-not-exist', 'remote', 'normal')).rejects.toThrow(
+      /Remote branch not found/
+    )
+
+    // Create a pre-existing stash, plus an ignored colliding file and dirty tracked file
+    await writeFile(path.join(repo, 'a.txt'), 'preexisting-stash')
+    sh(repo, 'stash', 'push', '-m', 'preexisting')
+    const preexistingOid = sh(repo, 'rev-parse', '--verify', 'refs/stash')
+
+    await writeFile(path.join(repo, '.gitignore'), 'b.txt\n')
+    sh(repo, 'add', '.gitignore')
+    sh(repo, 'commit', '-m', 'ignore b.txt')
+    await writeFile(path.join(repo, 'b.txt'), 'ignored-colliding-file')
+    await writeFile(path.join(repo, 'a.txt'), 'dirty-before-failed-switch')
+
+    // Switch fails on ignored file collision; only the temporary stash is popped, keeping pre-existing stash intact
+    await expect(switchBranch(git, repo, 'origin-only', 'local', 'stash')).rejects.toThrow()
+    expect(sh(repo, 'rev-parse', '--verify', 'refs/stash')).toBe(preexistingOid)
+    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('dirty-before-failed-switch')
+  })
 })
