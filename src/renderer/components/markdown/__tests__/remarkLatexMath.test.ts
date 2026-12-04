@@ -603,8 +603,94 @@ describe('remarkLatexMath', () => {
     expect(textValue(tree)).toContain('html')
   })
 
+  const reportedFormula = String.raw`\iint_D f(x,y)\,d\sigma=\lim_{\lambda\to0}\sum_{i=1}^n f(\xi_i,\eta_i)\,\Delta\sigma_i .`
+  const reportedBlockquote = String.raw`> **定义** 设 $f$ 在有界闭区域 $D$ 上有定义。如果不论怎样分割 $D$、不论怎样取点，只要 $\lambda\to0$，和式 $\sum f(\xi_i,\eta_i)\Delta\sigma_i$ 都趋于**同一个数**，就称 $f$ 在 $D$ 上**可积**。这个数叫 $f$ 在 $D$ 上的**二重积分**：
+> $$${reportedFormula}$$`
+  const reportedMarkdown = reportedBlockquote.replace(/^> /gm, '')
+
+  it('puts the reported display integral inside its blockquote', () => {
+    expect(parse(reportedBlockquote).children).toMatchObject([
+      { type: 'blockquote', children: [{ type: 'paragraph' }, { type: 'math', value: reportedFormula }] }
+    ])
+  })
+
+  it('puts the reported display integral at the root without the blockquote', () => {
+    expect(parse(reportedMarkdown).children).toMatchObject([
+      { type: 'paragraph' },
+      { type: 'math', value: reportedFormula }
+    ])
+  })
+
   it.each([
-    ['$$x$$', 'inlineMath', 'x'],
+    ['static', Markdown, reportedBlockquote],
+    ['streaming', StreamingMarkdown, reportedBlockquote]
+  ] as const)('renders the reported integral in display mode through %s Markdown', (_label, Renderer, source) => {
+    const { container } = render(
+      createElement(Renderer, {
+        id: 'reported-display-integral',
+        plugins: { ...defaultMarkdownPlugins, math: withMath({ singleDollar: true }) },
+        remarkPlugins: [remarkLatexMath],
+        parseMarkdownIntoBlocksFn: createLatexMarkdownBlockParser(),
+        children: source
+      })
+    )
+
+    // KaTeX must lay out the integral as a separate display formula.
+    expect(container.querySelector('.katex-display annotation[encoding="application/x-tex"]')?.textContent).toBe(
+      reportedFormula
+    )
+  })
+
+  it.each([
+    ['- $$\\tag{1} x=1$$', 'math', '\\tag{1} x=1'],
+    ['- - $$\\tag{1} x=1$$', 'math', '\\tag{1} x=1'],
+    ['- > $$\\tag{1} x=1$$', 'math', '\\tag{1} x=1'],
+    ['- > $$x$$', 'math', 'x'],
+    ['- $$x$$', 'math', 'x'],
+    ['1. $$x$$', 'math', 'x'],
+    ['> - $$x$$', 'math', 'x'],
+    ['  - $$x$$', 'math', 'x'],
+    ['Intro\n2. $$x$$', 'inlineMath', 'x'],
+    // Bullets can interrupt a paragraph. Ordered markers starting above 1 stay paragraph text.
+    ['Intro\n- $$x$$', 'math', 'x'],
+    ['Intro\n\n2. $$x$$', 'math', 'x'],
+    ['- item $$x$$', 'inlineMath', 'x']
+  ])('classifies dollar math in list items for %s', (source, type, value) => {
+    expect(mathNodes(source)).toMatchObject([{ type, value }])
+  })
+
+  it('promotes tagged dollar math inside a GFM task item', () => {
+    expect(parse('- [ ] $$\\tag{1} x=1$$', true).children).toMatchObject([
+      {
+        type: 'list',
+        children: [{ type: 'listItem', checked: false, children: [{ type: 'math', value: '\\tag{1} x=1' }] }]
+      }
+    ])
+  })
+
+  it('keeps dollar math inline after literal quote text in a paragraph', () => {
+    expect(parse('Intro\n    > $$x$$').children).toMatchObject([
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', value: expect.stringContaining('> ') },
+          { type: 'inlineMath', value: 'x' }
+        ]
+      }
+    ])
+  })
+
+  it.each([
+    ['> Intro\n    > $$x$$', 'inlineMath'],
+    ['> > Intro\n>     > $$x$$', 'inlineMath'],
+    ['> Intro\n> $$x$$', 'math'],
+    ['> > $$x$$', 'math']
+  ])('classifies dollar math in blockquotes for %s', (source, type) => {
+    expect(mathNodes(source)).toMatchObject([{ type, value: 'x' }])
+  })
+
+  it.each([
+    ['$$x$$', 'math', 'x'],
     ['$$\nx\n$$', 'math', 'x'],
     ['$$x\ny$$', 'math', 'x\ny'],
     ['$$x\r\ny$$', 'math', 'x\r\ny']
@@ -621,14 +707,14 @@ describe('remarkLatexMath', () => {
     ['CRLF', '$$x$$\r\n\r\nText with $$y$$'],
     ['trailing spaces', '$$x$$  \n\nText with $$y$$'],
     ['trailing tab', '$$x$$\t\n\nText with $$y$$']
-  ])('leaves a first-line closing fence to the existing parser (%s)', (_label, source) => {
+  ])('renders standalone double-dollar math as display math (%s)', (_label, source) => {
     const tree = parse(source)
 
     expect(mathNodes(source)).toMatchObject([
-      { type: 'inlineMath', value: 'x' },
+      { type: 'math', value: 'x' },
       { type: 'inlineMath', value: 'y' }
     ])
-    expect(tree.children.map((child) => child.type)).toEqual(['paragraph', 'paragraph'])
+    expect(tree.children.map((child) => child.type)).toEqual(['math', 'paragraph'])
     expect(tree.children[1]).toMatchObject({
       type: 'paragraph',
       children: [
@@ -673,7 +759,8 @@ describe('remarkLatexMath', () => {
     expect(mathNodes('$$price $5 \\tag{1}$$')).toMatchObject([{ type: 'inlineMath' }])
     expect(mathNodes('$$price \\$5 \\tag{1}$$')).toMatchObject([{ type: 'math', value: 'price \\$5 \\tag{1}' }])
     expect(mathNodes('Before $$\\tag{1}\nx=1$$ after')).toMatchObject([{ type: 'inlineMath' }])
-    expect(mathNodes('$$x \\\\tag{1}$$')).toMatchObject([{ type: 'inlineMath' }])
+    expect(mathNodes('$$x \\\\tag{1}$$')).toMatchObject([{ type: 'math' }])
+    expect(mathNodes('Before $$\\tag{1} x$$ after')).toMatchObject([{ type: 'inlineMath' }])
     expect(parse('$$\\tag{1} x=1$$').children.map((child) => child.type)).toEqual(['math'])
 
     const { container } = render(
@@ -693,9 +780,9 @@ describe('remarkLatexMath', () => {
 
   it.each([
     ['$x$', 'inlineMath', 'x'],
-    ['$$x$$', 'inlineMath', 'x'],
+    ['$$x$$', 'math', 'x'],
     ['$$\nx\n$$', 'math', 'x']
-  ])('does not change canonical remark-math input %s', (source, type, value) => {
+  ])('classifies canonical remark-math input %s', (source, type, value) => {
     expect(mathNodes(source)).toMatchObject([{ type, value }])
   })
 })
