@@ -149,6 +149,9 @@ vi.mock('@main/ai/tools/adapters/claudeCode/agentTools', () => ({
   createClaudeAgentToolPolicySnapshot: mocks.createToolPolicySnapshot
 }))
 
+// Plugin workspace context has its own suite; no plugins are registered here.
+vi.mock('@main/ai/agents/prompt/pluginContext', () => ({ collectAgentPluginContext: async () => undefined }))
+
 vi.mock('@application', async () => {
   const { createMockApplication } = await import('@test-mocks/main/application')
   const paths = createMockApplication().getPath
