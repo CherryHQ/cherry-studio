@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { MutableRefObject, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -482,12 +482,14 @@ const AgentChat = ({
     runtimeUiMessages,
     sessionTopicId
   ])
+  const sendMessageWithProvisionRef = useRef<AgentChatRuntimeState['sendMessage'] | null>(null)
   const sendAgentPrompt = useCallback(
     async (prompt: string, opts?: { readonly sessionId?: string }) => {
       const trimmed = prompt.trim()
       if (!trimmed) return
       if (opts?.sessionId && opts.sessionId !== runtime.sessionId) return
-      await runtime.sendMessage({ text: trimmed })
+      const sendFn = sendMessageWithProvisionRef.current ?? runtime.sendMessage
+      await sendFn({ text: trimmed })
     },
     [runtime.sendMessage, runtime.sessionId]
   )
@@ -622,6 +624,7 @@ const AgentChat = ({
         canChangeWorkspace={canChangeWorkspace}
         workspaceChanging={replacingSessionWorkspace}
         onEnvironmentSessionUpdated={onEnvironmentSessionUpdated}
+        sendMessageWithProvisionRef={sendMessageWithProvisionRef}
       />
     )
   }
@@ -733,6 +736,7 @@ interface AgentChatSessionCenterProps {
   canChangeWorkspace?: boolean
   workspaceChanging?: boolean
   onEnvironmentSessionUpdated?: (session: AgentSessionEntity) => void
+  sendMessageWithProvisionRef?: MutableRefObject<AgentChatRuntimeState['sendMessage'] | null>
 }
 
 const AgentChatSessionCenter = ({
@@ -757,7 +761,8 @@ const AgentChatSessionCenter = ({
   openDiagnosticReport,
   canChangeWorkspace = false,
   workspaceChanging = false,
-  onEnvironmentSessionUpdated
+  onEnvironmentSessionUpdated,
+  sendMessageWithProvisionRef
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
@@ -843,6 +848,16 @@ const AgentChatSessionCenter = ({
       userWorkspaceId
     ]
   )
+
+  useEffect(() => {
+    if (!sendMessageWithProvisionRef) return
+    sendMessageWithProvisionRef.current = sendMessageWithProvision
+    return () => {
+      if (sendMessageWithProvisionRef.current === sendMessageWithProvision) {
+        sendMessageWithProvisionRef.current = null
+      }
+    }
+  }, [sendMessageWithProvision, sendMessageWithProvisionRef])
 
   const showEnvironmentBar =
     isEmptyConversation &&
