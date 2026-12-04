@@ -25,7 +25,7 @@ export const agentSessionMessageTable = sqliteTable(
     modelId: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     messageSnapshot: text({ mode: 'json' }).$type<MessageSnapshot>(),
     stats: text({ mode: 'json' }).$type<MessageStats>(),
-    runtimeResumeToken: text(),
+    contextId: text().references(() => agentSessionContextTable.id),
     inputContextId: text().references(() => agentSessionContextTable.id),
     nativeInputId: text(),
     // On an input: the reply Main opened for it. Queued inputs are saved before their replies,
@@ -51,6 +51,7 @@ export const agentSessionMessageTable = sqliteTable(
     foreignKey({ columns: [t.sessionId, t.parentId], foreignColumns: [t.sessionId, t.id] }),
     check('agent_session_message_root_parent_check', sql`(${t.role} = 'root') = (${t.parentId} IS NULL)`),
     uniqueIndex('agent_session_message_native_input_uniq').on(t.inputContextId, t.nativeInputId),
+    index('agent_session_message_context_idx').on(t.contextId),
     index('agent_session_message_parent_idx').on(t.sessionId, t.parentId),
     uniqueIndex('agent_session_message_root_uniq')
       .on(t.sessionId)
@@ -88,14 +89,20 @@ export const agentSessionMessageTable = sqliteTable(
   ]
 )
 
+/** Harness-internal metadata forbidden on Product Message stored JSON payloads. */
+export type ForbiddenHarnessFields = {
+  runtimeHistoryOnly?: never
+  runtimeAnchor?: never
+  nativeSessionId?: never
+  runtimeResumeToken?: never
+}
+
 export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
-  runtimeAnchor?: unknown
-  nativeSessionId?: string
   deliveryReplyAnchor?: string
   nativePlaced?: true
   locallyHandled?: boolean
   stagedFollowup?: true
-}
+} & ForbiddenHarnessFields
 
 export type AgentSessionMessageRow = typeof agentSessionMessageTable.$inferSelect
 export type InsertAgentSessionMessageRow = typeof agentSessionMessageTable.$inferInsert
@@ -120,7 +127,10 @@ export const agentSessionMessagePartTable = sqliteTable(
   (t) => [
     uniqueIndex('agent_session_message_part_message_seq_uniq').on(t.messageId, t.seq),
     index('agent_session_message_part_session_idx').on(t.sessionId),
-    uniqueIndex('agent_session_message_part_pos_uniq').on(t.sessionId, t.pos)
+    uniqueIndex('agent_session_message_part_pos_uniq').on(t.sessionId, t.pos),
+    index('agent_session_message_part_approval_requested_idx')
+      .on(t.messageId)
+      .where(sql`json_extract(${t.payload}, '$.state') = 'approval-requested'`)
   ]
 )
 
@@ -134,6 +144,7 @@ export const agentSessionToolOutputTable = sqliteTable(
       .notNull()
       .references(() => agentSessionMessageTable.id, { onDelete: 'cascade' }),
     toolCallId: text().notNull(),
+    partId: text().notNull().default(''),
     sessionId: text()
       .notNull()
       .references(() => agentSessionTable.id, { onDelete: 'cascade' }),
@@ -141,7 +152,7 @@ export const agentSessionToolOutputTable = sqliteTable(
     ...createUpdateTimestamps
   },
   (t) => [
-    primaryKey({ columns: [t.messageId, t.toolCallId] }),
+    primaryKey({ columns: [t.messageId, t.toolCallId, t.partId] }),
     index('agent_session_tool_output_session_idx').on(t.sessionId)
   ]
 )

@@ -22,6 +22,17 @@ describe('executeCommand', () => {
     await expect(executeCommand(process.execPath, args, { env: process.env })).resolves.toBe('')
   })
 
+  it('decodes a UTF-8 character whose bytes arrive in separate chunks', async () => {
+    const writeSplit = (stream: string) =>
+      `const b = Buffer.from('中'); process.${stream}.write(b.subarray(0, 2), () => setTimeout(() => process.${stream}.write(b.subarray(2)), 50))`
+    await expect(executeCommand(process.execPath, ['-e', writeSplit('stdout')], { env: process.env })).resolves.toBe(
+      '中'
+    )
+    await expect(
+      executeCommand(process.execPath, ['-e', writeSplit('stderr')], { env: process.env, includeStderr: true })
+    ).resolves.toBe('中')
+  })
+
   it('discards stdout when capture is explicitly disabled', async () => {
     await expect(executeCommand(process.execPath, printStdout, { capture: false, env: process.env })).resolves.toBe('')
   })

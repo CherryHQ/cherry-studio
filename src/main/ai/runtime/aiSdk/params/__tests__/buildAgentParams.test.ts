@@ -2163,6 +2163,52 @@ describe('buildAgentParams assistant-less reasoning', () => {
     expect(providerOptions).not.toHaveProperty('reasoning_effort')
   })
 
+  it('omits thinking disable and converges stored effort for zhipu glm-5.4 even on stale toggle rows (#26415)', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'zhipu', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const endpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const provider = makeProvider({
+      id: 'zhipu',
+      defaultChatEndpoint: endpointType,
+      endpointConfigs: { [endpointType]: { adapterFamily: 'openai-compatible' } }
+    })
+    const staleCustomModel = makeModel({
+      id: 'zhipu::glm-5.4',
+      providerId: 'zhipu',
+      apiModelId: 'glm-5.4',
+      presetModelId: null,
+      endpointTypes: [endpointType],
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'toggle' }],
+        selectableEfforts: ['none', 'auto']
+      }
+    })
+
+    const noneResult = await buildAgentParams({
+      request: { conversation: CONVERSATION, reasoningEffort: 'none' },
+      signal: undefined,
+      provider,
+      model: staleCustomModel
+    })
+    const noneOptions = noneResult.options.providerOptions?.[noneResult.sdkConfig.providerOptionsKey] ?? {}
+    expect(noneOptions).not.toHaveProperty('thinking')
+    expect(noneOptions).not.toHaveProperty('reasoningEffort')
+
+    const mediumResult = await buildAgentParams({
+      request: { conversation: CONVERSATION, reasoningEffort: 'medium' },
+      signal: undefined,
+      provider,
+      model: staleCustomModel
+    })
+    expect(mediumResult.options.providerOptions?.[mediumResult.sdkConfig.providerOptionsKey]).toMatchObject({
+      thinking: { type: 'enabled' },
+      reasoningEffort: 'high'
+    })
+  })
+
   it('carries the AiHubMix Gemini provider-options namespace from endpoint resolution into translation', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: {

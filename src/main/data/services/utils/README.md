@@ -183,7 +183,9 @@ regex revalidation, bounded offset scanning, and next-cursor assembly.
 - The utility uses a quoted trigram `MATCH` for a contiguous fragment of at
   least three code points whose case SQLite can match. For other terms, or
   when the fragment covers only part of a term, it checks the full literal
-  with the same Unicode-aware regex used for snippets. Callers combine the
+  against the Markdown-stripped text with the same Unicode-aware regex used
+  for snippets. Terms containing `%` or `_` use that character to select
+  candidates before checking the visible text. Callers combine the
   conditions with `AND`.
 
 **Design boundaries:**
