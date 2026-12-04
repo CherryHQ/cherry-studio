@@ -27,6 +27,8 @@ export interface AgentRightPanelResolvedInstance {
 
 export interface AgentRightPanelSlotContribution extends SlotContributionBase {
   readonly widthPreset?: RightPanePublicWidthPreset
+  readonly icon?: ComponentType<{ readonly className?: string }>
+  readonly titleKey?: string
   readonly resolve: (scope: AgentSessionScope) => AgentRightPanelResolvedInstance | null
   readonly component: ComponentType<{
     readonly active: boolean
