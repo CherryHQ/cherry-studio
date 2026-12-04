@@ -178,6 +178,7 @@ interface AgentChatProps {
   onSessionPaneOpenChange?: (open: boolean) => void
   sessionPaneUserOpenIntentSeq?: number
   composerLaunchOptions?: AgentComposerLaunchOptions
+  hideRightPane?: boolean
 }
 
 interface AgentChatLayoutProps {
@@ -209,6 +210,7 @@ interface AgentChatLayoutProps {
   rightPanelDefaultOpen?: boolean
   onRightPanelOpenChange?: (open: boolean) => void
   rightPanelUserOpenIntentSeq?: number
+  hideRightPane?: boolean
   sessionSnapshot: AgentSessionEntity | null
   sidePanel?: ReactNode
   topBar?: ReactNode
@@ -249,7 +251,8 @@ const AgentChat = ({
   sessionPaneOpen,
   onSessionPaneOpenChange,
   sessionPaneUserOpenIntentSeq,
-  composerLaunchOptions
+  composerLaunchOptions,
+  hideRightPane = false
 }: AgentChatProps) => {
   const { t } = useTranslation()
   const [messageStyle] = usePreference('chat.message.style')
@@ -657,11 +660,12 @@ const AgentChat = ({
     rightPanelDefaultOpen: sessionPaneOpen,
     onRightPanelOpenChange: onSessionPaneOpenChange,
     rightPanelUserOpenIntentSeq: sessionPaneUserOpenIntentSeq,
+    hideRightPane,
     paneManualToggle,
     sessionSnapshot,
     sidePanel,
     topBar: conversationToolbar ?? topBar,
-    topRightTool: rightPaneTools
+    topRightTool: hideRightPane ? undefined : rightPaneTools
   }
 
   return (
@@ -1046,6 +1050,7 @@ function AgentChatLayout({
   rightPanelDefaultOpen,
   onRightPanelOpenChange,
   rightPanelUserOpenIntentSeq,
+  hideRightPane = false,
   paneManualToggle,
   sessionSnapshot,
   sidePanel,
@@ -1081,7 +1086,7 @@ function AgentChatLayout({
       agentAvatar={
         activeAgent ? getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc) : undefined
       }
-      present={!centerSurface}
+      present={!centerSurface && !hideRightPane}
       revealRequest={resourcePaneRevealRequest}>
       <ConversationShell
         className={className}
@@ -1103,7 +1108,7 @@ function AgentChatLayout({
           </AgentRightPane.DetailsLayout>
         }
         sidePanel={sidePanel}
-        rightPane={<AgentRightPane.Viewport />}
+        rightPane={hideRightPane ? undefined : <AgentRightPane.Viewport />}
         centerId={centerSurface?.id}
         centerRef={centerSurface?.ref}
         centerClassName={centerClassName}
