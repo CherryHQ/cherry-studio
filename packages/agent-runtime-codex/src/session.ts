@@ -229,7 +229,7 @@ export class CodexSession {
     const skills = await this.skills.list(refresh)
     const commands: CodexCommand[] = []
     for (const { name, description } of skills.values()) {
-      if (!this.command(name)) commands.push({ name, description, argumentHint: '', builtin: false })
+      if (!this.command(name)) commands.push({ name, description, argumentHint: '', builtin: false, skill: true })
     }
     return commands
   }

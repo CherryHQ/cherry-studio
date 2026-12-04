@@ -508,6 +508,7 @@ agent_servers:
   })
 
   it('provides bundled Git as a last fallback without injecting managed state into system CLIs', async () => {
+    inventory.isWin = true
     inventory.bundledGitDir = 'C:\\Cherry\\MinGit\\cmd'
     installSystemCommands('codex')
     const result = await resolveLocalAgentLaunch(config)

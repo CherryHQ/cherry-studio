@@ -6,6 +6,7 @@ import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -20,6 +21,7 @@ import { dataApiService } from '@data/DataApiService'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
+import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
@@ -58,6 +60,7 @@ type SpeedControlProps = ComponentProps<typeof ModelSpeedControlModule.ModelSpee
   >
 
 const mocks = vi.hoisted(() => ({
+  translate: undefined as ((key: string, fallback?: string) => string) | undefined,
   contextUsageFormat: undefined as ContextUsageDisplayFormat | undefined,
   quotaExhaustion: null as CherryCloudQuotaExhaustion | null,
   exhaustedTargets: new Set<string>(),
@@ -81,9 +84,6 @@ const mocks = vi.hoisted(() => ({
   createInternalEntry: vi.fn(),
   getPhysicalPath: vi.fn(),
   ipcApiRequest: vi.fn(),
-  timeoutCallbacks: new Map<string, () => void>(),
-  setTimeoutTimer: vi.fn(),
-  clearTimeoutTimer: vi.fn(),
   updateAgent: vi.fn(),
   updateModel: vi.fn(),
   updateSession: vi.fn(),
@@ -743,18 +743,11 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
   }
 }))
 
-vi.mock('@renderer/hooks/useTimer', () => ({
-  useTimer: () => ({
-    setTimeoutTimer: mocks.setTimeoutTimer,
-    clearTimeoutTimer: mocks.clearTimeoutTimer
-  })
-}))
-
 vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactI18nextModule>()
   // Real i18next returns a referentially stable `t`; keep it stable here so memoized
   // consumers (e.g. the @ mention suggestion source) don't churn across rerenders.
-  const t = (key: string) => key
+  const t = (key: string, fallback?: string) => mocks.translate?.(key, fallback) ?? key
   return {
     ...actual,
     useTranslation: () => ({ t, i18n: { resolvedLanguage: 'en-US' } })
@@ -833,6 +826,7 @@ const originalFetch = globalThis.fetch
 
 describe('AgentComposer', () => {
   beforeEach(() => {
+    mocks.translate = undefined
     mocks.contextUsageFormat = getDefaultValue('chat.input.context_usage_format')
     mocks.quotaExhaustion = null
     mocks.exhaustedTargets.clear()
@@ -935,16 +929,6 @@ describe('AgentComposer', () => {
         )
       }
     )
-    mocks.timeoutCallbacks.clear()
-    mocks.setTimeoutTimer.mockReset()
-    mocks.setTimeoutTimer.mockImplementation((key: string, callback: () => void) => {
-      mocks.timeoutCallbacks.set(key, callback)
-      return () => mocks.clearTimeoutTimer(key)
-    })
-    mocks.clearTimeoutTimer.mockReset()
-    mocks.clearTimeoutTimer.mockImplementation((key: string) => {
-      mocks.timeoutCallbacks.delete(key)
-    })
     window.api = {
       ...window.api,
       file: {
@@ -2856,6 +2840,64 @@ describe('AgentComposer', () => {
     }
   )
 
+  it('sends a completed Antigravity Skill as one user message and recalls the original input', async () => {
+    seedInputHistory(['previous message'])
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('session-1'), [
+      {
+        name: 'poteto-mode',
+        description: 'Apply the workspace skill',
+        argumentHint: '',
+        skill: true
+      }
+    ])
+    mocks.ipcApiRequest.mockResolvedValue({ accepted: false, submitAsMessage: true })
+    mocks.sendMessage.mockResolvedValue(undefined)
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        resolvedAgent={{
+          ...createControlledAgent(),
+          type: 'local',
+          localRuntime: { presetId: 'antigravity-acp', enabled: true, args: [], env: {}, providerId: 'antigravity-acp' }
+        }}
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+
+    const text = '/poteto-mode  review changes'
+    const token = {
+      id: 'skill:/poteto-mode',
+      kind: 'skill' as const,
+      label: 'poteto-mode',
+      promptText: '/poteto-mode',
+      index: 0,
+      textOffset: 0
+    }
+    act(() => {
+      mocks.surfaceProps?.onTextChange(text)
+      mocks.surfaceProps?.onTokensChange([token])
+    })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text, tokens: [token] })
+    })
+
+    expect(mocks.sendMessage).toHaveBeenCalledExactlyOnceWith(
+      { text },
+      expect.objectContaining({
+        body: expect.objectContaining({
+          userMessageParts: [
+            { type: 'text', text, providerMetadata: { cherry: { composer: { version: 1, tokens: [token] } } } }
+          ]
+        })
+      })
+    )
+    expect(MockUseCacheUtils.getPersistCacheValue('ui.composer.input_history')).toEqual([text, 'previous message'])
+    expect(mocks.surfaceProps?.text).toBe('')
+  })
+
   it('configures command completion at composer mount before the first agent catalog resolves', () => {
     const props = {
       agentId: 'agent-1',
@@ -2870,6 +2912,76 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.agentSlashCommands?.find(({ command }) => command === '/goal')?.subcommands).toContain(
       'pause'
     )
+  })
+
+  describe('slash command descriptions', () => {
+    const props = {
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      sendMessage: mocks.sendMessage,
+      stop: mocks.stop,
+      isStreaming: false
+    }
+    const usage = { name: 'usage', description: 'Show session token usage', argumentHint: '', builtin: true }
+    const securityReview = {
+      name: 'security-review',
+      description: 'Review pending changes',
+      argumentHint: '',
+      builtin: true
+    }
+
+    beforeEach(async () => {
+      const chinese = createInstance()
+      await chinese.init({ lng: 'zh-CN', keySeparator: false, resources: { 'zh-CN': { translation: zhCn } } })
+      mocks.translate = (key, fallback) => chinese.t(key, { defaultValue: fallback ?? key })
+    })
+
+    it('localizes the Pi builtin fallback before the session catalog arrives', () => {
+      render(<AgentComposer {...props} resolvedAgent={{ ...createControlledAgent(), type: 'pi' }} />)
+
+      expect(mocks.surfaceProps?.agentSlashCommands).toContainEqual(
+        expect.objectContaining({
+          command: '/compact',
+          description: zhCn['chat.input.slash_commands.commands.compact']
+        })
+      )
+    })
+
+    it.each(['pi', 'claude-code'] as const)('localizes mapped %s builtins and keeps custom descriptions', (type) => {
+      const customCommands = [
+        { name: 'deploy', description: 'Deploy the app', argumentHint: '' },
+        { name: 'clear', description: 'Clear project files', argumentHint: '' },
+        { name: 'clear', description: 'Clear local build output', argumentHint: '', builtin: false }
+      ]
+      MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('session-1'), [
+        usage,
+        securityReview,
+        ...customCommands
+      ])
+      render(<AgentComposer {...props} resolvedAgent={{ ...createControlledAgent(), type }} />)
+
+      expect(mocks.surfaceProps?.agentSlashCommands).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ command: '/usage', description: '显示会话成本、套餐用量上限与活动统计' }),
+          expect.objectContaining({
+            command: '/security-review',
+            description: zhCn['chat.input.slash_commands.commands.security_review']
+          }),
+          ...customCommands.map(({ name, description }) =>
+            expect.objectContaining({ command: `/${name}`, description })
+          )
+        ])
+      )
+    })
+
+    it.each(['local', undefined] as const)('keeps builtin catalog text when the runtime is %s', (type) => {
+      MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('session-1'), [usage])
+      render(<AgentComposer {...props} resolvedAgent={type ? { ...createControlledAgent(), type } : undefined} />)
+
+      expect(mocks.surfaceProps?.agentSlashCommands).toContainEqual(
+        expect.objectContaining({ command: '/usage', description: usage.description })
+      )
+    })
   })
 
   it.each([
@@ -3270,41 +3382,6 @@ describe('AgentComposer', () => {
 
       await waitFor(() => expect(mocks.surfaceProps?.text).toBe(`Already here\n${handedOver.text}`))
     })
-  })
-
-  it('preserves a recalled draft after pending post-send tasks run', async () => {
-    seedInputHistory(['history entry'])
-    mocks.getDraft.mockImplementation(() => ({
-      text: mocks.surfaceProps?.text ?? '',
-      tokens: []
-    }))
-    mocks.sendMessage.mockResolvedValue(undefined)
-
-    render(
-      <AgentComposer
-        agentId="agent-1"
-        sessionId="session-1"
-        sendMessage={mocks.sendMessage}
-        stop={mocks.stop}
-        isStreaming={false}
-      />
-    )
-
-    act(() => mocks.surfaceProps?.onTextChange('agent says hi'))
-    await act(async () => {
-      await mocks.surfaceProps?.onSendDraft({ text: 'agent says hi', tokens: [] })
-    })
-
-    act(() => {
-      expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true)
-    })
-    // The successful send is now the newest history entry, so ArrowUp recalls it first.
-    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('agent says hi'))
-
-    await act(async () => {
-      for (const callback of [...mocks.timeoutCallbacks.values()]) callback()
-    })
-    expect(mocks.surfaceProps?.text).toBe('agent says hi')
   })
 
   it('clears agent files while previewing plain-text history and restores the entry draft files', async () => {
@@ -6140,6 +6217,7 @@ describe('AgentComposer', () => {
     MockUseCacheUtils.setSharedCacheValue('agent.session.runtime_controls.session-1', {
       generation: 'generation-1',
       compact: false,
+      compactionSummary: 'available',
       durableFollowUp: true
     })
     render(
@@ -6419,7 +6497,6 @@ describe('AgentComposer', () => {
       },
       86400000
     )
-    expect(mocks.timeoutCallbacks.has('agentComposerSendMessage')).toBe(false)
     expect(toast.errorFromException).not.toHaveBeenCalled()
   })
 

@@ -9,6 +9,7 @@
     "@shadcn/lint",
     "./scripts/lint/copy.mjs",
     "./scripts/lint/scroll-area.mjs",
+    "./scripts/lint/ui-composition.mjs",
     "./scripts/lint/import-layout.mjs",
     "./scripts/lint/native-platform.mjs",
     "./scripts/lint/incremental-projection.mjs"
@@ -41,6 +42,22 @@
       }
     },
     {
+      "files": ["src/renderer/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$",
+                "message": "Renderer code must not import internal harness checkpoint schemas."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["src/renderer/pages/code/**/*.{ts,tsx}", "src/shared/ai/localAgent.ts"],
       "rules": {
         "no-restricted-imports": [
@@ -50,6 +67,10 @@
               {
                 "regex": "^@cherrystudio/agent-runtime-[^/]+(?:$|/(?:launcher|app-server-client|installer|terminal|v1|v2)(?:/|$))",
                 "message": "Use the package's browser-safe /cli declarations."
+              },
+              {
+                "regex": "(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$",
+                "message": "Renderer code must not import internal harness checkpoint schemas."
               }
             ]
           }
@@ -89,6 +110,80 @@
               {
                 "group": ["@agentclientprotocol/sdk", "@agentclientprotocol/sdk/**"],
                 "message": "Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks."
+              },
+              {
+                "regex": "(?:^|/)verifiedStorageUnlink(?:\\.[cm]?[jt]s)?$",
+                "message": "Physical storage unlink requires a VerifiedStorageReclaim proof inside orphan sweep or driver autoGC."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/main/ai/agents/agentOrphanSweep.ts",
+        "src/main/ai/runtime/piDurable/PiDurableRuntimeDriver.ts",
+        "src/main/ai/runtime/registerDrivers.ts",
+        "src/main/**/__tests__/*.test.ts",
+        "src/main/**/*.test.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@agentclientprotocol/sdk", "@agentclientprotocol/sdk/**"],
+                "message": "Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/main/data/services/AgentSessionService.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@agentclientprotocol/sdk", "@agentclientprotocol/sdk/**"],
+                "message": "Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks."
+              },
+              {
+                "regex": "(?:^|/)verifiedStorageUnlink(?:\\.[cm]?[jt]s)?$",
+                "message": "Physical storage unlink requires a VerifiedStorageReclaim proof inside orphan sweep or driver autoGC."
+              },
+              {
+                "regex": "(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$",
+                "message": "AgentSessionService must not query harness checkpoint internals directly."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/main/data/services/AgentSessionMessageService.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@agentclientprotocol/sdk", "@agentclientprotocol/sdk/**"],
+                "message": "Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks."
+              },
+              {
+                "regex": "(?:^|/)verifiedStorageUnlink(?:\\.[cm]?[jt]s)?$",
+                "message": "Physical storage unlink requires a VerifiedStorageReclaim proof inside orphan sweep or driver autoGC."
+              },
+              {
+                "regex": "^@main/ai/runtime(?:/|$)",
+                "message": "AgentSessionMessageService stays decoupled from runtime drivers."
               }
             ]
           }
@@ -416,6 +511,39 @@
       ],
       "rules": {
         "cherry-scroll-area/no-container-padding": "error",
+        "cherry-ui/dropdown-consistent-inset": "error",
+        "cherry-ui/no-dark-variant-shadowing": "error",
+        "cherry-ui/no-header-in-setting-group": "error",
+        "cherry-ui/no-popover-menu": "error",
+        "shadcn/no-restyle": [
+          "error",
+          {
+            "allow": ["*"],
+            "componentImports": ["^@renderer/components/SettingsPrimitives$"],
+            "contracts": [
+              {
+                "pattern": "^(?:DropdownMenu|ContextMenu)(?:Content|SubContent)$",
+                "deny": ["rounded-*", "shadow-*", "border-*", "bg-*", "p-*", "px-*", "py-*"],
+                "message": "Menu surface radius, shadow, border, background, and padding are owned by @cherrystudio/ui. Keep consumer classes limited to layout sizing (e.g. w-*, min-w-*, max-h-*)."
+              },
+              {
+                "pattern": "^Switch$",
+                "deny": ["bg-*", "rounded-*", "border-*", "h-*", "w-*", "size-*"],
+                "message": "Switch visual styling and dimensions are owned by @cherrystudio/ui. Use the `size` prop instead of restyling via className."
+              },
+              {
+                "pattern": "^SettingsPageHeader$",
+                "deny": ["bg-*", "border-*", "rounded-*", "shadow-*", "p-*", "px-*", "py-*", "text-*", "font-*"],
+                "message": "SettingsPageHeader alignment, padding, and typography are owned by SettingsPrimitives. Do not restyle via className."
+              },
+              {
+                "pattern": "^SettingTitle$",
+                "deny": ["bg-*", "border-*", "rounded-*", "p-*", "px-*", "py-*", "text-*", "font-*"],
+                "message": "SettingTitle typography, color, and padding are owned by SettingsPrimitives. Keep className limited to layout alignment (e.g. justify-start, gap-*)."
+              }
+            ]
+          }
+        ],
         "shadcn/no-raw-colors": ["off", { "allow": ["outline-dot", "outline-text"] }],
         "shadcn/no-unknown-classes": [
           "off",

@@ -89,7 +89,7 @@ async function importHistory(sessionId: string): Promise<void> {
       queuedMessages.push(row)
       continue
     }
-    const anchor = RuntimeForkAnchorSchema.safeParse(row.data.runtimeAnchor)
+    const anchor = RuntimeForkAnchorSchema.safeParse(history.checkpoints[row.id])
     boundaryExclusions = new Set(anchor.data?.excludedMessageIds ?? [])
     if (row.status !== 'success' && !anchor.success) {
       for (const message of queuedMessages) {
@@ -149,7 +149,7 @@ async function importHistory(sessionId: string): Promise<void> {
         excludedMessageIds: [
           ...new Set([
             ...excludedMessageIds,
-            ...(RuntimeForkAnchorSchema.safeParse(row.data.runtimeAnchor).data?.excludedMessageIds ?? [])
+            ...(RuntimeForkAnchorSchema.safeParse(history.checkpoints[row.id]).data?.excludedMessageIds ?? [])
           ])
         ]
       })

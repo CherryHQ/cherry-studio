@@ -1329,7 +1329,7 @@ describe('desktop Pi root connection', () => {
       await done(first.events)
       const answer = messages.saveMessage({
         sessionId: input.sessionId,
-        runtimeResumeToken: original.nativeThreadId!,
+        contextId: original.id,
         message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Notebook saved' }] } }
       })
       await first.connection.close()
@@ -1398,7 +1398,7 @@ describe('desktop Pi root connection', () => {
     const original = contexts.context(first.connection.contextId!)
     const answer = messages.saveMessage({
       sessionId: input.sessionId,
-      runtimeResumeToken: original.nativeThreadId!,
+      contextId: original.id,
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Hello world' }] } }
     })
     await first.connection.close()
@@ -1410,20 +1410,21 @@ describe('desktop Pi root connection', () => {
     dbh.db.transaction((tx) => contexts.detachBranchTx(tx, original.id))
 
     const restored = await connect(true)
-    expect(contexts.context(restored.connection.contextId!).nativeThreadId).toBe(original.nativeThreadId)
+    expect(restored.connection.contextId).not.toBe(original.id)
     const next = message('What should you remember?')
-    expect(await readSessionHistory(input.sessionId, next.id, restored.connection.contextId)).toBeUndefined()
-    await restored.connection.send({ message: next })
+    const context = await readSessionHistory(input.sessionId, next.id, restored.connection.contextId)
+    expect(context).toBeDefined()
+    await restored.connection.send({ message: next, context })
     await done(restored.events)
     expect(JSON.stringify(script.calls[1].messages)).toContain('Remember the blue notebook')
-    expect(nativeFiles()).toHaveLength(1)
+    expect(nativeFiles()).toHaveLength(2)
   })
 
   it('never initializes a missing file for a prepared but unresolved submission', async () => {
     const user = message('uncertain dispatch')
     const context = preparePiBranch(input.sessionId)
     prepareNativeSubmission(input.sessionId, user.id, context.id)
-    expect(context.bindingState).toBe('pending')
+    expect(context.status).toBe('pending')
     await expect(new PiRuntimeConnection(input).start()).resolves.toMatchObject({
       status: 'native-context-unavailable',
       reason: 'Pi session history is missing'
@@ -1434,7 +1435,7 @@ describe('desktop Pi root connection', () => {
   it('keeps a primed owner idle and permits reopen before any input has created a native file', async () => {
     const first = await connect()
     expect(first.connection.retainWhileIdle).toBe(true)
-    expect(preparePiBranch(input.sessionId).bindingState).toBe('pending')
+    expect(preparePiBranch(input.sessionId).status).toBe('pending')
     await first.connection.close()
     const next = await connect()
     expect(nativeFiles()).toEqual([])
@@ -1577,6 +1578,7 @@ describe('desktop Pi root connection', () => {
   })
 
   it('compacts through the Pi facet without replaying history or creating a second user input', async () => {
+    setScript([assistantReply('First answer'), assistantReply('Second answer'), assistantReply('Retained Pi facts')])
     mocks.binding.mockImplementation(async () => ({
       ...(await createTestBinding({
         model: MODEL,
@@ -1590,7 +1592,10 @@ describe('desktop Pi root connection', () => {
     await connection.send({ message: message('another fact') })
     await expect.poll(() => events.filter((event) => event.type === 'turn-complete')).toHaveLength(2)
     const before = events.length
-    await expect(connection.compact!('keep the important facts')).resolves.toMatchObject({ status: 'confirmed' })
+    await expect(connection.compact!('keep the important facts')).resolves.toMatchObject({
+      status: 'confirmed',
+      value: { summary: expect.stringContaining('Retained Pi facts') }
+    })
     expect(events.slice(before).filter((event) => event.type === 'error' || event.type === 'turn-complete')).toEqual([])
     expect(text(events.slice(before))).toBe('')
     expect(JSON.stringify(script.calls.at(-1)!.messages)).toContain('keep the important facts')

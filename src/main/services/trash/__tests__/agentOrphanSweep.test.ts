@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vite
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { PiRuntimeDriver } from '@main/ai/runtime/pi/PiRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -93,15 +94,27 @@ describe('sweepAgentOrphans', () => {
     await dbh.db
       .insert(agentSessionTable)
       .values({ id: sessionId, agentId: null, name: sessionId, workspaceId: `ws-${sessionId}`, orderKey: 'a0' })
+    const ctx = dbh.db
+      .insert(agentSessionContextTable)
+      .values({
+        sessionId,
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: `/tmp/${sessionId}` },
+        nativeThreadId: resumeToken,
+        status: 'active'
+      })
+      .returning()
+      .get()
+    const msgId = `msg-${sessionId}`
     insertAgentSessionMessages(dbh.db, {
       parentId: seedSessionRoot(dbh.db, sessionId),
-      id: `msg-${sessionId}`,
+      id: msgId,
       sessionId,
+      contextId: ctx.id,
       role: 'user',
       data: { parts: [{ type: 'text', text: 'hi' }] },
       searchableText: 'hi',
-      status: 'success',
-      runtimeResumeToken: resumeToken
+      status: 'success'
     })
   }
 
