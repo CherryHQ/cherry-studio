@@ -46,6 +46,7 @@
   "inbox.category.assigned": "나에게 할당됨",
   "inbox.category.authored": "내가 생성함",
   "inbox.category.mentioned": "나를 언급함",
+  "inbox.category.other": "기타",
   "inbox.category.review_requested": "리뷰 요청됨",
   "inbox.checkout": "체크아웃",
   "inbox.checks_passed_summary": "{{total}}개 중 {{passed}}개 통과",

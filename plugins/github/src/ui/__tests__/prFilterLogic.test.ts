@@ -71,14 +71,15 @@ describe('prFilterLogic', () => {
     })
   ]
 
-  it('extracts sorted author, label, and repository facets with counts', () => {
-    const facets = extractPrFilterFacets(sample)
+  it('extracts sorted author, label, and repository facets with counts and preserves extra repos', () => {
+    const facets = extractPrFilterFacets(sample, ['1lck/empty-repo', 'CherryHQ/cherry-studio'])
     expect(facets.authors.map((a) => `${a.login}:${a.count}`)).toEqual(['1lck:2', 'WhiteZeek:1'])
     expect(facets.labels.map((l) => `${l.name}:${l.count}`)).toEqual(['bug:2', 'feature:1', 'ready-to-merge:1'])
     expect(facets.repos.map((r) => `${r.nameWithOwner}:${r.count}`)).toEqual([
       '1lck/Lithe-IDEA:1',
       '1lck/viff:1',
-      'CherryHQ/cherry-studio:1'
+      'CherryHQ/cherry-studio:1',
+      '1lck/empty-repo:0'
     ])
   })
 

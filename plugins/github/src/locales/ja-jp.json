@@ -46,6 +46,7 @@
   "inbox.category.assigned": "自分に割り当て",
   "inbox.category.authored": "自分が作成",
   "inbox.category.mentioned": "メンション",
+  "inbox.category.other": "その他",
   "inbox.category.review_requested": "レビュー依頼",
   "inbox.checkout": "チェックアウト",
   "inbox.checks_passed_summary": "{{total}} 件中 {{passed}} 件成功",

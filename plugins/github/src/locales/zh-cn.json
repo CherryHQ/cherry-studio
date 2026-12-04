@@ -46,6 +46,7 @@
   "inbox.category.assigned": "指派给我的",
   "inbox.category.authored": "我创建的",
   "inbox.category.mentioned": "提及我的",
+  "inbox.category.other": "其他",
   "inbox.category.review_requested": "待我审查的",
   "inbox.checkout": "检出",
   "inbox.checks_passed_summary": "{{total}} 个中有 {{passed}} 个通过",

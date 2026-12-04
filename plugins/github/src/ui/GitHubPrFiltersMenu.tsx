@@ -458,7 +458,9 @@ export function GitHubPrFiltersMenu({
                 <DropdownMenuRadioItem key={repo.nameWithOwner} value={repo.nameWithOwner} className="gap-2 text-xs">
                   <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate">{repo.nameWithOwner}</span>
-                  <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{repo.count}</span>
+                  {repo.count > 0 && (
+                    <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{repo.count}</span>
+                  )}
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
