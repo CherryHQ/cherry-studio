@@ -17,6 +17,7 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { LocalAgentConfiguration, LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
@@ -189,7 +190,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       return localBindingMatches(
         this.target,
         agentProviderService.getBinding(this.input.agentId),
-        this.config.browserControl
+        this.config.browserControl,
+        agentSessionService.getLocalModel(this.input.sessionId)
       )
     }
     const nativeId = this.context?.nativeThreadId ?? undefined
@@ -497,7 +499,14 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     if (headless !== Boolean(this.input.headless) || this.closing) return 'rebuild'
     const current = agentProviderService.getBinding(this.input.agentId)
     if (!current?.enabled) return this.handle?.claude.state().active ? 'rebuild' : 'invalid'
-    return localBindingMatches(this.target, current, this.config.browserControl) ? 'current' : 'rebuild'
+    return localBindingMatches(
+      this.target,
+      current,
+      this.config.browserControl,
+      agentSessionService.getLocalModel(this.input.sessionId)
+    )
+      ? 'current'
+      : 'rebuild'
   }
 
   cancelStartup() {

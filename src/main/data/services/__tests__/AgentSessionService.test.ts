@@ -15,7 +15,9 @@ import { jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
+import { agentSessionForkService } from '@data/services/AgentSessionForkService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
@@ -2316,5 +2318,123 @@ describe('task session ownership migration', () => {
     expect(dbh.sqlite.prepare('SELECT count(*) AS count FROM agent_session').get()).toEqual({ count: 4 })
     expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
     expect(dbh.sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
+  })
+})
+
+describe('AgentSessionService local session models', () => {
+  const dbh = setupTestDatabase()
+
+  beforeEach(() => {
+    ;(application.get('DbService').withWriteTx as Mock).mockImplementation((fn) => dbh.db.transaction(fn as never))
+  })
+
+  afterEach(() => {
+    ;(application.get('DbService').withWriteTx as Mock).mockReset()
+  })
+
+  it('enforces localModel invariants, prevents placeholder reuse, clears on reassign, and preserves on fork', () => {
+    dbh.db
+      .insert(agentTable)
+      .values([
+        { id: 'local-a', type: 'local', name: 'Local A', instructions: '', model: null, orderKey: 'a0' },
+        { id: 'local-b', type: 'local', name: 'Local B', instructions: '', model: null, orderKey: 'a1' },
+        { id: 'regular-a', type: 'claude-code', name: 'Regular A', instructions: '', model: null, orderKey: 'a2' }
+      ])
+      .run()
+    agentProviderService.setBindingTx(dbh.db, 'local-a', { presetId: 'codex', enabled: true, args: [], env: {} })
+    agentProviderService.setBindingTx(dbh.db, 'local-b', { presetId: 'cursor', enabled: true, args: [], env: {} })
+    const workspace = dbh.db.transaction((tx) =>
+      agentWorkspaceService.findOrCreateByPathTx(tx, path.join('/tmp', 'local-session-invariants'))
+    )
+
+    expect(() =>
+      dbh.db.transaction((tx) =>
+        agentSessionService.createTx(
+          tx,
+          crypto.randomUUID(),
+          { agentId: 'regular-a', name: 'bad', workspace: { type: 'user', workspaceId: workspace.id } },
+          'conversation',
+          Date.now(),
+          null,
+          { kind: 'native', modelId: 'gpt-5' }
+        )
+      )
+    ).toThrow(/Only local agent sessions/)
+    expect(() =>
+      dbh.db.transaction((tx) =>
+        agentSessionService.createTx(tx, crypto.randomUUID(), {
+          agentId: 'local-a',
+          name: 'bad',
+          model: 'openai::gpt-5',
+          workspace: { type: 'user', workspaceId: workspace.id }
+        })
+      )
+    ).toThrow(/provider model override/)
+    expect(() =>
+      dbh.db.transaction((tx) =>
+        agentSessionService.createTx(
+          tx,
+          crypto.randomUUID(),
+          { agentId: 'local-a', name: 'bad', workspace: { type: 'user', workspaceId: workspace.id } },
+          'conversation',
+          Date.now(),
+          null,
+          { kind: 'native-default' }
+        )
+      )
+    ).toThrow(/Invalid local session model override/)
+
+    const pinnedId = crypto.randomUUID()
+    dbh.db.transaction((tx) =>
+      agentSessionService.createTx(
+        tx,
+        pinnedId,
+        { agentId: 'local-a', name: '', workspace: { type: 'user', workspaceId: workspace.id } },
+        'conversation',
+        Date.now(),
+        null,
+        { kind: 'native', modelId: 'gpt-5.3-codex' }
+      )
+    )
+    expect(agentSessionService.getLocalModel(pinnedId)).toEqual({ kind: 'native', modelId: 'gpt-5.3-codex' })
+
+    const reused = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+      agentId: 'local-a',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    expect(reused.created).toBe(true)
+    expect(reused.session.id).not.toBe(pinnedId)
+
+    const msg = agentSessionMessageService.saveMessage({
+      sessionId: pinnedId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'fork point' }] } }
+    })
+    const forkedId = crypto.randomUUID()
+    const source = agentSessionForkService.read(pinnedId, msg.id)
+    const forkedMessages = source.messages.map((row) => ({
+      ...row,
+      id: crypto.randomUUID(),
+      sessionId: forkedId,
+      replyId: null,
+      partIds: row.partIds?.map(() => crypto.randomUUID()) ?? []
+    }))
+    dbh.db.transaction((tx) =>
+      agentSessionForkService.commitTx(tx, {
+        targetSessionId: forkedId,
+        createdAt: Date.now(),
+        source,
+        excludedIds: [],
+        messageId: msg.id,
+        messages: forkedMessages,
+        contexts: source.contexts.map((context) => ({
+          ...context,
+          nativeThreadId: context.nativeThreadId ?? 'native-1'
+        }))
+      })
+    )
+    expect(agentSessionService.getLocalModel(forkedId)).toEqual({ kind: 'native', modelId: 'gpt-5.3-codex' })
+
+    agentSessionService.update(pinnedId, { agentId: 'local-b' })
+    expect(agentSessionService.getLocalModel(pinnedId)).toBeUndefined()
   })
 })

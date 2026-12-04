@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-remote-local-agent-model-selection.md
+2026-12-04-remote-local-agent-model-selection.md: 488ed11edf2b24c7593fbaf1aac6584c1abff9ff
+2026-12-04-remote-local-agent-model-selection.zh.md: e87b3eede089af64d23a9f748082e11a1dfaff80
