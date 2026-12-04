@@ -122,6 +122,7 @@
       "/settings/skills/$skillId",
       "/app/mini-app",
       "/app/paintings",
+      "/app/plugins/$pluginId/$pageId",
       "/settings/mcp/settings/$serverId"
     ]
   },
