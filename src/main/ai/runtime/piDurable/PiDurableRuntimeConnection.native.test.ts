@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import { copyJson } from '@earendil-works/chord/json'
 import {
   createAssistantMessageEventStream,
   createModels,
@@ -17,7 +18,9 @@ import {
   createRegistry,
   createSession,
   Harness,
-  type ConversationId
+  InboxDoc,
+  type ConversationId,
+  type InboxState
 } from '@earendil-works/pi-durable'
 import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider } from '@opentelemetry/sdk-trace-base'
@@ -3101,13 +3104,15 @@ describe('desktop Pi Durable connection', () => {
     expect(events.filter((event) => event.type === 'error')).toEqual([])
   })
 
-  const finishedChild = async () => {
+  const finishedChild = async (childReply?: ReturnType<typeof gate>) => {
     let root = ''
     let childRuns = 0
     script = respondingModel((call) => {
       root ||= call.sessionId!
-      if (call.sessionId !== root)
-        return assistantReply(childRuns++ === 0 ? 'child first answer' : 'child continued answer')
+      if (call.sessionId !== root) {
+        const reply = assistantReply(childRuns++ === 0 ? 'child first answer' : 'child continued answer')
+        return childReply ? childReply.wait(reply) : reply
+      }
       if (!call.messages.some((entry) => entry.role === 'toolResult'))
         return assistantReply(
           [
@@ -3142,6 +3147,79 @@ describe('desktop Pi Durable connection', () => {
     await connection.messageChild(view.snapshot().contextId, 'continue research')
     await expect.poll(() => updates.join(), CHILD_WAIT).toContain('child continued answer')
   })
+
+  it('waits for the final flush of a releasing child before draining writes', async () => {
+    const flushing = gate()
+    const stop = ChildThreadProjection.prototype.stop
+    let flushed = false
+    vi.spyOn(ChildThreadProjection.prototype, 'stop').mockImplementationOnce(
+      async function (this: ChildThreadProjection) {
+        await flushing.wait(undefined)
+        await stop.call(this)
+        flushed = true
+      }
+    )
+    let draining: Promise<void>
+    let outcome: string
+    try {
+      const connection = await finishedChild()
+      await flushing.reached
+      expect([...connection['children'].values()].map(({ state }) => state)).toEqual(['releasing'])
+      draining = connection.drainChildWrites()
+      outcome = await drainOutcome(draining)
+    } finally {
+      flushing.open()
+    }
+    expect(outcome).toBe('still waiting for native writes')
+    expect(await drainOutcome(draining)).toBe('drained')
+    expect(flushed).toBe(true)
+  }, 20_000)
+
+  it('waits for archive acknowledgement when a child starts releasing during projection drain', async () => {
+    const reply = gate()
+    const terminal = gate()
+    const acknowledgement = gate()
+    let connection: PiDurableRuntimeConnection
+    let draining: Promise<void>
+    try {
+      connection = await finishedChild(reply)
+      const [child] = await connection['childResources']()
+      const facts = child.handle.durable.facts.bind(child.handle.durable)
+      vi.spyOn(child.handle.durable, 'facts').mockImplementation(async () => {
+        const result = await facts()
+        return result.live.idle && result.live.runEnd ? terminal.wait(result) : result
+      })
+      const owner = connection['access']!.owner
+      const acknowledgeChild = owner.acknowledgeChild.bind(owner)
+      vi.spyOn(owner, 'acknowledgeChild').mockImplementationOnce(async (...args) => {
+        await acknowledgement.wait(undefined)
+        await acknowledgeChild(...args)
+      })
+      const observation = child.projection['observation']!
+      const drain = observation.drain.bind(observation)
+      const started = Promise.withResolvers<void>()
+      vi.spyOn(observation, 'drain').mockImplementationOnce(() => {
+        started.resolve()
+        return drain()
+      })
+
+      reply.open()
+      expect(await drainOutcome(terminal.reached), 'terminal observation reached').toBe('drained')
+      draining = connection.drainChildWrites()
+      expect(await drainOutcome(started.promise), 'child observation drain started').toBe('drained')
+      expect([...connection['children'].values()].map(({ state }) => state)).toEqual(['attached'])
+      terminal.open()
+      expect(await drainOutcome(acknowledgement.reached), 'archive acknowledgement reached').toBe('drained')
+      expect([...connection['children'].values()].map(({ state }) => state)).toEqual(['releasing'])
+      expect(await drainOutcome(draining)).toBe('still waiting for native writes')
+    } finally {
+      reply.open()
+      terminal.open()
+      acknowledgement.open()
+    }
+    expect(await drainOutcome(draining)).toBe('drained')
+    expect(connection['children'].size).toBe(0)
+  }, 25_000)
 
   // Catches close skipping a finished child whose release flush failed while close waited for it.
   it('flushes a finished child on close after its release flush fails', async () => {
@@ -4034,44 +4112,102 @@ describe('desktop Pi Durable connection', () => {
     }
   }, 20_000)
 
-  it('completes the preceding reply while a queued edit waits, then opens one reply for the saved input', async () => {
+  function nativeInbox(connection: PiDurableRuntimeConnection) {
+    const id = Number(contexts.context(connection.contextId!).nativeThreadId) as ConversationId
+    return connection['runtime']!.durable.commit(
+      async (tx) => copyJson(await tx.doc(InboxDoc, id)) as InboxState,
+      BACKGROUND_CONTEXT
+    )
+  }
+
+  async function drainOutcome(draining: Promise<void>, timeoutMs = 5_000) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        draining.then(() => 'drained'),
+        new Promise<string>((resolve) => {
+          timer = setTimeout(() => resolve('still waiting for native writes'), timeoutMs)
+        })
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  it('drains after the preceding reply while a queued edit blocks two follow-ups', async () => {
     const held = answerByInput()
-    const { connection, events, handle } = await connect()
+    const { connection, events, handle, nativeInputs } = await connect()
     const first = message('first')
     await connection.send({ message: first })
     await held.reached
-    const queued = messages.saveMessage({
-      sessionId: input.sessionId,
-      stageFollowup: true,
-      message: { role: 'user', data: { parts: [{ type: 'text', text: 'original' }] } }
-    })
+    const [queued, behind] = ['original second', 'later second'].map((text) =>
+      messages.saveMessage({
+        sessionId: input.sessionId,
+        stageFollowup: true,
+        message: { role: 'user', data: { parts: [{ type: 'text', text }] } }
+      })
+    )
     const token = uuid()
     const editor = { id: 'editor', isLive: (id: string) => id === 'editor' }
+    let draining: Promise<void>
+    let inbox: Awaited<ReturnType<typeof nativeInbox>>
     try {
       await submitBusy(connection, 'followUp', queued)
+      await submitBusy(connection, 'followUp', behind)
       await expect(
         connection.changeFollowups({ type: 'begin-edit', inputId: queued.id, revision: 0, token }, undefined, editor)
       ).resolves.toBe(true)
+      inbox = await nativeInbox(connection)
+      expect(inbox.followUpsDeferred).toBeUndefined()
+      draining = connection.drainChildWrites()
+      expect(await drainOutcome(draining, 25)).toBe('still waiting for native writes')
     } finally {
       held.open()
     }
     await done(events)
+    expect(await drainOutcome(draining)).toBe('drained')
+    expect(await nativeInbox(connection)).toEqual({ ...inbox, followUpsDeferred: true })
     expect(script.calls).toHaveLength(1)
-    expect(handle.durable.followups()).toMatchObject([{ inputId: queued.id, editing: true }])
+    expect(handle.durable.followups()).toMatchObject([{ inputId: queued.id, editing: true }, { inputId: behind.id }])
 
+    const settled = connection['runtime']!.settled()
+    expect(await drainOutcome(settled, 25)).toBe('still waiting for native writes')
     const parts = [{ type: 'text' as const, text: 'edited second' }]
     await expect(
       connection.changeFollowups({ type: 'edit', inputId: queued.id, revision: 0, token, parts }, undefined, editor)
     ).resolves.toBe(true)
-    await expect.poll(() => events.filter(({ type }) => type === 'turn-complete').length).toBe(2)
+    expect(await drainOutcome(settled)).toBe('drained')
+    await connection.drainChildWrites()
+    for (const user of [queued, behind])
+      expect(nativeInputs.findLast(({ inputId }) => inputId === user.id)?.outcome).toBe('completed')
+    const handoff = events.findIndex(
+      (event) =>
+        event.type === 'native-run-complete' && event.nativeRun.inputs.some(({ inputId }) => inputId === queued.id)
+    )
+    expect(handoff).toBeGreaterThanOrEqual(0)
+    expect(
+      events
+        .filter((event) => event.type === 'turn-complete')
+        .map((event) => event.nativeRun?.inputs.map(({ inputId }) => inputId))
+    ).toEqual([[first.id], [behind.id]])
+    const lastComplete = events.findLastIndex((event) => event.type === 'turn-complete')
+    expect(lastComplete).toBeGreaterThan(handoff)
+    expect(events[lastComplete]).toMatchObject({
+      nativeRun: { inputs: [{ inputId: behind.id, outcome: 'completed' }] }
+    })
     expect(events.filter((event) => event.type === 'run-started').flatMap((event) => event.inputIds)).toEqual([
-      queued.id
+      queued.id,
+      behind.id
     ])
-    expect(script.calls).toHaveLength(2)
+    expect(script.calls).toHaveLength(3)
     expect(JSON.stringify(script.calls[1].messages.findLast((entry) => entry.role === 'user'))).toContain(
       'edited second'
     )
+    expect(JSON.stringify(script.calls[2].messages.findLast((entry) => entry.role === 'user'))).toContain(
+      'later second'
+    )
     expect(messages.getSessionMessage(input.sessionId, queued.id).data.parts).toEqual(parts)
+    expect(handle.durable.followups()).toEqual([])
   })
 
   it('reports each queued Run checkpoint before idle and replays the exact answer positions on reopen', async () => {
@@ -4304,6 +4440,133 @@ describe('desktop Pi Durable connection', () => {
     expect(events.filter((event) => event.type === 'error')).toEqual([])
   })
 
+  it('waits for a live run, steer and ordinary queued follow-up in another session', async () => {
+    const held = gate()
+    script = respondingModel(() => held.wait(assistantReply('first answer')))
+    const paused = await connect()
+    try {
+      await paused.connection.send({ message: message('paused session') })
+      await held.reached
+      await expect(submitBusy(paused.connection, 'followUp', message('keep paused'))).resolves.toMatchObject({
+        status: 'acknowledged'
+      })
+      await paused.connection.interrupt()
+      expect(paused.handle.durable.followupsPaused()).toBe(true)
+
+      const live = gate()
+      script = respondingModel((_call, index) =>
+        index === 1 ? live.wait(assistantReply('active answer')) : assistantReply('next answer')
+      )
+      const sessionId = uuid()
+      dbh.db
+        .insert(agentSessionTable)
+        .values({
+          id: sessionId,
+          agentId: input.agentId,
+          workspaceId: snapshot.session.workspace.id,
+          name: 'Other chat',
+          orderKey: 'a1'
+        })
+        .run()
+      input = { ...input, sessionId }
+      snapshot.session = agentSessionService.getById(sessionId)
+      const running = await connect()
+      try {
+        const active = message('active')
+        const steer = message('steer')
+        const followup = message('follow-up')
+        await running.connection.send({ message: active })
+        await live.reached
+        await expect(submitBusy(running.connection, 'steer', steer)).resolves.toMatchObject({ status: 'acknowledged' })
+        await expect(submitBusy(running.connection, 'followUp', followup)).resolves.toMatchObject({
+          status: 'acknowledged'
+        })
+        const draining = running.connection.drainChildWrites()
+        expect(await drainOutcome(draining, 25)).toBe('still waiting for native writes')
+        live.open()
+        expect(await drainOutcome(draining)).toBe('drained')
+        for (const user of [active, steer, followup])
+          expect(running.nativeInputs.findLast(({ inputId }) => inputId === user.id)?.outcome).toBe('completed')
+        expect(paused.handle.durable.followupsPaused()).toBe(true)
+      } finally {
+        live.open()
+      }
+    } finally {
+      held.open()
+    }
+  })
+
+  it('waits for an ordinary queued follow-up despite a paused queue in the same Durable owner', async () => {
+    sharedHosts()
+    const sessionId = input.sessionId
+    const paused = await connect()
+    await paused.connection.send({ message: message('fork point') })
+    const answer = await savedAnswer(paused)
+    const forkId = await new AgentSessionForkOperations().fork(sessionId, answer.id)
+
+    const stop = gate()
+    script = respondingModel(() => stop.wait(assistantReply('stopped answer')))
+    try {
+      await paused.connection.send({ message: message('stop this turn') })
+      await stop.reached
+      await expect(submitBusy(paused.connection, 'followUp', message('keep paused'))).resolves.toMatchObject({
+        status: 'acknowledged'
+      })
+      await paused.connection.interrupt()
+    } finally {
+      stop.open()
+    }
+    const pausedInbox = await nativeInbox(paused.connection)
+    expect(pausedInbox).toMatchObject({ followUpsPaused: true, items: [{ mode: 'followUp' }] })
+
+    input = { ...input, sessionId: forkId }
+    const running = await connect()
+    const runtime = running.connection['runtime']!
+    expect(runtime).toBe(paused.connection['runtime'])
+    expect(running.handle.thread.id).not.toBe(paused.handle.thread.id)
+
+    const failure = gate()
+    script = respondingModel(() =>
+      failure.wait({ ...assistantReply('', 'error'), errorMessage: '402 Insufficient Balance' })
+    )
+    const queued = message('ordinary follow-up')
+    try {
+      await running.connection.send({ message: message('fail before placing the follow-up') })
+      await failure.reached
+      await expect(submitBusy(running.connection, 'followUp', queued)).resolves.toMatchObject({
+        status: 'acknowledged'
+      })
+    } finally {
+      failure.open()
+    }
+    await done(running.events)
+    const ordinaryInbox = await nativeInbox(running.connection)
+    expect(ordinaryInbox.followUpsPaused).toBeUndefined()
+    expect(ordinaryInbox.followUpsDeferred).toBeUndefined()
+    expect(ordinaryInbox.items).toMatchObject([{ mode: 'followUp' }])
+    await expect
+      .poll(() => (runtime.durable as Harness).inspect(BACKGROUND_CONTEXT))
+      .toMatchObject({
+        tasks: [],
+        submissions: expect.arrayContaining([
+          expect.objectContaining({
+            id: ordinaryInbox.items[0].id,
+            conversationId: Number(running.handle.thread.id),
+            status: 'queued'
+          })
+        ])
+      })
+
+    const draining = running.connection.drainChildWrites()
+    const outcome = await drainOutcome(draining)
+    setScript([assistantReply('queued answer')])
+    await running.connection.send({ message: message('continue the fork') })
+    expect(await drainOutcome(draining)).toBe('drained')
+    expect(outcome).toBe('still waiting for native writes')
+    expect(running.nativeInputs.findLast(({ inputId }) => inputId === queued.id)?.outcome).toBe('completed')
+    expect(await nativeInbox(paused.connection)).toEqual(pausedInbox)
+  }, 20_000)
+
   it('keeps a queued submission editable after Stop and runs the saved edit on Resume', async () => {
     const held = answerByInput()
     const { connection, events, nativeInputs, handle } = await connect()
@@ -4326,7 +4589,15 @@ describe('desktop Pi Durable connection', () => {
     await connection.interrupt()
     expect(handle.durable.followupsPaused()).toBe(true)
     await expect.poll(() => events.some((event) => event.type === 'stop-confirmed')).toBe(true)
+    const inbox = await nativeInbox(connection)
+    expect(inbox).toMatchObject({
+      followUpsPaused: true,
+      items: [{ id: waiting[0].submissionId, mode: 'followUp', editHold: { token, owner: editor.id } }]
+    })
+    expect(await drainOutcome(connection.drainChildWrites())).toBe('drained')
+    expect(await nativeInbox(connection)).toEqual(inbox)
     expect(handle.durable.followups()).toEqual(waiting)
+    expect(script.calls).toHaveLength(1)
     expect(nativeInputs.findLast((state) => state.inputId === second.id)?.outcome).toBeUndefined()
     expect(events).not.toContainEqual(expect.objectContaining({ type: 'run-started', inputIds: [second.id] }))
 
@@ -4346,6 +4617,8 @@ describe('desktop Pi Durable connection', () => {
     expect(events.filter((event) => event.type === 'run-started').flatMap((event) => event.inputIds)).toEqual([
       second.id
     ])
+    await connection.drainChildWrites()
+    expect(script.calls).toHaveLength(2)
     expect(handle.durable.followups()).toEqual([])
   })
 
