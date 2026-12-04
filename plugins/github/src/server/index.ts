@@ -84,10 +84,17 @@ export const githubServerPlugin = defineServerPlugin({
       inbox: {
         list: os.inbox.list.handler(({ input, context }) => adapter.listAccountPullRequests(input, context.signal)),
         detail: os.inbox.detail.handler(({ input, context }) =>
-          adapter.getRepoPullRequestDetail(input.owner, input.repo, input.number, context.signal)
+          adapter.getRepoPullRequestDetail(input.owner, input.repo, input.number, context.signal, input.force)
         ),
         diff: os.inbox.diff.handler(({ input, context }) =>
-          adapter.getRepoPullRequestDiff(input.owner, input.repo, input.number, input.commitOid, context.signal)
+          adapter.getRepoPullRequestDiff(
+            input.owner,
+            input.repo,
+            input.number,
+            input.commitOid,
+            context.signal,
+            input.force
+          )
         ),
         review: os.inbox.review.handler(async ({ input, context }) => {
           await adapter.submitRepoReview(input.owner, input.repo, input.number, input.event, input.body, context.signal)
@@ -123,12 +130,20 @@ export const githubServerPlugin = defineServerPlugin({
             context.signal
           )
           return { ok: true }
+        }),
+        setDraft: os.inbox.setDraft.handler(async ({ input, context }) => {
+          await adapter.setRepoPullRequestDraft(input.owner, input.repo, input.number, input.draft, context.signal)
+          return { ok: true }
+        }),
+        setState: os.inbox.setState.handler(async ({ input, context }) => {
+          await adapter.setRepoPullRequestState(input.owner, input.repo, input.number, input.state, context.signal)
+          return { ok: true }
         })
       },
       issues: {
         list: os.issues.list.handler(({ input, context }) => adapter.listAccountIssues(input, context.signal)),
         detail: os.issues.detail.handler(({ input, context }) =>
-          adapter.getRepoIssueDetail(input.owner, input.repo, input.number, context.signal)
+          adapter.getRepoIssueDetail(input.owner, input.repo, input.number, context.signal, input.force)
         ),
         comment: os.issues.comment.handler(async ({ input, context }) => {
           await adapter.addRepoIssueComment(input.owner, input.repo, input.number, input.body, context.signal)

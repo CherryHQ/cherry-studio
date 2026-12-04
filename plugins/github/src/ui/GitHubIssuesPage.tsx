@@ -60,7 +60,17 @@ import type {
   GhAuthStatus,
   GitHubRpcContract
 } from '../server/rpcContract'
-import { GitHubLabelBadge, SmallAvatar } from './githubVisuals'
+import {
+  authStatusCache,
+  invalidateIssueCaches,
+  issueDetailCache,
+  issueDetailCacheKey,
+  issueListCache,
+  issueListCacheKey,
+  useIntentPrefetch
+} from './githubDataCache'
+import { IssueDetailGhost } from './GitHubDetailGhosts'
+import { formatRelativeTime, GitHubLabelBadge, SmallAvatar } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 
 interface IssueTabRef {
@@ -97,19 +107,6 @@ const STATE_FILTER_LABEL_KEYS: Record<AccountIssueStateFilter, string> = {
 const VIEW_LABEL_KEYS: Record<'grouped' | 'flat', string> = {
   grouped: 'inbox.view.grouped',
   flat: 'inbox.view.flat'
-}
-
-function formatRelativeTime(iso: string, t: (key: string, vars?: Record<string, unknown>) => string): string {
-  const ts = Date.parse(iso)
-  if (!Number.isFinite(ts)) return iso
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000))
-  if (diffSec < 60) return t('inbox.time.just_now')
-  const mins = Math.floor(diffSec / 60)
-  if (mins < 60) return t('inbox.time.minutes_ago', { count: mins })
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) return t('inbox.time.hours_ago', { count: hours })
-  const days = Math.floor(hours / 24)
-  return t('inbox.time.days_ago', { count: days })
 }
 
 function IssueStateIcon({
@@ -166,39 +163,88 @@ export function GitHubIssuesPage() {
     return () => window.clearTimeout(timer)
   }, [searchInput])
 
-  const loadIssues = useCallback(async () => {
-    setLoadingList(true)
-    setListError(null)
-    try {
-      const authRes = await client.auth.status({})
-      setAuth(authRes)
-      if (!authRes.installed || !authRes.authenticated) {
-        setIssueList(null)
-        return
-      }
-      const next = await client.issues.list({
-        query: debouncedQuery || undefined,
+  const loadIssues = useCallback(
+    async (force = false) => {
+      const cacheKey = issueListCacheKey({
+        query: debouncedQuery,
         scope,
-        repo: selectedRepo ?? undefined,
-        label: selectedLabel ?? undefined,
+        repo: selectedRepo,
+        label: selectedLabel,
         state: stateFilter,
         sort,
         limit: 40
       })
-      setIssueList(next)
-      setOpenTabs((prev) => {
-        if (prev.length > 0 || next.items.length === 0) return prev
-        const first = next.items[0]
-        const firstKey = issueTabKey(first.owner, first.repo, first.number)
-        setActiveKey(firstKey)
-        return [{ key: firstKey, owner: first.owner, repo: first.repo, number: first.number }]
-      })
-    } catch (err) {
-      setListError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setLoadingList(false)
-    }
-  }, [client, debouncedQuery, scope, selectedLabel, selectedRepo, sort, stateFilter])
+      const cached = force ? null : issueListCache.get(cacheKey)
+      const authCached = force ? null : authStatusCache.get('default')
+
+      if (cached) {
+        setIssueList(cached.value)
+        if (!auth && !authCached) {
+          setAuth({
+            installed: true,
+            authenticated: true,
+            binaryPath: null,
+            version: null,
+            host: 'github.com',
+            username: cached.value.viewerLogin
+          })
+        } else if (authCached) {
+          setAuth(authCached.value)
+        }
+        setOpenTabs((prev) => {
+          if (prev.length > 0 || cached.value.items.length === 0) return prev
+          const first = cached.value.items[0]
+          const firstKey = issueTabKey(first.owner, first.repo, first.number)
+          setActiveKey(firstKey)
+          return [{ key: firstKey, owner: first.owner, repo: first.repo, number: first.number }]
+        })
+        if (!cached.isStale && authCached && !authCached.isStale) {
+          setListError(null)
+          setLoadingList(false)
+          return
+        }
+      }
+
+      setLoadingList(true)
+      setListError(null)
+      try {
+        const authRes = await authStatusCache.fetch('default', () => client.auth.status({}), { force })
+        setAuth(authRes)
+        if (!authRes.installed || !authRes.authenticated) {
+          setIssueList(null)
+          return
+        }
+        const next = await issueListCache.fetch(
+          cacheKey,
+          () =>
+            client.issues.list({
+              query: debouncedQuery || undefined,
+              scope,
+              repo: selectedRepo ?? undefined,
+              label: selectedLabel ?? undefined,
+              state: stateFilter,
+              sort,
+              limit: 40,
+              force
+            }),
+          { force, persist: !debouncedQuery }
+        )
+        setIssueList(next)
+        setOpenTabs((prev) => {
+          if (prev.length > 0 || next.items.length === 0) return prev
+          const first = next.items[0]
+          const firstKey = issueTabKey(first.owner, first.repo, first.number)
+          setActiveKey(firstKey)
+          return [{ key: firstKey, owner: first.owner, repo: first.repo, number: first.number }]
+        })
+      } catch (err) {
+        setListError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setLoadingList(false)
+      }
+    },
+    [auth, client, debouncedQuery, scope, selectedLabel, selectedRepo, sort, stateFilter]
+  )
 
   useEffect(() => {
     void loadIssues()
@@ -206,29 +252,69 @@ export function GitHubIssuesPage() {
 
   const loadDetail = useCallback(
     async (tab: IssueTabRef, force = false) => {
-      if (!force && detailsByKey[tab.key]) return
+      const cached = force ? null : issueDetailCache.get(tab.key)
+      if (cached) {
+        setDetailsByKey((prev) => (prev[tab.key] ? prev : { ...prev, [tab.key]: cached.value }))
+        if (!cached.isStale) return
+      }
       setLoadingDetailKey(tab.key)
       try {
-        const detail = await client.issues.detail({ owner: tab.owner, repo: tab.repo, number: tab.number })
-        if (detail) {
-          setDetailsByKey((prev) => ({ ...prev, [tab.key]: detail }))
-        }
+        const detail = await issueDetailCache.fetch(
+          tab.key,
+          async () => {
+            const fetched = await client.issues.detail({
+              owner: tab.owner,
+              repo: tab.repo,
+              number: tab.number,
+              force
+            })
+            if (!fetched) throw new Error(t('issues.detail_unavailable'))
+            return fetched
+          },
+          { force }
+        )
+        setDetailsByKey((prev) => ({ ...prev, [tab.key]: detail }))
       } catch (err) {
-        notify({
-          level: 'error',
-          title: t('toast.action_failed'),
-          description: err instanceof Error ? err.message : String(err)
-        })
+        if (!cached) {
+          notify({
+            level: 'error',
+            title: t('toast.action_failed'),
+            description: err instanceof Error ? err.message : String(err)
+          })
+        }
       } finally {
         setLoadingDetailKey((cur) => (cur === tab.key ? null : cur))
       }
     },
-    [client, detailsByKey, notify, t]
+    [client, notify, t]
   )
+
+  const prefetchIssue = useIntentPrefetch<AccountIssueItem>((item) => {
+    const key = issueDetailCacheKey(item.owner, item.repo, item.number)
+    const existing = issueDetailCache.get(key)
+    if (existing && !existing.isStale) return
+    void issueDetailCache
+      .fetch(key, async () => {
+        const fetched = await client.issues.detail({ owner: item.owner, repo: item.repo, number: item.number })
+        if (!fetched) throw new Error('Issue not found')
+        return fetched
+      })
+      .then((detail) => {
+        setDetailsByKey((prev) => (prev[key] ? prev : { ...prev, [key]: detail }))
+      })
+      .catch(() => {})
+  }, 150)
 
   const activeTabIndex = useMemo(() => openTabs.findIndex((tab) => tab.key === activeKey), [activeKey, openTabs])
   const activeTab = activeTabIndex >= 0 ? openTabs[activeTabIndex] : null
   const activeDetail = activeKey ? (detailsByKey[activeKey] ?? null) : null
+  const activeSeedItem = useMemo(
+    () =>
+      activeTab
+        ? (issueList?.items.find((item) => issueTabKey(item.owner, item.repo, item.number) === activeTab.key) ?? null)
+        : null,
+    [activeTab, issueList?.items]
+  )
 
   useEffect(() => {
     if (!activeTab) return
@@ -310,7 +396,8 @@ export function GitHubIssuesPage() {
         level: 'success',
         title: state === 'CLOSED' ? t('issues.toast.closed') : t('issues.toast.reopened')
       })
-      await Promise.all([loadDetail(activeTab, true), loadIssues()])
+      invalidateIssueCaches(activeTab.key)
+      await Promise.all([loadDetail(activeTab, true), loadIssues(true)])
     } catch (err) {
       notify({
         level: 'error',
@@ -334,7 +421,8 @@ export function GitHubIssuesPage() {
       })
       setNewComment('')
       notify({ level: 'success', title: t('toast.comment_posted') })
-      await Promise.all([loadDetail(activeTab, true), loadIssues()])
+      invalidateIssueCaches(activeTab.key)
+      await Promise.all([loadDetail(activeTab, true), loadIssues(true)])
     } catch (err) {
       notify({
         level: 'error',
@@ -359,7 +447,8 @@ export function GitHubIssuesPage() {
         login,
         assigned: !isAssigned
       })
-      await Promise.all([loadDetail(activeTab, true), loadIssues()])
+      invalidateIssueCaches(activeTab.key)
+      await Promise.all([loadDetail(activeTab, true), loadIssues(true)])
     } catch (err) {
       notify({
         level: 'error',
@@ -385,7 +474,8 @@ export function GitHubIssuesPage() {
       })
       setNewLabelName('')
       setLabelPopoverOpen(false)
-      await Promise.all([loadDetail(activeTab, true), loadIssues()])
+      invalidateIssueCaches(activeTab.key)
+      await Promise.all([loadDetail(activeTab, true), loadIssues(true)])
     } catch (err) {
       notify({
         level: 'error',
@@ -408,7 +498,8 @@ export function GitHubIssuesPage() {
         label,
         added: false
       })
-      await Promise.all([loadDetail(activeTab, true), loadIssues()])
+      invalidateIssueCaches(activeTab.key)
+      await Promise.all([loadDetail(activeTab, true), loadIssues(true)])
     } catch (err) {
       notify({
         level: 'error',
@@ -447,7 +538,7 @@ export function GitHubIssuesPage() {
               <ExternalLink className="size-3.5" />
               <span>{t('setup.open_docs')}</span>
             </Button>
-            <Button type="button" size="sm" disabled={loadingList} onClick={() => void loadIssues()}>
+            <Button type="button" size="sm" disabled={loadingList} onClick={() => void loadIssues(true)}>
               <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
               <span>{t('common.recheck')}</span>
             </Button>
@@ -468,6 +559,9 @@ export function GitHubIssuesPage() {
         key={key}
         type="button"
         onClick={() => selectIssue(item)}
+        onMouseEnter={() => prefetchIssue.schedule(item)}
+        onFocus={() => prefetchIssue.schedule(item)}
+        onMouseLeave={prefetchIssue.cancel}
         className={`flex w-full flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
           isSelected
             ? 'border-border bg-accent/75 text-foreground shadow-2xs'
@@ -643,7 +737,7 @@ export function GitHubIssuesPage() {
           className="size-7"
           disabled={loadingList}
           aria-label={t('common.refresh')}
-          onClick={() => void loadIssues()}>
+          onClick={() => void loadIssues(true)}>
           <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
         </Button>
       </div>
@@ -675,7 +769,7 @@ export function GitHubIssuesPage() {
                 size="sm"
                 className="h-6 shrink-0 px-2 text-xs"
                 disabled={loadingList}
-                onClick={() => void loadIssues()}>
+                onClick={() => void loadIssues(true)}>
                 {t('common.refresh')}
               </Button>
             </div>
@@ -695,7 +789,7 @@ export function GitHubIssuesPage() {
                 variant="outline"
                 size="sm"
                 disabled={loadingList}
-                onClick={() => void loadIssues()}>
+                onClick={() => void loadIssues(true)}>
                 <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
                 <span>{t('common.refresh')}</span>
               </Button>
@@ -805,10 +899,7 @@ export function GitHubIssuesPage() {
           <p>{t('issues.select_hint')}</p>
         </div>
       ) : !activeDetail && loadingDetailKey === activeTab.key ? (
-        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
-          <span>{t('common.loading')}</span>
-        </div>
+        <IssueDetailGhost seed={activeSeedItem} t={t} />
       ) : !activeDetail ? (
         <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
           {t('issues.detail_unavailable')}
