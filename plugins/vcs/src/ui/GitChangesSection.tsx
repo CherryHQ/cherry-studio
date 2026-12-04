@@ -1,0 +1,194 @@
+import { FileDiff, Loader2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+
+import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
+import { AccordionContent, AccordionItem, AccordionTrigger, Button, Checkbox, Textarea } from '@cherrystudio/ui'
+
+import type { VcsChangedFileDto, VcsRpcContract, VcsStatusDto } from '../server/rpcContract'
+import { setSelectedDiff } from './events'
+
+export const VCS_CHANGES_PANEL_ID = 'vcs-changes'
+
+const WORKING_SCOPE = { kind: 'working' } as const
+
+function splitPath(path: string): { readonly dir: string; readonly name: string } {
+  const index = path.lastIndexOf('/')
+  return index < 0 ? { dir: '', name: path } : { dir: path.slice(0, index + 1), name: path.slice(index + 1) }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Session details section listing the working-tree changes of the session's
+ * workspace, with per-file selection feeding the commit box. Picking a file
+ * opens the diff right panel, which the 280px card has no room to render.
+ */
+export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope }) {
+  const { t } = usePluginTranslation()
+  const { notify } = useHostActions()
+  const { openRightPanel } = useAgentSessionActions()
+  const rpc = usePluginRpcClient<VcsRpcContract>()
+  const workspacePath = scope.workspacePath
+
+  const [status, setStatus] = useState<VcsStatusDto | null>(null)
+  const [files, setFiles] = useState<readonly VcsChangedFileDto[]>([])
+  const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => new Set())
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+
+  const load = useCallback(async () => {
+    if (!workspacePath) return
+    try {
+      const [nextStatus, nextFiles] = await Promise.all([
+        rpc.changes.status({ workspacePath }),
+        rpc.changes.summary({ workspacePath, scope: WORKING_SCOPE })
+      ])
+      setStatus(nextStatus)
+      setFiles(nextFiles)
+      setError(null)
+      setExcluded((prev) => new Set([...prev].filter((path) => nextFiles.some((file) => file.path === path))))
+    } catch (err) {
+      setStatus(null)
+      setFiles([])
+      setError(errorMessage(err))
+    } finally {
+      setLoaded(true)
+    }
+  }, [rpc, workspacePath])
+
+  useEffect(() => {
+    setLoaded(false)
+    void load()
+  }, [load])
+
+  const included = useMemo(
+    () => files.filter((file) => !excluded.has(file.path)).map((file) => file.path),
+    [excluded, files]
+  )
+  const totals = useMemo(
+    () => ({
+      additions: files.reduce((sum, file) => sum + file.additions, 0),
+      deletions: files.reduce((sum, file) => sum + file.deletions, 0)
+    }),
+    [files]
+  )
+
+  const toggle = (path: string, checked: boolean) => {
+    setExcluded((prev) => {
+      const next = new Set(prev)
+      if (checked) next.delete(path)
+      else next.add(path)
+      return next
+    })
+  }
+
+  const submit = async (withPush: boolean) => {
+    if (!workspacePath || busy) return
+    const trimmed = message.trim()
+    if (!trimmed) {
+      setError(t('changes.commit.empty_message'))
+      return
+    }
+    if (included.length === 0) {
+      setError(t('changes.commit.no_files'))
+      return
+    }
+    setBusy(true)
+    setError(null)
+    let committedSha: string | null = null
+    try {
+      if (excluded.size > 0) {
+        await rpc.changes.unstage({ workspacePath, paths: [...excluded] })
+      }
+      await rpc.changes.stage({ workspacePath, paths: included })
+      const { sha } = await rpc.changes.commit({ workspacePath, message: trimmed })
+      committedSha = sha
+      if (withPush) {
+        const branch = status?.head.kind === 'branch' ? status.head.name : undefined
+        await rpc.changes.push({ workspacePath, branch, setUpstream: status?.upstream === null })
+      }
+      notify({
+        level: 'success',
+        title: t(withPush ? 'changes.commit_push.success' : 'changes.commit.success', { sha: sha.slice(0, 7) })
+      })
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      if (committedSha !== null) {
+        setMessage('')
+        setExcluded(new Set())
+        await load()
+      }
+      setBusy(false)
+    }
+  }
+
+  if (!workspacePath || !loaded || files.length === 0) return null
+
+  return (
+    <AccordionItem value="vcs-changes" className="mx-3 border-border-subtle last:border-0">
+      <AccordionTrigger className="gap-2 py-2.5 text-xs font-medium">
+        <span className="flex min-w-0 items-center gap-2 text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:stroke-[1.5]">
+          <FileDiff />
+          <span className="shrink-0">{t('changes.title')}</span>
+          <span className="ms-auto text-right text-xs font-normal tabular-nums">
+            {t('changes.summary', { count: files.length, additions: totals.additions, deletions: totals.deletions })}
+          </span>
+        </span>
+      </AccordionTrigger>
+      <AccordionContent className="pb-3">
+        <div className="space-y-0.5">
+          {files.map((file) => {
+            const { dir, name } = splitPath(file.path)
+            return (
+              <div key={file.path} className="flex min-w-0 items-center gap-2 px-1 py-1 text-xs">
+                <Checkbox
+                  checked={!excluded.has(file.path)}
+                  aria-label={file.path}
+                  onCheckedChange={(checked) => toggle(file.path, checked === true)}
+                />
+                <button
+                  type="button"
+                  title={file.path}
+                  className="min-w-0 flex-1 truncate rounded-sm text-left hover:underline focus-visible:bg-accent focus-visible:outline-none"
+                  onClick={() => {
+                    setSelectedDiff({ workspacePath, path: file.path })
+                    openRightPanel(VCS_CHANGES_PANEL_ID)
+                  }}>
+                  <span className="text-muted-foreground">{dir}</span>
+                  {name}
+                </button>
+                <span className="shrink-0 tabular-nums text-muted-foreground">
+                  +{file.additions} −{file.deletions}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+        <Textarea.Input
+          value={message}
+          rows={2}
+          placeholder={t('changes.commit.placeholder')}
+          className="mt-2 text-xs"
+          onValueChange={setMessage}
+        />
+        {error && <p className="mt-1 text-xs text-error">{error}</p>}
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void submit(false)}>
+            {busy && <Loader2 className="size-3.5 animate-spin" />}
+            {t('changes.commit.submit')}
+          </Button>
+          <Button size="sm" disabled={busy} onClick={() => void submit(true)}>
+            {busy && <Loader2 className="size-3.5 animate-spin" />}
+            {t('changes.commit.submit_push')}
+          </Button>
+        </div>
+      </AccordionContent>
+    </AccordionItem>
+  )
+}

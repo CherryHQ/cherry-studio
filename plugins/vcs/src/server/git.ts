@@ -29,6 +29,7 @@ export class GitCommandError extends Error {
     readonly args: readonly string[],
     readonly exitCode: number | null,
     readonly stderr: string,
+    readonly stdout: string = '',
     options?: { cause?: unknown }
   ) {
     super(message, options)
@@ -40,6 +41,7 @@ export interface GitExecOptions {
   readonly cwd: string
   readonly signal?: AbortSignal
   readonly timeoutMs?: number
+  readonly env?: Readonly<Record<string, string>>
 }
 
 export interface Git {
@@ -94,7 +96,13 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     try {
       const { stdout } = await execFileAsync(executable, finalArgs, {
         cwd: options.cwd,
-        env: { ...shellEnv, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' },
+        env: {
+          ...shellEnv,
+          GIT_TERMINAL_PROMPT: '0',
+          GIT_OPTIONAL_LOCKS: '0',
+          LC_ALL: 'C',
+          ...options.env
+        },
         timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxBuffer: MAX_BUFFER,
         signal: options.signal,
@@ -104,13 +112,15 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
       return stdout
     } catch (error) {
       if (options.signal?.aborted) throw error
-      const failure = error as { code?: unknown; stderr?: unknown; message?: string }
+      const failure = error as { code?: unknown; stderr?: unknown; stdout?: unknown; message?: string }
       const stderr = typeof failure.stderr === 'string' ? failure.stderr.trim() : ''
+      const stdout = typeof failure.stdout === 'string' ? failure.stdout : ''
       throw new GitCommandError(
         `git ${args.join(' ')} failed: ${stderr || failure.message || 'unknown error'}`,
         args,
         typeof failure.code === 'number' ? failure.code : null,
         stderr,
+        stdout,
         { cause: error }
       )
     }
