@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
+import { getLocalAgentLaunchMode } from '@shared/ai/localAgent'
 
 // The global renderer UI stand-in closes ConfirmDialog unconditionally on
 // confirm; the no-agent case needs the real return-false-keeps-open contract.
@@ -129,6 +130,44 @@ describe('permissionModeTool submenu', () => {
 
     expect(mocks.updateAgent).toHaveBeenCalledWith(
       { id: 'agent-1', configuration: { permission_mode: 'auto' } },
+      { showSuccessToast: false }
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('switches Codex between manual and intelligent approval from the permission menu', () => {
+    mocks.permissionMode = 'acceptEdits'
+    const Runtime = permissionModeTool.composer!.runtime!
+    const context = {
+      t,
+      launcher: { registerLaunchers: mocks.registerLaunchers },
+      session: {
+        agentId: 'agent-1',
+        agentType: 'local',
+        localPermission: { mode: getLocalAgentLaunchMode({ presetId: 'codex', env: {} }) }
+      }
+    }
+    const { rerender } = render(<Runtime context={context as any} />)
+    const submenu = () => mocks.registerLaunchers.mock.calls.at(-1)?.[0][0]?.submenu ?? []
+    const auto = submenu().find((item) => item.id === 'permission-mode-auto')
+    expect(render(<>{auto?.label}</>).getByText('Approve for Me')).toBeInTheDocument()
+    expect(auto?.tooltip).toBeUndefined()
+    auto?.action?.({} as any)
+    expect(mocks.updateAgent).toHaveBeenLastCalledWith(
+      { id: 'agent-1', configuration: { permission_mode: 'auto' } },
+      { showSuccessToast: false }
+    )
+
+    mocks.permissionMode = 'auto'
+    rerender(<Runtime context={context as any} />)
+    expect(submenu().find((item) => item.id === 'permission-mode-auto')?.active).toBe(true)
+    const manual = submenu().find((item) => item.id === 'permission-mode-default')
+    expect(
+      render(<>{manual?.description}</>).getByText('local_agents.modes.workspace_manual_approval_description')
+    ).toBeInTheDocument()
+    manual?.action?.({} as any)
+    expect(mocks.updateAgent).toHaveBeenLastCalledWith(
+      { id: 'agent-1', configuration: { permission_mode: 'default' } },
       { showSuccessToast: false }
     )
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

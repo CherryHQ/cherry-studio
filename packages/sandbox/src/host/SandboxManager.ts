@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { Readable, Writable } from 'node:stream'
 
 import { resolveBackend } from '../backends/resolveBackend.js'
-import { createRpcPeer } from '../rpc/peer.js'
+import { createRpcPeer, resolveRpcLimits } from '../rpc/peer.js'
 import type {
   HostRpcBinding,
   RawSandboxInstance,
+  RpcPeer,
   RpcSandboxInstance,
   SandboxCompletion,
   SandboxInstance,
@@ -15,6 +16,40 @@ import type {
 import { createInstance, rejectedInstance } from './instance.js'
 import { SandboxError } from './SandboxError.js'
 import { validateSpec } from './validateSpec.js'
+
+function rejectedRpc(error: unknown): RpcPeer {
+  return {
+    request: async () => {
+      throw error
+    },
+    handle: () => {
+      throw error
+    },
+    notify: async () => {
+      throw error
+    },
+    on: () => {
+      throw error
+    },
+    requestStream: () => {
+      const done = Promise.reject(error)
+      void done.catch(() => undefined)
+      return {
+        id: 'rejected',
+        done,
+        cancel() {},
+        [Symbol.asyncIterator]() {
+          return {
+            next: () => Promise.reject(error)
+          }
+        }
+      }
+    },
+    handleStream: () => {
+      throw error
+    }
+  }
+}
 
 export class SandboxManager {
   private readonly instances = new Map<string, SandboxInstance>()
@@ -43,40 +78,56 @@ export class SandboxManager {
       )
         throw new SandboxError('INVALID_SPEC', 'stdio requires an RPC binding; none must not have one')
       if (options?.signal?.aborted) throw new SandboxError('CANCELLED', 'Cancelled before launch')
-      const backend = resolveBackend()
-      const raw = createInstance(id, frozen, backend.launch(id, frozen), backend.id, options?.signal)
-      instance = raw
+      let rpcLimits
       if (frozen.channel === 'stdio') {
-        const input = Readable.from(raw.stdout, { objectMode: false })
+        try {
+          rpcLimits = resolveRpcLimits(options!.rpc!.limits)
+        } catch (error) {
+          throw new SandboxError('INVALID_SPEC', error instanceof Error ? error.message : 'Invalid RPC limits')
+        }
+      }
+      const backend = resolveBackend()
+      const lease = backend.launch(id, frozen, rpcLimits ? { rpcBufferBytes: rpcLimits.maxBufferedBytes } : undefined)
+      if (frozen.channel === 'none') {
+        instance = createInstance(id, frozen, lease, backend.id, options?.signal)
+      } else {
+        const input = Readable.from(lease.stdout, { objectMode: false })
         const output = new Writable({
           write(chunk, _encoding, callback) {
-            raw.stdin.write(chunk).then(() => callback(), callback)
+            lease.stdin.write(chunk).then(() => callback(), callback)
           }
         })
+        const stopRef: { current?: () => void } = {}
         const peer = createRpcPeer(input, output, {
-          authorize: (method, params) =>
-            options!.rpc!.authorize({ instanceId: id, ownerId: frozen.ownerId, method, params }),
+          role: 'host',
+          handshake: 'required',
+          limits: rpcLimits,
+          authorize: (method, params, kind) =>
+            options!.rpc!.authorize({ instanceId: id, ownerId: frozen.ownerId, kind, method, params }),
           onError: () => {
-            void raw.stop()
+            stopRef.current?.()
           }
         })
+        const raw = createInstance(id, frozen, lease, backend.id, options?.signal, {
+          waitReady: () => peer.ready,
+          onBeforeTerminate: () => peer.sendShutdown()
+        })
+        stopRef.current = () => {
+          void raw.stop()
+        }
         const close = () => {
           peer.dispose()
           input.destroy()
           output.destroy()
         }
         void raw.completion.then(close)
-        let ready = false
-        void raw.ready.then(
-          () => {
-            ready = true
-          },
-          () => undefined
-        )
-        const rpc = {
+        const rpc: RpcPeer = {
           handle: peer.handle,
-          request: (...args: Parameters<typeof peer.request>) =>
-            ready ? peer.request(...args) : Promise.reject(new Error('Sandbox RPC is not ready'))
+          handleStream: peer.handleStream,
+          request: peer.request,
+          notify: peer.notify,
+          on: peer.on,
+          requestStream: peer.requestStream
         }
         try {
           const configured = options!.rpc!.configure(rpc)
@@ -103,14 +154,7 @@ export class SandboxManager {
           channel: 'stdio',
           stdin: null,
           stdout: null,
-          rpc: {
-            request: async () => {
-              throw error
-            },
-            handle: () => {
-              throw error
-            }
-          }
+          rpc: rejectedRpc(error)
         }
     }
     this.instances.set(id, instance)
