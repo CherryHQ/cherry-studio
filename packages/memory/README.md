@@ -37,6 +37,8 @@ Keep one engine per backend in a long-lived application. Bind access to the auth
 
 ## Source map
 
+Version 0.1.1 reads version 1 and version 2 backup manifests and writes version 2. A version 1 reader cannot open new manifests. If redoing a completed clear reaches the backup quota, the package can atomically replace the oldest eligible manifest at its existing filename. Read the logical batch ID from the manifest. Storage adapters that track publication receipts receive the displaced batch ID after rotation through the `write` or `remove` arguments.
+
 The extraction baseline is desktop commit `8231bf06993490cdc7c3e15f0b73d456beef8fc7` in the Cherry Studio repository.
 
 | Package | Desktop sources under `src/main/ai/memory` |
