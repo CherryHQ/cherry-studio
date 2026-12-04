@@ -222,8 +222,8 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     await openSettingsSection(page, 'Device Connections')
     const settings = () => page.locator('[data-ui~="settings.view"]:visible')
     const connectionHelp = 'Connect mobile devices over a local, company or VPN network.'
-    await settings().getByRole('img', { name: connectionHelp, exact: true }).hover()
-    await expect(page.getByRole('tooltip', { name: connectionHelp, exact: true })).toBeVisible()
+    // #26278 renders the settings description as body text; the help icon and its tooltip are gone.
+    await expect(settings().getByText(connectionHelp, { exact: true })).toBeVisible()
     const continueButton = () =>
       page.getByRole('button', { name: 'Already installed? Connect your device', exact: true })
     if (!(await continueButton().isVisible())) {
