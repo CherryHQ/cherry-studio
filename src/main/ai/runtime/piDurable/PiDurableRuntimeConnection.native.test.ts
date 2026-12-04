@@ -17,6 +17,7 @@ import {
   createRegistry,
   createSession,
   Harness,
+  InboxDoc,
   type ConversationId
 } from '@earendil-works/pi-durable'
 import { trace } from '@opentelemetry/api'
@@ -62,6 +63,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { modelService } from '@data/services/ModelService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
@@ -87,10 +89,12 @@ import { ConversationImportService } from '@main/services/conversationImport/Con
 import { getShellEnv } from '@main/utils/shellEnv'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
+import { AGENT_SESSION_FOLLOWUPS_CACHE_KEY } from '@shared/ai/agentSessionFollowups'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { McpServerSchema } from '@shared/data/types/mcpServer'
-import { ENDPOINT_TYPE, ModelSchema } from '@shared/data/types/model'
+import { createUniqueModelId, ENDPOINT_TYPE, ModelSchema, parseUniqueModelId } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 import type { SpanEntity } from '@shared/data/types/trace'
 import { withKnowledgeScopePart } from '@shared/data/types/uiParts'
@@ -344,6 +348,20 @@ describe('desktop Pi Durable connection', () => {
   })
 
   it('stops a recovered Doctor analysis before repeating the model request', async () => {
+    dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', isEnabled: true, orderKey: 'a0' }).run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: modelId,
+        providerId: 'test',
+        modelId: 'test-model',
+        name: 'Test',
+        capabilities: ['function-call'],
+        supportsStreaming: true,
+        isEnabled: true,
+        orderKey: 'a0'
+      })
+      .run()
     useDoctorAgent()
     holdResponse('Diagnosis in progress')
     const { connection, events } = await connect()
@@ -1696,6 +1714,352 @@ describe('desktop Pi Durable connection', () => {
     } finally {
       transport.createAgentObjectTransports = routes
     }
+  })
+
+  it.each([false, true])('recovers a deleted-model fork and its sibling (legacy input: %s)', async (legacy) => {
+    sharedHosts()
+    const primaryInput = input
+    const deleted = createUniqueModelId('test', 'removed-model')
+    const removable = {
+      id: deleted,
+      providerId: 'test',
+      modelId: 'removed-model',
+      name: 'Removable',
+      capabilities: ['function-call'],
+      supportsStreaming: true,
+      isEnabled: true,
+      orderKey: 'a1'
+    } satisfies typeof userModelTable.$inferInsert
+    dbh.db.insert(userModelTable).values(removable).run()
+    const preparations: string[] = []
+    mocks.capture.mockImplementation(async (sessionId, _agentId, requestedModel = modelId) => {
+      preparations.push(requestedModel)
+      const { providerId, modelId: id } = parseUniqueModelId(requestedModel)
+      return {
+        ...snapshot,
+        session: agentSessionService.getById(sessionId),
+        model: modelService.getByKey(providerId, id)
+      }
+    })
+    mocks.binding.mockImplementation(async (next: AgentRuntimeConnectInput, _provider, _model, _usage, shared) => {
+      const model = { ...MODEL, provider: next.sessionId, id: next.modelId }
+      if (!shared) return createTestBinding({ model, stream: (m, c, o) => script.model(m, c, o) })
+      shared.registerProvider(model.provider, {
+        api: model.api,
+        apiKey: 'fixture',
+        baseUrl: model.baseUrl,
+        models: [model],
+        streamSimple: (m, c, o) => script.model(m, c, o)
+      })
+      return { modelRuntime: shared, model: shared.getModel(model.provider, model.id)! }
+    })
+    const primary = await connect()
+    await primary.connection.send({ message: message('create fork boundary') })
+    const checkpoint = await savedAnswer(primary)
+    const forkId = await new AgentSessionForkOperations().fork(primaryInput.sessionId, checkpoint.id)
+    input = { ...primaryInput, sessionId: forkId, modelId: deleted }
+    const fork = await connect()
+    const forkContext = contexts.context(fork.connection.contextId!)
+    const thread = Number(forkContext.nativeThreadId) as ConversationId
+    const backend = contexts.durableStore(forkContext.durableStoreId!)
+    expect(primary.handle.thread.backendId).toBe(backend.id)
+    expect(fork.handle.thread.id).not.toBe(primary.handle.thread.id)
+    setScript([
+      assistantReply(
+        [subagentCall('spawn', { description: 'research', prompt: 'child work', background: false, fork: false })],
+        'toolUse'
+      ),
+      assistantReply('finished child'),
+      assistantReply('finished parent')
+    ])
+    await fork.connection.send({ message: message('delegate before interruption') })
+    await savedAnswer(fork, CHILD_WAIT.timeout)
+    const [archivedChild] = contexts.children(forkContext.id)
+    const archiveChild = archivedChild.nativeThreadId!
+
+    function pendingReply(
+      user: ReturnType<typeof message>,
+      part?: { id: string; value: ReturnType<typeof projected>[number]['parts'][number] }
+    ) {
+      const reply = messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: user.id,
+        ...(part && { partIds: [part.id] }),
+        message: {
+          role: 'assistant',
+          modelId: input.modelId,
+          status: 'pending',
+          data: { parts: part ? [part.value] : [] }
+        }
+      })
+      messages.linkReply(input.sessionId, [user.id], reply.id)
+      return reply
+    }
+
+    writeFileSync(join(directory, 'committed.txt'), 'result before shutdown')
+    const forkHeld = gate()
+    const primaryHeld = gate()
+    script = respondingModel((call) => {
+      const prompt = call.messages.findLast(({ role }) => role === 'user')?.content
+      if (JSON.stringify(prompt).includes('healthy prompt'))
+        return primaryHeld.wait(assistantReply('unpublished healthy answer'))
+      if (call.messages.at(-1)?.role === 'toolResult') return forkHeld.wait(assistantReply('unpublished fork answer'))
+      return assistantReply([toolCallPart('committed-read', 'read', { path: 'committed.txt' })], 'toolUse')
+    })
+    const forkUser = message('read the file on the fork')
+    const harness = fork.connection['runtime']!.durable as Harness
+    const context = BACKGROUND_CONTEXT
+    const legacySubmission = legacy
+      ? await (await harness.conversation(thread, context))!.submit(
+          { type: 'input', content: 'read the file on the fork' },
+          context
+        )
+      : undefined
+    if (legacySubmission) {
+      bindNativeInput(forkId, forkContext.id, forkUser)
+      dbh.db
+        .update(agentSessionMessageTable)
+        .set({ nativeInputId: String(legacySubmission.id) })
+        .where(eq(agentSessionMessageTable.id, forkUser.id))
+        .run()
+    } else {
+      await fork.connection.send({ message: forkUser })
+    }
+    await forkHeld.reached
+    const tool = projected(fork.events)
+      .flatMap(({ parts }) => parts)
+      .find(
+        (part) =>
+          part.type === 'dynamic-tool' && part.toolCallId === 'committed-read' && part.state === 'output-available'
+      )!
+    expect(tool).toMatchObject({ state: 'output-available' })
+    const partId = uuid()
+    const forkReply = pendingReply(forkUser, { id: partId, value: tool })
+    const toolOutput = () => messages.getSessionToolOutput(forkId, forkReply.id, 'committed-read')
+    const originalOutput = toolOutput()
+    expect(JSON.stringify(originalOutput)).toContain('result before shutdown')
+    const followups = [message('first retained follow-up'), message('second retained follow-up')]
+    for (const user of followups)
+      await expect(submitBusy(fork.connection, 'followUp', user)).resolves.toMatchObject({ status: 'acknowledged' })
+    const queueIds = followups.map(({ id }) => id)
+    await expect.poll(() => fork.handle.durable.followups().map(({ inputId }) => inputId)).toEqual(queueIds)
+    const pairs = fork.handle.durable.followups().map(({ inputId, submissionId }) => [inputId, submissionId])
+    const { readDurableWork, recoveryIndex } = await import('@cherrystudio/agent-runtime-pi-durable')
+
+    input = primaryInput
+    const primaryUser = message('healthy prompt')
+    const primaryReply = pendingReply(primaryUser)
+    await primary.connection.send({ message: primaryUser })
+    await primaryHeld.reached
+    await primary.connection.close()
+    await fork.connection.close()
+    const native = createSession(await openDurableStorage(backend))
+    try {
+      await native.commit(async (tx) => {
+        ;(await tx.doc(recoveryIndex)).archives[archiveChild] = true
+      }, context)
+    } finally {
+      await native.close(context)
+    }
+    async function stored<T>(read: (storage: Awaited<ReturnType<typeof openDurableStorage>>) => Promise<T>) {
+      const storage = await openDurableStorage(backend, 'ro')
+      try {
+        return await read(storage)
+      } finally {
+        await storage.close(context)
+      }
+    }
+    const submission = () =>
+      stored((storage) =>
+        legacySubmission
+          ? storage.submission(legacySubmission.id, context)
+          : storage.submissionByRequest(thread, forkUser.id, context)
+      )
+    const placed = await submission()
+    if (legacy) expect(placed?.requestId).toBeUndefined()
+    const storedIndex = () =>
+      stored(async (storage) => {
+        const address = (await storage.findDocument(
+          { scope: { kind: 'session' }, kind: recoveryIndex.definition.kind },
+          'current',
+          context
+        ))!
+        const doc = (await storage.document(address.id, 'current', context))!
+        return doc.value as unknown as ReturnType<typeof recoveryIndex.definition.initial>
+      })
+    const archivePending = async () => (await storedIndex()).archives[archiveChild]
+    const nativeQueue = () =>
+      stored(async (storage) => {
+        const scope = { kind: 'conversation' as const, conversationId: thread }
+        const address = (await storage.findDocument({ scope, kind: InboxDoc.definition.kind }, 'current', context))!
+        const doc = (await storage.document(address.id, 'current', context))!
+        return Promise.all(
+          (doc.value as unknown as ReturnType<typeof InboxDoc.definition.initial>).items.map(({ id }) =>
+            storage.submission(id, context)
+          )
+        )
+      })
+    const queue = await nativeQueue()
+    expect(queue.map((record) => [record?.requestId, record?.id])).toEqual(pairs)
+    expect(queue.map((record) => record?.status)).toEqual(['queued', 'queued'])
+
+    const getByKey = modelService.getByKey.bind(modelService)
+    const failure = vi.spyOn(modelService, 'getByKey')
+    for (const error of [
+      DataApiErrorFactory.notFound('Provider', 'test'),
+      new Error('database temporarily unavailable')
+    ]) {
+      failure.mockImplementation((provider, id) => {
+        if (id === 'removed-model') throw error
+        return getByKey(provider, id)
+      })
+      await new PiDurableRuntimeDriver().recoverWork()
+      expect(await submission()).toEqual(placed)
+      expect(messages.getSessionMessage(forkId, forkReply.id).status).toBe('pending')
+      expect(contexts.durableStore(backend.id).needsRecoveryCheck).toBe(true)
+    }
+    failure.mockRestore()
+    modelService.delete('test', 'removed-model')
+    let confirmedDeletion = false
+    const removedProvider = legacy
+      ? undefined
+      : vi.spyOn(modelService, 'getByKey').mockImplementation((provider, id) => {
+          if (provider === 'test' && id === 'removed-model') {
+            if (confirmedDeletion) throw DataApiErrorFactory.notFound('Provider', provider)
+            confirmedDeletion = true
+          }
+          return getByKey(provider, id)
+        })
+    const detail = "Model with id 'test/removed-model' not found"
+    setScript([assistantReply('healthy sibling answer')])
+    const requests = () => script.calls.map(({ model }) => [model.provider, model.id])
+
+    const starts: string[] = []
+    const drains = new Map<string, Promise<void>>()
+    async function startup() {
+      BaseService.resetInstances()
+      const service = new AgentSessionRuntimeService()
+      MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+      MockApplicationUtils.setService('AiStreamManager', {
+        startRuntimeTurn: ({ request, abortController, listeners }: StartRuntimeTurnInput) => {
+          const id = request.messageId!
+          starts.push(id)
+          const signal = abortController!.signal
+          const stream = service.openTurnStream({
+            sessionId: primaryInput.sessionId,
+            turnId: request.runtime!.turnId,
+            signal
+          })
+          drains.set(
+            id,
+            pipeMessageStream(
+              stream,
+              signal,
+              { id, role: 'assistant' },
+              () => {},
+              () => {},
+              () => {}
+            ).then(async ({ finalMessage, threw }) => {
+              if (threw) throw threw.error
+              for (const listener of listeners) await listener.onDone({ status: 'success', finalMessage })
+            })
+          )
+        },
+        drainRuntimeReply: async (_topicId: string, id: string) => drains.get(id),
+        pauseRuntimeTurn: () => {}
+      })
+      onTestFinished(async () => {
+        await service._doDestroy()
+        MockApplicationUtils.resetServices()
+      })
+      await service._doInit()
+      await service._doAllReady()
+      return service
+    }
+    const first = await startup()
+    await expect
+      .poll(() => messages.getSessionMessage(primaryInput.sessionId, primaryReply.id))
+      .toMatchObject({
+        status: 'success',
+        data: {
+          parts: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'healthy sibling answer' })])
+        }
+      })
+    expect(starts).toEqual([primaryReply.id])
+    expect(requests()).toEqual([[primaryInput.sessionId, modelId]])
+    expect(contexts.context(forkContext.id).nativeThreadId).toBe(String(thread))
+    expect(messages.replyTo(forkId, forkUser.id)?.id).toBe(forkReply.id)
+    expect(await submission()).toMatchObject({
+      id: placed?.id,
+      ...(legacy ? {} : { requestId: forkUser.id }),
+      conversationId: thread,
+      status: 'unanswered',
+      reason: 'no_model',
+      detail
+    })
+    const historicalReply = () => messages.getSessionMessage(forkId, forkReply.id)
+    const history = historicalReply()
+    expect(history.status).toBe('error')
+    expect(history.data.parts?.filter(({ type }) => type === 'data-error')).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ message: detail, reason: 'no_model' }) })
+    ])
+    expect(messages.getStoredMessagePartFacts(forkId, forkReply.id)).toContainEqual(
+      expect.objectContaining({ partId, toolCallId: 'committed-read', state: 'output-available' })
+    )
+    expect(toolOutput()).toEqual(originalOutput)
+    expect(await nativeQueue()).toEqual(queue)
+    expect(await archivePending()).toBe(true)
+    for (const id of queueIds) expect(messages.replyTo(forkId, id)).toBeUndefined()
+    await first._doDestroy()
+
+    if (legacy) {
+      const session = createSession(await openDurableStorage(backend))
+      try {
+        await session.commit(async (tx) => {
+          const index = await tx.doc(recoveryIndex)
+          delete index.archives[archiveChild]
+          index.initialized = false
+        }, context)
+      } finally {
+        await session.close(context)
+      }
+      expect(await archivePending()).toBeUndefined()
+    }
+    expect(contexts.durableStore(backend.id).needsRecoveryCheck).toBe(true)
+    preparations.length = 0
+    const second = await startup()
+    expect(preparations.filter((id) => id === deleted)).toEqual([])
+    expect(historicalReply()).toEqual(history)
+    expect(toolOutput()).toEqual(originalOutput)
+    expect(await nativeQueue()).toEqual(queue)
+    expect((await storedIndex()).initialized).toBe(true)
+    expect(await archivePending()).toBe(true)
+    await second._doDestroy()
+
+    driver = new PiDurableRuntimeDriver()
+    if (legacy) {
+      dbh.db.insert(userModelTable).values(removable).run()
+      const restored = await stored((storage) => readDurableWork(storage))
+      expect(restored.roots.get(runtimeId(archiveChild))).toBe(String(thread))
+    }
+    input = { ...input, sessionId: forkId, modelId: legacy ? deleted : modelId }
+    const replacement = await connect()
+    expect(replacement.connection.contextId).toBe(forkContext.id)
+    expect(replacement.handle.durable.followups().map(({ inputId, submissionId }) => [inputId, submissionId])).toEqual(
+      pairs
+    )
+    await replacement.connection.close()
+    removedProvider?.mockRestore()
+    expect(await archivePending()).toBeUndefined()
+    const cache = application.get('CacheService')
+    const key = AGENT_SESSION_FOLLOWUPS_CACHE_KEY(`agent-session:${forkId}`)
+    preparations.length = 0
+    await startup()
+    await expect.poll(() => cache.getShared(key)).toMatchObject({ items: queueIds.map((id) => ({ id })) })
+    if (legacy) expect(preparations).toContain(deleted)
+    expect(await nativeQueue()).toEqual(queue)
+    expect(historicalReply()).toEqual(history)
+    expect(requests()).toEqual([[primaryInput.sessionId, modelId]])
   })
 
   function message(text: string) {
