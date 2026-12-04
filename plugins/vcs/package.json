@@ -1,0 +1,36 @@
+{
+  "name": "@cherrystudio/plugin-vcs",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Built-in version control plugin: isolated Git worktree workspaces and Git context for Agents",
+  "type": "module",
+  "exports": {
+    "./server": {
+      "types": "./src/server/index.ts",
+      "default": "./src/server/index.ts"
+    },
+    "./ui": {
+      "types": "./src/ui/index.ts",
+      "default": "./src/ui/index.ts"
+    }
+  },
+  "scripts": {
+    "test": "pnpm --workspace-root test:plugins"
+  },
+  "dependencies": {
+    "@cherrystudio/plugin-sdk": "workspace:*",
+    "@cherrystudio/ui": "workspace:*",
+    "lucide-react": "^0.545.0",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.4",
+    "@types/react": "^19.2.7",
+    "react": "^19.3.1",
+    "typescript": "5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  }
+}
