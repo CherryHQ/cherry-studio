@@ -14,7 +14,7 @@ Status: proposed
 
 - `agent_provider` 持有连接身份及非秘密的启动与账号元数据。每个 provider 最多有一条 `agent_provider_authorization` 记录。无记录时沿用 CLI 的常规认证行为。有密文的记录提供 Cherry 当前管理的授权。密文为 `NULL` 的记录表示已撤销，下次接收需要授权的输入、启动或恢复时，必须重新登录或配置。
 - 追加迁移并保留 provider 和智能体 ID、绑定、已保存的上下文及原生线程 ID。只有仍有智能体绑定的 provider 才迁移旧密文。曾有密文但已无绑定的 provider 保留空授权记录。原本无密文的 provider 继续保持无记录状态。
-- 兼容的登录和凭据轮换原地更新所选 provider 的授权。不兼容的账号或启动身份会创建新连接。后续输入启动新的原生线程，并从所选分支交接参考历史。历史上下文保留原有的 provider 和原生线程归属。
+- 仅当已确认当前登录账号与已保存账号的身份且两者相同时，兼容的登录和凭据轮换才原地更新所选 provider 的授权。启动身份不兼容、账号不同或无法确认账号相同时，均创建新连接。下一次输入时，新连接启动新的原生线程，并从所选分支接收一次参考历史。历史上下文保留原有的 provider 和原生线程归属。
 - 现有的智能体服务设置提供确认操作，用于清除所选连接保存的凭据。共用该 provider 的所有智能体都会读到已清除状态。受信任的渲染进程可以按 provider ID 请求撤销，并且只收到布尔值。CLI 自管登录继续由 CLI 控制。撤销更新 SQLite 中的授权状态，不承诺擦除存储介质。
 - 改绑和现有后台孤儿回收复用同一个 prune 操作。最后一条绑定移除时，prune 清除受管理的授权。会话上下文也释放该 provider 后，才删除 provider。
 
@@ -28,7 +28,7 @@ Status: proposed
 ## 验收标准
 
 - AC1 — 升级已有数据的数据库会保留所有 provider ID、绑定、上下文和原生线程 ID。有绑定的 provider 保留原密文，曾有密文但已无绑定的 provider 记录撤销状态。(verification: unit)
-- AC2 — 兼容的轮换保留 provider 与原生线程。不兼容的账号使用新连接，并向新原生线程交接一次参考历史。(verification: unit and Electron)
+- AC2 — 已确认账号相同时，兼容的轮换保留 provider 与原生线程。账号不同或无法确认账号相同时，均创建新连接。在已有原生线程的分支上，仅报告 `authenticated: true` 的探测结果无法确认账号相同。下一次输入在新连接上启动新的原生线程，并交接一次所选分支的参考历史。此次登录不会用于恢复历史线程。(verification: unit and Electron)
 - AC3 — 在设置中确认后，所选 provider 的密文置空，所有绑定保留。即使 CLI 探测显示已登录或未检测到可执行文件，仍显示需要重新登录或配置。取消会保留授权。CLI 自己的登录文件保持不变。(verification: unit, renderer and Electron)
 - AC4 — 撤销后，在连接重新获得授权之前，新的输入和需要授权的启动或恢复会被拒绝。已经执行的回合可以完成。(verification: unit and Electron)
 - AC5 — 最后一条绑定消失时，同一个 prune 操作清除授权。仍被上下文引用的 provider 会保留，最后一处引用消失后才会删除。(verification: unit)

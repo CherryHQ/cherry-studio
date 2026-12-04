@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-04-agent-provider-authorization.md
-2026-12-04-agent-provider-authorization.md: ae74d9b3e118359340fcd90651cb51afa6c7157a
-2026-12-04-agent-provider-authorization.zh.md: ce5ca7c6a192e57f07bbad9a9b8cce708789e174
+2026-12-04-agent-provider-authorization.md: 5f486f22d3784902b8c490811779deaa55890614
+2026-12-04-agent-provider-authorization.zh.md: cc03ae5e669108684e125d117a7604c49a0051d0
