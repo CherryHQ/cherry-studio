@@ -19,6 +19,7 @@ import {
 } from '@cherrystudio/plugin-sdk/server'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
+import { PluginManagerService } from '@main/features/plugins'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
@@ -398,10 +399,13 @@ describe('PluginRegistryService', () => {
       await expect(firstCtxA.storage.kv.get('cursor')).rejects.toBeInstanceOf(PluginError)
 
       // Wire plugin.clear_data IPC handler (default preserves secrets and restarts active plugin cleanly)
+      const manager = new PluginManagerService()
       const baseGet = vi.mocked(application.get).getMockImplementation()!
-      vi.spyOn(application, 'get').mockImplementation((name) =>
-        name === 'PluginRegistryService' ? service : baseGet(name)
-      )
+      vi.spyOn(application, 'get').mockImplementation((name) => {
+        if (name === 'PluginRegistryService') return service
+        if (name === 'PluginManagerService') return manager
+        return baseGet(name)
+      })
 
       await pluginHandlers['plugin.clear_data']({ pluginId: 'fixture.persist.a' }, {} as never)
 

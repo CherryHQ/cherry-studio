@@ -300,4 +300,105 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       unregisterEnabled.dispose()
     }
   })
+
+  it('installs an external plugin via preview + confirm and renders Skills, MCP servers, Information, and Uninstall on detail page', async () => {
+    const registry = new UiPluginRegistry()
+    const installedItem = {
+      id: 'cloudflare',
+      version: '1.0.4',
+      builtin: false,
+      installState: 'installed-enabled' as const,
+      runtimeState: 'active' as const,
+      generation: 1,
+      source: 'remote' as const,
+      sourceUrl: 'https://example.com/cloudflare/skills',
+      manifestSource: 'plugin.json',
+      display: {
+        displayName: 'Cloudflare',
+        shortDescription: 'Official Cloudflare skills and docs MCP',
+        developerName: 'Cloudflare, Inc.',
+        category: 'Developer Tools',
+        capabilities: ['Interactive', 'Write'],
+        websiteUrl: 'https://developers.cloudflare.com'
+      },
+      skills: [{ id: 'wrangler', name: 'wrangler', description: 'Run Wrangler CLI', relativeDir: 'skills/wrangler' }],
+      mcpServers: [
+        {
+          key: 'docs',
+          name: 'Cloudflare',
+          type: 'streamableHttp' as const,
+          baseUrl: 'https://docs.mcp.cloudflare.com/mcp',
+          sourceFile: 'mcp.json'
+        }
+      ],
+      diagnostics: []
+    }
+
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.install.preview') {
+        return {
+          previewId: 'prev-1',
+          pluginId: 'cloudflare',
+          name: 'cloudflare',
+          version: '1.0.4',
+          digest: 'sha256:abc',
+          source: 'remote',
+          sourceUrl: 'https://example.com/cloudflare/skills',
+          manifestSource: 'plugin.json',
+          isUpgrade: false,
+          existingVersion: null,
+          display: installedItem.display,
+          skills: installedItem.skills,
+          mcpServers: installedItem.mcpServers,
+          diagnostics: []
+        }
+      }
+      if (route === 'plugin.install.confirm') return installedItem
+      if (route === 'plugin.uninstall') return undefined
+      if (route === 'plugin.settings.get') return {}
+      return undefined
+    }) as typeof ipcApi.request)
+
+    const { unmount } = render(<PluginsSettings registry={registry} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /(install plugin|安装插件)/i }))
+    const urlInput = await screen.findByPlaceholderText('https://example.com/owner/repo')
+    fireEvent.change(urlInput, { target: { value: 'https://example.com/cloudflare/skills' } })
+    fireEvent.click(screen.getByRole('button', { name: /(preview|预览)/i }))
+
+    expect(await screen.findByText('Cloudflare, Inc.')).toBeInTheDocument()
+    expect(screen.getByText('wrangler')).toBeInTheDocument()
+    expect(screen.getByText('https://docs.mcp.cloudflare.com/mcp')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /^(install|安装)$/i }))
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.install.confirm', { previewId: 'prev-1' })
+    })
+    unmount()
+
+    // Now render detail page for the installed external plugin
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [installedItem]
+      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.uninstall') return undefined
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId="cloudflare" registry={registry} />)
+
+    expect(await screen.findByText('Developer Tools')).toBeInTheDocument()
+    expect(screen.getAllByText('Cloudflare, Inc.').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('wrangler')).toBeInTheDocument()
+    expect(screen.getByText('https://docs.mcp.cloudflare.com/mcp')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /(uninstall|卸载)/i }))
+    const confirmButtons = screen.getAllByRole('button', { name: /(uninstall|卸载)/i })
+    fireEvent.click(confirmButtons[confirmButtons.length - 1])
+
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare' })
+    })
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/plugins' })
+  })
 })

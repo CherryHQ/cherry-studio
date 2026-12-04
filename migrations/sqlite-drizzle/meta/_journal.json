@@ -343,6 +343,13 @@
       "when": 1796356922896,
       "tag": "0048_plugin_storage",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1796404344226,
+      "tag": "0049_plugin_package_installation",
+      "breakpoints": true
     }
   ],
   "version": "7"
