@@ -139,4 +139,16 @@ describe('RichEditor toolbar keyboard interaction', () => {
     // the toolbar's roving stop is undisturbed
     expect(enabled[0]).toHaveAttribute('tabindex', '0')
   })
+
+  it('moves the roving tab stop to a button that was clicked with the pointer', async () => {
+    const user = userEvent.setup()
+    await renderEditor()
+    const enabled = enabledToolbarButtons()
+    await tabIntoToolbar(user)
+    expect(enabled[0]).toHaveAttribute('tabindex', '0')
+
+    await user.click(enabled[2])
+    await waitFor(() => expect(enabled[2]).toHaveAttribute('tabindex', '0'))
+    expect(enabled[0]).toHaveAttribute('tabindex', '-1')
+  })
 })
