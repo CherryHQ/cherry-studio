@@ -3691,4 +3691,39 @@ describe('AiService.listModels', () => {
     mockListModelsFromProvider.mockRejectedValue(new Error('Unauthorized'))
     await expect(service.listModels({ providerId: 'ppio', throwOnError: true })).rejects.toThrow('Unauthorized')
   })
+
+  it('preserves isPartial on partial API catalogs both directly and with registry supplementation', async () => {
+    const service = createService()
+    const apiModels = [{ id: 'uncensoredlabs::deepseek-v4.1-flash', apiModelId: 'deepseek-v4.1-flash' }]
+
+    mockProviderGetByProviderId.mockReturnValue({ id: 'uncensoredlabs', modelListSource: 'api' })
+    mockListModelsFromProvider.mockResolvedValueOnce({ models: apiModels, isPartial: true })
+    expect(await service.listModels({ providerId: 'uncensoredlabs' })).toEqual({
+      models: apiModels,
+      isPartial: true
+    })
+
+    mockProviderGetByProviderId.mockReturnValue({
+      id: 'ppio',
+      modelListSource: 'api',
+      supplementModelsFromRegistry: true
+    })
+    mockListModelsFromProvider.mockResolvedValueOnce({
+      models: [{ id: 'ppio::valid-model', apiModelId: 'valid-model' }],
+      skippedModels: ['bad#id'],
+      isPartial: true
+    })
+    mockListProviderRegistryModels.mockReturnValueOnce([
+      { id: 'ppio::registry-extra', apiModelId: 'registry-extra', name: 'Registry Extra' }
+    ])
+
+    expect(await service.listModels({ providerId: 'ppio' })).toEqual({
+      models: [
+        { id: 'ppio::valid-model', apiModelId: 'valid-model' },
+        { id: 'ppio::registry-extra', apiModelId: 'registry-extra', name: 'Registry Extra' }
+      ],
+      skippedModels: ['bad#id'],
+      isPartial: true
+    })
+  })
 })

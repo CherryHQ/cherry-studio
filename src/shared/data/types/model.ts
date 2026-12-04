@@ -477,4 +477,10 @@ export interface ListedModels<M = Partial<Model>> {
   models: M[]
   /** Names the provider lists but that are dropped from the model list. */
   skippedModels?: string[]
+  /**
+   * True when the upstream catalog response was incomplete (for example,
+   * malformed entries were dropped during parsing), so a saved model's absence
+   * from `models` does not prove it was removed upstream.
+   */
+  isPartial?: boolean
 }

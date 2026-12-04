@@ -1607,10 +1607,11 @@ export class AiService extends BaseService {
       providerId,
       presetProviderId: provider.presetProviderId ?? null
     })
-    // Catalog supplementation must not hide the provider's skipped-model notice.
+    // Catalog supplementation must not hide the provider's skipped-model notice or partial flag.
     return {
       models: mergeProviderModelsWithRegistry(remote.models, registryModels),
-      ...(remote.skippedModels ? { skippedModels: remote.skippedModels } : {})
+      ...(remote.skippedModels ? { skippedModels: remote.skippedModels } : {}),
+      ...(remote.isPartial ? { isPartial: true } : {})
     }
   }
 

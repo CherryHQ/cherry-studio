@@ -593,6 +593,79 @@ describe('useProviderModelPullReconcile', () => {
     expect(result.current.staleModelCount).toBe(0)
   })
 
+  it('suppresses stale cleanup on partial catalogs while preserving saved models and valid siblings', async () => {
+    const savedPresetModel = {
+      id: 'uncensoredlabs::minimax-m3.1-flash',
+      providerId: 'uncensoredlabs',
+      apiModelId: 'minimax-m3.1-flash',
+      presetModelId: 'minimax-m3-1-flash',
+      name: 'MiniMax M3.1 Flash (Custom Override)',
+      group: 'minimax',
+      contextWindow: 500_000
+    }
+    const validSibling = {
+      id: 'uncensoredlabs::deepseek-v4.1-flash-1017-abliterated',
+      providerId: 'uncensoredlabs',
+      apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+      name: 'DeepSeek V4.1 Flash 1017 Abliterated',
+      group: 'deepseek'
+    }
+    useModelsMock.mockReturnValue({ models: [savedPresetModel] })
+    useProviderMock.mockReturnValue({
+      provider: { id: 'uncensoredlabs', isEnabled: true },
+      enableProvider: enableProviderMock
+    })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({
+      models: [validSibling],
+      isPartial: true
+    })
+
+    const { result } = renderHook(() => useProviderModelPullReconcile('uncensoredlabs'))
+
+    act(() => {
+      result.current.openPullReconcile()
+    })
+
+    await waitFor(() => {
+      expect(result.current.allModels).toEqual([validSibling, savedPresetModel])
+    })
+    expect(result.current.staleModelCount).toBe(0)
+    expect(result.current.staleModelIds).toEqual([])
+
+    await act(async () => {
+      await result.current.cleanStaleModels()
+    })
+    expect(reconcileTriggerMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await result.current.addModels([validSibling as any])
+    })
+    expect(createModelsMock).toHaveBeenCalledWith([
+      {
+        providerId: 'uncensoredlabs',
+        modelId: 'deepseek-v4.1-flash-1017-abliterated',
+        name: 'DeepSeek V4.1 Flash 1017 Abliterated',
+        group: 'deepseek',
+        endpointTypes: undefined
+      }
+    ])
+
+    // A subsequent complete catalog restores stale detection; a later partial catalog suppresses it again.
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({ models: [validSibling] })
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.staleModelCount).toBe(1)
+    expect(result.current.staleModelIds).toEqual([savedPresetModel.id])
+
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({ models: [validSibling], isPartial: true })
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.staleModelCount).toBe(0)
+    expect(result.current.staleModelIds).toEqual([])
+  })
+
   it('ignores stale model load results when a newer load finishes first', async () => {
     const oldFetched = { ...fetchedModel, id: 'openai::old-fetched', apiModelId: 'old-fetched', name: 'Old Fetched' }
     const newFetched = { ...fetchedModel, id: 'openai::new-fetched', apiModelId: 'new-fetched', name: 'New Fetched' }

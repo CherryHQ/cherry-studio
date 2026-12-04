@@ -269,21 +269,34 @@ const nullableOptionalString = z
   .string()
   .nullable()
   .optional()
-  .transform((v) => v ?? undefined)
+  .transform((v) => {
+    const trimmed = v?.trim()
+    return trimmed ? trimmed : undefined
+  })
 
-const nullableOptionalNumber = z
-  .number()
-  .nullable()
+const tolerantOptionalString = z
+  .unknown()
   .optional()
-  .transform((v) => v ?? undefined)
+  .transform((v) => {
+    if (typeof v !== 'string') return undefined
+    const trimmed = v.trim()
+    return trimmed ? trimmed : undefined
+  })
+
+const tolerantOptionalNumber = z
+  .unknown()
+  .optional()
+  .transform((v) => {
+    return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+  })
 
 const UncensoredLabsModelSchema = z.looseObject({
   id: z.string().refine((v) => v.trim().length > 0),
-  name: nullableOptionalString,
-  owned_by: nullableOptionalString,
-  description: nullableOptionalString,
-  context_length: nullableOptionalNumber,
-  max_output_tokens: nullableOptionalNumber,
+  name: tolerantOptionalString,
+  owned_by: tolerantOptionalString,
+  description: tolerantOptionalString,
+  context_length: tolerantOptionalNumber,
+  max_output_tokens: tolerantOptionalNumber,
   status: nullableOptionalString
 })
 
