@@ -34,6 +34,7 @@ import PermissionRequestComposer, {
 } from '@renderer/components/composer/variants/PermissionRequestComposer'
 import { DoctorPopup } from '@renderer/components/doctor'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
+import { AgentSessionHeaderSlots } from '@renderer/components/plugins/AgentSessionHeaderSlots'
 import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useCache, useSharedCache } from '@renderer/data/hooks/useCache'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
@@ -186,6 +187,7 @@ interface AgentChatLayoutProps {
   model?: Model
   /** The same confirmed model switch as the top bar, for the profile pane. */
   onModelChange?: (model: Model) => void
+  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<void>
   center?: ReactNode
   centerClassName?: string
   centerSurface?: ConversationCenterSlot | null
@@ -480,9 +482,20 @@ const AgentChat = ({
     runtimeUiMessages,
     sessionTopicId
   ])
+  const sendAgentPrompt = useCallback(
+    async (prompt: string, opts?: { readonly sessionId?: string }) => {
+      const trimmed = prompt.trim()
+      if (!trimmed) return
+      if (opts?.sessionId && opts.sessionId !== runtime.sessionId) return
+      await runtime.sendMessage({ text: trimmed })
+    },
+    [runtime.sendMessage, runtime.sessionId]
+  )
+
   const rightPaneTools =
     !centerSurface && (sessionSnapshot || resourcePane) ? (
       <>
+        <AgentSessionHeaderSlots />
         {resourcePaneCount && <ResourcePaneCountButton {...resourcePaneCount} />}
         <AgentRightPane.Shortcuts
           browserEnabled={!!activeAgent && !activeAgent.disabledTools?.includes(BROWSER_TOOL_GROUP)}
@@ -618,6 +631,7 @@ const AgentChat = ({
     subscriptionUsageRevision,
     model: activeModel,
     onModelChange: handleAgentModelChange,
+    onSendAgentPrompt: sendAgentPrompt,
     center,
     centerClassName,
     centerSurface,
@@ -996,6 +1010,7 @@ function AgentChatLayout({
   subscriptionUsageRevision,
   model,
   onModelChange,
+  onSendAgentPrompt,
   center,
   centerClassName,
   centerSurface,
@@ -1026,6 +1041,7 @@ function AgentChatLayout({
     <AgentRightPane.Scope
       model={model}
       onModelChange={onModelChange}
+      onSendAgentPrompt={onSendAgentPrompt}
       conversationState={conversationState}
       streamingLayers={streamingLayers}
       isMessageHistoryLoading={isMessageHistoryLoading}
