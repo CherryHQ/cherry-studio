@@ -95,6 +95,16 @@ export class McpServerService {
     }
   }
 
+  listBySourcePluginId(sourcePluginId: string): McpServer[] {
+    const rows = this.db
+      .select()
+      .from(mcpServerTable)
+      .where(eq(mcpServerTable.sourcePluginId, sourcePluginId))
+      .orderBy(asc(mcpServerTable.sortOrder), asc(mcpServerTable.createdAt))
+      .all()
+    return rows.map(rowToMcpServer)
+  }
+
   findByConfig(
     config: Pick<
       CreateMcpServerDto,

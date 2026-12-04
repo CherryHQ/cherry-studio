@@ -107,6 +107,16 @@ export class AgentGlobalSkillService {
     return rows.map((row) => this.rowToInstalledSkill(row))
   }
 
+  listBySourcePluginId(sourcePluginId: string): InstalledSkill[] {
+    const rows = this.db
+      .select()
+      .from(agentGlobalSkillTable)
+      .where(eq(agentGlobalSkillTable.sourcePluginId, sourcePluginId))
+      .orderBy(asc(agentGlobalSkillTable.createdAt))
+      .all()
+    return rows.map((row) => this.rowToInstalledSkill(row))
+  }
+
   insert(values: InsertAgentGlobalSkillRow): AgentGlobalSkillRow {
     return this.insertTx(application.get('DbService').getDb(), values)
   }
@@ -334,6 +344,7 @@ export class AgentGlobalSkillService {
       folderName: row.folderName,
       source: row.source,
       sourceUrl: row.sourceUrl,
+      sourcePluginId: row.sourcePluginId,
       namespace: row.namespace,
       author: row.author,
       version: row.version,

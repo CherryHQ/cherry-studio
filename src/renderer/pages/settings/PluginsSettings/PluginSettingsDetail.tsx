@@ -1,9 +1,9 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Blocks, ExternalLink, Server, Sparkles, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { isValidPluginSettingKey, type PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
+import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
 import {
   getPluginI18nNamespace,
   PluginScopeProvider,
@@ -12,6 +12,7 @@ import {
   useUiPluginRegistrySnapshot
 } from '@cherrystudio/plugin-sdk/ui'
 import {
+  Badge,
   Button,
   ConfirmDialog,
   Input,
@@ -38,6 +39,10 @@ import {
   usePluginNamespaceTranslation
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
+import { openExternalWebsite } from '@renderer/services/website'
+import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
+
+const INITIAL_VISIBLE_SKILLS = 6
 
 interface PluginSchemaFieldRowProps {
   readonly pluginId: string
@@ -152,6 +157,12 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
   )
 }
 
+function getTransportLabel(type: 'stdio' | 'sse' | 'streamableHttp'): string {
+  if (type === 'streamableHttp') return 'Streamable HTTP'
+  if (type === 'sse') return 'SSE'
+  return 'stdio'
+}
+
 export function PluginSettingsDetail({
   pluginId,
   registry = uiPluginRegistry
@@ -163,40 +174,16 @@ export function PluginSettingsDetail({
   const navigate = useNavigate()
   const snapshot = useUiPluginRegistrySnapshot(registry)
   void snapshot.version
+  const [catalogItem, setCatalogItem] = useState<PluginCatalogItem | null>(null)
+  const [loading, setLoading] = useState(true)
   const [clearingCache, setClearingCache] = useState(false)
   const [clearingData, setClearingData] = useState(false)
+  const [uninstalling, setUninstalling] = useState(false)
+  const [toggling, setToggling] = useState(false)
   const [confirmClearDataOpen, setConfirmClearDataOpen] = useState(false)
-  const [serverPlugin, setServerPlugin] = useState<PluginDescriptorSummary | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [confirmUninstallOpen, setConfirmUninstallOpen] = useState(false)
+  const [showAllSkills, setShowAllSkills] = useState(false)
   const [settingsValues, setSettingsValues] = useState<Record<string, unknown>>({})
-
-  useEffect(() => {
-    let active = true
-    setLoading(true)
-    setServerPlugin(null)
-    void ipcApi
-      .request('plugin.list')
-      .then((list) => {
-        if (!active) return
-        const match = Array.isArray(list) ? (list.find((item) => item.id === pluginId) ?? null) : null
-        setServerPlugin(match)
-      })
-      .catch(() => {
-        if (active) setServerPlugin(null)
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [pluginId])
-
-  useIpcOn('plugin.state_changed', (summary) => {
-    if (summary.id !== pluginId) return
-    setServerPlugin(summary)
-    setLoading(false)
-  })
 
   const entry = registry.getSettingsPage(pluginId)
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
@@ -207,7 +194,7 @@ export function PluginSettingsDetail({
           defaultValue: pluginId
         })
       )
-    : pluginId
+    : (catalogItem?.display?.displayName ?? pluginId)
   const description = entry?.contribution.descriptionKey
     ? String(
         t(entry.contribution.descriptionKey, {
@@ -217,8 +204,20 @@ export function PluginSettingsDetail({
       )
     : undefined
   const CustomComponent = entry?.contribution.component
-  const notFound = !loading && !serverPlugin && !entry
+  const hasContent = Boolean(entry || catalogItem)
+  const notFound = !loading && !hasContent
   const hasSchema = Boolean(entry?.contribution.schema && entry.contribution.schema.length > 0)
+
+  const reloadCatalogItem = useCallback(async () => {
+    try {
+      const list = await ipcApi.request('plugin.catalog')
+      if (Array.isArray(list)) {
+        setCatalogItem(list.find((item) => item.id === pluginId) ?? null)
+      }
+    } catch {
+      // Preserve current catalog item on transient read failure.
+    }
+  }, [pluginId])
 
   const reloadSettings = useCallback(async () => {
     try {
@@ -231,13 +230,29 @@ export function PluginSettingsDetail({
 
   useEffect(() => {
     let active = true
+    setLoading(true)
+    setCatalogItem(null)
     setSettingsValues({})
+    setShowAllSkills(false)
     void ipcApi
       .request('plugin.settings.get', { pluginId })
       .then((loaded) => {
         if (active && loaded) setSettingsValues(loaded)
       })
       .catch(() => {})
+    void ipcApi
+      .request('plugin.catalog')
+      .then((list) => {
+        if (!active) return
+        const match = Array.isArray(list) ? (list.find((item) => item.id === pluginId) ?? null) : null
+        setCatalogItem(match)
+      })
+      .catch(() => {
+        if (active) setCatalogItem(null)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
     return () => {
       active = false
     }
@@ -248,6 +263,17 @@ export function PluginSettingsDetail({
       clearPluginUiPersistCache(pluginId)
       void reloadSettings()
     }
+  })
+
+  useIpcOn('plugin.state_changed', (summary) => {
+    if (summary.id !== pluginId) return
+    setLoading(false)
+    if (summary.installState === 'uninstalled') {
+      setCatalogItem(null)
+      return
+    }
+    setCatalogItem((prev) => (prev ? { ...prev, ...summary } : prev))
+    void reloadCatalogItem()
   })
 
   const handleSettingChange = useCallback(
@@ -291,6 +317,20 @@ export function PluginSettingsDetail({
     [pluginId, t]
   )
 
+  const handleToggleEnabled = async (nextEnabled: boolean) => {
+    setToggling(true)
+    try {
+      const updated = await ipcApi.request('plugin.set_enabled', { pluginId, enabled: nextEnabled })
+      setCatalogItem((prev) => (prev ? { ...prev, ...updated } : prev))
+      if (nextEnabled) registry.enablePlugin(pluginId)
+      else registry.disablePlugin(pluginId)
+    } catch {
+      toast.error({ title: t('settings.plugins.toggleFailed', { name: title }) })
+    } finally {
+      setToggling(false)
+    }
+  }
+
   const handleClearCache = async () => {
     setClearingCache(true)
     try {
@@ -320,6 +360,57 @@ export function PluginSettingsDetail({
     }
   }
 
+  const handleConfirmUninstall = async () => {
+    setUninstalling(true)
+    try {
+      await ipcApi.request('plugin.uninstall', { pluginId })
+      clearPluginUiPersistCache(pluginId)
+      setConfirmUninstallOpen(false)
+      toast.success({ title: t('settings.plugins.uninstallSuccess', { name: title }) })
+      void navigate({ to: '/settings/plugins' })
+    } catch {
+      toast.error({ title: t('settings.plugins.uninstallFailed', { name: title }) })
+    } finally {
+      setUninstalling(false)
+    }
+  }
+
+  const display = catalogItem?.display
+  const skills = catalogItem?.skills ?? []
+  const visibleSkills = showAllSkills ? skills : skills.slice(0, INITIAL_VISIBLE_SKILLS)
+  const mcpServers = catalogItem?.mcpServers ?? []
+  const isExternalPackage = Boolean(catalogItem && !catalogItem.builtin)
+  const isBusy = clearingCache || clearingData || uninstalling
+  const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
+
+  const infoRows: Array<{ readonly label: string; readonly value?: string; readonly href?: string }> = []
+  if (isExternalPackage && catalogItem && display) {
+    if (display.capabilities && display.capabilities.length > 0) {
+      infoRows.push({ label: t('settings.plugins.infoCapabilities'), value: display.capabilities.join(', ') })
+    }
+    if (display.developerName) {
+      infoRows.push({ label: t('settings.plugins.infoDeveloper'), value: display.developerName })
+    }
+    if (display.category) {
+      infoRows.push({ label: t('settings.plugins.infoCategory'), value: display.category })
+    }
+    if (catalogItem.version) {
+      infoRows.push({ label: t('settings.plugins.infoVersion'), value: catalogItem.version })
+    }
+    if (display.license) {
+      infoRows.push({ label: t('settings.plugins.infoLicense'), value: display.license })
+    }
+    if (display.websiteUrl) {
+      infoRows.push({ label: t('settings.plugins.infoWebsite'), href: display.websiteUrl })
+    }
+    if (display.privacyPolicyUrl) {
+      infoRows.push({ label: t('settings.plugins.infoPrivacyPolicy'), href: display.privacyPolicyUrl })
+    }
+    if (display.termsOfServiceUrl) {
+      infoRows.push({ label: t('settings.plugins.infoTermsOfService'), href: display.termsOfServiceUrl })
+    }
+  }
+
   return (
     <SettingsContentColumn>
       <SettingsPageHeader
@@ -329,17 +420,28 @@ export function PluginSettingsDetail({
             <Button
               variant="outline"
               size="sm"
-              disabled={clearingCache || clearingData || (!serverPlugin && !entry)}
+              disabled={isBusy || !hasContent}
               onClick={() => void handleClearCache()}>
               {t('settings.plugins.clearCache')}
             </Button>
             <Button
               variant="outline"
               size="sm"
-              disabled={clearingCache || clearingData || (!serverPlugin && !entry)}
+              disabled={isBusy || !hasContent}
               onClick={() => setConfirmClearDataOpen(true)}>
               {t('settings.plugins.clearData')}
             </Button>
+            {isExternalPackage && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isBusy}
+                className="text-destructive hover:text-destructive"
+                onClick={() => setConfirmUninstallOpen(true)}>
+                <Trash2 className="size-3.5" />
+                <span>{t('settings.plugins.uninstall')}</span>
+              </Button>
+            )}
             <Button variant="ghost" size="sm" onClick={() => void navigate({ to: '/settings/plugins' })}>
               <ArrowLeft className="size-4" />
               <span>{t('settings.plugins.back')}</span>
@@ -354,6 +456,139 @@ export function PluginSettingsDetail({
         </SettingGroup>
       ) : (
         <div className="flex flex-col gap-4">
+          {isExternalPackage && display && (
+            <SettingGroup>
+              <div className="flex flex-col gap-4 p-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex min-w-0 items-center gap-3">
+                    {display.logoDataUrl ? (
+                      <img
+                        src={display.logoDataUrl}
+                        alt={display.displayName}
+                        className="size-10 shrink-0 rounded-lg border border-border object-contain p-1"
+                      />
+                    ) : (
+                      <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-background-subtle">
+                        <Blocks className="size-5 text-muted-foreground" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="truncate text-base font-medium text-foreground">{display.displayName}</h2>
+                        {catalogItem?.version && <Badge variant="secondary">v{catalogItem.version}</Badge>}
+                      </div>
+                      {display.developerName && (
+                        <div className="text-xs text-muted-foreground">{display.developerName}</div>
+                      )}
+                    </div>
+                  </div>
+                  <Switch
+                    checked={isEnabled}
+                    disabled={toggling || isBusy}
+                    onCheckedChange={(checked) => void handleToggleEnabled(checked)}
+                  />
+                </div>
+
+                {(display.longDescription || display.shortDescription) && (
+                  <p className="text-sm leading-relaxed text-foreground">
+                    {display.longDescription ?? display.shortDescription}
+                  </p>
+                )}
+
+                {display.starterPrompts && display.starterPrompts.length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    <div className="text-xs font-medium text-muted-foreground">
+                      {t('settings.plugins.starterPrompts')}
+                    </div>
+                    <div className="grid gap-2">
+                      {display.starterPrompts.map((prompt, index) => (
+                        <div
+                          key={index}
+                          className="rounded-lg border border-border bg-background-subtle px-3 py-2 text-xs text-foreground">
+                          {prompt}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </SettingGroup>
+          )}
+
+          {skills.length > 0 && (
+            <SettingGroup title={t('settings.plugins.skillsSection', { count: skills.length })}>
+              {visibleSkills.map((skill) => (
+                <SettingRow key={skill.id}>
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    <Sparkles className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <div className="min-w-0 flex-1">
+                      <SettingRowTitle className="truncate">{skill.name}</SettingRowTitle>
+                      {skill.description && (
+                        <SettingDescription className="line-clamp-2">{skill.description}</SettingDescription>
+                      )}
+                    </div>
+                  </div>
+                </SettingRow>
+              ))}
+              {skills.length > INITIAL_VISIBLE_SKILLS && (
+                <div className="px-4 py-2">
+                  <Button variant="ghost" size="sm" onClick={() => setShowAllSkills((prev) => !prev)}>
+                    {showAllSkills
+                      ? t('settings.plugins.showLess')
+                      : t('settings.plugins.showMore', { count: skills.length - INITIAL_VISIBLE_SKILLS })}
+                  </Button>
+                </div>
+              )}
+            </SettingGroup>
+          )}
+
+          {mcpServers.length > 0 && (
+            <SettingGroup title={t('settings.plugins.mcpServersSection', { count: mcpServers.length })}>
+              {mcpServers.map((server) => (
+                <SettingRow key={server.key}>
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    <Server className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <div className="min-w-0 flex-1">
+                      <SettingRowTitle className="flex items-center gap-2">
+                        <span className="truncate">{server.name}</span>
+                        <Badge variant="outline" className="text-[10px]">
+                          {getTransportLabel(server.type)}
+                        </Badge>
+                      </SettingRowTitle>
+                      <SettingDescription className="truncate font-mono text-xs">
+                        {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
+                      </SettingDescription>
+                    </div>
+                  </div>
+                </SettingRow>
+              ))}
+            </SettingGroup>
+          )}
+
+          {infoRows.length > 0 && (
+            <SettingGroup title={t('settings.plugins.informationSection')}>
+              <div className="flex flex-col divide-y divide-border-subtle px-4">
+                {infoRows.map((row) => (
+                  <div key={row.label} className="flex items-center justify-between gap-4 py-2.5 text-sm">
+                    <span className="w-36 shrink-0 text-muted-foreground">{row.label}</span>
+                    {row.href ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-auto px-1.5 py-0.5 text-link"
+                        onClick={() => void openExternalWebsite(row.href!)}>
+                        <span className="max-w-xs truncate">{row.href}</span>
+                        <ExternalLink className="size-3.5 shrink-0" />
+                      </Button>
+                    ) : (
+                      <span className="min-w-0 flex-1 text-right text-foreground">{row.value}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </SettingGroup>
+          )}
+
           {hasSchema && entry?.contribution.schema && (
             <SettingGroup>
               {entry.contribution.schema.map((field) => (
@@ -367,6 +602,7 @@ export function PluginSettingsDetail({
               ))}
             </SettingGroup>
           )}
+
           {CustomComponent && (
             <ErrorBoundary>
               <PluginScopeProvider pluginId={pluginId}>
@@ -383,6 +619,7 @@ export function PluginSettingsDetail({
           )}
         </div>
       )}
+
       <ConfirmDialog
         open={confirmClearDataOpen}
         onOpenChange={(open) => {
@@ -392,9 +629,21 @@ export function PluginSettingsDetail({
         title={t('settings.plugins.clearDataConfirmTitle', { name: title })}
         description={t('settings.plugins.clearDataConfirmDescription', { name: title })}
         confirmText={t('settings.plugins.clearData')}
-        cancelText={t('common.cancel')}
         confirmLoading={clearingData}
         onConfirm={() => void handleConfirmClearData()}
+      />
+
+      <ConfirmDialog
+        open={confirmUninstallOpen}
+        onOpenChange={(open) => {
+          if (!open && !uninstalling) setConfirmUninstallOpen(false)
+        }}
+        destructive
+        title={t('settings.plugins.uninstallConfirmTitle', { name: title })}
+        description={t('settings.plugins.uninstallConfirmDescription', { name: title })}
+        confirmText={t('settings.plugins.uninstall')}
+        confirmLoading={uninstalling}
+        onConfirm={() => void handleConfirmUninstall()}
       />
     </SettingsContentColumn>
   )
