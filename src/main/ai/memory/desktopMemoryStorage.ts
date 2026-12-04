@@ -125,8 +125,7 @@ export class DesktopMemoryStorage implements MemoryStorage {
       for (const [name, proof] of Object.entries(paths)) if (proof.deleting) await this.finishDeletion(batchId, name)
   }
 
-  async list() {
-    await this.initialize()
+  list() {
     return listMemoryFiles(this.directory)
   }
 
@@ -145,6 +144,7 @@ export class DesktopMemoryStorage implements MemoryStorage {
   }
 
   async fileSetVersion() {
+    await this.initialize()
     const paths = await this.list()
     const signature = JSON.stringify(await Promise.all(paths.map(async (name) => [name, await this.identity(name)])))
     if (signature !== this.membership) {
