@@ -9,7 +9,11 @@ import { ipcApi } from '@renderer/ipc'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 
-import { DerivedWorkspaceComposerBar, type PendingDerivedProvision } from '../DerivedWorkspaceAction'
+import {
+  DerivedWorkspaceComposerBar,
+  getParentWorkspaceId,
+  type PendingDerivedProvision
+} from '../DerivedWorkspaceAction'
 
 const baseSession: AgentSessionEntity = {
   id: 'placeholder',
@@ -208,5 +212,9 @@ describe('DerivedWorkspaceComposerBar', () => {
 
     await waitFor(() => expect(request).toHaveBeenCalled())
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('returns null from getParentWorkspaceId when session workspace is missing', () => {
+    expect(getParentWorkspaceId({ workspaceId: 'ws-1', workspace: undefined })).toBeNull()
   })
 })

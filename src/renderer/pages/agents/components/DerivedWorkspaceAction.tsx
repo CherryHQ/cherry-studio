@@ -55,9 +55,12 @@ const EMPTY_BAR_DATA: DerivedWorkspaceBarData = {
   existingWorkspaces: []
 }
 
-export function getParentWorkspaceId(session: AgentSessionEntity): string | null {
-  if (session.workspace.type === 'user') return session.workspaceId
-  if (session.workspace.type === 'derived') return session.workspace.derived?.parentId ?? null
+export function getParentWorkspaceId(session: {
+  readonly workspaceId: string
+  readonly workspace?: AgentSessionEntity['workspace'] | null
+}): string | null {
+  if (session.workspace?.type === 'user') return session.workspaceId
+  if (session.workspace?.type === 'derived') return session.workspace.derived?.parentId ?? null
   return null
 }
 
@@ -166,18 +169,19 @@ export function DerivedWorkspaceComposerBar({
   if (!parentWorkspaceId || (!hasModeChoices && statusEntries.length === 0)) return null
 
   const isBusy = operationId !== null || workspaceChanging
-  const isCurrentCopy = !pendingProvision && session.workspace.type === 'user'
-  const isDerivedSession = !pendingProvision && session.workspace.type === 'derived'
+  const workspace = session.workspace
+  const isCurrentCopy = !pendingProvision && workspace?.type === 'user'
+  const isDerivedSession = !pendingProvision && workspace?.type === 'derived'
 
   const triggerLabel = pendingProvision
     ? t(pendingProvision.labelKey, { ns: [getPluginI18nNamespace(pendingProvision.pluginId), 'translation'] })
     : isDerivedSession
-      ? session.workspace.name
+      ? (workspace?.name ?? '')
       : t('agent.session.derived_workspace.current_copy')
 
   const OptionsComponent = optionsEntry?.contribution.component
-  const resolvedParentPath = parentPath ?? session.workspace.path
-  const inlineWorkspaceType = session.workspace.type === 'derived' ? 'derived' : 'user'
+  const resolvedParentPath = parentPath ?? workspace?.path ?? ''
+  const inlineWorkspaceType = workspace?.type === 'derived' ? 'derived' : 'user'
 
   return (
     <div className="flex min-w-0 items-center justify-between gap-2 py-0.5">
@@ -206,7 +210,7 @@ export function DerivedWorkspaceComposerBar({
             <DropdownMenuItem
               onSelect={() => {
                 onPendingProvisionChange(null)
-                if (session.workspace.type === 'derived') {
+                if (workspace?.type === 'derived') {
                   void onSelectWorkspace(parentWorkspaceId)
                 }
               }}>
@@ -302,7 +306,7 @@ export function DerivedWorkspaceComposerBar({
             return (
               <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`}>
                 <PluginScopeProvider pluginId={entry.pluginId}>
-                  <StatusComponent workspacePath={session.workspace.path} workspaceType={inlineWorkspaceType} />
+                  <StatusComponent workspacePath={workspace?.path ?? ''} workspaceType={inlineWorkspaceType} />
                 </PluginScopeProvider>
               </ErrorBoundary>
             )

@@ -564,7 +564,7 @@ const AgentChat = ({
                 modelFilter={agentModelFilter}
                 onAgentDialogCloseAutoFocus={handleRestoreComposerFocus}
               />
-              {!isEmptyConversation && sessionSnapshot.workspace.type === 'derived' && <DerivedWorkspaceBadge />}
+              {!isEmptyConversation && sessionSnapshot.workspace?.type === 'derived' && <DerivedWorkspaceBadge />}
             </div>
           ) : undefined
         }
