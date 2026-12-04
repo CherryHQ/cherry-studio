@@ -6,8 +6,6 @@
 !public-skills.txt
 !agent-notes/
 !agent-notes/**
-!capture-ui/
-!capture-ui/**
 !cherry-electron-dev/
 !cherry-electron-dev/**
 !cherry-regression-test/
@@ -36,3 +34,5 @@
 !translate-docs/**
 !vercel-react-best-practices/
 !vercel-react-best-practices/**
+!verification/
+!verification/**

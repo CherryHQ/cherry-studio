@@ -202,7 +202,7 @@ describe('UserAccountPanel', () => {
     renderAccount(<AccountMenu />)
 
     await user.hover(screen.getByRole('button', { name: '外观' }))
-    await user.click(await screen.findByRole('button', { name: '浅色', pressed: false }))
+    await user.click(await screen.findByRole('menuitemradio', { name: '浅色', checked: false }))
 
     expect(screen.getByRole('button', { name: 'Open account menu' })).toBeVisible()
     expect(screen.queryByRole('button', { name: '用户名' })).not.toBeInTheDocument()
@@ -325,7 +325,7 @@ describe('UserAccountPanel', () => {
 
     renderAccount(<UserAccountPanel />)
 
-    const usage = await screen.findByRole('button', { name: '用量 剩余 79.00%' })
+    const usage = await screen.findByRole('button', { name: '用量 剩余 79%' })
     expect(within(screen.getByRole('button', { name: '用户名' })).getByText('API Plan 2026')).toBeVisible()
     expect(screen.queryByText(session.displayName!)).not.toBeInTheDocument()
     await user.click(usage)
@@ -350,7 +350,7 @@ describe('UserAccountPanel', () => {
     renderAccount(<UserAccountPanel />)
 
     // 13 of 20 settled; the 2 reserved by a running request are not counted yet.
-    expect(await screen.findByRole('button', { name: '用量 剩余 35.00%' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: '用量 剩余 35%' })).toBeEnabled()
   })
 
   it('shows zero remaining when a quota window is exhausted', async () => {
@@ -358,12 +358,12 @@ describe('UserAccountPanel', () => {
     Object.assign(plans.entitlements[0].quota_pools[0].windows[0], { used_units: 100, remaining_units: 0 })
     renderAccount(<UserAccountPanel />)
 
-    expect(await screen.findByRole('button', { name: '用量 剩余 0.00%' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: '用量 剩余 0%' })).toBeEnabled()
   })
 
   it.each([
-    [39_969_732, '99.92'],
-    [39_999_999, '99.99']
+    [39_969_732, '99'],
+    [39_999_999, '99']
   ])('shows %i of 40M units left as %s%%, never rounding a used window up to full', async (remaining, percent) => {
     plans = paidPlans('Plus')
     Object.assign(plans.entitlements[0].quota_pools[0].windows[0], {
@@ -437,7 +437,7 @@ describe('UserAccountPanel', () => {
   it('keeps cached account and plans visible during snapshot revalidation', async () => {
     plans = paidPlans('Flash')
     const first = renderAccount(<UserAccountPanel />)
-    expect(await screen.findByRole('button', { name: '用量 剩余 79.00%' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: '用量 剩余 79%' })).toBeEnabled()
     first.unmount()
     const pending = deferred<{ ok: true; data: CherryCloudAccountReceipt }>()
     request.mockImplementation(() => pending.promise)
@@ -506,7 +506,7 @@ describe('UserAccountPanel', () => {
 
     renderAccount(<UserAccountPanel />)
 
-    const row = await screen.findByRole('button', { name: '用量 剩余 40.00%' })
+    const row = await screen.findByRole('button', { name: '用量 剩余 40%' })
     await user.hover(row)
 
     expect(await screen.findByRole('progressbar', { name: '30 天额度' })).toHaveAttribute('aria-valuenow', '92')

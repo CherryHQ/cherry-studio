@@ -7,6 +7,7 @@ import { application } from '@application'
 import { modelOptionSchema, modelSummarySchema } from '@cherrystudio/remote-protocol/agent'
 import type {
   AgentInteraction,
+  AgentInteractionSummary,
   AgentParams,
   AgentMessage,
   AgentMessageListItem,
@@ -37,6 +38,9 @@ import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvai
 
 import { DEFAULT_PAGE, pageOf, queryPage } from './agentPagination'
 import { toMessageUsage } from './agentUsage'
+import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
+
+export { inputDigest } from './interactionProjection'
 
 /** Text above this many UTF-16 units travels as a content reference so records stay under the wire budget. */
 export const INLINE_TEXT_LIMIT = 4096
@@ -44,15 +48,41 @@ export const INLINE_TEXT_LIMIT = 4096
 export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
 export const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text)
 export const revisionOf = (iso: string): string => String(Date.parse(iso))
-export const inputDigest = (input: unknown): string => sha256(utf8(JSON.stringify(input ?? null)))
 
 export type PartContent = { text: string } | { ref: ContentRef }
 
-export function contentOf(contentId: string, revision: string, text: string): PartContent {
+export function contentOf(contentId: string, revision: string, text: string, mediaType = 'text/plain'): PartContent {
   if (text.length <= INLINE_TEXT_LIMIT) return { text }
   const bytes = utf8(text)
   return {
-    ref: { contentId, revision, byteLength: String(bytes.length), mediaType: 'text/plain', sha256: sha256(bytes) }
+    ref: { contentId, revision, byteLength: String(bytes.length), mediaType, sha256: sha256(bytes) }
+  }
+}
+
+export function projectInteractionContent(
+  messageId: string,
+  rawInput: unknown,
+  { summary, form, configPreview }: ReturnType<typeof describeInteraction>,
+  pins?: Map<string, Uint8Array>,
+  includeForm = true
+): AgentInteraction {
+  const contentId = `${messageId}:approval:${summary.interactionId}`
+  const inputText = JSON.stringify(rawInput ?? null)
+  const input = contentOf(contentId, summary.revision, inputText)
+  if (pins && 'ref' in input) pins.set(`${contentId}:${summary.revision}`, utf8(inputText))
+  if (!includeForm || !form) return { ...summary, input }
+
+  const formText = JSON.stringify(form)
+  const formContent = contentOf(`${contentId}:form`, summary.revision, formText, 'application/json')
+  if ('ref' in formContent) {
+    formContent.ref.contentId += `:${formContent.ref.sha256}`
+    pins?.set(`${formContent.ref.contentId}:${summary.revision}`, utf8(formText))
+  }
+  return {
+    ...summary,
+    input,
+    form: 'ref' in formContent ? formContent : form,
+    ...(configPreview && JSON.stringify(configPreview).length <= INLINE_TEXT_LIMIT && { configPreview })
   }
 }
 
@@ -298,52 +328,60 @@ export function readPersistedContent(sessionId: string, contentId: string, revis
   const message = notFound(() => agentSessionMessageService.getSessionMessage(sessionId, messageId))
   if (revisionOf(message.updatedAt) !== revision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'Content revision expired')
-  const approval = (message.data.parts ?? []).find(
-    (part) =>
-      isToolUIPart(part) &&
-      'approval' in part &&
-      `${message.id}:approval:${(part.approval as { id?: string })?.id}` === contentId
-  )
-  if (approval && isToolUIPart(approval)) return utf8(JSON.stringify(approval.input ?? null))
+  for (const part of message.data.parts ?? []) {
+    if (!isToolUIPart(part) || !part.approval?.id) continue
+    const inputId = `${message.id}:approval:${part.approval.id}`
+    if (contentId === inputId) return utf8(JSON.stringify(part.input ?? null))
+    if (!contentId.startsWith(`${inputId}:form:`)) continue
+    const form = describePersistedInteraction(message.id, revision, part, part.approval.id).form
+    if (!form) return undefined
+    const bytes = utf8(JSON.stringify(form))
+    return contentId === `${inputId}:form:${sha256(bytes)}` ? bytes : undefined
+  }
   const projected = projectPersistedParts(message).find(({ part }) => part.partId === contentId)
   return projected ? utf8(projected.text) : undefined
 }
 
-export function interactionKind(toolName: string | undefined): 'decision' | 'question' {
-  return toolName === 'AskUserQuestion' || toolName === 'builtin_AskUserQuestion' ? 'question' : 'decision'
+function describePersistedInteraction(
+  messageId: string,
+  revision: string,
+  part: Extract<CherryMessagePart, { toolCallId: string }>,
+  approvalId: string
+) {
+  const status: AgentInteractionSummary['status'] =
+    part.approval?.approved === true
+      ? 'approved'
+      : part.approval?.approved === false
+        ? 'denied'
+        : part.state === 'approval-requested'
+          ? 'pending'
+          : 'expired'
+  return describeInteraction(
+    { interactionId: approvalId, revision, executionId: messageId, toolCallId: part.toolCallId, status },
+    getToolName(part),
+    part.input,
+    interactionCommandPolicy(part)
+  )
 }
 
 /** Approval cards persisted after a turn ended; their anchor message stands in as the execution. */
-export function listPersistedInteractions(sessionId: string): AgentInteraction[] {
+export function listPersistedInteractions(sessionId: string, includeForm = true): AgentInteraction[] {
   const messages = notFound(() => agentSessionMessageService.listApprovalMessages(sessionId))
   const interactions: AgentInteraction[] = []
   for (const message of messages) {
     for (const part of message.data.parts ?? []) {
       if (!isToolUIPart(part)) continue
-      const approval = (part as { approval?: { id?: string; approved?: boolean } }).approval
+      const approval = part.approval
       if (!approval?.id) continue
-      const input = JSON.stringify(part.input ?? null)
-      const partId = `${message.id}:approval:${approval.id}`
-      interactions.push({
-        interactionId: approval.id,
-        kind: interactionKind(getToolName(part)),
-        revision: revisionOf(message.updatedAt),
-        executionId: message.id,
-        toolCallId: part.toolCallId,
-        status:
-          approval.approved === true
-            ? 'approved'
-            : approval.approved === false
-              ? 'denied'
-              : part.state === 'approval-requested'
-                ? 'pending'
-                : 'expired',
-        // A short operation label only: the full arguments ship in the interaction's separate
-        // `input` resource, and raw JSON truncated the title (#25971).
-        summary: getToolName(part).slice(0, 2048),
-        inputDigest: inputDigest(part.input),
-        input: contentOf(partId, revisionOf(message.updatedAt), input)
-      })
+      interactions.push(
+        projectInteractionContent(
+          message.id,
+          part.input,
+          describePersistedInteraction(message.id, revisionOf(message.updatedAt), part, approval.id),
+          undefined,
+          includeForm
+        )
+      )
     }
   }
   return interactions

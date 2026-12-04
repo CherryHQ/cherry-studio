@@ -110,6 +110,13 @@ test('launchpad, sidebar and device connections reach the gateway', async ({ mai
   await uiLocator(page, 'settings.content')
     .getByRole('button', { name: uiLocale['deviceConnections.guide.continue'] })
     .click()
+  // Direct (gateway) settings moved behind the relay card's Customize > LAN / VPN accordion.
+  await uiLocator(page, 'settings.content')
+    .getByRole('button', { name: uiLocale['deviceConnections.relay.customize'], exact: true })
+    .click()
+  await uiLocator(page, 'settings.content')
+    .getByRole('button', { name: uiLocale['deviceConnections.lan.title'], exact: true })
+    .click()
   await uiLocator(page, 'settings.content')
     .getByRole('button', { name: uiLocale['deviceConnections.gateway.openSettings'] })
     .click()

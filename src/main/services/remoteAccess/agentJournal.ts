@@ -30,6 +30,7 @@ import type {
   StreamListener,
   StreamPausedResult
 } from '@main/ai/streamManager'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -40,8 +41,7 @@ import {
   type ProjectedPart,
   getSession,
   INLINE_TEXT_LIMIT,
-  inputDigest,
-  interactionKind,
+  projectInteractionContent,
   revisionOf,
   sha256,
   toSessionSummary,
@@ -49,6 +49,7 @@ import {
   utf8
 } from './agentQueries'
 import { toMessageUsage } from './agentUsage'
+import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
 import { RemoteUploads } from './RemoteUploads'
 
 const logger = loggerService.withContext('RemoteAgentJournal')
@@ -74,7 +75,10 @@ interface LiveExecution {
   messageIds: Set<string>
   status: AgentExecution['status']
   approvals: Map<string, { toolCallId: string; status: 'pending' | 'approved' | 'denied' }>
-  toolInputs: Map<string, { toolName: string; input: unknown }>
+  toolInputs: Map<
+    string,
+    { toolName: string; input: unknown; commandPolicy?: ReturnType<typeof interactionCommandPolicy> }
+  >
 }
 
 interface PendingDelta {
@@ -125,7 +129,14 @@ export class SessionJournal {
   private retainedBytes = 0
   private listener?: RemoteAgentListener
   private execution?: LiveExecution
-  private readonly interactionInputs = new Map<string, string>()
+  private readonly interactionDetails = new Map<
+    string,
+    {
+      messageId: string
+      input: unknown
+      description: ReturnType<typeof describeInteraction>
+    }
+  >()
   private readonly observers = new Set<() => void>()
   private readonly topicId: string
 
@@ -316,9 +327,10 @@ export class SessionJournal {
 
   liveInteraction(interactionId: string): { messageId: string; executionId: string; toolCallId: string } | undefined {
     const approval = this.execution?.approvals.get(interactionId)
-    return approval && this.execution?.messageId
+    const messageId = this.interactionDetails.get(interactionId)?.messageId
+    return approval && this.execution && messageId
       ? {
-          messageId: this.execution.messageId,
+          messageId,
           executionId: this.execution.executionId,
           toolCallId: approval.toolCallId
         }
@@ -326,24 +338,29 @@ export class SessionJournal {
   }
 
   /** Live approvals with their full input; persisted approval cards are listed by agentQueries. */
-  interactions(): AgentInteraction[] {
-    return Object.values(this.projection.interactions).map((summary) => {
-      const approval = this.execution?.approvals.get(summary.interactionId)
-      const input =
-        this.interactionInputs.get(summary.interactionId) ??
-        JSON.stringify(this.execution?.toolInputs.get(approval?.toolCallId ?? '')?.input ?? null)
-      const contentId = `${this.execution?.messageId ?? summary.executionId}:approval:${summary.interactionId}`
-      if (input.length > INLINE_TEXT_LIMIT) this.pins.set(`${contentId}:${summary.revision}`, utf8(input))
-      return { ...summary, input: contentOf(contentId, summary.revision, input) }
+  interactions(includeForm = true): AgentInteraction[] {
+    return [...this.interactionDetails.values()].map(({ messageId, input, description }) => {
+      return projectInteractionContent(messageId, input, description, this.pins, includeForm)
     })
   }
 
   markInteraction(interactionId: string, status: 'approved' | 'denied'): void {
     const approval = this.execution?.approvals.get(interactionId)
-    const current = this.projection.interactions[interactionId]
-    if (!approval || !current || approval.status !== 'pending') return
+    if (!approval || approval.status !== 'pending') return
     approval.status = status
-    this.append({ kind: 'interaction.updated', payload: { ...current, revision: this.next(), status } })
+    this.setInteractionStatus(interactionId, status)
+  }
+
+  private setInteractionStatus(interactionId: string, status: 'approved' | 'denied' | 'expired'): void {
+    const details = this.interactionDetails.get(interactionId)
+    if (!details) return
+    const current = details.description.summary
+    details.description = describeInteraction(
+      { ...current, revision: this.next(), status },
+      current.toolName,
+      details.input
+    )
+    this.append({ kind: 'interaction.updated', payload: details.description.summary })
   }
 
   onMessage(listener: RemoteAgentListener, message: CherryUIMessage): void {
@@ -477,7 +494,11 @@ export class SessionJournal {
 
   private observeTool(execution: LiveExecution, part: CherryMessagePart): void {
     if (!isToolUIPart(part)) return
-    execution.toolInputs.set(part.toolCallId, { toolName: getToolName(part), input: part.input })
+    execution.toolInputs.set(part.toolCallId, {
+      toolName: getToolName(part),
+      input: part.input,
+      commandPolicy: interactionCommandPolicy(part)
+    })
     if (part.state !== 'output-available' && part.state !== 'output-error' && part.state !== 'output-denied') return
     for (const [id, approval] of execution.approvals)
       if (approval.toolCallId === part.toolCallId)
@@ -547,7 +568,11 @@ export class SessionJournal {
         return
       case 'tool-input-available':
       case 'tool-input-error': {
-        execution.toolInputs.set(chunk.toolCallId, { toolName: chunk.toolName, input: chunk.input })
+        execution.toolInputs.set(chunk.toolCallId, {
+          toolName: chunk.toolName,
+          input: chunk.input,
+          commandPolicy: interactionCommandPolicy(chunk)
+        })
         this.replaceTool(
           messageId,
           `${messageId}:tool:${chunk.toolCallId}:in`,
@@ -602,24 +627,25 @@ export class SessionJournal {
         return
       }
       case 'tool-approval-request': {
-        const input = execution.toolInputs.get(chunk.toolCallId)
-        this.interactionInputs.set(chunk.approvalId, JSON.stringify(input?.input ?? null))
-        execution.approvals.set(chunk.approvalId, { toolCallId: chunk.toolCallId, status: 'pending' })
-        this.append({
-          kind: 'interaction.updated',
-          payload: {
+        const tool = execution.toolInputs.get(chunk.toolCallId)
+        const pending = toolApprovalRegistry.peekCall(chunk.approvalId)
+        const registered = pending?.sessionId === this.sessionId ? pending : undefined
+        const input = registered?.originalInput ?? tool?.input
+        const description = describeInteraction(
+          {
             interactionId: chunk.approvalId,
-            kind: interactionKind(input?.toolName),
             revision: this.next(),
             executionId: execution.executionId,
             toolCallId: chunk.toolCallId,
-            status: 'pending',
-            // A short operation label only: the protocol carries the full arguments in the
-            // interaction's separate `input` resource, and raw JSON truncated the title (#25971).
-            summary: safeSlice(input?.toolName ?? 'tool', 2048),
-            inputDigest: inputDigest(input?.input)
-          }
-        })
+            status: 'pending'
+          },
+          registered?.toolName ?? tool?.toolName,
+          input,
+          tool?.commandPolicy
+        )
+        this.interactionDetails.set(chunk.approvalId, { messageId, input, description })
+        execution.approvals.set(chunk.approvalId, { toolCallId: chunk.toolCallId, status: 'pending' })
+        this.append({ kind: 'interaction.updated', payload: description.summary })
         this.setStatus(execution, 'awaiting-approval')
         return
       }
@@ -728,9 +754,7 @@ export class SessionJournal {
     if (saved) committed.add(saved.messageId)
     this.execution = undefined
     for (const [approvalId, approval] of execution.approvals) {
-      const current = this.projection.interactions[approvalId]
-      if (approval.status === 'pending' && current)
-        this.append({ kind: 'interaction.updated', payload: { ...current, revision: this.next(), status: 'expired' } })
+      if (approval.status === 'pending') this.setInteractionStatus(approvalId, 'expired')
     }
     for (const messageId of execution.messageIds) {
       if (!committed.has(messageId)) continue
@@ -936,7 +960,7 @@ export class SessionJournal {
     this.entries = []
     this.retainedBytes = 0
     this.pins.clear()
-    this.interactionInputs.clear()
+    this.interactionDetails.clear()
     this.projection = this.emptyProjection()
     this.writeEvent = createAgentJournalWriter(this.projection, integrity)
     if (this.execution) {
