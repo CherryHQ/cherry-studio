@@ -182,7 +182,7 @@ export class AppUpdaterService extends BaseService {
 
     // Development builds skip automatic checks but still support manual checks.
     // Portable builds do not perform update checks.
-    if (!app.isPackaged || this.isPortable()) {
+    if (!app.isPackaged || isWin) {
       return
     }
     this.scheduleNextUpdateCheck(INITIAL_CHECK_DELAY_MS)
@@ -342,7 +342,7 @@ export class AppUpdaterService extends BaseService {
     | { status: 'current'; currentVersion: string }
     | { status: 'available'; currentVersion: string; version: string }
   > {
-    if (this.isPortable()) return { status: 'unsupported' }
+    if (isWin) return { status: 'unsupported' }
     const { currentVersion, updateChannel, updateHeaders } = await this.getUpdateRequest()
     const updater = new ReleaseNotesUpdater()
     updater.logger = logger as Logger
@@ -426,10 +426,6 @@ export class AppUpdaterService extends BaseService {
     }
   }
 
-  private isPortable(): boolean {
-    return isWin && 'PORTABLE_EXECUTABLE_DIR' in process.env
-  }
-
   /**
    * Throwing core of the update check: updater setup → check → (manual) download
    * trigger. A check/network failure REJECTS so callers that need a failure
@@ -441,7 +437,7 @@ export class AppUpdaterService extends BaseService {
   private async performUpdateCheck() {
     void application.get('AnalyticsService').trackAppUpdate()
 
-    if (this.isPortable()) {
+    if (isWin) {
       return {
         currentVersion: app.getVersion(),
         updateInfo: null

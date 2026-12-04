@@ -62,6 +62,9 @@ export function resolveUserDataLocation(): void {
     return
   }
 
+  // Keep the Windows startup preview on its disposable profile.
+  if (isWin) return
+
   const exe = getNormalizedExecutablePath()
   const resolved = bootConfigService.get('app.user_data_path')?.[exe]
   if (resolved && isUsableDataDir(resolved)) {

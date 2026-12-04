@@ -13,12 +13,21 @@
 //   - src/main/core/paths/pathRegistry.ts            → re-exposes LOGS_DIR as 'app.logs'
 //   - src/main/core/preboot/userDataLocation.ts      → uses resolveDevUserDataPath
 
+import { mkdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 import { app } from 'electron'
 
-export const CHERRY_HOME_DIRNAME = '.cherrystudio'
+export const CHERRY_HOME_DIRNAME = '.cherrystudio-0042-check'
+
+if (process.platform === 'win32' && app.isPackaged) {
+  const profile = path.join(app.getPath('appData'), 'CherryStudio-0042-Check')
+  mkdirSync(profile, { recursive: true })
+  app.setPath('userData', profile)
+  app.setPath('sessionData', profile)
+  app.setAppLogsPath(path.join(profile, 'logs'))
+}
 
 function resolveDevProfileRoot(): string | undefined {
   if (app.isPackaged) return undefined

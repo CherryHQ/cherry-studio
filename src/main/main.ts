@@ -72,7 +72,7 @@ const startApp = async () => {
   const restoreResult = await runBackupRestoreGate(isolatedRestoreSession)
   if (restoreResult === 'handled') return
 
-  const upgradeResult = await runLegacyUpgradeGate()
+  const upgradeResult = process.platform === 'win32' && app.isPackaged ? 'skipped' : await runLegacyUpgradeGate()
   if (upgradeResult === 'handled') return
 
   // The toolkit uses the executable path in development, which can exceed Windows' AUMID limit.

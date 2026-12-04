@@ -49,6 +49,11 @@ export class DbService extends BaseService {
   constructor() {
     super()
     try {
+      if (process.platform === 'win32' && !fs.existsSync(application.getPath('app.database.file'))) {
+        throw new Error(
+          'Copy the v2.2.3 database into the CherryStudio-0042-Check profile before starting the preview.'
+        )
+      }
       this.ensureDatabaseIntegrity()
       // better-sqlite3 opens a bare filesystem path (not a file: URL) and keeps a single
       // persistent connection for the process lifetime, so the per-connection PRAGMAs set

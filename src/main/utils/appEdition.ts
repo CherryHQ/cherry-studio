@@ -5,5 +5,5 @@ export function getPackageEdition(): AppEdition {
 }
 
 export function getApplicationId(): string {
-  return 'com.kangfenmao.CherryStudio'
+  return 'com.kangfenmao.CherryStudio0042Check'
 }
