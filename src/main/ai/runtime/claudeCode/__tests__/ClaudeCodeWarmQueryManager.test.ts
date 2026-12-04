@@ -509,7 +509,7 @@ describe('ClaudeCodeWarmQueryManager', () => {
   ] as const)('prewarms a %s native identity with the matching SDK operation', async (state, expected) => {
     const manager = new ClaudeCodeWarmQueryManager()
     const context = prepareClaudeBranch('session-1', '/test/claude', 'native-root')
-    if (state === 'bound') contexts.bindContext(context.id, 'native-root')
+    if (state === 'bound') contexts.activateContext(context.id, 'native-root', { supersedeSession: false })
     buildWarmRequestMock.mockResolvedValueOnce({
       key: 'session-1',
       options: { model: 'sonnet', env: { CLAUDE_CONFIG_DIR: '/test/claude' } }
@@ -561,7 +561,7 @@ describe('ClaudeCodeWarmQueryManager', () => {
     const resume = 'e659f18e-cfec-4a88-b4eb-f78a73103922'
     const env = { CLAUDE_CONFIG_DIR: '/test/claude', ANTHROPIC_BASE_URL: 'https://api.example.com' }
     const context = prepareClaudeBranch('session-1', '/test/claude', resume)
-    contexts.bindContext(context.id, resume)
+    contexts.activateContext(context.id, resume, { supersedeSession: false })
     const manager = new ClaudeCodeWarmQueryManager()
     const warm = warmQuery()
     buildWarmRequestMock.mockResolvedValueOnce({
