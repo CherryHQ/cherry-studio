@@ -896,5 +896,128 @@ describe('createGhCliGitHubAdapter', () => {
     expect(calls).toContainEqual(['pr', 'merge', '201', '-R', 'CherryHQ/cherry-studio', '--squash'])
     expect(calls).toContainEqual(['api', '-X', 'DELETE', 'repos/CherryHQ/cherry-studio/git/refs/heads/feat/inbox'])
   })
+
+  it('lists account issues with query building, fetches detail, toggles state/assignee, and posts comments', async () => {
+    const { provider } = createMockVcs()
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === 'api' && args[1] === 'graphql') {
+        const queryArg = args.find((a) => a.startsWith('query=')) ?? ''
+        if (queryArg.includes('issues: search')) {
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: {
+                  login: '1lck',
+                  avatarUrl: 'https://avatars.example/1lck.png',
+                  repositories: { nodes: [{ nameWithOwner: 'CherryHQ/cherry-studio' }] }
+                },
+                issues: {
+                  issueCount: 1,
+                  nodes: [
+                    {
+                      id: 'I_24976',
+                      number: 24976,
+                      title: '[FAQ&反馈]: 本地 Agent 服务',
+                      url: 'https://github.com/CherryHQ/cherry-studio/issues/24976',
+                      state: 'OPEN',
+                      stateReason: null,
+                      createdAt: '2026-11-20T00:00:00Z',
+                      updatedAt: '2026-12-03T10:00:00Z',
+                      repository: {
+                        nameWithOwner: 'CherryHQ/cherry-studio',
+                        name: 'cherry-studio',
+                        owner: { login: 'CherryHQ' }
+                      },
+                      author: { login: '1lck', avatarUrl: 'https://avatars.example/1lck.png' },
+                      assignees: { nodes: [{ login: '1lck', avatarUrl: 'https://avatars.example/1lck.png' }] },
+                      labels: { nodes: [{ name: 'agent', color: 'd4c5f9' }] },
+                      comments: { totalCount: 4 }
+                    }
+                  ]
+                }
+              }
+            })
+          }
+        }
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                nameWithOwner: 'CherryHQ/cherry-studio',
+                issue: {
+                  number: 24976,
+                  title: '[FAQ&反馈]: 本地 Agent 服务',
+                  body: '- [x] Done item\n- [ ] Todo item',
+                  url: 'https://github.com/CherryHQ/cherry-studio/issues/24976',
+                  state: 'OPEN',
+                  stateReason: null,
+                  createdAt: '2026-11-20T00:00:00Z',
+                  updatedAt: '2026-12-03T10:00:00Z',
+                  author: { login: '1lck', avatarUrl: null },
+                  assignees: { nodes: [{ login: '1lck', avatarUrl: null }] },
+                  labels: { nodes: [{ name: 'agent', color: 'd4c5f9' }] },
+                  comments: {
+                    nodes: [
+                      {
+                        id: 'IC_1',
+                        body: 'Follow-up note',
+                        createdAt: '2026-12-03T11:00:00Z',
+                        author: { login: 'reviewer', avatarUrl: null }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    const list = await adapter.listAccountIssues({
+      scope: 'repo',
+      repo: 'CherryHQ/cherry-studio',
+      state: 'OPEN',
+      sort: 'comments',
+      label: 'bug',
+      query: 'agent'
+    })
+    expect(list.repositories).toEqual(['CherryHQ/cherry-studio'])
+    expect(list.items).toHaveLength(1)
+    expect(list.items[0]).toMatchObject({ number: 24976, commentsCount: 4 })
+    const listCall = calls[0]
+    expect(listCall).toContain('q=is:issue repo:CherryHQ/cherry-studio is:open label:"bug" sort:comments-desc agent')
+
+    const detail = await adapter.getRepoIssueDetail('CherryHQ', 'cherry-studio', 24976)
+    expect(detail?.comments).toHaveLength(1)
+
+    await adapter.setRepoIssueState('CherryHQ', 'cherry-studio', 24976, 'CLOSED', 'not_planned')
+    expect(calls).toContainEqual(['issue', 'close', '24976', '-R', 'CherryHQ/cherry-studio', '--reason', 'not planned'])
+
+    await adapter.setRepoIssueState('CherryHQ', 'cherry-studio', 24976, 'OPEN')
+    expect(calls).toContainEqual(['issue', 'reopen', '24976', '-R', 'CherryHQ/cherry-studio'])
+
+    await adapter.addRepoIssueComment('CherryHQ', 'cherry-studio', 24976, 'Investigating now')
+    expect(calls).toContainEqual([
+      'issue',
+      'comment',
+      '24976',
+      '-R',
+      'CherryHQ/cherry-studio',
+      '--body',
+      'Investigating now'
+    ])
+
+    await adapter.toggleRepoIssueAssignee('CherryHQ', 'cherry-studio', 24976, '1lck', true)
+    expect(calls).toContainEqual(['issue', 'edit', '24976', '-R', 'CherryHQ/cherry-studio', '--add-assignee', '1lck'])
+
+    await expect(
+      adapter.toggleRepoIssueAssignee('CherryHQ', 'cherry-studio', 24976, 'bad login', true)
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    await expect(adapter.getRepoIssueDetail('bad owner', 'repo', 1)).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
   })
 })

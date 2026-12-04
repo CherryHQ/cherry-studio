@@ -223,6 +223,78 @@ export const AccountPullRequestDetailSchema = PullRequestDetailSchema.extend({
 })
 export type AccountPullRequestDetail = z.infer<typeof AccountPullRequestDetailSchema>
 
+export const AccountIssueScopeSchema = z.enum(['involves', 'assigned', 'authored', 'mentioned', 'repo'])
+export type AccountIssueScope = z.infer<typeof AccountIssueScopeSchema>
+export const AccountIssueStateFilterSchema = z.enum(['OPEN', 'CLOSED', 'ALL'])
+export type AccountIssueStateFilter = z.infer<typeof AccountIssueStateFilterSchema>
+export const AccountIssueSortSchema = z.enum(['updated', 'created', 'comments'])
+export type AccountIssueSort = z.infer<typeof AccountIssueSortSchema>
+
+export const IssueAssigneeSchema = z.object({
+  login: z.string(),
+  avatarUrl: z.string().nullable()
+})
+export type IssueAssignee = z.infer<typeof IssueAssigneeSchema>
+
+export const AccountIssueItemSchema = z.object({
+  id: z.string(),
+  owner: z.string(),
+  repo: z.string(),
+  nameWithOwner: z.string(),
+  number: z.number().int().positive(),
+  title: z.string(),
+  url: z.string(),
+  state: z.enum(['OPEN', 'CLOSED']),
+  stateReason: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  author: z.string(),
+  authorAvatarUrl: z.string().nullable(),
+  assignees: z.array(IssueAssigneeSchema),
+  labels: z.array(PrLabelSchema),
+  commentsCount: z.number().int().nonnegative()
+})
+export type AccountIssueItem = z.infer<typeof AccountIssueItemSchema>
+
+export const AccountIssueListSchema = z.object({
+  viewerLogin: z.string().nullable(),
+  viewerAvatarUrl: z.string().nullable(),
+  repositories: z.array(z.string()),
+  totalCount: z.number().int().nonnegative(),
+  items: z.array(AccountIssueItemSchema)
+})
+export type AccountIssueList = z.infer<typeof AccountIssueListSchema>
+
+export const IssueCommentSchema = z.object({
+  id: z.string(),
+  author: z.string(),
+  authorAvatarUrl: z.string().nullable(),
+  body: z.string(),
+  createdAt: z.string(),
+  url: z.string().optional()
+})
+export type IssueComment = z.infer<typeof IssueCommentSchema>
+
+export const AccountIssueDetailSchema = z.object({
+  owner: z.string(),
+  repo: z.string(),
+  nameWithOwner: z.string(),
+  number: z.number().int().positive(),
+  title: z.string(),
+  body: z.string(),
+  url: z.string(),
+  state: z.enum(['OPEN', 'CLOSED']),
+  stateReason: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  author: z.string(),
+  authorAvatarUrl: z.string().nullable(),
+  assignees: z.array(IssueAssigneeSchema),
+  labels: z.array(PrLabelSchema),
+  comments: z.array(IssueCommentSchema)
+})
+export type AccountIssueDetail = z.infer<typeof AccountIssueDetailSchema>
+
 export const StackedActionOutputSchema = z.object({
   ok: z.boolean(),
   branch: z.string(),
@@ -435,6 +507,73 @@ export const githubRpcContract = {
           method: PrMergeMethodSchema,
           deleteBranch: z.boolean().optional(),
           headRefName: z.string().optional()
+        })
+      )
+      .output(z.object({ ok: z.boolean() }))
+  },
+  issues: {
+    list: oc
+      .input(
+        z.object({
+          query: z.string().optional(),
+          scope: AccountIssueScopeSchema.optional(),
+          repo: z.string().optional(),
+          state: AccountIssueStateFilterSchema.optional(),
+          sort: AccountIssueSortSchema.optional(),
+          label: z.string().optional(),
+          limit: z.number().int().min(1).max(50).optional()
+        })
+      )
+      .output(AccountIssueListSchema),
+    detail: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive()
+        })
+      )
+      .output(AccountIssueDetailSchema.nullable()),
+    comment: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive(),
+          body: z.string().trim().min(1)
+        })
+      )
+      .output(z.object({ ok: z.boolean() })),
+    setState: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive(),
+          state: z.enum(['OPEN', 'CLOSED']),
+          reason: z.enum(['completed', 'not_planned']).optional()
+        })
+      )
+      .output(z.object({ ok: z.boolean() })),
+    toggleAssignee: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive(),
+          login: z.string().min(1),
+          assigned: z.boolean()
+        })
+      )
+      .output(z.object({ ok: z.boolean() })),
+    toggleLabel: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive(),
+          label: z.string().min(1),
+          added: z.boolean()
         })
       )
       .output(z.object({ ok: z.boolean() }))
