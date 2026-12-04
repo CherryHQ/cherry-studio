@@ -1,0 +1,749 @@
+import {
+  type DiffLineAnnotation,
+  type FileDiffMetadata,
+  type FileDiffOptions,
+  parsePatchFiles,
+  registerCustomTheme
+} from '@pierre/diffs'
+import { FileDiff } from '@pierre/diffs/react'
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Columns2,
+  Copy,
+  FileCode2,
+  FlaskConicalOff,
+  FolderTree,
+  Loader2,
+  Pilcrow,
+  Rows3,
+  WrapText
+} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+import { usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import {
+  Button,
+  Checkbox,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Input,
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup
+} from '@cherrystudio/ui'
+import { CHERRY_CODE_THEME, cherryCodeTheme } from '@cherrystudio/ui/code-highlight'
+
+import type { AccountPullRequestDetail, PullRequestReviewThread } from '../server/rpcContract'
+import {
+  buildCompactedDiffFileTree,
+  collectDirectoryPaths,
+  type DiffFileEntry,
+  type DiffFileStatusLetter,
+  type DiffTreeNode,
+  formatCompactDiffPath,
+  getFileDiffStats,
+  isLineInFileDiff,
+  isTestFilePath,
+  isWhitespaceOnlyFileDiff,
+  mapFileDiffStatus
+} from './diffFileTreeModel'
+
+registerCustomTheme(CHERRY_CODE_THEME, () => Promise.resolve(cherryCodeTheme), 'zed')
+
+const DIFF_VIEW_UNSAFE_CSS = `
+[data-diff-type="split"][data-overflow="wrap"] {
+  --diffs-code-grid: var(--diffs-grid-number-column-width) minmax(0, 1fr);
+}
+[data-diffs] {
+  font-size: 12px !important;
+  --diffs-bg: var(--background);
+}
+:is([data-separator="line-info"], [data-separator="line-info-basic"]) {
+  height: 24px !important;
+  margin-block: 0 !important;
+  --diffs-bg-separator: color-mix(in srgb, var(--foreground) 4%, var(--background));
+}
+:is([data-separator="line-info"], [data-separator="line-info-basic"]) [data-separator-content] {
+  color: var(--muted-foreground) !important;
+  font-family: var(--font-sans) !important;
+  font-size: 11px !important;
+}
+`
+
+const STATUS_LETTER_CLS: Record<DiffFileStatusLetter, string> = {
+  A: 'text-success',
+  M: 'text-info',
+  D: 'text-error',
+  R: 'text-purple-600 dark:text-purple-400'
+}
+
+const STATUS_DOT_CLS: Record<DiffFileStatusLetter, string> = {
+  A: 'bg-success',
+  M: 'bg-info',
+  D: 'bg-error',
+  R: 'bg-purple-600 dark:bg-purple-400'
+}
+
+function useDocumentDarkMode(): boolean {
+  const [isDark, setIsDark] = useState(() =>
+    typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false
+  )
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
+    const root = document.documentElement
+    const update = () => setIsDark(root.classList.contains('dark'))
+    const observer = new MutationObserver(update)
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] })
+    return () => observer.disconnect()
+  }, [])
+
+  return isDark
+}
+
+function readViewedPaths(storageKey: string): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(storageKey)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object') return {}
+    const next: Record<string, boolean> = {}
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (v === true) next[k] = true
+    }
+    return next
+  } catch {
+    return {}
+  }
+}
+
+interface ParsedFileItem {
+  readonly path: string
+  readonly prevPath?: string
+  readonly status: DiffFileStatusLetter
+  readonly additions: number
+  readonly deletions: number
+  readonly fileDiff: FileDiffMetadata
+}
+
+type ThreadAnnotation = DiffLineAnnotation<PullRequestReviewThread>
+
+export function GitHubPrCodeTab({
+  detail,
+  diffData,
+  loadingDiff,
+  selectedCommitOid,
+  onSelectCommit,
+  replyDrafts,
+  onReplyDraftChange,
+  onReplyThread,
+  onResolveThread,
+  submitting,
+  onCopyText
+}: {
+  readonly detail: AccountPullRequestDetail
+  readonly diffData: { readonly diff: string; readonly truncated: boolean } | null
+  readonly loadingDiff: boolean
+  readonly selectedCommitOid: string | null
+  readonly onSelectCommit: (oid: string | null) => void
+  readonly replyDrafts: Record<string, string>
+  readonly onReplyDraftChange: (threadId: string, value: string) => void
+  readonly onReplyThread: (threadId: string) => Promise<void>
+  readonly onResolveThread: (thread: PullRequestReviewThread) => Promise<void>
+  readonly submitting: boolean
+  readonly onCopyText: (text: string) => void
+}) {
+  const { t } = usePluginTranslation()
+  const isDark = useDocumentDarkMode()
+
+  // Toolbar controls state matching T3 Code
+  const [diffStyle, setDiffStyle] = useState<'unified' | 'split'>('unified')
+  const [wrapLines, setWrapLines] = useState(true)
+  const [hideWhitespace, setHideWhitespace] = useState(false)
+  const [hideTestFiles, setHideTestFiles] = useState(false)
+  const [fileTreeOpen, setFileTreeOpen] = useState(true)
+  const [orphansOpen, setOrphansOpen] = useState(false)
+  const [collapsedFiles, setCollapsedFiles] = useState<Record<string, boolean>>({})
+  const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({})
+  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
+  const [copiedPath, setCopiedPath] = useState<string | null>(null)
+
+  const viewedStorageKey = `cherry.github.pr.viewed.${detail.nameWithOwner}#${detail.number}`
+  const [viewedMap, setViewedMap] = useState<Record<string, boolean>>(() => readViewedPaths(viewedStorageKey))
+
+  useEffect(() => {
+    setViewedMap(readViewedPaths(viewedStorageKey))
+    setCollapsedFiles({})
+    setCollapsedDirs({})
+    setSelectedFilePath(null)
+  }, [viewedStorageKey])
+
+  const fileCardRefs = useRef(new Map<string, HTMLDivElement>())
+
+  const parsedFiles = useMemo<readonly ParsedFileItem[]>(() => {
+    const raw = diffData?.diff ?? ''
+    if (!raw.trim()) return []
+    try {
+      const patches = parsePatchFiles(raw, `${detail.nameWithOwner}#${detail.number}:${selectedCommitOid ?? 'all'}`)
+      const result: ParsedFileItem[] = []
+      for (const patch of patches) {
+        for (const fileDiff of patch.files) {
+          if (hideWhitespace && isWhitespaceOnlyFileDiff(fileDiff)) continue
+          const stats = getFileDiffStats(fileDiff)
+          result.push({
+            path: fileDiff.name,
+            prevPath: fileDiff.prevName,
+            status: mapFileDiffStatus(fileDiff.type),
+            additions: stats.additions,
+            deletions: stats.deletions,
+            fileDiff
+          })
+        }
+      }
+      return result
+    } catch {
+      return []
+    }
+  }, [detail.nameWithOwner, detail.number, diffData?.diff, hideWhitespace, selectedCommitOid])
+
+  const testFileCount = useMemo(() => parsedFiles.filter((f) => isTestFilePath(f.path)).length, [parsedFiles])
+
+  const visibleFiles = useMemo(
+    () => (hideTestFiles ? parsedFiles.filter((f) => !isTestFilePath(f.path)) : parsedFiles),
+    [hideTestFiles, parsedFiles]
+  )
+
+  const hiddenTestCount = hideTestFiles ? testFileCount : 0
+
+  const isFileCollapsed = useCallback(
+    (path: string): boolean => {
+      if (path in collapsedFiles) return Boolean(collapsedFiles[path])
+      return Boolean(viewedMap[path])
+    },
+    [collapsedFiles, viewedMap]
+  )
+
+  const toggleFileCollapsed = (path: string) => {
+    const current = isFileCollapsed(path)
+    setCollapsedFiles((prev) => ({ ...prev, [path]: !current }))
+  }
+
+  const allFilesCollapsed = visibleFiles.length > 0 && visibleFiles.every((f) => isFileCollapsed(f.path))
+
+  const toggleAllFiles = () => {
+    const targetCollapsed = !allFilesCollapsed
+    const next: Record<string, boolean> = {}
+    for (const file of visibleFiles) {
+      next[file.path] = targetCollapsed
+    }
+    setCollapsedFiles(next)
+  }
+
+  const setFileViewed = (path: string, viewed: boolean) => {
+    setViewedMap((prev) => {
+      const next = { ...prev }
+      if (viewed) next[path] = true
+      else delete next[path]
+      try {
+        window.localStorage.setItem(viewedStorageKey, JSON.stringify(next))
+      } catch {
+        // Ignore storage errors
+      }
+      return next
+    })
+    // T3 behavior: ticking Viewed collapses the file; unticking expands it
+    setCollapsedFiles((prev) => ({ ...prev, [path]: viewed }))
+  }
+
+  const viewedCount = useMemo(
+    () => visibleFiles.filter((f) => Boolean(viewedMap[f.path])).length,
+    [viewedMap, visibleFiles]
+  )
+
+  const fileTreeEntries: readonly DiffFileEntry[] = useMemo(
+    () =>
+      visibleFiles.map((f) => ({
+        path: f.path,
+        prevPath: f.prevPath,
+        status: f.status,
+        additions: f.additions,
+        deletions: f.deletions
+      })),
+    [visibleFiles]
+  )
+
+  const fileTree = useMemo(() => buildCompactedDiffFileTree(fileTreeEntries), [fileTreeEntries])
+  const allDirPaths = useMemo(() => collectDirectoryPaths(fileTree), [fileTree])
+  const allDirsCollapsed = allDirPaths.length > 0 && allDirPaths.every((p) => Boolean(collapsedDirs[p]))
+
+  const toggleAllDirs = () => {
+    const targetCollapsed = !allDirsCollapsed
+    const next: Record<string, boolean> = {}
+    for (const dir of allDirPaths) {
+      next[dir] = targetCollapsed
+    }
+    setCollapsedDirs(next)
+  }
+
+  const revealFile = (path: string) => {
+    setSelectedFilePath(path)
+    setCollapsedFiles((prev) => ({ ...prev, [path]: false }))
+    window.requestAnimationFrame(() => {
+      fileCardRefs.current.get(path)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
+
+  const handleCopyFilePath = (path: string) => {
+    onCopyText(path)
+    setCopiedPath(path)
+    window.setTimeout(() => {
+      setCopiedPath((cur) => (cur === path ? null : cur))
+    }, 1500)
+  }
+
+  // Place PR review threads inline on matching diff lines, collecting unplaced ones cleanly
+  const { annotationsByFile, orphanThreads } = useMemo(() => {
+    const fileMap = new Map<string, ParsedFileItem>()
+    for (const f of visibleFiles) fileMap.set(f.path, f)
+
+    const byFile = new Map<string, ThreadAnnotation[]>()
+    const orphans: PullRequestReviewThread[] = []
+
+    for (const thread of detail.reviewThreads) {
+      const targetFile = fileMap.get(thread.path)
+      if (!targetFile || !thread.line || !isLineInFileDiff(targetFile.fileDiff, thread.line)) {
+        orphans.push(thread)
+        continue
+      }
+      const list = byFile.get(thread.path) ?? []
+      list.push({
+        side: 'additions',
+        lineNumber: thread.line,
+        metadata: thread
+      })
+      byFile.set(thread.path, list)
+    }
+    return { annotationsByFile: byFile, orphanThreads: orphans }
+  }, [detail.reviewThreads, visibleFiles])
+
+  const diffOptions = useMemo<FileDiffOptions<PullRequestReviewThread, undefined>>(
+    () => ({
+      theme: CHERRY_CODE_THEME,
+      themeType: isDark ? 'dark' : 'light',
+      preferredHighlighter: 'highlights',
+      diffStyle,
+      diffIndicators: 'bars',
+      lineDiffType: 'word-alt',
+      overflow: wrapLines ? 'wrap' : 'scroll',
+      hunkSeparators: 'line-info',
+      disableFileHeader: true,
+      unsafeCSS: DIFF_VIEW_UNSAFE_CSS
+    }),
+    [diffStyle, isDark, wrapLines]
+  )
+
+  const renderThreadBox = (thread: PullRequestReviewThread) => (
+    <div key={thread.id} className="my-1.5 rounded-lg border border-border bg-card p-3 text-xs shadow-xs">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+          <FileCode2 className="size-3.5" />
+          <span>{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          disabled={submitting}
+          className="h-6 px-2 text-[11px]"
+          onClick={() => void onResolveThread(thread)}>
+          {thread.isResolved ? t('pr.reviews.unresolve') : t('pr.reviews.resolve')}
+        </Button>
+      </div>
+      <div className="space-y-1.5">
+        {thread.comments.map((c) => (
+          <div key={c.id} className="rounded bg-muted/45 px-2.5 py-1.5">
+            <span className="font-medium text-foreground">@{c.author}</span>
+            <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">{c.body}</p>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 flex items-center gap-1.5">
+        <Input
+          className="h-7 text-xs"
+          value={replyDrafts[thread.id] ?? ''}
+          onChange={(e) => onReplyDraftChange(thread.id, e.target.value)}
+          placeholder={t('pr.reviews.reply_placeholder')}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 shrink-0 text-xs"
+          disabled={submitting || !replyDrafts[thread.id]?.trim()}
+          onClick={() => void onReplyThread(thread.id)}>
+          {t('pr.reviews.reply')}
+        </Button>
+      </div>
+    </div>
+  )
+
+  const selectedCommit = detail.commits.find((c) => c.oid === selectedCommitOid) ?? null
+
+  const renderTreeNodes = (nodes: readonly DiffTreeNode[], depth: number) =>
+    nodes.map((node) => {
+      if (node.kind === 'dir') {
+        const dirCollapsed = Boolean(collapsedDirs[node.path])
+        const hasUnviewed = node.filePaths.some((p) => !viewedMap[p])
+        return (
+          <div key={node.path}>
+            <button
+              type="button"
+              onClick={() => setCollapsedDirs((prev) => ({ ...prev, [node.path]: !dirCollapsed }))}
+              style={{ paddingLeft: 8 + depth * 12 }}
+              className="flex h-6 w-full items-center gap-1 rounded-sm pr-2 text-left text-[11.5px] text-muted-foreground hover:bg-accent/55 hover:text-foreground">
+              {dirCollapsed ? (
+                <ChevronRight className="size-3 shrink-0" />
+              ) : (
+                <ChevronDown className="size-3 shrink-0" />
+              )}
+              <span className="min-w-0 flex-1 truncate">{node.name}</span>
+              {hasUnviewed && <span className="size-1.5 shrink-0 rounded-full bg-info" />}
+            </button>
+            {!dirCollapsed && renderTreeNodes(node.children, depth + 1)}
+          </div>
+        )
+      }
+
+      const isActive = selectedFilePath === node.path
+      const isViewed = Boolean(viewedMap[node.path])
+      return (
+        <button
+          key={node.path}
+          type="button"
+          onClick={() => revealFile(node.path)}
+          style={{ paddingLeft: 8 + depth * 12 }}
+          className={`flex h-6 w-full items-center gap-1.5 rounded-sm pr-2 text-left text-[11.5px] transition-colors ${
+            isActive
+              ? 'bg-accent font-medium text-foreground'
+              : isViewed
+                ? 'text-muted-foreground/70 hover:bg-accent/45 hover:text-foreground'
+                : 'text-foreground hover:bg-accent/55'
+          }`}>
+          <FileCode2 className="size-3.5 shrink-0 text-info" />
+          <span className="min-w-0 flex-1 truncate">{node.name}</span>
+          <span className={`shrink-0 font-mono text-[10.5px] font-semibold ${STATUS_LETTER_CLS[node.entry.status]}`}>
+            {node.entry.status}
+          </span>
+        </button>
+      )
+    })
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="github-pr-code-tab">
+      {/* T3 Diff Toolbar */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-background px-4 text-xs text-muted-foreground">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden">
+          {detail.commits.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="secondary" size="sm" className="h-7 max-w-60 gap-1.5 px-2.5 text-xs">
+                  <span className="truncate">
+                    {selectedCommit ? selectedCommit.messageHeadline : t('inbox.code.all_commits')}
+                  </span>
+                  <ChevronDown className="size-3 shrink-0 opacity-70" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-80">
+                <DropdownMenuItem onSelect={() => onSelectCommit(null)}>
+                  <span className="flex-1">{t('inbox.code.all_commits')}</span>
+                  {selectedCommitOid === null && <span className="text-xs text-primary">✓</span>}
+                </DropdownMenuItem>
+                {detail.commits.map((c) => (
+                  <DropdownMenuItem key={c.oid} onSelect={() => onSelectCommit(c.oid)}>
+                    <span className="min-w-0 flex-1 truncate">{c.messageHeadline}</span>
+                    <span className="ml-2 shrink-0 font-mono text-[11px] text-muted-foreground">
+                      {c.oid.slice(0, 7)}
+                    </span>
+                    {selectedCommitOid === c.oid && <span className="ml-1.5 text-xs text-primary">✓</span>}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+
+          <span className="shrink-0 tabular-nums">{t('inbox.code.file_count', { count: visibleFiles.length })}</span>
+          <span aria-hidden className="text-muted-foreground/50">
+            ·
+          </span>
+          <span className="shrink-0 tabular-nums">
+            {t('inbox.code.viewed_progress', { viewed: viewedCount, total: visibleFiles.length })}
+          </span>
+
+          {hiddenTestCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setHideTestFiles(false)}
+              className="truncate text-link hover:underline">
+              {t('inbox.code.test_files_hidden', { count: hiddenTestCount })}
+            </button>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            variant={hideWhitespace ? 'secondary' : 'ghost'}
+            size="icon"
+            aria-pressed={hideWhitespace}
+            aria-label={hideWhitespace ? t('inbox.code.show_whitespace') : t('inbox.code.hide_whitespace')}
+            title={hideWhitespace ? t('inbox.code.show_whitespace') : t('inbox.code.hide_whitespace')}
+            className="size-7"
+            onClick={() => setHideWhitespace((v) => !v)}>
+            <Pilcrow className="size-3.5" />
+          </Button>
+
+          <div className="flex items-center rounded-md border border-border-subtle bg-muted/40 p-0.5">
+            <Button
+              type="button"
+              variant={diffStyle === 'unified' ? 'secondary' : 'ghost'}
+              size="icon"
+              aria-pressed={diffStyle === 'unified'}
+              aria-label={t('inbox.code.stacked_view')}
+              title={t('inbox.code.stacked_view')}
+              className="size-6 rounded-sm"
+              onClick={() => setDiffStyle('unified')}>
+              <Rows3 className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant={diffStyle === 'split' ? 'secondary' : 'ghost'}
+              size="icon"
+              aria-pressed={diffStyle === 'split'}
+              aria-label={t('inbox.code.split_view')}
+              title={t('inbox.code.split_view')}
+              className="size-6 rounded-sm"
+              onClick={() => setDiffStyle('split')}>
+              <Columns2 className="size-3.5" />
+            </Button>
+          </div>
+
+          <Button
+            type="button"
+            variant={wrapLines ? 'secondary' : 'ghost'}
+            size="icon"
+            aria-pressed={wrapLines}
+            aria-label={t('inbox.code.wrap_lines')}
+            title={t('inbox.code.wrap_lines')}
+            className="size-7"
+            onClick={() => setWrapLines((v) => !v)}>
+            <WrapText className="size-3.5" />
+          </Button>
+
+          {visibleFiles.length > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={allFilesCollapsed ? t('inbox.code.expand_all_files') : t('inbox.code.collapse_all_files')}
+              title={allFilesCollapsed ? t('inbox.code.expand_all_files') : t('inbox.code.collapse_all_files')}
+              className="size-7"
+              onClick={toggleAllFiles}>
+              {allFilesCollapsed ? <ChevronsUpDown className="size-3.5" /> : <ChevronsDownUp className="size-3.5" />}
+            </Button>
+          )}
+
+          {testFileCount > 0 && (
+            <Button
+              type="button"
+              variant={hideTestFiles ? 'secondary' : 'ghost'}
+              size="icon"
+              aria-pressed={hideTestFiles}
+              aria-label={hideTestFiles ? t('inbox.code.show_test_files') : t('inbox.code.hide_test_files')}
+              title={hideTestFiles ? t('inbox.code.show_test_files') : t('inbox.code.hide_test_files')}
+              className="size-7"
+              onClick={() => setHideTestFiles((v) => !v)}>
+              <FlaskConicalOff className="size-3.5" />
+            </Button>
+          )}
+
+          {visibleFiles.length > 0 && (
+            <Button
+              type="button"
+              variant={fileTreeOpen ? 'secondary' : 'ghost'}
+              size="icon"
+              aria-pressed={fileTreeOpen}
+              aria-label={fileTreeOpen ? t('inbox.code.hide_file_tree') : t('inbox.code.show_file_tree')}
+              title={fileTreeOpen ? t('inbox.code.hide_file_tree') : t('inbox.code.show_file_tree')}
+              className="size-7"
+              onClick={() => setFileTreeOpen((v) => !v)}>
+              <FolderTree className="size-3.5" />
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Collapsible Out-of-diff Conversations matching T3 */}
+      {orphanThreads.length > 0 && (
+        <div className="shrink-0 border-b border-border-subtle bg-background-subtle/40 px-4 py-1.5">
+          <button
+            type="button"
+            onClick={() => setOrphansOpen((v) => !v)}
+            className="flex w-full items-center gap-1.5 py-0.5 text-left text-xs text-muted-foreground hover:text-foreground">
+            <span>{t('inbox.code.orphan_threads')}</span>
+            {orphansOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+            <span className="tabular-nums font-medium">{orphanThreads.length}</span>
+          </button>
+          {orphansOpen && (
+            <div className="mt-2 max-h-60 space-y-2 overflow-y-auto pr-1">
+              {orphanThreads.map((thread) => renderThreadBox(thread))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Body: Diff List + Right File Tree */}
+      {loadingDiff && !diffData ? (
+        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" />
+          <span>{t('common.loading')}</span>
+        </div>
+      ) : visibleFiles.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+          {t('inbox.no_diff')}
+        </div>
+      ) : (
+        <ResizablePanelGroup direction="horizontal" className="min-h-0 flex-1">
+          <ResizablePanel id="github-pr-diff-viewport" minSize="320px" className="flex min-h-0 min-w-0 flex-col">
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {diffData?.truncated && (
+                <div className="mb-3 rounded-md border border-warning-border bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
+                  {t('inbox.diff_truncated')}
+                </div>
+              )}
+
+              <div className="space-y-3">
+                {visibleFiles.map((file) => {
+                  const collapsed = isFileCollapsed(file.path)
+                  const isViewed = Boolean(viewedMap[file.path])
+                  const { dir, fileName } = formatCompactDiffPath(file.path)
+                  const lineAnnotations = annotationsByFile.get(file.path)
+
+                  return (
+                    <div
+                      key={file.path}
+                      ref={(el) => {
+                        if (el) fileCardRefs.current.set(file.path, el)
+                        else fileCardRefs.current.delete(file.path)
+                      }}
+                      className="overflow-hidden rounded-lg border border-border bg-card shadow-2xs">
+                      <div className="group sticky top-0 z-10 flex h-8.5 items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle/95 px-2.5 text-xs backdrop-blur-xs">
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleFileCollapsed(file.path)}
+                            className="flex min-w-0 items-center gap-1.5 text-left hover:text-foreground">
+                            {collapsed ? (
+                              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                            ) : (
+                              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                            )}
+                            <span className={`size-2 shrink-0 rounded-full ${STATUS_DOT_CLS[file.status]}`} />
+                            <span className="truncate font-mono text-[11.5px]">
+                              {dir && <span className="text-muted-foreground">{dir}</span>}
+                              <span className="font-medium text-foreground">{fileName}</span>
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            aria-label={t('inbox.code.copy_path')}
+                            onClick={() => handleCopyFilePath(file.path)}
+                            className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100">
+                            {copiedPath === file.path ? (
+                              <Check className="size-3 text-success" />
+                            ) : (
+                              <Copy className="size-3" />
+                            )}
+                          </button>
+
+                          <span className="ml-1 shrink-0 font-mono text-[11px] tabular-nums">
+                            <span className="text-success">+{file.additions}</span>{' '}
+                            <span className="text-error">−{file.deletions}</span>
+                          </span>
+                        </div>
+
+                        <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11.5px] text-muted-foreground select-none hover:text-foreground">
+                          <Checkbox
+                            checked={isViewed}
+                            onCheckedChange={(checked) => setFileViewed(file.path, Boolean(checked))}
+                          />
+                          <span>{t('inbox.code.viewed')}</span>
+                        </label>
+                      </div>
+
+                      {!collapsed && (
+                        <FileDiff<PullRequestReviewThread>
+                          fileDiff={file.fileDiff}
+                          options={diffOptions}
+                          lineAnnotations={lineAnnotations}
+                          renderAnnotation={(annotation) => renderThreadBox(annotation.metadata)}
+                        />
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          </ResizablePanel>
+
+          {fileTreeOpen && (
+            <>
+              <ResizableHandle className="cursor-col-resize" />
+              <ResizablePanel
+                id="github-pr-file-tree"
+                defaultSize="240px"
+                minSize="180px"
+                maxSize="42%"
+                groupResizeBehavior="preserve-pixel-size"
+                className="flex min-h-0 min-w-0 flex-col bg-background">
+                <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 text-xs">
+                  <span className="font-medium text-foreground">{t('inbox.code.file_tree_title')}</span>
+                  <div className="flex items-center gap-1 text-muted-foreground">
+                    <span className="tabular-nums">{visibleFiles.length}</span>
+                    {allDirPaths.length > 0 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={
+                          allDirsCollapsed ? t('inbox.code.expand_all_folders') : t('inbox.code.collapse_all_folders')
+                        }
+                        title={
+                          allDirsCollapsed ? t('inbox.code.expand_all_folders') : t('inbox.code.collapse_all_folders')
+                        }
+                        className="size-6"
+                        onClick={toggleAllDirs}>
+                        {allDirsCollapsed ? (
+                          <ChevronsUpDown className="size-3.5" />
+                        ) : (
+                          <ChevronsDownUp className="size-3.5" />
+                        )}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2">{renderTreeNodes(fileTree, 0)}</div>
+              </ResizablePanel>
+            </>
+          )}
+        </ResizablePanelGroup>
+      )}
+    </div>
+  )
+}
