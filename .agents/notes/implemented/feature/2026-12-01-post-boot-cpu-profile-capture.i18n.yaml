@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-01-post-boot-cpu-profile-capture.md
+2026-12-01-post-boot-cpu-profile-capture.md: 587429658451682e19cf44e283c6b8d45c9792a0
+2026-12-01-post-boot-cpu-profile-capture.zh.md: 8b477e0b3b2ecbbb338e676b6a16ff12cfd13317

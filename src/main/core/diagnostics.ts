@@ -5,7 +5,8 @@
  * the regular bootstrap summary cannot provide:
  *
  *   1. A V8 CPU profile of the whenReady phase (self-time by function) — the only
- *      reliable attribution when startup runs as one uninterrupted microtask chain.
+ *      reliable attribution when startup runs as one uninterrupted microtask chain,
+ *      plus a bounded post-bootstrap CPU profile (`post-boot.cpuprofile`).
  *   2. Per-service start/end offsets relative to the phase epoch — reveals that a
  *      whole layer's services share one blocking span (they all "complete" at the
  *      same instant, differing only by start offset).
@@ -16,7 +17,7 @@
  * `CS_DIAGNOSTICS=1 pnpm dev`.
  */
 
-import { writeFileSync } from 'node:fs'
+import { lstatSync, renameSync, writeFileSync } from 'node:fs'
 import { Session } from 'node:inspector'
 
 export const DIAGNOSTICS_ENABLED = !!process.env.CS_DIAGNOSTICS
@@ -27,6 +28,16 @@ export const SLOW_THRESHOLD_MS = {
   ipcHandler: 50,
   dataApiRequest: 50
 } as const
+
+/** Scheduled observation budget for the opt-in post-bootstrap CPU capture (5 minutes). */
+export const POST_BOOT_DIAGNOSTICS_DURATION_MS = 300_000
+
+/** Output filename for the post-bootstrap CPU profile under `app.logs`. */
+export const POST_BOOT_DIAGNOSTICS_FILENAME = 'post-boot.cpuprofile'
+
+export interface PostBootDiagnosticsHandle {
+  stop(): Promise<void>
+}
 
 /**
  * Wraps the V8 sampling CPU profiler (via the inspector protocol). Timer-based
@@ -39,24 +50,42 @@ export class CpuProfiler {
   private session: Session | null = null
 
   async start(): Promise<void> {
-    this.session = new Session()
-    this.session.connect()
-    await this.post('Profiler.enable')
-    // 1000µs (V8 default) — 100µs oversampled ~10x, adding ~135ms of inspector
-    // overhead that only taxed the profiled whenReady phase and drowned out sub-100ms deltas.
-    await this.post('Profiler.setSamplingInterval', { interval: 1000 })
-    await this.post('Profiler.start')
+    const session = new Session()
+    let connected = false
+    try {
+      session.connect()
+      connected = true
+      this.session = session
+      await this.post('Profiler.enable')
+      // 1000µs (V8 default) — 100µs oversampled ~10x, adding ~135ms of inspector
+      // overhead that only taxed the profiled whenReady phase and drowned out sub-100ms deltas.
+      await this.post('Profiler.setSamplingInterval', { interval: 1000 })
+      await this.post('Profiler.start')
+    } catch (error) {
+      if (this.session === session) {
+        this.session = null
+      }
+      if (connected) {
+        try {
+          session.disconnect()
+        } catch {
+          // Preserve the original startup error while releasing the acquired session.
+        }
+      }
+      throw error
+    }
   }
 
   async stopAndWrite(filePath: string): Promise<void> {
-    if (!this.session) return
+    const session = this.session
+    if (!session) return
     try {
       const { profile } = await this.post('Profiler.stop')
       writeFileSync(filePath, JSON.stringify(profile))
     } finally {
       // Always release the inspector session, even if the write fails.
-      this.session.disconnect()
       this.session = null
+      session.disconnect()
     }
   }
 
@@ -64,6 +93,83 @@ export class CpuProfiler {
     return new Promise((resolve, reject) => {
       this.session!.post(method, params as never, (err, result) => (err ? reject(err) : resolve(result)))
     })
+  }
+}
+
+async function getPostBootLogger() {
+  // Lazy import avoids a static LoggerService ↔ diagnostics cycle.
+  const { loggerService } = await import('@logger')
+  return loggerService.withContext('Diagnostics')
+}
+
+/**
+ * Start an opt-in, bounded post-bootstrap main-process CPU profile capture using
+ * {@link CpuProfiler}. The caller owns the returned handle and should invoke
+ * `stop()` on orderly shutdown; otherwise capture stops automatically after
+ * {@link POST_BOOT_DIAGNOSTICS_DURATION_MS} (300,000 ms).
+ *
+ * Note: the 300,000 ms window is a scheduled observation budget, not a preemptive
+ * deadline — a timer cannot interrupt a synchronously blocked main thread.
+ */
+export async function startPostBootDiagnostics(filePath: string): Promise<PostBootDiagnosticsHandle> {
+  const logger = await getPostBootLogger()
+  try {
+    if (lstatSync(filePath).isFile()) {
+      renameSync(filePath, `${filePath}.prev`)
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      logger.warn(`[Diagnostics/post-boot] Failed to rotate CPU profile at ${filePath}`, error as Error)
+    }
+  }
+
+  const profiler = new CpuProfiler()
+
+  try {
+    await profiler.start()
+  } catch (error) {
+    logger.warn(`[Diagnostics/post-boot] Failed to start CPU profile capture (output=${filePath})`, error as Error)
+    return { stop: () => Promise.resolve() }
+  }
+
+  const startedAt = performance.now()
+  logger.info(
+    `[Diagnostics/post-boot] CPU profile capture started (window=${POST_BOOT_DIAGNOSTICS_DURATION_MS}ms, output=${filePath})`
+  )
+
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let stopPromise: Promise<void> | null = null
+
+  const stopCapture = (reason: 'expired' | 'stopped'): Promise<void> => {
+    if (stopPromise) return stopPromise
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+    const elapsedMs = Math.max(0, performance.now() - startedAt)
+    stopPromise = (async () => {
+      try {
+        await profiler.stopAndWrite(filePath)
+        logger.info(
+          `[Diagnostics/post-boot] CPU profile written to ${filePath} (reason=${reason}, elapsed=${elapsedMs.toFixed(1)}ms)`
+        )
+      } catch (error) {
+        logger.warn(
+          `[Diagnostics/post-boot] Failed to write CPU profile to ${filePath} (reason=${reason}, elapsed=${elapsedMs.toFixed(1)}ms)`,
+          error as Error
+        )
+      }
+    })()
+    return stopPromise
+  }
+
+  timer = setTimeout(() => {
+    void stopCapture('expired')
+  }, POST_BOOT_DIAGNOSTICS_DURATION_MS)
+  timer.unref?.()
+
+  return {
+    stop: () => stopCapture('stopped')
   }
 }
 
