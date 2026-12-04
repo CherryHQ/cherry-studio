@@ -81,4 +81,29 @@ describe('RetiredAgentRuntimeSeeder', () => {
     ).toBeUndefined()
     expect(dbh.db.select().from(agentSessionMessageTable).all()).toEqual(messagesBefore)
   })
+
+  it('re-runs normalization on upgrade when seed:retiredAgentRuntime journal is at version 1', () => {
+    const piAgentId = randomUUID()
+    dbh.db
+      .insert(appStateTable)
+      .values({ key: 'seed:retiredAgentRuntime', value: { version: '1' } })
+      .run()
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: piAgentId,
+        type: 'pi',
+        name: 'Existing Pi',
+        instructions: '',
+        orderKey: 'a0'
+      })
+      .run()
+
+    new SeedRunner(dbh.db).runAll([new RetiredAgentRuntimeSeeder()])
+
+    expect(dbh.db.select().from(agentTable).where(eq(agentTable.id, piAgentId)).get()?.type).toBe('pi-durable')
+    expect(
+      dbh.db.select().from(appStateTable).where(eq(appStateTable.key, 'seed:retiredAgentRuntime')).get()?.value
+    ).toEqual({ version: '2' })
+  })
 })

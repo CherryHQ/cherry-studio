@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 
 import { CHERRY_MCP_SERVER, toCherryBuiltinRuntimeName } from '@main/ai/toolApproval/builtinToolPolicy'
 import { KB_LIST_TOOL_NAME, KB_READ_TOOL_NAME, KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
+import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
 import { buildFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 
 /** Match Pi's native MCP identifiers for policy and stored disabled-tool lookups. */
@@ -17,12 +18,18 @@ export function isPiToolDisabled(
   runtimeName: string,
   tool?: { serverName: string; name: string; serverId?: string }
 ): boolean {
-  if (disabledTools.has(runtimeName)) return true
+  if (disabledTools.has(runtimeName) || disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${runtimeName}`)) return true
   if (!tool) return false
   const serverId = tool.serverId ?? tool.serverName
+  const functionCallName = buildFunctionCallToolName(tool.serverName, tool.name)
+  const serverToolName = `mcp__${serverId}__${tool.name}`
+  const serverNamedTool = `mcp__${tool.serverName}__${tool.name}`
   return (
-    disabledTools.has(buildFunctionCallToolName(tool.serverName, tool.name)) ||
-    disabledTools.has(`mcp__${serverId}__${tool.name}`) ||
+    disabledTools.has(functionCallName) ||
+    disabledTools.has(serverToolName) ||
+    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${functionCallName}`) ||
+    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverToolName}`) ||
+    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverNamedTool}`) ||
     (serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS &&
       (tool.name === KB_LIST_TOOL_NAME || tool.name === KB_READ_TOOL_NAME) &&
       disabledTools.has(toCherryBuiltinRuntimeName(KB_SEARCH_TOOL_NAME)))

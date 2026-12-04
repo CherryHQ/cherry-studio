@@ -61,6 +61,15 @@ describe('resolvePiToolCallForm', () => {
     expect(isPiToolDisabled(new Set(['mcp__cherry-tools__kb_manage']), runtimeName, tool)).toBe(true)
   })
 
+  it('keeps migrated legacy-dsh MCP tool exclusions disabled in Pi Durable', () => {
+    const tool = { serverName: 'my-server', serverId: 'srv-1', name: 'run_query' }
+    const runtimeName = buildPiMcpToolName(tool.serverName, tool.name)
+    expect(isPiToolDisabled(new Set(['legacy-dsh:mcp__srv-1__run_query']), runtimeName, tool)).toBe(true)
+    expect(isPiToolDisabled(new Set(['legacy-dsh:mcp__my-server__run_query']), runtimeName, tool)).toBe(true)
+    expect(isPiToolDisabled(new Set([`legacy-dsh:${runtimeName}`]), runtimeName, tool)).toBe(true)
+    expect(isPiToolDisabled(new Set(['legacy-dsh:mcp__other__run_query']), runtimeName, tool)).toBe(false)
+  })
+
   it.each([
     ['Pi without codemode, whose tool_search cannot load MCP tools', ['codemode'], false],
     ['Pi Durable without codemode or tool_search', ['codemode', 'tool_search'], true]
