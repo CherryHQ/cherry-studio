@@ -222,7 +222,12 @@ export default defineConfig({
       externalizeDeps: {
         include: mainExternalModules
       },
-      lib: { entry: resolve(__dirname, 'src/main/main.ts') },
+      lib: {
+        entry: {
+          main: resolve(__dirname, 'src/main/main.ts'),
+          'database-compaction': resolve(__dirname, 'src/main/data/db/compaction/compactionWorker.ts')
+        }
+      },
       rolldownOptions: {
         output: {
           manualChunks: (id) => {

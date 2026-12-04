@@ -14,6 +14,7 @@ import { logFailure } from '@main/core/logger/logFailure'
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
 import { applyMigrations } from './applyMigrations'
+import { scheduleDatabaseCompaction } from './compaction/databaseCompaction'
 import { checkpointTruncateAssert } from './restore/checkpoint'
 import { snapshotTo } from './restore/snapshot'
 import { seeders } from './seeding/seederRegistry'
@@ -149,6 +150,10 @@ export class DbService extends BaseService {
     this.configurePragmas()
     this.migrateDb()
     new SeedRunner(this.db).runAll(seeders)
+  }
+
+  protected override onDestroy(): void {
+    if (application.isQuitting) scheduleDatabaseCompaction(this.sqlite)
   }
 
   /**
