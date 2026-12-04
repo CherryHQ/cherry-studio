@@ -45,10 +45,17 @@ export const localModelRequestSchemas = {
   }),
   // Everything installable, in catalog order. `capability` is what the cards render
   // their name/icon from, so a new bundle needs no component change. Chat models add the
-  // estimated memory at the default context size and how that fits this machine.
+  // estimated memory at the default context size and how that fits this machine; `host`
+  // is the machine snapshot those fit ratings were computed from.
   'local_model.list': defineRoute({
     input: z.void(),
     output: z.object({
+      host: z.object({
+        cpu: z.string(),
+        totalBytes: z.number(),
+        availableBytes: z.number(),
+        backend: z.enum(['metal', 'cpu', 'cuda', 'vulkan'])
+      }),
       models: z.array(
         z.object({
           id: z.enum(LOCAL_MODEL_BUNDLE_IDS),

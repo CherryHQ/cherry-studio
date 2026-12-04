@@ -94,7 +94,7 @@ export class LocalModelService extends BaseService {
       cpu: os.cpus()[0]?.model ?? '',
       backend: process.platform === 'darwin' ? 'metal' : (acceleration ?? 'cpu')
     }
-    return ALL_MODEL_BUNDLE_IDS.map((id) => {
+    const models = ALL_MODEL_BUNDLE_IDS.map((id) => {
       const { capability, runtime, files, requires } = getModelBundle(id)
       const weightBytes = files.every((file) => 'sizeBytes' in file)
         ? files.reduce((sum, file) => sum + file.sizeBytes, 0)
@@ -112,6 +112,9 @@ export class LocalModelService extends BaseService {
         }
       }
     })
+    // The same snapshot the fit ratings were computed from, so the page can explain them.
+    const { cpu, totalBytes, availableBytes, backend } = host
+    return { host: { cpu, totalBytes, availableBytes, backend }, models }
   }
 
   refreshStatus(id: LocalModelBundleId): ReturnType<BundleInstaller['getStatusInfo']> {
