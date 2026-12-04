@@ -16,6 +16,11 @@
         margin: 0;
       }
 
+      /* The boot overlay owns the background until the app's theme styles have loaded. */
+      body:has(> #spinner) {
+        background-color: transparent;
+      }
+
       #spinner {
         position: fixed;
         width: 100vw;
@@ -24,9 +29,6 @@
         justify-content: center;
         align-items: center;
         display: flex;
-      }
-
-      html:has(#database-upgrade-status:not([hidden])) {
         color-scheme: light dark;
         background: Canvas;
       }
@@ -34,9 +36,37 @@
       #database-upgrade-status {
         position: absolute;
         top: calc(50% + 64px);
-        margin: 0;
+        text-align: center;
         font: 14px/1.5 var(--font-family);
         color: var(--muted-foreground, CanvasText);
+      }
+
+      #database-upgrade-progress {
+        width: 120px;
+        height: 4px;
+        margin: 8px auto 0;
+        overflow: hidden;
+        contain: paint;
+        border-radius: 999px;
+        background: color-mix(in srgb, currentColor 20%, transparent);
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        #database-upgrade-progress::before {
+          content: '';
+          display: block;
+          width: 40%;
+          height: 100%;
+          border-radius: inherit;
+          background: currentColor;
+          animation: database-upgrade-slide 1.2s ease-in-out infinite alternate;
+        }
+      }
+
+      @keyframes database-upgrade-slide {
+        to {
+          transform: translateX(150%);
+        }
       }
 
       #spinner img {
@@ -50,7 +80,10 @@
     <div id="root"></div>
     <div id="spinner">
       <img src="/assets/images/logo.png" />
-      <p id="database-upgrade-status" role="status" hidden></p>
+      <div id="database-upgrade-status" hidden>
+        <span id="database-upgrade-message" role="status"></span>
+        <div id="database-upgrade-progress" role="progressbar" aria-labelledby="database-upgrade-message"></div>
+      </div>
     </div>
     <script>
       console.time('init')
@@ -63,9 +96,8 @@
         const fontFamily = params.get('fontFamily')
         if (fontFamily?.trim())
           document.documentElement.style.setProperty('--app-user-font-family', JSON.stringify(fontFamily))
-        const status = document.getElementById('database-upgrade-status')
-        status.textContent = message
-        status.hidden = false
+        document.getElementById('database-upgrade-message').textContent = message
+        document.getElementById('database-upgrade-status').hidden = false
       }
     </script>
     <script type="module">
