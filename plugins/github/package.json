@@ -27,11 +27,15 @@
   },
   "peerDependencies": {
     "@cherrystudio/ui": "workspace:*",
+    "@pierre/diffs": "^1.6.1",
     "lucide-react": "^0.545.0",
     "react": "^19.0.0"
   },
   "peerDependenciesMeta": {
     "@cherrystudio/ui": {
+      "optional": true
+    },
+    "@pierre/diffs": {
       "optional": true
     },
     "lucide-react": {

@@ -82,7 +82,7 @@ export const githubServerPlugin = defineServerPlugin({
           adapter.getRepoPullRequestDetail(input.owner, input.repo, input.number, context.signal)
         ),
         diff: os.inbox.diff.handler(({ input, context }) =>
-          adapter.getRepoPullRequestDiff(input.owner, input.repo, input.number, context.signal)
+          adapter.getRepoPullRequestDiff(input.owner, input.repo, input.number, input.commitOid, context.signal)
         ),
         review: os.inbox.review.handler(async ({ input, context }) => {
           await adapter.submitRepoReview(input.owner, input.repo, input.number, input.event, input.body, context.signal)
