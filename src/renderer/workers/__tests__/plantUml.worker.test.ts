@@ -42,6 +42,18 @@ ${body}
 @enduml`
 
 describe('plantUml.worker', () => {
+  it('preserves directive-like text in a continued message', async () => {
+    const source = ['@startuml', 'Alice -> Bob: first \\', '@enduml \\', '@startuml second', '@enduml'].join('\r\n')
+    expect(await renderInWorker(source)).toEqual({ svgs: [expect.stringContaining('first @enduml @startuml second')] })
+  })
+
+  it('renders consecutive diagrams closed with bare @end in order', async () => {
+    const source = '@startuml\nAlice -> Bob: First message\n@end\n@startuml\nBob -> Alice: Second message\n@end'
+    expect(await renderInWorker(source)).toEqual({
+      svgs: [expect.stringContaining('First message'), expect.stringContaining('Second message')]
+    })
+  })
+
   it('renders every page of consecutive diagrams with different wrappers', async () => {
     const result = await renderInWorker(`@startuml checkout
 Customer -> Shop: Place order

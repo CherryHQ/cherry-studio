@@ -1,10 +1,11 @@
-const OPEN_DIRECTIVE = /^\s*@start\S*/
-const CLOSE_DIRECTIVE = /^\s*@end\S*/
-const NEW_PAGE = /^\s*newpage\b.*$/i
+const OPEN_DIRECTIVE = /^[ \t]*@start\w+/
+const CLOSE_DIRECTIVE = /^[ \t]*@end\w*\b/
+const NEW_PAGE = /^[ \t]*newpage\b/i
 
 /** The offline engine renders only the first page of a diagram containing `newpage`. */
-function splitDiagramPages(source: string): string[] {
-  const lines = source.split(/\r?\n/)
+function splitDiagramPages(diagram: string[], trim: boolean): string[] {
+  const source = trim ? diagram.join('').trim() : diagram.join('')
+  const lines = diagram.map((line) => line.replace(/\r?\n$/, ''))
 
   const openIndex = lines.findIndex((line) => OPEN_DIRECTIVE.test(line))
   if (openIndex === -1) return [source]
@@ -44,17 +45,27 @@ function splitDiagramPages(source: string): string[] {
 
 /** The engine accepts one diagram per render. A source can contain several, each with its own pages. */
 export function splitPlantUmlPages(source: string): string[] {
-  const diagrams: string[] = []
-  let start = 0
+  const diagrams: string[][] = [[]]
+  let lines = diagrams[0]
   let diagramEnded = false
-  for (const directive of source.matchAll(/^[ \t]*@(start|end)\w+/gm)) {
-    if (directive[1] === 'start' && diagramEnded) {
-      diagrams.push(source.slice(start, directive.index))
-      start = directive.index
+  let continued = false
+  for (const line of source.split(/(?<=\n)/)) {
+    if (continued) {
+      lines[lines.length - 1] += line
+    } else {
+      if (OPEN_DIRECTIVE.test(line)) {
+        if (diagramEnded) {
+          lines = []
+          diagrams.push(lines)
+        }
+        diagramEnded = false
+      } else if (CLOSE_DIRECTIVE.test(line)) {
+        diagramEnded = true
+      }
+      lines.push(line)
     }
-    diagramEnded = directive[1] === 'end'
+    // PlantUML continues a line ending in one backslash, but treats doubled backslashes as literal text.
+    continued = /(?<!\\)\\\r?\n$/.test(line)
   }
-  if (diagrams.length === 0) return splitDiagramPages(source)
-  diagrams.push(source.slice(start))
-  return diagrams.flatMap((diagram) => splitDiagramPages(diagram.trim()))
+  return diagrams.flatMap((diagram) => splitDiagramPages(diagram, diagrams.length > 1))
 }
