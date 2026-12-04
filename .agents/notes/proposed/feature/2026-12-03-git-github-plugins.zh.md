@@ -96,7 +96,7 @@ plugins/
 3. **健康检查、上下文注入与安全清理**：
    - 会话激活与回合前通过 `git rev-parse --git-common-dir` 与 `--show-toplevel` 复检仓库身份；显式支持 detached HEAD，不将其误判为分支错误。
    - 通过 `agent.context.provide` 在每回合注入精简的分支、`targetBranch`、worktree 路径与冲突状态；若 worktree 被外部删除或损坏，状态标为 `missing`/`invalid` 并注入不可用警告，禁止静默回退到主仓库目录继续写入。
-   - 会话移入回收站时**绝不**删除 worktree。释放派生工作区（永久删除对话框，或批量清理时对无风险 worktree 的扫描）经由 provisioner 的 `release`，它把脏工作区与未推送提交（`ahead > 0`）报告为风险，经用户明确确认后才执行 `git worktree remove`（仅在明确强制确认时传 `--force`）。
+   - 会话移入回收站时**绝不**删除 worktree。在永久删除对话框中释放派生工作区（且无其他未永久删除会话引用该 worktree）时，必须经用户显式确认才执行 `git worktree remove`（仅无风险时预勾选，仅明确强制确认时传 `--force`）。作为显式确认的唯一例外，后台批量清理仅可自动释放无引用且严格**零风险**的 worktree，绝不自动删除脏工作区或未推送提交。
 
 ### 5. 业务逻辑：Per-Turn 快照与 `Changes` 右侧边栏
 

@@ -57,16 +57,16 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 1. `agent.workspace.derived.list_by_parent` 列出某个父用户工作区下尚未释放的派生工作区，使空 Session 可以切换到并复用已有派生工作区（通过 `AgentSessionService.setWorkspace`），或切回父工作副本而不删除派生工作区。
 2. 通过 `agent.workspace.derived.create_session` 创建新的派生工作区（接受可选 `sessionId`，从而允许 UI 将 provision 推迟到用户发送第一条消息时执行，避免组件重挂载或留下孤儿占位会话）：解析 provisioner、校验选项并调用 `provision`。相同 `operationId` 的并发调用共享一次运行；`agent.workspace.derived.cancel` 会中止它。
 3. 在同一个 `withWriteTx` 中插入派生工作区记录，绑定既有的空 `sessionId`（断言 0 条消息）或插入新 Session，然后调用 `applyEntityWriteIntentsTx`，写入宿主的 `created-workspace` intent（保存 provisioner 状态，namespace 为 `agent.workspace.provisioner`，key 为 provisioner id）以及插件自己的 `entityWrites`（例如 `created-session` 上的 `worktree` 绑定），全部打上 provisioner 经过校验的 `pluginId`。
-4. 如果运行被取消或事务抛错，调用 `rollback`，确保创建失败不会留下孤儿目录。
+4. 如果在 `provision` 返回 `{ path, state }` 之后运行被取消或事务抛错，宿主调用 `rollback` 确保不会留下孤儿目录；如果 `provision` 自身在返回前因取消或异常中止，provisioner 必须在拒绝之前自行清理已创建的部分外部资源。
 
 这样无需 `session.create.before` hook 就满足了持久化 Spec 的同事务规则：provisioner 是唯一创建外部资源的一方，而补偿由宿主负责。
 
 ### 4. 释放
 
-- `inspectRelease(workspaceId, excludeSessionId?)` 报告是否仍有绑定的 Session 处于活跃或收尾状态（`inUse`）、提供该目录的插件是否处于激活状态（`available`），以及插件给出的 `risks`（未提交的改动、未推送的提交）和释放 `options`。
-- `release(workspaceId, { keepFiles, force, options })` 要求所有绑定的 Session 都已移入回收站且已收尾。`keepFiles` 只设置 `released_at`，把目录留给用户，插件未激活时也可使用。否则由插件的 `release` 删除目录；没有 `force` 时，只要存在风险宿主就拒绝。provisioner 状态与设置 `released_at` 在同一事务中删除。
-- 把 Session 移入回收站从不释放其工作区。对派生工作区中的 Session 执行永久删除时，确认对话框提供**删除**（仅在没有风险时默认勾选，并列出风险）或**保留**。
-- 批量清理（`purgeSessions`、保留期清理、连同 Session 永久删除 Agent）之后，会扫描已没有 Session 的派生工作区，并释放 provisioner 报告无风险的那些。有风险的保持未释放状态留在磁盘上。
+- `inspectRelease(workspaceId, excludeSessionId?)` 报告是否仍有未永久删除的绑定 Session（包括活跃、收尾中，或处于回收站/归档中仍可恢复的 Session，排除 `excludeSessionId`）引用该工作区（`inUse`）、提供该目录的插件是否处于激活状态（`available`），以及插件给出的 `risks`（未提交的改动、未推送的提交）和释放 `options`。
+- `release(workspaceId, { keepFiles, force, options })` 要求该工作区不再被任何未永久删除的 Session 引用（所有关联 Session 均已永久删除）。`keepFiles` 只设置 `released_at`，把目录留给用户，插件未激活时也可使用。否则由插件的 `release` 删除目录；没有 `force` 时，只要存在风险宿主就拒绝。provisioner 状态与设置 `released_at` 在同一事务中删除。
+- 把 Session 移入回收站从不释放其工作区。当不存在其他未永久删除的引用 Session 时，永久删除确认对话框提供**删除**（仅在没有风险时默认勾选，并列出风险）或**保留**。
+- 批量清理（`purgeSessions`、保留期清理、连同 Session 永久删除 Agent）是仅限无引用且**零风险**派生工作区的显式确认例外：全部 Session 永久删除后，扫描仅自动释放剩余引用数为 0 且 provisioner 报告无风险的派生工作区；凡存在风险的继续保留在磁盘上。
 
 ### 5. 对 Git 与 GitHub 插件的影响
 
@@ -82,8 +82,8 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 ## Acceptance criteria
 
 - AC1 — 迁移后的已有数据库接受带 `parent_id`、`origin` 和 `released_at` 的 `type = 'derived'` 记录，拒绝缺少 `origin` 的派生记录，且已有记录在 `setupTestDatabase()` 下保持不变 (verification: unit)
-- AC2 — 通过 provisioner 创建 Session 时，派生工作区、Session、provisioner 状态和插件的 `entityWrites` 在同一事务中提交；取消或提交失败会调用 `rollback` 且不留下任何记录 (verification: unit)
-- AC3 — 释放在绑定的 Session 仍活跃或收尾时被拒绝，在未 `force` 时拒绝已报告的风险，插件未激活时支持 `keepFiles`，并随 `released_at` 删除 provisioner 状态 (verification: unit)
+- AC2 — 通过 provisioner 创建 Session 时，派生工作区、Session、provisioner 状态和插件的 `entityWrites` 在同一事务中提交；`provision` 返回后取消或提交失败会调用 `rollback` 且不留下任何记录，而 `provision` 返回前取消或失败则由 provisioner 自身清理已创建的部分外部资源 (verification: unit)
+- AC3 — 只要仍有未永久删除的 Session（含回收站/归档中可恢复的 Session）引用该工作区就拒绝释放，在未 `force` 时拒绝已报告的风险，插件未激活时支持 `keepFiles`，并随 `released_at` 删除 provisioner 状态 (verification: unit)
 - AC4 — 批量清理只释放未被引用且 provisioner 报告无风险的派生工作区；移入回收站从不释放 (verification: unit)
 - AC5 — Agent UI 在用户工作区或派生工作区的空 Session 输入框下方提供内联控制条，可在当前工作副本、适用的 provisioner（推迟至发送首条消息时创建，并显示可取消的进度）及已有的未释放派生工作区之间切换；通过 `agentWorkspaceProvisionerOptionsSlot` 渲染内联选项、通过 `agentWorkspaceInlineStatusSlot` 渲染内联状态；把派生 Session 归入父工作区分组；永久删除对话框提供删除或保留并列出插件给出的风险 (verification: renderer)
 

@@ -96,7 +96,7 @@ As first-party built-in domain plugins, `plugins/vcs` and `plugins/code-hosting`
 3. **Health checks, prompt context, and safe cleanup**:
    - Validate repository identity via `git rev-parse --git-common-dir` and `--show-toplevel` on session activation and before turns; support detached HEAD explicitly without treating it as an error.
    - Inject concise branch, `targetBranch`, worktree path, and conflict status via `agent.context.provide` before each turn. If a worktree directory was deleted or corrupted externally, mark status `missing`/`invalid` and inject an unavailability warning blocking silent fallback to the primary checkout.
-   - Trashing a session **never** deletes a worktree directory. Releasing the derived workspace (the permanent-delete dialog, or the bulk-purge sweep for worktrees without risks) goes through the provisioner's `release`, which reports a dirty working tree and unpushed commits (`ahead > 0`) as risks and requires explicit confirmation before `git worktree remove` (with `--force` only on confirmed override).
+   - Trashing a session **never** deletes a worktree directory. Manual release from the permanent-delete dialog (when zero remaining non-permanently-deleted sessions reference the worktree) requires explicit user confirmation before `git worktree remove` (pre-checked only when risk-free; `--force` only on confirmed override). As an explicit exception to manual confirmation, background bulk-purge sweeps may automatically release unreferenced, strictly **risk-free** worktrees, never unmerged or dirty ones.
 
 ### 5. Business logic: Per-turn snapshots and `Changes` right panel
 
