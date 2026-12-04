@@ -1521,7 +1521,7 @@ export class AgentSessionRuntimeService extends BaseService {
       return
     }
     // The entry/connection may have been replaced while reconcile awaited — never act on a successor.
-    if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return
+    if (!this.isCurrentEntry(entry) || entry.closing || this.currentConnection(entry) !== connection) return
 
     switch (verdict) {
       case 'current':
@@ -3557,18 +3557,19 @@ export class AgentSessionRuntimeService extends BaseService {
       (!invocation.args || connection.compactWithInstructions) &&
       command?.builtin !== false
     ) {
-      const { accepted, compacted } = await this.runStandaloneCompaction(
-        sessionId,
-        generation,
-        invocation.args || undefined
-      )
+      const {
+        accepted,
+        compacted,
+        notice: warning
+      } = await this.runStandaloneCompaction(sessionId, generation, invocation.args || undefined)
       const notice =
-        compacted === undefined
+        warning ??
+        (compacted === undefined
           ? undefined
           : {
               severity: 'info' as const,
               title: compacted ? t('common.channel_session_compacted') : t('common.agent_compaction_unchanged')
-            }
+            })
       return { accepted, ...discovered, ...(notice && { notice }) }
     }
     if (!command) {
@@ -3675,7 +3676,7 @@ export class AgentSessionRuntimeService extends BaseService {
     sessionId: string,
     expectedConnection: string,
     instructions?: string
-  ): Promise<{ accepted: boolean; compacted?: boolean }> {
+  ): Promise<{ accepted: boolean; compacted?: boolean; notice?: LocalAgentNotice }> {
     this.assertSessionWritable(sessionId)
     const entry = this.entries.get(sessionId)
     const connection = entry && this.currentConnection(entry)
@@ -3709,6 +3710,32 @@ export class AgentSessionRuntimeService extends BaseService {
         status: result.value?.compacted === false ? 'skipped' : 'done',
         ...(result.value?.summary && { summary: result.value.summary })
       })
+    } else if (
+      result.status === 'unknown' &&
+      (entry.agentType === 'claude-code' ||
+        (entry.agentType === 'local' && getLocalAgentProtocol(connection.localRuntime?.presetId) === 'claude'))
+    ) {
+      entry.closing = true
+      const closed = await this.closeRuntimeConnection(connection, entry, true).then(
+        () => true,
+        () => false
+      )
+      if (!this.isCurrentGeneration(entry, expectedConnection) || this.currentConnection(entry) !== connection)
+        return { accepted: false }
+      delete entry.compactionAnchorId
+      this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'compaction', active: false })
+      const guidance = closed ? t('common.agent_compaction_unconfirmed') : t('common.agent_compaction_restart_required')
+      if (closed && this.closingSessions.get(sessionId)?.entry !== entry) {
+        this.closeConnection(entry)
+        delete entry.closing
+        this.syncRuntimeActivity()
+      }
+      application.get('CacheService').setShared(AGENT_SESSION_COMPACTION_CACHE_KEY(sessionId), {
+        status: 'unknown',
+        error: guidance
+      })
+      if (closed && !this.isSessionBusy(sessionId)) this._onRuntimeIdle.fire({ sessionId })
+      return { accepted: false, notice: { severity: 'warning', title: guidance } }
     } else if (result.status === 'unknown') {
       delete entry.compactionAnchorId
       application.get('CacheService').setShared(AGENT_SESSION_COMPACTION_CACHE_KEY(sessionId), {
