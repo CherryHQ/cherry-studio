@@ -30,7 +30,8 @@ const ENTITY_REVISION_SEQ_KEY = 'plugin-storage:entity-revision-seq'
 
 const WRITE_INTENT_ENTITY_TYPE: Record<PluginEntityWriteIntent['target'], EntityType> = {
   'created-session': 'session',
-  'created-workspace': 'workspace'
+  'created-workspace': 'workspace',
+  'created-environment': 'workspace_environment'
 }
 
 const ENTITY_EXISTENCE_TABLES = {
@@ -51,6 +52,7 @@ export interface VerifiedPluginEntityWriteIntent {
 export interface CreatedEntityTargets {
   readonly 'created-session'?: string
   readonly 'created-workspace'?: string
+  readonly 'created-environment'?: string
 }
 
 function assertBoundedIdentifier(label: string, value: string): void {
