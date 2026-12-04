@@ -27,7 +27,7 @@ sources:
   - src/main/data/services/retiredAgentRuntimeMigration.ts
   - src/main/data/db/seeding/seeders/RetiredAgentRuntimeSeeder.ts
   - migrations/sqlite-drizzle/0047_agent_thread_harness_ownership.sql
-  - migrations/sqlite-drizzle/0048_remove_legacy_pi_runtime_kind.sql
+  - migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql
   - scripts/lint/__tests__/thread-ownership-boundary.test.ts
 ---
 
@@ -151,8 +151,8 @@ For subsystem behavior in depth, see:
 
 ## Populated-DB migration and startup reconciliation
 
-Existing databases upgrade forward cleanly via [`0047_agent_thread_harness_ownership.sql`](../../../../migrations/sqlite-drizzle/0047_agent_thread_harness_ownership.sql), [`0048_remove_legacy_pi_runtime_kind.sql`](../../../../migrations/sqlite-drizzle/0048_remove_legacy_pi_runtime_kind.sql), and `RetiredAgentRuntimeSeeder`:
+Existing databases upgrade forward cleanly via [`0047_agent_thread_harness_ownership.sql`](../../../../migrations/sqlite-drizzle/0047_agent_thread_harness_ownership.sql), [`0049_remove_legacy_pi_runtime_kind.sql`](../../../../migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql), and `RetiredAgentRuntimeSeeder`:
 
 1. `0047_agent_thread_harness_ownership.sql` creates `agent_durable_store` (Pi Durable SQLite stores) and `agent_session_context_checkpoint`, rebuilds `agent_session_context` with `runtime_kind`, `durable_store_id`, `local_provider_id`, `runtime_meta`, `status`, `handoff_cutoff_message_id`, `handoff_status`, `projection_state`, and `CHECK` constraints, collapses `agent_runtime_backend`, adds indexed `agent_session_message.context_id`, and drops legacy columns (`runtime_resume_token`, `anchor_message_id`, `binding_state`, `backend_id`, `local_model`).
-2. `0048_remove_legacy_pi_runtime_kind.sql` detaches `agent_session_message.context_id` / `input_context_id` references pointing to retired `pi` contexts (preserving all historical messages), deletes retired `pi` contexts and their checkpoints, and narrows `agent_session_context.runtime_kind` to `('pi-durable', 'claude-code', 'local')`.
+2. `0049_remove_legacy_pi_runtime_kind.sql` detaches `agent_session_message.context_id` / `input_context_id` references pointing to retired `pi` contexts (preserving all historical messages), deletes retired `pi` contexts and their checkpoints, and narrows `agent_session_context.runtime_kind` to `('pi-durable', 'claude-code', 'local')`.
 3. `RetiredAgentRuntimeSeeder` (`src/main/data/db/seeding/seeders/RetiredAgentRuntimeSeeder.ts`, version `2`) normalizes retired `dsh` and legacy `pi` agents to `pi-durable` and removes stale `agent-runtime-migration:*` rows from `app_state`.

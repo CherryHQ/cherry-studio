@@ -112,7 +112,7 @@ describe('agent thread model multi-version populated upgrade & dirty-data matrix
 
     assertUpgradeInvariants(sqlite, db)
 
-    // Token-only rows from pre-0031 schemas are detached when 0048 removes retired pi contexts, preserving message payloads.
+    // Token-only rows from pre-0031 schemas are detached when 0049 removes retired pi contexts, preserving message payloads.
     expect(sqlite.prepare('SELECT context_id FROM agent_session_message WHERE id = ?').get('m-dsh-1')).toEqual({
       context_id: null
     })
