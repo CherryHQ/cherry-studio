@@ -30,6 +30,7 @@ import { isMac } from '@renderer/utils/platform'
 import { HelpMenu } from '../layout/HelpMenu'
 import { AppUpdateButton } from '../layout/ShellTabBarActions'
 import { useNotificationCenter } from '../NotificationCenter'
+import { PluginSidebarEntries } from '../plugins/PluginSidebarEntries'
 import {
   getSidebarDisplayWidth,
   getSidebarLayout,
@@ -327,6 +328,9 @@ export default function Sidebar({
         )
       : undefined,
     userAction: layout === 'full' ? <AppUpdateButton placement="top" /> : undefined,
+    extraContent: (visibleLayout: SidebarVisibleLayout) => (
+      <PluginSidebarEntries layout={visibleLayout} navigation={navigation} />
+    ),
     renderUserTrigger: renderSidebarUserTrigger,
     onEntriesReorder: handleReorder
   }
