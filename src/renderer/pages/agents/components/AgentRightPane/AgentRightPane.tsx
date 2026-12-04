@@ -17,11 +17,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  getPluginI18nNamespace,
-  type RegisteredSlotEntry,
-  useUiPluginRegistrySnapshot
-} from '@cherrystudio/plugin-sdk/ui'
+import { type RegisteredSlotEntry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentRightPanelSlot,
   type AgentRightPanelSlotContribution,
@@ -106,7 +102,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { agentBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
-import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import type { FileLocation } from '@renderer/types/fileLocation'
@@ -2038,7 +2034,7 @@ const PluginRightPanelShortcut = memo(function PluginRightPanelShortcut({
 }: {
   readonly entry: RegisteredSlotEntry<AgentRightPanelSlotContribution>
 }) {
-  const { t } = useTranslation([getPluginI18nNamespace(entry.pluginId), 'translation'])
+  const { t } = usePluginNamespaceTranslation(entry.pluginId)
   const Icon = entry.contribution.icon
   if (!Icon) return null
   const label = entry.contribution.titleKey ? t(entry.contribution.titleKey) : entry.contribution.id
