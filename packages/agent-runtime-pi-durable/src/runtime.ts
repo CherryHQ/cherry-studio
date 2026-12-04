@@ -5,6 +5,7 @@ import type { Op } from '@earendil-works/chord/delta'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
 import {
   ConversationBusy,
+  CompactionEntry,
   ProviderDoc,
   ToolTask,
   createRegistry,
@@ -31,8 +32,10 @@ import {
 } from '@earendil-works/pi-durable'
 
 import {
+  goalCommandDescriptor,
   install,
   type HostPorts,
+  type GoalNotice,
   type Entries,
   type CallRef,
   type ConversationFacts,
@@ -50,6 +53,7 @@ import {
   type Observation,
   type OperationResult,
   type RuntimeError,
+  type RuntimeCommandInvocation,
   type ThreadHandle,
   type ThreadInput,
   type InputDraft,
@@ -67,14 +71,16 @@ import { readContextUsage } from './contextUsage'
 import {
   changeFollowups,
   followupEdit,
+  followupSteerPlacement,
   readFollowups,
   type DurableFollowup,
-  type DurableFollowupChange
+  type DurableFollowupChange,
+  type DurableFollowupEdit
 } from './followups'
 import { productInputId, readDurableInput, submissionState } from './inputLookup'
 import { previewContentIndices, previewTextAppends } from './previewTextAppends'
 import { DurableProjection, type DurableObservation } from './projection'
-import { readDurableWork, recoveryIndex, type DurableRecoveryWork } from './recovery'
+import { readDurableWork, registerFollowupProjection, type DurableRecoveryWork } from './recovery'
 import { toolPreviewIndices, toolResultSlot } from './toolOutputOps'
 
 function queuedInputId(view: ConversationView, record: SubmissionRecord): InputId | undefined {
@@ -91,9 +97,9 @@ export interface PiDurableRuntimeOptions {
   readonly harness: HarnessOptions
   readonly behavior?: PiDurableRuntimeBehavior
   /** Synchronous placement notification before the scheduler can issue the next model request. */
-  readonly onInputPlaced?: (inputId: InputId | undefined, thread: ThreadId) => void
-  readonly onFollowupsChanged?: (thread: ThreadId, queue: readonly DurableFollowup[]) => void
-  readonly onFollowupEdit?: (thread: ThreadId, inputId: InputId, textPart: string) => void
+  readonly onInputPlaced?: (inputId: InputId | undefined, thread: ThreadId, promotion?: { replyId?: string }) => void
+  readonly onFollowupsChanged?: (thread: ThreadId, queue: readonly DurableFollowup[], paused: boolean) => void
+  readonly onFollowupEdit?: (thread: ThreadId, inputId: InputId, edit: DurableFollowupEdit) => void
   readonly onError?: (error: unknown) => void
 }
 export interface PiDurableRuntimeBehavior {
@@ -107,7 +113,10 @@ export type PiDurableSessionOptions = ConversationCreateOptions
 export interface PiDurableThreadHandle extends ThreadHandle {
   readonly input: ThreadInput & Required<Pick<ThreadInput, 'steer'>>
   readonly durable: {
+    submitTurn(draft: InputDraft): Promise<SubmitResult>
     submitStagedFollowup(draft: InputDraft): Promise<SubmitResult>
+    followupsPaused(): boolean
+    resumeFollowups(): Promise<boolean>
     followups(): readonly DurableFollowup[]
     changeFollowups(change: DurableFollowupChange): Promise<boolean>
     observe(
@@ -131,7 +140,8 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     configure(change: AgentChange): Promise<void>
     /** Admit reference text once without starting a run or displaying a product message. */
     initializeContext(text: string): Promise<void>
-    compact(instructions?: string): Promise<OperationResult<{ compacted: boolean }>>
+    compact(instructions?: string): Promise<OperationResult<{ compacted: boolean; summary?: string }>>
+    executeCommand(command: RuntimeCommandInvocation): Promise<GoalNotice>
     permissionModeChanged(): Promise<OperationResult<void>>
   }
   /** Committed conversation-owned history, including entries before reset/compaction. Does not resume work. */
@@ -161,6 +171,7 @@ interface Entry {
   conversation: Conversation
   projection: DurableProjection
   followups(): readonly DurableFollowup[]
+  followupsPaused(): boolean
   admission: Promise<void>
   contextEpoch: number
   contextRead?: Promise<void>
@@ -266,19 +277,10 @@ export async function createPiDurableRuntime(
       owns: config.owns,
       onError: report
     })
-    const registry = createRegistry()
-    const syncRegistry = () => {
-      for (const extension of registry.snapshot().installed()) registry.uninstall(extension)
-      for (const extension of options.harness.registry.snapshot().installed()) registry.install(extension)
-      registry.install(behavior!.extension)
-    }
-    syncRegistry()
-    stopRegistry = options.harness.registry.subscribe(syncRegistry)
     const models = options.harness.models
     const meter = behavior
     harnessOptions = {
       ...options.harness,
-      registry,
       models: typeof models === 'function' ? () => meteredModels(models(), meter) : meteredModels(models, meter)
     }
   }
@@ -292,6 +294,15 @@ export async function createPiDurableRuntime(
   let storage: Storage | undefined
   let harness: Harness | undefined
   try {
+    // Built-in tasks share module-local state with the scheduler that runs them.
+    const registry = createRegistry()
+    const syncRegistry = () => {
+      for (const extension of registry.snapshot().installed()) registry.uninstall(extension)
+      for (const extension of options.harness.registry.snapshot().installed()) registry.install(extension)
+      if (behavior) registry.install(behavior.extension)
+    }
+    syncRegistry()
+    stopRegistry = options.harness.registry.subscribe(syncRegistry)
     storage = await options.openStorage()
     const owned = storage
     const finalArchive = new Proxy(owned, {
@@ -316,7 +327,7 @@ export async function createPiDurableRuntime(
       }
     })
     const work = behavior ? (options.behavior?.recovery ?? (await readDurableWork(owned))) : undefined
-    harness = await Harness.open(finalArchive, harnessOptions, context)
+    harness = await Harness.open(finalArchive, { ...harnessOptions, registry }, context)
     if (behavior && work) await behavior.bind(harness, work)
   } catch (cause) {
     report(cause)
@@ -418,7 +429,11 @@ export async function createPiDurableRuntime(
             const placed = publication.changes.find((item) => item.type === 'entry' && item.value.id === record.entry)
             if (placed?.type === 'entry') {
               try {
-                options.onInputPlaced?.(productInputId(placed.value.data), refFor(record.conversationId).id)
+                options.onInputPlaced?.(
+                  productInputId(placed.value.data),
+                  refFor(record.conversationId).id,
+                  followupSteerPlacement(placed.value.data, record.runId)
+                )
               } catch (cause) {
                 report(cause)
               }
@@ -512,6 +527,7 @@ export async function createPiDurableRuntime(
       let detach: (() => void) | undefined
       let detachCommits: (() => void) | undefined
       let followups: readonly DurableFollowup[] = []
+      let followupsPaused = false
       try {
         const attached = await conversationViews(native).attach(
           conversation.id,
@@ -544,18 +560,20 @@ export async function createPiDurableRuntime(
             function restoreEdit(source: { kind: string; data?: unknown } | undefined) {
               if (!options.onFollowupEdit || source?.kind !== 'cherry.user-input') return
               const id = productInputId(source.data)
-              const { textPart } = followupEdit(source.data)
-              if (!id || textPart === undefined) return
+              const edit = followupEdit(source.data)
+              if (!id || edit.revision === 0) return
               try {
-                options.onFollowupEdit(refFor(conversation.id).id, id, textPart)
+                options.onFollowupEdit(refFor(conversation.id).id, id, edit)
               } catch (cause) {
                 report(cause)
               }
             }
             function publishFollowups(view: ConversationView) {
-              followups = readFollowups(view.docs['pi.inbox'] as InboxState | undefined)
+              const inbox = view.docs['pi.inbox'] as InboxState | undefined
+              followups = readFollowups(inbox)
+              followupsPaused = inbox?.followUpsPaused === true
               try {
-                options.onFollowupsChanged?.(refFor(conversation.id).id, followups)
+                options.onFollowupsChanged?.(refFor(conversation.id).id, followups, followupsPaused)
               } catch (cause) {
                 report(cause)
               }
@@ -676,14 +694,10 @@ export async function createPiDurableRuntime(
                         change.ops.length > 0 &&
                         change.ops.every((op) => Array.isArray(op[1]) && op[1][0] === 'tools'))
                   ) &&
-                  projection.commitToolResult(previous, after, records[0], publication.seq, toolSlot)
+                  projection.commitToolResult(previous, after, records[0], toolSlot)
                 )
                   return
-                projection.update(
-                  after,
-                  { type: 'commit', revision: publication.seq, changes: changed, answers },
-                  fold.history
-                )
+                projection.update(after, { type: 'commit', changes: changed, answers }, fold.history)
               },
               end() {}
             }).detach
@@ -746,6 +760,7 @@ export async function createPiDurableRuntime(
           conversation,
           projection,
           followups: () => followups,
+          followupsPaused: () => followupsPaused,
           admission: Promise.resolve(),
           contextEpoch: 0,
           handles: 0,
@@ -791,6 +806,15 @@ export async function createPiDurableRuntime(
     let released = false
     const observations = new Set<Observation>()
     const unavailable = () => released || closing
+    const goalCommand = async (args: string, requestId: string) => {
+      const goalEntries = behaviorEntries
+      if (!behavior || !goalEntries) throw new Error('Durable goal command is unavailable')
+      const notice = await behavior.withCall(entry.ref.id, (ports) =>
+        goalEntries.goalCommand(ports, entry.ref.id, args, requestId)
+      )
+      native.resume()
+      return notice
+    }
     const observeCaptured = async (subscribe: () => Observation): Promise<OperationResult<Observation>> => {
       if (unavailable()) return rejected('observe', 'closed')
       try {
@@ -811,11 +835,10 @@ export async function createPiDurableRuntime(
     }
     function submit(
       input: InputDraft,
-      whenBusy: 'reject' | 'steer' | 'follow-up',
+      whenBusy: 'reject' | 'steer' | 'follow-up' | 'turn',
       project = false
     ): Promise<SubmitResult> {
       if (unavailable()) return Promise.resolve({ ...rejected('submit', 'closed'), inputId: input.inputId })
-      entry.projection.beginAdmission(input.inputId)
       const attempt = entry.admission.then(async (): Promise<SubmitResult> => {
         if (unavailable()) {
           return { ...rejected('submit', 'closed'), inputId: input.inputId }
@@ -856,15 +879,7 @@ export async function createPiDurableRuntime(
               }
             }
             if (/^\/goal(?:\s|$)/.test(input.text)) {
-              await behavior.withCall(entry.ref.id, (ports) =>
-                behaviorEntries!.goalCommand(
-                  ports,
-                  entry.ref.id,
-                  input.text.slice('/goal'.length).trim(),
-                  input.inputId
-                )
-              )
-              native.resume()
+              await goalCommand(input.text.slice('/goal'.length).trim(), input.inputId)
               const state: InputState = { inputId: input.inputId, facts: ['locally-handled'], outcome: 'completed' }
               entry.projection.input(state)
               return { status: 'acknowledged', inputId: input.inputId, facts: state.facts }
@@ -874,18 +889,14 @@ export async function createPiDurableRuntime(
             type: 'input',
             content: input.text,
             requestId: input.inputId,
-            whenBusy: whenBusy === 'follow-up' ? 'followUp' : whenBusy,
+            whenBusy: whenBusy === 'follow-up' || whenBusy === 'turn' ? 'followUp' : whenBusy,
+            ...(whenBusy === 'turn' && { whenIdle: 'start' }),
             entry: { kind: 'cherry.user-input', data: { cherryInputId: input.inputId } }
           }
           const submission = project
             ? await native.commit(async (tx) => {
-                const id = await entry.conversation.submit(tx, draft)
-                const index = await tx.doc(recoveryIndex)
-                index.followupProjections ??= {}
-                index.followupProjections[entry.ref.id] = {
-                  ...index.followupProjections[entry.ref.id],
-                  [input.inputId]: true
-                }
+                const id = await entry.conversation.admit(tx, draft)
+                await registerFollowupProjection(tx, { threadId: entry.ref.id, inputId: input.inputId })
                 return id
               }, context)
             : await entry.conversation.submit(draft, context)
@@ -925,13 +936,14 @@ export async function createPiDurableRuntime(
       })
       const completed = attempt.then((result) => {
         if (result.status === 'unknown') entry.projection.input({ inputId: input.inputId, facts: ['dispatch-started'] })
-        entry.projection.endAdmission(input.inputId, result.status === 'acknowledged')
+        if (result.status === 'acknowledged' && result.facts.includes('locally-handled'))
+          entry.projection.completeLocalInput(input.inputId)
         return result
       })
       entry.admission = completed.then(() => {})
       return track(completed)
     }
-    async function compact(instructions?: string): Promise<OperationResult<{ compacted: boolean }>> {
+    async function compact(instructions?: string): ReturnType<PiDurableThreadHandle['durable']['compact']> {
       if (unavailable()) return rejected('compact', 'closed')
       try {
         const task = await entry.conversation.compact(instructions, context)
@@ -941,13 +953,26 @@ export async function createPiDurableRuntime(
         if (outcome.status !== 'completed') {
           return { status: 'rejected', error: error('compact', 'native-error', outcome.error?.message) }
         }
+        let entryId = outcome.result.entryId
         if (outcome.result.submissionId) {
           const submission = await native.submission(outcome.result.submissionId, context)
           const placed = await submission?.wait(context)
           if (placed?.status !== 'done') return rejected('compact', 'summary-not-placed')
-          return { status: 'confirmed', value: { compacted: true } }
+          entryId = placed.entry
         }
-        return { status: 'confirmed', value: { compacted: outcome.result.entryId !== undefined } }
+        const stored =
+          entryId === undefined
+            ? undefined
+            : await committedStorage.entry(entry.conversation.id, entryId, context).catch(report)
+        const message = stored && CompactionEntry.is(stored.entry) ? stored.entry.model?.[0] : undefined
+        const text = message?.role === 'user' && Array.isArray(message.content) ? message.content[0] : undefined
+        const summary =
+          text?.type === 'text'
+            ? /^The conversation history before this point was compacted into the following summary:\n\n<summary>\n([\s\S]*)\n<\/summary>$/.exec(
+                text.text
+              )?.[1]
+            : undefined
+        return { status: 'confirmed', value: { compacted: entryId !== undefined, ...(summary && { summary }) } }
       } catch (cause) {
         report(cause)
         return {
@@ -958,12 +983,7 @@ export async function createPiDurableRuntime(
     }
     return {
       thread: entry.ref,
-      ...(!entry.managedChild && {
-        async compact(instructions) {
-          const result = await compact(instructions)
-          return result.status === 'confirmed' ? { status: 'confirmed', value: undefined } : result
-        }
-      }),
+      ...(!entry.managedChild && { compact }),
       async contextUsage() {
         if (unavailable()) return rejected('contextUsage', 'released')
         try {
@@ -980,12 +1000,14 @@ export async function createPiDurableRuntime(
         }
       },
       durable: {
+        submitTurn: (draft) => submit(draft, 'turn'),
         submitStagedFollowup: (draft) => submit(draft, 'follow-up', true),
         followups: entry.followups,
+        followupsPaused: entry.followupsPaused,
+        resumeFollowups: () =>
+          unavailable() ? Promise.resolve(false) : track(entry.conversation.resumeFollowUps(context)),
         changeFollowups: (change) =>
-          unavailable()
-            ? Promise.resolve(false)
-            : track(changeFollowups(native, entry.conversation.id, change, context)),
+          unavailable() ? Promise.resolve(false) : track(changeFollowups(entry.conversation, change, context)),
         observe: (sink, knownSources) => observeCaptured(() => entry.projection.observe(sink, knownSources)),
         relation: () =>
           track(
@@ -1100,6 +1122,15 @@ export async function createPiDurableRuntime(
           )
         },
         compact,
+        executeCommand({ name, args, inputId }) {
+          const work = entry.admission.then(() => {
+            if (name !== goalCommandDescriptor.name || unavailable() || entry.managedChild)
+              throw new Error('Durable command is unavailable')
+            return goalCommand(args, inputId)
+          })
+          entry.admission = work.then(() => {}, report)
+          return track(work)
+        },
         async permissionModeChanged() {
           if (unavailable()) return rejected('permission-mode-changed', 'closed')
           if (behavior)

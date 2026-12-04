@@ -14,6 +14,7 @@ import {
 import {
   cloneHistoryData,
   runtimeId,
+  type CompactThread,
   type InputFact,
   type InputId,
   type InputState,
@@ -61,10 +62,10 @@ interface Compaction {
   sessionId: string
   content: string
   stage: 'checking' | 'queued' | 'dispatched' | 'started'
-  compacted: boolean
+  boundaryId?: string
   failure?: string
-  readonly completion: Promise<OperationResult<void>>
-  finish: (result: OperationResult<void>) => void
+  readonly completion: ReturnType<CompactThread>
+  finish: (result: Awaited<ReturnType<CompactThread>>) => void
 }
 
 // An implicit default and an explicit CLAUDE_CONFIG_DIR can select different macOS Keychain accounts.
@@ -357,18 +358,17 @@ export class ClaudeOwner {
     })
   }
 
-  async compact(projection: ClaudeProjection, instructions?: string): Promise<OperationResult<void>> {
+  async compact(projection: ClaudeProjection, instructions?: string): ReturnType<CompactThread> {
     const state = projection.control.snapshot
     if (this.compaction || this.queue.length || state.active || state.backgroundWorkActive)
       return rejected('compact', 'busy')
     if (this.connect(projection).status !== 'confirmed') return rejected('compact', 'closed')
-    const { promise, resolve } = Promise.withResolvers<OperationResult<void>>()
+    const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<CompactThread>>>()
     const operation: Compaction = {
       id: randomUUID(),
       sessionId: this.activeSession,
       content: instructions ? `/compact ${instructions}` : '/compact',
       stage: 'checking',
-      compacted: false,
       completion: promise,
       finish: (result) => {
         if (this.compaction !== operation) return
@@ -395,7 +395,14 @@ export class ClaudeOwner {
     return promise
   }
 
-  private consumeCompaction(message: SDKMessage | ClaudeCommandLifecycle): boolean {
+  private async compactionSummary(sessionId: string, boundaryId: string): Promise<string | undefined> {
+    const archive = await readArchive(this.runtime.configDir, this.config.cwd, sessionId, boundaryId).catch((error) =>
+      this.report(error)
+    )
+    return archive?.compactionSummary
+  }
+
+  private async consumeCompaction(message: SDKMessage | ClaudeCommandLifecycle): Promise<boolean> {
     const operation = this.compaction
     if (
       !operation ||
@@ -405,7 +412,7 @@ export class ClaudeOwner {
       ('parent_tool_use_id' in message && message.parent_tool_use_id)
     )
       return false
-    if (message.type === 'system' && message.subtype === 'commands_changed' && !operation.compacted) {
+    if (message.type === 'system' && message.subtype === 'commands_changed' && !operation.boundaryId) {
       if (operation.stage === 'checking' || operation.stage === 'queued')
         operation.finish(rejected('compact', 'command-changed'))
       else operation.failure = 'command-changed'
@@ -420,20 +427,28 @@ export class ClaudeOwner {
       return true
     }
     if (message.type === 'result' && message.user_message_uuid === operation.id) {
+      this.projection(operation.sessionId).publishCompactionUsage(message)
       const failure =
         operation.failure ?? (message.is_error || message.subtype !== 'success' ? 'native-result-error' : undefined)
       if (failure) operation.finish(rejected('compact', failure))
-      else if (operation.compacted) operation.finish({ status: 'confirmed', value: undefined })
-      else if (operation.stage === 'started' && message.subtype === 'success' && message.local_command)
+      else if (operation.boundaryId) {
+        const summary = await this.compactionSummary(operation.sessionId, operation.boundaryId)
+        operation.finish({ status: 'confirmed', value: summary ? { summary } : undefined })
+      } else if (operation.stage === 'started' && message.subtype === 'success' && message.local_command)
         operation.finish(rejected('compact', 'not-compacted'))
       else operation.finish({ status: 'unknown', error: runtimeError('compact', 'missing-compaction-boundary') })
       return true
     }
-    if (message.type === 'user') return message.uuid === operation.id
+    // Standalone compaction owns root summary traffic until its command result.
+    if (message.type === 'assistant' || message.type === 'stream_event') {
+      this.projection(operation.sessionId).publishCompactionUsage(message)
+      return true
+    }
+    if (message.type === 'user') return true
     if (message.type !== 'system' || operation.stage !== 'started') return false
     if (message.subtype === 'status' && message.compact_result === 'failed') operation.failure ??= 'native-failed'
     if (message.subtype === 'compact_boundary' && message.compact_metadata.trigger === 'manual') {
-      operation.compacted = true
+      operation.boundaryId = message.uuid
       this.contextEpoch++
       this.projection(operation.sessionId).publish([
         { type: 'context.changed', result: { status: 'unknown', error: runtimeError('contextUsage', 'compacted') } }
@@ -442,7 +457,8 @@ export class ClaudeOwner {
     }
     return (
       message.subtype === 'local_command_output' ||
-      (message.subtype === 'status' && (message.status === 'compacting' || !!message.compact_result))
+      (message.subtype === 'status' &&
+        (message.status === 'compacting' || message.status === 'requesting' || !!message.compact_result))
     )
   }
 
@@ -564,7 +580,7 @@ export class ClaudeOwner {
   }
 
   private async consume(message: SDKMessage | ClaudeCommandLifecycle): Promise<void> {
-    if (this.consumeCompaction(message)) return
+    if (await this.consumeCompaction(message)) return
     if (isCommandLifecycle(message)) {
       const input = this.inputs.get(message.command_uuid)
       if (input) {
@@ -816,7 +832,14 @@ export class ClaudeOwner {
     if (!agentId && message.type === 'stream_event' && message.event.type === 'message_start')
       this.topLevelInvocationId = message.event.message.id
     if (steers.length) projection.publish([], undefined, [{ type: 'input-boundary', inputIds: steers }])
-    projection.publish(events, { source: 'live', message })
+    projection.publish(
+      events,
+      { source: 'live', message },
+      [],
+      compactedContext && message.type === 'system' && message.subtype === 'compact_boundary'
+        ? await this.compactionSummary(message.session_id, message.uuid)
+        : undefined
+    )
   }
 
   async interrupt(projection: ClaudeProjection) {

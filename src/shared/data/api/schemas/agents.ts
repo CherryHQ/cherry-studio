@@ -46,7 +46,7 @@ export type AgentSkillUpdateDto = z.infer<typeof AgentSkillUpdateSchema>
 
 export const AgentPermissionModeSchema = z.enum(AGENT_PERMISSION_MODES)
 export type AgentPermissionMode = z.infer<typeof AgentPermissionModeSchema>
-export const AGENT_TYPES = ['claude-code', 'pi', 'pi-durable', 'local'] as const
+export const AGENT_TYPES = ['claude-code', 'pi-durable', 'local'] as const
 export const AgentTypeSchema = z.enum(AGENT_TYPES)
 export type AgentType = z.infer<typeof AgentTypeSchema>
 export const AgentSchedulerTypeSchema = z.enum(['cron', 'interval', 'one-time'])
@@ -259,6 +259,8 @@ export const UpdateAgentSchema = AgentEntitySchema.pick(AGENT_MUTABLE_FIELDS)
     // runtime falls back to the main model (unset is the default state).
     planModel: UniqueModelIdSchema.nullable().optional(),
     smallModel: UniqueModelIdSchema.nullable().optional(),
+    /** Set the same model on this Agent's conversation in the same transaction. */
+    modelSessionId: z.string().min(1).optional(),
     localRuntime: UpdateLocalAgentBindingSchema.refine(
       ({ env, clearEnvironment }) =>
         !Object.keys(env ?? {}).some(isSensitiveKey) && !clearEnvironment?.some(isSensitiveKey),

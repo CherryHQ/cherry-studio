@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-14-agent-session-model-ownership.md
-2026-11-14-agent-session-model-ownership.md: b7c1781b084885a348df67cae2b9a1836e18f1f2
-2026-11-14-agent-session-model-ownership.zh.md: 9ba8e7feb744e3a8a44be0f6a667d264684af569
+2026-11-14-agent-session-model-ownership.md: 5638b605f240edc7ea3ecf1f4b4d5cb18295c099
+2026-11-14-agent-session-model-ownership.zh.md: 40ca899867e59129ebcd34caa461d9c6cc9587a2

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { rename, rm } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 
 import { startup } from '@anthropic-ai/claude-agent-sdk'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
@@ -13,7 +14,13 @@ import { confirmed, fixture, inputId, observe, spawnChild, textOf } from './nati
 import { wireFixture } from './wireFixture'
 
 it('claims one prewarmed native process for commands, input and confirmed shutdown', async () => {
-  const test = await fixture()
+  const test = await fixture({ settingSources: ['project'] })
+  const skill = path.join(test.options.cwd, '.claude', 'skills', 'fixture-review')
+  await mkdir(skill, { recursive: true })
+  await writeFile(
+    path.join(skill, 'SKILL.md'),
+    '---\nname: fixture-review\ndescription: Review the fixture\n---\nReview the example changes.\n'
+  )
   const sessionId = randomUUID()
   const warm = await startup({
     options: {
@@ -32,7 +39,17 @@ it('claims one prewarmed native process for commands, input and confirmed shutdo
     const view = await observe(root)
     confirmed(root.claude.start({ query: warm, exited }))
     const commands = confirmed(await root.claude.supportedCommands())
-    expect(commands.some((command) => command.name === 'compact')).toBe(true)
+    expect(commands.find((command) => command.name === 'compact')).toMatchObject({ builtin: true })
+    expect(commands.find((command) => command.name === 'compact')?.skill).toBeUndefined()
+    expect(commands.find((command) => command.name === 'fixture-review')).toMatchObject({ skill: true })
+    const lateSkill = path.join(test.options.cwd, '.claude', 'skills', 'fixture-late')
+    await mkdir(lateSkill)
+    await writeFile(
+      path.join(lateSkill, 'SKILL.md'),
+      '---\nname: fixture-late\ndescription: A skill installed after opening the session\n---\nUse the fixture.\n'
+    )
+    const refreshed = confirmed(await root.claude.supportedCommands(true))
+    expect(refreshed.find((command) => command.name === 'fixture-late')).toMatchObject({ skill: true })
     expect(root.thread.id).toBe(sessionId)
     const id = inputId()
     await root.input!.steer!.submit({ inputId: id, text: 'Use the warm process' })
@@ -375,12 +392,20 @@ it('compacts without admitting a product input and retains the native summary', 
     const compact = await test.request()
     compact.reply.block({ type: 'text', text: '<summary>Retained decision.</summary>' })
     compact.reply.finish()
-    confirmed(await compacting)
+    expect(confirmed(await compacting)?.summary).toContain('Retained decision.')
     expect(view.snapshot.inputs.flatMap((input) => input.inputId ?? [])).toEqual([original])
     const archive = confirmed(await root.claude.archive())
     expect(JSON.stringify(archive.content)).toContain('Retained decision.')
     expect(textOf(view.snapshot)).toContain('Original decision')
+    expect(textOf(view.snapshot)).not.toContain('Retained decision.')
     expect(archive.retracted).toEqual([])
+    const continued = await root.input!.followUp!.submit({ inputId: inputId(), text: 'Continue after compaction' })
+    expect(continued.status).toBe('acknowledged')
+    const next = await test.request()
+    expect(JSON.stringify(next.body.messages)).toContain('Retained decision.')
+    next.reply.block({ type: 'text', text: 'Continued after compaction' })
+    next.reply.finish()
+    await expect.poll(() => textOf(view.snapshot)).toContain('Continued after compaction')
   } finally {
     await test.close()
   }
@@ -516,6 +541,9 @@ it('attributes background spawn and continuation until the parent has answered e
       if (task.type !== 'system' || task.subtype !== 'task_started') throw new Error('Missing child task')
       taskId = task.task_id
     }
+    expect(
+      controls().filter((event) => event.type === 'background-results' && event.result.status !== 'confirmed')
+    ).toEqual([])
   } finally {
     await test.close()
   }
@@ -694,7 +722,10 @@ it('closes stale admission on clear and binds the new native session to the same
     request.reply.finish()
     await view.event((event) => event.type === 'result')
     const clearId = inputId()
-    await root.input!.followUp!.submit({ inputId: clearId, text: '/clear' })
+    await expect(root.claude.executeCommand?.({ inputId: clearId, name: 'clear', args: '' })).resolves.toMatchObject({
+      status: 'acknowledged',
+      inputId: clearId
+    })
     const reset = await view.event((event) => event.type === 'conversation_reset')
     const result = await view.event((event) => event.type === 'result' && event.user_message_uuid === clearId)
     if (result.type !== 'result' || reset.type !== 'conversation_reset') throw new Error('Missing clear result')

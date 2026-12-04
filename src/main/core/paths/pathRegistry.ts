@@ -90,6 +90,7 @@ export function buildPathRegistry() {
     'app.logs': LOGS_DIR,
     'app.crash_dumps': app.getPath('crashDumps'),
     'app.session': appSession,
+    'app.session.partitions': path.join(appSession, 'Partitions'),
     'app.session.cache': path.join(appSession, 'Cache'), // Chromium cache Directory
     'app.session.webview': path.join(appSession, 'Partitions', 'webview'), // persist:webview Chromium partition
     'app.pi_acp.file': app.isPackaged
@@ -158,6 +159,9 @@ export function buildPathRegistry() {
 
     'feature.claude_code.binary': path.join(appUserDataToolchain, 'claude-agent-sdk'),
 
+    // Managed Windows PowerShell 7 portable runtime, downloaded silently when missing on Windows.
+    'feature.binary.powershell': path.join(appUserDataToolchain, 'powershell'),
+
     // onnxruntime-node native binary (napi addon + shared lib), downloaded on first
     // use of local embedding or local OCR — see ai/localModel's shared artifacts.
     'feature.onnxruntime.binary': path.join(appUserDataToolchain, 'onnxruntime'),
@@ -184,6 +188,17 @@ export function buildPathRegistry() {
 
     // BinaryManager (tool manager)
     'feature.binary.data': appUserDataToolchainMise,
+    'feature.binary.data.cache': path.join(appUserDataToolchainMise, 'cache'),
+    'feature.binary.data.npm_cache': isWin
+      ? path.join(appUserDataToolchainMise, 'localappdata', 'npm-cache', '_cacache')
+      : path.join(appUserDataToolchainMise, 'home', '.npm', '_cacache'),
+    'feature.binary.data.aube_metadata_cache': path.join(
+      appUserDataToolchainMise,
+      'xdg',
+      'cache',
+      'aube',
+      'packuments-full-v1'
+    ),
     // Cherry-provisioned CPython for pipx tools. mise is never told about it —
     // naming a Python runtime there is what makes mise fetch its own from
     // GitHub releases (see binaryManager/pythonRuntime.ts).
@@ -327,6 +342,15 @@ export function buildPathRegistry() {
     'feature.browser.import.temp': path.join(appTemp, 'browser-import'),
     'feature.backup.temp': path.join(appTemp, 'backup'),
     'feature.cli.temp': path.join(appTemp, 'cli'),
+    'feature.sandbox.temp': path.join(appTemp, 'sandbox'),
+    'feature.sandbox.native.builtin': path.join(
+      app.getAppPath().replace(/\.asar$/, '.asar.unpacked'),
+      'node_modules',
+      '@microsoft',
+      'mxc-sdk',
+      'bin',
+      process.arch
+    ),
     'feature.dxt.uploads.temp': path.join(appTemp, 'dxt_uploads'),
     'feature.file_processing.temp': path.join(appTemp, 'file-processing'),
     'feature.mcp.resource_results.temp': path.join(appTemp, 'mcp-resource-results'),
@@ -387,6 +411,7 @@ export function buildPathRegistry() {
     'external.antigravity.cli.file': isWin
       ? path.join(process.env.LOCALAPPDATA || path.join(sysHome, 'AppData', 'Local'), 'agy', 'bin', 'agy.exe')
       : path.join(sysHome, '.local', 'bin', 'agy'),
+    'external.antigravity.conversations': path.join(sysHome, '.gemini', 'antigravity-cli', 'conversations'),
     'external.xdg.config': path.join(sysHome, '.config'),
     'external.windows.roaming': path.join(sysHome, 'AppData', 'Roaming'),
     'external.omp.config': path.join(sysHome, '.omp'),
@@ -498,6 +523,7 @@ type NoEnsureEntry = PathKey | `${TopNamespace}.`
  * Type-checked — typos or stale keys fail at compile time.
  */
 const NO_ENSURE = [
+  'app.session.partitions',
   'feature.acp.agents',
   'feature.agents.command_parser_assets',
   'feature.agents.pi.sessions',
@@ -532,7 +558,12 @@ const NO_ENSURE = [
   'feature.agents.assistant.manifest.file',
   'feature.agents.skills.builtin',
   'feature.mini_app.builtin',
+  'feature.sandbox.native.builtin',
+  'feature.binary.data.cache',
+  'feature.binary.data.npm_cache',
+  'feature.binary.data.aube_metadata_cache',
   'feature.binary.data.uv_cache',
+  'feature.binary.powershell',
   // AgentSessionService stores this path through DataApi. The runtime creates
   // the concrete session directory later, keeping database writes filesystem-free.
   'feature.agents.system_workspaces',

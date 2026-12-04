@@ -360,7 +360,7 @@ export async function toModelMessages(
       }
       if (part.type !== 'reasoning' || part.text.trim().length > 0) return true
       return (
-        options.preserveEmptyAnthropicThinking ||
+        (options.preserveEmptyAnthropicThinking && !!part.providerMetadata?.anthropic?.signature) ||
         typeof part.providerMetadata?.cherry?.replayRouteId === 'string' ||
         typeof part.providerMetadata?.anthropic?.signature !== 'string'
       )

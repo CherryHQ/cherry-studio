@@ -14,7 +14,6 @@ it('restricts the installed live writers and selectors while permitting recovery
     'packages/agent-runtime/src/observation.ts':
       'class Feed { publishPart(e) { return this.helper(e) } helper(e) { return this.message(e.ref.id) } recover() { return this.snapshot } } export { Feed }',
     'packages/agent-runtime/src/stagePartUpdate.ts': 'export { history as accepted } from "./coldHelper"',
-    'packages/agent-runtime-pi/src/runtimeProjection.ts': 'export class Pi { delta() { return this.feed.snapshot } }',
     'packages/agent-runtime-claude-code/src/projection.ts':
       'export class Claude { partial() { return this.readMessage() } }',
     'packages/agent-runtime-pi-durable/src/projection.ts':
@@ -59,7 +58,7 @@ it('restricts the installed live writers and selectors while permitting recovery
     expect(missing.some((d) => d.message.includes('AddressedProcessHistory'))).toBe(true)
     const restricted = diagnostics.filter((d) => !missing.includes(d))
     expect(restricted.map((d) => d.filename).sort()).toEqual(Object.keys(files).sort())
-    expect(restricted.filter((d) => d.code.includes('addressed-writes'))).toHaveLength(11)
+    expect(restricted.filter((d) => d.code.includes('addressed-writes'))).toHaveLength(10)
     expect(result.status).toBe(1)
   } finally {
     rmSync(directory, { force: true, recursive: true })

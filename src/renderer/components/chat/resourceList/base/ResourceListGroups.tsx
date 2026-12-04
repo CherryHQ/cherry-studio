@@ -45,6 +45,29 @@ function stopEventPropagation(event: { stopPropagation: () => void }) {
   event.stopPropagation()
 }
 
+/**
+ * Returns true when a group-header action tree contains an element marked
+ * `alwaysVisible` (e.g. the topic list's persistent "New Chat" button). Handles
+ * fragments/arrays since callers like `Topics.getGroupHeaderAction` return
+ * multiple buttons in a single fragment.
+ */
+function containsAlwaysVisibleFlag(node: ReactNode): boolean {
+  if (Array.isArray(node)) {
+    return node.some(containsAlwaysVisibleFlag)
+  }
+  if (!isValidElement<{ alwaysVisible?: boolean; children?: ReactNode }>(node)) {
+    return false
+  }
+  if (node.props.alwaysVisible === true) {
+    return true
+  }
+  const children = node.props.children
+  if (children === undefined || children === null) {
+    return false
+  }
+  return containsAlwaysVisibleFlag(children as ReactNode)
+}
+
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
   if (typeof ref === 'function') {
     ref(value)
@@ -228,7 +251,10 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   const selected = clickBehavior === 'select-first-then-toggle' && groupState.selected
   const groupHeaderContext = { collapsed }
   const groupHeaderAction = meta.getGroupHeaderAction?.(group)
-  const groupHeaderContextMenu = meta.getGroupHeaderContextMenu?.(group)
+  const groupHeaderActionAlwaysVisible = containsAlwaysVisibleFlag(groupHeaderAction)
+  const hasGroupHeaderContextMenu = meta.hasGroupHeaderContextMenu
+    ? meta.hasGroupHeaderContextMenu(group)
+    : Boolean(meta.getGroupHeaderContextMenu)
   const groupHeaderLeadingAction = meta.getGroupHeaderLeadingAction?.(group, groupHeaderContext)
   const customGroupHeaderIcon = meta.getGroupHeaderIcon?.(group, groupHeaderContext)
   const groupHeaderLabelSuffix = meta.getGroupHeaderLabelSuffix?.(group)
@@ -280,9 +306,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   )
 
   // Lazy: ContextMenuContent stays empty until right-click — stopPropagated bubbles must not reveal items.
-  const headerContextMenuItems =
-    groupHeaderContextMenu && groupHeaderContextMenu.length > 0 ? groupHeaderContextMenu : null
-  const resolveHeaderContextMenuItems = useCallback(() => headerContextMenuItems ?? [], [headerContextMenuItems])
+  const resolveHeaderContextMenuItems = useCallback(() => meta.getGroupHeaderContextMenu?.(group) ?? [], [group, meta])
 
   if (!group.label) return null
   // Type separates kinds of header, not click behaviour: rows naming a manageable entity (agent,
@@ -307,7 +331,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   const headerContent = (
     <div
       className={cn(
-        'relative flex w-full items-center gap-1.5 transition-colors duration-150',
+        'relative flex w-full items-center gap-1.5 transition-[color] duration-150',
         hasLeadingSlot ? 'px-1.5' : 'px-2.5',
         RESOURCE_LIST_VISUAL_ROW_CLASS,
         RESOURCE_LIST_INTERACTIVE_ROW_CLASS,
@@ -401,9 +425,14 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
       {groupHeaderAction && (
         <div
           className={cn(
-            '-ml-1.5 pointer-events-none grid shrink-0 grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-150 motion-reduce:transition-none',
+            '-ml-1.5 grid shrink-0 transition-[grid-template-columns,opacity] duration-150 motion-reduce:transition-none',
             !hasLeadingSlot && '-mr-1',
-            'group-hover/resource-list-group:pointer-events-auto group-hover/resource-list-group:grid-cols-[1fr] group-hover/resource-list-group:opacity-100 has-data-[state=open]:pointer-events-auto has-data-[state=open]:grid-cols-[1fr] has-data-[state=open]:opacity-100 group-has-[:focus-visible]/resource-list-group:pointer-events-auto group-has-[:focus-visible]/resource-list-group:grid-cols-[1fr] group-has-[:focus-visible]/resource-list-group:opacity-100 no-hover:pointer-events-auto no-hover:grid-cols-[1fr] no-hover:opacity-100'
+            groupHeaderActionAlwaysVisible
+              ? // Persistent actions (e.g. topic "New Chat"): always reserve space so the
+                // control never pops in under the cursor. Hover/focus styles on the
+                // buttons themselves still provide feedback.
+                'pointer-events-auto grid-cols-[1fr] opacity-100'
+              : 'pointer-events-none grid-cols-[0fr] opacity-0 group-hover/resource-list-group:pointer-events-auto group-hover/resource-list-group:grid-cols-[1fr] group-hover/resource-list-group:opacity-100 has-data-[state=open]:pointer-events-auto has-data-[state=open]:grid-cols-[1fr] has-data-[state=open]:opacity-100 group-has-[:focus-visible]/resource-list-group:pointer-events-auto group-has-[:focus-visible]/resource-list-group:grid-cols-[1fr] group-has-[:focus-visible]/resource-list-group:opacity-100 no-hover:pointer-events-auto no-hover:grid-cols-[1fr] no-hover:opacity-100'
           )}
           onClick={stopEventPropagation}
           onContextMenu={stopEventPropagation}
@@ -439,7 +468,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   return (
     <CommandFocusScope rootRef={headerRef} context={{ 'resource.focused': true }}>
       <GroupHeaderPermanentDelete group={group} />
-      {headerContextMenuItems ? (
+      {hasGroupHeaderContextMenu ? (
         <CommandContextMenu location="webcontents.context" getExtraItems={resolveHeaderContextMenuItems}>
           {header}
         </CommandContextMenu>

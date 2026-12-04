@@ -8,7 +8,7 @@ Status: proposed
 
 ## Problem
 
-Cherry 的智能体产品规则目前写成 Pi coding-agent 扩展。子智能体（前台与后台运行、续接、投递、名额、模型选择）、goal（状态、轮、停止、预算、进展、验证器、`/goal`）、`AskUserQuestion`、`todo_write`、offload、recall 和摘要接受规则都在 [agent-runtime-pi](../../../../packages/agent-runtime-pi/README.md) 里；审批规则层在[宿主 Pi 接入](../../../../src/main/ai/runtime/pi/README.md)里；plan 模式只有设计。
+Cherry 的智能体产品规则目前写成 Pi coding-agent 扩展。子智能体（前台与后台运行、续接、投递、名额、模型选择）、goal（状态、轮、停止、预算、进展、验证器、`/goal`）、`AskUserQuestion`、`todo_write`、offload、recall 和摘要接受规则都在 agent-runtime-pi 里；审批规则层在宿主 Pi 接入里；plan 模式只有设计。
 
 Cherry 正在通过 [agent-runtime-pi-durable](../../../../packages/agent-runtime-pi-durable/README.md) 接入 Pi Durable，这个适配器由另一位维护者负责。Durable 是独立的执行系统，原语也不同：钩子不能提交，绑定在工具调用上的 handle 随调用结束失效，发给忙碌会话的输入按提交策略被拒绝、插入或排队，子会话的拥有者在创建时就固定。把每条规则再移植成第二套扩展，会留下两份逐渐分叉的副本，而且哪一份都离不开自己的 harness 才能测试。
 
@@ -137,7 +137,7 @@ AC1–AC5 是评审的五条守则，AC6 概括边界守卫，AC7–AC11 是测�
 - AC3 — 编排的每次写入都是 `Ledger.transact` 的操作，每个带键的副作用的键都来自 `core/keys.ts`，不带键的副作用（停止回合、停止子代理、发出观察）都是幂等的；`src/orchestration/` 没有模块级 `let`、没有在构造函数之外改写的实例字段、没有 `new Promise` 和计时器，只经 `Waits`、`Helpers.awaitAnswer` 和宿主端口等待。 (verification: unit — 包负责人，lint 规则与 fake 上的编排测试)
 - AC4 — 本包只从 `@cherrystudio/agent-runtime` 导入类型（ID、`JsonValue`、`ContentPart`）；两个适配器都用 `delegationStatus()` 设置 `Delegation.status`；公共层的 README 和 notes 链接到本包，不定义 goal 或子智能体语义。 (verification: unit — 包负责人负责导入，适配器负责人负责 `Delegation.status`；链接由 docs gate 检查)
 - AC5 — 每个端口方法至少有一个契约用例覆盖，fake 和两个适配器跑通同一组用例；改动端口方法集合却没有相应修改 fake 和契约用例的 PR，CI 不通过。 (verification: unit — 包负责人负责 fake 与覆盖检查；coding-agent 与 Durable 适配器负责人在各自包里运行)
-- AC6 — 本包唯一声明的直接生产依赖是 `@cherrystudio/agent-runtime`，且只导入其类型；编译后的 JavaScript 导入图不包含外部运行时依赖。公共 runtime 可因共享内容读取器依赖 AI SDK；`src/**` 不能导入 Pi、Node、Electron、宿主、logger 或 AI SDK 模块；`src/core/**` 不导入其他层，不碰时钟、随机数、crypto、process、计时器、fetch 或 `globalThis`，也不含 `async`、`await`、`Promise` 或 `yield`；唯一导出是 `"."`；端口的键是 `core/keys.ts` 给出的品牌类型值；适配器里没有产品常量和停止码字面量。 (verification: unit — 包负责人，lint、manifest/lockfile 检查及编译代码的依赖遍历；适配器负责人在评审中检查)
+- AC6 — 本包唯一声明的直接生产依赖是 `@cherrystudio/agent-runtime`，且只导入其类型；编译后的 JavaScript 导入图不包含外部运行时依赖。公共 runtime 可因共享内容读取器依赖 AI SDK；`src/**` 不能导入 Pi、Node、Electron、宿主、logger 或 AI SDK 模块；`src/core/**` 不导入其他层，不碰时钟、随机数、crypto、process、计时器、fetch 或 `globalThis`，也不含 `async`、`await`、`Promise` 或 `yield`；导出只有生产入口 `"."` 和只供测试导入、仅含 fake 与契约用例的 `"./testing"`；端口的键是 `core/keys.ts` 给出的品牌类型值；适配器里没有产品常量和停止码字面量。 (verification: unit — 包负责人，lint、manifest/lockfile 检查及编译代码的依赖遍历；适配器负责人在评审中检查)
 - AC7 — 核心决策是确定的，不修改输入，在 `Date.now`、`Math.random` 和 `crypto.randomUUID` 抛错时仍能完成，能经 JSON 往返，其中的每个 id 都能在输入里找到来处。 (verification: unit — 包负责人，核心纯度测试)
 - AC8 — 每个场景夹具在正常跑完、在每个 await 点崩溃、把历史重放给核心这三种跑法下，都满足重放不变式 I1–I5。 (verification: unit — 包负责人，fake 上的夹具)
 - AC9 — 同一个脚本化场景在 fake、coding-agent 和 Durable 上得到相同的事实序列和决策序列；每个适配器的「已声明差异」表只能引用受 harness 限制能力表的行、端口一节声明在该 harness 上不安装的端口，或 coding-agent 自身的重启限制。 (verification: unit — 包负责人与 coding-agent、Durable 适配器负责人，契约用例)
@@ -181,4 +181,4 @@ AC1–AC5 是评审的五条守则，AC6 概括边界守卫，AC7–AC11 是测�
 
 - [goal 文档](../feature/2026-10-11-agent-runtime-goal.md)和[后台子智能体文档](../feature/2026-10-14-agent-runtime-background-subagent.md)在 PR-3 系列更新它们之前，继续负责 Pi 专用行为。本文推翻了其中两项决定：把运行中的前台子智能体转到后台，以及后台用量在送达时计一次。
 - [Harness 边界](2026-10-17-agent-harness-boundaries.md)、[Runtime 契约](2026-10-17-agent-runtime-contract.md)和[子智能体控制](2026-10-18-agent-runtime-subagent-control.md)负责本包所依托的公共访问层。
-- 现有的规则契约在 [agent-runtime-pi README](../../../../packages/agent-runtime-pi/README.md) 里；本包本身 `packages/agent-behavior/` 由 PR-1 创建。
+- 现有的规则契约在 agent-runtime-pi README 里；本包本身 `packages/agent-behavior/` 由 PR-1 创建。

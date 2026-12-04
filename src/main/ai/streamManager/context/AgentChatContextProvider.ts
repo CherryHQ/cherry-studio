@@ -22,7 +22,6 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
-import { reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
@@ -68,6 +67,7 @@ export type ValidatedAgentDispatch = {
   agentUpdatedAt: string
   agentType: string
   agentName: string
+  localProviderId?: string
   /** Parent agent default model — used for optimistic concurrency, not turn routing. */
   agentDefaultModel: UniqueModelId | null
   uniqueModelId: ExecutionId
@@ -82,6 +82,7 @@ export type ValidatedAgentDispatch = {
   userMessageId: string
   userMessageParts: CherryMessagePart[]
   deliveryMessage?: AgentSessionMessageEntity
+  resendUnsent?: Pick<AgentSessionMessageEntity, 'id' | 'updatedAt'>
   shouldAutoNameInitialTurn: boolean
 }
 
@@ -185,7 +186,11 @@ export class AgentChatContextProvider implements ChatContextProvider {
       throw new Error('Invalid durable agent delivery message')
     }
 
-    const userMessageParts = deliveryMessage?.data.parts ?? req.userMessageParts ?? []
+    const resendId = req.trigger === 'submit-message' ? req.resendUnsentMessageId : undefined
+    const unsent = resendId && agentSessionMessageService.getSessionMessage(sessionId, resendId)
+    if (unsent && (unsent.role !== 'user' || unsent.status !== 'paused' || unsent.delivery || deliveryMessage))
+      throw DataApiErrorFactory.resourceLocked('Message', unsent.id, 'a changed or already resent input')
+    const userMessageParts = (unsent ? unsent.data.parts : (deliveryMessage?.data.parts ?? req.userMessageParts)) ?? []
     if (
       !deliveryMessage &&
       !AGENT_RUNTIME_CAPABILITIES[agent.type].knowledgeBases &&
@@ -221,6 +226,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       agentUpdatedAt: agent.updatedAt,
       agentType: agent.type,
       agentName: agent.name,
+      ...(localRuntime ? { localProviderId: localRuntime.providerId } : {}),
       agentDefaultModel: agent.model,
       uniqueModelId,
       reasoningEffort: req.reasoningEffort ?? agent.configuration?.reasoning_effort ?? 'default',
@@ -250,6 +256,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       userMessageId: deliveryMessage?.id ?? uuidv7(),
       userMessageParts,
       ...(deliveryMessage ? { deliveryMessage } : {}),
+      ...(unsent && { resendUnsent: { id: unsent.id, updatedAt: unsent.updatedAt } }),
       shouldAutoNameInitialTurn
     }
   }
@@ -258,7 +265,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
     tx: DbOrTx,
     validated: ValidatedAgentDispatch,
     expectedAgent?: ExpectedAgent,
-    intent: 'append' | 'edit' = 'append'
+    intent: 'append' | 'edit' = 'append',
+    contextId?: string
   ): PersistedAgentDispatch {
     if (intent === 'append') this.assertAppendable(validated, tx)
     const assistantMessageId = uuidv7()
@@ -267,6 +275,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       {
         sessionId: validated.sessionId,
         parentId: validated.parentMessageId,
+        ...(contextId ? { contextId } : {}),
         messages: [
           {
             id: validated.userMessageId,
@@ -286,6 +295,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
       },
       expectedAgent
     )
+    if (validated.resendUnsent)
+      agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, validated.resendUnsent)
     return {
       validated,
       assistantMessageId,
@@ -428,19 +439,31 @@ export class AgentChatContextProvider implements ChatContextProvider {
             },
             'edit'
           )
-          if (validated.agentType === 'pi')
-            reservePiBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId)
-          else if (validated.agentType === 'claude-code')
-            reserveClaudeBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, sourceBackendId)
-          else if (validated.agentType === 'pi-durable')
-            reserveDurableBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, nativeContextId)
-          if (validated.agentType !== 'pi-durable' || nativeContextId)
-            agentSessionMessageService.setEditRuntimeTx(
+          let reserved: { id?: string } | undefined
+          if (validated.agentType === 'claude-code')
+            reserved = reserveClaudeBranchTx(
               tx,
               validated.sessionId,
               validated.userMessageId,
-              nativeSessionId
+              nativeSessionId,
+              sourceBackendId
             )
+          else if (validated.agentType === 'pi-durable')
+            reserved = reserveDurableBranchTx(
+              tx,
+              validated.sessionId,
+              validated.userMessageId,
+              nativeSessionId,
+              nativeContextId
+            )
+          if (reserved?.id) {
+            agentSessionMessageService.stampMessageContextTx(
+              tx,
+              validated.sessionId,
+              [validated.userMessageId, result.assistantMessageId],
+              reserved.id
+            )
+          }
           return result
         }
       )
@@ -449,6 +472,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
 
     await runtime.prepareBranch(validated.sessionId, validated.deliveryMessage?.id ?? validated.parentMessageId)
+    if (runtime.isSlashCommandPending(validated.sessionId))
+      throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a pending slash command')
 
     // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
     // are gated by AgentSessionDeliveryService and never enter this branch.
@@ -459,20 +484,26 @@ export class AgentChatContextProvider implements ChatContextProvider {
       this.assertAppendable(validated)
       const followUp = req.trigger === 'submit-message' ? req.followUp : undefined
       const stageFollowup = validated.agentType === 'pi-durable' && followUp === true
-      const savedUserMessage = agentSessionMessageService.saveMessage(
-        {
-          sessionId: validated.sessionId,
-          parentId: validated.parentMessageId,
-          ...(stageFollowup && { stageFollowup: true }),
-          message: {
-            id: validated.userMessageId,
-            role: 'user',
-            status: 'success',
-            data: { parts: validated.userMessageParts }
-          }
-        },
-        { publishDataChange: true }
-      )
+      const params = {
+        sessionId: validated.sessionId,
+        parentId: validated.parentMessageId,
+        ...(stageFollowup && { stageFollowup: true }),
+        message: {
+          id: validated.userMessageId,
+          role: 'user',
+          status: 'success',
+          data: { parts: validated.userMessageParts }
+        }
+      } satisfies Parameters<typeof agentSessionMessageService.saveMessage>[0]
+      const resendUnsent = validated.resendUnsent
+      const savedUserMessage = resendUnsent
+        ? application.get('DbService').withWriteTx((tx) => {
+            const saved = agentSessionMessageService.saveMessage(params, { db: tx })
+            agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, resendUnsent)
+            return saved
+          })
+        : agentSessionMessageService.saveMessage(params, { publishDataChange: true })
+      if (resendUnsent) this.notifyReservedMessages({ validated, savedMessages: [savedUserMessage] })
 
       application.get('AgentSessionRuntimeService').enqueueUserMessage(validated.sessionId, savedUserMessage, {
         headless: validated.headless,
@@ -503,13 +534,16 @@ export class AgentChatContextProvider implements ChatContextProvider {
     return this.activateDispatch(persisted, subscriber)
   }
 
-  private notifyReservedMessages({ validated, savedMessages }: PersistedAgentDispatch): void {
+  private notifyReservedMessages({
+    validated,
+    savedMessages
+  }: Pick<PersistedAgentDispatch, 'validated' | 'savedMessages'>): void {
     notifyDataApiDataChange([
       {
         endpoint: '/agent-sessions/:sessionId/messages',
         kind: 'membership',
         routeParams: { sessionId: validated.sessionId },
-        entityIds: savedMessages.map(({ id }) => id)
+        ...(validated.resendUnsent ? {} : { entityIds: savedMessages.map(({ id }) => id) })
       }
     ])
   }
