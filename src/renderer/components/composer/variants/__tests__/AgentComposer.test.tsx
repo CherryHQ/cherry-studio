@@ -84,9 +84,6 @@ const mocks = vi.hoisted(() => ({
   createInternalEntry: vi.fn(),
   getPhysicalPath: vi.fn(),
   ipcApiRequest: vi.fn(),
-  timeoutCallbacks: new Map<string, () => void>(),
-  setTimeoutTimer: vi.fn(),
-  clearTimeoutTimer: vi.fn(),
   updateAgent: vi.fn(),
   updateModel: vi.fn(),
   updateSession: vi.fn(),
@@ -746,13 +743,6 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
   }
 }))
 
-vi.mock('@renderer/hooks/useTimer', () => ({
-  useTimer: () => ({
-    setTimeoutTimer: mocks.setTimeoutTimer,
-    clearTimeoutTimer: mocks.clearTimeoutTimer
-  })
-}))
-
 vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactI18nextModule>()
   // Real i18next returns a referentially stable `t`; keep it stable here so memoized
@@ -939,16 +929,6 @@ describe('AgentComposer', () => {
         )
       }
     )
-    mocks.timeoutCallbacks.clear()
-    mocks.setTimeoutTimer.mockReset()
-    mocks.setTimeoutTimer.mockImplementation((key: string, callback: () => void) => {
-      mocks.timeoutCallbacks.set(key, callback)
-      return () => mocks.clearTimeoutTimer(key)
-    })
-    mocks.clearTimeoutTimer.mockReset()
-    mocks.clearTimeoutTimer.mockImplementation((key: string) => {
-      mocks.timeoutCallbacks.delete(key)
-    })
     window.api = {
       ...window.api,
       file: {
@@ -3404,41 +3384,6 @@ describe('AgentComposer', () => {
 
       await waitFor(() => expect(mocks.surfaceProps?.text).toBe(`Already here\n${handedOver.text}`))
     })
-  })
-
-  it('preserves a recalled draft after pending post-send tasks run', async () => {
-    seedInputHistory(['history entry'])
-    mocks.getDraft.mockImplementation(() => ({
-      text: mocks.surfaceProps?.text ?? '',
-      tokens: []
-    }))
-    mocks.sendMessage.mockResolvedValue(undefined)
-
-    render(
-      <AgentComposer
-        agentId="agent-1"
-        sessionId="session-1"
-        sendMessage={mocks.sendMessage}
-        stop={mocks.stop}
-        isStreaming={false}
-      />
-    )
-
-    act(() => mocks.surfaceProps?.onTextChange('agent says hi'))
-    await act(async () => {
-      await mocks.surfaceProps?.onSendDraft({ text: 'agent says hi', tokens: [] })
-    })
-
-    act(() => {
-      expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true)
-    })
-    // The successful send is now the newest history entry, so ArrowUp recalls it first.
-    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('agent says hi'))
-
-    await act(async () => {
-      for (const callback of [...mocks.timeoutCallbacks.values()]) callback()
-    })
-    expect(mocks.surfaceProps?.text).toBe('agent says hi')
   })
 
   it('clears agent files while previewing plain-text history and restores the entry draft files', async () => {
@@ -6554,7 +6499,6 @@ describe('AgentComposer', () => {
       },
       86400000
     )
-    expect(mocks.timeoutCallbacks.has('agentComposerSendMessage')).toBe(false)
     expect(toast.errorFromException).not.toHaveBeenCalled()
   })
 

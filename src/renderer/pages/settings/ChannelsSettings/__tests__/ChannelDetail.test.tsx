@@ -39,14 +39,25 @@ vi.mock('@renderer/components/resourceCatalog/WorkspaceSelector', () => ({
 }))
 
 vi.mock('@renderer/components/SettingsPrimitives', () => ({
-  SettingDivider: (props: React.HTMLAttributes<HTMLHRElement>) => <hr {...props} />,
   SettingGroup: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
     <section {...props}>{children}</section>
   ),
-  SettingsContentBody: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-    <div {...props}>{children}</div>
-  ),
-  SettingTitle: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => <div {...props}>{children}</div>
+  SettingsContentColumn: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SettingsPageHeader: ({
+    title,
+    description,
+    action
+  }: {
+    title: React.ReactNode
+    description?: React.ReactNode
+    action?: React.ReactNode
+  }) => (
+    <div>
+      <h1>{title}</h1>
+      {description && <p>{description}</p>}
+      {action}
+    </div>
+  )
 }))
 
 vi.mock('@renderer/data/hooks/useDataApi', async () => ({

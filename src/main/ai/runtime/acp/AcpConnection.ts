@@ -63,6 +63,7 @@ import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import type { ToolTerminalDelta } from '@shared/ai/messageProjection'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 import { DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
+import { MB } from '@shared/utils/constants'
 
 import {
   acquireLocalAgentBrowserLease,
@@ -110,6 +111,8 @@ const HOST_SCOPED_PERMISSION_OPTIONS: LocalPermissionOption[] = [
   { optionId: 'allow_session', decision: 'acceptForSession', label: 'allow_session', name: 'Allow for session' },
   { optionId: 'deny', decision: 'decline', label: 'deny', name: 'Deny' }
 ]
+const MAX_WHOLE_READ_BYTES = 5 * MB
+const MAX_PAGED_READ_BYTES = 50 * MB
 
 function selectedQuestionAnswer(input?: Record<string, unknown>): string | undefined {
   if (!input) return undefined
@@ -505,7 +508,9 @@ export class AcpConnection extends LocalConnection {
           failure instanceof Error &&
           'code' in failure &&
           (failure.code === -32601 ||
-            (failure.code !== -32000 && /\b(?:session (?:was )?not found|unknown session)\b/i.test(failure.message)))
+            failure.code === -32002 ||
+            this.harness?.isMissingSessionError?.({ code: failure.code, message: failure.message }, resume) ||
+            (failure.code !== -32000 && isMissingAcpSessionMessage(failure.message, resume)))
         )
           throw new LocalAgentSessionRestoreError(failure.message)
         throw error
@@ -683,9 +688,19 @@ export class AcpConnection extends LocalConnection {
       },
       readTextFile: async (params, { signal }) => {
         this.requireSession(params.sessionId)
-        const readPath = this.headless ? path.resolve(cwd, params.path) : params.path
+        const readPath = path.resolve(cwd, params.path)
         if (this.headless && !isPathWithinWorkspace(readPath, cwd)) {
           throw acpHostError.invalidRequest(this.denyUnattendedRequest().reason)
+        }
+        // Agents may write back what they read, so an oversized read must fail, never truncate.
+        const { size } = await fs.stat(readPath)
+        if (!params.limit && size > MAX_WHOLE_READ_BYTES) {
+          throw acpHostError.invalidRequest(
+            `File is ${size} bytes, above the ${MAX_WHOLE_READ_BYTES}-byte whole-file read limit; pass line and limit to read it in parts`
+          )
+        }
+        if (size > MAX_PAGED_READ_BYTES) {
+          throw acpHostError.invalidRequest(`File is ${size} bytes, above the ${MAX_PAGED_READ_BYTES}-byte read limit`)
         }
         const content = await fs.readFile(readPath, { encoding: 'utf8', signal }).catch((error) => {
           if (signal.aborted) throw acpHostError.cancelled()
@@ -706,13 +721,14 @@ export class AcpConnection extends LocalConnection {
         if (!this.active) throw acpHostError.invalidRequest('Inactive ACP session')
         const id = randomUUID()
         const signal = AbortSignal.any([this.turnAbort.signal, requestSignal])
+        const targetPath = path.resolve(cwd, params.path)
         const grant = this.approvedWrites.findIndex(
-          (write) => write.path === path.resolve(cwd, params.path) && write.content === params.content
+          (write) => write.path === targetPath && write.content === params.content
         )
         if (grant >= 0) this.approvedWrites.splice(grant, 1)
         const decision = evaluateAcpClientWrite({
           mode: this.hostPermissionMode,
-          targetPath: params.path,
+          targetPath,
           cwd,
           hasExactApprovedWrite: grant >= 0,
           grants: this.permissionGrants
@@ -724,7 +740,7 @@ export class AcpConnection extends LocalConnection {
               id,
               'ACP: Write',
               {
-                path: params.path,
+                path: targetPath,
                 content: params.content,
                 localPermissionOptions: HOST_SCOPED_PERMISSION_OPTIONS
               },
@@ -736,8 +752,8 @@ export class AcpConnection extends LocalConnection {
             }
           }
           if (signal.aborted) throw acpHostError.cancelled()
-          await fs.writeFile(params.path, params.content, { signal })
-          if (needsPrompt) this.result(id, { path: params.path })
+          await fs.writeFile(targetPath, params.content, { signal })
+          if (needsPrompt) this.result(id, { path: targetPath })
           return {}
         } catch (error) {
           if (needsPrompt) this.result(id, String(error), true)
@@ -1598,4 +1614,19 @@ export class AcpConnection extends LocalConnection {
       this.terminals.clear()
     }
   }
+}
+
+function isMissingAcpSessionMessage(message: string, sessionId: string): boolean {
+  if (
+    /\b(?:session (?:was )?not found|unknown session|no such session|session (?:does not|doesn't) exist|session (?:has )?expired)\b/i.test(
+      message
+    )
+  )
+    return true
+  if (!message.includes(sessionId)) return false
+  const escapedId = sessionId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(
+    `\\bsession\\s+["'\`]?${escapedId}["'\`]?\\s+(?:(?:was|is)\\s+)?(?:not found|unknown|missing|expired|(?:does not|doesn't) exist)\\b`,
+    'i'
+  ).test(message)
 }

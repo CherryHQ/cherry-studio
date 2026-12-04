@@ -167,6 +167,33 @@ describe('local agents on migrated SQLite', () => {
     expect(database.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 
+  it('drops a replaced connection and its protected environment once nothing references it', async () => {
+    const agent = await createAgent({ ...request(), localRuntime: { ...config, env: { PROFILE: 'a' } } })
+    const first = agent.localRuntime!.providerId
+    agentService.updateAgent(agent.id, { localRuntime: { env: { PROFILE: 'b' } } })
+    const second = agentProviderService.getBinding(agent.id)!.providerId
+    expect(second).not.toBe(first)
+    expect(agentProviderService.getProviderConfiguration(first)).toBeUndefined()
+
+    const session = agentSessionService.create({ name: 'Resumable', agentId: agent.id, workspace: { type: 'system' } })
+    agentSessionContextService.reserveBranchTx(database.db, {
+      sessionId: session.id,
+      runtimeKind: 'local',
+      localProviderId: second,
+      nativeThreadId: 'thread-1',
+      status: 'active'
+    })
+    agentService.updateAgent(agent.id, { localRuntime: { env: { PROFILE: 'c' } } })
+    const third = agentProviderService.getBinding(agent.id)!.providerId
+    expect(agentProviderService.getProviderConfiguration(second)?.env).toEqual({ PROFILE: 'b' })
+
+    agentService.deleteAgent(agent.id)
+    agentService.deleteAgent(agent.id, { permanent: true })
+    expect(agentProviderService.getProviderConfiguration(third)).toBeUndefined()
+    expect(agentProviderService.getProviderConfiguration(second)?.env).toEqual({ PROFILE: 'b' })
+    expect(database.sqlite.pragma('foreign_key_check')).toEqual([])
+  })
+
   it('inherits bundled launch defaults when a preset override is reset', async () => {
     const agent = await createAgent({
       type: 'local',

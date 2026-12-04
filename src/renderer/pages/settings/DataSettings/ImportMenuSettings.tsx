@@ -9,6 +9,7 @@ import {
   SettingGroup,
   SettingRow,
   SettingRowTitle,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -35,11 +36,8 @@ const ImportMenuOptions: FC = () => {
   const { theme } = useTheme()
   return (
     <>
+      <SettingsPageHeader title={t('settings.data.import_settings.title')} />
       <SettingGroup theme={theme}>
-        <SettingRow>
-          <SettingTitle>{t('settings.data.import_settings.title')}</SettingTitle>
-        </SettingRow>
-        <SettingDivider />
         <SettingRow id="setting-data-import-deepseek" className="scroll-mt-6">
           <SettingRowTitle className="gap-1.5">
             {t('agent.import.title')}
@@ -76,9 +74,7 @@ const ImportMenuOptions: FC = () => {
         </SettingRow>
       </SettingGroup>
       <SettingGroup theme={theme}>
-        <SettingRow>
-          <SettingTitle>{t('history_import.title')}</SettingTitle>
-        </SettingRow>
+        <SettingTitle>{t('history_import.title')}</SettingTitle>
         <SettingDivider />
         <SettingRow id="setting-data-import-local-claude-code" className="scroll-mt-6 py-4">
           <HistoryImportTitle icon={<CliIcon id={CodeCli.CLAUDE_CODE} />}>

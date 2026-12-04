@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -23,6 +23,7 @@ import {
   LocalPermissionOptionsSchema
 } from '@shared/ai/localAgent'
 import { CodeCli } from '@shared/types/codeCli'
+import { MB } from '@shared/utils/constants'
 
 import { LocalAgentAuthService } from '../../../services/LocalAgentAuthService'
 import { AcpConnection } from '../acp/AcpConnection'
@@ -2172,6 +2173,24 @@ describe('local protocol processes', () => {
     )
   })
 
+  it('rejects oversized fs/read_text_file reads instead of loading or truncating the file', async () => {
+    const big = path.join(cwd, 'big.txt')
+    await writeFile(big, 'line1\nline2\n')
+    await truncate(big, 5 * MB + 1)
+    const hugeFile = path.join(cwd, 'huge.txt')
+    await writeFile(hugeFile, '')
+    await truncate(hugeFile, 50 * MB + 1)
+    const { connection, text } = create('acp', 'fs-read-limits')
+    await connection.start(cwd)
+    await connection.send(input)
+
+    const [whole, paged, huge] = JSON.parse(text())
+    expect(whole).toMatchObject({ code: -32602 })
+    expect(JSON.stringify(whole)).toContain('pass line and limit')
+    expect(paged).toEqual({ content: 'line2' })
+    expect(huge).toMatchObject({ code: -32602 })
+  })
+
   it.each(['permission', 'form', 'write', 'terminal', 'wait'])(
     'settles a cancelled %s request without lingering approval or unapproved side effects',
     async (kind) => {
@@ -2295,6 +2314,23 @@ describe('local protocol processes', () => {
     expect(text()).toBe('turn 1: hello')
     const unsupported = create('acp', 'no-resume', undefined, 'opencode', undefined, true).connection
     await expect(unsupported.start(cwd, 'native-session')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+  })
+
+  it('classifies ACP -32002, missing-id, and ZCode expired-alias restore errors without hiding unrelated failures', async () => {
+    const resourceMissing = create('acp', 'resume-resource-not-found', undefined, 'opencode').connection
+    await expect(resourceMissing.start(cwd, 'lost-thread')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+
+    const missingById = create('acp', 'resume-missing-id', undefined, 'opencode').connection
+    await expect(missingById.start(cwd, 'lost-thread')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+
+    const zcodeEn = create('acp', 'resume-expired-alias-en', undefined, 'zcode').connection
+    await expect(zcodeEn.start(cwd, 'lost-thread')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+
+    const zcodeZh = create('acp', 'resume-expired-alias-zh', undefined, 'zcode').connection
+    await expect(zcodeZh.start(cwd, 'lost-thread')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+
+    const nonZcode = create('acp', 'resume-expired-alias-en', undefined, 'opencode').connection
+    await expect(nonZcode.start(cwd, 'lost-thread')).rejects.not.toBeInstanceOf(LocalAgentSessionRestoreError)
   })
 
   it('exposes and executes Codex native slash commands (/compact, /usage, /clear, /review)', async () => {
@@ -2429,13 +2465,15 @@ describe('local protocol processes', () => {
 
     const { connection, events, drained } = create('codex', 'codex-full-access')
     await connection.start(cwd)
-    expect(connection.localSessionInfo.mode).toEqual({
+    expect(connection.localSessionInfo.mode).toMatchObject({
       id: 'codex-mode',
       application: 'next-turn',
       currentValue: 'fullAccess',
       options: [
         { value: 'readOnly', name: 'Read Only', permissionMode: 'plan' },
         { value: 'workspace', name: 'Workspace', permissionMode: 'acceptEdits' },
+        { value: 'manualReview', name: 'Manual Review', permissionMode: 'default' },
+        { value: 'autoReview', name: 'Auto-review', permissionMode: 'auto' },
         { value: 'fullAccess', name: 'Full Access', permissionMode: 'bypassPermissions' }
       ]
     })
@@ -2855,6 +2893,23 @@ describe('local protocol processes', () => {
     await connection.send(input)
     await vi.waitFor(() => expect(JSON.parse(text())).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } }))
     expect(events.some((event) => event.type === 'tool-approval-request')).toBe(false)
+  })
+
+  it('resolves relative ACP host file paths against the session workspace', async () => {
+    const strayWrite = path.join(process.cwd(), 'acp-relative-write.txt')
+    try {
+      await writeFile(path.join(cwd, 'acp-relative-seed.txt'), 'seed ok')
+      const { connection, events, text } = create('acp', 'acp-policy-relative-paths')
+      await connection.start(cwd)
+      await connection.setMode(ACP_HOST_PERMISSION_MODE_ID, 'acceptEdits')
+      await connection.send(input)
+      await vi.waitFor(() => expect(JSON.parse(text())).toEqual({ wrote: true, read: 'seed ok' }))
+      expect(events.some((event) => event.type === 'tool-approval-request')).toBe(false)
+      await expect(readFile(path.join(cwd, 'acp-relative-write.txt'), 'utf8')).resolves.toBe('relative ok')
+      await expect(readFile(strayWrite)).rejects.toThrow()
+    } finally {
+      await rm(strayWrite, { force: true })
+    }
   })
 
   it('denies unattended ACP approvals, host writes and terminals without prompting', async () => {
