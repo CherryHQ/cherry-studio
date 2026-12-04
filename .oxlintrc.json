@@ -355,11 +355,69 @@
       }
     },
     {
-      "files": [
-        "plugins/*/src/contract/**/*.{ts,tsx}",
-        "plugins/*/src/shared/**/*.{ts,tsx}",
-        "packages/plugin-sdk/src/shared/**/*.{ts,tsx}"
-      ],
+      "files": ["plugins/*/src/contract/**/*.{ts,tsx}", "plugins/*/src/shared/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@main",
+                  "@main/**",
+                  "@renderer",
+                  "@renderer/**",
+                  "@data",
+                  "@data/**",
+                  "@application",
+                  "@logger",
+                  "@shared",
+                  "@shared/**",
+                  "electron",
+                  "better-sqlite3",
+                  "drizzle-orm",
+                  "drizzle-orm/**",
+                  "**/src/main/**",
+                  "**/src/renderer/**",
+                  "**/src/shared/**",
+                  "**/src/preload/**",
+                  "@cherrystudio/protocol",
+                  "@cherrystudio/protocol/**",
+                  "@cherrystudio/plugin-*",
+                  "!@cherrystudio/plugin-sdk",
+                  "!@cherrystudio/plugin-sdk/**",
+                  "!@cherrystudio/plugin-*/contract",
+                  "@cherrystudio/plugin-sdk/src/**",
+                  "@cherrystudio/plugin-sdk/dist/**"
+                ],
+                "message": "Plugins are physically isolated from host internals and sibling implementations. Depend only on @cherrystudio/plugin-sdk public exports or @cherrystudio/plugin-*/contract."
+              },
+              {
+                "regex": "^(?:(?:\\.\\./){2,})?plugins/",
+                "message": "Plugins must not import sibling plugins via relative paths."
+              },
+              {
+                "group": [
+                  "node:*",
+                  "react",
+                  "react-dom",
+                  "@cherrystudio/ui",
+                  "@cherrystudio/ui/**",
+                  "@cherrystudio/plugin-sdk/server",
+                  "@cherrystudio/plugin-sdk/server/**",
+                  "@cherrystudio/plugin-sdk/ui",
+                  "@cherrystudio/plugin-sdk/ui/**",
+                  "electron"
+                ],
+                "message": "Contract and shared plugin modules must stay runtime-neutral (no Node, React, UI, server/ui SDK, or Electron imports)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/plugin-sdk/src/shared/**/*.{ts,tsx}"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -386,7 +444,80 @@
       }
     },
     {
-      "files": ["plugins/*/src/server/**/*.{ts,tsx}", "packages/plugin-sdk/src/server/**/*.{ts,tsx}"],
+      "files": ["plugins/*/src/server/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "node:child_process",
+                "importNames": ["exec", "execSync"],
+                "message": "Use execFile or spawn with explicit argument arrays instead of shell-interpolated exec/execSync."
+              },
+              {
+                "name": "child_process",
+                "importNames": ["exec", "execSync"],
+                "message": "Use execFile or spawn with explicit argument arrays instead of shell-interpolated exec/execSync."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "@main",
+                  "@main/**",
+                  "@renderer",
+                  "@renderer/**",
+                  "@data",
+                  "@data/**",
+                  "@application",
+                  "@logger",
+                  "@shared",
+                  "@shared/**",
+                  "electron",
+                  "better-sqlite3",
+                  "drizzle-orm",
+                  "drizzle-orm/**",
+                  "**/src/main/**",
+                  "**/src/renderer/**",
+                  "**/src/shared/**",
+                  "**/src/preload/**",
+                  "@cherrystudio/protocol",
+                  "@cherrystudio/protocol/**",
+                  "@cherrystudio/plugin-*",
+                  "!@cherrystudio/plugin-sdk",
+                  "!@cherrystudio/plugin-sdk/**",
+                  "!@cherrystudio/plugin-*/contract",
+                  "@cherrystudio/plugin-sdk/src/**",
+                  "@cherrystudio/plugin-sdk/dist/**"
+                ],
+                "message": "Plugins are physically isolated from host internals and sibling implementations. Depend only on @cherrystudio/plugin-sdk public exports or @cherrystudio/plugin-*/contract."
+              },
+              {
+                "regex": "^(?:(?:\\.\\./){2,})?plugins/",
+                "message": "Plugins must not import sibling plugins via relative paths."
+              },
+              {
+                "group": [
+                  "react",
+                  "react-dom",
+                  "@cherrystudio/ui",
+                  "@cherrystudio/ui/**",
+                  "@pierre/diffs",
+                  "@pierre/diffs/**",
+                  "@cherrystudio/plugin-sdk/ui",
+                  "@cherrystudio/plugin-sdk/ui/**",
+                  "@cherrystudio/protocol/ui/**"
+                ],
+                "message": "Server plugin code must not import React, UI, diff renderer, or UI protocol packages."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/plugin-sdk/src/server/**/*.{ts,tsx}"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -427,7 +558,78 @@
       "env": {
         "browser": true
       },
-      "files": ["plugins/*/src/ui/**/*.{ts,tsx}", "packages/plugin-sdk/src/ui/**/*.{ts,tsx}"],
+      "files": ["plugins/*/src/ui/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@main",
+                  "@main/**",
+                  "@renderer",
+                  "@renderer/**",
+                  "@data",
+                  "@data/**",
+                  "@application",
+                  "@logger",
+                  "@shared",
+                  "@shared/**",
+                  "electron",
+                  "better-sqlite3",
+                  "drizzle-orm",
+                  "drizzle-orm/**",
+                  "**/src/main/**",
+                  "**/src/renderer/**",
+                  "**/src/shared/**",
+                  "**/src/preload/**",
+                  "@cherrystudio/protocol",
+                  "@cherrystudio/protocol/**",
+                  "@cherrystudio/plugin-*",
+                  "!@cherrystudio/plugin-sdk",
+                  "!@cherrystudio/plugin-sdk/**",
+                  "!@cherrystudio/plugin-*/contract",
+                  "@cherrystudio/plugin-sdk/src/**",
+                  "@cherrystudio/plugin-sdk/dist/**"
+                ],
+                "message": "Plugins are physically isolated from host internals and sibling implementations. Depend only on @cherrystudio/plugin-sdk public exports or @cherrystudio/plugin-*/contract."
+              },
+              {
+                "regex": "^(?:(?:\\.\\./){2,})?plugins/",
+                "message": "Plugins must not import sibling plugins via relative paths."
+              },
+              {
+                "group": [
+                  "node:*",
+                  "child_process",
+                  "fs",
+                  "path",
+                  "electron",
+                  "zod",
+                  "zod/**",
+                  "@cherrystudio/sandbox",
+                  "@cherrystudio/sandbox/**",
+                  "@cherrystudio/plugin-sdk/server",
+                  "@cherrystudio/plugin-sdk/server/**",
+                  "../server",
+                  "../server/**",
+                  "../../server",
+                  "../../server/**"
+                ],
+                "allowTypeImports": true,
+                "message": "Plugin UI code must not import Node, server entries, sandbox, or Zod runtime into Renderer bundles."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "env": {
+        "browser": true
+      },
+      "files": ["packages/plugin-sdk/src/ui/**/*.{ts,tsx}"],
       "rules": {
         "no-restricted-imports": [
           "error",

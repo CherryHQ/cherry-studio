@@ -301,8 +301,7 @@ export class PluginRegistryService extends BaseService {
       events: {
         emit: (event, payload, scope) => {
           if (isStale()) return
-          const ipcApiService = application.getOptional('IpcApiService')
-          ipcApiService?.broadcast('plugin.event', {
+          application.get('IpcApiService').broadcast('plugin.event', {
             pluginId,
             event,
             payload,
@@ -387,14 +386,12 @@ export class PluginRegistryService extends BaseService {
 
   private createPersistCacheHandle(pluginId: string, isStale: () => boolean): PluginCacheHandle {
     const readBucket = (): Record<string, MemoryCacheEntry> => {
-      const cacheService = application.getOptional('CacheService')
-      const all = cacheService?.getPersist('plugin.persist_cache')
+      const all = application.get('CacheService').getPersist('plugin.persist_cache')
       return { ...all?.[pluginId] }
     }
 
     const writeBucket = (bucket: Record<string, MemoryCacheEntry>): void => {
-      const cacheService = application.getOptional('CacheService')
-      if (!cacheService) return
+      const cacheService = application.get('CacheService')
       const all = { ...cacheService.getPersist('plugin.persist_cache') }
       all[pluginId] = bucket
       cacheService.setPersist('plugin.persist_cache', all)
@@ -440,8 +437,7 @@ export class PluginRegistryService extends BaseService {
   }
 
   private clearPersistedPluginCache(pluginId: string): void {
-    const cacheService = application.getOptional('CacheService')
-    if (!cacheService) return
+    const cacheService = application.get('CacheService')
     const all = { ...cacheService.getPersist('plugin.persist_cache') }
     if (!(pluginId in all)) return
     delete all[pluginId]
