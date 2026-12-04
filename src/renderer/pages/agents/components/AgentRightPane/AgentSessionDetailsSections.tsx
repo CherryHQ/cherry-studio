@@ -21,6 +21,7 @@ import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { OpenTargetButton } from '@renderer/components/OpenTarget'
+import { AgentSessionDetailsSlots } from '@renderer/components/plugins/AgentSessionDetailsSlots'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -500,6 +501,7 @@ export function AgentSessionDetailsSections({
           .map(({ id }) => (
             <Fragment key={id}>{content[id]}</Fragment>
           ))}
+        <AgentSessionDetailsSlots />
       </Accordion>
     </>
   )
