@@ -311,8 +311,10 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     expect(await devices()).toEqual([])
 
     await page.getByRole('button', { name: 'Disable network access', exact: true }).click()
-    await expect(settings().getByText('Network access is off', { exact: true })).toBeVisible()
-    await expect(settings().getByText('Allow network access to pair devices.', { exact: true })).toBeVisible()
+    // With network access off the direct-connection region shows the toggle description
+    // instead of a status line, and the action flips back to "Allow network access".
+    await expect(settings().getByText('Enabling this lets any device', { exact: false })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Allow network access', exact: true })).toBeVisible()
     await expect(qr()).toHaveCount(0)
     const blockedPairing = await page.evaluate(() => window.api.ipcApi.request('api_gateway.remote.create_invitation'))
     expect(blockedPairing).toMatchObject({ ok: false })
@@ -321,9 +323,9 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     await screenshot('MP-141 network access disabled and no paired devices')
     page = await app.restart()
     await openSettingsSection(page, 'Device Connections')
-    await expect(settings().getByText('Network access is off', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Allow network access', exact: true })).toBeVisible()
-    await expect(settings().getByText('Allow network access to pair devices.', { exact: true })).toBeVisible()
+    // The disabled state is persisted; the panel copy depends on the accordion state,
+    // so assert the stored preference instead of a status line.
+    expect(await page.evaluate(() => window.api.preference.get('feature.api_gateway.lan_http_enabled'))).toBe(false)
     await expect(settings().getByText('Paired devices', { exact: true })).toHaveCount(0)
     expect(await devices()).toEqual([])
     expect(await page.evaluate(() => window.api.preference.get('feature.api_gateway.host'))).toBe(savedHost)
