@@ -75,7 +75,7 @@ import { PrDetailGhost } from './GitHubDetailGhosts'
 import { GitHubPrActionsMenu } from './GitHubPrActionsMenu'
 import { GitHubPrChecksPill, GitHubPrChecksSection } from './GitHubPrChecksPopover'
 import { GitHubPrCodeTab } from './GitHubPrCodeTab'
-import { GitHubPrComposer } from './GitHubPrComposer'
+import { GitHubPrCommentBox, GitHubPrReviewPopover } from './GitHubPrComposer'
 import { GitHubPrConversation } from './GitHubPrConversation'
 import { GitHubPrFiltersMenu } from './GitHubPrFiltersMenu'
 import { GitHubPrPrimaryAction, GitHubPrUpdateBranch } from './GitHubPrHeaderControls'
@@ -235,7 +235,7 @@ export function GitHubPrInboxPage() {
   const [submitting, setSubmitting] = useState(false)
 
   // Review / Comment / Merge / Inline editing controls
-  const [composerOpen, setComposerOpen] = useState(false)
+  const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
   const [editingTitle, setEditingTitle] = useState(false)
   const [editingBody, setEditingBody] = useState(false)
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
@@ -246,7 +246,7 @@ export function GitHubPrInboxPage() {
   useEffect(() => {
     setEditingTitle(false)
     setEditingBody(false)
-    setComposerOpen(false)
+    setReviewPopoverOpen(false)
   }, [activeKey])
 
   const updateMergeMethod = useCallback((next: PrMergeMethod) => {
@@ -1333,6 +1333,14 @@ export function GitHubPrInboxPage() {
                     </button>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      <GitHubPrReviewPopover
+                        prKey={activeTab.key}
+                        open={reviewPopoverOpen}
+                        onOpenChange={setReviewPopoverOpen}
+                        submitting={submitting}
+                        onSubmitReview={handleSubmitReview}
+                        t={t}
+                      />
                       <GitHubPrPrimaryAction
                         detail={activeDetail}
                         mergeMethod={effectiveMergeMethod}
@@ -1519,7 +1527,7 @@ export function GitHubPrInboxPage() {
                         onEditComment={handleEditComment}
                         onReact={handleReact}
                         onSetFileViewed={handleSetFileViewed}
-                        onOpenReviewComposer={() => setComposerOpen(true)}
+                        onOpenReviewComposer={() => setReviewPopoverOpen(true)}
                         onOpenUrl={openExternalUrl}
                         submitting={submitting}
                         onCopyText={(text) => void copyText(text)}
@@ -1527,7 +1535,7 @@ export function GitHubPrInboxPage() {
                     </TabsContent>
                   ) : (
                     <ScrollArea className="min-h-0 flex-1">
-                      <div className="p-6 pb-16">
+                      <div className="p-6">
                         <TabsContent value="overview" className="m-0 space-y-5">
                           {/* Metadata grid */}
                           <div className="grid grid-cols-[96px_1fr] items-start gap-x-2 gap-y-2.5 text-xs">
@@ -1654,23 +1662,18 @@ export function GitHubPrInboxPage() {
                             onOpenUrl={openExternalUrl}
                             t={t}
                           />
+                          <GitHubPrCommentBox
+                            detail={activeDetail}
+                            submitting={submitting}
+                            onAddComment={handleAddComment}
+                            onSetStateWithComment={handleSetState}
+                            t={t}
+                          />
                         </TabsContent>
                       </div>
                     </ScrollArea>
                   )}
                 </Tabs>
-
-                <GitHubPrComposer
-                  prKey={activeTab.key}
-                  detail={activeDetail}
-                  open={composerOpen}
-                  onOpenChange={setComposerOpen}
-                  submitting={submitting}
-                  onAddComment={handleAddComment}
-                  onSetStateWithComment={handleSetState}
-                  onSubmitReview={handleSubmitReview}
-                  t={t}
-                />
               </div>
             )}
           </main>
