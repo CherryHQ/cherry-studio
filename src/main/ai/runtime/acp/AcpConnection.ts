@@ -508,7 +508,9 @@ export class AcpConnection extends LocalConnection {
           failure instanceof Error &&
           'code' in failure &&
           (failure.code === -32601 ||
-            (failure.code !== -32000 && /\b(?:session (?:was )?not found|unknown session)\b/i.test(failure.message)))
+            failure.code === -32002 ||
+            this.harness?.isMissingSessionError?.({ code: failure.code, message: failure.message }, resume) ||
+            (failure.code !== -32000 && isMissingAcpSessionMessage(failure.message, resume)))
         )
           throw new LocalAgentSessionRestoreError(failure.message)
         throw error
@@ -1612,4 +1614,19 @@ export class AcpConnection extends LocalConnection {
       this.terminals.clear()
     }
   }
+}
+
+function isMissingAcpSessionMessage(message: string, sessionId: string): boolean {
+  if (
+    /\b(?:session (?:was )?not found|unknown session|no such session|session (?:does not|doesn't) exist|session (?:has )?expired)\b/i.test(
+      message
+    )
+  )
+    return true
+  if (!message.includes(sessionId)) return false
+  const escapedId = sessionId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(
+    `\\bsession\\s+["'\`]?${escapedId}["'\`]?\\s+(?:(?:was|is)\\s+)?(?:not found|unknown|missing|expired|(?:does not|doesn't) exist)\\b`,
+    'i'
+  ).test(message)
 }

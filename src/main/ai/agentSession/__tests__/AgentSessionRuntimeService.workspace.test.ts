@@ -824,12 +824,16 @@ it('reopens the original native thread when the provider login changes', async (
 })
 
 it.each([
-  ['acp', 'resume-lost', 'session/prompt'],
-  ['codex', 'lost-rollout', 'turn/start']
+  ['acp', 'resume-lost', 'session/prompt', undefined],
+  ['acp', 'resume-resource-not-found', 'session/prompt', undefined],
+  ['acp', 'resume-missing-id', 'session/prompt', undefined],
+  ['acp', 'resume-expired-alias-en', 'session/prompt', 'zcode'],
+  ['acp', 'resume-expired-alias-zh', 'session/prompt', 'zcode'],
+  ['codex', 'lost-rollout', 'turn/start', undefined]
 ] as const)(
-  'rebuilds a missing %s thread with reference history on the first new prompt only',
-  async (protocol, scenario, promptMethod) => {
-    setup(protocol, false, scenario)
+  'rebuilds a missing %s thread (%s) with reference history on the first new prompt only',
+  async (protocol, scenario, promptMethod, presetId) => {
+    setup(protocol, false, scenario, presetId)
     const remembered = agentSessionMessageService.saveMessage({
       sessionId: 'session',
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Keep the blue notebook' }] } }
