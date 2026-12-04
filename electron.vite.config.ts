@@ -182,6 +182,7 @@ export const mainResolveAlias = {
   '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
   '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
   '@cherrystudio/plugin-sdk/server/agent': resolve('packages/plugin-sdk/src/server/agent/index.ts'),
+  '@cherrystudio/plugin-vcs/contract': resolve('plugins/vcs/src/contract/index.ts'),
   '@cherrystudio/plugin-vcs/server': resolve('plugins/vcs/src/server/index.ts'),
   '@cherrystudio/plugin-sdk/server': resolve('packages/plugin-sdk/src/server/index.ts'),
   '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
