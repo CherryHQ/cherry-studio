@@ -61,6 +61,12 @@ export interface AccountInboxQuery {
   readonly filter?: AccountPrFilter
   readonly state?: AccountPrStateFilter
   readonly sort?: AccountPrSort
+  readonly repo?: string
+  readonly author?: string
+  readonly labels?: readonly string[]
+  readonly draft?: 'all' | 'only' | 'hide'
+  readonly review?: 'all' | 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | 'NONE'
+  readonly checks?: 'all' | 'SUCCESS' | 'FAILURE' | 'PENDING'
   readonly limit?: number
   readonly force?: boolean
 }
@@ -599,6 +605,22 @@ query($q: String!, $limit: Int!) {
 }
 `
 
+const ACCOUNT_PR_SEARCH_WITH_REPOS_QUERY = `
+query($q: String!, $limit: Int!) {
+  viewer {
+    login
+    avatarUrl
+    repositories(first: 25, orderBy: { field: PUSHED_AT, direction: DESC }, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]) {
+      nodes { nameWithOwner }
+    }
+  }
+  search(query: $q, type: ISSUE, first: $limit) {
+    issueCount
+    nodes { ${ACCOUNT_PR_CARD_FIELDS} }
+  }
+}
+`
+
 const REPO_PR_DETAIL_QUERY = `
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -1016,13 +1038,56 @@ function normalizeRollupChecksState(
   return 'NONE'
 }
 
+interface InboxSearchFilterTokens {
+  readonly repo?: string
+  readonly author?: string
+  readonly labels?: readonly string[]
+  readonly draft?: AccountInboxQuery['draft']
+  readonly review?: AccountInboxQuery['review']
+  readonly checks?: AccountInboxQuery['checks']
+}
+
+function parseRepoSlug(raw: string): string {
+  const trimmed = raw.trim()
+  const parts = trimmed.split('/')
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid repository identifier: "${raw}"`, {
+      outcome: 'response-received'
+    })
+  }
+  assertValidOwnerRepo(parts[0], parts[1])
+  return `${parts[0]}/${parts[1]}`
+}
+
 function buildSearchString(
   qualifier: string,
   state: AccountPrStateFilter,
   sort: AccountPrSort,
-  queryText: string
+  queryText: string,
+  filters?: InboxSearchFilterTokens
 ): string {
-  const parts = ['is:pr', qualifier]
+  const parts = ['is:pr']
+  if (qualifier) parts.push(qualifier)
+  if (filters?.repo) parts.push(`repo:${filters.repo}`)
+  if (filters?.author) {
+    assertValidLogin(filters.author)
+    parts.push(`author:${filters.author}`)
+  }
+  if (filters?.labels?.length) {
+    for (const label of filters.labels) {
+      const cleanedLabel = label.replace(/[\r\n"\\]+/g, ' ').trim()
+      if (cleanedLabel) parts.push(`label:"${cleanedLabel}"`)
+    }
+  }
+  if (filters?.draft === 'only') parts.push('draft:true')
+  else if (filters?.draft === 'hide') parts.push('draft:false')
+  if (filters?.review === 'APPROVED') parts.push('review:approved')
+  else if (filters?.review === 'CHANGES_REQUESTED') parts.push('review:changes_requested')
+  else if (filters?.review === 'REVIEW_REQUIRED') parts.push('review:required')
+  else if (filters?.review === 'NONE') parts.push('review:none')
+  if (filters?.checks === 'SUCCESS') parts.push('status:success')
+  else if (filters?.checks === 'FAILURE') parts.push('status:failure')
+  else if (filters?.checks === 'PENDING') parts.push('status:pending')
   if (state === 'OPEN') parts.push('is:open')
   else if (state === 'MERGED') parts.push('is:merged')
   else if (state === 'CLOSED') parts.push('is:closed is:unmerged')
@@ -1935,33 +2000,67 @@ export function createGhCliGitHubAdapter(
       const filter: AccountPrFilter = input.filter ?? 'all'
       const limit = Math.min(Math.max(input.limit ?? 30, 1), 50)
       const queryText = input.query ?? ''
-      const cacheKey = JSON.stringify([host, filter, state, sort, limit, queryText])
+      const scopedRepo = input.repo?.trim() ? parseRepoSlug(input.repo) : undefined
+      const scopedAuthor = input.author?.trim() || undefined
+      const scopedLabels = input.labels?.map((l) => l.trim()).filter(Boolean)
+      const draftFilter = input.draft ?? 'all'
+      const reviewFilter = input.review ?? 'all'
+      const checksFilter = input.checks ?? 'all'
+      const searchFilters: InboxSearchFilterTokens = {
+        repo: scopedRepo,
+        author: scopedAuthor,
+        labels: scopedLabels,
+        draft: draftFilter,
+        review: reviewFilter,
+        checks: checksFilter
+      }
+      const cacheKey = JSON.stringify([
+        host,
+        filter,
+        state,
+        sort,
+        limit,
+        queryText,
+        scopedRepo ?? '',
+        scopedAuthor ?? '',
+        scopedLabels ?? [],
+        draftFilter,
+        reviewFilter,
+        checksFilter
+      ])
 
       return readWithCache(prInboxCache, cacheKey, 30_000, 20, input.force, signal, async (loadSignal) => {
-        const allBuckets: ReadonlyArray<{ readonly cat: AccountPrCategory; readonly qualifier: string }> = [
+        const involvementBuckets: ReadonlyArray<{ readonly cat: AccountPrCategory; readonly qualifier: string }> = [
           { cat: 'review_requested', qualifier: 'review-requested:@me' },
           { cat: 'authored', qualifier: 'author:@me' },
           { cat: 'assigned', qualifier: 'assignee:@me' },
           { cat: 'mentioned', qualifier: 'mentions:@me' }
         ]
-        const targetBuckets = filter === 'all' ? allBuckets : allBuckets.filter((bucket) => bucket.cat === filter)
+        const targetBuckets: Array<{ readonly cat: AccountPrCategory; readonly qualifier: string }> =
+          filter === 'all'
+            ? [...involvementBuckets, ...(scopedRepo ? [{ cat: 'other' as const, qualifier: '' }] : [])]
+            : involvementBuckets.filter((bucket) => bucket.cat === filter)
 
         type SingleSearchPayload = {
           data?: {
-            viewer?: { login?: string; avatarUrl?: string | null } | null
+            viewer?: {
+              login?: string
+              avatarUrl?: string | null
+              repositories?: { nodes?: Array<{ nameWithOwner?: string }> }
+            } | null
             search?: { issueCount?: number; nodes?: unknown[] }
           }
         }
 
-        const queryBucket = async (qualifier: string): Promise<SingleSearchPayload> => {
+        const queryBucket = async (qualifier: string, includeRepos: boolean): Promise<SingleSearchPayload> => {
           const res = await runGhWithRetry(
             [
               'api',
               'graphql',
               '-f',
-              `query=${ACCOUNT_PR_SEARCH_QUERY}`,
+              `query=${includeRepos ? ACCOUNT_PR_SEARCH_WITH_REPOS_QUERY : ACCOUNT_PR_SEARCH_QUERY}`,
               '-f',
-              `q=${buildSearchString(qualifier, state, sort, queryText)}`,
+              `q=${buildSearchString(qualifier, state, sort, queryText, searchFilters)}`,
               '-F',
               `limit=${limit}`
             ],
@@ -1978,7 +2077,9 @@ export function createGhCliGitHubAdapter(
           }> = []
           for (let i = 0; i < targetBuckets.length; i += 2) {
             const wave = targetBuckets.slice(i, i + 2)
-            const settledWave = await Promise.allSettled(wave.map((bucket) => queryBucket(bucket.qualifier)))
+            const settledWave = await Promise.allSettled(
+              wave.map((bucket, idx) => queryBucket(bucket.qualifier, i + idx === 0))
+            )
             wave.forEach((bucket, idx) => {
               results.push({ cat: bucket.cat, settled: settledWave[idx] })
             })
@@ -2000,19 +2101,36 @@ export function createGhCliGitHubAdapter(
             throw firstRejected?.settled.reason ?? new Error('Failed to load GitHub pull request inbox')
           }
 
-          const counts: Record<AccountPrCategory, number> = {
+          const counts: {
+            authored: number
+            review_requested: number
+            assigned: number
+            mentioned: number
+          } = {
             authored: 0,
             review_requested: 0,
             assigned: 0,
             mentioned: 0
           }
-          let viewer: { login?: string; avatarUrl?: string | null } | null = null
+          let viewer: {
+            login?: string
+            avatarUrl?: string | null
+            repositories?: { nodes?: Array<{ nameWithOwner?: string }> }
+          } | null = null
+          const repoSet = new Set<string>()
           const byKey = new Map<string, AccountPullRequestItem & { categories: AccountPrCategory[] }>()
 
           for (const entry of fulfilled) {
             const data = entry.settled.value.data
-            if (!viewer && data?.viewer) viewer = data.viewer
-            counts[entry.cat] = data?.search?.issueCount ?? 0
+            if (data?.viewer) {
+              if (!viewer) viewer = data.viewer
+              for (const repoNode of data.viewer.repositories?.nodes ?? []) {
+                if (repoNode?.nameWithOwner) repoSet.add(repoNode.nameWithOwner)
+              }
+            }
+            if (entry.cat !== 'other') {
+              counts[entry.cat] = data?.search?.issueCount ?? 0
+            }
 
             for (const rawNode of data?.search?.nodes ?? []) {
               const node = rawNode as {
@@ -2049,10 +2167,13 @@ export function createGhCliGitHubAdapter(
               const ownerLogin = node?.repository?.owner?.login
               if (!number || !repoName || !ownerLogin) continue
               const nameWithOwner = node.repository?.nameWithOwner ?? `${ownerLogin}/${repoName}`
+              repoSet.add(nameWithOwner)
               const itemKey = `${nameWithOwner}#${number}`
               const existing = byKey.get(itemKey)
               if (existing) {
-                if (!existing.categories.includes(entry.cat)) existing.categories.push(entry.cat)
+                if (entry.cat !== 'other' && !existing.categories.includes(entry.cat)) {
+                  existing.categories.push(entry.cat)
+                }
                 continue
               }
 
@@ -2104,6 +2225,7 @@ export function createGhCliGitHubAdapter(
           return {
             viewerLogin: viewer?.login ?? null,
             viewerAvatarUrl: viewer?.avatarUrl ?? null,
+            repositories: [...repoSet],
             items: filteredItems,
             counts
           }
