@@ -5,7 +5,9 @@ import type {
   AccountIssueList,
   AccountPullRequestDetail,
   AccountPullRequestInbox,
-  GhAuthStatus
+  GhAuthStatus,
+  PullRequestSummary,
+  WorkspaceGitHubStatus
 } from '../server/rpcContract'
 
 interface MemoryEntry<T> {
@@ -207,9 +209,32 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
   }
 }
 
+export interface SessionOverviewPrEntry {
+  readonly number: number
+  readonly title: string
+  readonly state: PullRequestSummary['state']
+  readonly isDraft: boolean
+  readonly checksFailed: number
+  readonly reviewDecision: PullRequestSummary['reviewDecision']
+}
+
 export const authStatusCache = createSwrCache<GhAuthStatus>({
   staleTimeMs: 60_000,
   maxMemory: 4
+})
+
+export const workspaceStatusCache = createSwrCache<WorkspaceGitHubStatus>({
+  staleTimeMs: 30_000,
+  maxMemory: 30,
+  storageKey: 'cherry.plugin.github.workspaceStatus.v1',
+  maxPersisted: 15
+})
+
+export const sessionPrListCache = createSwrCache<readonly SessionOverviewPrEntry[]>({
+  staleTimeMs: 30_000,
+  maxMemory: 50,
+  storageKey: 'cherry.plugin.github.sessionPrs.v1',
+  maxPersisted: 25
 })
 
 export const prInboxCache = createSwrCache<AccountPullRequestInbox>({
@@ -305,12 +330,21 @@ export function issueDetailCacheKey(owner: string, repo: string, number: number)
   return `${owner}/${repo}#${number}`
 }
 
+export function sessionPrListCacheKey(
+  sessionId: string | null | undefined,
+  workspacePath: string | null | undefined
+): string {
+  return `${sessionId ?? ''}\0${workspacePath ?? ''}`
+}
+
 export function invalidatePrCaches(detailKey?: string): void {
   prInboxCache.clear()
   if (detailKey) {
     prDetailCache.delete(detailKey)
     prDiffCache.delete(`${detailKey}@all`)
   } else {
+    workspaceStatusCache.clear()
+    sessionPrListCache.clear()
     prDetailCache.clear()
     prDiffCache.clear()
   }
