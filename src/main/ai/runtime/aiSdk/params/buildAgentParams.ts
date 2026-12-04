@@ -48,8 +48,8 @@ import { collectRetainedContext, type RetainedContext } from '../../../messages/
 import { applyHttpTrace, type AgentRuntimeTraceContext } from '../../../observability'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
-import { getReplayRouteId } from '../../../provider/replayRoute'
 import { resolveSdkConfig } from '../../../provider/sdkConfig'
+import { getReplayRouteId } from '../../../replay/routePolicy'
 import type { RequestContext } from '../../../tools/adapters/aiSdk/context'
 import { applyDeferExposition } from '../../../tools/adapters/aiSdk/exposition/applyDeferExposition'
 import { syncMcpToolsToRegistry } from '../../../tools/adapters/aiSdk/mcp/mcpTools'
@@ -723,6 +723,9 @@ function buildAgentOptions(
     let { providerParams } = customParameters
     if (Object.keys(providerParams).length > 0) {
       bodyParams = selectCustomBodyParameters(providerParams, providerOptions, provider.id)
+      if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+        delete bodyParams.store
+      }
       const customChoice = bodyParams.tool_choice
       if (
         endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&

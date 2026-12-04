@@ -2,14 +2,13 @@ import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
-  InfoTooltip,
+  HelpTooltip,
   InputGroup,
   InputGroupAddon,
   InputGroupInputNumber,
   InputGroupText,
   InputNumber,
-  Switch,
-  HelpTooltip
+  Switch
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { CompressionWindowField } from '@renderer/components/CompressionWindowField'
@@ -36,13 +35,9 @@ import { isValidCompressionWindow, clampThresholdPercent } from '@shared/utils/c
 import { isNonChatModel } from '@shared/utils/model'
 
 const SettingRowTitleWithTooltip = ({ title, description }: { title: string; description: string }) => (
-  <SettingRowTitle className="gap-1">
+  <SettingRowTitle>
     {title}
-    <InfoTooltip
-      content={description}
-      ariaLabel={`${title}: ${description}`}
-      iconProps={{ className: 'cursor-pointer' }}
-    />
+    <HelpTooltip content={description} ariaLabel={`${title}: ${description}`} />
   </SettingRowTitle>
 )
 

@@ -1,5 +1,4 @@
 import type { ISeeder } from '../types'
-import { AgentSessionContextSeeder } from './seeders/AgentSessionContextSeeder'
 import { AgentSessionMessageTreeSeeder } from './seeders/AgentSessionMessageTreeSeeder'
 import { BrowserCapabilityUpgradeSeeder } from './seeders/browserCapabilityUpgradeSeeder'
 import { BuiltinMcpServerSeeder } from './seeders/builtinMcpServerSeeder'
@@ -36,7 +35,6 @@ import { WebSearchPreferenceUpgradeSeeder } from './seeders/WebSearchPreferenceU
  */
 export const seeders: ISeeder[] = [
   new RetiredAgentRuntimeSeeder(),
-  new AgentSessionContextSeeder(),
   new AgentSessionMessageTreeSeeder(),
   new KnowledgeBaseOrderSeeder(),
   new BrowserCapabilityUpgradeSeeder(),

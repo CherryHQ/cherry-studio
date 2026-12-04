@@ -22,7 +22,6 @@ const autoConfigure = vi.hoisted(() => ({
   generate:
     vi.fn<
       (input: {
-        agentType: AgentType
         purpose: string
         name: string
         signal: AbortSignal
@@ -35,7 +34,6 @@ const autoConfigure = vi.hoisted(() => ({
 const modelHook = vi.hoisted(() => ({
   defaultModel: undefined as Model | undefined,
   defaultProvider: { id: 'provider', name: 'Provider', isEnabled: true } as Provider | undefined,
-  pickedModels: [] as Model[],
   agentModelFilter: vi.fn<(agentType: AgentType | undefined, model: Model, provider?: Provider) => boolean>(() => true),
   unavailableModelIds: new Set<string>()
 }))
@@ -63,9 +61,7 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@renderer/hooks/useModel', () => ({
   useDefaultModel: () => ({ defaultModel: modelHook.defaultModel, isDefaultModelLoading: false }),
-  useModels: () => ({
-    models: [...modelHook.pickedModels, ...(modelHook.defaultModel?.isEnabled ? [modelHook.defaultModel] : [])]
-  }),
+  useModels: () => ({ models: modelHook.defaultModel?.isEnabled ? [modelHook.defaultModel] : [] }),
   useModelById: (id: string | null) => ({ model: id === 'provider::model' ? { name: 'Picked model' } : undefined })
 }))
 
@@ -108,8 +104,7 @@ vi.mock('@renderer/hooks/useCherryCloudModelAvailability', () => ({
 }))
 
 vi.mock('@renderer/hooks/useProvider', () => ({
-  useProviderById: () => ({ provider: modelHook.defaultProvider }),
-  useProviders: () => ({ providers: modelHook.defaultProvider ? [modelHook.defaultProvider] : [] })
+  useProviderById: () => ({ provider: modelHook.defaultProvider })
 }))
 
 vi.mock('@renderer/hooks/agent/useAgentModelFilter', () => ({
@@ -240,12 +235,6 @@ const SKILLS_ROW = 'library.config.agent.section.tools.tab.skills'
 const MCP_ROW = 'library.config.agent.section.tools.tab.mcp'
 const KNOWLEDGE_ROW = 'library.config.dialogs.create.step.knowledge'
 const HEARTBEAT_ROW = 'library.config.agent.field.heartbeat_enabled.label'
-const RUNTIME_ROW = 'library.config.agent.field.runtime.label'
-const RUNTIME_LABELS = {
-  'claude-code': 'library.config.agent.field.runtime.option.claude_code',
-  pi: 'library.config.agent.field.runtime.option.pi',
-  'pi-durable': 'library.config.agent.field.runtime.option.pi_durable'
-} as const
 const RESULT = 'library.config.dialogs.create.result'
 const LIST_SEPARATOR = `${RESULT}.list_separator`
 
@@ -278,13 +267,7 @@ const draft = {
 ${'Keep every instruction across tab switches.\n'.repeat(40)}DRAFT_END  `
 }
 
-function StepHarness({
-  form,
-  runtimeField
-}: {
-  form: ReactHookForm.UseFormReturn<ResourceCreateWizardFormValues>
-  runtimeField?: ReactNode
-}) {
+function StepHarness({ form }: { form: ReactHookForm.UseFormReturn<ResourceCreateWizardFormValues> }) {
   const modelId = useWatch({ control: form.control, name: 'modelId' })
   const name = useWatch({ control: form.control, name: 'name' })
 
@@ -295,7 +278,6 @@ function StepHarness({
       <DraftValues form={form} />
       <input aria-label="draft name" {...form.register('name')} />
       <input aria-label="draft description" {...form.register('description')} />
-      {runtimeField}
       <button type="button" onClick={() => form.setValue('name', 'My Resource')}>
         fill name
       </button>
@@ -316,6 +298,17 @@ function StepHarness({
       <button type="button" onClick={() => form.setValue('avatarImage', UPLOADED_AVATAR, { shouldDirty: true })}>
         upload avatar
       </button>
+      {(['pi-durable', 'claude-code'] as const).map((runtime) => (
+        <button
+          key={runtime}
+          type="button"
+          onClick={() => {
+            form.setValue('agentType', runtime)
+            form.setValue('modelId', null)
+          }}>
+          switch to {runtime}
+        </button>
+      ))}
       <button type="button" onClick={() => form.setValue('permissionMode', 'plan')}>
         use plan mode
       </button>
@@ -328,10 +321,6 @@ function StepHarness({
       </button>
     </>
   )
-}
-
-async function selectRuntime(user: ReturnType<typeof userEvent.setup>, runtime: keyof typeof RUNTIME_LABELS) {
-  await user.click(screen.getByRole('button', { name: (name) => name.startsWith(RUNTIME_LABELS[runtime] + ' ') }))
 }
 
 function DraftValues({ form }: { form: ReactHookForm.UseFormReturn<ResourceCreateWizardFormValues> }) {
@@ -455,7 +444,6 @@ afterEach(() => {
   onSubmitSpy.mockReset()
   modelHook.defaultModel = undefined
   modelHook.defaultProvider = { id: 'provider', name: 'Provider', isEnabled: true } as Provider
-  modelHook.pickedModels = []
   modelHook.agentModelFilter.mockReset()
   modelHook.agentModelFilter.mockReturnValue(true)
   modelHook.unavailableModelIds.clear()
@@ -584,7 +572,7 @@ describe('ResourceCreateWizard', () => {
       modelHook.defaultModel = makeModel()
       const { rerender } = render(<ActivityHost kind={kind} visible />)
       if (kind === 'agent') {
-        await selectRuntime(user, 'claude-code')
+        await user.click(screen.getByRole('button', { name: 'switch to claude-code' }))
         await user.click(screen.getByRole('button', { name: 'use plan mode' }))
       }
       await fillDraftToKnowledge(user, kind)
@@ -852,9 +840,8 @@ describe('ResourceCreateWizard', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it.each(['pi-durable', 'pi', 'claude-code'] as const)('submits the selected %s agent runtime', async (runtime) => {
+  it.each(['pi-durable', 'claude-code'] as const)('submits the selected %s agent runtime', async (runtime) => {
     const user = userEvent.setup()
-    modelHook.pickedModels = [makeModel('provider::model')]
     const onSubmit = vi.fn()
     render(
       <ResourceCreateWizard
@@ -866,18 +853,15 @@ describe('ResourceCreateWizard', () => {
       />
     )
 
+    if (runtime !== 'pi-durable') {
+      await user.click(screen.getByRole('button', { name: `switch to ${runtime}` }))
+    }
     await user.click(screen.getByRole('button', { name: 'fill basic' }))
     await user.click(screen.getByRole('button', { name: MANUAL }))
-    if (runtime !== 'pi-durable') await selectRuntime(user, runtime)
     await walkToLastStep(user)
     await user.click(screen.getByRole('button', { name: CREATE }))
 
-    await waitFor(() => expect(summaryValue(RUNTIME_ROW)).toHaveTextContent(RUNTIME_LABELS[runtime]))
-    expect(buildCreateAgentCommand(onSubmit.mock.calls[0][0])).toMatchObject({
-      type: runtime,
-      model: 'provider::model',
-      configuration: { permission_mode: 'auto' }
-    })
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ agentType: runtime, permissionMode: 'auto' }))
   })
 
   it('restores Pi Durable and its permission default after canceling and reopening', async () => {
@@ -887,10 +871,9 @@ describe('ResourceCreateWizard', () => {
     const props = { kind: 'agent' as const, onOpenChange, onSubmit, onStartConversation: vi.fn() }
     const view = render(<ResourceCreateWizard {...props} open />)
 
-    await selectRuntime(user, 'claude-code')
+    await user.click(screen.getByRole('button', { name: 'switch to claude-code' }))
     await user.click(screen.getByRole('button', { name: 'use plan mode' }))
     fireEvent.click(dialogCloseButton())
-    await user.click(screen.getByRole('button', { name: 'common.discard_changes' }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
     view.rerender(<ResourceCreateWizard {...props} open={false} />)
     view.rerender(<ResourceCreateWizard {...props} open />)
@@ -950,8 +933,8 @@ describe('ResourceCreateWizard', () => {
     expect(await screen.findByTestId('model-id')).toHaveTextContent('empty')
   })
 
-  it.each(['pi', 'claude-code'] as const)(
-    'retains a compatible default model after switching an agent to the %s runtime',
+  it.each(['pi-durable', 'claude-code'] as const)(
+    'reselects a compatible default model after switching an agent to the %s runtime',
     async (agentType) => {
       const user = userEvent.setup()
       modelHook.defaultModel = makeModel()
@@ -971,35 +954,14 @@ describe('ResourceCreateWizard', () => {
       )
 
       expect(await screen.findByTestId('model-id')).toHaveTextContent('provider::default')
-      await selectRuntime(user, agentType)
+      if (agentType === 'pi-durable') {
+        await user.click(screen.getByRole('button', { name: 'switch to claude-code' }))
+      }
+      await user.click(screen.getByRole('button', { name: `switch to ${agentType}` }))
 
       await waitFor(() => expect(screen.getByTestId('model-id')).toHaveTextContent('provider::default'))
     }
   )
-
-  it('clears a Claude-only model and Plan permission when changing a manual draft to Pi', async () => {
-    const user = userEvent.setup()
-    modelHook.pickedModels = [makeModel('provider::model')]
-    modelHook.defaultProvider = {
-      id: 'provider',
-      name: 'Provider',
-      isEnabled: true,
-      authMethods: ['external-cli']
-    } as Provider
-    render(<ResourceCreateWizard kind="agent" open onOpenChange={vi.fn()} onSubmit={vi.fn()} />)
-
-    await user.click(screen.getByRole('button', { name: MANUAL }))
-    await selectRuntime(user, 'claude-code')
-    await user.click(screen.getByRole('button', { name: 'fill basic' }))
-    await user.click(screen.getByRole('button', { name: 'use plan mode' }))
-    expect(screen.getByRole('button', { name: NEXT })).toBeEnabled()
-
-    await selectRuntime(user, 'pi')
-
-    expect(screen.getByRole('button', { name: NEXT })).toBeDisabled()
-    expect(screen.getByTestId('model-id')).toHaveTextContent('empty')
-    expect(screen.getByTestId('permission-mode')).toHaveTextContent('auto')
-  })
 })
 
 describe('ResourceCreateWizard agent steps', () => {
@@ -1122,23 +1084,6 @@ describe('ResourceCreateWizard agent steps', () => {
     expect(submittedCommand(onSubmit).disabledTools).toEqual(['write'])
   })
 
-  it('does not submit a tool ID from the previous runtime catalog', async () => {
-    const user = userEvent.setup()
-    modelHook.pickedModels = [makeModel('provider::model')]
-    const onSubmit = await startManual(user)
-    await user.click(screen.getByRole('button', { name: NEXT }))
-    await user.click(screen.getByRole('switch', { name: WRITE_TOOL }))
-    expect(screen.getByRole('switch', { name: WRITE_TOOL })).not.toBeChecked()
-
-    await user.click(screen.getByRole('button', { name: BASIC }))
-    await selectRuntime(user, 'claude-code')
-    await walkToLastStep(user)
-    await user.click(screen.getByRole('button', { name: CREATE }))
-
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
-    expect(submittedCommand(onSubmit)).not.toHaveProperty('disabledTools')
-  })
-
   it('adds no language, heartbeat or env vars to the configuration when the advanced step is left alone', async () => {
     const user = userEvent.setup()
     const onSubmit = await startManual(user)
@@ -1205,31 +1150,6 @@ describe('ResourceCreateWizard agent steps', () => {
           permissionMode: null,
           config: { bot_token: '123:abc', allowed_chat_ids: ['42', '43'] }
         }
-      ])
-    })
-
-    it('keeps the channel but removes its unsupported Plan override when changing from Claude to Pi', async () => {
-      const user = userEvent.setup()
-      modelHook.pickedModels = [makeModel('provider::model')]
-      const onSubmit = await startManual(user)
-      await selectRuntime(user, 'claude-code')
-      while (!screen.queryByRole('button', { name: ADD_CHANNEL })) {
-        await user.click(screen.getByRole('button', { name: NEXT }))
-      }
-      await addChannel(user, TELEGRAM)
-      await user.type(screen.getByPlaceholderText('agent.channels.telegram.botTokenPlaceholder'), '123:abc')
-      await user.click(screen.getByRole('button', { name: 'agent.settings.tooling.permissionMode.plan.title' }))
-      await user.click(screen.getByRole('button', { name: DONE }))
-      expect(screen.getByText(/channels\.permission:.*plan\.title/)).toBeVisible()
-
-      await user.click(screen.getByRole('button', { name: BASIC }))
-      await selectRuntime(user, 'pi')
-      await walkToLastStep(user)
-      await user.click(screen.getByRole('button', { name: CREATE }))
-
-      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
-      expect(submittedCommand(onSubmit).channels).toMatchObject([
-        { type: 'telegram', permissionMode: null, config: { bot_token: '123:abc' } }
       ])
     })
 
@@ -1407,7 +1327,7 @@ describe('ResourceCreateWizard auto create', () => {
     expect(screen.getByTestId('draft-prompt').textContent).toBe(prompt)
   })
 
-  it('creates an agent once with the selected runtime and generated configuration', async () => {
+  it('creates an agent once with the generated configuration', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     autoConfigure.generate.mockResolvedValue(generated)
@@ -1422,20 +1342,18 @@ describe('ResourceCreateWizard auto create', () => {
     )
 
     await describeEntry(user)
-    await selectRuntime(user, 'pi')
     await user.click(screen.getByRole('button', { name: 'fill model' }))
     await user.click(screen.getByRole('button', { name: AUTO }))
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(autoConfigure.generate.mock.calls[0][0]).toMatchObject({
-      agentType: 'pi',
       purpose: 'Review my GitHub PRs',
       name: 'PR Reviewer'
     })
     expect(onSubmit).toHaveBeenCalledWith({
       ...DEFAULT_AGENT_SETTINGS_PAYLOAD,
       avatar: '🔍',
-      agentType: 'pi',
+      agentType: 'pi-durable',
       permissionMode: 'default',
       name: 'PR Reviewer',
       modelId: 'provider::model',
