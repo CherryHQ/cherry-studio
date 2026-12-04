@@ -35,7 +35,7 @@ const PACKAGE_BANS: readonly (readonly [string, string, string])[] = [
   ['application', `import { application } from '@application'\nexport { application }`, IMPORTS],
   ['ai sdk', `import { generateText } from 'ai'\nexport { generateText }`, IMPORTS],
   ['ai provider', `import { openai } from '@ai-sdk/openai'\nexport { openai }`, IMPORTS],
-  ['adapter', `import { x } from '@cherrystudio/agent-runtime-pi'\nexport { x }`, IMPORTS],
+  ['adapter', `import { x } from '@cherrystudio/agent-runtime-pi-durable'\nexport { x }`, IMPORTS],
   ['runtime value', `import { runtimeId } from '@cherrystudio/agent-runtime'\nexport { runtimeId }`, IMPORTS],
   [
     'runtime protocol type',
@@ -58,7 +58,7 @@ describe('agent-behavior boundary guards', () => {
   it.each([
     [
       'adapter deep import',
-      'packages/agent-runtime-pi/src/probe.ts',
+      'packages/agent-runtime-pi-durable/src/probe.ts',
       `import { ENTRY_KINDS } from '@cherrystudio/agent-behavior/core/facts'\nexport { ENTRY_KINDS }`,
       'barrel/closed'
     ],

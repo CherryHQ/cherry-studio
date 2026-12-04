@@ -1,4 +1,30 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ServiceContainer } from '../../../../core/lifecycle/ServiceContainer'
+
+const reassignSessionMock = vi.hoisted(() => vi.fn())
+
+vi.mock('@application', async () => {
+  const { ServiceContainer } = await import('../../../../core/lifecycle/ServiceContainer')
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const mock = mockApplicationFactory()
+  ServiceContainer.reset()
+  const container = ServiceContainer.getInstance()
+
+  class AgentLifecycleService {
+    reassignSession = reassignSessionMock
+  }
+  container.register(AgentLifecycleService)
+
+  return {
+    ...mock,
+    application: {
+      ...mock.application,
+      get: container.get.bind(container),
+      getOptional: container.getOptional.bind(container)
+    }
+  }
+})
 
 const { getConversationByIdMock, getLatestActiveMock, updateMock, setWorkspaceMock, reorderMock, reorderBatchMock } =
   vi.hoisted(() => ({
@@ -22,6 +48,10 @@ vi.mock('@data/services/AgentSessionService', () => ({
 }))
 
 import { agentSessionHandlers } from '../agentSessions'
+
+afterAll(() => {
+  ServiceContainer.reset()
+})
 
 describe('agentSessionHandlers', () => {
   beforeEach(() => {
@@ -63,6 +93,21 @@ describe('agentSessionHandlers', () => {
   })
 
   describe('/agent-sessions/:sessionId', () => {
+    it('reassigns an existing conversation through the lifecycle service when the application is ready', async () => {
+      const session = { id: 'session-1', agentId: 'agent-2' }
+      reassignSessionMock.mockResolvedValueOnce(session)
+
+      await expect(
+        agentSessionHandlers['/agent-sessions/:sessionId'].PATCH({
+          params: { sessionId: 'session-1' },
+          body: { agentId: 'agent-2' }
+        })
+      ).resolves.toEqual(session)
+
+      expect(reassignSessionMock).toHaveBeenCalledWith('session-1', { agentId: 'agent-2' })
+      expect(updateMock).not.toHaveBeenCalled()
+    })
+
     it('rejects a mutation for a session outside the conversation scope before touching it', async () => {
       getConversationByIdMock.mockImplementationOnce(() => {
         throw new Error('not found')

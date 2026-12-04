@@ -955,10 +955,15 @@ const VirtualizedRow = memo(
         : [...tokens, { content: rawLine.slice(length), offset: length }]
     }, [rawLine, tokenLine])
     const indent = jsonIndent ? jsonIndentColumns(rawLine) : 0
+    // Keep most of the row available for text even when the JSON is deeply nested.
+    const guideWidth = wrapped ? `min(${indent}ch, 33cqi)` : `${indent}ch`
 
     return (
       <div
-        className="line flex min-h-(--line-height) w-full items-start leading-[var(--line-height)]"
+        className={cn(
+          'line flex min-h-(--line-height) w-full items-start leading-[var(--line-height)]',
+          wrapped && indent > 0 && '@container'
+        )}
         style={{
           contain: wrapped ? 'content' : 'none',
           willChange: !wrapped && !expanded ? 'transform' : 'auto'
@@ -1001,7 +1006,8 @@ const VirtualizedRow = memo(
               ? {
                   backgroundImage: `repeating-linear-gradient(to right, color-mix(in srgb, currentColor 24%, transparent) 0 1px, transparent 1px ${jsonIndent}ch)`,
                   backgroundRepeat: 'no-repeat',
-                  backgroundSize: `${indent}ch 100%`
+                  backgroundSize: `${guideWidth} 100%`,
+                  ...(wrapped && { paddingLeft: guideWidth, textIndent: `calc(-1 * ${guideWidth})` })
                 }
               : undefined
           }>

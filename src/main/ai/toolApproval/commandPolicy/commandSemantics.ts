@@ -134,6 +134,7 @@ const OPTION_VALUES: Readonly<Record<string, readonly string[]>> = {
   restore: ['-s', '--source', '--pathspec-from-file', '--conflict'],
   clean: ['-e', '--exclude'],
   log: ['--format', '--pretty', '--author', '--grep', '--since', '--until', '-n', '--max-count'],
+  grep: ['-e', '-f', '-A', '-B', '-C', '-m'],
   publish: ['--tag', '--access', '--registry', '--otp', '--provenance-file']
 }
 const GIT_OPERATION_OPTIONS: Readonly<Record<string, readonly string[]>> = {

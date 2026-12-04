@@ -108,19 +108,19 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
     onOpenChange(false)
     void startCherryCloudSubscription()
   }
-  // Signed out, the locked rows already lead to sign-in; a header link to subscribe comes after sign-in.
-  const subscribeEntry =
-    canOfferSubscription && !signedOut ? (
-      <button
-        type="button"
-        className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-link hover:underline"
-        onClick={(event) => {
-          event.stopPropagation()
-          subscribe()
-        }}>
-        {t('settings.subscription.go_to_subscribe')}
-      </button>
-    ) : null
+  // An empty list offers Subscribe even signed out (Main signs in first); the header link waits for sign-in,
+  // since signed-out locked rows already lead there.
+  const subscribeEntry = canOfferSubscription ? (
+    <button
+      type="button"
+      className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-link hover:underline"
+      onClick={(event) => {
+        event.stopPropagation()
+        subscribe()
+      }}>
+      {t('settings.subscription.go_to_subscribe')}
+    </button>
+  ) : null
   const selectAfterSignIn = (model: Model) => {
     if (selectorProps.multiple) return
     if (selectorProps.selectionType === 'id') selectorProps.onSelect(model.id)
@@ -249,7 +249,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
           <span className="truncate rounded-full border border-border px-1.5 font-medium text-[10px] text-foreground leading-4">
             {paidPlan.plan.display_name}
           </span>
-        ) : (
+        ) : signedOut ? null : (
           subscribeEntry
         )
       }
