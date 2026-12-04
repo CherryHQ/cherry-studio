@@ -396,6 +396,10 @@ export const aiRequestSchemas = {
     }),
     output: z.object({ text: z.string(), usage: z.custom<LanguageModelUsage>().optional() })
   }),
+  'ai.topic.generate_title': defineRoute({
+    input: z.strictObject({ system: z.string(), prompt: z.string() }),
+    output: z.object({ text: z.string() })
+  }),
   'ai.profile_starters.generate': defineRoute({
     input: z.strictObject({
       ownerId: z.string().min(1),

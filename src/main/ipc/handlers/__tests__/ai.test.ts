@@ -1,3 +1,4 @@
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, RetryError } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -6,6 +7,7 @@ import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
+import { TopicNamingUnavailableError, topicNamingService } from '@main/services/TopicNamingService'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
@@ -378,6 +380,40 @@ describe('aiHandlers', () => {
     const result = await aiHandlers['ai.image.abort']({ requestId: 'r1' }, ctx)
     expect(aiService.abortRequest).toHaveBeenCalledWith('r1')
     expect(result).toBeUndefined()
+  })
+
+  it('returns a plain configuration error for local title rejection without error logging', async () => {
+    const message = 'DeepSeek is disabled. Open Settings → Model Services to enable it or choose another model.'
+    const generate = vi
+      .spyOn(topicNamingService, 'generateManualTitle')
+      .mockRejectedValueOnce(new TopicNamingUnavailableError(message))
+    try {
+      const error = await aiHandlers['ai.topic.generate_title']({ system: 'Title', prompt: 'Conversation' }, ctx).catch(
+        (error: unknown) => error
+      )
+      expect(error).toBeInstanceOf(IpcError)
+      expect(error).toMatchObject({ code: aiErrorCodes.AI_REQUEST_FAILED, message })
+      expect((error as IpcError).data).toBeUndefined()
+      expect(mockMainLoggerService.error).not.toHaveBeenCalled()
+    } finally {
+      generate.mockRestore()
+    }
+  })
+
+  it('preserves the upstream title error and status for the caller', async () => {
+    const failure = Object.assign(new Error('Provider is overloaded'), { statusCode: 503 })
+    const generate = vi.spyOn(topicNamingService, 'generateManualTitle').mockRejectedValueOnce(failure)
+    try {
+      await expect(
+        aiHandlers['ai.topic.generate_title']({ system: 'Title', prompt: 'Conversation' }, ctx)
+      ).rejects.toMatchObject({
+        code: aiErrorCodes.AI_REQUEST_FAILED,
+        message: 'Provider is overloaded',
+        data: { message: 'Provider is overloaded', statusCode: 503 }
+      })
+    } finally {
+      generate.mockRestore()
+    }
   })
 
   it('abort_text delegates to AiService.abortRequest and resolves void', async () => {

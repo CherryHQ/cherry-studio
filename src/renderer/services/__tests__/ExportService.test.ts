@@ -16,6 +16,8 @@ import { AssistantMessageStatus, MessageBlockStatus, MessageBlockType } from '@r
 import { IMAGE_CAPTURE_ATTRIBUTE } from '@renderer/utils/image'
 import type * as MessageFind from '@renderer/utils/message/find'
 import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
+import * as modelUtils from '@renderer/utils/model'
+import type { Model } from '@shared/data/types/model'
 
 // --- Mocks Setup ---
 
@@ -180,6 +182,7 @@ import {
   exportService,
   exportContentToNotes,
   exportTopicToNotes,
+  getMessageTitle,
   messagesToMarkdown,
   messageToMarkdown,
   messageToMarkdownWithReasoning,
@@ -394,6 +397,33 @@ beforeEach(() => {
 // --- Test Suites ---
 
 describe('ExportService', () => {
+  it('uses the export quick model on the legacy route and falls back to the message when it fails', async () => {
+    const preference = 'data.export.markdown.use_topic_naming_for_message_title'
+    const quickModel = vi.spyOn(modelUtils, 'readQuickModel').mockResolvedValue({
+      id: 'export-provider::chat',
+      name: 'Export model'
+    } as unknown as Model)
+    try {
+      await preferenceService.set(preference, true)
+      const message = createExportView([{ type: 'text', text: 'Body fallback' }], 'user')
+      imageCaptureMocks.request.mockResolvedValueOnce({ text: 'Export title' })
+      await expect(getMessageTitle(message)).resolves.toBe('Export title')
+      expect(imageCaptureMocks.request).toHaveBeenCalledExactlyOnceWith(
+        'ai.text.generate',
+        expect.objectContaining({
+          uniqueModelId: 'export-provider::chat',
+          prompt: '[{"role":"user","mainText":"Body fallback"}]'
+        })
+      )
+
+      imageCaptureMocks.request.mockRejectedValueOnce(new Error('Export provider unavailable'))
+      await expect(getMessageTitle(message)).resolves.toBe('Body fallback')
+    } finally {
+      quickModel.mockRestore()
+      await preferenceService.set(preference, false)
+    }
+  })
+
   it('loads Notion dependencies only once when a Notion export starts', async () => {
     const unloaded = { client: 0, martian: 0, helper: 0 }
     const loaded = { client: 1, martian: 1, helper: 1 }

@@ -1,3 +1,7 @@
+import { randomUUID } from 'node:crypto'
+
+import { APICallError } from 'ai'
+
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -6,14 +10,30 @@ import { providerService } from '@data/services/ProviderService'
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import type { AiGenerateRequest, AsInProcessChat } from '@main/ai/AiService'
+import { hasCherryAiClientSecret } from '@main/ai/provider/cherryai'
+import { ModelUnavailableError } from '@main/ai/provider/cherryCloud'
+import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
+import { isVertexMaasModelId, normalizeVertexCredentials } from '@main/ai/provider/vertex'
 import { WindowType } from '@main/core/window/types'
 import { messageService } from '@main/data/services/MessageService'
-import { getAppLanguage } from '@main/i18n'
+import { getAppLanguage, t } from '@main/i18n'
+import { replacePromptVariables } from '@main/utils/prompt'
 import { isLocalAgentPlaceholderTitle } from '@shared/ai/localAgent'
-import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID } from '@shared/data/presets/cherryai'
+import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { isDataApiNotFoundError } from '@shared/data/api/errors'
+import {
+  CHERRYAI_DEFAULT_UNIQUE_MODEL_ID,
+  isManagedCherryAiProviderId,
+  isManagedCherryCloudModel
+} from '@shared/data/presets/cherryai'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import type { Message, MessageData, UIMessage } from '@shared/data/types/message'
-import { parseUniqueModelId, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
+import { type Model, parseUniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import type { Topic } from '@shared/data/types/topic'
+import { isBareVertexApiHost } from '@shared/utils/api'
+import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvailability'
 import {
   buildFirstUserMessageTitle,
   normalizeConversationTitle,
@@ -21,7 +41,14 @@ import {
   truncateFirstUserMessageTitleSource
 } from '@shared/utils/conversationTitle'
 import { languageEnglishNameMap } from '@shared/utils/languages'
-import { isExternalCliProvider } from '@shared/utils/provider'
+import { getRawModelId, isNonChatModel } from '@shared/utils/model'
+import { hasApiKeys, isExternalCliProvider, isLoginBasedProvider, isVertexProvider } from '@shared/utils/provider'
+import { redactSecretText } from '@shared/utils/redaction'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
+
+import { copilotService } from './CopilotService'
+import { OAuthAuthenticationRequiredError } from './oauth/errors'
+import { isOAuthTokenExpired } from './oauth/runtime/OAuthRuntimeService'
 
 const logger = loggerService.withContext('TopicNamingService')
 
@@ -159,6 +186,155 @@ function buildStructuredConversation(messages: StructuredMessage[]): string {
   return JSON.stringify(messages.slice(-SUMMARY_LIMIT))
 }
 
+type NamingRejection =
+  | { reason: 'invalid_id' | 'external_cli' | 'model_unavailable' }
+  | { reason: 'provider_disabled' | 'missing_credentials' | 'provider_unavailable'; provider: string }
+
+type NamingCandidate = { model: Model } | NamingRejection
+
+export class TopicNamingUnavailableError extends Error {}
+
+function checkNamingCredentials(
+  provider: Provider,
+  model: Model,
+  hasCopilotToken: boolean
+): NamingRejection | undefined {
+  const missingCredentials = { reason: 'missing_credentials', provider: provider.name } as const
+
+  if (isManagedCherryAiProviderId(provider.id)) {
+    return hasCherryAiClientSecret() ? undefined : missingCredentials
+  }
+
+  if (isManagedCherryCloudModel(provider.id)) {
+    const receipt = application.getExisting('CherryCloudService')?.getAccountReceipt()
+    if (!receipt || (receipt.status.phase !== 'signed-in' && !import.meta.env.MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET)) {
+      return missingCredentials
+    }
+    if (
+      receipt.models.freshness !== 'unknown' &&
+      !createCherryCloudModelAccess(receipt.models).isSelectable(model, false)
+    ) {
+      return { reason: 'model_unavailable' }
+    }
+    return
+  }
+
+  if (provider.id === SystemProviderIds.copilot) {
+    return hasCopilotToken ? undefined : missingCredentials
+  }
+
+  if (
+    provider.id === OPENAI_CODEX_PROVIDER_ID ||
+    provider.id === GROK_CLI_PROVIDER_ID ||
+    (isLoginBasedProvider(provider) && provider.authMethods?.includes('oauth'))
+  ) {
+    const auth = providerService.getAuthConfig(provider.id)
+    return auth?.type === 'oauth' && auth.accessToken && (!isOAuthTokenExpired(auth.expiresAt) || auth.refreshToken)
+      ? undefined
+      : missingCredentials
+  }
+
+  const { endpointType, baseUrl } = resolveEffectiveEndpoint(provider, model)
+  const sdkProviderId = resolveAiSdkProviderId(provider, endpointType)
+  if (sdkProviderId === 'google-vertex' || sdkProviderId === 'google-vertex-anthropic') {
+    const auth = providerService.getAuthConfig(provider.id)
+    if (auth?.type !== 'iam-gcp') return missingCredentials
+
+    const rawModelId = getRawModelId(model)
+    const isAnthropic = sdkProviderId === 'google-vertex-anthropic' || rawModelId.startsWith('claude')
+    const isMaas = !isAnthropic && isVertexMaasModelId(rawModelId)
+    if (!isAnthropic && !isMaas && process.env.GOOGLE_VERTEX_API_KEY?.trim()) return
+
+    const { clientEmail, privateKey } = normalizeVertexCredentials(auth.credentials)
+    const hasServiceAccount = auth.credentials
+      ? typeof clientEmail === 'string' && typeof privateKey === 'string' && clientEmail.trim() && privateKey.trim()
+      : process.env.GOOGLE_CLIENT_EMAIL?.trim() && process.env.GOOGLE_PRIVATE_KEY?.trim()
+    const usesDerivedUrl = !baseUrl.trim() || (isVertexProvider(provider) && isBareVertexApiHost(baseUrl))
+    // MaaS defaults an unset location to global only when deriving the URL and env is unset.
+    const defaultsToGlobal = isMaas && usesDerivedUrl && process.env.GOOGLE_VERTEX_LOCATION === undefined
+    const hasLocation = Boolean(auth.location?.trim() || process.env.GOOGLE_VERTEX_LOCATION?.trim())
+    return (auth.project?.trim() || process.env.GOOGLE_VERTEX_PROJECT?.trim()) &&
+      (hasLocation || defaultsToGlobal) &&
+      hasServiceAccount
+      ? undefined
+      : missingCredentials
+  }
+
+  if (sdkProviderId === 'bedrock') {
+    const auth = providerService.getAuthConfig(provider.id)
+    const bearerToken = process.env.AWS_BEARER_TOKEN_BEDROCK?.trim()
+    const region =
+      (auth?.type === 'iam-aws' || auth?.type === 'api-key-aws' ? auth.region?.trim() : '') ||
+      process.env.AWS_REGION?.trim()
+    const hasCustomBaseUrl = Boolean(baseUrl.trim())
+    const hasEndpoint = Boolean(region || hasCustomBaseUrl)
+    if (auth?.type === 'iam-aws') {
+      if (bearerToken) return hasEndpoint ? undefined : missingCredentials
+
+      const hasIamKeys =
+        (auth.accessKeyId?.trim() || process.env.AWS_ACCESS_KEY_ID?.trim()) &&
+        (auth.secretAccessKey?.trim() || process.env.AWS_SECRET_ACCESS_KEY?.trim())
+      // An explicitly empty env region lets the signer choose a region for a custom host.
+      const hasSigningRegion = Boolean(region || (hasCustomBaseUrl && process.env.AWS_REGION === ''))
+      return hasIamKeys && hasSigningRegion ? undefined : missingCredentials
+    }
+    return (hasApiKeys(provider) || bearerToken) && hasEndpoint ? undefined : missingCredentials
+  }
+
+  return provider.authOptional === true || hasApiKeys(provider) ? undefined : missingCredentials
+}
+
+function checkNamingCandidate(candidate: string | null | undefined, hasCopilotToken = true): NamingCandidate {
+  const parsed = UniqueModelIdSchema.safeParse(candidate)
+  if (!parsed.success) return { reason: 'invalid_id' }
+
+  const { providerId, modelId } = parseUniqueModelId(parsed.data)
+  let provider: Provider
+  try {
+    provider = providerService.getByProviderId(providerId)
+  } catch (error) {
+    if (!isDataApiNotFoundError(error)) throw error
+    return { reason: 'provider_unavailable', provider: providerId }
+  }
+
+  if (isExternalCliProvider(provider)) return { reason: 'external_cli' }
+  if (!provider.isEnabled) return { reason: 'provider_disabled', provider: provider.name }
+
+  let model: Model
+  try {
+    model = modelService.getByKey(providerId, modelId)
+  } catch (error) {
+    if (!isDataApiNotFoundError(error)) throw error
+    return { reason: 'model_unavailable' }
+  }
+  if (!model.isEnabled || isNonChatModel(model)) return { reason: 'model_unavailable' }
+
+  return checkNamingCredentials(provider, model, hasCopilotToken) ?? { model }
+}
+
+function* namingCandidates(configured: string | null | undefined) {
+  yield { candidate: configured, source: 'configured' } as const
+  yield { candidate: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, source: 'managed' } as const
+  for (const provider of providerService.list({ enabled: true })) {
+    for (const model of modelService.list({ providerId: provider.id, enabled: true })) {
+      yield { candidate: model.id, source: 'scan' } as const
+    }
+  }
+}
+
+function namingUnavailableMessage(rejection: NamingRejection | undefined): string {
+  switch (rejection?.reason) {
+    case 'provider_disabled':
+      return t('topic.naming.provider_disabled', { provider: rejection.provider })
+    case 'missing_credentials':
+      return t('topic.naming.missing_credentials', { provider: rejection.provider })
+    case 'provider_unavailable':
+      return t('topic.naming.provider_unavailable', { provider: rejection.provider })
+    default:
+      return t('topic.naming.no_available_model')
+  }
+}
+
 export class TopicNamingService {
   maybeRenameFromFirstUserMessage(topicId: string, userMessageId: string): void {
     try {
@@ -223,12 +399,7 @@ export class TopicNamingService {
         }
       ]
 
-      const uniqueModelId = this.resolveNamingModelId()
-      const title = await this.generateSummaryTitle(
-        uniqueModelId,
-        topicId,
-        buildStructuredConversation(structuredConversation)
-      )
+      const title = await this.generateSummaryTitle(topicId, buildStructuredConversation(structuredConversation))
       if (!title) return
 
       this.renameTopicIfStillAuto(topic.id, title, userText)
@@ -320,18 +491,13 @@ export class TopicNamingService {
       if (!session || !session.agentId) return
       if (session.isNameManuallyEdited) return
       if (!canAutoRenameAgentSessionName(session, userText)) return
-      const uniqueModelId = this.resolveNamingModelId()
 
       const structuredConversation: StructuredMessage[] = [
         { role: 'user', mainText: cleanMarkdownImages(userText) },
         { role: finalMessage.role, mainText: cleanMarkdownImages(getMainTextContentFromUiMessage(finalMessage)) }
       ]
 
-      const title = await this.generateSummaryTitle(
-        uniqueModelId,
-        sessionId,
-        buildStructuredConversation(structuredConversation)
-      )
+      const title = await this.generateSummaryTitle(sessionId, buildStructuredConversation(structuredConversation))
       if (!title) return
 
       const nextName = sanitizeConversationTitle(title)
@@ -379,41 +545,24 @@ export class TopicNamingService {
     }
   }
 
-  private async generateSummaryTitle(
-    uniqueModelId: UniqueModelId,
-    chatId: string,
-    prompt: string
-  ): Promise<string | null> {
-    const systemPrompt = this.resolveNamingPrompt()
-    // A title is a throwaway 10-word summary: never carry the source assistant /
-    // agent id, or buildAgentParams resolves its tool configuration (MCP tools,
-    // web search, knowledge bases) onto this request — the manual rename path in
-    // the renderer omits assistantId for the same reason.
-    const request: AsInProcessChat<AiGenerateRequest> = {
-      uniqueModelId,
-      utilityTask: true,
-      conversation: { id: chatId, topicId: chatId },
-      system: systemPrompt,
-      prompt,
-      // A title is 10 words: never reason. Set this explicitly so the request builder does not
-      // fall back to the source assistant's saved `reasoning_effort` (buildAgentParams precedence is
-      // `request.reasoningEffort ?? assistant.settings.reasoning_effort ?? 'default'`), which would
-      // otherwise leak a `high`/`xhigh`/`max` thinking budget onto this throwaway request.
-      reasoningEffort: 'none'
-    }
+  generateManualTitle(input: { system: string; prompt: string }): Promise<{ text: string }> {
+    return this.generateTitle(input)
+  }
 
+  private async generateSummaryTitle(chatId: string, prompt: string): Promise<string | null> {
     try {
-      const { text } = await application.get('AiService').generateText(request)
-      const title = sanitizeConversationTitle(text)
-      return title || null
+      const { text } = await this.generateTitle({ system: this.resolveNamingPrompt(), prompt }, chatId)
+      return sanitizeConversationTitle(text) || null
     } catch (error) {
-      logger.warn('Failed to generate topic title', error as Error)
-      // Main-only delivery (twin of StorageMonitorService / AppUpdaterService): naming runs
-      // in a background job with no origin window, so the failure toast goes to the main
-      // window rather than broadcasting to every window and double-toasting.
-      application.get('IpcApiService').broadcastToType(WindowType.Main, 'ai.topic.naming_failed', {
-        message: error instanceof Error ? error.message : String(error)
-      })
+      const details = error instanceof Error ? error.message : String(error)
+      const unavailable = error instanceof TopicNamingUnavailableError
+      const message = unavailable
+        ? error.message
+        : getSafeProviderErrorMessage(APICallError.isInstance(error) ? error : { message: details }) ||
+          redactSecretText(details)
+      if (!unavailable) logger.warn('Failed to generate topic title', error as Error)
+      // A background job has no origin window. Deliver the toast only to the main window.
+      application.get('IpcApiService').broadcastToType(WindowType.Main, 'ai.topic.naming_failed', { message })
       return null
     }
   }
@@ -425,42 +574,73 @@ export class TopicNamingService {
     return (configuredPrompt || FALLBACK_PROMPT).replaceAll('{{language}}', language)
   }
 
-  private resolveNamingModelId(): UniqueModelId {
+  private async generateTitle({ system, prompt }: { system: string; prompt: string }, chatId?: string) {
     const preferenceService = application.get('PreferenceService')
-
     const configured =
       preferenceService.get('feature.quick_assistant.model_id') ?? preferenceService.get('chat.default_model_id')
-    const quickModelId = this.toUsableNamingModelId(configured)
-    if (quickModelId) return quickModelId
-    if (configured != null) {
-      logger.warn('Quick assistant model is not usable for topic naming; falling back to managed CherryAI default', {
-        configured
-      })
+    const seen = new Set<string | null | undefined>()
+    let configuredRejection: NamingRejection | undefined
+    let lastGenerationError: ModelUnavailableError | OAuthAuthenticationRequiredError | undefined
+
+    for (const { candidate, source } of namingCandidates(configured)) {
+      if (seen.has(candidate)) continue
+      seen.add(candidate)
+
+      let selection = checkNamingCandidate(candidate)
+      const isCopilot = 'model' in selection && selection.model.providerId === SystemProviderIds.copilot
+      if (isCopilot) {
+        selection = checkNamingCandidate(candidate, await copilotService.hasStoredToken())
+      }
+      if ('reason' in selection) {
+        if (source === 'configured') configuredRejection = selection
+        continue
+      }
+
+      let expandedSystem = system
+      if (chatId === undefined) {
+        expandedSystem = await replacePromptVariables(system, selection.model.name)
+        // Recheck live state after the last async operation before dispatch.
+        selection = checkNamingCandidate(candidate, !isCopilot || (await copilotService.hasStoredToken()))
+        if ('reason' in selection) {
+          if (source === 'configured') configuredRejection = selection
+          continue
+        }
+      }
+
+      const request: AsInProcessChat<AiGenerateRequest> = {
+        uniqueModelId: selection.model.id,
+        utilityTask: true,
+        conversation: chatId === undefined ? { id: `one-shot:${randomUUID()}` } : { id: chatId, topicId: chatId },
+        system: expandedSystem,
+        prompt,
+        reasoningEffort: 'none',
+        requestOptions: { maxRetries: 0 }
+      }
+
+      try {
+        const { text } = await application.get('AiService').generateText(request)
+        if (source === 'managed' && configured != null) {
+          logger.warn(
+            'Quick assistant model is not usable for topic naming; falling back to managed CherryAI default',
+            {
+              configured
+            }
+          )
+        }
+        if (source === 'scan') {
+          logger.warn('Falling back to an enabled chat model for topic naming', { modelId: selection.model.id })
+        }
+        return { text }
+      } catch (error) {
+        if (!(error instanceof ModelUnavailableError || error instanceof OAuthAuthenticationRequiredError)) throw error
+        lastGenerationError = error
+      }
     }
 
-    return CHERRYAI_DEFAULT_UNIQUE_MODEL_ID
-  }
-
-  /**
-   * Validate a `providerId::modelId` candidate for topic naming. Returns the id when usable, else
-   * `null`. A candidate is rejected when it fails to parse, its model no longer exists, or its
-   * provider is an external-CLI (agent-only) provider — those reuse a CLI's own login, hold no
-   * app-side credential, and cannot serve a generation request, so they can never name a topic
-   * (capability-derived, so any such provider is covered without keying on a specific id).
-   */
-  private toUsableNamingModelId(candidate: string | null | undefined): UniqueModelId | null {
-    const parsed = UniqueModelIdSchema.safeParse(candidate)
-    if (!parsed.success) return null
-
-    const { providerId, modelId } = parseUniqueModelId(parsed.data)
-    try {
-      const provider = providerService.getByProviderId(providerId)
-      if (isExternalCliProvider(provider)) return null
-      modelService.getByKey(providerId, modelId)
-      return parsed.data
-    } catch {
-      return null
-    }
+    if (lastGenerationError) throw lastGenerationError
+    const message = namingUnavailableMessage(configuredRejection)
+    logger.warn('No usable model for topic naming', { message })
+    throw new TopicNamingUnavailableError(message)
   }
 
   private renameTopicIfStillAuto(topicId: string, name: string, userText: string): void {

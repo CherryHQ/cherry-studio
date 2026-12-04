@@ -49,6 +49,19 @@ describe('ai IPC schemas — uniqueModelId validation', () => {
   })
 })
 
+describe('ai.topic.generate_title IPC schema', () => {
+  const { input, output } = aiRequestSchemas['ai.topic.generate_title']
+  const request = { system: 'Title using {{model_name}}', prompt: 'Conversation' }
+
+  it('accepts a template and conversation while rejecting caller-supplied routing', () => {
+    expect(input.parse(request)).toEqual(request)
+    for (const field of ['uniqueModelId', 'modelId', 'providerId']) {
+      expect(input.safeParse({ ...request, [field]: 'deepseek::chat' }).success).toBe(false)
+    }
+    expect(output.parse({ text: 'A generated title' })).toEqual({ text: 'A generated title' })
+  })
+})
+
 describe('ai.stream.open IPC schema', () => {
   const openStream = aiRequestSchemas['ai.stream.open'].input
 

@@ -685,10 +685,11 @@ function buildBedrockConfig(ctx: BuilderContext): ResolvedProviderConfigBuild {
     }
   }
 
-  // API-key fallback. Region undefined so the SDK picks its own default, not a hardcode.
   const selected = selectApiKey(ctx)
+  const region = authConfig?.type === 'api-key-aws' ? authConfig.region?.trim() || undefined : undefined
+  const apiKey = selected.baseConfig.apiKey.trim() || undefined
   return {
-    config: { ...base, providerSettings: { ...selected.baseConfig, baseURL } },
+    config: { ...base, providerSettings: { ...selected.baseConfig, baseURL, region, apiKey } },
     credentialReceipt: selected.apiKeySelection
   }
 }
@@ -702,8 +703,10 @@ function buildVertexConfig(
     throw new Error('VertexAI requires iam-gcp auth configuration.')
   }
 
-  const { project, location, credentials } = authConfig
-  const googleCredentials = credentials as Record<string, string> | undefined
+  const usesDerivedUrl = !ctx.baseConfig.baseURL
+  const project = usesDerivedUrl ? authConfig.project?.trim() || undefined : authConfig.project
+  const location = usesDerivedUrl ? authConfig.location?.trim() || undefined : authConfig.location
+  const googleCredentials = authConfig.credentials as Record<string, string> | undefined
 
   const { privateKey, clientEmail } = normalizeVertexCredentials(googleCredentials)
   const creds = googleCredentials

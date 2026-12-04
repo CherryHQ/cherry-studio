@@ -3,11 +3,19 @@ import * as path from 'node:path'
 
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { APICallError } from 'ai'
 import { app } from 'electron'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { makeModel } from '@main/ai/__tests__/fixtures/model'
+import { makeProvider } from '@main/ai/__tests__/fixtures/provider'
+import { ModelUnavailableError } from '@main/ai/provider/cherryCloud'
 import { WindowType } from '@main/core/window/types'
+import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID } from '@shared/data/presets/cherryai'
+import { createUniqueModelId, ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+import type { AuthConfig, Provider } from '@shared/data/types/provider'
 
 const mocks = vi.hoisted(() => ({
   generateText: vi.fn(),
@@ -17,6 +25,14 @@ const mocks = vi.hoisted(() => ({
   updateTopic: vi.fn(),
   getMessageById: vi.fn(),
   getModelByKey: vi.fn(),
+  listModels: vi.fn(),
+  listProviders: vi.fn(),
+  getAuthConfig: vi.fn(),
+  resolveApiKey: vi.fn(),
+  getAccountReceipt: vi.fn(),
+  getCloudStatus: vi.fn(),
+  syncEntitledModelsIfStale: vi.fn(),
+  hasStoredToken: vi.fn(),
   getProviderByProviderId: vi.fn(),
   getAgent: vi.fn(),
   getSession: vi.fn(),
@@ -27,6 +43,11 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
     AiService: { generateText: mocks.generateText },
+    CherryCloudService: {
+      getAccountReceipt: mocks.getAccountReceipt,
+      getStatus: mocks.getCloudStatus,
+      syncEntitledModelsIfStale: mocks.syncEntitledModelsIfStale
+    },
     IpcApiService: { broadcast: mocks.broadcast, broadcastToType: mocks.broadcastToType }
   } as never)
 })
@@ -46,13 +67,17 @@ vi.mock('@main/data/services/MessageService', () => ({
 
 vi.mock('@data/services/ModelService', () => ({
   modelService: {
-    getByKey: mocks.getModelByKey
+    getByKey: mocks.getModelByKey,
+    list: mocks.listModels
   }
 }))
 
 vi.mock('@data/services/ProviderService', () => ({
   providerService: {
-    getByProviderId: mocks.getProviderByProviderId
+    getByProviderId: mocks.getProviderByProviderId,
+    getAuthConfig: mocks.getAuthConfig,
+    list: mocks.listProviders,
+    resolveApiKey: mocks.resolveApiKey
   }
 }))
 
@@ -67,6 +92,10 @@ vi.mock('@data/services/AgentSessionService', () => ({
     getById: mocks.getSession,
     update: mocks.updateSession
   }
+}))
+
+vi.mock('@main/services/CopilotService', () => ({
+  copilotService: { hasStoredToken: mocks.hasStoredToken }
 }))
 
 const { TopicNamingService } = await import('../TopicNamingService')
@@ -112,6 +141,45 @@ function mockRenameInputs() {
   mocks.generateText.mockResolvedValue({ text: 'Generated Title' })
 }
 
+const enabledKeys = [{ id: 'k1', isEnabled: true }]
+const managedProvider = makeProvider({ id: 'cherryai', name: 'CherryAI' })
+const managedModel = makeModel({
+  id: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID,
+  providerId: managedProvider.id,
+  name: 'Qwen',
+  apiModelId: 'qwen'
+})
+const manualInput = { system: 'Title using {{model_name}}', prompt: 'Conversation' }
+
+function makeChatModel(providerId: string, modelId = 'chat', overrides: Partial<Model> = {}) {
+  return makeModel({ id: createUniqueModelId(providerId, modelId), providerId, apiModelId: modelId, ...overrides })
+}
+
+function useCatalog(providers: Provider[], models: Model[]) {
+  mocks.getProviderByProviderId.mockImplementation((id: string) => {
+    const provider = providers.find((provider) => provider.id === id)
+    if (!provider) throw DataApiErrorFactory.notFound('Provider', id)
+    return provider
+  })
+  mocks.getModelByKey.mockImplementation((providerId: string, modelId: string) => {
+    const id = createUniqueModelId(providerId, modelId)
+    const model = models.find((model) => model.id === id)
+    if (!model) throw DataApiErrorFactory.notFound('Model', id)
+    return model
+  })
+  mocks.listProviders.mockImplementation(() => providers.filter((provider) => provider.isEnabled))
+  mocks.listModels.mockImplementation(({ providerId }: { providerId: string }) =>
+    models.filter((model) => model.providerId === providerId && model.isEnabled)
+  )
+}
+
+async function autoName() {
+  await createService().maybeRenameFromConversationSummary('topic-1', undefined, 'message-1', {
+    role: 'assistant',
+    parts: [{ type: 'text', text: 'Assistant response' }]
+  } as never)
+}
+
 describe('TopicNamingService', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -120,9 +188,489 @@ describe('TopicNamingService', () => {
     mockMainLoggerService.debug.mockClear()
     MockMainPreferenceServiceUtils.setPreferenceValue('topic.naming.enabled', true)
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', 'openai::gpt-4o-mini')
-    mocks.getModelByKey.mockReturnValue({ id: 'openai::gpt-4o-mini' })
-    mocks.getProviderByProviderId.mockReturnValue({ authMethods: ['api-key'] })
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
+    vi.stubEnv('MAIN_VITE_CHERRYAI_CLIENT_SECRET', 'fixture-secret')
+    vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET', '')
+    mocks.getAuthConfig.mockReset()
+    mocks.getAccountReceipt.mockReset()
+    mocks.hasStoredToken.mockReset().mockResolvedValue(false)
+    useCatalog(
+      [
+        makeProvider({ id: 'openai', apiKeys: enabledKeys }),
+        makeProvider({ id: 'anthropic', apiKeys: enabledKeys }),
+        managedProvider
+      ],
+      [makeChatModel('openai', 'gpt-4o-mini'), makeChatModel('anthropic', 'claude-3-haiku'), managedModel]
+    )
     mockRenameInputs()
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ['disabled with an enabled key', false, enabledKeys, 'DeepSeek is disabled'],
+    ['enabled with no keys', true, [], 'DeepSeek has no valid credentials'],
+    ['enabled with only disabled keys', true, [{ id: 'k1', isEnabled: false }], 'DeepSeek has no valid credentials']
+  ])(
+    'rejects a configured provider that is %s without sending or double-reporting',
+    async (_, isEnabled, apiKeys, reason) => {
+      const provider = makeProvider({ id: 'deepseek', name: 'DeepSeek', isEnabled, apiKeys })
+      const model = makeChatModel(provider.id)
+      useCatalog([provider], [model])
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', model.id)
+
+      await autoName()
+      expect(mocks.broadcastToType).toHaveBeenCalledExactlyOnceWith(WindowType.Main, 'ai.topic.naming_failed', {
+        message: expect.stringContaining(reason + '. Open Settings → Model Services')
+      })
+      expect(mocks.updateTopic).not.toHaveBeenCalled()
+
+      await expect(createService().generateManualTitle(manualInput)).rejects.toThrow(
+        reason + '. Open Settings → Model Services'
+      )
+      expect(mocks.broadcastToType).toHaveBeenCalledOnce()
+      expect(mocks.generateText).not.toHaveBeenCalled()
+      expect(mocks.resolveApiKey).not.toHaveBeenCalled()
+    }
+  )
+
+  it('names the missing provider in the error and propagates unexpected database failures', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', 'removed::chat')
+    useCatalog([], [])
+    await expect(createService().generateManualTitle(manualInput)).rejects.toThrow(
+      'model service removed is unavailable'
+    )
+    const databaseError = new Error('database is busy')
+    mocks.getProviderByProviderId.mockImplementationOnce(() => {
+      throw databaseError
+    })
+    await expect(createService().generateManualTitle(manualInput)).rejects.toBe(databaseError)
+    expect(mocks.generateText).not.toHaveBeenCalled()
+  })
+
+  it.each(['key-backed', 'keyless local'])(
+    'scans for the only usable %s chat model when the managed secret is missing',
+    async (kind) => {
+      vi.stubEnv('MAIN_VITE_CHERRYAI_CLIENT_SECRET', '')
+      const provider = makeProvider({
+        id: 'fallback',
+        apiKeys: kind === 'key-backed' ? enabledKeys : [],
+        authOptional: kind === 'keyless local'
+      })
+      const disabled = makeChatModel(provider.id, 'disabled', { isEnabled: false })
+      const embedding = makeChatModel(provider.id, 'embedding', { capabilities: [MODEL_CAPABILITY.EMBEDDING] })
+      const image = makeChatModel(provider.id, 'image', { capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION] })
+      const available = makeChatModel(provider.id, 'good', { name: 'Working chat' })
+      useCatalog([managedProvider, provider], [managedModel, disabled, embedding, image, available])
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', disabled.id)
+
+      await autoName()
+      expect(mocks.updateTopic).toHaveBeenCalledWith('topic-1', {
+        name: 'Generated Title',
+        isNameManuallyEdited: false
+      })
+      MockMainPreferenceServiceUtils.setPreferenceValue('topic.naming.enabled', false)
+      await expect(createService().generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+      expect(
+        mocks.generateText.mock.calls.map(([request]) => [request.uniqueModelId, request.requestOptions.maxRetries])
+      ).toEqual([
+        [available.id, 0],
+        [available.id, 0]
+      ])
+      expect(mocks.generateText.mock.lastCall?.[0].system).toBe('Title using Working chat')
+    }
+  )
+
+  it('reselects and expands the original template when the provider is disabled while manual expansion yields', async () => {
+    const primary = makeProvider({ id: 'first', apiKeys: enabledKeys })
+    const firstModel = makeChatModel(primary.id, 'chat', { name: 'First model' })
+    useCatalog([primary, managedProvider], [firstModel, managedModel])
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', firstModel.id)
+
+    const title = createService().generateManualTitle(manualInput)
+    primary.isEnabled = false
+
+    await expect(title).resolves.toEqual({ text: 'Generated Title' })
+    expect(mocks.generateText).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        uniqueModelId: managedModel.id,
+        system: 'Title using Qwen'
+      })
+    )
+  })
+
+  it.each(['openai-codex', 'grok-cli', 'custom-oauth'])('admits only usable OAuth sessions for %s', async (id) => {
+    const provider = makeProvider({ id, authMethods: ['oauth'], apiKeys: enabledKeys })
+    const model = makeChatModel(id)
+    useCatalog([provider], [model])
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', model.id)
+    const expired = Date.now() - 1000
+    const invalid = [{}, { refreshToken: 'refresh' }, { accessToken: 'access', expiresAt: expired }]
+    for (const tokens of invalid) {
+      mocks.getAuthConfig.mockReturnValue({ type: 'oauth', clientId: 'fixture', ...tokens })
+      await expect(createService().generateManualTitle(manualInput)).rejects.toThrow('no valid credentials')
+    }
+    expect(mocks.generateText).not.toHaveBeenCalled()
+    for (const tokens of [
+      { accessToken: 'access' },
+      { accessToken: 'access', expiresAt: Date.now() + 10_000, refreshToken: 'refresh' }
+    ]) {
+      mocks.getAuthConfig.mockReturnValue({ type: 'oauth', clientId: 'fixture', ...tokens })
+      await expect(createService().generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+    }
+    expect(mocks.generateText.mock.calls.map(([request]) => request.uniqueModelId)).toEqual([model.id, model.id])
+    expect(mocks.resolveApiKey).not.toHaveBeenCalled()
+  })
+
+  it('checks the Copilot token file source independently of stale key and login flags', async () => {
+    const provider = makeProvider({ id: 'copilot', apiKeys: enabledKeys, settings: { isAuthed: true } })
+    const model = makeChatModel(provider.id)
+    useCatalog([provider], [model])
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', model.id)
+    await expect(createService().generateManualTitle(manualInput)).rejects.toThrow('no valid credentials')
+    expect(mocks.generateText).not.toHaveBeenCalled()
+
+    provider.apiKeys = []
+    provider.settings.isAuthed = false
+    mocks.hasStoredToken.mockResolvedValue(true)
+    await expect(createService().generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+    expect(mocks.generateText).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ uniqueModelId: model.id }))
+  })
+
+  it.each([
+    ['Gemini', 'google-vertex', 'gemini-2.5-pro', true],
+    ['Anthropic endpoint', 'google-vertex-anthropic', 'chat', false],
+    ['Claude model ID', 'google-vertex', 'claude-sonnet', false],
+    ['MaaS', 'google-vertex', 'publisher/chat-maas', false]
+  ] as const)('checks inherited Vertex credentials for %s', async (_, adapterFamily, apiModelId, allowsApiKey) => {
+    for (const key of [
+      'GOOGLE_VERTEX_API_KEY',
+      'GOOGLE_VERTEX_PROJECT',
+      'GOOGLE_VERTEX_LOCATION',
+      'GOOGLE_CLIENT_EMAIL',
+      'GOOGLE_PRIVATE_KEY'
+    ]) {
+      vi.stubEnv(key, '')
+    }
+    const endpoint = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+    const provider = makeProvider({
+      id: 'custom-vertex',
+      presetProviderId: 'vertexai',
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { adapterFamily } }
+    })
+    const model = makeChatModel(provider.id, apiModelId)
+    useCatalog([provider], [model])
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', model.id)
+    const emptyAuth: AuthConfig = { type: 'iam-gcp', project: '', location: '' }
+    const service = createService()
+    mocks.getAuthConfig.mockReturnValue(emptyAuth)
+    await expect(service.generateManualTitle(manualInput)).rejects.toThrow('no valid credentials')
+    expect(mocks.generateText).not.toHaveBeenCalled()
+
+    vi.stubEnv('GOOGLE_VERTEX_API_KEY', 'fixture')
+    if (allowsApiKey) {
+      await expect(service.generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+    } else {
+      await expect(service.generateManualTitle(manualInput)).rejects.toThrow('no valid credentials')
+    }
+    vi.stubEnv('GOOGLE_VERTEX_API_KEY', '')
+    vi.stubEnv('GOOGLE_VERTEX_PROJECT', 'project')
+    vi.stubEnv('GOOGLE_VERTEX_LOCATION', 'location')
+    vi.stubEnv('GOOGLE_CLIENT_EMAIL', 'fixture@example.test')
+    vi.stubEnv('GOOGLE_PRIVATE_KEY', 'fixture-key')
+    await expect(service.generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+
+    mocks.getAuthConfig.mockReturnValue({ ...emptyAuth, credentials: {} })
+    await expect(service.generateManualTitle(manualInput)).rejects.toThrow('no valid credentials')
+    mocks.getAuthConfig.mockReturnValue({
+      ...emptyAuth,
+      credentials: { client_email: 123, private_key: 'fixture-key' }
+    })
+    await expect(service.generateManualTitle(manualInput)).rejects.toThrow('no valid credentials')
+    mocks.getAuthConfig.mockReturnValue({
+      ...emptyAuth,
+      project: 'direct-project',
+      location: 'direct-location',
+      credentials: { client_email: 'fixture@example.test', private_key: 'fixture-key' }
+    })
+    await expect(service.generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+    expect(mocks.generateText.mock.calls.map(([request]) => request.uniqueModelId)).toEqual(
+      Array.from({ length: allowsApiKey ? 3 : 2 }, () => model.id)
+    )
+  })
+
+  describe('Vertex naming with a blank saved location', () => {
+    beforeEach(() => {
+      vi.stubEnv('MAIN_VITE_CHERRYAI_CLIENT_SECRET', undefined)
+      vi.stubEnv('GOOGLE_VERTEX_API_KEY', undefined)
+      vi.stubEnv('GOOGLE_VERTEX_PROJECT', undefined)
+    })
+
+    function useVertexCatalog(
+      adapterFamily: 'google-vertex' | 'google-vertex-anthropic',
+      apiModelId: string,
+      baseUrl: string | undefined,
+      project: string
+    ) {
+      const endpoint = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      const vertex = makeProvider({
+        id: 'vertex',
+        authType: 'iam-gcp',
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: { [endpoint]: { adapterFamily, baseUrl } }
+      })
+      const fallback = makeProvider({ id: 'fallback', apiKeys: enabledKeys })
+      const vertexModel = makeChatModel(vertex.id, apiModelId)
+      const fallbackModel = makeChatModel(fallback.id)
+      useCatalog([vertex, fallback], [vertexModel, fallbackModel])
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', vertexModel.id)
+      const auth: AuthConfig = {
+        type: 'iam-gcp',
+        project,
+        location: '',
+        credentials: { client_email: 'fixture@example.test', private_key: 'fixture-key' }
+      }
+      mocks.getAuthConfig.mockReturnValue(auth)
+      return { vertexModel, fallbackModel }
+    }
+
+    it('selects Vertex MaaS on a bare official host only when GOOGLE_VERTEX_LOCATION is unset (not empty)', async () => {
+      const { vertexModel: maasModel, fallbackModel } = useVertexCatalog(
+        'google-vertex',
+        'meta/llama-4-maas',
+        'https://aiplatform.googleapis.com',
+        'direct-project'
+      )
+      const service = createService()
+
+      vi.stubEnv('GOOGLE_VERTEX_LOCATION', undefined)
+      await expect(service.generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+      vi.stubEnv('GOOGLE_VERTEX_LOCATION', '')
+      await expect(service.generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+
+      expect(mocks.generateText.mock.calls.map(([request]) => request.uniqueModelId)).toEqual([
+        maasModel.id,
+        fallbackModel.id
+      ])
+    })
+
+    it.each([
+      [
+        'selects Vertex MaaS on the default endpoint when GOOGLE_VERTEX_LOCATION is unset',
+        'google-vertex',
+        'meta/llama-4-maas',
+        undefined,
+        'direct-project',
+        undefined,
+        true
+      ],
+      [
+        'skips Vertex MaaS when GOOGLE_VERTEX_LOCATION is whitespace-only',
+        'google-vertex',
+        'meta/llama-4-maas',
+        undefined,
+        'direct-project',
+        '   ',
+        false
+      ],
+      [
+        'skips Vertex MaaS on an explicit custom baseUrl when location is blank',
+        'google-vertex',
+        'meta/llama-4-maas',
+        'https://proxy.example.com/v1',
+        'direct-project',
+        undefined,
+        false
+      ],
+      [
+        'skips plain Vertex Gemini when location is blank and env is unset',
+        'google-vertex',
+        'gemini-2.5-pro',
+        undefined,
+        'direct-project',
+        undefined,
+        false
+      ],
+      [
+        'skips google-vertex-anthropic even for a MaaS-shaped model id without location',
+        'google-vertex-anthropic',
+        'meta/llama-4-maas',
+        undefined,
+        'direct-project',
+        undefined,
+        false
+      ],
+      [
+        'skips claude-prefixed MaaS-shaped model id without location',
+        'google-vertex',
+        'claude/test-maas',
+        undefined,
+        'direct-project',
+        undefined,
+        false
+      ],
+      [
+        'skips Vertex MaaS when project is missing even if location defaults to global',
+        'google-vertex',
+        'meta/llama-4-maas',
+        undefined,
+        '',
+        undefined,
+        false
+      ]
+    ] as const)('%s', async (_, adapterFamily, apiModelId, baseUrl, project, envLocation, selectsVertex) => {
+      vi.stubEnv('GOOGLE_VERTEX_LOCATION', envLocation)
+      const { vertexModel, fallbackModel } = useVertexCatalog(adapterFamily, apiModelId, baseUrl, project)
+
+      await expect(createService().generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+      expect(mocks.generateText).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ uniqueModelId: selectsVertex ? vertexModel.id : fallbackModel.id })
+      )
+    })
+  })
+
+  it('separates inherited Bedrock IAM and API-key credentials', async () => {
+    for (const key of ['AWS_REGION', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_BEARER_TOKEN_BEDROCK']) {
+      vi.stubEnv(key, '')
+    }
+    const endpoint = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    const provider = makeProvider({
+      id: 'custom-bedrock',
+      presetProviderId: 'aws-bedrock',
+      apiKeys: enabledKeys,
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { adapterFamily: 'bedrock' } }
+    })
+    const model = makeChatModel(provider.id)
+    useCatalog([provider], [model])
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', model.id)
+    const service = createService()
+    const regionOnly: AuthConfig = { type: 'iam-aws', region: 'us-east-1' }
+    mocks.getAuthConfig.mockReturnValue(regionOnly)
+    await expect(service.generateManualTitle(manualInput)).rejects.toThrow('no valid credentials')
+    expect(mocks.generateText).not.toHaveBeenCalled()
+
+    mocks.getAuthConfig.mockReturnValue({ ...regionOnly, accessKeyId: 'fixture-id', secretAccessKey: 'fixture-secret' })
+    await expect(service.generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+    mocks.getAuthConfig.mockReturnValue(regionOnly)
+    vi.stubEnv('AWS_BEARER_TOKEN_BEDROCK', 'fixture-bearer')
+    await expect(service.generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+    vi.stubEnv('AWS_BEARER_TOKEN_BEDROCK', '')
+
+    provider.apiKeys = []
+    mocks.getAuthConfig.mockReturnValue({ type: 'api-key-aws', region: 'us-east-1' })
+    await expect(service.generateManualTitle(manualInput)).rejects.toThrow('no valid credentials')
+    provider.apiKeys = enabledKeys
+    await expect(service.generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+    expect(mocks.generateText.mock.calls.map(([request]) => request.uniqueModelId)).toEqual([
+      model.id,
+      model.id,
+      model.id
+    ])
+  })
+
+  it.each([
+    ['B1-gate skips custom SigV4 with AWS_REGION unset', 'iam-aws', true, undefined, false],
+    ['B1-gate selects custom SigV4 with AWS_REGION explicitly empty', 'iam-aws', true, '', true],
+    ['B1-gate skips custom SigV4 with AWS_REGION whitespace only', 'iam-aws', true, '   ', false],
+    ['B5 skips API-key auth on the default endpoint without a region', 'api-key-aws', false, undefined, false],
+    ['B7 selects API-key auth on a custom endpoint without a region', 'api-key-aws', true, undefined, true]
+  ] as const)('%s', async (_, type, customEndpoint, envRegion, selectsBedrock) => {
+    vi.stubEnv('AWS_REGION', envRegion)
+    vi.stubEnv('AWS_BEARER_TOKEN_BEDROCK', undefined)
+    vi.stubEnv('AWS_ACCESS_KEY_ID', undefined)
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', undefined)
+    vi.stubEnv('MAIN_VITE_CHERRYAI_CLIENT_SECRET', undefined)
+    const auth: AuthConfig =
+      type === 'iam-aws'
+        ? { type, region: '', accessKeyId: 'fixture-id', secretAccessKey: 'fixture-secret' }
+        : { type, region: '' }
+    mocks.getAuthConfig.mockReturnValue(auth)
+
+    const endpoint = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    const bedrock = makeProvider({
+      id: 'custom-bedrock',
+      presetProviderId: 'aws-bedrock',
+      apiKeys: type === 'api-key-aws' ? enabledKeys : [],
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: {
+        [endpoint]: {
+          adapterFamily: 'bedrock',
+          baseUrl: customEndpoint ? 'https://bedrock-proxy.example.com' : undefined
+        }
+      }
+    })
+    const fallback = makeProvider({ id: 'fallback', apiKeys: enabledKeys })
+    const bedrockModel = makeChatModel(bedrock.id)
+    const fallbackModel = makeChatModel(fallback.id)
+    useCatalog([bedrock, fallback], [bedrockModel, fallbackModel])
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', bedrockModel.id)
+
+    await expect(createService().generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+    expect(mocks.generateText).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ uniqueModelId: selectsBedrock ? bedrockModel.id : fallbackModel.id })
+    )
+  })
+
+  it.each(['agent-only model', 'exhausted quota', 'selectable model'])(
+    'uses the signed-in Cherry Cloud model receipt for a %s',
+    async (availability) => {
+      const provider = makeProvider({ id: 'cherryai-subscription' })
+      const model = makeChatModel(provider.id)
+      useCatalog([provider], [model])
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', model.id)
+      mocks.getAccountReceipt.mockReturnValue({
+        status: { phase: 'signed-in' },
+        models: {
+          freshness: 'fresh',
+          value: {
+            availableModelIds: { agent: [model.id], general: availability === 'agent-only model' ? [] : [model.id] },
+            quotaExhaustedModelIds: availability === 'exhausted quota' ? [model.id] : []
+          }
+        }
+      })
+      if (availability === 'selectable model') {
+        await expect(createService().generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+        expect(mocks.generateText).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ uniqueModelId: model.id }))
+      } else {
+        await expect(createService().generateManualTitle(manualInput)).rejects.toThrow('No model is available')
+        expect(mocks.generateText).not.toHaveBeenCalled()
+      }
+      expect(mocks.getCloudStatus).not.toHaveBeenCalled()
+      expect(mocks.syncEntitledModelsIfStale).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    new ModelUnavailableError('Guest entitlement unavailable'),
+    new OAuthAuthenticationRequiredError('cherryai-subscription')
+  ])('continues after a runtime %s once per candidate and keeps the last real error', async (failure) => {
+    vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET', 'guest-secret')
+    const provider = makeProvider({ id: 'cherryai-subscription' })
+    const model = makeChatModel(provider.id)
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', model.id)
+    mocks.getAccountReceipt.mockReturnValue({ status: { phase: 'signed-out' }, models: { freshness: 'unknown' } })
+    useCatalog([provider, managedProvider], [model, managedModel])
+    mocks.generateText.mockRejectedValueOnce(failure)
+    await expect(createService().generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+    expect(mocks.generateText.mock.calls.map(([request]) => request.uniqueModelId)).toEqual([model.id, managedModel.id])
+
+    useCatalog([provider], [model])
+    mocks.generateText.mockClear().mockRejectedValueOnce(failure)
+    await expect(createService().generateManualTitle(manualInput)).rejects.toBe(failure)
+    expect(mocks.generateText.mock.calls.map(([request]) => request.uniqueModelId)).toEqual([model.id])
+  })
+
+  it('stops on an upstream error even with a usable fallback', async () => {
+    const failure = new Error('Invalid signature')
+    mocks.generateText.mockRejectedValueOnce(failure)
+    await expect(createService().generateManualTitle(manualInput)).rejects.toBe(failure)
+    expect(mocks.generateText).toHaveBeenCalledOnce()
+    expect(mocks.broadcastToType).not.toHaveBeenCalled()
   })
 
   it('uses the quick assistant model for normal chat summary naming', async () => {
@@ -195,6 +743,25 @@ describe('TopicNamingService', () => {
     })
   })
 
+  it('includes the provider response reason in the automatic naming failure toast', async () => {
+    const reason = 'The selected model is overloaded'
+    mocks.generateText.mockRejectedValueOnce(
+      new APICallError({
+        message: '{"error":"Service unavailable"}',
+        url: 'https://example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 503,
+        responseBody: JSON.stringify({ error: { message: reason } })
+      })
+    )
+
+    await autoName()
+
+    expect(mocks.broadcastToType).toHaveBeenCalledExactlyOnceWith(WindowType.Main, 'ai.topic.naming_failed', {
+      message: expect.stringContaining(reason)
+    })
+  })
+
   it('uses the chat default model when the quick model preference is empty', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', null)
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', 'anthropic::claude-3-haiku')
@@ -230,13 +797,12 @@ describe('TopicNamingService', () => {
       'Quick assistant model is not usable for topic naming; falling back to managed CherryAI default',
       { configured: 'bad-value' }
     )
+    expect(mocks.listProviders).not.toHaveBeenCalled()
   })
 
   it('falls back to the managed CherryAI default when the quick model no longer exists', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', 'ghost::missing')
-    mocks.getModelByKey.mockImplementation(() => {
-      throw new Error('missing model')
-    })
+    useCatalog([makeProvider({ id: 'ghost', apiKeys: enabledKeys }), managedProvider], [managedModel])
 
     await createService().maybeRenameFromConversationSummary('topic-1', undefined, 'message-1', {
       role: 'assistant',
@@ -669,7 +1235,10 @@ describe('TopicNamingService', () => {
 
   it('falls back when the quick model points to an external-CLI (agent-only) provider', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', 'claude-code::haiku')
-    mocks.getProviderByProviderId.mockReturnValue({ authMethods: ['external-cli'] })
+    useCatalog(
+      [makeProvider({ id: 'claude-code', authMethods: ['external-cli'] }), managedProvider],
+      [makeChatModel('claude-code', 'haiku'), managedModel]
+    )
     mocks.getSession.mockReturnValue({
       id: 'session-1',
       agentId: 'agent-1',
@@ -696,7 +1265,11 @@ describe('TopicNamingService', () => {
 
   it('uses an oauth login-based quick model (e.g. Codex/Grok) for topic naming', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', 'openai-codex::gpt-5')
-    mocks.getProviderByProviderId.mockReturnValue({ authMethods: ['oauth'] })
+    useCatalog(
+      [makeProvider({ id: 'openai-codex', authMethods: ['oauth'] }), managedProvider],
+      [makeChatModel('openai-codex', 'gpt-5'), managedModel]
+    )
+    mocks.getAuthConfig.mockReturnValue({ type: 'oauth', accessToken: 'fixture-token' })
 
     await createService().maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', {
       role: 'assistant',

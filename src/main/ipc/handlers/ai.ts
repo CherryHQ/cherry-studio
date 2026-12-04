@@ -26,6 +26,7 @@ import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/strea
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/codeCli'
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
+import { TopicNamingUnavailableError, topicNamingService } from '@main/services/TopicNamingService'
 import { PathStaleVersionError } from '@main/utils/file'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -225,6 +226,18 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
         ? application.get('AiService').runTextRequest(requestId, generate)
         : application.get('AiService').generateText(generate)
     })
+  },
+  'ai.topic.generate_title': async (input) => {
+    try {
+      return await topicNamingService.generateManualTitle(input)
+    } catch (error) {
+      if (error instanceof TopicNamingUnavailableError) {
+        throw new IpcError(aiErrorCodes.AI_REQUEST_FAILED, error.message)
+      }
+      return exposeAiError('ai.topic.generate_title', async () => {
+        throw error
+      })
+    }
   },
   'ai.profile_starters.generate': (input) =>
     exposeAiError('ai.profile_starters.generate', () => generateProfileStarters(input)),

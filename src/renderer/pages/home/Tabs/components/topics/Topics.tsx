@@ -66,7 +66,7 @@ import {
 } from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
 import type { Topic } from '@renderer/types/topic'
-import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
+import { generateTopicTitle } from '@renderer/utils/aiGeneration'
 import { getConversationListSortLocale } from '@renderer/utils/chat/conversationListSort'
 import { buildResourceListGroupDropAnchor, withSoleGroupLabelHidden } from '@renderer/utils/chat/resourceListBase'
 import {
@@ -658,7 +658,7 @@ export function Topics({
       startTopicRenaming(topic.id)
       let didPersistRename = false
       try {
-        const { text: summaryText, error: summaryError } = await fetchMessagesSummary({ messages })
+        const { text: summaryText, error: summaryError } = await generateTopicTitle({ messages })
         if (summaryText) {
           try {
             await updateTopic({ ...topic, name: summaryText, isNameManuallyEdited: false })

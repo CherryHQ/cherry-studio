@@ -10,7 +10,7 @@ import { ipcApi } from '@renderer/ipc'
 import type { AgentSessionExportOptions } from '@renderer/services/agentSessionExport'
 import { showImageActionFeedback } from '@renderer/services/imageActionFeedback'
 import { toast } from '@renderer/services/toast'
-import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
+import { generateTopicTitle } from '@renderer/utils/aiGeneration'
 import { getPrimarySessionWorkdir } from '@renderer/utils/chat/sessionListHelpers'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -49,7 +49,7 @@ export function useSessionItemMenuActions({
       const topicId = buildAgentSessionTopicId(session.id)
       startTopicRenaming(topicId)
       try {
-        const { text: summaryText, error: summaryError } = await fetchMessagesSummary({ messages })
+        const { text: summaryText, error: summaryError } = await generateTopicTitle({ messages })
         if (summaryText) {
           await updateSession(
             { id: session.id, name: summaryText, isNameManuallyEdited: false },
