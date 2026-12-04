@@ -151,15 +151,11 @@ describe('agent session message part migration', () => {
     const migratedContext = dbh.sqlite
       .prepare('SELECT id, native_thread_id FROM agent_session_context WHERE session_id = ?')
       .all(sessionId) as Array<{ id: string; native_thread_id: string | null }>
-    expect(migratedContext).toEqual([{ id: expect.any(String), native_thread_id: assistantMetadata.nativeSessionId }])
-    const migratedCheckpoints = (
-      dbh.sqlite
-        .prepare('SELECT context_id, checkpoint FROM agent_session_context_checkpoint WHERE message_id = ?')
-        .all(assistantId) as Array<{ context_id: string; checkpoint: string }>
-    ).map((row) => ({ context_id: row.context_id, checkpoint: JSON.parse(row.checkpoint) }))
-    expect(migratedCheckpoints).toEqual([
-      { context_id: migratedContext[0].id, checkpoint: assistantMetadata.runtimeAnchor }
-    ])
+    expect(migratedContext).toEqual([])
+    const migratedCheckpoints = dbh.sqlite
+      .prepare('SELECT context_id, checkpoint FROM agent_session_context_checkpoint WHERE message_id = ?')
+      .all(assistantId)
+    expect(migratedCheckpoints).toEqual([])
     expect(ftsIds('alphaneedle')).toEqual([userId])
     expect(ftsIds('second answer')).toEqual([assistantId])
     expect(ftsIds('hiddenthought')).toEqual([])

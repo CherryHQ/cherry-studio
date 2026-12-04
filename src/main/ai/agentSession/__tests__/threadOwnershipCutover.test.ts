@@ -520,10 +520,11 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
         applyMigrations(db, resolveMigrationsPath())
         const msg = db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, 'm-u-1')).get()
         expect(msg).toBeDefined()
+        expect(msg?.contextId).toBeNull()
         if (baseline === '0043_agent_session_head_recovery') {
           expect(
-            db.select().from(agentSessionContextTable).where(eq(agentSessionContextTable.id, 'ctx-u')).get()?.status
-          ).toBe('reclaimable')
+            db.select().from(agentSessionContextTable).where(eq(agentSessionContextTable.id, 'ctx-u')).get()
+          ).toBeUndefined()
         }
       } finally {
         sqlite.close()

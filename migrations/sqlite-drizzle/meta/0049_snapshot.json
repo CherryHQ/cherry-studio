@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "af00de53-d47e-4ee8-8a11-0b5b0e47fdeb",
+  "id": "8b0da1c6-2a7a-4f74-ab7c-50298fd1cf2b",
   "prevId": "a99f2357-77cf-4a72-810d-c9f61827c376",
   "tables": {
     "agent": {
@@ -1356,7 +1356,7 @@
       "checkConstraints": {
         "agent_session_context_runtime_kind_check": {
           "name": "agent_session_context_runtime_kind_check",
-          "value": "\"agent_session_context\".\"runtime_kind\" IN ('pi-durable', 'claude-code', 'local', 'pi')"
+          "value": "\"agent_session_context\".\"runtime_kind\" IN ('pi-durable', 'claude-code', 'local')"
         },
         "agent_session_context_status_check": {
           "name": "agent_session_context_status_check",
@@ -7507,13 +7507,6 @@
         },
         "reasoning": {
           "name": "reasoning",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "reported_reasoning": {
-          "name": "reported_reasoning",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
