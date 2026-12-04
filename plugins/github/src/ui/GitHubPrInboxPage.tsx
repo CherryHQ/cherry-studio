@@ -955,8 +955,9 @@ export function GitHubPrInboxPage() {
 
   const effectiveMergeMethod: PrMergeMethod = useMemo(() => {
     if (!activeDetail) return mergeMethod
-    if (activeDetail.allowedMergeMethods.includes(mergeMethod)) return mergeMethod
-    return activeDetail.allowedMergeMethods[0] ?? mergeMethod
+    const allowed = activeDetail.allowedMergeMethods ?? []
+    if (allowed.length === 0 || allowed.includes(mergeMethod)) return mergeMethod
+    return allowed[0] ?? mergeMethod
   }, [activeDetail, mergeMethod])
 
   const mergeBlockReason = useMemo(() => {
