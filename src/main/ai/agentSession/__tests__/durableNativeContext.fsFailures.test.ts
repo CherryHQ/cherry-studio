@@ -213,7 +213,7 @@ describe('durable publication and recovery filesystem handling', () => {
     }
   )
 
-  it('reuses a valid creating store and replaces empty or unmarked creating residue', async () => {
+  it('reuses a valid creating store and leaves unmarked creating residue untouched for rebuild', async () => {
     await createDurableBackend(backend.id)
     const winner = join(directory, 'winner.sqlite')
     fs.renameSync(target, winner)
@@ -231,7 +231,7 @@ describe('durable publication and recovery filesystem handling', () => {
     expect(contexts.durableStore(backend.id).state).toBe('bound')
     expect(fs.readFileSync(target)).toEqual(bytes)
 
-    // Unmarked residue while still in `creating` is replaced cleanly instead of wedging the branch.
+    // Unmarked residue while still in `creating` is left untouched on disk and triggers rebuild with a new file.
     dbh.db
       .update(agentDurableStoreTable)
       .set({ state: 'creating' })
@@ -240,15 +240,23 @@ describe('durable publication and recovery filesystem handling', () => {
     fs.rmSync(target)
     const unmarked = await openNodeSqliteStorage(target)
     await unmarked.close(BACKGROUND_CONTEXT)
+    const residueBytes = fs.readFileSync(target)
 
-    const replaced = await prepareDurableRoot(contextId)
-    if ('status' in replaced) throw new Error(replaced.reason)
+    await expect(prepareDurableRoot(contextId)).resolves.toMatchObject({
+      status: 'native-context-unavailable',
+      reason: 'Durable store path has unusable residue'
+    })
+    expect(fs.readFileSync(target)).toEqual(residueBytes)
+
+    const replacement = prepareDurableBranch(contexts.context(contextId).sessionId, undefined, contextId)
+    const rebuilt = await prepareDurableRoot(replacement.id)
+    if ('status' in rebuilt) throw new Error(rebuilt.reason)
     try {
-      expect(contexts.durableStore(backend.id).state).toBe('bound')
-      const reopened = await reconcileDurableBackend(backend.id)
+      expect(contexts.durableStore(replacement.durableStoreId!).state).toBe('bound')
+      const reopened = await reconcileDurableBackend(replacement.durableStoreId!)
       await reopened.close(BACKGROUND_CONTEXT)
     } finally {
-      await replaced.storage.close(BACKGROUND_CONTEXT)
+      await rebuilt.storage.close(BACKGROUND_CONTEXT)
     }
   })
 
@@ -266,7 +274,7 @@ describe('durable publication and recovery filesystem handling', () => {
     })
   })
 
-  it('clears stale WAL sidecars at the target path so publishing a new store never replays an old identity', async () => {
+  it('preserves stale WAL sidecars at the target path and rebuilds onto a fresh store', async () => {
     const oldStorage = await openNodeSqliteStorage(target)
     const oldSession = createSession(oldStorage)
     const backendDocument = defineDoc({
@@ -292,9 +300,33 @@ describe('durable publication and recovery filesystem handling', () => {
     fs.writeFileSync(`${target}-wal`, walBytes)
     if (shmBytes) fs.writeFileSync(`${target}-shm`, shmBytes)
 
-    await createDurableBackend(backend.id)
-    const reopened = await openDurableStorage(contexts.durableStore(backend.id))
-    await reopened.close(BACKGROUND_CONTEXT)
+    const directFailure = await createDurableBackend(backend.id).catch((err: unknown) => err)
+    expect(serializeError(directFailure)).toMatchObject({
+      message: `Could not initialize the work session database at "${target}"`,
+      cause: expect.stringContaining('EEXIST'),
+      i18nKey: 'durable_storage_failed'
+    })
+    expect(fs.readFileSync(`${target}-wal`)).toEqual(walBytes)
+
+    await expect(prepareDurableRoot(contextId)).resolves.toMatchObject({
+      status: 'native-context-unavailable',
+      reason: 'Durable store path has stale sidecars'
+    })
+    expect(fs.readFileSync(`${target}-wal`)).toEqual(walBytes)
+
+    const replacement = prepareDurableBranch(contexts.context(contextId).sessionId, undefined, contextId)
+    const rebuilt = await prepareDurableRoot(replacement.id)
+    if ('status' in rebuilt) throw new Error(rebuilt.reason)
+    try {
+      const replacementStore = contexts.durableStore(replacement.durableStoreId!)
+      expect(replacementStore.state).toBe('bound')
+      expect(replacementStore.fileName).not.toBe(backend.fileName)
+      const reopened = await openDurableStorage(replacementStore)
+      await reopened.close(BACKGROUND_CONTEXT)
+    } finally {
+      await rebuilt.storage.close(BACKGROUND_CONTEXT)
+    }
+    expect(fs.readFileSync(`${target}-wal`)).toEqual(walBytes)
   })
 
   it('distinguishes missing, non-file, present, and inaccessible states in probeDurableStoreFile', () => {

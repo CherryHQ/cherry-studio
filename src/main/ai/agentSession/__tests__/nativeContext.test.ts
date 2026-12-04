@@ -256,7 +256,7 @@ describe('native context storage and reconciliation', () => {
   )
 
   it.each(['empty', 'unmarked', 'foreign'] as const)(
-    'replaces unusable %s residue during Durable creation retry',
+    'preserves unusable %s residue and marks the creating branch unavailable for rebuild',
     async (kind) => {
       const intent = prepareDurableBranch(sessionId)
       const backend = contexts.durableStore(intent.durableStoreId!)
@@ -270,15 +270,24 @@ describe('native context storage and reconciliation', () => {
         const other = await createDurableBackend()
         copyFileSync(application.getPath('feature.agents.durable.stores', other.fileName), path)
       }
-      const root = await prepareDurableRoot(intent.id)
+      const before = readFileSync(path)
+      await expect(prepareDurableRoot(intent.id)).resolves.toMatchObject({
+        status: 'native-context-unavailable',
+        reason: 'Durable store path has unusable residue'
+      })
+      expect(readFileSync(path)).toEqual(before)
+      expect(contexts.durableStore(backend.id).state).toBe('creating')
+
+      const replacement = prepareDurableBranch(sessionId, undefined, intent.id)
+      const root = await prepareDurableRoot(replacement.id)
       if ('status' in root) throw new Error(root.reason)
       try {
-        expect(contexts.durableStore(backend.id).state).toBe('bound')
+        expect(contexts.durableStore(replacement.durableStoreId!).state).toBe('bound')
         expect((await root.storage.scanConversations({}, 10, undefined, BACKGROUND_CONTEXT)).items).toEqual([])
       } finally {
         await root.storage.close(BACKGROUND_CONTEXT)
       }
-      const reopened = await openDurableStorage(contexts.durableStore(backend.id))
+      const reopened = await openDurableStorage(contexts.durableStore(replacement.durableStoreId!))
       await reopened.close(BACKGROUND_CONTEXT)
     }
   )

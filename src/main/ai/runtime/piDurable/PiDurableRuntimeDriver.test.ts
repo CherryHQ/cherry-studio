@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import * as fsPromises from 'node:fs/promises'
+import fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -12,14 +12,16 @@ const mocks = vi.hoisted(() => ({
   workspace: vi.fn(),
   openDurableStorage: vi.fn(),
   probeDurableStoreFile: vi.fn(() => 'present'),
+  isNativeStoreDefectError: vi.fn(() => false),
   durableStore: vi.fn(),
   isDurableStoreClaimed: vi.fn(() => false),
   markDurableStoreRecoveryCheck: vi.fn(),
   hasPendingRestore: vi.fn(() => false)
 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
-  const actual = await importOriginal<typeof fsPromises>()
-  return { ...actual, default: { ...actual, lstat: vi.fn(actual.lstat), unlink: vi.fn(actual.unlink) } }
+  const actual = await importOriginal<typeof fs>()
+  const mocked = { ...actual, lstat: vi.fn(actual.lstat), unlink: vi.fn(actual.unlink) }
+  return { ...mocked, default: mocked }
 })
 vi.mock('@application', () => ({ application: { getPath: vi.fn() } }))
 vi.mock('@data/db/restore/restoreJournal', () => ({ hasPendingRestore: mocks.hasPendingRestore }))
@@ -33,7 +35,8 @@ vi.mock('@data/services/AgentSessionContextService', () => ({
 }))
 vi.mock('@main/ai/agentSession/durableNativeContext', () => ({
   openDurableStorage: mocks.openDurableStorage,
-  probeDurableStoreFile: mocks.probeDurableStoreFile
+  probeDurableStoreFile: mocks.probeDurableStoreFile,
+  isNativeStoreDefectError: mocks.isNativeStoreDefectError
 }))
 vi.mock('../agentSessionWorkspace', () => ({ prepareAgentSessionWorkspaceDirectory: mocks.workspace }))
 vi.mock('./DurableBackend', () => ({ DurableBackend: {} }))
@@ -142,10 +145,10 @@ describe('Pi Durable missing-store bypass guards', () => {
     vi.mocked(application.getPath).mockReturnValue(filePath)
     mocks.durableStore.mockReturnValue({ ...store, needsRecoveryCheck: false })
 
-    const actual = await vi.importActual<typeof fsPromises>('node:fs/promises')
+    const actual = await vi.importActual<typeof fs>('node:fs/promises')
     let pendingRestore = false
     mocks.hasPendingRestore.mockImplementation(() => pendingRestore)
-    vi.mocked(fsPromises.default.lstat).mockImplementation(async (target) => {
+    vi.mocked(fs.lstat).mockImplementation(async (target) => {
       const stat = await actual.lstat(target)
       if (String(target) === filePath) pendingRestore = true
       return stat
@@ -154,7 +157,7 @@ describe('Pi Durable missing-store bypass guards', () => {
     try {
       const driver = new PiDurableRuntimeDriver()
       await expect(driver.reclaimDurableBackend('store-1')).resolves.toEqual([])
-      expect(vi.mocked(fsPromises.default.unlink)).not.toHaveBeenCalled()
+      expect(vi.mocked(fs.unlink)).not.toHaveBeenCalled()
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

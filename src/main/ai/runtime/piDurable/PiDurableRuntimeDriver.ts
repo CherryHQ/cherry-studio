@@ -13,7 +13,11 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
-import { openDurableStorage, probeDurableStoreFile } from '@main/ai/agentSession/durableNativeContext'
+import {
+  isNativeStoreDefectError,
+  openDurableStorage,
+  probeDurableStoreFile
+} from '@main/ai/agentSession/durableNativeContext'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { SequencerByKey } from '@shared/utils/async'
 
@@ -283,6 +287,16 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
         if (storage) {
           try {
             await this.recoverProjections(store, storage, () => true, { context: current, inputIds })
+          } catch (error) {
+            if (isNativeStoreDefectError(error)) {
+              logger.warn('Durable store failed staged follow-up recovery; marking context unavailable for rebuild', {
+                contextId: current.id,
+                durableStoreId: storeId,
+                error
+              })
+              return unavailableNativeContext(current, 'Durable store is corrupted or invalid')
+            }
+            throw error
           } finally {
             await storage.close(BACKGROUND_CONTEXT)
           }

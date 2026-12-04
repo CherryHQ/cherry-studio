@@ -607,6 +607,57 @@ describe('desktop Pi Durable connection', () => {
     }
   )
 
+  it('rebuilds when staged follow-up recovery hits a missing submissions table', async () => {
+    runtimeDriverRegistry.register(driver)
+    const first = await connect()
+    await first.connection.send({ message: message('Remember the green notebook') })
+    const answer = await savedAnswer(first)
+    const context = contexts.context(first.connection.contextId!)
+    const staged = messages.saveMessage({
+      sessionId: input.sessionId,
+      stageFollowup: true,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'staged followup' }] } }
+    })
+    messages.bindInputContextTx(dbh.db, input.sessionId, staged.id, context.id)
+    await first.connection.close()
+
+    const path = application.getPath(
+      'feature.agents.durable.stores',
+      contexts.durableStore(context.durableStoreId!).fileName
+    )
+    const db = new DatabaseSync(path)
+    try {
+      db.exec('DROP TABLE submissions')
+    } finally {
+      db.close()
+    }
+
+    messages.selectBranch(input.sessionId, answer.id)
+    input.branchHead = answer.id
+    await expect(driver.connect(input)).rejects.toThrow('Durable store is corrupted or invalid')
+    input.headless = false
+    setScript([assistantReply('Recovered after missing submissions')])
+    const recovered = await connect()
+    expect(recovered.connection.contextId).not.toBe(first.connection.contextId)
+    await recovered.connection.close()
+  })
+
+  it('does not detach or rebuild a healthy durable context when main-DB preparation fails with no such table', async () => {
+    const first = await connect()
+    await first.connection.send({ message: message('Remember the silver notebook') })
+    const answer = await savedAnswer(first)
+    const healthyContextId = first.connection.contextId!
+    await first.connection.close()
+
+    mocks.capture.mockRejectedValueOnce(new Error('no such table: providers'))
+
+    messages.selectBranch(input.sessionId, answer.id)
+    input.branchHead = answer.id
+    input.headless = false
+    await expect(driver.connect(input)).rejects.toThrow('no such table: providers')
+    expect(contexts.context(healthyContextId).status).toBe('active')
+  })
+
   it.each([false, true])('materializes the captured model name for headless=%s', async (headless) => {
     const { buildAgentPrompt } = await vi.importActual<typeof AgentPrompt>('@main/ai/agents/prompt/buildAgentPrompt')
     mocks.prompt.mockImplementation(buildAgentPrompt)
