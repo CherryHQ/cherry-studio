@@ -72,11 +72,11 @@ const FALLBACK_CALL_OPTION_KEYS = [
 ] as const satisfies readonly (keyof AgentOptions & keyof FallbackCallOptions)[]
 
 /** Lifts the per-fallback call-option overrides from a fallback's resolved `AgentOptions`. */
-function pickFallbackCallOptions(options: AgentOptions): FallbackCallOptions | undefined {
-  const entries = FALLBACK_CALL_OPTION_KEYS.flatMap((key) =>
-    options[key] === undefined ? [] : ([[key, options[key]]] as const)
-  )
-  return entries.length > 0 ? Object.fromEntries(entries) : undefined
+function pickFallbackCallOptions(options: AgentOptions): FallbackCallOptions {
+  return {
+    ...Object.fromEntries(FALLBACK_CALL_OPTION_KEYS.map((key) => [key, options[key]])),
+    providerOptions: options.providerOptions ?? {}
+  }
 }
 
 export function buildFallbackModels(args: BuildFallbackModelsArgs): FallbackResolver[] {
