@@ -230,14 +230,8 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
         await expect(list).not.toHaveAttribute('inert', '')
         return list
       }
-      const rowFor = (list: Locator, text: string) => {
-        // Keep the row inside the visible dock; ancestor traversal can escape into the composer.
-        return list
-          .locator('div')
-          .filter({ has: page.getByText(text, { exact: true }) })
-          .filter({ has: page.getByRole('button', { name: 'Edit', exact: true }) })
-          .last()
-      }
+      // Rows have no Edit button while editing, so it cannot anchor the row.
+      const rowFor = (list: Locator, text: string) => list.getByText(text, { exact: true }).locator('..').locator('..')
       const editRow = async (list: Locator, text: string) => {
         const row = rowFor(list, text)
         await row.hover()
@@ -255,8 +249,8 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
       await expect(rowFor(remaining, b).getByText('Editing', { exact: true })).toHaveCount(0)
       await editor.fill(editedA)
       await expect(editor).toHaveText(editedA)
-      await editRow(remaining, b)
       if (variant === 'Work Agent') {
+        await expect(rowFor(remaining, b).getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
         await expect(editor, 'Native Edit B must leave the A draft unchanged').toHaveText(editedA)
         await expect(rowFor(remaining, oldA).getByText('Editing', { exact: true })).toHaveCount(1)
         await expect(rowFor(remaining, oldA).getByText('Editing', { exact: true })).toBeVisible()
@@ -280,6 +274,8 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
         await expect(cancelled.getByText(oldA, { exact: true })).toHaveCount(0)
         await expect(cancelled.getByText('Editing', { exact: true })).toHaveCount(0)
         await editRow(cancelled, b)
+      } else {
+        await editRow(remaining, b)
       }
       await screenshot('queued-edit-next-target.png')
       const returned = await listFor(2)
