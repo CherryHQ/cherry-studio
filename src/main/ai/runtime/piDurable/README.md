@@ -45,7 +45,7 @@ transaction, without opening native storage. `durableNativeContext.ts` resolves
 backend files through the central path registry. Its strict loader verifies native
 identity without changing Cherry's binding state; explicit recovery confirms the
 corresponding database binding.
-`agent_runtime_backend` and `agent_session_context` bind product sessions to native
+`agent_durable_store` and `agent_session_context` bind product sessions to native
 SQLite storage and conversations. Native backend and conversation markers repair an
 interrupted association write without guessing by history or replacing a missing store.
 Creation initializes and closes a private staging store before exclusively publishing
@@ -161,7 +161,7 @@ Native fork creation and its new product-context identity commit together. The o
 
 ## Verification
 
-`PiDurableRuntimeConnection.test.ts` uses the real runtime and SQLite with a scripted
+`PiDurableRuntimeConnection.native.test.ts` uses the real runtime and SQLite with a scripted
 provider. It covers approved argument edits, question answers, incremental output,
 native identity on reopen, independent background output and continuation, late steer
 attribution, repeated snapshots, the difference between stop and shutdown, Stop without

@@ -99,9 +99,10 @@ user. Pi and Durable provide a static command entry; Claude uses its live SDK
 catalog. Draft keywords and the input placeholder do not suggest modes.
 
 At the start of an Agent draft, type a slash-command prefix to complete its name.
-Command-name candidates display the session catalog's description, including for
-skills the active harness exposes as slash commands. The Skills picker shows
-the descriptions supplied by Cherry-managed skills.
+Command-name candidates display the session catalog's description. Candidates the
+runtime identifies as Skills use the Skill icon and insert a removable Skill token.
+The token preserves the original invocation in the submitted text. The Skills
+picker shows the descriptions supplied by Cherry-managed skills.
 A space after an exact command shows any first-argument candidates declared by
 the active runtime. Tab, Enter, or clicking a highlighted candidate fills the
 draft. Use the ordinary send action to run it. Escape closes the suggestions
@@ -185,16 +186,12 @@ assistant and endpoint limits itself and uses the largest reservation across a m
 in-loop hook additionally sees the call override. Neither compaction path passes the custom output
 parameter.
 
-Turn-start compaction estimates the history selected for replay, including the effective summary.
-The estimate includes locally extracted attachment text within its inline cap and shapes cached
-MCP results for the selected model and endpoint. If an image requires OCR, the estimate is
-unavailable before dispatch and compaction can still run in the request loop.
-In-loop compaction estimates the candidate prompt and includes assembled system instructions and
-the available active tool definitions. The composer meter estimates the selected path and assistant
-prompt before dispatch. It can omit draft content and request-time tool or system additions.
-Provider usage continues to describe consumption and does not drive any of these estimates.
+The composer shows the context count saved on the active assistant reply when
+the count and model window are available. Turn-start compaction uses the latest
+saved count on the served path and estimates any newer messages. If the served
+path has no saved count, it estimates the full served history.
 
-Proactive compaction is attempted only when estimated input is **strictly greater** than
+Proactive compaction is attempted only when estimated history is **strictly greater** than
 `trigger`, with context building and compression enabled and a compression model
 resolved. The kept-recent fraction is `0.375` in `src/main/ai/constants.ts`.
 `model.maxInputTokens` is not an input to these formulas; filling it alone does not
@@ -206,9 +203,7 @@ empty, or summarization throws, the turn-start durable-compaction stage serves t
 history unchanged. In the unresolved-model case, with context building and compression enabled and
 a known request-model window, request construction still installs the sliding-window fallback
 (`contextBuild.ts`); over-budget history may therefore lose its oldest turns before reaching
-the provider. This fallback estimates the current history after tool-output truncation and deducts
-requested output, the system prompt, and active tool definitions from the window. An in-loop
-summarization failure stops further in-loop compaction for that request and
+the provider. An in-loop summarization failure stops further in-loop compaction for that request and
 lets it continue. A finite `max_messages` also short-circuits turn-start durable compaction: the window
 is computed over raw rows without applying existing compaction summaries, so the two settings do not
 compose, although the in-loop hook can still run.

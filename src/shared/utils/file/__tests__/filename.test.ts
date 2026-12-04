@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest'
 
-import { sanitizeFilename, validateFileName } from '../filename'
+import { isValidPosixFileName, isValidWindowsFileName, sanitizeFilename, validateFileName } from '../filename'
+
+describe('Windows device names with superscript digits', () => {
+  it.each(['COM¹', 'COM²', 'COM³', 'LPT¹', 'LPT²', 'LPT³'])('recognizes %s with an extension', (device) => {
+    const name = `${device}.txt`
+
+    expect(isValidWindowsFileName(name)).toBe(false)
+    expect(validateFileName(name, 'win32').valid).toBe(false)
+    expect(isValidPosixFileName(name)).toBe(true)
+    expect(sanitizeFilename(name)).toBe('_.txt')
+  })
+
+  it('preserves a name when a superscript digit is outside the reserved set', () => {
+    expect(validateFileName('COM⁴.txt', 'win32').valid).toBe(true)
+    expect(sanitizeFilename('COM⁴.txt')).toBe('COM⁴.txt')
+  })
+})
 
 describe('sanitizeFilename', () => {
   it('replaces forbidden characters with underscore by default', () => {

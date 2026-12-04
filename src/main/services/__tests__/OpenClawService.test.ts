@@ -6,6 +6,7 @@ import { resolve as resolvePath } from 'node:path'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -1556,6 +1557,96 @@ describe('OpenClawService gateway status state machine', () => {
         OPENCLAW_NO_AUTO_UPDATE: '1'
       })
       expect(shellEnv).toEqual(sourceSnapshot)
+    })
+
+    async function startSpawnedGateway(health: 'healthy' | 'unhealthy') {
+      const child = Object.assign(createSpawnChild(), {
+        exitCode: null as number | null,
+        signalCode: null as NodeJS.Signals | null
+      })
+      startAndWaitSpy.mockRestore()
+      crossPlatformSpawnMock.mockReturnValue(child)
+      vi.spyOn(service as any, 'checkGatewayHealthWithError').mockResolvedValue({ status: health, error: 'refused' })
+      vi.useFakeTimers()
+      const started: Promise<void> = (service as any).startAndWaitForGateway(resolvePath('/usr/local/bin/openclaw'), {})
+      return { child, started }
+    }
+
+    function gatewayExitWarnings() {
+      return mockMainLoggerService.warn.mock.calls.filter(
+        ([message]) => message === 'OpenClaw gateway exited unexpectedly'
+      )
+    }
+
+    it('reports the stderr of a gateway that crashes before becoming healthy', async () => {
+      const { child, started } = await startSpawnedGateway('unhealthy')
+      const failure = expect(started).rejects.toThrow('Error: missing gateway.mode')
+
+      child.stderr.write('Error: missing gateway.mode\n')
+      await vi.advanceTimersByTimeAsync(0)
+      child.emit('exit', 1, null)
+      await vi.advanceTimersByTimeAsync(1000)
+
+      await failure
+    })
+
+    it.each([
+      ['succeeds', async () => {}],
+      [
+        'fails',
+        async () => {
+          throw new Error('taskkill failed')
+        }
+      ]
+    ])(
+      'terminates a gateway that never became healthy and keeps the timeout error when the kill %s',
+      async (_, kill) => {
+        const { child, started } = await startSpawnedGateway('unhealthy')
+        terminateProcessTreeMock.mockImplementation(kill)
+        const failure = expect(started).rejects.toThrow('Gateway failed to start within')
+
+        await vi.advanceTimersByTimeAsync(60_000)
+
+        await failure
+        expect(terminateProcessTreeMock).toHaveBeenCalledWith(child, true, 'OpenClaw gateway')
+      }
+    )
+
+    it('logs the recent output of a running gateway that exits on its own, without retaining all of it', async () => {
+      const { child, started } = await startSpawnedGateway('healthy')
+      await vi.advanceTimersByTimeAsync(1000)
+      await started
+      mockMainLoggerService.warn.mockClear()
+
+      child.stdout.write('request handled\n'.repeat(100_000))
+      child.stderr.write('Error: gateway ran out of memory\n')
+      await vi.advanceTimersByTimeAsync(0)
+      child.emit('exit', 1, null)
+      child.emit('close', 1, null)
+
+      const [[, context]] = gatewayExitWarnings()
+      expect(context).toMatchObject({ code: 1, signal: null })
+      expect(context.stderr).toContain('Error: gateway ran out of memory')
+      expect(context.stdout).toContain('request handled')
+      expect(context.stdout.length).toBeLessThan(16 * 1024)
+    })
+
+    it('does not report a gateway that Cherry stopped as an unexpected exit', async () => {
+      const { child, started } = await startSpawnedGateway('healthy')
+      await vi.advanceTimersByTimeAsync(1000)
+      await started
+      mockMainLoggerService.warn.mockClear()
+      checkPortOpenSpy.mockResolvedValue(false)
+      terminateProcessTreeMock.mockImplementation(async () => {
+        child.signalCode = 'SIGKILL'
+        child.emit('exit', null, 'SIGKILL')
+        child.emit('close', null, 'SIGKILL')
+      })
+
+      await expect(service.stopGateway()).resolves.toEqual({ success: true })
+
+      expect(terminateProcessTreeMock).toHaveBeenCalledWith(child, true, 'OpenClaw gateway')
+      expect(gatewayExitWarnings()).toEqual([])
     })
 
     it('reuses a healthy externally started gateway', async () => {

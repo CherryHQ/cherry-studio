@@ -10,7 +10,7 @@ import { readAppliedChain } from '@data/db/restore/appliedChain'
 const migrationsFolder = resolve('migrations/sqlite-drizzle')
 
 describe('reported reasoning migration from populated provider storage', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0045_reported_reasoning' })
+  const dbh = setupTestDatabase({ beforeMigration: '0049_reported_reasoning' })
 
   it('preserves saved models, adds native reports, and keeps a restorable chain', () => {
     dbh.sqlite.exec(`
