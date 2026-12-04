@@ -28,7 +28,7 @@ import {
   X,
   XCircle
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import {
@@ -212,7 +212,9 @@ export function GitHubPrInboxPage() {
   const [auth, setAuth] = useState<GhAuthStatus | null>(null)
   const [inbox, setInbox] = useState<AccountPullRequestInbox | null>(null)
   const [loadingList, setLoadingList] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [listError, setListError] = useState<string | null>(null)
+  const activeCacheKeyRef = useRef('')
 
   // Left-pane filters
   const [searchInput, setSearchInput] = useState('')
@@ -278,6 +280,8 @@ export function GitHubPrInboxPage() {
         checks: clientFilters.checks,
         limit: 30
       })
+      activeCacheKeyRef.current = cacheKey
+      setLoadingMore(false)
       const cached = force ? null : prInboxCache.get(cacheKey)
       const authCached = force ? null : authStatusCache.get('default')
 
@@ -368,6 +372,82 @@ export function GitHubPrInboxPage() {
       stateFilter
     ]
   )
+
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMore || loadingList || !inbox?.hasNextPage || !inbox.endCursor) return
+    const activeCursor = inbox.endCursor
+    const cacheKey = prInboxCacheKey({
+      query: debouncedQuery,
+      filter,
+      state: stateFilter,
+      sort,
+      repo: clientFilters.repo,
+      author: clientFilters.author,
+      labels: clientFilters.labels,
+      draft: clientFilters.draft,
+      review: clientFilters.review,
+      checks: clientFilters.checks,
+      limit: 30
+    })
+    setLoadingMore(true)
+    setListError(null)
+    try {
+      const page = await client.inbox.list({
+        query: debouncedQuery || undefined,
+        filter,
+        state: stateFilter,
+        sort,
+        repo: clientFilters.repo,
+        author: clientFilters.author,
+        labels: clientFilters.labels.length > 0 ? [...clientFilters.labels] : undefined,
+        draft: clientFilters.draft,
+        review: clientFilters.review,
+        checks: clientFilters.checks,
+        limit: 30,
+        cursor: activeCursor
+      })
+      if (activeCacheKeyRef.current !== cacheKey) return
+      const seen = new Set(inbox.items.map((item) => prTabKey(item.owner, item.repo, item.number)))
+      const mergedItems = [...inbox.items]
+      for (const item of page.items) {
+        const key = prTabKey(item.owner, item.repo, item.number)
+        if (!seen.has(key)) {
+          seen.add(key)
+          mergedItems.push(item)
+        }
+      }
+      const merged: AccountPullRequestInbox = {
+        ...inbox,
+        repositories: [...new Set([...inbox.repositories, ...page.repositories])],
+        items: mergedItems,
+        totalCount: page.totalCount ?? inbox.totalCount,
+        hasNextPage: page.hasNextPage,
+        endCursor: page.endCursor
+      }
+      setInbox(merged)
+      prInboxCache.set(cacheKey, merged, { persist: !debouncedQuery })
+      setKnownRepos((reposPrev) => mergeKnownRepos(reposPrev, merged))
+    } catch (err) {
+      setListError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [
+    client,
+    clientFilters.author,
+    clientFilters.checks,
+    clientFilters.draft,
+    clientFilters.labels,
+    clientFilters.repo,
+    clientFilters.review,
+    debouncedQuery,
+    filter,
+    inbox,
+    loadingList,
+    loadingMore,
+    sort,
+    stateFilter
+  ])
 
   useEffect(() => {
     void loadInbox()
@@ -901,16 +981,47 @@ export function GitHubPrInboxPage() {
                 t={t}
               />
 
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 gap-1 px-2 text-xs"
-                onClick={() => setViewMode((v) => (v === 'grouped' ? 'flat' : 'grouped'))}>
-                <LayoutList className="size-3" />
-                <span>{t(VIEW_LABEL_KEYS[viewMode])}</span>
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+                    <LayoutList className="size-3" />
+                    <span>{t(VIEW_LABEL_KEYS[viewMode])}</span>
+                    <ChevronDown className="size-3 opacity-60" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => setViewMode('grouped')} className="gap-2">
+                    <span
+                      className={`size-1.5 rounded-full ${viewMode === 'grouped' ? 'bg-primary' : 'bg-transparent'}`}
+                    />
+                    <span>{t('inbox.view.grouped_label')}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setViewMode('flat')} className="gap-2">
+                    <span
+                      className={`size-1.5 rounded-full ${viewMode === 'flat' ? 'bg-primary' : 'bg-transparent'}`}
+                    />
+                    <span>{t('inbox.view.flat_label')}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
+
+            {inbox?.totalCount !== undefined && (
+              <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle/40 px-3 py-1.5 text-[11px] text-muted-foreground">
+                <span className="tabular-nums">
+                  {t('inbox.loaded_summary', {
+                    loaded: filteredItems.length,
+                    total: inbox.totalCount.toLocaleString()
+                  })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setViewMode((v) => (v === 'grouped' ? 'flat' : 'grouped'))}
+                  className="font-medium text-primary hover:underline">
+                  {viewMode === 'grouped' ? t('inbox.view.flat_label') : t('inbox.view.grouped_label')}
+                </button>
+              </div>
+            )}
 
             <ScrollArea className="min-h-0 flex-1">
               <div className="space-y-2 p-2">
@@ -972,6 +1083,21 @@ export function GitHubPrInboxPage() {
                   })
                 ) : (
                   <div className="space-y-0.5">{filteredItems.map(renderPrCard)}</div>
+                )}
+
+                {filteredItems.length > 0 && inbox?.hasNextPage && inbox.endCursor && (
+                  <div className="flex justify-center pt-1 pb-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 gap-1.5 px-3 text-xs"
+                      disabled={loadingMore || loadingList}
+                      onClick={() => void handleLoadMore()}>
+                      {loadingMore && <Loader2 className="size-3 animate-spin" />}
+                      <span>{t('inbox.load_more')}</span>
+                    </Button>
+                  </div>
                 )}
               </div>
             </ScrollArea>
