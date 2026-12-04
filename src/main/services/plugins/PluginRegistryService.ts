@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 
 import { application } from '@application'
 import {
@@ -78,8 +80,9 @@ export class PluginRegistryService extends BaseService {
   private readonly activeCalls = new Map<string, ActiveRpcCall>()
 
   protected async onReady(): Promise<void> {
+    const disabledIds = this.readDisabledPluginIds()
     for (const mod of getBuiltinServerPlugins()) {
-      await this.registerPlugin(mod, { builtin: true, enabled: true })
+      await this.registerPlugin(mod, { builtin: true, enabled: !disabledIds.has(mod.id) })
     }
   }
 
@@ -138,10 +141,13 @@ export class PluginRegistryService extends BaseService {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
     record.installState = 'installed-enabled'
+    await this.persistDisabledState(pluginId, false)
     if (record.runtimeState !== 'active') {
       await this.activatePlugin(pluginId)
     }
-    return this.toSummary(record)
+    const summary = this.toSummary(record)
+    this.broadcastStateChanged(summary)
+    return summary
   }
 
   async disablePlugin(pluginId: string): Promise<PluginDescriptorSummary> {
@@ -150,8 +156,11 @@ export class PluginRegistryService extends BaseService {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
     record.installState = 'installed-disabled'
+    await this.persistDisabledState(pluginId, true)
     await this.deactivatePlugin(pluginId, 'disposed')
-    return this.toSummary(record)
+    const summary = this.toSummary(record)
+    this.broadcastStateChanged(summary)
+    return summary
   }
 
   clearPluginCache(pluginId: string): void {
@@ -161,11 +170,14 @@ export class PluginRegistryService extends BaseService {
     }
     record.memoryCache.clear()
     this.clearPersistedPluginCache(pluginId)
+    this.purgePluginDirectory('feature.plugins.cache', pluginId)
+    this.broadcastStorageCleared(pluginId, 'cache')
   }
 
   /**
-   * Purge caches plus durable SQLite storage (`plugin_kv`, `plugin_entity_state`)
-   * for `pluginId`. Preserves `plugin_secret` unless `includeSecrets: true` is set.
+   * Purge caches, private plugin files, and durable SQLite storage (`plugin_kv`,
+   * `plugin_entity_state`) for `pluginId`. Preserves `plugin_secret` unless
+   * `includeSecrets: true` is set, and never touches `feature.plugins.user_assets`.
    * Quiesces active plugins first so no in-flight generation can resurrect cleared rows.
    */
   async clearPluginData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
@@ -183,8 +195,12 @@ export class PluginRegistryService extends BaseService {
     record.memoryCache.clear()
     this.clearPersistedPluginCache(pluginId)
     pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
+    this.purgePluginDirectory('feature.plugins.cache', pluginId)
+    this.purgePluginDirectory('feature.plugins.data', pluginId)
+    this.broadcastStorageCleared(pluginId, 'data')
     if (wasEnabled && record.installState === 'installed-enabled') {
       await this.activatePlugin(pluginId)
+      this.broadcastStateChanged(this.toSummary(record))
     }
   }
 
@@ -346,7 +362,11 @@ export class PluginRegistryService extends BaseService {
       persistCache: this.createPersistCacheHandle(pluginId, isStale),
       storage: this.createStorageHandle(pluginId, isStale),
       secrets: this.createSecretsHandle(pluginId, isStale),
-      paths: { data: application.getPath('feature.plugins.data', pluginId) },
+      paths: {
+        cache: application.getPath('feature.plugins.cache', pluginId),
+        data: application.getPath('feature.plugins.data', pluginId),
+        userAssets: application.getPath('feature.plugins.user_assets', pluginId)
+      },
       system: {
         shellEnv: async (signal) => {
           if (isStale()) {
@@ -574,6 +594,41 @@ export class PluginRegistryService extends BaseService {
         if (isStale()) return
         this.clearPersistedPluginCache(pluginId)
       }
+    }
+  }
+
+  private readDisabledPluginIds(): Set<string> {
+    const raw = application.get('PreferenceService').get('feature.plugins.disabled_ids')
+    return new Set(Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : [])
+  }
+
+  private async persistDisabledState(pluginId: string, disabled: boolean): Promise<void> {
+    const preferenceService = application.get('PreferenceService')
+    const next = this.readDisabledPluginIds()
+    const changed = disabled ? !next.has(pluginId) : next.has(pluginId)
+    if (!changed) return
+    if (disabled) next.add(pluginId)
+    else next.delete(pluginId)
+    await preferenceService.set('feature.plugins.disabled_ids', [...next].sort())
+  }
+
+  private broadcastStateChanged(summary: PluginDescriptorSummary): void {
+    application.get('IpcApiService').broadcast('plugin.state_changed', summary)
+  }
+
+  private broadcastStorageCleared(pluginId: string, scope: 'cache' | 'data'): void {
+    application.get('IpcApiService').broadcast('plugin.storage_cleared', { pluginId, scope })
+  }
+
+  private purgePluginDirectory(pathKey: 'feature.plugins.cache' | 'feature.plugins.data', pluginId: string): void {
+    if (!pluginId || pluginId.includes('..') || pluginId.includes('/') || pluginId.includes('\\')) return
+    const root = path.resolve(application.getPath(pathKey))
+    const target = path.resolve(application.getPath(pathKey, pluginId))
+    if (target === root || !target.startsWith(`${root}${path.sep}`)) return
+    try {
+      fs.rmSync(target, { recursive: true, force: true })
+    } catch (err) {
+      logger.warn(`Failed to purge plugin directory "${target}" for "${pluginId}"`, toLogError(err))
     }
   }
 

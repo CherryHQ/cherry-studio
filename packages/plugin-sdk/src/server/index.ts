@@ -315,8 +315,12 @@ export interface ServerPluginContext {
   readonly storage: PluginStorageHandle
   readonly secrets: PluginSecretsHandle
   readonly paths: {
-    /** Plugin-private directory for files the plugin manages itself; created by the plugin when first needed. */
+    /** Plugin-private disposable cache/scratch directory; purged by Clear Cache and Clear Data. */
+    readonly cache: string
+    /** Plugin-private durable data directory; purged by Clear Data and Uninstall. */
     readonly data: string
+    /** Directory for user-owned files/checkouts managed via explicit domain release flows; never auto-purged. */
+    readonly userAssets: string
   }
   readonly system: {
     /** The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */

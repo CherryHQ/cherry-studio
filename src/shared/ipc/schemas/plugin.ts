@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import type { PluginEventEnvelope } from '@cherrystudio/plugin-sdk'
+import type { PluginDescriptorSummary, PluginEventEnvelope } from '@cherrystudio/plugin-sdk'
 
 import { defineRoute } from '../define'
 
@@ -77,6 +77,13 @@ export const pluginRequestSchemas = {
   })
 }
 
+export type PluginStorageClearedEvent = {
+  readonly pluginId: string
+  readonly scope: 'cache' | 'data'
+}
+
 export type PluginEventSchemas = {
   'plugin.event': PluginEventEnvelope
+  'plugin.state_changed': PluginDescriptorSummary
+  'plugin.storage_cleared': PluginStorageClearedEvent
 }

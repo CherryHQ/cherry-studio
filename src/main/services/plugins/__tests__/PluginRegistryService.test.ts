@@ -1,5 +1,9 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
@@ -37,12 +41,16 @@ const pingContract = {
 describe('PluginRegistryService', () => {
   let service: PluginRegistryService
   let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
+  let disabledPluginIds: string[]
   let broadcastSpy: ReturnType<typeof vi.fn>
+  let tempRoot: string
 
   beforeEach(() => {
     BaseService.resetInstances()
     persistStore = {}
+    disabledPluginIds = []
     broadcastSpy = vi.fn()
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-registry-test-'))
     const container = application.getContainer()
     vi.spyOn(application, 'get').mockImplementation((name: string) => {
       if (name === 'CacheService') {
@@ -53,12 +61,35 @@ describe('PluginRegistryService', () => {
           }
         } as any
       }
+      if (name === 'PreferenceService') {
+        return {
+          get: (key: string) => (key === 'feature.plugins.disabled_ids' ? disabledPluginIds : undefined),
+          set: (key: string, val: string[]) => {
+            if (key === 'feature.plugins.disabled_ids') disabledPluginIds = val
+          }
+        } as any
+      }
       if (name === 'IpcApiService') {
         return { broadcast: broadcastSpy } as any
       }
       return container.get(name)
     })
+    vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base =
+        key === 'feature.plugins.cache'
+          ? path.join(tempRoot, 'cache')
+          : key === 'feature.plugins.data'
+            ? path.join(tempRoot, 'data')
+            : key === 'feature.plugins.user_assets'
+              ? path.join(tempRoot, 'user-assets')
+              : path.join(tempRoot, key)
+      return filename ? path.join(base, filename) : base
+    })
     service = new PluginRegistryService()
+  })
+
+  afterEach(() => {
+    fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
   it('activates, routes oRPC + hooks + providers, disables with generation fencing, preserves persist cache on disable, and clears cache explicitly', async () => {
@@ -175,6 +206,10 @@ describe('PluginRegistryService', () => {
     })
 
     // Stale generation handle cannot write cache or emit zombie events after disable.
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.state_changed', disabled)
+    expect(disabledPluginIds).toEqual(['fixture.alpha'])
+    broadcastSpy.mockClear()
+
     capturedCtx.persistCache.set('zombie', true)
     capturedCtx.events.emit('status', { dirty: true }, { resourceId: 'r1' })
     expect(broadcastSpy).not.toHaveBeenCalled()
@@ -183,6 +218,90 @@ describe('PluginRegistryService', () => {
 
     service.clearPluginCache('fixture.alpha')
     expect(persistStore['fixture.alpha']).toBeUndefined()
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
+      pluginId: 'fixture.alpha',
+      scope: 'cache'
+    })
+  })
+
+  it('persists disabled plugin IDs across service restarts and broadcasts state changes', async () => {
+    await (service as unknown as { onReady(): Promise<void> }).onReady()
+    const [firstBuiltin] = service.listPlugins()
+    expect(firstBuiltin).toBeDefined()
+    expect(firstBuiltin.installState).toBe('installed-enabled')
+    expect(disabledPluginIds).toEqual([])
+
+    const disabled = await service.disablePlugin(firstBuiltin.id)
+    expect(disabledPluginIds).toEqual([firstBuiltin.id])
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.state_changed', disabled)
+
+    // Simulated restart: tear down first instance and boot a fresh service reading persisted disabled IDs.
+    await (service as unknown as { onDestroy(): Promise<void> }).onDestroy()
+    BaseService.resetInstances()
+    const restarted = new PluginRegistryService()
+    await (restarted as unknown as { onReady(): Promise<void> }).onReady()
+    const afterRestart = restarted.listPlugins().find((item) => item.id === firstBuiltin.id)
+    expect(afterRestart).toMatchObject({
+      id: firstBuiltin.id,
+      installState: 'installed-disabled',
+      runtimeState: 'dormant'
+    })
+
+    const enabled = await restarted.enablePlugin(firstBuiltin.id)
+    expect(disabledPluginIds).toEqual([])
+    expect(enabled.installState).toBe('installed-enabled')
+    expect(enabled.runtimeState).toBe('active')
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.state_changed', enabled)
+
+    await (restarted as unknown as { onDestroy(): Promise<void> }).onDestroy()
+  })
+
+  it('separates cache, private data, and userAssets directories during clearPluginCache and clearPluginData', async () => {
+    let ctxA!: ServerPluginContext
+    let ctxB!: ServerPluginContext
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.paths.a',
+        setup(ctx) {
+          ctxA = ctx
+        }
+      })
+    )
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.paths.b',
+        setup(ctx) {
+          ctxB = ctx
+        }
+      })
+    )
+
+    for (const dir of [ctxA.paths.cache, ctxA.paths.data, ctxA.paths.userAssets, ctxB.paths.cache, ctxB.paths.data]) {
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, 'marker.txt'), 'ok')
+    }
+
+    // Clear cache removes only plugin A's cache dir, keeping data, userAssets, and plugin B intact.
+    service.clearPluginCache('fixture.paths.a')
+    expect(fs.existsSync(ctxA.paths.cache)).toBe(false)
+    expect(fs.existsSync(path.join(ctxA.paths.data, 'marker.txt'))).toBe(true)
+    expect(fs.existsSync(path.join(ctxA.paths.userAssets, 'marker.txt'))).toBe(true)
+    expect(fs.existsSync(path.join(ctxB.paths.cache, 'marker.txt'))).toBe(true)
+
+    // Re-create cache file, then Clear Data removes cache + data but preserves userAssets and plugin B.
+    fs.mkdirSync(ctxA.paths.cache, { recursive: true })
+    fs.writeFileSync(path.join(ctxA.paths.cache, 'marker.txt'), 'ok')
+    broadcastSpy.mockClear()
+
+    await service.clearPluginData('fixture.paths.a')
+    expect(fs.existsSync(ctxA.paths.cache)).toBe(false)
+    expect(fs.existsSync(ctxA.paths.data)).toBe(false)
+    expect(fs.existsSync(path.join(ctxA.paths.userAssets, 'marker.txt'))).toBe(true)
+    expect(fs.existsSync(path.join(ctxB.paths.data, 'marker.txt'))).toBe(true)
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
+      pluginId: 'fixture.paths.a',
+      scope: 'data'
+    })
   })
 
   it('rolls back partial registrations and transitions to faulted if setup throws', async () => {
