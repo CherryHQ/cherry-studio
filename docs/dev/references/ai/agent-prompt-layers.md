@@ -2,6 +2,7 @@
 description: Precedence and lifecycle of agent prompt sources — System Prompt, workspace system.md, SOUL.md persona, and variables
 sources:
   - src/main/ai/agents/prompt
+  - packages/plugin-sdk/src/server/agent/index.ts
   - src/main/ai/runtime
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
   - src/main/ai/runtime/claudeCode/identityHooks.ts
@@ -67,6 +68,12 @@ guidance that names those tools is omitted. The Inline UI section is the excepti
 section names a direct call on every runtime. Scripts cannot call it.
 
 Pi and Pi Durable send the current workspace path in a `<cwd>` section.
+
+Plugins add workspace context through `agentContextProviderHook`
+(`@cherrystudio/plugin-sdk/server/agent`). `buildAgentPrompt` collects it for
+every runtime as the read-only `plugin_context` live block, one
+`<plugin_context id="…">` section per item ordered by id. Each plugin waits at
+most 1.5 seconds; failing or timed-out plugins are skipped individually without dropping other plugins' context.
 The Agent editor shows the workspace path as read-only. A preview opened from
 a conversation uses that session's workspace. The catalog uses the Agent's
 latest session or the system workspace.
