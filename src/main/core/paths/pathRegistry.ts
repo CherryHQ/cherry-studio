@@ -291,7 +291,7 @@ export function buildPathRegistry() {
       'product-manifest.json'
     ),
 
-    // Plugins (Tier 3 private data root; materialized on demand by future heavy plugins)
+    // Plugins (Tier 3 private data root; `ctx.paths.data` is `<root>/<pluginId>`, created by the plugin)
     'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
 
     // Files / Notes / Knowledgebase
@@ -572,7 +572,7 @@ const NO_ENSURE = [
   'feature.agents.system_workspaces',
   // Claude Code owns materialization of its transcript store.
   'feature.agents.claude.projects',
-  // Reserved Tier 3 private plugin data root; materialized only by future heavy plugins.
+  // Tier 3 private plugin data root; each plugin creates its own `<pluginId>` directory on demand.
   'feature.plugins.data'
 ] as const satisfies readonly NoEnsureEntry[]
 
