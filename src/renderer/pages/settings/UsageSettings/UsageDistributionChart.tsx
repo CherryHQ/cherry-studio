@@ -56,6 +56,7 @@ interface UsageDistributionChartProps {
   dateFormatter: Intl.DateTimeFormat
   monthFormatter: Intl.DateTimeFormat
   getBucketLabel: (bucket: AiUsageRecordGroupIdentity) => string
+  sortLegendOnHover?: boolean
   onSelectPoint?: (selection: UsageChartPointSelection) => void
 }
 
@@ -89,6 +90,7 @@ export function UsageDistributionChart({
   dateFormatter,
   monthFormatter,
   getBucketLabel,
+  sortLegendOnHover,
   onSelectPoint
 }: UsageDistributionChartProps) {
   const { t, i18n } = useTranslation()
@@ -341,6 +343,7 @@ export function UsageDistributionChart({
           loadingLabel={t('settings.usage.explore.loading')}
           onDataPointClick={chartClickHandler}
           series={series}
+          sortLegendOnHover={sortLegendOnHover}
           stack="total"
           visibleCategoryCount={rollup === 'daily' ? 30 : 16}
           option={{
