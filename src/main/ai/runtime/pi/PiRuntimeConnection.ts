@@ -572,7 +572,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
 
   private observationIdentity(): { backendId?: string; nativeThreadId?: string } {
     return {
-      backendId: this.context?.backendId,
+      backendId: this.context ? contextRuntimeBackendKey(this.context) : undefined,
       nativeThreadId: this.context?.nativeThreadId ?? this.handle?.thread.id ?? undefined
     }
   }
