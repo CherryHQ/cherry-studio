@@ -34,6 +34,22 @@ export function defineSlot<TContribution extends SlotContributionBase>(id: strin
   return { id }
 }
 
+export interface AppSidebarPageSlotContribution extends SlotContributionBase {
+  readonly titleKey: string
+  readonly icon: (props: {
+    readonly className?: string
+    readonly size?: number
+    readonly strokeWidth?: number
+  }) => ReactNode
+  readonly component: ComponentType
+}
+
+/**
+ * Host-owned slot allowing UI plugins to expose top-level pages in the left
+ * application sidebar without coupling core navigation or routes to plugins.
+ */
+export const appSidebarPageSlot = defineSlot<AppSidebarPageSlotContribution>('app.sidebar.page')
+
 export interface SettingsFieldSchema {
   readonly key: string
   readonly type: 'boolean' | 'string' | 'number' | 'select'

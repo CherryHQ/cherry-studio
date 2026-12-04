@@ -78,6 +78,7 @@ import { Route as SettingsScheduledTasksIndexRouteImport } from './routes/settin
 import { Route as SettingsScheduledTasksTaskIdRouteImport } from './routes/settings/scheduled-tasks.$taskId'
 import { Route as SettingsSkillsIndexRouteImport } from './routes/settings/skills.index'
 import { Route as SettingsSkillsSkillIdRouteImport } from './routes/settings/skills.$skillId'
+import { Route as AppPluginsPluginIdPageIdRouteImport } from './routes/app/plugins.$pluginId.$pageId'
 import { Route as SettingsMcpSettingsServerIdRouteImport } from './routes/settings/mcp/settings.$serverId'
 
 const AppRoute = AppRouteImport.update({
@@ -429,6 +430,12 @@ const SettingsSkillsSkillIdRoute = SettingsSkillsSkillIdRouteImport.update({
   path: '/$skillId',
   getParentRoute: () => SettingsSkillsRoute,
 } as any)
+const AppPluginsPluginIdPageIdRoute =
+  AppPluginsPluginIdPageIdRouteImport.update({
+    id: '/plugins/$pluginId/$pageId',
+    path: '/plugins/$pluginId/$pageId',
+    getParentRoute: () => AppRoute,
+  } as any)
 const SettingsMcpSettingsServerIdRoute =
   SettingsMcpSettingsServerIdRouteImport.update({
     id: '/settings/$serverId',
@@ -506,6 +513,7 @@ export interface FileRoutesByFullPath {
   '/settings/plugins/': typeof SettingsPluginsIndexRoute
   '/settings/scheduled-tasks/': typeof SettingsScheduledTasksIndexRoute
   '/settings/skills/': typeof SettingsSkillsIndexRoute
+  '/app/plugins/$pluginId/$pageId': typeof AppPluginsPluginIdPageIdRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
 }
 export interface FileRoutesByTo {
@@ -573,6 +581,7 @@ export interface FileRoutesByTo {
   '/settings/plugins': typeof SettingsPluginsIndexRoute
   '/settings/scheduled-tasks': typeof SettingsScheduledTasksIndexRoute
   '/settings/skills': typeof SettingsSkillsIndexRoute
+  '/app/plugins/$pluginId/$pageId': typeof AppPluginsPluginIdPageIdRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
 }
 export interface FileRoutesById {
@@ -646,6 +655,7 @@ export interface FileRoutesById {
   '/settings/plugins/': typeof SettingsPluginsIndexRoute
   '/settings/scheduled-tasks/': typeof SettingsScheduledTasksIndexRoute
   '/settings/skills/': typeof SettingsSkillsIndexRoute
+  '/app/plugins/$pluginId/$pageId': typeof AppPluginsPluginIdPageIdRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
 }
 export interface FileRouteTypes {
@@ -720,6 +730,7 @@ export interface FileRouteTypes {
     | '/settings/plugins/'
     | '/settings/scheduled-tasks/'
     | '/settings/skills/'
+    | '/app/plugins/$pluginId/$pageId'
     | '/settings/mcp/settings/$serverId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -787,6 +798,7 @@ export interface FileRouteTypes {
     | '/settings/plugins'
     | '/settings/scheduled-tasks'
     | '/settings/skills'
+    | '/app/plugins/$pluginId/$pageId'
     | '/settings/mcp/settings/$serverId'
   id:
     | '__root__'
@@ -859,6 +871,7 @@ export interface FileRouteTypes {
     | '/settings/plugins/'
     | '/settings/scheduled-tasks/'
     | '/settings/skills/'
+    | '/app/plugins/$pluginId/$pageId'
     | '/settings/mcp/settings/$serverId'
   fileRoutesById: FileRoutesById
 }
@@ -1352,6 +1365,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsSkillsSkillIdRouteImport
       parentRoute: typeof SettingsSkillsRoute
     }
+    '/app/plugins/$pluginId/$pageId': {
+      id: '/app/plugins/$pluginId/$pageId'
+      path: '/plugins/$pluginId/$pageId'
+      fullPath: '/app/plugins/$pluginId/$pageId'
+      preLoaderRoute: typeof AppPluginsPluginIdPageIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/settings/mcp/settings/$serverId': {
       id: '/settings/mcp/settings/$serverId'
       path: '/settings/$serverId'
@@ -1381,6 +1401,7 @@ interface AppRouteChildren {
   AppPaintingsSplatRoute: typeof AppPaintingsSplatRoute
   AppMiniAppIndexRoute: typeof AppMiniAppIndexRoute
   AppPaintingsIndexRoute: typeof AppPaintingsIndexRoute
+  AppPluginsPluginIdPageIdRoute: typeof AppPluginsPluginIdPageIdRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -1402,6 +1423,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppPaintingsSplatRoute: AppPaintingsSplatRoute,
   AppMiniAppIndexRoute: AppMiniAppIndexRoute,
   AppPaintingsIndexRoute: AppPaintingsIndexRoute,
+  AppPluginsPluginIdPageIdRoute: AppPluginsPluginIdPageIdRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

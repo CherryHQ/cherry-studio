@@ -75,6 +75,182 @@ export const githubServerPlugin = defineServerPlugin({
         pull: os.action.pull.handler(({ input, context }) =>
           adapter.pullCurrentBranch(input.workspacePath, context.signal)
         )
+      },
+      inbox: {
+        list: os.inbox.list.handler(({ input, context }) => adapter.listAccountPullRequests(input, context.signal)),
+        detail: os.inbox.detail.handler(({ input, context }) =>
+          adapter.getRepoPullRequestDetail(input.owner, input.repo, input.number, context.signal, input.force)
+        ),
+        diff: os.inbox.diff.handler(({ input, context }) =>
+          adapter.getRepoPullRequestDiff(
+            input.owner,
+            input.repo,
+            input.number,
+            input.commitOid,
+            context.signal,
+            input.force
+          )
+        ),
+        review: os.inbox.review.handler(async ({ input, context }) => {
+          await adapter.submitRepoReview(
+            input.owner,
+            input.repo,
+            input.number,
+            input.event,
+            input.body,
+            context.signal,
+            { comments: input.comments, commitId: input.commitId }
+          )
+          return { ok: true }
+        }),
+        comment: os.inbox.comment.handler(async ({ input, context }) => {
+          await adapter.addRepoComment(input.owner, input.repo, input.number, input.body, context.signal)
+          return { ok: true }
+        }),
+        replyThread: os.inbox.replyThread.handler(async ({ input, context }) => {
+          await adapter.replyRepoReviewThread(
+            input.owner,
+            input.repo,
+            input.number,
+            input.threadId,
+            input.body,
+            context.signal
+          )
+          return { ok: true }
+        }),
+        resolveThread: os.inbox.resolveThread.handler(async ({ input, context }) => {
+          await adapter.setRepoReviewThreadResolved(input.threadId, input.resolved, context.signal)
+          return { ok: true }
+        }),
+        merge: os.inbox.merge.handler(async ({ input, context }) => {
+          await adapter.mergeRepoPullRequest(
+            input.owner,
+            input.repo,
+            input.number,
+            input.method,
+            input.deleteBranch,
+            input.headRefName,
+            context.signal
+          )
+          return { ok: true }
+        }),
+        setDraft: os.inbox.setDraft.handler(async ({ input, context }) => {
+          await adapter.setRepoPullRequestDraft(input.owner, input.repo, input.number, input.draft, context.signal)
+          return { ok: true }
+        }),
+        setState: os.inbox.setState.handler(async ({ input, context }) => {
+          await adapter.setRepoPullRequestState(
+            input.owner,
+            input.repo,
+            input.number,
+            input.state,
+            context.signal,
+            input.comment
+          )
+          return { ok: true }
+        }),
+        update: os.inbox.update.handler(async ({ input, context }) => {
+          await adapter.updateRepoPullRequest(input, context.signal)
+          return { ok: true }
+        }),
+        setReviewer: os.inbox.setReviewer.handler(async ({ input, context }) => {
+          await adapter.setRepoPullRequestReviewer(input, context.signal)
+          return { ok: true }
+        }),
+        setLabel: os.inbox.setLabel.handler(async ({ input, context }) => {
+          await adapter.setRepoPullRequestLabel(input, context.signal)
+          return { ok: true }
+        }),
+        reviewerCandidates: os.inbox.reviewerCandidates.handler(({ input, context }) =>
+          adapter.listRepoReviewerCandidates(input.owner, input.repo, input.query, context.signal)
+        ),
+        labelCandidates: os.inbox.labelCandidates.handler(({ input, context }) =>
+          adapter.listRepoLabelCandidates(input.owner, input.repo, context.signal)
+        ),
+        updateBranch: os.inbox.updateBranch.handler(async ({ input, context }) => {
+          await adapter.updateRepoPullRequestBranch(input.owner, input.repo, input.number, input.method, context.signal)
+          return { ok: true }
+        }),
+        setAutoMerge: os.inbox.setAutoMerge.handler(async ({ input, context }) => {
+          await adapter.setRepoPullRequestAutoMerge(
+            input.owner,
+            input.repo,
+            input.number,
+            input.enabled,
+            input.method,
+            context.signal
+          )
+          return { ok: true }
+        }),
+        revert: os.inbox.revert.handler(({ input, context }) =>
+          adapter.revertRepoPullRequest(input.owner, input.repo, input.number, context.signal)
+        ),
+        deleteBranch: os.inbox.deleteBranch.handler(async ({ input, context }) => {
+          await adapter.deleteRepoBranch(input.owner, input.repo, input.headRefName, context.signal)
+          return { ok: true }
+        }),
+        editComment: os.inbox.editComment.handler(async ({ input, context }) => {
+          await adapter.editRepoComment(input.commentId, input.kind, input.body, context.signal)
+          return { ok: true }
+        }),
+        react: os.inbox.react.handler(async ({ input, context }) => {
+          await adapter.setReaction(input.subjectId, input.content, input.add, context.signal)
+          return { ok: true }
+        }),
+        setFileViewed: os.inbox.setFileViewed.handler(async ({ input, context }) => {
+          await adapter.setRepoFileViewed(
+            input.owner,
+            input.repo,
+            input.number,
+            input.path,
+            input.viewed,
+            context.signal
+          )
+          return { ok: true }
+        })
+      },
+      issues: {
+        list: os.issues.list.handler(({ input, context }) => adapter.listAccountIssues(input, context.signal)),
+        detail: os.issues.detail.handler(({ input, context }) =>
+          adapter.getRepoIssueDetail(input.owner, input.repo, input.number, context.signal, input.force)
+        ),
+        comment: os.issues.comment.handler(async ({ input, context }) => {
+          await adapter.addRepoIssueComment(input.owner, input.repo, input.number, input.body, context.signal)
+          return { ok: true }
+        }),
+        setState: os.issues.setState.handler(async ({ input, context }) => {
+          await adapter.setRepoIssueState(
+            input.owner,
+            input.repo,
+            input.number,
+            input.state,
+            input.reason,
+            context.signal
+          )
+          return { ok: true }
+        }),
+        toggleAssignee: os.issues.toggleAssignee.handler(async ({ input, context }) => {
+          await adapter.toggleRepoIssueAssignee(
+            input.owner,
+            input.repo,
+            input.number,
+            input.login,
+            input.assigned,
+            context.signal
+          )
+          return { ok: true }
+        }),
+        toggleLabel: os.issues.toggleLabel.handler(async ({ input, context }) => {
+          await adapter.toggleRepoIssueLabel(
+            input.owner,
+            input.repo,
+            input.number,
+            input.label,
+            input.added,
+            context.signal
+          )
+          return { ok: true }
+        })
       }
     })
 
