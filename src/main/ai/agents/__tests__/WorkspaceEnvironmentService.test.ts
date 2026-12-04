@@ -1,0 +1,369 @@
+import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as z from 'zod'
+
+import { application } from '@application'
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { type AgentWorkspaceProvisioner, agentWorkspaceProvisionerToken } from '@cherrystudio/plugin-sdk/server/agent'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
+import { pluginEntityStateTable } from '@data/db/schemas/pluginStorage'
+import '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
+import { BaseService } from '@main/core/lifecycle'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
+
+import { WorkspaceEnvironmentErrorCode, WorkspaceEnvironmentService } from '../WorkspaceEnvironmentService'
+
+vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: vi.fn() }))
+
+describe('WorkspaceEnvironmentService', () => {
+  const dbh = setupTestDatabase()
+  let registry: PluginRegistryService
+  let service: WorkspaceEnvironmentService
+  let provisioner: AgentWorkspaceProvisioner<{ label: string }, { source: string }>
+  let risks: Array<{ messageKey: string }>
+  let workspaceId: string
+
+  beforeEach(async () => {
+    BaseService.resetInstances()
+    registry = new PluginRegistryService()
+    service = new WorkspaceEnvironmentService()
+    risks = []
+    const container = application.getContainer()
+    vi.spyOn(application, 'get').mockImplementation((name: string) => {
+      if (name === 'PluginRegistryService') return registry
+      return container.get(name)
+    })
+
+    provisioner = {
+      id: 'copy',
+      labelKey: 'copy.label',
+      optionsSchema: z.object({ label: z.string().min(1) }),
+      stateSchema: z.object({ source: z.string() }),
+      isApplicable: vi.fn(async () => true),
+      provision: vi.fn(async ({ parentPath, options, onProgress }) => {
+        onProgress({ stageKey: 'copy.stage' })
+        return {
+          path: `${parentPath}-${options.label}`,
+          name: options.label,
+          state: { source: parentPath },
+          entityWrites: [
+            { target: 'created-session' as const, namespace: 'binding', key: 'branch', value: options.label }
+          ]
+        }
+      }),
+      rollback: vi.fn(async () => {}),
+      inspectRelease: vi.fn(async () => ({ risks, options: [{ id: 'keep', labelKey: 'k', defaultChecked: true }] })),
+      release: vi.fn(async () => {})
+    }
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.copy',
+        setup: (ctx) => void ctx.registerProvider(agentWorkspaceProvisionerToken, provisioner)
+      }),
+      { builtin: true }
+    )
+
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-1', type: 'claude-code', name: 'Agent', instructions: '', model: null, orderKey: 'a0' })
+      .run()
+    workspaceId = dbh.db.transaction((tx) => agentWorkspaceService.findOrCreateByPathTx(tx, '/tmp/env-parent')).id
+  })
+
+  function create(overrides: Partial<Parameters<WorkspaceEnvironmentService['createSession']>[0]> = {}) {
+    return service.createSession({
+      operationId: 'op-1',
+      agentId: 'agent-1',
+      name: 'Session',
+      workspaceId,
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      options: { label: 'feature' },
+      ...overrides
+    })
+  }
+
+  function envRows() {
+    return dbh.db.select().from(agentWorkspaceEnvironmentTable).all()
+  }
+
+  function provisionerState(environmentId: string) {
+    return agentWorkspaceEnvironmentService.getProvisionerState(environmentId)
+  }
+
+  // Catches partial commits across environment, session, provisioner state, and plugin entityWrites.
+  it('commits the environment, its session on the parent workspace, provisioner state, and plugin writes atomically', async () => {
+    const session = await create()
+
+    const [env] = envRows()
+    expect(env).toMatchObject({
+      workspaceId,
+      name: 'feature',
+      path: '/tmp/env-parent-feature',
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      releasedAt: null
+    })
+    expect(session.workspaceId).toBe(workspaceId)
+    expect(session.workspace.type).toBe('user')
+    expect(session.environmentId).toBe(env.id)
+    expect(session.environment?.path).toBe('/tmp/env-parent-feature')
+    expect(getSessionWorkingDirectory(session)).toBe('/tmp/env-parent-feature')
+    expect(provisionerState(env.id)).toEqual({ source: '/tmp/env-parent' })
+    expect(pluginStorageService.getEntity('fixture.copy', 'session', session.id, 'binding', 'branch')?.value).toBe(
+      'feature'
+    )
+  })
+
+  // Catches orphan directories or partial DB rows when cancellation happens mid-provision.
+  it('rolls back and leaves no rows when cancelled during provision', async () => {
+    let resolveProvision!: (value: { path: string; name: string; state: { source: string } }) => void
+    vi.mocked(provisioner.provision).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveProvision = resolve
+        })
+    )
+
+    const pending = create({ operationId: 'op-cancel' })
+    await vi.waitFor(() => expect(resolveProvision).toBeDefined())
+    expect(service.cancel('op-cancel')).toBe(true)
+    resolveProvision({ path: '/tmp/env-parent-cancelled', name: 'cancelled', state: { source: '/tmp/env-parent' } })
+
+    await expect(pending).rejects.toMatchObject({ code: WorkspaceEnvironmentErrorCode.CANCELLED })
+    expect(provisioner.rollback).toHaveBeenCalledWith(
+      { path: '/tmp/env-parent-cancelled', state: { source: '/tmp/env-parent' } },
+      expect.anything()
+    )
+    expect(envRows()).toEqual([])
+    expect(dbh.db.select().from(agentSessionTable).all()).toEqual([])
+    expect(dbh.db.select().from(pluginEntityStateTable).all()).toEqual([])
+  })
+
+  // Catches leaked directories when the commit transaction fails (e.g. missing agent).
+  it('rolls back the provisioned directory if the commit transaction throws', async () => {
+    await expect(create({ agentId: 'missing-agent' })).rejects.toThrow()
+    expect(provisioner.rollback).toHaveBeenCalledOnce()
+    expect(envRows()).toEqual([])
+  })
+
+  // Catches unsafe release of environments referenced by active or trashed (restorable) sessions, or unconfirmed risks.
+  it('enforces zero remaining session references, risk confirmation, and state deletion on release', async () => {
+    const session = await create()
+    const envId = session.environmentId!
+
+    await expect(service.release(envId, { keepFiles: false, force: false, options: {} })).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.IN_USE
+    })
+
+    // A trashed (restorable) session still holds a reference and must block release.
+    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, session.id)).run()
+    await expect(service.release(envId, { keepFiles: false, force: false, options: {} })).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.IN_USE
+    })
+
+    // Once permanently deleted, release proceeds subject to risk confirmation.
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+
+    risks = [{ messageKey: 'dirty' }]
+    await expect(service.release(envId, { keepFiles: false, force: false, options: {} })).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.RELEASE_RISKS
+    })
+
+    await service.release(envId, { keepFiles: false, force: true, options: { keep: false } })
+    expect(provisioner.release).toHaveBeenCalledWith(
+      { path: '/tmp/env-parent-feature', state: { source: '/tmp/env-parent' }, force: true, options: { keep: false } },
+      expect.anything()
+    )
+    expect(envRows()[0].releasedAt).not.toBeNull()
+    expect(provisionerState(envId)).toBeUndefined()
+  })
+
+  // Catches keepFiles failing when the provisioning plugin is disabled.
+  it('supports keepFiles release while the provisioning plugin is disabled', async () => {
+    const session = await create()
+    const envId = session.environmentId!
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+    await registry.disablePlugin('fixture.copy')
+
+    expect(await service.inspectRelease(envId)).toMatchObject({ available: false, inUse: false })
+    await expect(service.release(envId, { keepFiles: false, force: true, options: {} })).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND
+    })
+    await service.release(envId, { keepFiles: true, force: false, options: {} })
+
+    expect(provisioner.release).not.toHaveBeenCalled()
+    expect(envRows()[0].releasedAt).not.toBeNull()
+    expect(provisionerState(envId)).toBeUndefined()
+  })
+
+  // Catches excludeSessionId counting the session being permanently deleted as blocking release.
+  it('excludes the session being deleted from inUse checks and detects sibling active sessions', async () => {
+    const first = await create()
+    const envId = first.environmentId!
+    expect(await service.inspectRelease(envId)).toMatchObject({ inUse: true })
+    expect(await service.inspectRelease(envId, first.id)).toMatchObject({ inUse: false })
+
+    const second = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Sibling',
+      workspace: { type: 'user', workspaceId }
+    })
+    service.setSessionEnvironment(second.id, envId)
+    expect(await service.inspectRelease(envId, first.id)).toMatchObject({ inUse: true })
+  })
+
+  // Catches bulk purge auto-releasing risky environments or missing risk-free unreferenced ones.
+  it('releases only unreferenced environments whose provisioner reports no risks', async () => {
+    const clean = await create({ operationId: 'op-clean', options: { label: 'clean' } })
+    const risky = await create({ operationId: 'op-risky', options: { label: 'risky' } })
+    const cleanEnvId = clean.environmentId!
+    const riskyEnvId = risky.environmentId!
+
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, clean.id)).run()
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, risky.id)).run()
+
+    vi.mocked(provisioner.inspectRelease).mockImplementation(async ({ path }) => ({
+      risks: path.endsWith('-risky') ? [{ messageKey: 'dirty' }] : [],
+      options: [{ id: 'keep', labelKey: 'k', defaultChecked: true }]
+    }))
+
+    await service.releaseUnreferenced()
+
+    const byId = new Map(envRows().map((row) => [row.id, row]))
+    expect(byId.get(cleanEnvId)?.releasedAt).not.toBeNull()
+    expect(byId.get(riskyEnvId)?.releasedAt).toBeNull()
+  })
+
+  // Catches listing released environments or environments belonging to a different workspace.
+  it('lists only unreleased environments belonging to the requested workspace', async () => {
+    const otherWorkspaceId = dbh.db.transaction(
+      (tx) => agentWorkspaceService.findOrCreateByPathTx(tx, '/tmp/other-parent').id
+    )
+    const active = await create({ operationId: 'op-a', options: { label: 'alpha' } })
+    const released = await create({ operationId: 'op-b', options: { label: 'beta' } })
+    await create({ operationId: 'op-other', workspaceId: otherWorkspaceId, options: { label: 'gamma' } })
+
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, released.id)).run()
+    await service.release(released.environmentId!, { keepFiles: true, force: false, options: {} })
+
+    const result = service.listByWorkspace(workspaceId)
+    expect(result.workspacePath).toBe('/tmp/env-parent')
+    expect(result.environments.map((env) => env.id)).toEqual([active.environmentId])
+  })
+
+  // Catches creating a duplicate session when binding an existing empty session in-place.
+  it('binds an existing empty session in-place without changing its workspaceId or creating a second session', async () => {
+    const empty = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Empty',
+      workspace: { type: 'user', workspaceId }
+    })
+
+    const bound = await create({ sessionId: empty.id, options: { label: 'inline' } })
+
+    expect(bound.id).toBe(empty.id)
+    expect(bound.workspaceId).toBe(workspaceId)
+    expect(bound.workspace.type).toBe('user')
+    expect(bound.environment?.path).toBe('/tmp/env-parent-inline')
+    expect(getSessionWorkingDirectory(bound)).toBe('/tmp/env-parent-inline')
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(1)
+    expect(pluginStorageService.getEntity('fixture.copy', 'session', empty.id, 'binding', 'branch')?.value).toBe(
+      'inline'
+    )
+  })
+
+  // Catches binding an environment to a session that received a message mid-provision.
+  it('rolls back and rejects when a target session receives a message before commit', async () => {
+    const target = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Race',
+      workspace: { type: 'user', workspaceId }
+    })
+    vi.mocked(provisioner.provision).mockImplementationOnce(async ({ parentPath }) => {
+      dbh.db.transaction((tx) => {
+        const rootId = ensureAgentSessionRootTx(tx, target.id)
+        tx.insert(agentSessionMessageTable)
+          .values({ id: 'msg-1', sessionId: target.id, role: 'user', parentId: rootId, status: 'success', data: {} })
+          .run()
+      })
+      return { path: `${parentPath}-race`, name: 'race', state: { source: parentPath } }
+    })
+
+    await expect(create({ sessionId: target.id, options: { label: 'race' } })).rejects.toThrow()
+    expect(provisioner.rollback).toHaveBeenCalled()
+    expect(envRows()).toEqual([])
+  })
+
+  // Catches environment switching mutating workspaceId, deleting the environment, or leaking across workspace changes.
+  it('switches an empty session between working copy and environment and clears environment on workspace change', async () => {
+    const initial = await create({ options: { label: 'reusable' } })
+    const envId = initial.environmentId!
+    const empty = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Switchable',
+      workspace: { type: 'user', workspaceId }
+    })
+
+    const bound = service.setSessionEnvironment(empty.id, envId)
+    expect(bound.workspaceId).toBe(workspaceId)
+    expect(bound.environmentId).toBe(envId)
+
+    const back = service.setSessionEnvironment(empty.id, null)
+    expect(back.workspaceId).toBe(workspaceId)
+    expect(back.environmentId).toBeUndefined()
+    expect(back.environment).toBeUndefined()
+    expect(envRows()[0].releasedAt).toBeNull()
+
+    // Rebind, then change workspace: environmentId must clear automatically.
+    service.setSessionEnvironment(empty.id, envId)
+    const otherWsId = dbh.db.transaction((tx) => agentWorkspaceService.findOrCreateByPathTx(tx, '/tmp/other-ws').id)
+    const moved = agentSessionService.setWorkspace(empty.id, { type: 'user', workspaceId: otherWsId })
+    expect(moved.workspaceId).toBe(otherWsId)
+    expect(moved.environmentId).toBeUndefined()
+  })
+
+  // Catches ordinary placeholder reuse accidentally picking an empty session bound to a worktree environment.
+  it('does not reuse an environment-bound empty session for ordinary workspace placeholder requests', async () => {
+    const envSession = await create({ name: '', options: { label: 'isolated' } })
+
+    const reused = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+      agentId: 'agent-1',
+      workspace: { type: 'user', workspaceId }
+    })
+
+    expect(reused.created).toBe(true)
+    expect(reused.session.id).not.toBe(envSession.id)
+    expect(reused.session.environmentId).toBeUndefined()
+  })
+
+  // Catches plugin Clear Data wiping host-owned provisioner state needed to inspect or release active environments.
+  it('keeps provisioner state intact for inspect and release after purging plugin storage', async () => {
+    const session = await create()
+    const envId = session.environmentId!
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+
+    pluginStorageService.purgeForPlugin('fixture.copy')
+
+    expect(pluginStorageService.getEntity('fixture.copy', 'session', session.id, 'binding', 'branch')).toBeUndefined()
+    expect(await service.inspectRelease(envId)).toMatchObject({ available: true, inUse: false })
+
+    await service.release(envId, { keepFiles: false, force: false, options: {} })
+    expect(provisioner.release).toHaveBeenCalledWith(
+      { path: '/tmp/env-parent-feature', state: { source: '/tmp/env-parent' }, force: false, options: {} },
+      expect.anything()
+    )
+    expect(envRows()[0].releasedAt).not.toBeNull()
+    expect(provisionerState(envId)).toBeUndefined()
+  })
+})

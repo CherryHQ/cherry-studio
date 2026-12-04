@@ -2,6 +2,8 @@ import * as z from 'zod'
 
 import { AGENT_MEMORY_MAX_WRITE_CHARS } from '@shared/ai/agentMemory'
 import { AgentTypeSchema } from '@shared/data/api/schemas/agents'
+import { AgentSessionEntitySchema, SessionNameEntitySchema } from '@shared/data/api/schemas/agentSessions'
+import { AgentWorkspaceEnvironmentEntitySchema } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { defineRoute } from '../define'
@@ -78,6 +80,26 @@ export const AgentSystemPromptPreviewSchema = z.object({
 })
 export type AgentSystemPromptPreview = z.infer<typeof AgentSystemPromptPreviewSchema>
 
+const IdSchema = z.string().min(1).max(200)
+
+const WorkspaceEnvironmentReleaseRiskSchema = z.object({
+  messageKey: z.string(),
+  params: z.record(z.string(), z.union([z.string(), z.number()])).optional()
+})
+
+const WorkspaceEnvironmentReleaseOptionSchema = z.object({
+  id: z.string(),
+  labelKey: z.string(),
+  defaultChecked: z.boolean()
+})
+
+export const WorkspaceEnvironmentProgressSchema = z.object({
+  stageKey: z.string(),
+  completed: z.number().optional(),
+  total: z.number().optional()
+})
+export type WorkspaceEnvironmentProgress = z.infer<typeof WorkspaceEnvironmentProgressSchema>
+
 export const agentRequestSchemas = {
   'agent.set_avatar': defineRoute({
     input: z.strictObject({
@@ -115,5 +137,73 @@ export const agentRequestSchemas = {
   'agent.system_prompt.resolve_instructions': defineRoute({
     input: AgentPromptInstructionsDraftSchema,
     output: z.string()
+  }),
+  /** Plugin provisioners that can provision an isolated environment from this user workspace. */
+  'agent.workspace.environment.list_provisioners': defineRoute({
+    input: z.strictObject({ workspaceId: IdSchema }),
+    output: z.array(z.object({ pluginId: z.string(), provisionerId: z.string(), labelKey: z.string() }))
+  }),
+  /** Unreleased environments created under this user workspace. */
+  'agent.workspace.environment.list_by_workspace': defineRoute({
+    input: z.strictObject({ workspaceId: IdSchema }),
+    output: z.object({
+      workspacePath: z.string(),
+      environments: z.array(AgentWorkspaceEnvironmentEntitySchema)
+    })
+  }),
+  /** Bind or clear an unreleased environment on an empty session without changing its workspace. */
+  'agent.workspace.environment.set_session_environment': defineRoute({
+    input: z.strictObject({
+      sessionId: IdSchema,
+      environmentId: IdSchema.nullable()
+    }),
+    output: AgentSessionEntitySchema
+  }),
+  /** Provision a workspace environment and create (or bind an empty) session to it; `operationId` keys progress and `cancel`. */
+  'agent.workspace.environment.create_session': defineRoute({
+    input: z.strictObject({
+      operationId: IdSchema,
+      sessionId: IdSchema.optional(),
+      agentId: IdSchema,
+      name: SessionNameEntitySchema,
+      model: UniqueModelIdSchema.nullable().optional(),
+      workspaceId: IdSchema,
+      pluginId: IdSchema,
+      provisionerId: IdSchema,
+      options: z.json()
+    }),
+    output: AgentSessionEntitySchema
+  }),
+  'agent.workspace.environment.cancel': defineRoute({
+    input: z.strictObject({ operationId: IdSchema }),
+    output: z.object({ cancelled: z.boolean() })
+  }),
+  /** `excludeSessionId` names a session about to be deleted so it does not count as using the environment. */
+  'agent.workspace.environment.inspect_release': defineRoute({
+    input: z.strictObject({ environmentId: IdSchema, excludeSessionId: IdSchema.optional() }),
+    output: z.object({
+      available: z.boolean(),
+      inUse: z.boolean(),
+      pluginId: z.string(),
+      risks: z.array(WorkspaceEnvironmentReleaseRiskSchema),
+      options: z.array(WorkspaceEnvironmentReleaseOptionSchema)
+    })
+  }),
+  /**
+   * `keepFiles` stops tracking the environment and leaves its directory. Otherwise the
+   * provisioner removes it; `force` confirms the risks shown by `inspect_release`.
+   */
+  'agent.workspace.environment.release': defineRoute({
+    input: z.strictObject({
+      environmentId: IdSchema,
+      keepFiles: z.boolean(),
+      force: z.boolean(),
+      options: z.record(z.string(), z.boolean())
+    }),
+    output: z.void()
   })
+}
+
+export type AgentEventSchemas = {
+  'agent.workspace.environment.progress': { operationId: string; progress: WorkspaceEnvironmentProgress }
 }
