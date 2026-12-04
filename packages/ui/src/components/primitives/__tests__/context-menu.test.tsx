@@ -221,6 +221,30 @@ describe('ContextMenu primitive', () => {
         '[-webkit-app-region:no-drag]'
       )
     })
+
+    it('uses the z-[80] overlay layer so context menus opened inside popovers and dialogs stack above them', () => {
+      render(
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <button type="button">Trigger</button>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem>Delete</ContextMenuItem>
+            <ContextMenuSub open>
+              <ContextMenuSubTrigger>More</ContextMenuSubTrigger>
+              <ContextMenuSubContent>
+                <ContextMenuItem>Sub item</ContextMenuItem>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+          </ContextMenuContent>
+        </ContextMenu>
+      )
+
+      openMenu(screen.getByText('Trigger'))
+
+      expect(screen.getByText('Delete').closest('[data-slot="context-menu-content"]')).toHaveClass('z-[80]')
+      expect(screen.getByText('Sub item').closest('[data-slot="context-menu-sub-content"]')).toHaveClass('z-[80]')
+    })
   })
 
   describe('portal container', () => {
