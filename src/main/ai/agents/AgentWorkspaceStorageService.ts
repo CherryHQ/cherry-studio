@@ -7,7 +7,12 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { loggerService } from '@logger'
 import { newestMtimeMs } from '@main/ai/runtime/orphanSessionReclaim'
 import type { OrphanSessionReclaimOptions } from '@main/ai/runtime/types'
-import { createPathOverlapCheck, nearestExistingRealPathSync, type PathNameBehavior } from '@main/utils/file'
+import {
+  createPathContainmentCheck,
+  createPathOverlapCheck,
+  nearestExistingRealPathSync,
+  type PathNameBehavior
+} from '@main/utils/file'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 
@@ -56,10 +61,14 @@ class AgentWorkspaceStorageService {
     this.blockedRelocations.delete(path.resolve(newPath))
   }
 
-  private readonly reservations = new Set<{ paths: readonly string[]; overlaps: (candidate: string) => boolean }>()
+  private readonly reservations = new Set<{
+    paths: readonly string[]
+    overlaps: (candidate: string) => boolean
+    contains: (candidate: string) => boolean
+  }>()
 
   registerWorkspace(workspacePath: string, options: { name?: string } = {}) {
-    if ([...this.reservations].some((reservation) => reservation.overlaps(workspacePath.trim()))) {
+    if ([...this.reservations].some((reservation) => reservation.contains(workspacePath.trim()))) {
       throw new Error('Workspace storage is in use; retry after the operation completes')
     }
     return agentWorkspaceService.findOrCreateByPathResult(workspacePath, options).workspace
@@ -67,9 +76,9 @@ class AgentWorkspaceStorageService {
 
   /**
    * Returns the release function, or why the reservation was denied: 'claimed'
-   * when a registered workspace's storage claim overlaps (persists until the
-   * claim is removed), 'in-use' when another in-flight operation holds the
-   * reservation (transient — safe to retry).
+   * when a registered workspace's storage claim occupies a reserved path
+   * (persists until the claim is removed), 'in-use' when another in-flight
+   * operation holds the reservation (transient — safe to retry).
    */
   reserveWorkspaceStorage(
     paths: readonly string[],
@@ -85,8 +94,8 @@ class AgentWorkspaceStorageService {
     const claims = agentWorkspaceService
       .listStorageClaims()
       .filter((row) => row.type !== AGENT_WORKSPACE_TYPE.SYSTEM || !owners.includes(path.resolve(row.path)))
-    const exactOverlap = createPathOverlapCheck(paths, new Map())
-    if (claims.some((row) => exactOverlap(row.path))) return 'claimed'
+    const exactContains = createPathContainmentCheck(paths, new Map())
+    if (claims.some((row) => exactContains(row.path))) return 'claimed'
     const behaviors = new Map<string, PathNameBehavior>()
     for (const target of paths) {
       let current = path.resolve(managedRoot)
@@ -131,15 +140,16 @@ class AgentWorkspaceStorageService {
       }
       behaviors.set(path.resolve(path.dirname(target)), behavior)
     }
-    const overlaps = createPathOverlapCheck(paths, behaviors)
+    const contains = createPathContainmentCheck(paths, behaviors)
     for (const row of claims) {
-      if (overlaps(row.path)) return 'claimed'
+      if (contains(row.path)) return 'claimed'
     }
+    const overlaps = createPathOverlapCheck(paths, behaviors)
     if (
       [...this.reservations].some((reservation) => paths.some(reservation.overlaps) || reservation.paths.some(overlaps))
     )
       return 'in-use'
-    const reservation = { paths, overlaps }
+    const reservation = { paths, overlaps, contains }
     this.reservations.add(reservation)
     return () => {
       this.reservations.delete(reservation)
@@ -211,6 +221,11 @@ class AgentWorkspaceStorageService {
       paths.flatMap((workspace) => this.workspaceStoragePaths(workspace)),
       paths
     )
+    if (release === 'claimed')
+      throw DataApiErrorFactory.conflict(
+        'Another registered workspace occupies this session storage path; cannot safely restore this session',
+        'Workspace'
+      )
     if (typeof release !== 'function')
       throw DataApiErrorFactory.conflict('Workspace storage is in use; cannot safely restore this session', 'Workspace')
     try {

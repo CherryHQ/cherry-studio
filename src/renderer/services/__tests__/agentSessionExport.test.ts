@@ -45,7 +45,6 @@ function createSessionMessage(
     role,
     data: { parts: [{ type: 'text', text: id }] },
     searchableText: id,
-    runtimeResumeToken: null,
     status: 'success',
     modelId: null,
     messageSnapshot: null,

@@ -41,6 +41,10 @@ the model attempt budget. Usage reporting can be absent on the repaired
 response. If the endpoint explicitly sets `streamOptions: false`, the first
 request already omits the field.
 
+Authenticated Claude Code Responses requests can repair an explicit HTTP 400
+rejection of the `developer` role once on the same model and credential. See
+[the gateway's instruction placement rules](../api-gateway/README.md#streaming-response-commitment).
+
 ```text
 AiService.streamText/generateText
   └─ createRetryableWrap()              src/main/ai/runtime/aiSdk/retry/
@@ -199,7 +203,7 @@ per-batch retry handles residual 429s. The degrade-to-vector-results fallback in
 
 ## Interaction with other retry knobs
 
-Pi and Pi Durable internal object requests reuse `createRetryableWrap` through the
+Pi Durable internal object requests reuse `createRetryableWrap` through the
 caller-owned single-step path. `RuntimeExecutor.streamText` / `generateText` apply the
 wrapper after provider middleware. An explicit request count enables three retries,
 independently of the chat retry toggle and count; backoff uses `chat.retry.backoff_enabled`.
@@ -209,8 +213,7 @@ disabled. The AI SDK integration sets the retry budget and backoff for recognize
 in Pi Durable, including failures after content has been forwarded. Pi Durable persists the plan
 and resumes the generation at the scheduled time. See
 [Pi Durable model recovery](../../../../src/main/ai/runtime/piDurable/README.md).
-An explicit zero keeps HTTP gateway requests outside the wrapper. See the
-[Pi model request contract](../../../../src/main/ai/runtime/pi/README.md#model-requests).
+An explicit zero keeps HTTP gateway requests outside the wrapper.
 
 - **AI SDK `maxRetries`** is set to `0` when ai-retry owns retries or API-key
   failover. A route guard on its own preserves an explicit SDK retry budget.

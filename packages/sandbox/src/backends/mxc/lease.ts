@@ -6,11 +6,15 @@ import { ByteQueue } from '../../host/ByteQueue.js'
 import { deferred, within } from '../../host/deferred.js'
 import { SandboxError } from '../../host/SandboxError.js'
 import type { SandboxSpec } from '../../types.js'
-import type { BackendLease } from '../types.js'
+import type { BackendLease, LaunchOptions } from '../types.js'
 import type { compilePolicy } from './policy.js'
 import { createProxy } from './proxy.js'
 
-export function createLease(spec: SandboxSpec, prepare: () => Promise<ReturnType<typeof compilePolicy>>): BackendLease {
+export function createLease(
+  spec: SandboxSpec,
+  prepare: () => Promise<ReturnType<typeof compilePolicy>>,
+  options?: LaunchOptions
+): BackendLease {
   const started = deferred<Awaited<BackendLease['started']>>()
   const targetExit = deferred<Awaited<BackendLease['targetExit']>>()
   const failure = deferred<SandboxError>()
@@ -23,6 +27,8 @@ export function createLease(spec: SandboxSpec, prepare: () => Promise<ReturnType
   let outputBytes = 0
   let outputTruncated = false
   const outputEnded: Promise<void>[] = []
+  const isStdioRpc = spec.channel === 'stdio'
+  const rpcBufferCap = Math.max(spec.limits.ioBufferBytes, options?.rpcBufferBytes ?? 0)
   const fail = (error: SandboxError) => {
     failure.resolve(error)
     started.reject(error)
@@ -32,7 +38,17 @@ export function createLease(spec: SandboxSpec, prepare: () => Promise<ReturnType
     outputTruncated = true
     overflow()
   }
-  const stdout = new ByteQueue(spec.limits.ioBufferBytes, outputOverflow)
+  const stdout = new ByteQueue(
+    isStdioRpc ? rpcBufferCap : spec.limits.ioBufferBytes,
+    outputOverflow,
+    isStdioRpc
+      ? {
+          highWaterBytes: Math.max(16384, Math.floor(rpcBufferCap / 2)),
+          onHighWater: () => child?.standardOutput?.pause(),
+          onLowWater: () => child?.standardOutput?.resume()
+        }
+      : undefined
+  )
   const stderr = new ByteQueue(spec.limits.ioBufferBytes, outputOverflow)
   const startupTimer = setTimeout(
     () => fail(new SandboxError('START_TIMEOUT', 'MXC launch deadline exceeded')),
@@ -42,8 +58,10 @@ export function createLease(spec: SandboxSpec, prepare: () => Promise<ReturnType
     try {
       const policy = await prepare()
       if (spec.network.mode === 'proxy') {
-        proxy = await createProxy(spec.network.targets, () =>
-          fail(new SandboxError('START_FAILED', 'Sandbox proxy failed'))
+        proxy = await createProxy(
+          spec.network.targets,
+          () => fail(new SandboxError('START_FAILED', 'Sandbox proxy failed')),
+          { upstreamProxyUrl: spec.network.upstreamProxyUrl }
         )
         policy.request.network = {
           ...policy.request.network,
@@ -53,15 +71,22 @@ export function createLease(spec: SandboxSpec, prepare: () => Promise<ReturnType
       const { spawn } = await import('@microsoft/mxc-sdk/v1')
       if (stopped) throw new SandboxError('CANCELLED', 'Stopped before MXC launch')
       child = await spawn(policy.request)
-      for (const [stream, queue] of [
-        [child.standardOutput, stdout],
-        [child.standardError, stderr]
+      for (const [kind, stream, queue] of [
+        ['stdout', child.standardOutput, stdout],
+        ['stderr', child.standardError, stderr]
       ] as const) {
         if (!stream) throw new Error('MXC did not expose standard output pipes')
+        const tracksOutputBudget = isStdioRpc ? kind === 'stderr' && spec.limits.outputBytes !== undefined : true
+        const outputLimit = spec.limits.outputBytes ?? 1048576
         stream.on('data', (chunk: Buffer) => {
-          outputBytes += chunk.length
-          if (outputBytes > (spec.limits.outputBytes ?? 1048576)) outputOverflow()
-          else queue.push(chunk)
+          if (tracksOutputBudget) {
+            outputBytes += chunk.length
+            if (outputBytes > outputLimit) {
+              outputOverflow()
+              return
+            }
+          }
+          queue.push(chunk)
         })
         outputEnded.push(
           finished(stream, { readable: true, writable: false, cleanup: true }).then(
@@ -106,6 +131,7 @@ export function createLease(spec: SandboxSpec, prepare: () => Promise<ReturnType
       clearTimeout(startupTimer)
     }
   })()
+  const stdinLimit = isStdioRpc ? rpcBufferCap : spec.limits.ioBufferBytes
   return {
     started: started.promise,
     targetExit: targetExit.promise,
@@ -117,7 +143,7 @@ export function createLease(spec: SandboxSpec, prepare: () => Promise<ReturnType
       async write(data) {
         inputBytes += data.byteLength
         try {
-          if (inputBytes > spec.limits.ioBufferBytes) {
+          if (inputBytes > stdinLimit) {
             overflow()
             throw new SandboxError('LIMIT_EXCEEDED', 'Sandbox input queue exceeded')
           }
@@ -135,7 +161,7 @@ export function createLease(spec: SandboxSpec, prepare: () => Promise<ReturnType
         if (!stopped) child?.standardInput?.end()
       }
     },
-    async terminate({ timeoutMs }) {
+    async terminate({ graceMs, timeoutMs }) {
       stopped = true
       clearTimeout(startupTimer)
       if (
@@ -148,17 +174,26 @@ export function createLease(spec: SandboxSpec, prepare: () => Promise<ReturnType
         return 'unknown'
       await proxy?.close()
       if (spawnFailed) return 'gone'
+      let remainingTimeoutMs = timeoutMs
+      if (!exited && graceMs > 0) {
+        const startedAt = Date.now()
+        const graceful = await within(targetExit.promise, Math.min(graceMs, timeoutMs), {
+          status: 'unknown' as const
+        })
+        if (graceful.status === 'exited') return 'unverified'
+        remainingTimeoutMs = Math.max(1, timeoutMs - (Date.now() - startedAt))
+      }
       if (!exited) {
         try {
           child?.kill()
         } catch (error) {
           // Closing RPC can let the guest exit before MXC observes the kill.
-          const exit = await within(targetExit.promise, timeoutMs, { status: 'unknown' as const })
+          const exit = await within(targetExit.promise, remainingTimeoutMs, { status: 'unknown' as const })
           if (exit.status === 'exited') return 'unverified'
           throw error
         }
       }
-      const exit = await within(targetExit.promise, timeoutMs, { status: 'unknown' as const })
+      const exit = await within(targetExit.promise, remainingTimeoutMs, { status: 'unknown' as const })
       return exit.status === 'exited' ? 'unverified' : 'unknown'
     },
     async cleanup({ timeoutMs }) {

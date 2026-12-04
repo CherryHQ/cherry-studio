@@ -19,10 +19,11 @@ export const serply: WebSearchProviderModule = {
   async execute(context) {
     const { call } = context
     if (call.capability !== 'searchKeywords') throw new TypeError('Expected keyword search')
+    const params = new URLSearchParams({ q: call.input, num: String(call.config.maxResults) })
     const payload = await requestJson(
       context,
       {
-        url: apiUrl(context.apiHost, `/v1/search/q=${encodeURIComponent(call.input)}&num=${call.config.maxResults}`),
+        url: `${apiUrl(context.apiHost, '/v1/search/')}?${params}`,
         method: 'GET',
         headers: { Accept: 'application/json', 'X-Api-Key': call.credentials?.apiKey || '' }
       },

@@ -350,18 +350,29 @@ const geminiFetcher: ModelFetcher = {
     // Pass the key via the `x-goog-api-key` header (same as `@ai-sdk/google`'s chat path)
     // instead of the `?key=` query param: on failure `APICallError.url` is logged, which
     // would persist the key into local logs users attach to bug reports.
-    const response = await getFromApi({
-      url: `${baseUrl}/v1beta/models`,
-      headers: mergeHeaders(
-        getProviderAppHeaders(provider),
-        { 'x-goog-api-key': apiKey },
-        provider.settings?.extraHeaders
-      ),
-      responseSchema: GeminiModelsResponseSchema,
-      abortSignal: signal
-    })
+    const url = new URL(`${baseUrl}/v1beta/models`)
+    const headers = mergeHeaders(
+      getProviderAppHeaders(provider),
+      { 'x-goog-api-key': apiKey },
+      provider.settings?.extraHeaders
+    )
+    const models: z.infer<typeof GeminiModelsResponseSchema>['models'] = []
+    const seenTokens = new Set<string>()
+    while (true) {
+      const page = await getFromApi({
+        url: url.toString(),
+        headers,
+        responseSchema: GeminiModelsResponseSchema,
+        abortSignal: signal
+      })
+      models.push(...page.models)
+      if (!page.nextPageToken) break
+      if (seenTokens.has(page.nextPageToken)) throw new Error('Gemini model list returned a repeated page token')
+      seenTokens.add(page.nextPageToken)
+      url.searchParams.set('pageToken', page.nextPageToken)
+    }
     return listing(
-      dedup(response.models, (m) => m.name).flatMap((m) => {
+      dedup(models, (m) => m.name).flatMap((m) => {
         const metadata = getGeminiModelMetadata(m)
         if (!metadata) return []
         const id = m.name.startsWith('models/') ? m.name.slice(7) : m.name

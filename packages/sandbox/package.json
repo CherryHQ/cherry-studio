@@ -47,6 +47,6 @@
     "@types/node": "24.10.4",
     "tsdown": "^0.22.14",
     "typescript": "5.9.3",
-    "vitest": "^5.0.1"
+    "vitest": "^5.1.2"
   }
 }

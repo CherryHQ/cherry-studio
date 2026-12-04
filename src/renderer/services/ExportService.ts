@@ -44,7 +44,8 @@ import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 import type { ContentHash } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
-import { createFilePathHandle } from '@shared/utils/file'
+import { createFilePathHandle, FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
   collectExportableImages,
@@ -247,21 +248,23 @@ const getRoleText = async (
   }
 }
 
+const CITATION_LINE_RE = /^\[(\d+)\]\s*(.+)/
+
 /**
  * 标准化引用内容为Markdown脚注格式
  * @param citations 引用列表
  * @returns Markdown脚注格式的引用内容
  */
-const formatCitationsAsFootnotes = (citations: string): string => {
+const formatCitationsAsFootnotes = (citations: string, formatLabel: (num: string) => string = (num) => num): string => {
   if (!citations.trim()) return ''
 
   // 将引用列表转换为脚注格式
   const lines = citations.split('\n\n')
   const footnotes = lines.map((line) => {
-    const match = line.match(/^\[(\d+)\]\s*(.+)/)
+    const match = line.match(CITATION_LINE_RE)
     if (match) {
       const [, num, content] = match
-      return `[^${num}]: ${content}`
+      return `[^${formatLabel(num)}]: ${content}`
     }
     return line
   })
@@ -275,7 +278,8 @@ const createBaseMarkdown = async (
   excludeCitations: boolean = false,
   normalizeCitations: boolean = true,
   rawContentOverride?: string,
-  attributeModel: boolean = false
+  attributeModel: boolean = false,
+  footnotePrefix?: string
 ): Promise<{ titleSection: string; reasoningSection: string; contentSection: string; citation: string }> => {
   const forceDollarMathInMarkdown = await preferenceService.get('data.export.markdown.force_dollar_math')
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
@@ -336,8 +340,17 @@ const createBaseMarkdown = async (
   if (excludeCitations) {
     processedContent = processCitations(processedContent, 'remove')
   } else if (normalizeCitations) {
-    processedContent = processCitations(processedContent, 'normalize')
-    citation = formatCitationsAsFootnotes(citation)
+    let formatLabel: ((num: string) => string) | undefined
+    if (footnotePrefix && citation.trim()) {
+      const defined = new Set<string>()
+      for (const line of citation.split('\n\n')) {
+        const match = line.match(CITATION_LINE_RE)
+        if (match) defined.add(match[1])
+      }
+      formatLabel = (num) => (defined.has(num) ? `${footnotePrefix}-${num}` : num)
+    }
+    processedContent = processCitations(processedContent, 'normalize', formatLabel)
+    citation = formatCitationsAsFootnotes(citation, formatLabel)
   }
 
   return { titleSection, reasoningSection, contentSection: processedContent, citation }
@@ -375,49 +388,45 @@ export async function getMessageTitle(message: ExportableMessage, length = 30): 
   return title
 }
 
-export const messageToMarkdown = async (
+const convertMessageToMarkdown = async (
   message: ExportableMessage,
+  exportReasoning?: boolean,
   excludeCitations?: boolean,
   rawContentOverride?: string,
-  attributeModel?: boolean
+  attributeModel?: boolean,
+  footnotePrefix?: string
 ): Promise<string> => {
   const { excludeCitationsInExport, standardizeCitationsInExport } = await preferenceService.getMultiple({
     excludeCitationsInExport: 'data.export.markdown.exclude_citations',
     standardizeCitationsInExport: 'data.export.markdown.standardize_citations'
   })
-  const shouldExcludeCitations = excludeCitations ?? excludeCitationsInExport
-  const { titleSection, contentSection, citation } = await createBaseMarkdown(
+  const { titleSection, reasoningSection, contentSection, citation } = await createBaseMarkdown(
     message,
-    false,
-    shouldExcludeCitations,
+    exportReasoning,
+    excludeCitations ?? excludeCitationsInExport,
     standardizeCitationsInExport,
     rawContentOverride,
-    attributeModel
+    attributeModel,
+    footnotePrefix
   )
-  return [titleSection, '', contentSection, citation].join('\n')
+  return exportReasoning
+    ? [titleSection, '', reasoningSection, contentSection, citation].join('\n')
+    : [titleSection, '', contentSection, citation].join('\n')
 }
+
+export const messageToMarkdown = async (
+  message: ExportableMessage,
+  excludeCitations?: boolean,
+  rawContentOverride?: string,
+  attributeModel?: boolean
+): Promise<string> => convertMessageToMarkdown(message, false, excludeCitations, rawContentOverride, attributeModel)
 
 export const messageToMarkdownWithReasoning = async (
   message: ExportableMessage,
   excludeCitations?: boolean,
   rawContentOverride?: string,
   attributeModel?: boolean
-): Promise<string> => {
-  const { excludeCitationsInExport, standardizeCitationsInExport } = await preferenceService.getMultiple({
-    excludeCitationsInExport: 'data.export.markdown.exclude_citations',
-    standardizeCitationsInExport: 'data.export.markdown.standardize_citations'
-  })
-  const shouldExcludeCitations = excludeCitations ?? excludeCitationsInExport
-  const { titleSection, reasoningSection, contentSection, citation } = await createBaseMarkdown(
-    message,
-    true,
-    shouldExcludeCitations,
-    standardizeCitationsInExport,
-    rawContentOverride,
-    attributeModel
-  )
-  return [titleSection, '', reasoningSection, contentSection, citation].join('\n')
-}
+): Promise<string> => convertMessageToMarkdown(message, true, excludeCitations, rawContentOverride, attributeModel)
 
 export const messagesToMarkdown = async (
   messages: ExportableMessage[],
@@ -426,10 +435,16 @@ export const messagesToMarkdown = async (
   rawContentOverrides?: Map<string, string>,
   attributeModel?: boolean
 ): Promise<string> => {
-  const converter = exportReasoning ? messageToMarkdownWithReasoning : messageToMarkdown
   const markdowns = await Promise.all(
-    messages.map((message) =>
-      converter(message, excludeCitations, rawContentOverrides?.get(message.id), attributeModel)
+    messages.map((message, index) =>
+      convertMessageToMarkdown(
+        message,
+        exportReasoning,
+        excludeCitations,
+        rawContentOverrides?.get(message.id),
+        attributeModel,
+        messages.length > 1 ? String(index + 1) : undefined
+      )
     )
   )
   return markdowns.join('\n---\n')
@@ -472,6 +487,13 @@ export const topicToPlainText = async (topic: Topic): Promise<string> => {
   return topicName
 }
 
+function getMarkdownExportFilename(title: string, timestamp?: string): string {
+  const suffix = timestamp ? ` ${timestamp}.md` : '.md'
+  const stem = removeSpecialCharactersForFileName(title)
+  const end = clampSurrogateBoundary(stem, FILE_NAME_MAX_LENGTH - suffix.length)
+  return stem.slice(0, end) + suffix
+}
+
 export const exportMarkdownContentAsFile = async (title: string, markdown: string): Promise<void> => {
   if (getExportState()) {
     toast.warning(i18n.t('message.warn.export.exporting'))
@@ -483,7 +505,7 @@ export const exportMarkdownContentAsFile = async (title: string, markdown: strin
   const markdownExportPath = await preferenceService.get('data.export.markdown.path')
   if (!markdownExportPath) {
     try {
-      const fileName = removeSpecialCharactersForFileName(title) + '.md'
+      const fileName = getMarkdownExportFilename(title)
       const result = await window.api.file.save(fileName, markdown)
       if (result) {
         toast.success(i18n.t('message.success.markdown.export.specified'))
@@ -497,7 +519,7 @@ export const exportMarkdownContentAsFile = async (title: string, markdown: strin
   } else {
     try {
       const timestamp = dayjs().format('YYYY-MM-DD-HH-mm-ss')
-      const fileName = removeSpecialCharactersForFileName(title) + ` ${timestamp}.md`
+      const fileName = getMarkdownExportFilename(title, timestamp)
       await window.api.file.write(markdownExportPath + '/' + fileName, markdown)
       toast.success(i18n.t('message.success.markdown.export.preconf'))
     } catch (error: any) {
@@ -657,7 +679,7 @@ export const exportTopicAsMarkdown = async (
   const markdownExportPath = await preferenceService.get('data.export.markdown.path')
   if (!markdownExportPath) {
     try {
-      const fileName = removeSpecialCharactersForFileName(topic.name) + '.md'
+      const fileName = getMarkdownExportFilename(topic.name)
       const messages = await getTopicMessages(topic.id)
       const built = await buildMarkdownWithImages(
         messages ?? [],
@@ -679,7 +701,7 @@ export const exportTopicAsMarkdown = async (
   } else {
     try {
       const timestamp = dayjs().format('YYYY-MM-DD-HH-mm-ss')
-      const fileName = removeSpecialCharactersForFileName(topic.name) + ` ${timestamp}.md`
+      const fileName = getMarkdownExportFilename(topic.name, timestamp)
       const messages = await getTopicMessages(topic.id)
       const built = await buildMarkdownWithImages(
         messages ?? [],
@@ -727,8 +749,8 @@ export const exportMessagesAsMarkdown = async (
   try {
     markdownExportPath = await preferenceService.get('data.export.markdown.path')
     const fileTitle = title?.trim() || (await getMessageTitle(messages[0]))
-    const timestamp = markdownExportPath ? ` ${dayjs().format('YYYY-MM-DD-HH-mm-ss')}` : ''
-    const fileName = removeSpecialCharactersForFileName(fileTitle) + timestamp + '.md'
+    const timestamp = markdownExportPath ? dayjs().format('YYYY-MM-DD-HH-mm-ss') : undefined
+    const fileName = getMarkdownExportFilename(fileTitle, timestamp)
     const built = await buildMarkdownWithImages(
       messages,
       (overrides) => messagesToMarkdown(messages, exportReasoning, excludeCitations, overrides),
@@ -1550,7 +1572,7 @@ export const exportTopicToNotes = async (topic: Topic, folderPath: string): Prom
 // scope for breaking the MessagesService <-> utils/export cycle.
 const exportNoteAsMarkdown = async (noteName: string, content: string): Promise<void> => {
   const markdown = `# ${noteName}\n\n${content}`
-  const fileName = removeSpecialCharactersForFileName(noteName) + '.md'
+  const fileName = getMarkdownExportFilename(noteName)
   const result = await window.api.file.save(fileName, markdown)
   if (result) {
     toast.success(i18n.t('message.success.markdown.export.specified'))
