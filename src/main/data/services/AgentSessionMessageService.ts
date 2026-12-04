@@ -574,14 +574,15 @@ function archiveKey(toolCallId: string, partId: string): string {
 /**
  * Identify persisted-envelope sidecars without parsing the full body: trimmed
  * outputs archived with provider metadata keep a `$persistedToolOutput`
- * envelope at the top level of the sidecar JSON — either directly
- * (`{"$persistedToolOutput":…}`) or wrapped with the archived output
- * (`{"output":{"$persistedToolOutput":…}}`). A raw tool result that merely
- * mentions the marker in ordinary text stays a bounded sidecar read, so match
- * the envelope shape — not a substring.
+ * envelope at the top level of the sidecar JSON
+ * (`{"$persistedToolOutput":…}`). The SQL projection already unwraps genuine
+ * archived pairs before this check, so only the direct envelope shape is
+ * matched here. A raw tool result that merely mentions the marker in ordinary
+ * text — including a nested `output` object starting with the marker — stays
+ * a bounded sidecar read, so match the envelope shape — not a substring.
  */
 function isPersistedSidecarEnvelopePrefix(prefix: string): boolean {
-  return prefix.startsWith('{"$persistedToolOutput":{') || prefix.startsWith('{"output":{"$persistedToolOutput":{')
+  return prefix.startsWith('{"$persistedToolOutput":{')
 }
 
 function extractMessageToolOutputs(
@@ -2721,6 +2722,38 @@ export class AgentSessionMessageService {
       return { found: false }
     const output = toolResultValue(part)
     return isDeferredToolOutput(output) ? { found: false } : { found: true, output }
+  }
+
+  /**
+   * Reads the raw sidecar body by part identity without the
+   * `storedToolOutput` archived-metadata unwrapping. Terminal settlement uses
+   * this so `hydrateStoredToolPart` receives the `{ output,
+   * resultProviderMetadata }` pair it expects; the read path keeps using the
+   * unwrapped `getSessionToolOutput`.
+   */
+  getRawSessionToolOutput(
+    sessionId: string,
+    messageId: string,
+    toolCallId: string,
+    partId: string
+  ): { found: true; output: unknown } | { found: false } {
+    const database = application.get('DbService').getDb()
+    this.assertActiveSession(database, sessionId)
+    const row = database
+      .select({ output: sessionToolOutputsTable.output })
+      .from(sessionToolOutputsTable)
+      .where(
+        and(
+          eq(sessionToolOutputsTable.messageId, messageId),
+          eq(sessionToolOutputsTable.toolCallId, toolCallId),
+          sql`${sessionToolOutputsTable.partId} IN (${partId}, '')`,
+          eq(sessionToolOutputsTable.sessionId, sessionId)
+        )
+      )
+      .orderBy(desc(sessionToolOutputsTable.partId))
+      .limit(1)
+      .get()
+    return row ? { found: true, output: row.output } : { found: false }
   }
 
   getSessionCost(sessionId: string): AgentSessionCostSnapshot | null {
