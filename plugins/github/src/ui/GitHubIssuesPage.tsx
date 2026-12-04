@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowDownUp,
   ArrowUp,
   CheckCircle2,
@@ -662,9 +663,21 @@ export function GitHubIssuesPage() {
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="space-y-2 p-2">
-          {listError && (
-            <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-              {listError}
+          {listError && (issueList?.items.length ?? 0) > 0 && (
+            <div className="flex items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <div className="flex min-w-0 items-start gap-2">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                <span className="break-words">{listError}</span>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 shrink-0 px-2 text-xs"
+                disabled={loadingList}
+                onClick={() => void loadIssues()}>
+                {t('common.refresh')}
+              </Button>
             </div>
           )}
 
@@ -672,6 +685,20 @@ export function GitHubIssuesPage() {
             <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
               <Loader2 className="size-4 animate-spin" />
               <span>{t('common.loading')}</span>
+            </div>
+          ) : listError && (issueList?.items.length ?? 0) === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
+              <AlertTriangle className="size-8 text-warning" />
+              <p className="max-w-sm break-words text-xs leading-relaxed text-muted-foreground">{listError}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={loadingList}
+                onClick={() => void loadIssues()}>
+                <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
+                <span>{t('common.refresh')}</span>
+              </Button>
             </div>
           ) : (issueList?.items.length ?? 0) === 0 ? (
             <div className="py-12 text-center text-xs text-muted-foreground">{t('issues.empty')}</div>
