@@ -9,18 +9,14 @@ import {
   Clock,
   Copy,
   ExternalLink,
-  FileCode2,
   GitBranch,
   GitMerge,
   GitPullRequest,
   GitPullRequestClosed,
   LayoutList,
   Loader2,
-  MessageSquare,
-  MinusCircle,
   RefreshCw,
   Search,
-  ShieldCheck,
   Terminal,
   User,
   UserCheck,
@@ -34,21 +30,11 @@ import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherr
 import {
   Badge,
   Button,
-  Checkbox,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   Input,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
@@ -57,8 +43,7 @@ import {
   Tabs,
   TabsContent,
   TabsList,
-  TabsTrigger,
-  Textarea
+  TabsTrigger
 } from '@cherrystudio/ui'
 
 import type {
@@ -72,6 +57,7 @@ import type {
   GhAuthStatus,
   GitHubRpcContract,
   PrMergeMethod,
+  PrReactionContent,
   PullRequestReviewThread
 } from '../server/rpcContract'
 import {
@@ -87,11 +73,19 @@ import {
 } from './githubDataCache'
 import { PrDetailGhost } from './GitHubDetailGhosts'
 import { GitHubPrActionsMenu } from './GitHubPrActionsMenu'
+import { GitHubPrChecksPill, GitHubPrChecksSection } from './GitHubPrChecksPopover'
 import { GitHubPrCodeTab } from './GitHubPrCodeTab'
+import { GitHubPrComposer } from './GitHubPrComposer'
+import { GitHubPrConversation } from './GitHubPrConversation'
 import { GitHubPrFiltersMenu } from './GitHubPrFiltersMenu'
+import { GitHubPrPrimaryAction, GitHubPrUpdateBranch } from './GitHubPrHeaderControls'
+import { EditButton, InlineMarkdownEditor, InlineTitleEditor } from './GitHubPrInlineEditors'
+import { GitHubPrLabelPicker, GitHubPrReviewerPicker } from './GitHubPrMetaPickers'
 import { formatRelativeTime, GitHubLabelBadge, SmallAvatar } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { DEFAULT_PR_CLIENT_FILTERS, extractPrFilterFacets, filterPrItems, type PrClientFilters } from './prFilterLogic'
+import type { PendingReviewComment } from './prReviewDraftStore'
+import { applyReactionToggle, toggleMarkdownTask } from './prReviewLogic'
 
 interface PrTabRef {
   readonly key: string
@@ -240,16 +234,20 @@ export function GitHubPrInboxPage() {
   const [detailTab, setDetailTab] = useState<'overview' | 'activity' | 'code'>('overview')
   const [submitting, setSubmitting] = useState(false)
 
-  // Review / Comment / Merge controls
-  const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
-  const [reviewBody, setReviewBody] = useState('')
-  const [newComment, setNewComment] = useState('')
-  const [showResolvedThreads, setShowResolvedThreads] = useState(false)
+  // Review / Comment / Merge / Inline editing controls
+  const [composerOpen, setComposerOpen] = useState(false)
+  const [editingTitle, setEditingTitle] = useState(false)
+  const [editingBody, setEditingBody] = useState(false)
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
   const [mergeMethod, setMergeMethod] = useState<PrMergeMethod>(readInitialMergeMethod)
   const [deleteBranchOnMerge, setDeleteBranchOnMerge] = useState(true)
-  const [pendingMergeMethod, setPendingMergeMethod] = useState<PrMergeMethod | null>(null)
   const [copiedCheckout, setCopiedCheckout] = useState(false)
+
+  useEffect(() => {
+    setEditingTitle(false)
+    setEditingBody(false)
+    setComposerOpen(false)
+  }, [activeKey])
 
   const updateMergeMethod = useCallback((next: PrMergeMethod) => {
     setMergeMethod(next)
@@ -602,180 +600,343 @@ export function GitHubPrInboxPage() {
     }
   }
 
-  const handleSubmitReview = async (event: 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES') => {
-    if (!activeTab || !activeDetail) return
+  const runMutation = async (
+    work: () => Promise<void>,
+    opts?: {
+      readonly successKey?: string
+      readonly successVars?: Record<string, unknown>
+      readonly refreshInbox?: boolean
+    }
+  ): Promise<boolean> => {
+    if (!activeTab) return false
     setSubmitting(true)
     try {
-      await client.inbox.review({
-        owner: activeTab.owner,
-        repo: activeTab.repo,
-        number: activeTab.number,
-        event,
-        body: reviewBody
-      })
-      notify({ level: 'success', title: t('toast.review_submitted') })
-      setReviewBody('')
-      setReviewPopoverOpen(false)
+      await work()
+      if (opts?.successKey) {
+        notify({ level: 'success', title: t(opts.successKey, opts.successVars) })
+      }
       invalidatePrCaches(activeTab.key)
-      await Promise.all([loadDetail(activeTab, true), loadInbox(true)])
+      await (opts?.refreshInbox
+        ? Promise.all([loadDetail(activeTab, true), loadInbox(true)])
+        : loadDetail(activeTab, true))
+      return true
     } catch (err) {
       notify({
         level: 'error',
         title: t('toast.action_failed'),
         description: err instanceof Error ? err.message : String(err)
       })
+      return false
     } finally {
       setSubmitting(false)
     }
   }
 
-  const handleAddComment = async () => {
-    if (!activeTab || !newComment.trim()) return
-    setSubmitting(true)
-    try {
-      await client.inbox.comment({
-        owner: activeTab.owner,
-        repo: activeTab.repo,
-        number: activeTab.number,
-        body: newComment.trim()
-      })
-      setNewComment('')
-      notify({ level: 'success', title: t('toast.comment_posted') })
-      invalidatePrCaches(activeTab.key)
-      await loadDetail(activeTab, true)
-    } catch (err) {
-      notify({
-        level: 'error',
-        title: t('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
-      })
-    } finally {
-      setSubmitting(false)
-    }
+  const handleSubmitReview = async (
+    event: 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES',
+    body: string,
+    comments: readonly PendingReviewComment[]
+  ): Promise<boolean> => {
+    if (!activeTab || !activeDetail) return false
+    return runMutation(
+      () =>
+        client.inbox
+          .review({
+            owner: activeTab.owner,
+            repo: activeTab.repo,
+            number: activeTab.number,
+            event,
+            body,
+            comments: comments.map((c) => ({
+              path: c.path,
+              line: c.line,
+              side: c.side,
+              ...(c.startLine !== undefined ? { startLine: c.startLine, startSide: c.startSide } : {}),
+              body: c.body
+            })),
+            ...(activeDetail.headRefOid ? { commitId: activeDetail.headRefOid } : {})
+          })
+          .then(() => undefined),
+      { successKey: 'toast.review_submitted', refreshInbox: true }
+    )
+  }
+
+  const handleAddComment = async (body: string): Promise<boolean> => {
+    if (!activeTab || !body.trim()) return false
+    return runMutation(
+      () =>
+        client.inbox
+          .comment({
+            owner: activeTab.owner,
+            repo: activeTab.repo,
+            number: activeTab.number,
+            body: body.trim()
+          })
+          .then(() => undefined),
+      { successKey: 'toast.comment_posted' }
+    )
   }
 
   const handleReplyThread = async (threadId: string) => {
     if (!activeTab) return
     const body = replyDrafts[threadId]?.trim()
     if (!body) return
-    setSubmitting(true)
-    try {
-      await client.inbox.replyThread({
-        owner: activeTab.owner,
-        repo: activeTab.repo,
-        number: activeTab.number,
-        threadId,
-        body
-      })
-      setReplyDrafts((prev) => ({ ...prev, [threadId]: '' }))
-      invalidatePrCaches(activeTab.key)
-      await loadDetail(activeTab, true)
-    } catch (err) {
-      notify({
-        level: 'error',
-        title: t('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
-      })
-    } finally {
-      setSubmitting(false)
-    }
+    const ok = await runMutation(() =>
+      client.inbox
+        .replyThread({
+          owner: activeTab.owner,
+          repo: activeTab.repo,
+          number: activeTab.number,
+          threadId,
+          body
+        })
+        .then(() => undefined)
+    )
+    if (ok) setReplyDrafts((prev) => ({ ...prev, [threadId]: '' }))
   }
 
   const handleResolveThread = async (thread: PullRequestReviewThread) => {
-    if (!activeTab) return
-    setSubmitting(true)
-    try {
-      await client.inbox.resolveThread({ threadId: thread.id, resolved: !thread.isResolved })
-      invalidatePrCaches(activeTab.key)
-      await loadDetail(activeTab, true)
-    } catch (err) {
-      notify({
-        level: 'error',
-        title: t('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
-      })
-    } finally {
-      setSubmitting(false)
-    }
+    await runMutation(() =>
+      client.inbox.resolveThread({ threadId: thread.id, resolved: !thread.isResolved }).then(() => undefined)
+    )
   }
 
   const handleMerge = async (method: PrMergeMethod) => {
     if (!activeTab || !activeDetail) return
-    setSubmitting(true)
-    try {
-      await client.inbox.merge({
-        owner: activeTab.owner,
-        repo: activeTab.repo,
-        number: activeTab.number,
-        method,
-        deleteBranch: deleteBranchOnMerge,
-        headRefName: activeDetail.headRefName
-      })
-      notify({ level: 'success', title: t('toast.pr_merged', { number: activeDetail.number }) })
-      invalidatePrCaches(activeTab.key)
-      await Promise.all([loadDetail(activeTab, true), loadInbox(true)])
-    } catch (err) {
-      notify({
-        level: 'error',
-        title: t('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
-      })
-    } finally {
-      setSubmitting(false)
-    }
+    await runMutation(
+      () =>
+        client.inbox
+          .merge({
+            owner: activeTab.owner,
+            repo: activeTab.repo,
+            number: activeTab.number,
+            method,
+            deleteBranch: deleteBranchOnMerge,
+            headRefName: activeDetail.headRefName
+          })
+          .then(() => undefined),
+      { successKey: 'toast.pr_merged', successVars: { number: activeDetail.number }, refreshInbox: true }
+    )
   }
 
   const handleSetDraft = async (draft: boolean) => {
-    if (!activeTab || !activeDetail) return
-    setSubmitting(true)
-    try {
-      await client.inbox.setDraft({
-        owner: activeTab.owner,
-        repo: activeTab.repo,
-        number: activeTab.number,
-        draft
-      })
-      notify({
-        level: 'success',
-        title: t(draft ? 'toast.pr_draft_enabled' : 'toast.pr_ready', { number: activeDetail.number })
-      })
-      invalidatePrCaches(activeTab.key)
-      await Promise.all([loadDetail(activeTab, true), loadInbox(true)])
-    } catch (err) {
-      notify({
-        level: 'error',
-        title: t('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
-      })
-    } finally {
-      setSubmitting(false)
-    }
+    if (!activeDetail) return
+    await runMutation(
+      () =>
+        client.inbox
+          .setDraft({
+            owner: activeTab!.owner,
+            repo: activeTab!.repo,
+            number: activeTab!.number,
+            draft
+          })
+          .then(() => undefined),
+      {
+        successKey: draft ? 'toast.pr_draft_enabled' : 'toast.pr_ready',
+        successVars: { number: activeDetail.number },
+        refreshInbox: true
+      }
+    )
   }
 
-  const handleSetState = async (state: 'OPEN' | 'CLOSED') => {
+  const handleSetState = async (state: 'OPEN' | 'CLOSED', comment?: string): Promise<boolean> => {
+    if (!activeTab || !activeDetail) return false
+    return runMutation(
+      () =>
+        client.inbox
+          .setState({
+            owner: activeTab.owner,
+            repo: activeTab.repo,
+            number: activeTab.number,
+            state,
+            ...(comment ? { comment } : {})
+          })
+          .then(() => undefined),
+      {
+        successKey: state === 'CLOSED' ? 'toast.pr_closed' : 'toast.pr_reopened',
+        successVars: { number: activeDetail.number },
+        refreshInbox: true
+      }
+    )
+  }
+
+  const handleUpdatePr = async (patch: { readonly title?: string; readonly body?: string }): Promise<boolean> => {
+    if (!activeTab) return false
+    return runMutation(
+      () =>
+        client.inbox
+          .update({
+            owner: activeTab.owner,
+            repo: activeTab.repo,
+            number: activeTab.number,
+            ...patch
+          })
+          .then(() => undefined),
+      { refreshInbox: patch.title !== undefined }
+    )
+  }
+
+  const handleToggleTask = (taskIndex: number, checked: boolean) => {
     if (!activeTab || !activeDetail) return
+    const nextBody = toggleMarkdownTask(activeDetail.body, taskIndex, checked)
+    if (nextBody === null) return
+    const prevDetail = activeDetail
+    setDetailsByKey((prev) => ({ ...prev, [activeTab.key]: { ...prevDetail, body: nextBody } }))
+    void client.inbox
+      .update({ owner: activeTab.owner, repo: activeTab.repo, number: activeTab.number, body: nextBody })
+      .then(() => {
+        invalidatePrCaches(activeTab.key)
+      })
+      .catch((err) => {
+        setDetailsByKey((prev) => ({ ...prev, [activeTab.key]: prevDetail }))
+        notify({
+          level: 'error',
+          title: t('toast.action_failed'),
+          description: err instanceof Error ? err.message : String(err)
+        })
+      })
+  }
+
+  const handleSetReviewer = (login: string, requested: boolean) => {
+    if (!activeTab) return
+    void runMutation(() =>
+      client.inbox
+        .setReviewer({ owner: activeTab.owner, repo: activeTab.repo, number: activeTab.number, login, requested })
+        .then(() => undefined)
+    )
+  }
+
+  const handleSetLabel = (label: string, added: boolean) => {
+    if (!activeTab) return
+    void runMutation(
+      () =>
+        client.inbox
+          .setLabel({ owner: activeTab.owner, repo: activeTab.repo, number: activeTab.number, label, added })
+          .then(() => undefined),
+      { refreshInbox: true }
+    )
+  }
+
+  const handleUpdateBranch = (method: 'MERGE' | 'REBASE') => {
+    if (!activeTab) return
+    void runMutation(
+      () =>
+        client.inbox
+          .updateBranch({ owner: activeTab.owner, repo: activeTab.repo, number: activeTab.number, method })
+          .then(() => undefined),
+      { successKey: 'pr.branch.updated' }
+    )
+  }
+
+  const handleSetAutoMerge = (enabled: boolean) => {
+    if (!activeTab) return
+    void runMutation(
+      () =>
+        client.inbox
+          .setAutoMerge({
+            owner: activeTab.owner,
+            repo: activeTab.repo,
+            number: activeTab.number,
+            enabled,
+            ...(enabled ? { method: effectiveMergeMethod } : {})
+          })
+          .then(() => undefined),
+      { successKey: enabled ? 'pr.primary.auto_merge_enabled_toast' : 'pr.primary.auto_merge_disabled_toast' }
+    )
+  }
+
+  const handleRevert = () => {
+    if (!activeTab) return
     setSubmitting(true)
+    void client.inbox
+      .revert({ owner: activeTab.owner, repo: activeTab.repo, number: activeTab.number })
+      .then((created) => {
+        notify({ level: 'success', title: t('pr.actions.revert_created', { number: created.number }) })
+        const key = prTabKey(activeTab.owner, activeTab.repo, created.number)
+        setOpenTabs((prev) =>
+          prev.some((tab) => tab.key === key)
+            ? prev
+            : [...prev, { key, owner: activeTab.owner, repo: activeTab.repo, number: created.number }]
+        )
+        setActiveKey(key)
+        invalidatePrCaches()
+        void loadInbox(true)
+      })
+      .catch((err) => {
+        notify({
+          level: 'error',
+          title: t('toast.action_failed'),
+          description: err instanceof Error ? err.message : String(err)
+        })
+      })
+      .finally(() => setSubmitting(false))
+  }
+
+  const handleDeleteBranch = () => {
+    if (!activeTab || !activeDetail) return
+    void runMutation(
+      () =>
+        client.inbox
+          .deleteBranch({ owner: activeTab.owner, repo: activeTab.repo, headRefName: activeDetail.headRefName })
+          .then(() => undefined),
+      { successKey: 'pr.actions.branch_deleted' }
+    )
+  }
+
+  const handleEditComment = async (commentId: string, kind: 'issue' | 'review', body: string): Promise<boolean> => {
+    return runMutation(() => client.inbox.editComment({ commentId, kind, body }).then(() => undefined))
+  }
+
+  const handleReact = (subjectId: string, content: PrReactionContent, add: boolean) => {
+    if (!activeTab || !activeDetail) return
+    const prevDetail = activeDetail
+    const nextDetail: AccountPullRequestDetail = {
+      ...prevDetail,
+      comments: prevDetail.comments.map((c) =>
+        c.id === subjectId ? { ...c, reactions: applyReactionToggle(c.reactions, content, add) } : c
+      ),
+      reviewThreads: prevDetail.reviewThreads.map((th) => ({
+        ...th,
+        comments: th.comments.map((c) =>
+          c.id === subjectId ? { ...c, reactions: applyReactionToggle(c.reactions, content, add) } : c
+        )
+      }))
+    }
+    setDetailsByKey((prev) => ({ ...prev, [activeTab.key]: nextDetail }))
+    void client.inbox
+      .react({ subjectId, content, add })
+      .then(() => {
+        invalidatePrCaches(activeTab.key)
+      })
+      .catch((err) => {
+        setDetailsByKey((prev) => ({ ...prev, [activeTab.key]: prevDetail }))
+        notify({
+          level: 'error',
+          title: t('toast.action_failed'),
+          description: err instanceof Error ? err.message : String(err)
+        })
+      })
+  }
+
+  const handleSetFileViewed = async (path: string, viewed: boolean): Promise<boolean> => {
+    if (!activeTab) return false
     try {
-      await client.inbox.setState({
+      await client.inbox.setFileViewed({
         owner: activeTab.owner,
         repo: activeTab.repo,
         number: activeTab.number,
-        state
-      })
-      notify({
-        level: 'success',
-        title: t(state === 'CLOSED' ? 'toast.pr_closed' : 'toast.pr_reopened', { number: activeDetail.number })
+        path,
+        viewed
       })
       invalidatePrCaches(activeTab.key)
-      await Promise.all([loadDetail(activeTab, true), loadInbox(true)])
+      return true
     } catch (err) {
       notify({
         level: 'error',
         title: t('toast.action_failed'),
         description: err instanceof Error ? err.message : String(err)
       })
-    } finally {
-      setSubmitting(false)
+      return false
     }
   }
 
@@ -792,6 +953,12 @@ export function GitHubPrInboxPage() {
       .filter((section) => section.items.length > 0)
   }, [filter, filteredItems])
 
+  const effectiveMergeMethod: PrMergeMethod = useMemo(() => {
+    if (!activeDetail) return mergeMethod
+    if (activeDetail.allowedMergeMethods.includes(mergeMethod)) return mergeMethod
+    return activeDetail.allowedMergeMethods[0] ?? mergeMethod
+  }, [activeDetail, mergeMethod])
+
   const mergeBlockReason = useMemo(() => {
     if (!activeDetail) return null
     if (activeDetail.isDraft) return t('pr.merge.blocked_draft')
@@ -801,13 +968,6 @@ export function GitHubPrInboxPage() {
     if (activeDetail.mergeStateStatus === 'BLOCKED') return t('pr.merge.blocked_status')
     return null
   }, [activeDetail, t])
-
-  const visibleThreads = useMemo(() => {
-    if (!activeDetail) return []
-    return showResolvedThreads
-      ? activeDetail.reviewThreads
-      : activeDetail.reviewThreads.filter((thread) => !thread.isResolved)
-  }, [activeDetail, showResolvedThreads])
 
   if (auth && (!auth.installed || !auth.authenticated)) {
     return (
@@ -1149,7 +1309,7 @@ export function GitHubPrInboxPage() {
                 {t('inbox.detail_unavailable')}
               </div>
             ) : (
-              <div className="flex min-h-0 flex-1 flex-col">
+              <div className="relative flex min-h-0 flex-1 flex-col">
                 {/* PR Header */}
                 <div className="space-y-2.5 border-b border-border-subtle px-6 py-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1172,76 +1332,32 @@ export function GitHubPrInboxPage() {
                     </button>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {activeDetail.state === 'OPEN' && (
-                        <>
-                          <Popover open={reviewPopoverOpen} onOpenChange={setReviewPopoverOpen}>
-                            <PopoverTrigger asChild>
-                              <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
-                                <ShieldCheck className="size-3.5 text-info" />
-                                <span>{t('pr.review.button')}</span>
-                              </Button>
-                            </PopoverTrigger>
-                            <PopoverContent align="end" className="w-80 space-y-2.5 p-3">
-                              <div className="text-xs font-medium text-foreground">{t('pr.review.title')}</div>
-                              <Textarea.Input
-                                rows={3}
-                                value={reviewBody}
-                                onChange={(e) => setReviewBody(e.target.value)}
-                                placeholder={t('pr.review.placeholder')}
-                              />
-                              <div className="flex flex-wrap items-center justify-end gap-1.5">
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={submitting || !reviewBody.trim()}
-                                  onClick={() => void handleSubmitReview('COMMENT')}>
-                                  {t('pr.review.comment')}
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="destructive"
-                                  disabled={submitting || !reviewBody.trim()}
-                                  onClick={() => void handleSubmitReview('REQUEST_CHANGES')}>
-                                  {t('pr.review.request_changes')}
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  disabled={submitting}
-                                  onClick={() => void handleSubmitReview('APPROVE')}>
-                                  {t('pr.review.approve')}
-                                </Button>
-                              </div>
-                            </PopoverContent>
-                          </Popover>
-
-                          {activeDetail.isDraft ? (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={submitting}
-                              onClick={() => void handleSetDraft(false)}
-                              className="h-7 gap-1.5 text-xs">
-                              <GitPullRequest className="size-3.5 text-success" />
-                              <span>{t('pr.actions.mark_ready')}</span>
-                            </Button>
-                          ) : (
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={submitting || Boolean(mergeBlockReason)}
-                              title={mergeBlockReason ?? t(MERGE_METHOD_LABEL_KEYS[mergeMethod])}
-                              onClick={() => setPendingMergeMethod(mergeMethod)}
-                              className="h-7 gap-1.5 bg-info text-xs text-primary-foreground hover:bg-info/90">
-                              <GitMerge className="size-3.5" />
-                              <span>{t('pr.merge.button')}</span>
-                            </Button>
-                          )}
-                        </>
-                      )}
+                      <GitHubPrPrimaryAction
+                        detail={activeDetail}
+                        mergeMethod={effectiveMergeMethod}
+                        mergeMethodLabel={t(MERGE_METHOD_LABEL_KEYS[effectiveMergeMethod])}
+                        mergeBlockReason={mergeBlockReason}
+                        submitting={submitting}
+                        onReady={() => void handleSetDraft(false)}
+                        onMerge={(method) => void handleMerge(method)}
+                        onEnableAutoMerge={(method) => {
+                          if (!activeTab) return
+                          void runMutation(
+                            () =>
+                              client.inbox
+                                .setAutoMerge({
+                                  owner: activeTab.owner,
+                                  repo: activeTab.repo,
+                                  number: activeTab.number,
+                                  enabled: true,
+                                  method
+                                })
+                                .then(() => undefined),
+                            { successKey: 'pr.primary.auto_merge_enabled_toast' }
+                          )
+                        }}
+                        t={t}
+                      />
 
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -1268,13 +1384,16 @@ export function GitHubPrInboxPage() {
                         detail={activeDetail}
                         refreshing={loadingDetailKey === activeTab.key}
                         submitting={submitting}
-                        mergeMethod={mergeMethod}
+                        mergeMethod={effectiveMergeMethod}
                         deleteBranchOnMerge={deleteBranchOnMerge}
                         onMergeMethodChange={updateMergeMethod}
                         onDeleteBranchChange={setDeleteBranchOnMerge}
                         onRefresh={() => void loadDetail(activeTab, true)}
                         onSetDraft={(draft) => void handleSetDraft(draft)}
                         onSetState={(state) => void handleSetState(state)}
+                        onSetAutoMerge={handleSetAutoMerge}
+                        onRevert={handleRevert}
+                        onDeleteBranch={handleDeleteBranch}
                         onOpenExternal={() => void openExternalUrl(activeDetail.url)}
                         onCopyText={(value) => void copyText(value)}
                         t={t}
@@ -1282,7 +1401,25 @@ export function GitHubPrInboxPage() {
                     </div>
                   </div>
 
-                  <h2 className="text-base font-semibold leading-snug text-foreground">{activeDetail.title}</h2>
+                  {editingTitle ? (
+                    <InlineTitleEditor
+                      value={activeDetail.title}
+                      saving={submitting}
+                      ariaLabel={t('pr.edit.title')}
+                      onSave={(title) => void handleUpdatePr({ title }).then((ok) => ok && setEditingTitle(false))}
+                      onCancel={() => setEditingTitle(false)}
+                      t={t}
+                    />
+                  ) : (
+                    <div className="group flex items-start gap-1.5">
+                      <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug text-foreground">
+                        {activeDetail.title}
+                      </h2>
+                      {activeDetail.viewerCanUpdate && (
+                        <EditButton label={t('pr.edit.title')} onClick={() => setEditingTitle(true)} />
+                      )}
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                     <div className="flex items-center gap-2">
@@ -1305,7 +1442,19 @@ export function GitHubPrInboxPage() {
                       <Badge variant="outline" className="font-mono text-[11px]">
                         {activeDetail.baseRefName}
                       </Badge>
-                      {mergeBlockReason && <AlertTriangle className="size-3 text-warning" />}
+                      {activeDetail.state === 'OPEN' &&
+                        activeDetail.mergeStateStatus === 'BEHIND' &&
+                        activeDetail.viewerCanUpdateBranch && (
+                          <GitHubPrUpdateBranch
+                            baseRefName={activeDetail.baseRefName}
+                            submitting={submitting}
+                            onUpdate={handleUpdateBranch}
+                            t={t}
+                          />
+                        )}
+                      {mergeBlockReason && activeDetail.mergeStateStatus !== 'BEHIND' && (
+                        <AlertTriangle className="size-3 text-warning" />
+                      )}
                       <ArrowLeft className="size-3" />
                       <Badge variant="outline" className="font-mono text-[11px]">
                         {activeDetail.headRefName}
@@ -1345,40 +1494,13 @@ export function GitHubPrInboxPage() {
                       </TabsTrigger>
                     </TabsList>
 
-                    {activeDetail.checks.length > 0 &&
-                      (() => {
-                        const passedCount = activeDetail.checks.filter((c) => c.normalizedState === 'SUCCESS').length
-                        const hasFailure = activeDetail.checks.some((c) => c.normalizedState === 'FAILURE')
-                        const allPassed = passedCount === activeDetail.checks.length
-                        const pillCls = allPassed
-                          ? 'border-success-border bg-success-subtle text-success-subtle-foreground'
-                          : hasFailure
-                            ? 'border-error-border bg-error-subtle text-error-subtle-foreground'
-                            : 'border-warning-border bg-warning-subtle text-warning-subtle-foreground'
-                        return (
-                          <div
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${pillCls}`}>
-                            {allPassed ? (
-                              <CheckCircle2 className="size-3.5" />
-                            ) : hasFailure ? (
-                              <XCircle className="size-3.5" />
-                            ) : (
-                              <Clock className="size-3.5" />
-                            )}
-                            <span>
-                              {t('inbox.checks_passed_summary', {
-                                passed: passedCount,
-                                total: activeDetail.checks.length
-                              })}
-                            </span>
-                          </div>
-                        )
-                      })()}
+                    <GitHubPrChecksPill checks={activeDetail.checks} onOpenUrl={openExternalUrl} t={t} />
                   </div>
 
                   {detailTab === 'code' ? (
                     <TabsContent value="code" className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden">
                       <GitHubPrCodeTab
+                        prKey={activeTab.key}
                         detail={activeDetail}
                         diffData={activeDiff}
                         loadingDiff={loadingDiffKey === activeDiffKey}
@@ -1393,13 +1515,18 @@ export function GitHubPrInboxPage() {
                         }
                         onReplyThread={handleReplyThread}
                         onResolveThread={handleResolveThread}
+                        onEditComment={handleEditComment}
+                        onReact={handleReact}
+                        onSetFileViewed={handleSetFileViewed}
+                        onOpenReviewComposer={() => setComposerOpen(true)}
+                        onOpenUrl={openExternalUrl}
                         submitting={submitting}
                         onCopyText={(text) => void copyText(text)}
                       />
                     </TabsContent>
                   ) : (
                     <ScrollArea className="min-h-0 flex-1">
-                      <div className="p-6">
+                      <div className="p-6 pb-16">
                         <TabsContent value="overview" className="m-0 space-y-5">
                           {/* Metadata grid */}
                           <div className="grid grid-cols-[96px_1fr] items-start gap-x-2 gap-y-2.5 text-xs">
@@ -1432,6 +1559,16 @@ export function GitHubPrInboxPage() {
                                   )
                                 })
                               )}
+                              {activeDetail.viewerCanWrite && (
+                                <GitHubPrReviewerPicker
+                                  owner={activeTab.owner}
+                                  repo={activeTab.repo}
+                                  selected={activeDetail.reviewers.map((r) => r.login)}
+                                  disabled={submitting}
+                                  onToggle={handleSetReviewer}
+                                  t={t}
+                                />
+                              )}
                             </div>
 
                             <span className="inline-flex min-h-6 items-center text-muted-foreground">
@@ -1445,221 +1582,99 @@ export function GitHubPrInboxPage() {
                                   <GitHubLabelBadge key={label.name} name={label.name} color={label.color} size="sm" />
                                 ))
                               )}
+                              {activeDetail.viewerCanWrite && (
+                                <GitHubPrLabelPicker
+                                  owner={activeTab.owner}
+                                  repo={activeTab.repo}
+                                  selected={activeDetail.labels.map((l) => l.name)}
+                                  disabled={submitting}
+                                  onToggle={handleSetLabel}
+                                  t={t}
+                                />
+                              )}
                             </div>
                           </div>
 
                           <Separator />
 
                           {/* PR Description */}
-                          <div className="rounded-xl border border-border-subtle bg-card p-4 shadow-2xs">
-                            {activeDetail.body.trim() ? (
-                              <IssueMarkdownBody content={activeDetail.body} onOpenUrl={openExternalUrl} />
+                          <div className="group rounded-xl border border-border-subtle bg-card p-4 shadow-2xs">
+                            {editingBody ? (
+                              <InlineMarkdownEditor
+                                allowEmpty
+                                value={activeDetail.body}
+                                saving={submitting}
+                                ariaLabel={t('pr.edit.description')}
+                                placeholder={t('pr.overview.empty_body')}
+                                onSave={(body) =>
+                                  void handleUpdatePr({ body }).then((ok) => ok && setEditingBody(false))
+                                }
+                                onCancel={() => setEditingBody(false)}
+                                t={t}
+                              />
                             ) : (
-                              <div className="text-xs italic text-muted-foreground">{t('pr.overview.empty_body')}</div>
+                              <div className="flex items-start gap-1.5">
+                                <div className="min-w-0 flex-1">
+                                  {activeDetail.body.trim() ? (
+                                    <IssueMarkdownBody
+                                      content={activeDetail.body}
+                                      onOpenUrl={openExternalUrl}
+                                      onToggleTask={activeDetail.viewerCanUpdate ? handleToggleTask : undefined}
+                                    />
+                                  ) : (
+                                    <div className="text-xs italic text-muted-foreground">
+                                      {t('pr.overview.empty_body')}
+                                    </div>
+                                  )}
+                                </div>
+                                {activeDetail.viewerCanUpdate && (
+                                  <EditButton label={t('pr.edit.description')} onClick={() => setEditingBody(true)} />
+                                )}
+                              </div>
                             )}
                           </div>
 
-                          {/* Checks Summary */}
-                          {activeDetail.checks.length > 0 && (
-                            <div className="space-y-2">
-                              <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                                {t('pr.tabs.checks')} ({activeDetail.checks.length})
-                              </h3>
-                              <div className="divide-y divide-border rounded-lg border border-border bg-card">
-                                {activeDetail.checks.map((check) => (
-                                  <div
-                                    key={check.id}
-                                    className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
-                                    <div className="flex min-w-0 items-center gap-2">
-                                      {check.normalizedState === 'SUCCESS' ? (
-                                        <CheckCircle2 className="size-3.5 shrink-0 text-success" />
-                                      ) : check.normalizedState === 'FAILURE' ? (
-                                        <XCircle className="size-3.5 shrink-0 text-error" />
-                                      ) : check.normalizedState === 'PENDING' ? (
-                                        <Loader2 className="size-3.5 shrink-0 animate-spin text-warning" />
-                                      ) : (
-                                        <MinusCircle className="size-3.5 shrink-0 text-muted-foreground" />
-                                      )}
-                                      <span className="truncate font-medium text-foreground">{check.name}</span>
-                                    </div>
-                                    {check.detailsUrl && (
-                                      <button
-                                        type="button"
-                                        onClick={() => openExternalUrl(check.detailsUrl!)}
-                                        className="shrink-0 text-muted-foreground hover:text-foreground">
-                                        <ExternalLink className="size-3.5" />
-                                      </button>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
+                          {/* Collapsible Checks Summary (folded by default) */}
+                          <GitHubPrChecksSection checks={activeDetail.checks} onOpenUrl={openExternalUrl} t={t} />
                         </TabsContent>
 
                         <TabsContent value="activity" className="m-0 space-y-5">
-                          <div className="space-y-3">
-                            <div className="flex items-center justify-between">
-                              <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                                {t('pr.overview.reviews_heading')} ({activeDetail.reviewThreads.length})
-                              </h3>
-                              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-                                <Checkbox
-                                  checked={showResolvedThreads}
-                                  onCheckedChange={(checked) => setShowResolvedThreads(Boolean(checked))}
-                                />
-                                <span>{t('pr.reviews.show_resolved')}</span>
-                              </label>
-                            </div>
-
-                            {visibleThreads.length === 0 ? (
-                              <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                                {t('pr.reviews.empty')}
-                              </div>
-                            ) : (
-                              visibleThreads.map((thread) => (
-                                <div
-                                  key={thread.id}
-                                  className="space-y-2.5 rounded-lg border border-border bg-card p-3.5 text-xs">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="inline-flex items-center gap-1.5 font-mono text-foreground">
-                                      <FileCode2 className="size-3.5 text-muted-foreground" />
-                                      <span>{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
-                                    </span>
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="sm"
-                                      disabled={submitting}
-                                      className="h-6 px-2 text-[11px]"
-                                      onClick={() => void handleResolveThread(thread)}>
-                                      {thread.isResolved ? t('pr.reviews.unresolve') : t('pr.reviews.resolve')}
-                                    </Button>
-                                  </div>
-
-                                  {thread.comments[0]?.diffHunk && (
-                                    <pre className="max-h-36 overflow-auto rounded bg-muted/60 p-2 font-mono text-[11px] text-muted-foreground">
-                                      {thread.comments[0].diffHunk}
-                                    </pre>
-                                  )}
-
-                                  {thread.comments.map((comment) => (
-                                    <div key={comment.id} className="rounded bg-muted/40 px-2.5 py-2">
-                                      <div className="font-medium text-foreground">@{comment.author}</div>
-                                      <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">
-                                        {comment.body}
-                                      </p>
-                                    </div>
-                                  ))}
-
-                                  <div className="flex items-center gap-1.5 pt-1">
-                                    <Input
-                                      className="h-7 text-xs"
-                                      value={replyDrafts[thread.id] ?? ''}
-                                      onChange={(e) =>
-                                        setReplyDrafts((prev) => ({ ...prev, [thread.id]: e.target.value }))
-                                      }
-                                      placeholder={t('pr.reviews.reply_placeholder')}
-                                    />
-                                    <Button
-                                      type="button"
-                                      variant="outline"
-                                      size="sm"
-                                      className="h-7 shrink-0"
-                                      disabled={submitting || !replyDrafts[thread.id]?.trim()}
-                                      onClick={() => void handleReplyThread(thread.id)}>
-                                      {t('pr.reviews.reply')}
-                                    </Button>
-                                  </div>
-                                </div>
-                              ))
-                            )}
-                          </div>
-
-                          <Separator />
-
-                          <div className="space-y-3">
-                            <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                              {t('pr.overview.comments_heading')} ({activeDetail.comments.length})
-                            </h3>
-
-                            {activeDetail.comments.length === 0 ? (
-                              <div className="text-xs text-muted-foreground">{t('pr.overview.no_comments')}</div>
-                            ) : (
-                              activeDetail.comments.map((c) => (
-                                <div key={c.id} className="rounded-lg border border-border bg-card p-3 text-xs">
-                                  <div className="mb-1 flex items-center justify-between text-muted-foreground">
-                                    <span className="font-medium text-foreground">@{c.author}</span>
-                                    <span className="text-[11px]">{formatRelativeTime(c.createdAt, t)}</span>
-                                  </div>
-                                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">
-                                    {c.body}
-                                  </p>
-                                </div>
-                              ))
-                            )}
-
-                            <div className="space-y-2 pt-2">
-                              <Textarea.Input
-                                rows={3}
-                                value={newComment}
-                                onChange={(e) => setNewComment(e.target.value)}
-                                placeholder={t('pr.overview.add_comment_placeholder')}
-                              />
-                              <div className="flex justify-end">
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  disabled={submitting || !newComment.trim()}
-                                  onClick={() => void handleAddComment()}>
-                                  <MessageSquare className="size-3.5" />
-                                  <span>{t('pr.overview.post_comment')}</span>
-                                </Button>
-                              </div>
-                            </div>
-                          </div>
+                          <GitHubPrConversation
+                            detail={activeDetail}
+                            submitting={submitting}
+                            replyDrafts={replyDrafts}
+                            onReplyDraftChange={(threadId, value) =>
+                              setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
+                            }
+                            onReplyThread={handleReplyThread}
+                            onResolveThread={handleResolveThread}
+                            onEditComment={handleEditComment}
+                            onReact={handleReact}
+                            onOpenUrl={openExternalUrl}
+                            t={t}
+                          />
                         </TabsContent>
                       </div>
                     </ScrollArea>
                   )}
                 </Tabs>
+
+                <GitHubPrComposer
+                  prKey={activeTab.key}
+                  detail={activeDetail}
+                  open={composerOpen}
+                  onOpenChange={setComposerOpen}
+                  submitting={submitting}
+                  onAddComment={handleAddComment}
+                  onSetStateWithComment={handleSetState}
+                  onSubmitReview={handleSubmitReview}
+                  t={t}
+                />
               </div>
             )}
           </main>
         </ResizablePanel>
       </ResizablePanelGroup>
-
-      <Dialog
-        open={pendingMergeMethod !== null}
-        onOpenChange={(open) => {
-          if (!open && !submitting) setPendingMergeMethod(null)
-        }}>
-        <DialogContent size="sm">
-          <DialogHeader>
-            <DialogTitle>{t('pr.merge.confirm_title', { number: activeDetail?.number ?? 0 })}</DialogTitle>
-            {pendingMergeMethod && (
-              <DialogDescription>{t(MERGE_METHOD_LABEL_KEYS[pendingMergeMethod])}</DialogDescription>
-            )}
-          </DialogHeader>
-          <DialogFooter className="gap-2 sm:justify-end">
-            <Button type="button" variant="ghost" disabled={submitting} onClick={() => setPendingMergeMethod(null)}>
-              {t('pr.merge.cancel')}
-            </Button>
-            {pendingMergeMethod && (
-              <Button
-                type="button"
-                disabled={submitting}
-                onClick={() => {
-                  const method = pendingMergeMethod
-                  setPendingMergeMethod(null)
-                  void handleMerge(method)
-                }}>
-                {t('pr.merge.button')}
-              </Button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }

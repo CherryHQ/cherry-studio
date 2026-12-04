@@ -97,7 +97,15 @@ export const githubServerPlugin = defineServerPlugin({
           )
         ),
         review: os.inbox.review.handler(async ({ input, context }) => {
-          await adapter.submitRepoReview(input.owner, input.repo, input.number, input.event, input.body, context.signal)
+          await adapter.submitRepoReview(
+            input.owner,
+            input.repo,
+            input.number,
+            input.event,
+            input.body,
+            context.signal,
+            { comments: input.comments, commitId: input.commitId }
+          )
           return { ok: true }
         }),
         comment: os.inbox.comment.handler(async ({ input, context }) => {
@@ -136,7 +144,73 @@ export const githubServerPlugin = defineServerPlugin({
           return { ok: true }
         }),
         setState: os.inbox.setState.handler(async ({ input, context }) => {
-          await adapter.setRepoPullRequestState(input.owner, input.repo, input.number, input.state, context.signal)
+          await adapter.setRepoPullRequestState(
+            input.owner,
+            input.repo,
+            input.number,
+            input.state,
+            context.signal,
+            input.comment
+          )
+          return { ok: true }
+        }),
+        update: os.inbox.update.handler(async ({ input, context }) => {
+          await adapter.updateRepoPullRequest(input, context.signal)
+          return { ok: true }
+        }),
+        setReviewer: os.inbox.setReviewer.handler(async ({ input, context }) => {
+          await adapter.setRepoPullRequestReviewer(input, context.signal)
+          return { ok: true }
+        }),
+        setLabel: os.inbox.setLabel.handler(async ({ input, context }) => {
+          await adapter.setRepoPullRequestLabel(input, context.signal)
+          return { ok: true }
+        }),
+        reviewerCandidates: os.inbox.reviewerCandidates.handler(({ input, context }) =>
+          adapter.listRepoReviewerCandidates(input.owner, input.repo, input.query, context.signal)
+        ),
+        labelCandidates: os.inbox.labelCandidates.handler(({ input, context }) =>
+          adapter.listRepoLabelCandidates(input.owner, input.repo, context.signal)
+        ),
+        updateBranch: os.inbox.updateBranch.handler(async ({ input, context }) => {
+          await adapter.updateRepoPullRequestBranch(input.owner, input.repo, input.number, input.method, context.signal)
+          return { ok: true }
+        }),
+        setAutoMerge: os.inbox.setAutoMerge.handler(async ({ input, context }) => {
+          await adapter.setRepoPullRequestAutoMerge(
+            input.owner,
+            input.repo,
+            input.number,
+            input.enabled,
+            input.method,
+            context.signal
+          )
+          return { ok: true }
+        }),
+        revert: os.inbox.revert.handler(({ input, context }) =>
+          adapter.revertRepoPullRequest(input.owner, input.repo, input.number, context.signal)
+        ),
+        deleteBranch: os.inbox.deleteBranch.handler(async ({ input, context }) => {
+          await adapter.deleteRepoBranch(input.owner, input.repo, input.headRefName, context.signal)
+          return { ok: true }
+        }),
+        editComment: os.inbox.editComment.handler(async ({ input, context }) => {
+          await adapter.editRepoComment(input.commentId, input.kind, input.body, context.signal)
+          return { ok: true }
+        }),
+        react: os.inbox.react.handler(async ({ input, context }) => {
+          await adapter.setReaction(input.subjectId, input.content, input.add, context.signal)
+          return { ok: true }
+        }),
+        setFileViewed: os.inbox.setFileViewed.handler(async ({ input, context }) => {
+          await adapter.setRepoFileViewed(
+            input.owner,
+            input.repo,
+            input.number,
+            input.path,
+            input.viewed,
+            context.signal
+          )
           return { ok: true }
         })
       },

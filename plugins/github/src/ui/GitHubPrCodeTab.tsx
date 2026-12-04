@@ -18,14 +18,18 @@ import {
   FlaskConicalOff,
   FolderTree,
   Loader2,
+  MessageSquarePlus,
   Pilcrow,
   Rows3,
-  WrapText
+  Trash2,
+  WrapText,
+  X
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import {
+  Badge,
   Button,
   Checkbox,
   DropdownMenu,
@@ -35,11 +39,12 @@ import {
   Input,
   ResizableHandle,
   ResizablePanel,
-  ResizablePanelGroup
+  ResizablePanelGroup,
+  Textarea
 } from '@cherrystudio/ui'
 import { CHERRY_CODE_THEME, cherryCodeTheme } from '@cherrystudio/ui/code-highlight'
 
-import type { AccountPullRequestDetail, PullRequestReviewThread } from '../server/rpcContract'
+import type { AccountPullRequestDetail, PrReactionContent, PullRequestReviewThread } from '../server/rpcContract'
 import {
   buildCompactedDiffFileTree,
   collectDirectoryPaths,
@@ -53,6 +58,11 @@ import {
   isWhitespaceOnlyFileDiff,
   mapFileDiffStatus
 } from './diffFileTreeModel'
+import { EditButton, InlineMarkdownEditor } from './GitHubPrInlineEditors'
+import { GitHubPrReactionBar } from './GitHubPrReactions'
+import { IssueMarkdownBody } from './IssueMarkdownBody'
+import { type PendingReviewComment, reviewDraftStore, useReviewDraft } from './prReviewDraftStore'
+import { type DraftAnchor, selectionToDraftAnchor } from './prReviewLogic'
 
 registerCustomTheme(CHERRY_CODE_THEME, () => Promise.resolve(cherryCodeTheme), 'zed')
 
@@ -132,9 +142,27 @@ interface ParsedFileItem {
   readonly fileDiff: FileDiffMetadata
 }
 
-type ThreadAnnotation = DiffLineAnnotation<PullRequestReviewThread>
+type CodeTabAnnotation =
+  | { readonly kind: 'thread'; readonly thread: PullRequestReviewThread }
+  | { readonly kind: 'pending'; readonly comment: PendingReviewComment }
+  | { readonly kind: 'composer'; readonly path: string; readonly anchor: DraftAnchor }
+
+type TypedAnnotation = DiffLineAnnotation<CodeTabAnnotation>
+
+function buildInitialViewedMap(
+  storageKey: string,
+  files: readonly AccountPullRequestDetail['files'][number][]
+): Record<string, boolean> {
+  const base = readViewedPaths(storageKey)
+  for (const f of files) {
+    if (f.viewerViewedState === 'VIEWED') base[f.path] = true
+    else if (f.viewerViewedState === 'UNVIEWED' || f.viewerViewedState === 'DISMISSED') delete base[f.path]
+  }
+  return base
+}
 
 export function GitHubPrCodeTab({
+  prKey,
   detail,
   diffData,
   loadingDiff,
@@ -144,9 +172,15 @@ export function GitHubPrCodeTab({
   onReplyDraftChange,
   onReplyThread,
   onResolveThread,
+  onEditComment,
+  onReact,
+  onSetFileViewed,
+  onOpenReviewComposer,
+  onOpenUrl,
   submitting,
   onCopyText
 }: {
+  readonly prKey: string
   readonly detail: AccountPullRequestDetail
   readonly diffData: { readonly diff: string; readonly truncated: boolean } | null
   readonly loadingDiff: boolean
@@ -156,11 +190,17 @@ export function GitHubPrCodeTab({
   readonly onReplyDraftChange: (threadId: string, value: string) => void
   readonly onReplyThread: (threadId: string) => Promise<void>
   readonly onResolveThread: (thread: PullRequestReviewThread) => Promise<void>
+  readonly onEditComment: (commentId: string, kind: 'issue' | 'review', body: string) => Promise<boolean>
+  readonly onReact: (subjectId: string, content: PrReactionContent, add: boolean) => void
+  readonly onSetFileViewed: (path: string, viewed: boolean) => Promise<boolean>
+  readonly onOpenReviewComposer: () => void
+  readonly onOpenUrl: (url: string) => void
   readonly submitting: boolean
   readonly onCopyText: (text: string) => void
 }) {
   const { t } = usePluginTranslation()
   const isDark = useDocumentDarkMode()
+  const draft = useReviewDraft(prKey)
 
   // Toolbar controls state matching T3 Code
   const [diffStyle, setDiffStyle] = useState<'unified' | 'split'>('unified')
@@ -173,16 +213,24 @@ export function GitHubPrCodeTab({
   const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({})
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
   const [copiedPath, setCopiedPath] = useState<string | null>(null)
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null)
+  const [activeDraft, setActiveDraft] = useState<{ readonly path: string; readonly anchor: DraftAnchor } | null>(null)
+  const [draftBody, setDraftBody] = useState('')
 
   const viewedStorageKey = `cherry.github.pr.viewed.${detail.nameWithOwner}#${detail.number}`
-  const [viewedMap, setViewedMap] = useState<Record<string, boolean>>(() => readViewedPaths(viewedStorageKey))
+  const [viewedMap, setViewedMap] = useState<Record<string, boolean>>(() =>
+    buildInitialViewedMap(viewedStorageKey, detail.files)
+  )
 
   useEffect(() => {
-    setViewedMap(readViewedPaths(viewedStorageKey))
+    setViewedMap(buildInitialViewedMap(viewedStorageKey, detail.files))
     setCollapsedFiles({})
     setCollapsedDirs({})
     setSelectedFilePath(null)
-  }, [viewedStorageKey])
+    setActiveDraft(null)
+    setDraftBody('')
+    setEditingCommentId(null)
+  }, [viewedStorageKey, detail.files])
 
   const fileCardRefs = useRef(new Map<string, HTMLDivElement>())
 
@@ -246,6 +294,8 @@ export function GitHubPrCodeTab({
   }
 
   const setFileViewed = (path: string, viewed: boolean) => {
+    const prevViewed = Boolean(viewedMap[path])
+    const prevCollapsed = isFileCollapsed(path)
     setViewedMap((prev) => {
       const next = { ...prev }
       if (viewed) next[path] = true
@@ -259,6 +309,21 @@ export function GitHubPrCodeTab({
     })
     // T3 behavior: ticking Viewed collapses the file; unticking expands it
     setCollapsedFiles((prev) => ({ ...prev, [path]: viewed }))
+    void onSetFileViewed(path, viewed).then((ok) => {
+      if (ok) return
+      setViewedMap((prev) => {
+        const next = { ...prev }
+        if (prevViewed) next[path] = true
+        else delete next[path]
+        try {
+          window.localStorage.setItem(viewedStorageKey, JSON.stringify(next))
+        } catch {
+          // Ignore storage errors
+        }
+        return next
+      })
+      setCollapsedFiles((prev) => ({ ...prev, [path]: prevCollapsed }))
+    })
   }
 
   const viewedCount = useMemo(
@@ -307,32 +372,56 @@ export function GitHubPrCodeTab({
     }, 1500)
   }
 
-  // Place PR review threads inline on matching diff lines, collecting unplaced ones cleanly
+  // Place existing threads, pending draft comments, and any active line composer on matching diff lines.
   const { annotationsByFile, orphanThreads } = useMemo(() => {
     const fileMap = new Map<string, ParsedFileItem>()
     for (const f of visibleFiles) fileMap.set(f.path, f)
 
-    const byFile = new Map<string, ThreadAnnotation[]>()
+    const byFile = new Map<string, TypedAnnotation[]>()
+    const pushAnnotation = (path: string, annotation: TypedAnnotation) => {
+      const list = byFile.get(path) ?? []
+      list.push(annotation)
+      byFile.set(path, list)
+    }
     const orphans: PullRequestReviewThread[] = []
 
     for (const thread of detail.reviewThreads) {
       const targetFile = fileMap.get(thread.path)
-      if (!targetFile || !thread.line || !isLineInFileDiff(targetFile.fileDiff, thread.line)) {
+      const side = thread.side === 'LEFT' ? 'deletions' : 'additions'
+      if (!targetFile || !thread.line || !isLineInFileDiff(targetFile.fileDiff, thread.line, side)) {
         orphans.push(thread)
         continue
       }
-      const list = byFile.get(thread.path) ?? []
-      list.push({
-        side: 'additions',
+      pushAnnotation(thread.path, {
+        side,
         lineNumber: thread.line,
-        metadata: thread
+        metadata: { kind: 'thread', thread }
       })
-      byFile.set(thread.path, list)
     }
-    return { annotationsByFile: byFile, orphanThreads: orphans }
-  }, [detail.reviewThreads, visibleFiles])
 
-  const diffOptions = useMemo<FileDiffOptions<PullRequestReviewThread, undefined>>(
+    for (const comment of draft.comments) {
+      if (!fileMap.has(comment.path)) continue
+      const side = comment.side === 'LEFT' ? 'deletions' : 'additions'
+      pushAnnotation(comment.path, {
+        side,
+        lineNumber: comment.line,
+        metadata: { kind: 'pending', comment }
+      })
+    }
+
+    if (activeDraft && fileMap.has(activeDraft.path)) {
+      const side = activeDraft.anchor.side === 'LEFT' ? 'deletions' : 'additions'
+      pushAnnotation(activeDraft.path, {
+        side,
+        lineNumber: activeDraft.anchor.line,
+        metadata: { kind: 'composer', path: activeDraft.path, anchor: activeDraft.anchor }
+      })
+    }
+
+    return { annotationsByFile: byFile, orphanThreads: orphans }
+  }, [activeDraft, detail.reviewThreads, draft.comments, visibleFiles])
+
+  const baseDiffOptions = useMemo<FileDiffOptions<CodeTabAnnotation, undefined>>(
     () => ({
       theme: CHERRY_CODE_THEME,
       themeType: isDark ? 'dark' : 'light',
@@ -343,10 +432,26 @@ export function GitHubPrCodeTab({
       overflow: wrapLines ? 'wrap' : 'scroll',
       hunkSeparators: 'line-info',
       disableFileHeader: true,
+      enableLineSelection: true,
+      enableGutterUtility: true,
       unsafeCSS: DIFF_VIEW_UNSAFE_CSS
     }),
     [diffStyle, isDark, wrapLines]
   )
+
+  const optionsByFile = useMemo(() => {
+    const map = new Map<string, FileDiffOptions<CodeTabAnnotation, undefined>>()
+    for (const file of visibleFiles) {
+      map.set(file.path, {
+        ...baseDiffOptions,
+        onGutterUtilityClick: (range) => {
+          setDraftBody('')
+          setActiveDraft({ path: file.path, anchor: selectionToDraftAnchor(range) })
+        }
+      })
+    }
+    return map
+  }, [baseDiffOptions, visibleFiles])
 
   const renderThreadBox = (thread: PullRequestReviewThread) => (
     <div key={thread.id} className="my-1.5 rounded-lg border border-border bg-card p-3 text-xs shadow-xs">
@@ -367,9 +472,35 @@ export function GitHubPrCodeTab({
       </div>
       <div className="space-y-1.5">
         {thread.comments.map((c) => (
-          <div key={c.id} className="rounded bg-muted/45 px-2.5 py-1.5">
-            <span className="font-medium text-foreground">@{c.author}</span>
-            <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">{c.body}</p>
+          <div key={c.id} className="group space-y-1 rounded bg-muted/45 px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-foreground">@{c.author}</span>
+              {c.viewerCanUpdate && editingCommentId !== c.id && (
+                <EditButton label={t('pr.edit.comment')} onClick={() => setEditingCommentId(c.id)} />
+              )}
+            </div>
+            {editingCommentId === c.id ? (
+              <InlineMarkdownEditor
+                value={c.body}
+                saving={submitting}
+                ariaLabel={t('pr.edit.comment')}
+                onSave={(next) =>
+                  void onEditComment(c.id, 'review', next).then((ok) => {
+                    if (ok) setEditingCommentId(null)
+                  })
+                }
+                onCancel={() => setEditingCommentId(null)}
+                t={t}
+              />
+            ) : (
+              <IssueMarkdownBody content={c.body} onOpenUrl={onOpenUrl} />
+            )}
+            <GitHubPrReactionBar
+              reactions={c.reactions}
+              disabled={submitting}
+              onToggle={(content, add) => onReact(c.id, content, add)}
+              t={t}
+            />
           </div>
         ))}
       </div>
@@ -392,6 +523,107 @@ export function GitHubPrCodeTab({
       </div>
     </div>
   )
+
+  const renderCodeAnnotation = (annotation: CodeTabAnnotation) => {
+    if (annotation.kind === 'thread') return renderThreadBox(annotation.thread)
+
+    if (annotation.kind === 'pending') {
+      const { comment } = annotation
+      const rangeText =
+        comment.startLine && comment.startLine !== comment.line
+          ? `L${comment.startLine}-${comment.line}`
+          : `L${comment.line}`
+      return (
+        <div
+          key={comment.id}
+          className="my-1.5 rounded-lg border border-info/50 bg-info-subtle/30 p-3 text-xs shadow-xs">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Badge
+                variant="outline"
+                className="h-4 border-info/50 bg-info-subtle px-1.5 text-[10px] text-info-subtle-foreground">
+                {t('pr.review.pending_badge')}
+              </Badge>
+              <span className="font-mono text-[11px] text-muted-foreground">{rangeText}</span>
+            </div>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 text-[11px]"
+                onClick={onOpenReviewComposer}>
+                {t('pr.composer.mode_review_count', { count: draft.comments.length })}
+              </Button>
+              <button
+                type="button"
+                onClick={() => reviewDraftStore.removeComment(prKey, comment.id)}
+                aria-label={t('pr.composer.remove_draft')}
+                className="p-1 text-muted-foreground hover:text-destructive">
+                <Trash2 className="size-3.5" />
+              </button>
+            </div>
+          </div>
+          <IssueMarkdownBody content={comment.body} onOpenUrl={onOpenUrl} />
+        </div>
+      )
+    }
+
+    const { path, anchor } = annotation
+    const rangeLabel =
+      anchor.startLine && anchor.startLine !== anchor.line ? `L${anchor.startLine}-${anchor.line}` : `L${anchor.line}`
+    const submitDraft = () => {
+      const trimmed = draftBody.trim()
+      if (!trimmed) return
+      reviewDraftStore.addComment(prKey, { path, ...anchor, body: trimmed })
+      setDraftBody('')
+      setActiveDraft(null)
+    }
+    return (
+      <div className="my-1.5 space-y-2 rounded-lg border border-border bg-card p-3 text-xs shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+            <MessageSquarePlus className="size-3.5 text-info" />
+            <span>
+              {path}:{rangeLabel}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setActiveDraft(null)}
+            aria-label={t('common.cancel')}
+            className="text-muted-foreground hover:text-foreground">
+            <X className="size-3.5" />
+          </button>
+        </div>
+        <Textarea.Input
+          autoFocus
+          rows={3}
+          value={draftBody}
+          onChange={(e) => setDraftBody(e.target.value)}
+          placeholder={t('pr.code.draft_comment_placeholder')}
+          className="text-xs"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              setActiveDraft(null)
+            } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && draftBody.trim()) {
+              e.preventDefault()
+              submitDraft()
+            }
+          }}
+        />
+        <div className="flex items-center justify-end gap-1.5">
+          <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setActiveDraft(null)}>
+            {t('pr.edit.cancel')}
+          </Button>
+          <Button type="button" size="sm" className="h-7 text-xs" disabled={!draftBody.trim()} onClick={submitDraft}>
+            {t('pr.code.add_to_review')}
+          </Button>
+        </div>
+      </div>
+    )
+  }
 
   const selectedCommit = detail.commits.find((c) => c.oid === selectedCommitOid) ?? null
 
@@ -688,11 +920,11 @@ export function GitHubPrCodeTab({
                       </div>
 
                       {!collapsed && (
-                        <FileDiff<PullRequestReviewThread>
+                        <FileDiff<CodeTabAnnotation>
                           fileDiff={file.fileDiff}
-                          options={diffOptions}
+                          options={optionsByFile.get(file.path) ?? baseDiffOptions}
                           lineAnnotations={lineAnnotations}
-                          renderAnnotation={(annotation) => renderThreadBox(annotation.metadata)}
+                          renderAnnotation={(annotation) => renderCodeAnnotation(annotation.metadata)}
                         />
                       )}
                     </div>

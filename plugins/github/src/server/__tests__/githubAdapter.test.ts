@@ -14,21 +14,26 @@ import {
   parseGitHubRemoteUrl
 } from '../githubAdapter'
 
-function createMockGh(handler: (args: readonly string[]) => { stdout?: string; stderr?: string } | Error): {
+function createMockGh(
+  handler: (args: readonly string[], input?: string) => { stdout?: string; stderr?: string } | Error
+): {
   runner: GhCliRunner
   calls: Array<readonly string[]>
+  inputs: Array<string | undefined>
 } {
   const calls: Array<readonly string[]> = []
+  const inputs: Array<string | undefined> = []
   const runner: GhCliRunner = {
     findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
-    runGh: vi.fn(async (args) => {
+    runGh: vi.fn(async (args, opts) => {
       calls.push(args)
-      const res = handler(args)
+      inputs.push(opts?.input)
+      const res = handler(args, opts?.input)
       if (res instanceof Error) throw res
       return { stdout: res.stdout ?? '', stderr: res.stderr ?? '' }
     })
   }
-  return { runner, calls }
+  return { runner, calls, inputs }
 }
 
 interface MockVcsState {
@@ -1431,5 +1436,254 @@ describe('createGhCliGitHubAdapter', () => {
     expect(secondPage.hasNextPage).toBe(false)
     expect(secondPage.endCursor).toBeNull()
     expect(secondPage.items.map((item) => item.number)).toEqual([31])
+  })
+})
+
+describe('review workflow mutations', () => {
+  const reviewDetailPayload = {
+    data: {
+      viewer: { login: '1lck' },
+      repository: {
+        nameWithOwner: 'CherryHQ/cherry-studio',
+        viewerPermission: 'WRITE',
+        mergeCommitAllowed: false,
+        squashMergeAllowed: true,
+        rebaseMergeAllowed: true,
+        pullRequest: {
+          id: 'PR_kwDOnode',
+          number: 300,
+          title: 'Review flow',
+          body: '- [ ] task',
+          state: 'OPEN',
+          isDraft: false,
+          url: 'https://github.com/CherryHQ/cherry-studio/pull/300',
+          updatedAt: '2026-12-04T00:00:00Z',
+          headRefName: 'feat/review',
+          headRefOid: 'a'.repeat(40),
+          headRef: null,
+          isCrossRepository: false,
+          baseRefName: 'main',
+          additions: 3,
+          deletions: 1,
+          changedFiles: 1,
+          mergeable: 'MERGEABLE',
+          mergeStateStatus: 'BEHIND',
+          reviewDecision: null,
+          viewerCanUpdate: true,
+          viewerCanUpdateBranch: true,
+          viewerCanEnableAutoMerge: false,
+          viewerCanDisableAutoMerge: true,
+          autoMergeRequest: { mergeMethod: 'SQUASH', enabledBy: { login: '1lck' } },
+          author: { login: '1lck', avatarUrl: null },
+          labels: { nodes: [] },
+          reviewRequests: { nodes: [] },
+          commits: { nodes: [] },
+          reviews: { nodes: [] },
+          comments: {
+            nodes: [
+              {
+                id: 'IC_bot',
+                body: 'Coverage report',
+                createdAt: '2026-12-04T00:00:00Z',
+                viewerCanUpdate: false,
+                author: { __typename: 'Bot', login: 'codecov', avatarUrl: null },
+                reactionGroups: [
+                  { content: 'THUMBS_UP', viewerHasReacted: true, reactors: { totalCount: 2 } },
+                  { content: 'HEART', viewerHasReacted: false, reactors: { totalCount: 0 } }
+                ]
+              }
+            ]
+          },
+          reviewThreads: {
+            nodes: [
+              {
+                id: 'RT_left',
+                isResolved: false,
+                isOutdated: false,
+                path: 'src/a.ts',
+                line: 4,
+                startLine: null,
+                diffSide: 'LEFT',
+                comments: {
+                  nodes: [
+                    {
+                      id: 'RC_1',
+                      body: 'Why removed?',
+                      createdAt: '2026-12-04T00:00:00Z',
+                      viewerCanUpdate: true,
+                      author: { __typename: 'User', login: 'kangfenmao', avatarUrl: null },
+                      reactionGroups: []
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          files: {
+            nodes: [
+              { path: 'src/a.ts', additions: 3, deletions: 1, changeType: 'MODIFIED', viewerViewedState: 'VIEWED' }
+            ]
+          }
+        }
+      }
+    }
+  }
+
+  const isDetailQuery = (args: readonly string[]) =>
+    args[0] === 'api' &&
+    args[1] === 'graphql' &&
+    (args.find((a) => a.startsWith('query=')) ?? '').includes('viewerPermission')
+
+  it('maps review permissions, auto-merge, bots, reactions, diff sides, and viewed state from the detail read', async () => {
+    const { provider } = createMockVcs()
+    const { runner } = createMockGh(() => ({ stdout: JSON.stringify(reviewDetailPayload) }))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    const detail = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 300)
+
+    expect(detail).toMatchObject({
+      id: 'PR_kwDOnode',
+      viewerLogin: '1lck',
+      viewerCanWrite: true,
+      viewerCanUpdateBranch: true,
+      headRefExists: false,
+      allowedMergeMethods: ['squash', 'rebase'],
+      autoMerge: { method: 'squash', enabledBy: '1lck' }
+    })
+    expect(detail?.comments[0]).toMatchObject({
+      isBot: true,
+      viewerCanUpdate: false,
+      reactions: [{ content: 'THUMBS_UP', count: 2, viewerHasReacted: true }]
+    })
+    expect(detail?.reviewThreads[0]).toMatchObject({ side: 'LEFT' })
+    expect(detail?.reviewThreads[0]?.comments[0]).toMatchObject({ isBot: false, viewerCanUpdate: true })
+    expect(detail?.files[0]?.viewerViewedState).toBe('VIEWED')
+  })
+
+  it('submits pending line comments as one review over stdin, reusing the node id from the detail read', async () => {
+    const { provider } = createMockVcs()
+    const { runner, calls, inputs } = createMockGh((args) => {
+      if (isDetailQuery(args)) return { stdout: JSON.stringify(reviewDetailPayload) }
+      return { stdout: JSON.stringify({ data: { addPullRequestReview: { pullRequestReview: { id: 'R_1' } } } }) }
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 300)
+    calls.length = 0
+    inputs.length = 0
+
+    await adapter.submitRepoReview('CherryHQ', 'cherry-studio', 300, 'REQUEST_CHANGES', 'Please fix', undefined, {
+      commitId: 'b'.repeat(40),
+      comments: [
+        { path: 'src/a.ts', line: 10, side: 'RIGHT', body: 'single line' },
+        { path: 'src/a.ts', line: 14, side: 'RIGHT', startLine: 12, startSide: 'RIGHT', body: 'range' },
+        { path: 'src/b.ts', line: 3, side: 'LEFT', startLine: 3, body: 'same-line range collapses' }
+      ]
+    })
+
+    expect(calls).toEqual([['api', 'graphql', '--input', '-']])
+    const sent = JSON.parse(inputs[0] ?? '{}') as { query: string; variables: Record<string, unknown> }
+    expect(sent.query).toContain('addPullRequestReview')
+    expect(sent.variables).toMatchObject({
+      id: 'PR_kwDOnode',
+      event: 'REQUEST_CHANGES',
+      body: 'Please fix',
+      commitOID: 'b'.repeat(40)
+    })
+    expect(sent.variables.threads).toEqual([
+      { path: 'src/a.ts', line: 10, side: 'RIGHT', body: 'single line' },
+      { path: 'src/a.ts', line: 14, side: 'RIGHT', body: 'range', startLine: 12, startSide: 'RIGHT' },
+      { path: 'src/b.ts', line: 3, side: 'LEFT', body: 'same-line range collapses' }
+    ])
+  })
+
+  it('looks up the node id on demand for Viewed toggles and reuses it afterwards', async () => {
+    const { provider } = createMockVcs()
+    const { runner, calls, inputs } = createMockGh((args) => {
+      if ((args.find((a) => a.startsWith('query=')) ?? '').includes('headRefOid')) {
+        return {
+          stdout: JSON.stringify({
+            data: { repository: { pullRequest: { id: 'PR_lookup', headRefOid: 'c'.repeat(40) } } }
+          })
+        }
+      }
+      return { stdout: JSON.stringify({ data: {} }) }
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    await adapter.setRepoFileViewed('CherryHQ', 'cherry-studio', 301, 'src/a.ts', true)
+    expect(calls[0]).toEqual(expect.arrayContaining(['owner=CherryHQ', 'name=cherry-studio', 'number=301']))
+    const marked = JSON.parse(inputs[1] ?? '{}') as { query: string; variables: Record<string, unknown> }
+    expect(marked.query).toContain('markFileAsViewed')
+    expect(marked.variables).toEqual({ id: 'PR_lookup', path: 'src/a.ts' })
+
+    calls.length = 0
+    inputs.length = 0
+    await adapter.setRepoFileViewed('CherryHQ', 'cherry-studio', 301, 'src/a.ts', false)
+    expect(calls).toEqual([['api', 'graphql', '--input', '-']])
+    expect(JSON.parse(inputs[0] ?? '{}').query).toContain('unmarkFileAsViewed')
+  })
+
+  it('rejects GraphQL error payloads instead of reporting a successful mutation', async () => {
+    const { provider } = createMockVcs()
+    const { runner } = createMockGh(() => ({
+      stdout: JSON.stringify({ errors: [{ message: 'Resource not accessible by integration' }] })
+    }))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    await expect(adapter.setReaction('IC_bot', 'HEART', true)).rejects.toThrow('Resource not accessible by integration')
+    await expect(adapter.editRepoComment('IC_bot', 'issue', 'edited')).rejects.toThrow('Resource not accessible')
+  })
+
+  it('rejects unsafe reviewer logins and branch names before running gh', async () => {
+    const { provider } = createMockVcs()
+    const { runner, calls } = createMockGh(() => ({ stdout: '' }))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    await expect(
+      adapter.setRepoPullRequestReviewer({
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 1,
+        login: '--repo=x',
+        requested: true
+      })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    await expect(adapter.deleteRepoBranch('CherryHQ', 'cherry-studio', '../main')).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
+    expect(calls).toHaveLength(0)
+  })
+
+  it('returns the revert pull request and drives auto-merge through gh flags', async () => {
+    const { provider } = createMockVcs()
+    const { runner, calls } = createMockGh((args) => {
+      if ((args.find((a) => a.startsWith('query=')) ?? '').includes('headRefOid')) {
+        return {
+          stdout: JSON.stringify({ data: { repository: { pullRequest: { id: 'PR_merged', headRefOid: '' } } } })
+        }
+      }
+      if (args.includes('--input')) {
+        return {
+          stdout: JSON.stringify({
+            data: { revertPullRequest: { revertPullRequest: { number: 302, url: 'https://github.com/o/r/pull/302' } } }
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    await expect(adapter.revertRepoPullRequest('CherryHQ', 'cherry-studio', 300)).resolves.toEqual({
+      number: 302,
+      url: 'https://github.com/o/r/pull/302'
+    })
+
+    await adapter.setRepoPullRequestAutoMerge('CherryHQ', 'cherry-studio', 300, true, 'rebase')
+    await adapter.setRepoPullRequestAutoMerge('CherryHQ', 'cherry-studio', 300, false)
+    expect(calls).toContainEqual(['pr', 'merge', '300', '-R', 'CherryHQ/cherry-studio', '--auto', '--rebase'])
+    expect(calls).toContainEqual(['pr', 'merge', '300', '-R', 'CherryHQ/cherry-studio', '--disable-auto'])
+
+    await adapter.setRepoPullRequestState('CherryHQ', 'cherry-studio', 300, 'CLOSED', undefined, 'Superseded')
+    expect(calls).toContainEqual(['pr', 'close', '300', '-R', 'CherryHQ/cherry-studio', '--comment', 'Superseded'])
   })
 })
