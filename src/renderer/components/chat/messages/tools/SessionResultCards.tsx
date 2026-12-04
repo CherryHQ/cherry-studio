@@ -10,7 +10,7 @@ import { stripCherryBuiltinPrefixes } from '@shared/ai/tools/cherryToolIdentity'
 import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
-import { getSessionDeliveryStatus } from './agent/sessionDeliveryStatus'
+import { getSessionDeliveryStatus, shouldPollSessionDelivery } from './agent/sessionDeliveryStatus'
 import { getSessionToolTargets, parseSessionSendResult, type SessionToolTarget } from './agent/sessionToolResult'
 import { AgentDelegationCard } from './AgentDelegationCard'
 import { getToolCallRawOutput, type ToolCallView } from './model/toolCallView'
@@ -105,7 +105,10 @@ function SessionSendResultCard({ view, target }: { view: ToolCallView; target: S
   const { data: live } = useSWR(
     originSessionId && requestId ? ['agent-delivery', originSessionId, requestId] : null,
     () => ipcApi.request('ai.agent.delivery.read', { originSessionId: originSessionId!, requestId: requestId! }),
-    { refreshInterval: (snapshot) => (snapshot?.delivery?.status === 'consumed' ? 0 : 1000) }
+    // Permanent failures the service refuses to retry stop polling instead of
+    // refreshing forever; retryable failures keep polling so a target-side retry
+    // un-stales this card.
+    { refreshInterval: (snapshot) => (shouldPollSessionDelivery(snapshot?.delivery) ? 1000 : 0) }
   )
   const liveDelivery = live?.delivery
   const isLiveFailed = liveDelivery?.status === 'failed' || liveDelivery?.outcome === 'failed'
