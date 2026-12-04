@@ -22,13 +22,7 @@ import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
-import {
-  isNativeStoreDefectError,
-  isStoreDefectError,
-  markNativeStoreDefect,
-  openDurableStorage,
-  prepareDurableRoot
-} from '@main/ai/agentSession/durableNativeContext'
+import { openDurableStorage, prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
 import { createPiTelemetry } from '@main/ai/observability'
 import { planModelTransportRetry, type RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { Model } from '@shared/data/types/model'
@@ -199,7 +193,6 @@ export class DurableBackend {
         const failure = createLocalError(message)
         if (!failure.message) failure.message = `Pi Durable ${operation}: ${code}`
         failure.name = 'PiDurableInitializationError'
-        if (isStoreDefectError(created.error)) markNativeStoreDefect(failure)
         throw failure
       }
       const runtime = created.value
@@ -240,11 +233,7 @@ export class DurableBackend {
           })
       if (opened.status === 'rejected' && opened.error.code === 'not-found')
         return owner.shutdown().then(() => unavailableNativeContext(context, opened.error.message))
-      if (opened.status !== 'confirmed') {
-        const failure = new Error(opened.error.message)
-        if (isStoreDefectError(opened.error)) markNativeStoreDefect(failure)
-        throw failure
-      }
+      if (opened.status !== 'confirmed') throw new Error(opened.error.message)
       owner.bind(host, Number(opened.value.thread.id) as ConversationId)
       await opened.value.release()
       return { owner, pending, root: host, recovery }
@@ -252,14 +241,6 @@ export class DurableBackend {
       if (storageOwned) await root.storage.close(BACKGROUND_CONTEXT)
       if (owner.runtime) await owner.shutdown()
       else await owner.closeHosts()
-      if (isNativeStoreDefectError(error)) {
-        logger.warn('Durable store failed integrity check during open; marking context unavailable for rebuild', {
-          contextId: context.id,
-          durableStoreId,
-          error
-        })
-        return unavailableNativeContext(context, 'Durable store is corrupted or invalid')
-      }
       throw error
     }
   }

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { createSession, defineDoc } from '@earendil-works/pi-durable'
-import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
+import { openNodeSqliteStorage, NodeSqliteDatabase } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { setupTestDatabase } from '@test-helpers/db'
 import { mockMainLoggerService as logger } from '@test-mocks/MainLoggerService'
 import { eq } from 'drizzle-orm'
@@ -32,7 +32,6 @@ vi.mock('node:fs', async (importOriginal) => {
   return {
     ...actual,
     lstatSync: vi.fn(actual.lstatSync),
-    renameSync: vi.fn(actual.renameSync),
     rmSync: vi.fn(actual.rmSync)
   }
 })
@@ -44,12 +43,11 @@ describe('durable publication and recovery filesystem handling', () => {
   let backend: ReturnType<typeof contexts.durableStore>
   let target: string
   const real = () => vi.importActual<typeof fs>('node:fs')
-  const tempFiles = () => fs.readdirSync(directory).filter((name) => name.includes('.tmp'))
   const sentinel = () => {
     fs.mkdirSync(target)
     fs.writeFileSync(join(target, 'sentinel'), 'keep me')
   }
-  const failure = (code: string, syscall = 'rename') =>
+  const failure = (code: string, syscall = 'write') =>
     Object.assign(new Error(`${code}: injected ${syscall} '${target}'`), {
       code,
       errno: -13,
@@ -62,7 +60,6 @@ describe('durable publication and recovery filesystem handling', () => {
     vi.mocked(application.getPath).mockImplementation((_key, file) => (file ? join(directory, file) : directory))
     const actual = await real()
     vi.mocked(fs.lstatSync).mockReset().mockImplementation(actual.lstatSync)
-    vi.mocked(fs.renameSync).mockReset().mockImplementation(actual.renameSync)
     vi.mocked(fs.rmSync).mockReset().mockImplementation(actual.rmSync)
     logger.error.mockClear()
     logger.warn.mockClear()
@@ -85,12 +82,10 @@ describe('durable publication and recovery filesystem handling', () => {
   })
 
   it.each(['EACCES', 'ENOSPC'])(
-    'annotates terminal rename %s with target path and cleans up temp files',
+    'annotates terminal initialization %s with target path and cleans up partial files',
     async (code) => {
       const error = failure(code)
-      vi.mocked(fs.renameSync).mockImplementationOnce(() => {
-        throw error
-      })
+      vi.spyOn(NodeSqliteDatabase.prototype, 'exec').mockRejectedValueOnce(error)
 
       const caught = await prepareDurableRoot(contextId).catch((err: unknown) => err)
       expect(serializeError(caught)).toMatchObject({
@@ -99,10 +94,9 @@ describe('durable publication and recovery filesystem handling', () => {
         i18nKey: 'durable_storage_failed'
       })
       expect(fs.existsSync(target)).toBe(false)
-      expect(tempFiles()).toEqual([])
       expect(contexts.durableStore(backend.id).state).toBe('creating')
       expect(logger.error.mock.calls).toContainEqual([
-        'Failed to publish durable store',
+        'Failed to initialize durable store',
         expect.objectContaining({
           backendId: backend.id,
           path: target,
@@ -112,15 +106,13 @@ describe('durable publication and recovery filesystem handling', () => {
     }
   )
 
-  it('preserves the primary publish failure when temp-file cleanup fails', async () => {
+  it('preserves the primary initialization failure when partial file cleanup fails', async () => {
     const actual = await real()
-    const publishError = failure('ENOSPC')
+    const initError = failure('ENOSPC')
     const cleanupError = failure('EBUSY', 'unlink')
-    vi.mocked(fs.renameSync).mockImplementationOnce(() => {
-      throw publishError
-    })
+    vi.spyOn(NodeSqliteDatabase.prototype, 'exec').mockRejectedValueOnce(initError)
     vi.mocked(fs.rmSync).mockImplementation((path, options) => {
-      if (String(path).includes('.tmp')) throw cleanupError
+      if (String(path) === target) throw cleanupError
       return actual.rmSync(path, options)
     })
 
@@ -131,9 +123,10 @@ describe('durable publication and recovery filesystem handling', () => {
       i18nKey: 'durable_storage_failed'
     })
     expect(logger.warn.mock.calls).toContainEqual([
-      'Failed to clean up durable store temp file',
+      'Failed to clean up durable store file',
       expect.objectContaining({
         backendId: backend.id,
+        path: target,
         error: cleanupError
       })
     ])

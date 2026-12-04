@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   workspace: vi.fn(),
   openDurableStorage: vi.fn(),
   probeDurableStoreFile: vi.fn(() => 'present'),
-  isNativeStoreDefectError: vi.fn(() => false),
   durableStore: vi.fn(),
   isDurableStoreClaimed: vi.fn(() => false),
   markDurableStoreRecoveryCheck: vi.fn(),
@@ -35,8 +34,7 @@ vi.mock('@data/services/AgentSessionContextService', () => ({
 }))
 vi.mock('@main/ai/agentSession/durableNativeContext', () => ({
   openDurableStorage: mocks.openDurableStorage,
-  probeDurableStoreFile: mocks.probeDurableStoreFile,
-  isNativeStoreDefectError: mocks.isNativeStoreDefectError
+  probeDurableStoreFile: mocks.probeDurableStoreFile
 }))
 vi.mock('../agentSessionWorkspace', () => ({ prepareAgentSessionWorkspaceDirectory: mocks.workspace }))
 vi.mock('./DurableBackend', () => ({ DurableBackend: {} }))
