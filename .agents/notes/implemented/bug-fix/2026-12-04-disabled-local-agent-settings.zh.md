@@ -12,8 +12,8 @@ Status: implemented
 
 ## Decision
 
-- 已归档的预设智能体保留可用的高级设置入口。在智能体禁用状态下，打开设置、恢复（保存即重新启用）以及卸载已检测到的系统 CLI 都可用。
-- 每个 `managed_runtime` 安装失败现在都把触犯的托管路径作为 `detail` 返回，提示信息要求用户将包管理器指向系统安装位置。通过 registry 安装的智能体（例如 opencode）与预设 npm 包走同样的托管环境检查。
+- 已归档的预设智能体保留可用的高级设置入口。在智能体禁用状态下，打开设置、恢复（保存即重新启用）以及卸载已检测到的系统 CLI 都可用。恢复流程同时接受预设与自定义智能体的启动设置修改，因此高级设置中的启用操作可以在恢复同一智能体的同时保留可执行文件、参数与环境变量的编辑。
+- 托管环境安装失败现在区分触犯路径：Cherry 托管的包管理器可执行文件返回 `managed_executable` 并要求改用系统的管理器可执行文件；托管的安装目标返回 `managed_runtime`（`detail` 为被命中的托管目标）并要求将管理器指向系统安装位置。通过 registry 安装的智能体（例如 opencode）与预设 npm 包走同样的托管环境检查。
 
 ## Alternatives considered
 
@@ -26,6 +26,6 @@ Status: implemented
 
 ## Verification
 
-- Regression — `pnpm test:main src/main/services/codeCli/__tests__/LocalAgentInstallService.test.ts -t "managed"`：8 项通过，覆盖托管全局 prefix、托管包管理器命令以及 opencode registry 三种情形，均返回带托管路径 `detail` 的 `managed_runtime`。
-- Regression — `pnpm test:renderer src/renderer/pages/code/components/__tests__/LocalAgentDirectory.test.tsx -t "archived agent"`（2 项通过）与 `-t "keeps uninstall reachable for a disabled preset agent"`（1 项通过）：已归档预设智能体的设置入口保持可用，对话框可打开，检测到 CLI 路径时提供卸载。
+- Regression — `pnpm test:main src/main/services/codeCli/__tests__/LocalAgentInstallService.test.ts -t "managed"`：8 项通过，覆盖托管全局 prefix（`managed_runtime`）、托管包管理器命令（`managed_executable`）以及 opencode registry 三种情形，均返回带托管路径 `detail`。
+- Regression — `pnpm test:renderer src/renderer/pages/code/components/__tests__/LocalAgentDirectory.test.tsx -t "archived agent"`（2 项通过）、`-t "restores an archived preset agent with edited launch settings via Enable"`（1 项通过）与 `-t "keeps uninstall reachable for a disabled preset agent"`（1 项通过）：已归档预设智能体的设置入口保持可用，对话框可打开，启用操作携带修改后的启动设置完成恢复，检测到 CLI 路径时提供卸载。
 - `pnpm i18n:check`、`pnpm typecheck:node`、`pnpm typecheck:web`，以及相关文件的 oxlint/ESLint/oxfmt：全部通过。
