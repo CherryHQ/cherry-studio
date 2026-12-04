@@ -42,6 +42,11 @@ ${body}
 @enduml`
 
 describe('plantUml.worker', () => {
+  it.each(["/'\n@startuml draft\n'/", '@startuml draft'])('keeps the rendered diagram before %j', async (tail) => {
+    const result = await renderInWorker(`@startuml\nAlice -> Bob: active\n@end\n${tail}`)
+    expect(result).toEqual({ svgs: [expect.stringContaining('active')] })
+  })
+
   it('preserves directive-like text in a continued message', async () => {
     const source = ['@startuml', 'Alice -> Bob: first \\', '@enduml \\', '@startuml second', '@enduml'].join('\r\n')
     expect(await renderInWorker(source)).toEqual({ svgs: [expect.stringContaining('first @enduml @startuml second')] })
