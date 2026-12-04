@@ -13,7 +13,7 @@ import { UserAvatar } from './primitives'
 import { SidebarFooter, type SidebarFooterActions } from './SidebarFooter'
 import { SidebarList } from './SidebarList'
 import { SidebarTooltip } from './Tooltip'
-import type { ResolvedSidebarEntry, SidebarUser } from './types'
+import type { ResolvedSidebarEntry, SidebarUser, SidebarVisibleLayout } from './types'
 import { useSidebarResize } from './useSidebarResize'
 
 export interface SidebarProps {
@@ -28,6 +28,7 @@ export interface SidebarProps {
   extensionsLabel?: string
   actions?: SidebarFooterActions
   userAction?: SidebarFooterActions
+  extraContent?: (layout: SidebarVisibleLayout) => React.ReactNode
   onHoverChange?: (visible: boolean) => void
   onResizePreview?: (width: number | null) => void
   onSearchClick?: () => void
@@ -49,6 +50,7 @@ export function Sidebar({
   extensionsLabel = '',
   actions,
   userAction,
+  extraContent,
   onHoverChange,
   onResizePreview,
   onSearchClick,
@@ -230,6 +232,7 @@ export function Sidebar({
 
           <div className="min-h-0 flex-1 overflow-y-auto py-1 [&::-webkit-scrollbar]:hidden">
             <SidebarList layout="full" {...listProps} />
+            {extraContent?.('full')}
             {emptyState}
           </div>
 
@@ -316,6 +319,7 @@ export function Sidebar({
       <div
         className={cn('min-h-0 flex-1 overflow-y-auto pb-1 [&::-webkit-scrollbar]:hidden', showUserInFooter && 'pt-1')}>
         <SidebarList layout={layout} {...listProps} />
+        {extraContent?.(layout)}
         {emptyState}
       </div>
 

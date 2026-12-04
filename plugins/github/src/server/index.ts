@@ -75,6 +75,50 @@ export const githubServerPlugin = defineServerPlugin({
         pull: os.action.pull.handler(({ input, context }) =>
           adapter.pullCurrentBranch(input.workspacePath, context.signal)
         )
+      },
+      inbox: {
+        list: os.inbox.list.handler(({ input, context }) => adapter.listAccountPullRequests(input, context.signal)),
+        detail: os.inbox.detail.handler(({ input, context }) =>
+          adapter.getRepoPullRequestDetail(input.owner, input.repo, input.number, context.signal)
+        ),
+        diff: os.inbox.diff.handler(({ input, context }) =>
+          adapter.getRepoPullRequestDiff(input.owner, input.repo, input.number, context.signal)
+        ),
+        review: os.inbox.review.handler(async ({ input, context }) => {
+          await adapter.submitRepoReview(input.owner, input.repo, input.number, input.event, input.body, context.signal)
+          return { ok: true }
+        }),
+        comment: os.inbox.comment.handler(async ({ input, context }) => {
+          await adapter.addRepoComment(input.owner, input.repo, input.number, input.body, context.signal)
+          return { ok: true }
+        }),
+        replyThread: os.inbox.replyThread.handler(async ({ input, context }) => {
+          await adapter.replyRepoReviewThread(
+            input.owner,
+            input.repo,
+            input.number,
+            input.threadId,
+            input.body,
+            context.signal
+          )
+          return { ok: true }
+        }),
+        resolveThread: os.inbox.resolveThread.handler(async ({ input, context }) => {
+          await adapter.setRepoReviewThreadResolved(input.threadId, input.resolved, context.signal)
+          return { ok: true }
+        }),
+        merge: os.inbox.merge.handler(async ({ input, context }) => {
+          await adapter.mergeRepoPullRequest(
+            input.owner,
+            input.repo,
+            input.number,
+            input.method,
+            input.deleteBranch,
+            input.headRefName,
+            context.signal
+          )
+          return { ok: true }
+        })
       }
     })
 
