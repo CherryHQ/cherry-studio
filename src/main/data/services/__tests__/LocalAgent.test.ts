@@ -9,10 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentProviderTable } from '@data/db/schemas/agentProvider'
-import { agentRuntimeBackendTable } from '@data/db/schemas/agentRuntimeBackend'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
@@ -90,6 +91,35 @@ describe('local agents on migrated SQLite', () => {
     expect(database.db.select().from(userModelTable).all()).toHaveLength(0)
   })
 
+  it('changes the catalog fingerprint for credential and account changes in the same millisecond', async () => {
+    const agent = await createAgent(request())
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const save = (encryptedEnv: string | null, accountId = 'account-one') =>
+        agentProviderService.setBindingTx(database.db, agent.id, {
+          encryptedEnv,
+          account: { methodId: 'native', accountId }
+        })
+      const first = save('sealed-first')
+      expect(save('sealed-first').providerCatalogFingerprint).toBe(first.providerCatalogFingerprint)
+      const rotated = save('sealed-second')
+      const signedIn = save('sealed-second', 'account-two')
+      const cleared = save(null, 'account-two')
+      const projections = [first, rotated, signedIn, cleared]
+      for (const projection of projections) expect(projection.providerId).toBe(first.providerId)
+      expect(new Set(projections.map((projection) => projection.providerCatalogFingerprint)).size).toBe(
+        projections.length
+      )
+      expect(agentProviderService.getProjection(agent.id)).toEqual(cleared)
+
+      const [provider] = database.db.select().from(agentProviderTable).all()
+      expect(provider.updatedAt).toBe(now)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('merges editor fields with the latest model and enable state inside the write transaction', async () => {
     const agent = await createAgent(request())
     agentService.updateAgent(agent.id, {
@@ -142,23 +172,54 @@ describe('local agents on migrated SQLite', () => {
         .map((row) => row.configuration)
     ).toEqual([{}, {}])
 
-    const backend = database.db
-      .insert(agentRuntimeBackendTable)
-      .values({
-        locator: { kind: 'local', version: 1 },
-        localProviderId: originalProviderId,
-        state: 'bound'
-      })
-      .returning()
-      .get()
+    const session = agentSessionService.create({
+      name: 'Provider Switch',
+      agentId: original.id,
+      workspace: { type: 'system' }
+    })
+    const existingContext = agentSessionContextService.reserveBranchTx(database.db, {
+      sessionId: session.id,
+      runtimeKind: 'local',
+      localProviderId: originalProviderId,
+      nativeThreadId: 'thread-1',
+      status: 'active'
+    })
     agentService.updateAgent(original.id, { localRuntime: { executableOverride: '/another/codex' } })
     expect(agentProviderService.getBinding(original.id)?.providerId).not.toBe(originalProviderId)
-    expect(database.db.select().from(agentRuntimeBackendTable).get()).toMatchObject({
-      id: backend.id,
-      localProviderId: originalProviderId
+    expect(database.db.select().from(agentSessionContextTable).get()).toMatchObject({
+      id: existingContext.id,
+      localProviderId: originalProviderId,
+      status: 'active'
     })
     expect(agentProviderService.getProviderConfiguration(originalProviderId)?.executableOverride).toBeUndefined()
     expect(agentProviderService.getBinding(second.id)?.providerId).toBe(originalProviderId)
+    expect(database.sqlite.pragma('foreign_key_check')).toEqual([])
+  })
+
+  it('drops a replaced connection and its protected environment once nothing references it', async () => {
+    const agent = await createAgent({ ...request(), localRuntime: { ...config, env: { PROFILE: 'a' } } })
+    const first = agent.localRuntime!.providerId
+    agentService.updateAgent(agent.id, { localRuntime: { env: { PROFILE: 'b' } } })
+    const second = agentProviderService.getBinding(agent.id)!.providerId
+    expect(second).not.toBe(first)
+    expect(agentProviderService.getProviderConfiguration(first)).toBeUndefined()
+
+    const session = agentSessionService.create({ name: 'Resumable', agentId: agent.id, workspace: { type: 'system' } })
+    agentSessionContextService.reserveBranchTx(database.db, {
+      sessionId: session.id,
+      runtimeKind: 'local',
+      localProviderId: second,
+      nativeThreadId: 'thread-1',
+      status: 'active'
+    })
+    agentService.updateAgent(agent.id, { localRuntime: { env: { PROFILE: 'c' } } })
+    const third = agentProviderService.getBinding(agent.id)!.providerId
+    expect(agentProviderService.getProviderConfiguration(second)?.env).toEqual({ PROFILE: 'b' })
+
+    agentService.deleteAgent(agent.id)
+    agentService.deleteAgent(agent.id, { permanent: true })
+    expect(agentProviderService.getProviderConfiguration(third)).toBeUndefined()
+    expect(agentProviderService.getProviderConfiguration(second)?.env).toEqual({ PROFILE: 'b' })
     expect(database.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 
@@ -283,33 +344,24 @@ describe('local agents on migrated SQLite', () => {
     expect(message.stats?.timeCompletionMs).toBeUndefined()
     expect(message.modelId).toBeNull()
     expect(message.messageSnapshot).toEqual(snapshot)
-    expect(message.runtimeResumeToken).toBe('native-thread')
     expect(database.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 
-  it('preserves history instead of silently starting a fresh native session after losing its restore token', async () => {
+  it('rejects silent native restoration when a resume token is passed without an active local context and no handoff', async () => {
     const agent = await createAgent(request())
     const session = agentSessionService.create({
       name: 'Interrupted',
       agentId: agent.id,
       workspace: { type: 'system' }
     })
-    const original = agentSessionMessageService.saveMessage({
-      sessionId: session.id,
-      message: { role: 'user', data: { parts: [{ type: 'text', text: 'previous turn' }] } }
-    })
-    agentSessionMessageService.setEditRuntimeTx(database.db, session.id, original.id, 'original-thread')
     await expect(
       new LocalRuntimeDriver().connect({
         sessionId: session.id,
         agentId: agent.id,
         modelId: `runtime:${agent.id}`,
-        nativeSessionId: agentSessionMessageService.getNativeSessionId(session.id, original.id)
+        nativeSessionId: 'orphan-thread'
       })
     ).rejects.toThrow('cannot be restored')
-    expect(agentSessionMessageService.getSessionMessage(session.id, original.id).data.parts).toEqual(
-      original.data.parts
-    )
   })
 
   it('keeps a used session directory immutable and rejects generic model resources', async () => {
