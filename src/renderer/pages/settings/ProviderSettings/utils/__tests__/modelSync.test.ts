@@ -476,3 +476,37 @@ it('gives fetched token limits precedence over registry enrichment and preserves
     maxOutputTokens: 16_384
   })
 })
+
+it('preserves catalog partial completeness from ai.provider.model.list across registry enrichment', async () => {
+  listModelsMock.mockResolvedValueOnce({
+    models: [
+      {
+        id: 'uncensoredlabs::deepseek-v4.1-flash-1017-abliterated',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+        name: 'DeepSeek V4.1 Flash 1017 Abliterated'
+      }
+    ],
+    isPartial: true
+  })
+  dataApiGetMock.mockResolvedValueOnce([])
+
+  const partialResult = await fetchResolvedProviderModels('uncensoredlabs')
+  expect(partialResult.isPartial).toBe(true)
+  expect(partialResult.models).toHaveLength(1)
+
+  listModelsMock.mockResolvedValueOnce({
+    models: [
+      {
+        id: 'uncensoredlabs::deepseek-v4.1-flash-1017-abliterated',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+        name: 'DeepSeek V4.1 Flash 1017 Abliterated'
+      }
+    ]
+  })
+  dataApiGetMock.mockResolvedValueOnce([])
+
+  const completeResult = await fetchResolvedProviderModels('uncensoredlabs')
+  expect(completeResult.isPartial).toBeUndefined()
+})
