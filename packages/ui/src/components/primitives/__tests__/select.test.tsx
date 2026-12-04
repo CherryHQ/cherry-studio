@@ -90,4 +90,22 @@ describe('SelectContent', () => {
 
     expect(screen.getByTestId('content')).toHaveClass('[-webkit-app-region:no-drag]')
   })
+
+  it('supports ghost variant for borderless grouped settings triggers', () => {
+    render(
+      <Select defaultValue="alpha">
+        <SelectTrigger variant="ghost" size="sm" aria-label="Mode">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="alpha">Alpha</SelectItem>
+        </SelectContent>
+      </Select>
+    )
+
+    const trigger = screen.getByRole('combobox', { name: 'Mode' })
+    expect(trigger).toHaveAttribute('data-variant', 'ghost')
+    expect(trigger).toHaveAttribute('data-size', 'sm')
+    expect(trigger).toHaveClass('border-transparent')
+  })
 })

@@ -80,6 +80,7 @@ function tryLenientSerialize(value: unknown, space?: string | number): string {
       if (val instanceof Date) return val.toISOString()
       if (val instanceof RegExp) return `{RegExp: "${val.toString()}"}`
       if (typeof val === 'function') return `[Function: ${val.name || 'anonymous'}]`
+      if (typeof val === 'bigint') return val.toString()
       if (typeof val === 'symbol') return `Symbol(${String(val.description)})`
       if (val instanceof Map) return Object.fromEntries(val.entries())
       if (val instanceof Set) return Array.from(val)

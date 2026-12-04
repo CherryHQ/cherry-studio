@@ -14,6 +14,42 @@ const loader = new RegistryLoader({
 })
 const efforts = ['low', 'medium', 'high', 'xhigh', 'max']
 
+describe('MiniMax M4 catalog', () => {
+  it('exposes the model limits, supported inputs and reasoning controls', () => {
+    expect(loader.findModel('MiniMax-M4')).toMatchObject({
+      name: 'MiniMax-M4',
+      contextWindow: 1_000_000,
+      maxOutputTokens: 262_144,
+      inputModalities: ['text', 'image', 'video'],
+      outputModalities: ['text'],
+      capabilities: expect.arrayContaining(['reasoning', 'function-call', 'image-recognition', 'video-recognition']),
+      reasoning: { controls: [{ kind: 'effort', values: efforts, default: 'max' }] }
+    })
+    expect(loader.findModel('MiniMax-M4')?.parameterSupport).toBeUndefined()
+  })
+
+  it.each(['MiniMax-M4', 'minimax-m4', 'MiniMaxAI/MiniMax-M4'])(
+    'infers five tiers for custom-provider ID %s without adding an off switch',
+    (id) => expect(inferReasoningControls(id)).toEqual([{ kind: 'effort', values: efforts }])
+  )
+
+  it.each([
+    ['minimax', 'CNY', 5, 20, 0.3],
+    ['minimax-global', 'USD', 0.8, 3.1, 0.05]
+  ])('uses the exact model ID and regional pricing on %s', (providerId, currency, input, output, cacheRead) => {
+    expect(loader.findOverride(providerId, 'minimax-m4')).toMatchObject({
+      apiModelId: 'MiniMax-M4',
+      endpointTypes: ['openai-chat-completions', 'anthropic-messages'],
+      parameterSupport: { temperature: { supported: false }, topP: { supported: false }, stopSequences: false },
+      pricing: {
+        input: { currency, perMillionTokens: input },
+        output: { currency, perMillionTokens: output },
+        cacheRead: { currency, perMillionTokens: cacheRead }
+      }
+    })
+  })
+})
+
 describe('MiniMax M3.1 Flash catalog', () => {
   it('exposes the official multimodal model and always-on five-tier reasoning', () => {
     expect(loader.findModel('MiniMax-M3.1-Flash')).toMatchObject({
@@ -64,6 +100,25 @@ describe('MiniMax M3.1 Flash catalog', () => {
       reasoningContracts: {
         'openai-chat-completions': {
           support: { controls: [{ kind: 'effort', values: efforts, default: 'max' }] }
+        }
+      }
+    })
+  })
+
+  it.each(['minimax', 'minimax-global'])('offers MiniMax-H3-Image on OpenAI image endpoints for %s', (providerId) => {
+    expect(loader.findOverride(providerId, 'minimax-h3-image')).toMatchObject({
+      apiModelId: 'MiniMax-H3-Image',
+      endpointTypes: ['openai-image-generation', 'openai-image-edit']
+    })
+    expect(loader.findModel('MiniMax-H3-Image')).toMatchObject({
+      name: 'MiniMax-H3-Image',
+      capabilities: expect.arrayContaining(['image-generation']),
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      imageGeneration: {
+        modes: {
+          generate: { supports: { size: { default: '4096x4096' } } },
+          edit: { supports: { size: { default: '4096x4096' } } }
         }
       }
     })

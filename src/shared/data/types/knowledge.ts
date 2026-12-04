@@ -2,6 +2,7 @@ import * as z from 'zod'
 
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { PosixRelativeFilePathSchema, resolvePosixRelativeSegments, sanitizeFilename } from '@shared/utils/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { GroupIdSchema } from './group'
 
@@ -860,7 +861,8 @@ const SNAPSHOT_TITLE_MAX = 80
 export function deriveNoteSnapshotSlug(source: string): string {
   // Trim after truncating: `sanitizeFilename` only strips *trailing* whitespace, and it turns a tab
   // landing on the cut into an `_` first, so an 80-char cut would otherwise keep a stray separator.
-  const sanitized = sanitizeFilename(getKnowledgeNoteFirstLine(source).slice(0, SNAPSHOT_TITLE_MAX).trim())
+  const title = getKnowledgeNoteFirstLine(source)
+  const sanitized = sanitizeFilename(title.slice(0, clampSurrogateBoundary(title, SNAPSHOT_TITLE_MAX)).trim())
   if (sanitized && sanitized !== 'untitled') {
     return sanitized
   }

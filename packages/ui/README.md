@@ -233,10 +233,8 @@ in the worker and renderer.
 compiled from Rust to WASM). `renderMermaidSvg(source, { theme, diagramId })` loads the runtime once
 per realm on first use and measures labels with an `OffscreenCanvas`, so it runs on the page or in a
 Web Worker; the app runs it in a worker. A worker must load the theme's `fontFaces` first, which
-`renderMermaidSvg` does. `resolveMermaidTheme(element)`
-maps the design tokens and the background actually painted behind `element` to Merman's semantic
-roles, so diagrams follow light/dark mode and sit on their surface. The Markdown `withMermaid()`
-preset uses the same renderer for Streamdown.
+`renderMermaidSvg` does. It applies shared Cherry Studio colours through Mermaid's site configuration.
+The Markdown `withMermaid()` preset uses the same renderer for Streamdown.
 
 ### Icon Generation
 

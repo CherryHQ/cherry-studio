@@ -210,6 +210,7 @@ describe('local agent installation resolution', () => {
     expect((await resolveLocalAgentLaunch(config)).executable).toBe(entry)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses a POSIX bin directory and symbolic link.
   it.skipIf(process.platform === 'win32')(
     'does not reclassify a user-bin link to an old managed command as system',
     async () => {
@@ -507,6 +508,7 @@ agent_servers:
   })
 
   it('provides bundled Git as a last fallback without injecting managed state into system CLIs', async () => {
+    inventory.isWin = true
     inventory.bundledGitDir = 'C:\\Cherry\\MinGit\\cmd'
     installSystemCommands('codex')
     const result = await resolveLocalAgentLaunch(config)
