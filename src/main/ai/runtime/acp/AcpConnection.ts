@@ -504,11 +504,17 @@ export class AcpConnection extends LocalConnection {
     if (resume && agent.restore) {
       await agent.restore({ cwd, sessionId: resume, mcpServers }, configure).catch((error: unknown) => {
         const failure = acpError(error)
+        if (!(failure instanceof Error) || !('code' in failure)) throw error
+
+        // ZCode reports a missing native thread as a localized placeholder-alias error.
+        const expiredAlias =
+          failure.code === -32603 &&
+          (failure.message.includes(`placeholder alias for ${resume} was lost or expired`) ||
+            failure.message.includes(`会话 ${resume} 的占位别名已丢失或过期`))
         if (
-          failure instanceof Error &&
-          'code' in failure &&
-          (failure.code === -32601 ||
-            (failure.code !== -32000 && /\b(?:session (?:was )?not found|unknown session)\b/i.test(failure.message)))
+          failure.code === -32601 ||
+          expiredAlias ||
+          (failure.code !== -32000 && /\b(?:session (?:was )?not found|unknown session)\b/i.test(failure.message))
         )
           throw new LocalAgentSessionRestoreError(failure.message)
         throw error

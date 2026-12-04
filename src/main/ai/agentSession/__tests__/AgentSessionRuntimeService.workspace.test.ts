@@ -825,9 +825,11 @@ it('reopens the original native thread when the provider login changes', async (
 
 it.each([
   ['acp', 'resume-lost', 'session/prompt'],
+  ['acp', 'resume-expired-alias-en', 'session/prompt'],
+  ['acp', 'resume-expired-alias-zh', 'session/prompt'],
   ['codex', 'lost-rollout', 'turn/start']
 ] as const)(
-  'rebuilds a missing %s thread with reference history on the first new prompt only',
+  'rebuilds a missing %s thread (%s) with reference history on the first new prompt only',
   async (protocol, scenario, promptMethod) => {
     setup(protocol, false, scenario)
     const remembered = agentSessionMessageService.saveMessage({

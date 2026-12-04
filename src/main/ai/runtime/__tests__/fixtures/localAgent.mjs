@@ -393,6 +393,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ) {
       return emit({ id, error: { code: -32603, message: 'Native session was not found' } })
     }
+    if (
+      method === 'session/resume' &&
+      scenario.startsWith('resume-expired-alias') &&
+      message.params.sessionId === 'lost-thread'
+    ) {
+      const details = scenario.endsWith('-zh')
+        ? '⚠ 会话 lost-thread 的占位别名已丢失或过期，无法恢复该线程——请新建会话；如需继续历史对话，可用 /resume 接续'
+        : '⚠ placeholder alias for lost-thread was lost or expired — start a new thread, or /resume a listed session'
+      return emit({ id, error: { code: -32603, message: 'Internal error', data: { details } } })
+    }
     cwd = message.params.cwd
     if (scenario === 'pi-startup-early') text(piBanner)
     if (method === 'session/load') {
