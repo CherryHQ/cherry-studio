@@ -43,7 +43,10 @@ export interface PrFilterFacets {
   readonly repos: readonly PrRepoFacet[]
 }
 
-export function extractPrFilterFacets(items: readonly AccountPullRequestItem[]): PrFilterFacets {
+export function extractPrFilterFacets(
+  items: readonly AccountPullRequestItem[],
+  extraRepos: readonly string[] = []
+): PrFilterFacets {
   const authorMap = new Map<string, { login: string; avatarUrl: string | null; count: number }>()
   const labelMap = new Map<string, { name: string; color: string; count: number }>()
   const repoMap = new Map<string, { nameWithOwner: string; count: number }>()
@@ -74,6 +77,15 @@ export function extractPrFilterFacets(items: readonly AccountPullRequestItem[]):
       existingRepo.count += 1
     } else {
       repoMap.set(repoKey, { nameWithOwner: item.nameWithOwner, count: 1 })
+    }
+  }
+
+  for (const extraRepo of extraRepos) {
+    const trimmed = extraRepo.trim()
+    if (!trimmed) continue
+    const repoKey = trimmed.toLowerCase()
+    if (!repoMap.has(repoKey)) {
+      repoMap.set(repoKey, { nameWithOwner: trimmed, count: 0 })
     }
   }
 
