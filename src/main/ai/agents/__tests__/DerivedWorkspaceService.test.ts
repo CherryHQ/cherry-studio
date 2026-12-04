@@ -28,7 +28,6 @@ describe('DerivedWorkspaceService', () => {
   let service: DerivedWorkspaceService
   let provisioner: AgentWorkspaceProvisioner<{ label: string }, { source: string }>
   let risks: Array<{ messageKey: string }>
-  let busySessions: Set<string>
   let parentId: string
 
   beforeEach(async () => {
@@ -36,13 +35,9 @@ describe('DerivedWorkspaceService', () => {
     registry = new PluginRegistryService()
     service = new DerivedWorkspaceService()
     risks = []
-    busySessions = new Set()
     const container = application.getContainer()
     vi.spyOn(application, 'get').mockImplementation((name: string) => {
       if (name === 'PluginRegistryService') return registry
-      if (name === 'AiStreamManager') return { hasUnsettledTopicWork: () => false } as never
-      if (name === 'AgentSessionRuntimeService')
-        return { isSessionBusyForArchive: (id: string) => busySessions.has(id) } as never
       return container.get(name)
     })
 
@@ -182,7 +177,7 @@ describe('DerivedWorkspaceService', () => {
     expect(provisioner.provision).toHaveBeenCalledTimes(1)
   })
 
-  it('releases only after the sessions are trashed, and blocks new sessions in a released workspace', async () => {
+  it('releases only after all referencing sessions are permanently deleted, and blocks new sessions in a released workspace', async () => {
     const session = await create()
     const workspaceId = session.workspaceId
 
@@ -190,7 +185,13 @@ describe('DerivedWorkspaceService', () => {
       code: DerivedWorkspaceErrorCode.IN_USE
     })
 
+    // Soft-delete (Trash/Archive) still leaves a restorable session bound to the workspace.
     dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, session.id)).run()
+    await expect(service.release(workspaceId, { keepFiles: false, force: false, options: {} })).rejects.toMatchObject({
+      code: DerivedWorkspaceErrorCode.IN_USE
+    })
+
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
     await service.release(workspaceId, { keepFiles: false, force: false, options: { keep: false } })
 
     expect(provisioner.release).toHaveBeenCalledWith(
@@ -206,7 +207,7 @@ describe('DerivedWorkspaceService', () => {
 
   it('refuses a risky release until the user forces it', async () => {
     const session = await create()
-    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, session.id)).run()
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
     risks = [{ messageKey: 'copy.risk.unsaved' }]
 
     await expect(
@@ -220,13 +221,19 @@ describe('DerivedWorkspaceService', () => {
     expect(derivedRows()[0].releasedAt).not.toBeNull()
   })
 
-  it('refuses to release while a trashed session still has unsettled work', async () => {
-    const session = await create()
-    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, session.id)).run()
-    busySessions.add(session.id)
+  it('keeps the workspace in use when another bound session is archived or trashed', async () => {
+    const original = await create()
+    const fork = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Fork',
+      workspace: { type: 'user', workspaceId: original.workspaceId }
+    })
+    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, fork.id)).run()
 
+    expect(await service.inspectRelease(original.workspaceId, original.id)).toMatchObject({ inUse: true })
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, original.id)).run()
     await expect(
-      service.release(session.workspaceId, { keepFiles: false, force: true, options: {} })
+      service.release(original.workspaceId, { keepFiles: false, force: true, options: {} })
     ).rejects.toMatchObject({
       code: DerivedWorkspaceErrorCode.IN_USE
     })
@@ -254,7 +261,7 @@ describe('DerivedWorkspaceService', () => {
 
   it('keeps the directory when the user detaches it, even without the plugin', async () => {
     const session = await create()
-    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, session.id)).run()
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
     await registry.disablePlugin('fixture.copy')
 
     expect(await service.inspectRelease(session.workspaceId)).toMatchObject({ available: false, inUse: false })
@@ -294,7 +301,7 @@ describe('DerivedWorkspaceService', () => {
     const released = await create({ operationId: 'op-b', options: { label: 'beta' } })
     await create({ operationId: 'op-other', parentWorkspaceId: otherParentId, options: { label: 'gamma' } })
 
-    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, released.id)).run()
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, released.id)).run()
     await service.release(released.workspaceId, { keepFiles: true, force: false, options: {} })
 
     const result = service.listByParent(parentId)

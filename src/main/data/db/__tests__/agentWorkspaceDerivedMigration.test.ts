@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { applyMigrations } from '@data/db/applyMigrations'
 
 describe('agent workspace derived migration', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0047_agent_workspace_derived' })
+  const dbh = setupTestDatabase({ beforeMigration: '0049_agent_workspace_derived' })
 
   it('keeps existing workspaces and their sessions, and enforces derived origins', () => {
     dbh.sqlite.exec(`

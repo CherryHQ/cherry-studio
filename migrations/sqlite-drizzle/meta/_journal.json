@@ -345,10 +345,10 @@
       "breakpoints": true
     },
     {
-      "idx": 47,
+      "idx": 49,
       "version": "6",
-      "when": 1796294647598,
-      "tag": "0047_agent_workspace_derived",
+      "when": 1796357115089,
+      "tag": "0049_agent_workspace_derived",
       "breakpoints": true
     }
   ],

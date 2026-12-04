@@ -12,7 +12,6 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
-import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { UniqueModelId } from '@shared/data/types/model'
@@ -140,7 +139,7 @@ export class DerivedWorkspaceService {
   }
 
   /**
-   * Releases a derived workspace whose sessions are all trashed or gone.
+   * Releases a derived workspace that has zero remaining session references.
    * `keepFiles` only stops tracking it and leaves the directory to the user;
    * otherwise the provisioner removes it, refusing reported risks unless `force`.
    */
@@ -273,6 +272,9 @@ export class DerivedWorkspaceService {
     try {
       const state = await validate(provisioner.stateSchema, provisioned.state)
       if (!state.ok) throw new Error(`Provisioner returned invalid state: ${state.message}`)
+      if (signal.aborted) {
+        throw new IpcError(DerivedWorkspaceErrorCode.CANCELLED, 'Derived workspace creation was cancelled')
+      }
       const intents = [
         {
           target: 'created-workspace' as const,
@@ -353,15 +355,9 @@ export class DerivedWorkspaceService {
     return validate(provider.stateSchema, record?.value)
   }
 
-  /** Any bound session that is not trashed, or still settling work, keeps the directory in use. */
+  /** Any remaining non-permanently-deleted session (including trashed/archived restorable sessions) keeps the directory in use. */
   private isInUse(workspaceId: string, excludeSessionId?: string): boolean {
-    const usage = agentWorkspaceService.listSessionUsage(workspaceId).filter(({ id }) => id !== excludeSessionId)
-    if (usage.some((session) => !session.trashed)) return true
-    const manager = application.get('AiStreamManager')
-    const runtime = application.get('AgentSessionRuntimeService')
-    return usage.some(
-      ({ id }) => manager.hasUnsettledTopicWork(buildAgentSessionTopicId(id)) || runtime.isSessionBusyForArchive(id)
-    )
+    return agentWorkspaceService.listSessionUsage(workspaceId).some(({ id }) => id !== excludeSessionId)
   }
 
   private notifyReleased(workspaceId: string): void {
