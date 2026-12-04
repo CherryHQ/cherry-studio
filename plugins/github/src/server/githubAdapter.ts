@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises'
+import { mkdir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
@@ -254,6 +254,17 @@ export interface GitHubAdapter {
     viewed: boolean,
     signal?: AbortSignal
   ): Promise<void>
+  matchLocalWorkspaces(
+    owner: string,
+    repo: string,
+    workspacePaths: readonly string[],
+    signal?: AbortSignal
+  ): Promise<Array<{ readonly path: string; readonly remoteName: string }>>
+  cloneRepo(
+    owner: string,
+    repo: string,
+    signal?: AbortSignal
+  ): Promise<{ readonly path: string; readonly reused: boolean }>
   getCheckLog(
     workspacePath: string,
     runId: string,
@@ -712,7 +723,14 @@ const MAX_INBOX_DIFF_BYTES = 512 * 1024
 const REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/
 
 function assertValidOwnerRepo(owner: string, repo: string): void {
-  if (!REPO_SEGMENT_RE.test(owner) || owner === '..' || !REPO_SEGMENT_RE.test(repo) || repo === '..') {
+  if (
+    !REPO_SEGMENT_RE.test(owner) ||
+    owner === '.' ||
+    owner === '..' ||
+    !REPO_SEGMENT_RE.test(repo) ||
+    repo === '.' ||
+    repo === '..'
+  ) {
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid repository identifier: "${owner}/${repo}"`, {
       outcome: 'response-received'
     })
@@ -1488,6 +1506,7 @@ export function createGhCliGitHubAdapter(
   opts: {
     readonly getVcsProvider: () => VcsProvider | null
     readonly getSettings?: () => Promise<GitHubPluginSettings>
+    readonly dataDir?: string
   }
 ): GitHubAdapter {
   const authCache = new Map<string, CacheSlot<GhAuthStatus>>()
@@ -3255,6 +3274,62 @@ export function createGhCliGitHubAdapter(
       } finally {
         invalidateCaches()
       }
+    },
+
+    async matchLocalWorkspaces(owner, repo, workspacePaths, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const vcs = opts.getVcsProvider()
+      if (!vcs || workspacePaths.length === 0) return []
+      const settings = await getSettings()
+      const targetOwner = owner.toLowerCase()
+      const targetRepo = repo.toLowerCase()
+
+      const results = await Promise.all(
+        workspacePaths.map(async (workspacePath) => {
+          const detected = await vcs.detectRepository(workspacePath, { signal }).catch(() => null)
+          if (!detected || detected.remotes.length === 0) return null
+          const origin = detected.remotes.find((r) => r.name === 'origin')
+          const ordered = origin ? [origin, ...detected.remotes.filter((r) => r.name !== 'origin')] : detected.remotes
+          for (const remote of ordered) {
+            const parsed = parseGitHubRemoteUrl(remote.url, settings.githubHost)
+            if (parsed && parsed.owner.toLowerCase() === targetOwner && parsed.repo.toLowerCase() === targetRepo) {
+              return { path: workspacePath, remoteName: remote.name }
+            }
+          }
+          return null
+        })
+      )
+      return results.filter((item): item is { readonly path: string; readonly remoteName: string } => item !== null)
+    },
+
+    async cloneRepo(owner, repo, signal) {
+      assertValidOwnerRepo(owner, repo)
+      if (!opts.dataDir) {
+        throw new PluginError(
+          'GITHUB_DATA_DIR_UNAVAILABLE',
+          'Plugin data directory is unavailable for repository clone',
+          {
+            outcome: 'not-dispatched'
+          }
+        )
+      }
+      const settings = await getSettings()
+      const targetDir = path.join(opts.dataDir, 'repos', owner, repo)
+      const existing = await this.matchLocalWorkspaces(owner, repo, [targetDir], signal)
+      if (existing.length > 0) {
+        return { path: targetDir, reused: true }
+      }
+      await mkdir(path.dirname(targetDir), { recursive: true })
+      try {
+        await cli.runGh(['repo', 'clone', `${owner}/${repo}`, targetDir], {
+          host: settings.githubHost,
+          signal,
+          timeoutMs: 180_000
+        })
+      } catch (err) {
+        mapAdapterError(err, `Failed to clone ${owner}/${repo}`)
+      }
+      return { path: targetDir, reused: false }
     },
 
     async listAccountIssues(input, signal): Promise<AccountIssueList> {

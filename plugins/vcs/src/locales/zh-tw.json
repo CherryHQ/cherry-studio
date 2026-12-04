@@ -47,6 +47,7 @@
   "worktree.options.select_base": "選擇基準參照",
   "worktree.options.showing_refs": "顯示 {{total}} 個參照中的 {{shown}} 個",
   "worktree.progress.creating": "正在建立 worktree…",
+  "worktree.progress.fetching": "正在拉取遠端分支…",
   "worktree.ref.current": "目前",
   "worktree.ref.default": "預設",
   "worktree.ref.local": "本地",

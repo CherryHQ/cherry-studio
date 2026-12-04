@@ -21,7 +21,8 @@ export const githubServerPlugin = defineServerPlugin({
     })
     const adapter = createGhCliGitHubAdapter(cli, {
       getVcsProvider: () => ctx.getProviders(vcsProviderToken)[0] ?? null,
-      getSettings
+      getSettings,
+      dataDir: ctx.paths.data
     })
 
     const os = implement(githubRpcContract).$context<CallContext>()
@@ -207,7 +208,13 @@ export const githubServerPlugin = defineServerPlugin({
             context.signal
           )
           return { ok: true }
-        })
+        }),
+        matchLocalWorkspaces: os.inbox.matchLocalWorkspaces.handler(async ({ input, context }) => ({
+          matches: await adapter.matchLocalWorkspaces(input.owner, input.repo, input.workspacePaths, context.signal)
+        })),
+        cloneRepo: os.inbox.cloneRepo.handler(({ input, context }) =>
+          adapter.cloneRepo(input.owner, input.repo, context.signal)
+        )
       },
       issues: {
         list: os.issues.list.handler(({ input, context }) => adapter.listAccountIssues(input, context.signal)),

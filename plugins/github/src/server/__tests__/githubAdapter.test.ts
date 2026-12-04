@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
 import { describe, expect, it, vi } from 'vitest'
 
 import type { VcsProvider } from '@cherrystudio/plugin-vcs/contract'
@@ -1452,5 +1456,61 @@ describe('review workflow mutations', () => {
 
     await adapter.setRepoPullRequestState('CherryHQ', 'cherry-studio', 300, 'CLOSED', undefined, 'Superseded')
     expect(calls).toContainEqual(['pr', 'close', '300', '-R', 'CherryHQ/cherry-studio', '--comment', 'Superseded'])
+  })
+
+  it('matches local workspaces by remote URL (preferring origin) and clones missing repos', async () => {
+    const { provider } = createMockVcs()
+    const detectRepository = vi.mocked(provider.detectRepository)
+    detectRepository.mockImplementation(async (workspacePath: string) => {
+      if (workspacePath === '/ws/cherry') {
+        return {
+          root: workspacePath,
+          commonDir: `${workspacePath}/.git`,
+          isLinkedWorktree: false,
+          remotes: [
+            { name: 'fork', url: 'https://github.com/1lck/cherry-studio.git' },
+            { name: 'origin', url: 'git@github.com:cherryhq/cherry-studio.git' }
+          ]
+        }
+      }
+      if (workspacePath === '/ws/fork-only') {
+        return {
+          root: workspacePath,
+          commonDir: `${workspacePath}/.git`,
+          isLinkedWorktree: false,
+          remotes: [{ name: 'upstream', url: 'https://github.com/CherryHQ/cherry-studio' }]
+        }
+      }
+      return null
+    })
+
+    const { runner, calls } = createMockGh(() => ({ stdout: '' }))
+    const tmpDataDir = await mkdtemp(path.join(tmpdir(), 'gh-clone-test-'))
+    try {
+      const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider, dataDir: tmpDataDir })
+
+      const matches = await adapter.matchLocalWorkspaces('CherryHQ', 'cherry-studio', [
+        '/ws/unrelated',
+        '/ws/cherry',
+        '/ws/fork-only'
+      ])
+      expect(matches).toEqual([
+        { path: '/ws/cherry', remoteName: 'origin' },
+        { path: '/ws/fork-only', remoteName: 'upstream' }
+      ])
+
+      await expect(adapter.cloneRepo('..', 'cherry-studio')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+
+      const cloned = await adapter.cloneRepo('1lck', 'Lithe-IDEA')
+      expect(cloned).toEqual({ path: path.join(tmpDataDir, 'repos', '1lck', 'Lithe-IDEA'), reused: false })
+      expect(calls).toContainEqual([
+        'repo',
+        'clone',
+        '1lck/Lithe-IDEA',
+        path.join(tmpDataDir, 'repos', '1lck', 'Lithe-IDEA')
+      ])
+    } finally {
+      await rm(tmpDataDir, { recursive: true, force: true })
+    }
   })
 })

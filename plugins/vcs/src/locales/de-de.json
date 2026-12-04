@@ -47,6 +47,7 @@
   "worktree.options.select_base": "Basisreferenz wählen",
   "worktree.options.showing_refs": "{{shown}} von {{total}} Referenzen angezeigt",
   "worktree.progress.creating": "Worktree wird erstellt…",
+  "worktree.progress.fetching": "Remote-Branch wird abgerufen…",
   "worktree.ref.current": "Aktuell",
   "worktree.ref.default": "Standard",
   "worktree.ref.local": "Lokal",

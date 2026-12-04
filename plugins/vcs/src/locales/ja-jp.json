@@ -47,6 +47,7 @@
   "worktree.options.select_base": "ベース参照を選択",
   "worktree.options.showing_refs": "{{total}} 件中 {{shown}} 件の参照を表示",
   "worktree.progress.creating": "worktree を作成中…",
+  "worktree.progress.fetching": "リモートブランチを取得中…",
   "worktree.ref.current": "現在",
   "worktree.ref.default": "デフォルト",
   "worktree.ref.local": "ローカル",

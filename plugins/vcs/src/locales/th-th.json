@@ -47,6 +47,7 @@
   "worktree.options.select_base": "เลือกข้อมูลอ้างอิงฐาน",
   "worktree.options.showing_refs": "แสดง {{shown}} จาก {{total}} รายการ",
   "worktree.progress.creating": "กำลังสร้าง worktree…",
+  "worktree.progress.fetching": "กำลังดึงสาขาระยะไกล…",
   "worktree.ref.current": "ปัจจุบัน",
   "worktree.ref.default": "ค่าเริ่มต้น",
   "worktree.ref.local": "ในเครื่อง",

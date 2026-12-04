@@ -47,6 +47,7 @@
   "worktree.options.select_base": "Vybrat výchozí referenci",
   "worktree.options.showing_refs": "Zobrazeno {{shown}} z {{total}} referencí",
   "worktree.progress.creating": "Vytváření worktree…",
+  "worktree.progress.fetching": "Načítání vzdálené větve…",
   "worktree.ref.current": "Aktuální",
   "worktree.ref.default": "Výchozí",
   "worktree.ref.local": "Místní",

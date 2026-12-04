@@ -47,6 +47,7 @@
   "worktree.options.select_base": "Temel referans seç",
   "worktree.options.showing_refs": "{{total}} referanstan {{shown}} tanesi gösteriliyor",
   "worktree.progress.creating": "Worktree oluşturuluyor…",
+  "worktree.progress.fetching": "Uzak dal alınıyor…",
   "worktree.ref.current": "Geçerli",
   "worktree.ref.default": "Varsayılan",
   "worktree.ref.local": "Yerel",

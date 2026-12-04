@@ -47,6 +47,7 @@
   "worktree.options.select_base": "Select base ref",
   "worktree.options.showing_refs": "Showing {{shown}} of {{total}} refs",
   "worktree.progress.creating": "Creating worktree…",
+  "worktree.progress.fetching": "Fetching remote branch…",
   "worktree.ref.current": "Current",
   "worktree.ref.default": "Default",
   "worktree.ref.local": "Local",

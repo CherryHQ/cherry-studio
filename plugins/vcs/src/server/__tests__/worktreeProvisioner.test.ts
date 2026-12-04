@@ -59,7 +59,9 @@ describe('worktree provisioner', () => {
 
   const provisioner = () => createWorktreeProvisioner({ git, worktreesRoot: root, logger })
 
-  async function provision(options: { branch?: string; baseRef?: string } = {}) {
+  async function provision(
+    options: { branch?: string; baseRef?: string; fetchRemote?: string; fetchRef?: string } = {}
+  ) {
     const result = await provisioner().provision({ parentPath: repo, options, onProgress: () => {} }, call())
     return result as typeof result & { state: WorktreeState }
   }
@@ -263,5 +265,56 @@ describe('createWorktreeProvisioner with settings', () => {
     for (const bucket of buckets) {
       expect(await readdir(path.join(worktreesRoot, bucket))).toEqual([])
     }
+  })
+
+  it('fetches a remote ref into FETCH_HEAD and falls back when requested branch collides', async () => {
+    const remote = path.join(tmp, 'origin.git')
+    await mkdir(remote)
+    sh(remote, 'init', '--bare', '-b', 'main')
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'checkout', '-b', 'pr-head')
+    await writeFile(path.join(repo, 'pr.txt'), 'from pr 42')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'pr 42 commit')
+    const prSha = sh(repo, 'rev-parse', 'HEAD')
+    sh(repo, 'push', 'origin', 'HEAD:refs/pull/42/head')
+    sh(repo, 'checkout', 'main')
+    sh(repo, 'branch', '-D', 'pr-head')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const stages: string[] = []
+    const created = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'pr/42', fetchRemote: 'origin', fetchRef: 'refs/pull/42/head' },
+        onProgress: (prog) => stages.push(prog.stageKey)
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    expect(stages).toEqual(['worktree.progress.fetching', 'worktree.progress.creating'])
+    expect(created.state.branch).toBe('pr/42')
+    expect(created.state.branchCreatedByCherry).toBe(true)
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(prSha)
+    expect(existsSync(path.join(created.path, 'pr.txt'))).toBe(true)
+
+    const fallback = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'pr/42', fetchRemote: 'origin', fetchRef: 'refs/pull/42/head' },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(fallback.state.branch).toMatch(/^pr\/42-[a-f0-9]{6}$/)
+    expect(sh(fallback.path, 'rev-parse', 'HEAD')).toBe(prSha)
+
+    await expect(
+      p.provision({ parentPath: repo, options: { fetchRef: '--upload-pack=evil' }, onProgress: () => {} }, call())
+    ).rejects.toThrow(/Invalid fetchRef/)
   })
 })
