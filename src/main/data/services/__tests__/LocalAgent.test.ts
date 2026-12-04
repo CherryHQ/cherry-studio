@@ -411,17 +411,26 @@ describe('local agents on migrated SQLite', () => {
       }
     })
     agentService.updateAgent(agent.id, { instructions: 'Date {{date}} | Model {{model_name}}' })
-    const session = agentSessionService.create({
-      name: 'Prompt Vars',
-      agentId: agent.id,
-      model: 'test::session-model',
-      workspace: { type: 'system' }
-    })
+    const sessionId = crypto.randomUUID()
+    database.db.transaction((tx) =>
+      agentSessionService.createTx(
+        tx,
+        sessionId,
+        { name: 'Prompt Vars', agentId: agent.id, workspace: { type: 'system' } },
+        'conversation',
+        Date.now(),
+        null,
+        { kind: 'cherry', modelId: 'test::session-model' }
+      )
+    )
+    const session = agentSessionService.getById(sessionId)
 
     const acpDriver = await import('@main/ai/runtime/acp/acpDriver')
     const captured: Array<string | { mode: 'append' | 'override'; text: string } | undefined> = []
-    using connectSpy = vi.spyOn(acpDriver, 'connect').mockImplementation(async (input) => {
+    const capturedConfigs: LocalAgentConfiguration[] = []
+    using connectSpy = vi.spyOn(acpDriver, 'connect').mockImplementation(async (input, config) => {
       captured.push(input.systemPrompt)
+      capturedConfigs.push(config)
       return {} as never
     })
 
@@ -435,5 +444,15 @@ describe('local agents on migrated SQLite', () => {
     expect(captured[0]).not.toContain('{{model_name}}')
     expect(captured[0]).toContain('Model test::session-model')
     expect(captured[1]).toContain('Model native-fallback')
+    expect(capturedConfigs[0]).toMatchObject({
+      sourceModelViaGateway: true,
+      sourceModelId: 'test::session-model',
+      nativeModel: undefined
+    })
+    expect(capturedConfigs[1]).toMatchObject({
+      nativeModel: 'native-fallback',
+      sourceModelId: undefined,
+      sourceModelViaGateway: undefined
+    })
   })
 })
