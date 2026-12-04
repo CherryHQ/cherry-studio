@@ -1334,4 +1334,102 @@ describe('createGhCliGitHubAdapter', () => {
     expect(otherQuery).toContain('review:approved')
     expect(otherQuery).toContain('status:success')
   })
+
+  it('returns totalCount and cursor pagination metadata and narrows continuation fetches', async () => {
+    const { provider } = createMockVcs()
+    const makePr = (number: number) => ({
+      id: `PR_${number}`,
+      number,
+      title: `PR #${number}`,
+      url: `https://github.com/CherryHQ/cherry-studio/pull/${number}`,
+      state: 'OPEN',
+      isDraft: false,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: `2026-12-03T10:00:0${number % 10}Z`,
+      baseRefName: 'main',
+      headRefName: `feat/pr-${number}`,
+      additions: 5,
+      deletions: 1,
+      changedFiles: 1,
+      reviewDecision: null,
+      mergeable: 'MERGEABLE',
+      repository: { nameWithOwner: 'CherryHQ/cherry-studio', name: 'cherry-studio', owner: { login: 'CherryHQ' } },
+      author: { login: 'contributor', avatarUrl: null },
+      labels: { nodes: [] },
+      reviewRequests: { nodes: [] },
+      commits: { nodes: [] }
+    })
+
+    const { runner, calls } = createMockGh((args) => {
+      const qArg = args.find((a) => a.startsWith('q=')) ?? ''
+      const afterArg = args.find((a) => a.startsWith('after='))
+      if (!qArg.includes('@me')) {
+        if (afterArg === 'after=CURSOR_PAGE_1') {
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: { login: '1lck', avatarUrl: null },
+                search: {
+                  issueCount: 1332,
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [makePr(31)]
+                }
+              }
+            })
+          }
+        }
+        return {
+          stdout: JSON.stringify({
+            data: {
+              viewer: { login: '1lck', avatarUrl: null },
+              search: {
+                issueCount: 1332,
+                pageInfo: { hasNextPage: true, endCursor: 'CURSOR_PAGE_1' },
+                nodes: [makePr(30)]
+              }
+            }
+          })
+        }
+      }
+      return {
+        stdout: JSON.stringify({
+          data: {
+            viewer: { login: '1lck', avatarUrl: null },
+            search: { issueCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] }
+          }
+        })
+      }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    const firstPage = await adapter.listAccountPullRequests({
+      filter: 'all',
+      state: 'OPEN',
+      sort: 'updated',
+      repo: 'CherryHQ/cherry-studio',
+      limit: 30
+    })
+    expect(firstPage.totalCount).toBe(1332)
+    expect(firstPage.hasNextPage).toBe(true)
+    expect(firstPage.endCursor).toBe('CURSOR_PAGE_1')
+    expect(firstPage.items.map((item) => item.number)).toEqual([30])
+
+    calls.length = 0
+    const secondPage = await adapter.listAccountPullRequests({
+      filter: 'all',
+      state: 'OPEN',
+      sort: 'updated',
+      repo: 'CherryHQ/cherry-studio',
+      limit: 30,
+      cursor: 'CURSOR_PAGE_1'
+    })
+    // Continuation fetch with scoped repo queries only the 'other' bucket with after=CURSOR_PAGE_1
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toContain('after=CURSOR_PAGE_1')
+    expect(secondPage.totalCount).toBe(1332)
+    expect(secondPage.hasNextPage).toBe(false)
+    expect(secondPage.endCursor).toBeNull()
+    expect(secondPage.items.map((item) => item.number)).toEqual([31])
+  })
 })
