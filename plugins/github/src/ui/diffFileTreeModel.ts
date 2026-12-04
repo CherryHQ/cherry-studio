@@ -184,10 +184,16 @@ export function isWhitespaceOnlyFileDiff(fileDiff: FileDiffMetadata): boolean {
 /**
  * Checks whether a new-side line number falls inside any hunk of the diff.
  */
-export function isLineInFileDiff(fileDiff: FileDiffMetadata, line: number): boolean {
+export function isLineInFileDiff(
+  fileDiff: FileDiffMetadata,
+  line: number,
+  side: 'additions' | 'deletions' = 'additions'
+): boolean {
   if (!Number.isInteger(line) || line <= 0) return false
   for (const hunk of fileDiff.hunks) {
-    if (line >= hunk.additionStart && line < hunk.additionStart + Math.max(1, hunk.additionCount)) {
+    const start = side === 'deletions' ? hunk.deletionStart : hunk.additionStart
+    const count = side === 'deletions' ? hunk.deletionCount : hunk.additionCount
+    if (line >= start && line < start + Math.max(1, count)) {
       return true
     }
   }

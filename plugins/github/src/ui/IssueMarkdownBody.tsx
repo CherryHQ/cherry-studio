@@ -50,18 +50,22 @@ function renderInline(text: string, onOpenUrl: (url: string) => void): ReactNode
 
 /**
  * Lightweight, HTML-free Markdown body renderer for GitHub issue descriptions and comments.
+ * With `onToggleTask`, task checkboxes become buttons reporting their ordinal in the body.
  */
 export function IssueMarkdownBody({
   content,
-  onOpenUrl
+  onOpenUrl,
+  onToggleTask
 }: {
   readonly content: string
   readonly onOpenUrl: (url: string) => void
+  readonly onToggleTask?: (taskIndex: number, checked: boolean) => void
 }) {
   const blocks: ReactNode[] = []
   const lines = content.replace(/\r\n/g, '\n').split('\n')
   let idx = 0
   let key = 0
+  let taskIndex = 0
 
   while (idx < lines.length) {
     const line = lines[idx]
@@ -112,17 +116,29 @@ export function IssueMarkdownBody({
         const taskMatch = /^\s*[-*]\s+\[([ xX])\]\s+(.*)$/.exec(cur)
         if (taskMatch) {
           const checked = taskMatch[1].toLowerCase() === 'x'
+          const thisTask = taskIndex
+          taskIndex += 1
+          const boxCls = `mt-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border ${
+            checked
+              ? 'border-success-border bg-success-subtle text-success-subtle-foreground'
+              : 'border-border-strong bg-background text-transparent'
+          }`
           listItems.push(
             <li key={idx} className="flex items-start gap-2">
-              <span
-                aria-hidden="true"
-                className={`mt-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border ${
-                  checked
-                    ? 'border-success-border bg-success-subtle text-success-subtle-foreground'
-                    : 'border-border-strong bg-background text-transparent'
-                }`}>
-                <Check className="size-2.5" strokeWidth={2.5} />
-              </span>
+              {onToggleTask ? (
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={checked}
+                  onClick={() => onToggleTask(thisTask, !checked)}
+                  className={`${boxCls} cursor-pointer hover:border-foreground/50`}>
+                  <Check className="size-2.5" strokeWidth={2.5} />
+                </button>
+              ) : (
+                <span aria-hidden="true" className={boxCls}>
+                  <Check className="size-2.5" strokeWidth={2.5} />
+                </span>
+              )}
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{renderInline(taskMatch[2], onOpenUrl)}</span>
             </li>
           )

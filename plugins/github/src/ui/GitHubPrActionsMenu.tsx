@@ -9,9 +9,9 @@ import {
   MoreHorizontal,
   RefreshCw,
   RotateCcw,
-  Terminal
+  Terminal,
+  Trash2
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
 
 import {
   Button,
@@ -26,6 +26,7 @@ import {
 } from '@cherrystudio/ui'
 
 import type { AccountPullRequestDetail, PrMergeMethod } from '../server/rpcContract'
+import { useInlineConfirm } from './GitHubPrHeaderControls'
 
 type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
 
@@ -40,9 +41,18 @@ export interface GitHubPrActionsMenuProps {
   readonly onRefresh: () => void
   readonly onSetDraft: (draft: boolean) => void
   readonly onSetState: (state: 'OPEN' | 'CLOSED') => void
+  readonly onSetAutoMerge: (enabled: boolean) => void
+  readonly onRevert: () => void
+  readonly onDeleteBranch: () => void
   readonly onOpenExternal: () => void
   readonly onCopyText: (value: string) => void
   readonly t: TranslateFn
+}
+
+const MERGE_METHOD_LABELS: Record<PrMergeMethod, string> = {
+  merge: 'pr.merge.merge',
+  squash: 'pr.merge.squash',
+  rebase: 'pr.merge.rebase'
 }
 
 export function GitHubPrActionsMenu({
@@ -56,26 +66,32 @@ export function GitHubPrActionsMenu({
   onRefresh,
   onSetDraft,
   onSetState,
+  onSetAutoMerge,
+  onRevert,
+  onDeleteBranch,
   onOpenExternal,
   onCopyText,
   t
 }: GitHubPrActionsMenuProps) {
-  const [armedClose, setArmedClose] = useState(false)
+  const confirm = useInlineConfirm<'close' | 'auto-merge' | 'revert' | 'delete-branch'>(
+    `${detail.nameWithOwner}#${detail.number}:${detail.state}`
+  )
 
-  useEffect(() => {
-    setArmedClose(false)
-  }, [detail.nameWithOwner, detail.number, detail.state])
+  const showsAutoMergeToggle =
+    detail.state === 'OPEN' &&
+    ((detail.autoMerge !== null && detail.viewerCanDisableAutoMerge) ||
+      (detail.autoMerge === null && detail.viewerCanEnableAutoMerge))
 
-  useEffect(() => {
-    if (!armedClose) return
-    const timer = window.setTimeout(() => setArmedClose(false), 4000)
-    return () => window.clearTimeout(timer)
-  }, [armedClose])
+  const showsDeleteBranch =
+    detail.state !== 'OPEN' && detail.headRefExists && !detail.isCrossRepository && detail.viewerCanWrite
+
+  const allowedMethods =
+    detail.allowedMergeMethods.length > 0 ? detail.allowedMergeMethods : (['merge', 'squash', 'rebase'] as const)
 
   return (
     <DropdownMenu
       onOpenChange={(open) => {
-        if (!open) setArmedClose(false)
+        if (!open) confirm.disarm()
       }}>
       <DropdownMenuTrigger asChild>
         <Button
@@ -89,7 +105,7 @@ export function GitHubPrActionsMenu({
         </Button>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent align="end" className="w-60">
         <DropdownMenuItem disabled={refreshing} onSelect={onRefresh} className="gap-2 text-xs">
           <RefreshCw className={refreshing ? 'size-3.5 animate-spin' : 'size-3.5'} />
           <span>{t('common.refresh')}</span>
@@ -100,7 +116,7 @@ export function GitHubPrActionsMenu({
         {detail.state === 'OPEN' && (
           <>
             <DropdownMenuItem
-              disabled={submitting}
+              disabled={submitting || !detail.viewerCanUpdate}
               onSelect={() => onSetDraft(!detail.isDraft)}
               className="gap-2 text-xs">
               {detail.isDraft ? (
@@ -111,23 +127,43 @@ export function GitHubPrActionsMenu({
               <span>{detail.isDraft ? t('pr.actions.mark_ready') : t('pr.actions.convert_to_draft')}</span>
             </DropdownMenuItem>
 
+            {showsAutoMergeToggle && (
+              <DropdownMenuItem
+                disabled={submitting}
+                onSelect={(e) => {
+                  if (detail.autoMerge) {
+                    onSetAutoMerge(false)
+                    return
+                  }
+                  if (!confirm.trigger('auto-merge')) {
+                    e.preventDefault()
+                    return
+                  }
+                  onSetAutoMerge(true)
+                }}
+                className="gap-2 text-xs">
+                <GitMerge className="size-3.5 text-info" />
+                <span>
+                  {detail.autoMerge
+                    ? t('pr.actions.disable_auto_merge')
+                    : confirm.isArmed('auto-merge')
+                      ? t('pr.primary.auto_merge_confirm')
+                      : t('pr.primary.enable_auto_merge')}
+                </span>
+              </DropdownMenuItem>
+            )}
+
             <DropdownMenuSeparator />
 
             <DropdownMenuRadioGroup
               value={mergeMethod}
               onValueChange={(next) => onMergeMethodChange(next as PrMergeMethod)}>
-              <DropdownMenuRadioItem value="merge" disabled={submitting} className="gap-2 text-xs">
-                <GitMerge className="size-3.5 text-muted-foreground" />
-                <span>{t('pr.merge.merge')}</span>
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="squash" disabled={submitting} className="gap-2 text-xs">
-                <GitMerge className="size-3.5 text-muted-foreground" />
-                <span>{t('pr.merge.squash')}</span>
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="rebase" disabled={submitting} className="gap-2 text-xs">
-                <GitMerge className="size-3.5 text-muted-foreground" />
-                <span>{t('pr.merge.rebase')}</span>
-              </DropdownMenuRadioItem>
+              {allowedMethods.map((method) => (
+                <DropdownMenuRadioItem key={method} value={method} disabled={submitting} className="gap-2 text-xs">
+                  <GitMerge className="size-3.5 text-muted-foreground" />
+                  <span>{t(MERGE_METHOD_LABELS[method])}</span>
+                </DropdownMenuRadioItem>
+              ))}
             </DropdownMenuRadioGroup>
 
             <DropdownMenuCheckboxItem
@@ -166,17 +202,15 @@ export function GitHubPrActionsMenu({
             <DropdownMenuItem
               disabled={submitting}
               onSelect={(e) => {
-                if (!armedClose) {
+                if (!confirm.trigger('close')) {
                   e.preventDefault()
-                  setArmedClose(true)
                   return
                 }
-                setArmedClose(false)
                 onSetState('CLOSED')
               }}
               className="gap-2 text-xs text-destructive focus:text-destructive">
               <GitPullRequestClosed className="size-3.5" />
-              <span>{armedClose ? t('pr.actions.confirm_close') : t('pr.actions.close')}</span>
+              <span>{confirm.isArmed('close') ? t('pr.actions.confirm_close') : t('pr.actions.close')}</span>
             </DropdownMenuItem>
           </>
         )}
@@ -187,6 +221,51 @@ export function GitHubPrActionsMenu({
             <DropdownMenuItem disabled={submitting} onSelect={() => onSetState('OPEN')} className="gap-2 text-xs">
               <RotateCcw className="size-3.5 text-success" />
               <span>{t('pr.actions.reopen')}</span>
+            </DropdownMenuItem>
+          </>
+        )}
+
+        {detail.state === 'MERGED' && detail.viewerCanWrite && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              disabled={submitting}
+              onSelect={(e) => {
+                if (!confirm.trigger('revert')) {
+                  e.preventDefault()
+                  return
+                }
+                onRevert()
+              }}
+              className="gap-2 text-xs">
+              <RotateCcw className="size-3.5 text-muted-foreground" />
+              <span>{confirm.isArmed('revert') ? t('pr.actions.confirm_revert') : t('pr.actions.revert')}</span>
+            </DropdownMenuItem>
+          </>
+        )}
+
+        {showsDeleteBranch && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              disabled={submitting}
+              onSelect={(e) => {
+                if (!confirm.trigger('delete-branch')) {
+                  e.preventDefault()
+                  return
+                }
+                onDeleteBranch()
+              }}
+              className="gap-2 text-xs text-destructive focus:text-destructive">
+              <Trash2 className="size-3.5" />
+              <div className="flex min-w-0 flex-col">
+                <span>
+                  {confirm.isArmed('delete-branch')
+                    ? t('pr.actions.confirm_delete_branch')
+                    : t('pr.actions.delete_branch')}
+                </span>
+                <span className="truncate font-mono text-[11px] opacity-75">{detail.headRefName}</span>
+              </div>
             </DropdownMenuItem>
           </>
         )}
