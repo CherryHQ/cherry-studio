@@ -154,7 +154,7 @@ export function LocalAgentModelSelector({
   const optionId = (key: string) => `${listboxId}-${encodeURIComponent(key)}`
   const select = async ({ model, restriction }: ModelOption) => {
     if (disabled || restriction) return
-    if (model?.id === value || (await onSelect(model?.id))) setOpen(false)
+    if (await onSelect(model?.id)) setOpen(false)
   }
   useModelListKeyboardNav({
     open,

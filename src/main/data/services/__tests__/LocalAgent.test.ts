@@ -91,6 +91,35 @@ describe('local agents on migrated SQLite', () => {
     expect(database.db.select().from(userModelTable).all()).toHaveLength(0)
   })
 
+  it('changes the catalog fingerprint for credential and account changes in the same millisecond', async () => {
+    const agent = await createAgent(request())
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const save = (encryptedEnv: string | null, accountId = 'account-one') =>
+        agentProviderService.setBindingTx(database.db, agent.id, {
+          encryptedEnv,
+          account: { methodId: 'native', accountId }
+        })
+      const first = save('sealed-first')
+      expect(save('sealed-first').providerCatalogFingerprint).toBe(first.providerCatalogFingerprint)
+      const rotated = save('sealed-second')
+      const signedIn = save('sealed-second', 'account-two')
+      const cleared = save(null, 'account-two')
+      const projections = [first, rotated, signedIn, cleared]
+      for (const projection of projections) expect(projection.providerId).toBe(first.providerId)
+      expect(new Set(projections.map((projection) => projection.providerCatalogFingerprint)).size).toBe(
+        projections.length
+      )
+      expect(agentProviderService.getProjection(agent.id)).toEqual(cleared)
+
+      const [provider] = database.db.select().from(agentProviderTable).all()
+      expect(provider.updatedAt).toBe(now)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('merges editor fields with the latest model and enable state inside the write transaction', async () => {
     const agent = await createAgent(request())
     agentService.updateAgent(agent.id, {

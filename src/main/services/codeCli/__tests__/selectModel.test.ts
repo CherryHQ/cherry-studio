@@ -87,16 +87,20 @@ describe('local Agent model selection', () => {
 
   it('keeps the stored Codex selection unchanged when selecting the same option again', async () => {
     const agent = createLocalAgent('codex-repeat-model', 'Codex', { presetId: 'codex' })
+    using updateAgent = vi.spyOn(agentService, 'updateAgent')
     expect((await selectLocalAgentModel(agent.id)).updatedAt).toBe(agent.updatedAt)
+    expect(updateAgent).not.toHaveBeenCalled()
 
     const selected = await selectLocalAgentModel(agent.id, 'explicit')
     expect(selected.localRuntime?.nativeModel).toBe('explicit')
-    expect(selected.localRuntime?.providerUpdatedAt).toBe(agent.localRuntime?.providerUpdatedAt)
+    expect(selected.localRuntime?.providerCatalogFingerprint).toBe(agent.localRuntime?.providerCatalogFingerprint)
     expect((await selectLocalAgentModel(agent.id, 'explicit')).updatedAt).toBe(selected.updatedAt)
+    expect(updateAgent).toHaveBeenCalledTimes(1)
 
     const restored = await selectLocalAgentModel(agent.id)
     expect(restored.localRuntime?.nativeModel).toBeUndefined()
     expect((await selectLocalAgentModel(agent.id)).updatedAt).toBe(restored.updatedAt)
+    expect(updateAgent).toHaveBeenCalledTimes(2)
   })
 
   it('keeps individual Agent selections when editing their shared native config', async () => {

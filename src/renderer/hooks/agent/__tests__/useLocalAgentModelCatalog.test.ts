@@ -131,7 +131,7 @@ describe('local agent model catalog cache', () => {
     vi.mocked(ipcApi.request).mockResolvedValueOnce(first).mockResolvedValueOnce(second)
     const agent = {
       id: 'one',
-      localRuntime: { ...config, providerId: 'provider', providerUpdatedAt: '2026-12-04T00:00:00.000Z' }
+      localRuntime: { ...config, providerId: 'provider', providerCatalogFingerprint: 'original' }
     }
     const { result, rerender } = renderHook((agent) => useLocalAgentModelCatalog('codex', config, true, agent), {
       initialProps: agent
@@ -140,7 +140,7 @@ describe('local agent model catalog cache', () => {
 
     rerender({
       ...agent,
-      localRuntime: { ...agent.localRuntime, providerUpdatedAt: '2026-12-04T00:00:00.001Z' }
+      localRuntime: { ...agent.localRuntime, providerCatalogFingerprint: 'credentials-changed' }
     })
     await waitFor(() => expect(result.current.catalog).toEqual(second))
   })

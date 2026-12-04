@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
 import { eq, inArray } from 'drizzle-orm'
@@ -18,8 +19,6 @@ import { DataApiErrorFactory, toDataApiError } from '@shared/data/api/errors'
 import type { UpdateAgentDto } from '@shared/data/api/schemas/agents'
 import { getLocalAgentPreset } from '@shared/data/presets/localAgents'
 import { isSensitiveKey } from '@shared/utils/redaction'
-
-import { timestampToISO } from './utils/rowMappers'
 
 export type LocalAgentBindingPatch = NonNullable<UpdateAgentDto['localRuntime']> & {
   account?: LocalAgentAccount | null
@@ -50,7 +49,9 @@ function bindingConfiguration(binding: BindingRow, provider: ProviderRow): Local
     enabled: binding.enabled,
     browserControl: binding.browserControl ?? undefined,
     providerId: binding.providerId,
-    providerUpdatedAt: timestampToISO(provider.updatedAt)
+    providerCatalogFingerprint: createHash('sha256')
+      .update(JSON.stringify([provider.id, provider.encryptedEnv, provider.account]))
+      .digest('base64url')
   }
 }
 
@@ -182,12 +183,7 @@ class AgentProviderService {
     if (!provider || (!launchUnchanged && !signingIn)) {
       provider = tx.insert(providers).values(providerValues).returning().get()
     } else if (launchChanged || accountChanged) {
-      provider = tx
-        .update(providers)
-        .set({ ...providerValues, updatedAt: Math.max(Date.now(), provider.updatedAt + 1) })
-        .where(eq(providers.id, provider.id))
-        .returning()
-        .get()
+      provider = tx.update(providers).set(providerValues).where(eq(providers.id, provider.id)).returning().get()
     }
 
     const binding = {

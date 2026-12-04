@@ -15,7 +15,7 @@ export function useLocalAgentModelCatalog(
   const signature = JSON.stringify([
     identity,
     agent?.id,
-    [agent?.localRuntime?.providerId, agent?.localRuntime?.providerUpdatedAt],
+    [agent?.localRuntime?.providerId, agent?.localRuntime?.providerCatalogFingerprint],
     config?.presetId,
     config?.executableOverride,
     config?.args,

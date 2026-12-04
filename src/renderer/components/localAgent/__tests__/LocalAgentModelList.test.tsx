@@ -243,9 +243,18 @@ describe('local agent model search', () => {
     expect(onSelect).toHaveBeenCalledWith('gateway')
   })
 
-  it('closes the picker without saving when selecting the current model', async () => {
+  it('closes the picker only after selecting the current model succeeds', async () => {
     const user = userEvent.setup()
-    const onSelect = vi.fn(async () => true)
+    let finishSelection!: (success: boolean) => void
+    const onSelect = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finishSelection = resolve
+          })
+      )
     render(
       <LocalAgentModelSelector
         trigger={<button type="button">Models</button>}
@@ -257,9 +266,15 @@ describe('local agent model search', () => {
       />
     )
     await user.click(screen.getByRole('button', { name: 'Models' }))
-    await user.click(screen.getByRole('option', { name: 'Native model', selected: true }))
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-    expect(onSelect).not.toHaveBeenCalled()
+    const selected = screen.getByRole('option', { name: 'Native model', selected: true })
+    await user.click(selected)
+    expect(onSelect).toHaveBeenCalledWith('native')
+    expect(screen.getByRole('listbox')).toBeVisible()
+    await user.click(selected)
+    expect(onSelect).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('listbox')).toBeVisible()
+    finishSelection(true)
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
   })
 
   it('keeps the active gateway option available to the search field during keyboard navigation', async () => {
