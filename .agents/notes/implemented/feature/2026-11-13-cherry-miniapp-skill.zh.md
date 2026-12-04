@@ -55,3 +55,7 @@ Status: implemented
 - AC10 — 发布仅在用户明确请求时运行；托管清单、包和图标经 HTTPS 从同一来源回读且无重定向，摘要、大小和版本匹配。证据：`scripts/__tests__/cherryMiniappPublish.test.ts`（10 个发布测试）：清单构建器发出不可变路径和测试包身份，拒绝带 `package` 块的打包清单和非 https 基础地址；验证器接受匹配的发布，并在包字节被篡改、重定向、跨来源包 URL、版本不匹配和纯 http 时失败。
 - AC11 — 目录提交只修改双语 README 条目，并将已发布、已提交和已合并报告为独立状态。证据：同一套件的 4 个文档闸门测试：仅条目的双语修改被接受；包、构建产物、单语言和嵌套 README 被拒绝；重复的应用 ID 被拒绝；CLI 分别报告三个状态。
 - AC12 — 没有创作工具的主机只获得生成和打包，带有升级提示，且不声称真实测试或安装。证据：`CreateWithAgentTab.test.tsx` 断言缺失 Skill 的提示将主机限定为仅生成和打包；Skill 的 `references/testing.md` 指示没有工具的主机交付包及 SHA-256，并声明未进行真实运行时测试或安装。
+
+### 补充说明（2026-12-01）：工具的预览是同意请求，而不是直接打开
+
+对上文阶段 2 流程的更正：`mini_app` 工具的 `preview` 操作不再打开任何内容。依据 #21646（“需要同意的操作返回请求状态；宿主展示确认界面，Agent 查询结果”），`preview` 验证令牌并返回带有包标识的 `consent-required`；预览只会在用户点击产物卡片上的“预览并测试”时打开（`mini_app.authoring.request_preview`，阶段 3 的路由），Agent 随后用 `status` 查找它。令牌、摘要、会话和修复上限的拒绝逻辑保持不变，任何权限模式都不能绕过请求状态路径：`MiniAppPreviewService.openPreview` 只有一个调用方，即卡片的 IPC 路由。
