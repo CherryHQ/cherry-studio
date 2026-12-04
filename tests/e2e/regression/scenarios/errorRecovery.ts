@@ -13,6 +13,7 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { findListeningPid, MAIN_INSPECTOR_PORT } from '../../../../scripts/e2e/regression/process'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
+import { failResponse } from '../fixtures/responseError'
 import { sendChatMarker } from '../helpers/chat'
 import { dismissTransientDialogs } from '../helpers/navigation'
 import { closeSettings, openSettingsSection } from '../helpers/settings'
@@ -81,8 +82,7 @@ export async function errorRecovery(app: RegressionApp, page: Page, testInfo: Te
       if (response.body) for await (const chunk of response.body) res.write(chunk)
       res.end()
     })().catch(() => {
-      res.writeHead(500)
-      res.end('MP17 fixture transport failed')
+      failResponse(res, 'MP17 fixture transport failed')
     })
   })
   let assistantId: string | undefined

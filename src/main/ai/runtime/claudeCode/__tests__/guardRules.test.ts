@@ -105,7 +105,18 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'git branch temp'],
       ['Bash', 'git branch -D temp'],
       ['Bash', 'GIT_EXTERNAL_DIFF="sh -c touch" git diff'],
+      ['Bash', 'git grep -Osh foo'],
+      ['Bash', 'git grep -iOsh foo'],
+      ['Bash', 'git grep --open-files-in-pager=sh foo'],
+      ['Bash', 'git grep --op=sh foo'],
       ['Bash', 'rg --pre=sh foo .'],
+      ['Bash', 'fd --exec=rm'],
+      ['Bash', 'fd --exec-batch=rm'],
+      ['Bash', 'fd -X ls'],
+      ['Bash', 'fd -Hx rm'],
+      ['Bash', 'fd -HX rm'],
+      ['Bash', 'fd -xrm'],
+      ['Bash', 'fd -Xrm'],
       ['Bash', '> empty.txt'],
       ['Bash', "python -c \"open('x', 'w').write('y')\""],
       ['Bash', '"$DYNAMIC_CMD" status'],
@@ -125,7 +136,13 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'cat ./README.md | grep -n plan'],
       ['Bash', 'git -C repo status'],
       ['Bash', 'git diff --stat HEAD~1'],
+      ['Bash', 'git grep -n foo -- src'],
+      ['Bash', 'git grep -eOops -A1 -- src'],
+      ['Bash', 'git grep -e -Osh -- src'],
       ['Bash', 'find . -maxdepth 2 -name "*.ts"'],
+      ['Bash', 'fd -e ts'],
+      ['Bash', 'fd --exclude dist'],
+      ['Bash', 'find . -xdev -name "*.ts"'],
       ['Bash', 'sed -n "1,20p" ./README.md 2>&1'],
       ['Bash', 'rg -n "foo" src/ >/dev/null'],
       ['Bash', 'rtk ls -la'],
@@ -730,6 +747,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ).resolves.toBeUndefined()
     })
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates a dangling file symlink without special permissions.
     it.skipIf(process.platform === 'win32')('asks for a dangling symlink that points outside', async () => {
       const link = path.join(cwd, 'dangling-file')
       await symlink(path.join(root, 'missing.txt'), link)

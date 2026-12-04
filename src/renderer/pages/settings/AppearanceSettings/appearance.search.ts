@@ -94,6 +94,11 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: inputGroup
   },
   {
+    anchorId: 'context-usage-format',
+    titleKey: 'settings.messages.input.context_usage_format.label',
+    groupKey: inputGroup
+  },
+  {
     anchorId: 'markdown-rendering-input-message',
     titleKey: 'settings.messages.markdown_rendering_input_message',
     groupKey: inputGroup

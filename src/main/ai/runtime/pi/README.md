@@ -166,7 +166,7 @@ providers directly, including scripted native streams with fixed usage for budge
 `gatewayIntegration.test.ts` exercises real gateway
 execution, provider selection, request options, cancellation, object delivery and SQLite billing against a loopback upstream.
 It also rejects internal request JSON encoding and SSE formatting for all four native protocols.
-`PiRuntimeConnection.test.ts` covers desktop connection ownership and native context associations
+`PiRuntimeConnection.native.test.ts` covers desktop connection ownership and native context associations
 with a native test provider substituted at the model-binding boundary.
 The integration uses the real `ApiGatewayService` object-call and capture methods. Native request
 timeouts and hook-failure cleanup are covered separately from upstream idle detection.

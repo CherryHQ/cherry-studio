@@ -2,7 +2,7 @@ import { release } from 'node:os'
 
 import { SandboxError } from '../../host/SandboxError.js'
 import type { SandboxProbe, SandboxSpec } from '../../types.js'
-import type { SandboxBackend } from '../types.js'
+import type { LaunchOptions, SandboxBackend } from '../types.js'
 import { createLease } from './lease.js'
 import { compilePolicy } from './policy.js'
 
@@ -85,24 +85,28 @@ export class MxcBackend implements SandboxBackend {
     }
   }
 
-  launch(instanceId: string, spec: SandboxSpec) {
+  launch(instanceId: string, spec: SandboxSpec, options?: LaunchOptions) {
     if (!['darwin', 'win32', 'linux'].includes(process.platform))
       throw new SandboxError('BACKEND_UNAVAILABLE', 'This MXC adapter supports macOS, Windows and Linux')
     const policy = compilePolicy(spec)
-    return createLease(spec, async () => {
-      const assessment = await this.probe(spec)
-      if (assessment.status !== 'ready')
-        throw new SandboxError(
-          assessment.status === 'setup-required' ? 'SETUP_REQUIRED' : 'BACKEND_UNAVAILABLE',
-          [
-            ...assessment.requirements.map((requirement) => requirement.message),
-            ...assessment.checks.map((check) => check.reason).filter(Boolean)
-          ].join('; ')
-        )
-      return {
-        request: { ...policy.request, containerName: `cherry-${instanceId}` },
-        effectivePolicy: assessment.policyPreview
-      }
-    })
+    return createLease(
+      spec,
+      async () => {
+        const assessment = await this.probe(spec)
+        if (assessment.status !== 'ready')
+          throw new SandboxError(
+            assessment.status === 'setup-required' ? 'SETUP_REQUIRED' : 'BACKEND_UNAVAILABLE',
+            [
+              ...assessment.requirements.map((requirement) => requirement.message),
+              ...assessment.checks.map((check) => check.reason).filter(Boolean)
+            ].join('; ')
+          )
+        return {
+          request: { ...policy.request, containerName: `cherry-${instanceId}` },
+          effectivePolicy: assessment.policyPreview
+        }
+      },
+      options
+    )
   }
 }
