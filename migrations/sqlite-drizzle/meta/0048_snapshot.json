@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "57368734-c131-40d2-b32c-a4d523d58e13",
+  "id": "a99f2357-77cf-4a72-810d-c9f61827c376",
   "prevId": "f33b5c1d-c4d6-4739-847d-0ef556abee6b",
   "tables": {
     "agent": {
@@ -1850,6 +1850,22 @@
             "status"
           ],
           "isUnique": false
+        },
+        "agent_session_message_local_turn_usage_idx": {
+          "name": "agent_session_message_local_turn_usage_idx",
+          "columns": [
+            "\"data\" ->> '$.localTurnUsage.reportedAt'"
+          ],
+          "isUnique": false,
+          "where": "json_valid(\"agent_session_message\".\"data\") AND json_type(\"agent_session_message\".\"data\", '$.localTurnUsage') = 'object'"
+        },
+        "agent_session_message_local_session_cost_idx": {
+          "name": "agent_session_message_local_session_cost_idx",
+          "columns": [
+            "\"data\" ->> '$.localSessionCost.reportedAt'"
+          ],
+          "isUnique": false,
+          "where": "json_valid(\"agent_session_message\".\"data\") AND json_type(\"agent_session_message\".\"data\", '$.localSessionCost') = 'object'"
         },
         "agent_session_message_model_id_idx": {
           "name": "agent_session_message_model_id_idx",
@@ -3824,7 +3840,7 @@
       "checkConstraints": {
         "asmfr_role_check": {
           "name": "asmfr_role_check",
-          "value": "\"agent_session_message_file_ref\".\"role\" IN ('attachment', 'author_avatar', 'tool_output')"
+          "value": "\"agent_session_message_file_ref\".\"role\" IN ('attachment', 'author_avatar')"
         }
       }
     },
@@ -7761,6 +7777,20 @@
             "isExpression": true
           },
           "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
+      "agent_session_message_local_turn_usage_idx": {
+        "columns": {
+          "\"data\" ->> '$.localTurnUsage.reportedAt'": {
+            "isExpression": true
+          }
+        }
+      },
+      "agent_session_message_local_session_cost_idx": {
+        "columns": {
+          "\"data\" ->> '$.localSessionCost.reportedAt'": {
             "isExpression": true
           }
         }

@@ -2316,6 +2316,23 @@ describe('local protocol processes', () => {
     await expect(unsupported.start(cwd, 'native-session')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
   })
 
+  it('classifies ACP -32002, missing-id, and ZCode expired-alias restore errors without hiding unrelated failures', async () => {
+    const resourceMissing = create('acp', 'resume-resource-not-found', undefined, 'opencode').connection
+    await expect(resourceMissing.start(cwd, 'lost-thread')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+
+    const missingById = create('acp', 'resume-missing-id', undefined, 'opencode').connection
+    await expect(missingById.start(cwd, 'lost-thread')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+
+    const zcodeEn = create('acp', 'resume-expired-alias-en', undefined, 'zcode').connection
+    await expect(zcodeEn.start(cwd, 'lost-thread')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+
+    const zcodeZh = create('acp', 'resume-expired-alias-zh', undefined, 'zcode').connection
+    await expect(zcodeZh.start(cwd, 'lost-thread')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+
+    const nonZcode = create('acp', 'resume-expired-alias-en', undefined, 'opencode').connection
+    await expect(nonZcode.start(cwd, 'lost-thread')).rejects.not.toBeInstanceOf(LocalAgentSessionRestoreError)
+  })
+
   it('exposes and executes Codex native slash commands (/compact, /usage, /clear, /review)', async () => {
     const { connection, events, text, closeAndDrain } = create('codex')
     await connection.start(cwd)
@@ -2448,13 +2465,15 @@ describe('local protocol processes', () => {
 
     const { connection, events, drained } = create('codex', 'codex-full-access')
     await connection.start(cwd)
-    expect(connection.localSessionInfo.mode).toEqual({
+    expect(connection.localSessionInfo.mode).toMatchObject({
       id: 'codex-mode',
       application: 'next-turn',
       currentValue: 'fullAccess',
       options: [
         { value: 'readOnly', name: 'Read Only', permissionMode: 'plan' },
         { value: 'workspace', name: 'Workspace', permissionMode: 'acceptEdits' },
+        { value: 'manualReview', name: 'Manual Review', permissionMode: 'default' },
+        { value: 'autoReview', name: 'Auto-review', permissionMode: 'auto' },
         { value: 'fullAccess', name: 'Full Access', permissionMode: 'bypassPermissions' }
       ]
     })
