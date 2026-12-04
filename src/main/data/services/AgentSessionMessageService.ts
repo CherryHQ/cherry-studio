@@ -63,6 +63,7 @@ import {
 import { AgentSessionCostSnapshotSchema, type AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import {
   AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES,
+  isDeliveryErrorRetryable,
   type AgentSessionDeliveryEnvelope,
   type AgentSessionDeliveryError,
   type AgentSessionDeliveryOutcome,
@@ -3905,13 +3906,14 @@ export class AgentSessionMessageService {
         .where(eq(sessionMessagesTable.deliveryInReplyTo, request.id))
         .limit(1)
         .get()
-      // A retry reuses the request row, so a failure placeholder written by an earlier
-      // attempt is still linked here. Refresh that single frozen result with the retry's
-      // own completion identity instead of consuming the request without a reply.
+      // A retry mints a new request row, so a failure placeholder linked here belongs
+      // to this attempt. Only refresh it while the sender has not admitted it yet:
+      // rewriting admitted input trips the native input lock and rolls the whole
+      // finalization back, leaving the request stuck delivering.
       const staleFailureResult =
         existingResult &&
-        existingResult.deliveryStatus !== 'delivering' &&
-        existingResult.delivery?.outcome === 'failed' &&
+        existingResult.deliveryStatus === 'accepted' &&
+        (existingResult.delivery?.outcome === 'failed' || existingResult.delivery?.outcome === 'interrupted') &&
         existingResult.delivery?.sourceMessageId == null
           ? existingResult
           : null
@@ -4050,11 +4052,14 @@ export class AgentSessionMessageService {
             ? (() => {
                 // Keep one frozen result per request: refresh a failure placeholder
                 // with the latest error instead of stacking or returning stale text.
+                // Only refresh while the sender has not admitted it yet: rewriting a
+                // delivering or consumed report trips the native input lock and rolls
+                // the whole failure write back.
                 const envelope = existingResult.delivery
                 const isFailurePlaceholder =
-                  envelope?.outcome === 'failed' &&
+                  (envelope?.outcome === 'failed' || envelope?.outcome === 'interrupted') &&
                   envelope?.sourceMessageId == null &&
-                  existingResult.deliveryStatus !== 'delivering'
+                  existingResult.deliveryStatus === 'accepted'
                 if (!isFailurePlaceholder)
                   return existingResult.deliveryStatus === 'accepted'
                     ? this.rowToEntity(this.withParts(tx, existingResult))
@@ -4137,33 +4142,99 @@ export class AgentSessionMessageService {
   }
 
   retrySessionDelivery(sessionId: string, messageId: string): AgentSessionMessageEntity | null {
-    // Only failures known to precede admission may requeue. Post-admission failures
-    // (already executed, reply linked, or caller gone) must not run the input twice.
-    const NON_RETRYABLE_DELIVERY_ERRORS = new Set([
-      'CALLER_SESSION_DELETED',
-      'DELIVERY_TURN_DELETED',
-      'TARGET_EXECUTION_FAILED'
-    ])
+    // A retry mints a follow-up request instead of flipping the failed row back to
+    // accepted. Reusing the row would attach the retry's completion to the original
+    // failure report: refreshing that report after the sender admitted it trips the
+    // native input lock (leaving the request stuck) or consumes the request without
+    // writing the successful reply. Only failures known to precede admission may
+    // requeue; post-admission failures (already executed, reply linked, or caller
+    // gone) must not run the input twice.
+    const followupId = uuidv7()
+    const now = new Date().toISOString()
     const retried = application.get('DbService').withWriteTx((tx) => {
       const request = this.findExistingMessageRow(tx, sessionId, messageId)
       if (!request?.delivery || !request.deliveryStatus) return null
       if (request.deliveryStatus !== 'failed') return null
-      if (request.delivery.error && NON_RETRYABLE_DELIVERY_ERRORS.has(request.delivery.error.code)) return null
-      const now = new Date().toISOString()
-      const [row] = tx
+      if (!isDeliveryErrorRetryable(request.delivery.error?.code)) return null
+      if (request.delivery.retriedAsRequestId) return null
+      const [stamped] = tx
         .update(sessionMessagesTable)
         .set({
-          deliveryStatus: 'accepted',
           deliveryTurnRef: null,
-          delivery: { ...request.delivery, outcome: null, error: null, statusAt: now }
+          delivery: { ...request.delivery, retriedAsRequestId: followupId, statusAt: now }
         })
         .where(and(eq(sessionMessagesTable.id, request.id), eq(sessionMessagesTable.sessionId, sessionId)))
         .returning()
         .all()
-      return row ? this.rowToEntity(this.withParts(tx, row)) : null
+      if (!stamped) return null
+      // Supersede the failure report the sender has not picked up yet so it does not
+      // run as stale input once the retry succeeds. A report the sender already
+      // admitted (delivering/consumed) is preserved untouched.
+      const linkedResult = tx
+        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+        .from(sessionMessagesTable)
+        .where(eq(sessionMessagesTable.deliveryInReplyTo, request.id))
+        .limit(1)
+        .get()
+      let supersededResult: { sessionId: string; id: string } | null = null
+      if (
+        linkedResult &&
+        linkedResult.deliveryStatus === 'accepted' &&
+        (linkedResult.delivery?.outcome === 'failed' || linkedResult.delivery?.outcome === 'interrupted') &&
+        linkedResult.delivery?.sourceMessageId == null
+      ) {
+        tx.update(sessionMessagesTable)
+          .set({
+            deliveryStatus: 'consumed',
+            deliveryTurnRef: null,
+            delivery: { ...linkedResult.delivery, statusAt: now }
+          })
+          .where(eq(sessionMessagesTable.id, linkedResult.id))
+          .run()
+        supersededResult = { sessionId: linkedResult.sessionId, id: linkedResult.id }
+      }
+      const followup = this.saveMessageTx(tx, {
+        sessionId,
+        deliveryReplyAnchor: request.data.deliveryReplyAnchor ?? undefined,
+        message: {
+          id: followupId,
+          role: 'user',
+          status: 'success',
+          data: { parts: this.rowToEntity(this.withParts(tx, request)).data.parts ?? [] },
+          delivery: {
+            ...request.delivery,
+            sourceMessageId: null,
+            outcome: null,
+            error: null,
+            retriedAsRequestId: null,
+            statusAt: now
+          },
+          deliveryStatus: 'accepted',
+          deliveryInReplyTo: null,
+          deliverySenderSessionId: request.deliverySenderSessionId
+        }
+      })
+      return { followup: followup.entity, supersededResult }
     })
-    if (retried) this.publishDeliveryChange(sessionId, retried.id, 'projection')
-    return retried
+    if (retried) {
+      this.publishDeliveryMutation(
+        [
+          { sessionId, messageId, kind: 'projection' as const },
+          { sessionId, messageId: retried.followup.id, kind: 'membership' as const },
+          ...(retried.supersededResult
+            ? [
+                {
+                  sessionId: retried.supersededResult.sessionId,
+                  messageId: retried.supersededResult.id,
+                  kind: 'projection' as const
+                }
+              ]
+            : [])
+        ],
+        [sessionId]
+      )
+    }
+    return retried?.followup ?? null
   }
 
   prepareSessionDeletionTx(tx: DbOrTx, sessionIds: readonly string[]): AgentSessionMessageEntity[] {

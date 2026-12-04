@@ -422,10 +422,28 @@ export class AgentSessionDeliveryService extends BaseService {
 
   readDelivery(originSessionId: string, requestId: string): AgentSessionDeliveryReadSnapshot {
     const candidates = agentSessionMessageService.listSessionDeliveries({ sessionId: originSessionId, requestId })
-    const request =
+    let request =
       candidates.find(
         (message) => message.id === requestId && message.delivery?.sender.sessionId === originSessionId
       ) ?? candidates.find((message) => message.delivery?.sender.sessionId === originSessionId)
+    if (!request?.delivery) throw new Error('Delivery does not belong to this Session')
+    // A retry mints a follow-up request and links it from the failed attempt. Follow
+    // the chain so the sender card tracks the live attempt instead of going stale.
+    const seen = new Set([request.id])
+    for (let hop = 0; hop < 10; hop++) {
+      const nextId = request.delivery?.retriedAsRequestId
+      if (!nextId || seen.has(nextId)) break
+      seen.add(nextId)
+      let next: AgentSessionMessageEntity | null = null
+      try {
+        next = agentSessionMessageService.getSessionMessage(request.sessionId, nextId)
+      } catch (error) {
+        if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) break
+        throw error
+      }
+      if (!next?.delivery || next.delivery.sender.sessionId !== originSessionId) break
+      request = next
+    }
     if (!request?.delivery) throw new Error('Delivery does not belong to this Session')
     const delivery = request.delivery
     return {

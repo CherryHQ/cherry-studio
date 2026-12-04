@@ -13,6 +13,7 @@ import {
   getSessionToolTargets,
   parseSessionSendResult,
   getSessionDeliveryStatus,
+  shouldPollSessionDelivery,
   type SessionToolTarget
 } from './agent'
 import { AgentDelegationCard } from './AgentDelegationCard'
@@ -121,7 +122,10 @@ function SessionSendResultCard({
   const { data: live } = useSWR(
     originSessionId && requestId ? ['agent-delivery', originSessionId, requestId] : null,
     () => ipcApi.request('ai.agent.delivery.read', { originSessionId: originSessionId!, requestId: requestId! }),
-    { refreshInterval: (snapshot) => (snapshot?.delivery?.status === 'consumed' ? 0 : 1000) }
+    // Permanent failures the service refuses to retry stop polling instead of
+    // refreshing forever; retryable failures keep polling so a target-side retry
+    // un-stales this card.
+    { refreshInterval: (snapshot) => (shouldPollSessionDelivery(snapshot?.delivery) ? 1000 : 0) }
   )
   const liveDelivery = live?.delivery
   const isLiveFailed = liveDelivery?.status === 'failed' || liveDelivery?.outcome === 'failed'
