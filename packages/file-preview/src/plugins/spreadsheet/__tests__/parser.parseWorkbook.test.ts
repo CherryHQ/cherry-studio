@@ -330,6 +330,20 @@ describe('parseWorkbook — per-sheet defaults + cell-less row definitions', () 
 describe('parseWorkbook — formulas: three states', () => {
   let model: WorkbookRenderModel
 
+  it.each([false, true])('reads cached zero and false in a workbook with date1904=%s', async (date1904) => {
+    const wb = new ExcelJS.Workbook()
+    wb.properties.date1904 = date1904
+    const ws = wb.addWorksheet('Inventory')
+    ws.getCell('A1').value = 12
+    ws.getCell('A2').value = 0
+    ws.fillFormula('B1:B2', 'A1*2', [24, 0])
+    ws.getCell('C2').value = { formula: 'B2>0', result: false }
+
+    const { sheets } = await parseWorkbook(await toArrayBuffer(wb), 'inventory.xlsx')
+    expect(sheets[0].cells['2:2']).toMatchObject({ formulaState: 'cached', raw: 0, text: '0' })
+    expect(sheets[0].cells['2:3']).toMatchObject({ formulaState: 'cached', raw: false, text: 'FALSE' })
+  })
+
   beforeAll(async () => {
     const wb = new ExcelJS.Workbook()
     const ws = wb.addWorksheet('S1')
@@ -495,6 +509,25 @@ describe('parseWorkbook — formulas: shared formula text is translated per cell
 })
 
 describe('parseWorkbook — number formats', () => {
+  it.each([false, true])('preserves elapsed time in a workbook with date1904=%s', async (date1904) => {
+    const workbook = new ExcelJS.Workbook()
+    workbook.properties.date1904 = date1904
+    const sheet = workbook.addWorksheet('Timesheet')
+    sheet.getCell('A1').value = 0.25
+    sheet.getCell('A1').numFmt = '[h]:mm'
+    sheet.getCell('A2').value = { formula: 'A1*6', result: 1.5 }
+    sheet.getCell('A2').numFmt = '[h]:mm'
+    sheet.getCell('B1').value = 0.25
+    sheet.getCell('B1').numFmt = '[mm]:ss'
+    sheet.getCell('B2').value = { formula: 'A2*24' }
+
+    const { cells } = (await parseWorkbook(await toArrayBuffer(workbook), 'timesheet.xlsx')).sheets[0]
+    expect(cells['1:1'].text).toBe('6:00')
+    expect(cells['2:1'].text).toBe('36:00')
+    expect(cells['1:2'].text).toBe('360:00')
+    if (!date1904) expect(cells['2:2'].raw).toBe(36)
+  })
+
   let model: WorkbookRenderModel
 
   beforeAll(async () => {
