@@ -18,8 +18,10 @@ import {
 } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentRightPanelSlot,
+  agentSessionHeaderSlot,
   AgentSessionPluginProvider,
-  type AgentSessionScope
+  type AgentSessionScope,
+  useAgentSessionActions
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import { RightPanelProvider, RightPanelViewport } from '@renderer/components/chat/panes/Shell'
 import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
@@ -27,6 +29,7 @@ import { useCommandContextSnapshot } from '@renderer/hooks/command'
 import { ipcApi } from '@renderer/ipc'
 import { attachPluginI18nBridge } from '@renderer/services/plugins/uiPluginRegistry'
 
+import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 import { usePluginRightPanelCapabilities } from '../usePluginRightPanelCapabilities'
 
@@ -395,5 +398,85 @@ describe('Renderer plugin host bridges', () => {
 
     registry.disablePlugin(pluginId)
     bridgeDisposable.dispose()
+  })
+
+  it('renders AgentSessionHeaderSlots inside scope, isolates throwing header slots, and forwards session actions', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const registry = new UiPluginRegistry()
+    const openRightPanel = vi.fn()
+    const openFileInEditor = vi.fn()
+    const sendAgentPrompt = vi.fn(async () => {})
+    const scope: AgentSessionScope = {
+      sessionId: 'sess-2',
+      workspaceId: 'ws-2',
+      workspacePath: '/workspace',
+      isStreaming: false
+    }
+
+    function ThrowingHeader(): ReactNode {
+      throw new Error('header crash')
+    }
+
+    function WorkingHeader({ scope: s }: { readonly scope: AgentSessionScope }): ReactNode {
+      const actions = useAgentSessionActions()
+      return (
+        <div>
+          <span data-testid="header-scope-session">{s.sessionId}</span>
+          <button type="button" onClick={() => actions.openRightPanel('panel-a')}>
+            Open Panel
+          </button>
+          <button type="button" onClick={() => actions.openFileInEditor('src/app.ts', 42)}>
+            Open File
+          </button>
+          <button type="button" onClick={() => void actions.sendAgentPrompt('Fix CI', { sessionId: s.sessionId })}>
+            Send Prompt
+          </button>
+        </div>
+      )
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.crash-header',
+        setup(ctx) {
+          ctx.slots.register(agentSessionHeaderSlot, {
+            id: 'crash-header',
+            component: ThrowingHeader
+          })
+        }
+      })
+    )
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.good-header',
+        setup(ctx) {
+          ctx.slots.register(agentSessionHeaderSlot, {
+            id: 'good-header',
+            component: WorkingHeader
+          })
+        }
+      })
+    )
+
+    render(
+      <CommandContextKeyProvider>
+        <CherryPluginUiHostProvider>
+          <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel, openFileInEditor, sendAgentPrompt }}>
+            <AgentSessionHeaderSlots registry={registry} />
+          </AgentSessionPluginProvider>
+        </CherryPluginUiHostProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(screen.getByTestId('header-scope-session')).toHaveTextContent('sess-2')
+    fireEvent.click(screen.getByText('Open Panel'))
+    fireEvent.click(screen.getByText('Open File'))
+    fireEvent.click(screen.getByText('Send Prompt'))
+
+    expect(openRightPanel).toHaveBeenCalledWith('panel-a')
+    expect(openFileInEditor).toHaveBeenCalledWith('src/app.ts', 42)
+    expect(sendAgentPrompt).toHaveBeenCalledWith('Fix CI', { sessionId: 'sess-2' })
+    spy.mockRestore()
   })
 })
