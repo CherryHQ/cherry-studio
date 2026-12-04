@@ -2808,7 +2808,7 @@ describe('AgentSessionMessageService', () => {
         role: 'assistant',
         type: 'message',
         model: 'test',
-        context_management: null,
+        container: null,
         diagnostics: null,
         context_management: null,
         stop_details: null,
