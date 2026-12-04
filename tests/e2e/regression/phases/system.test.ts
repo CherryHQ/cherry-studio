@@ -263,7 +263,7 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     const qr = () =>
       settings()
         .locator('svg')
-        .filter({ has: page.locator('title', { hasText: /^Pair a device$/ }) })
+        .filter({ has: page.locator('title', { hasText: /^Pair a phone$/ }) })
     await expect(qr()).toBeVisible()
     await expect(settings().getByText('No devices have been paired yet.', { exact: true })).toBeVisible()
 
