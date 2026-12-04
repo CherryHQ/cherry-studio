@@ -86,7 +86,7 @@ export function GitHubPrActionsMenu({
     detail.state !== 'OPEN' && detail.headRefExists && !detail.isCrossRepository && detail.viewerCanWrite
 
   const allowedMethods =
-    detail.allowedMergeMethods.length > 0 ? detail.allowedMergeMethods : (['merge', 'squash', 'rebase'] as const)
+    detail.allowedMergeMethods?.length > 0 ? detail.allowedMergeMethods : (['merge', 'squash', 'rebase'] as const)
 
   return (
     <DropdownMenu

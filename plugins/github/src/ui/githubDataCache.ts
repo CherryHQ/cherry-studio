@@ -222,7 +222,7 @@ export const prInboxCache = createSwrCache<AccountPullRequestInbox>({
 export const prDetailCache = createSwrCache<AccountPullRequestDetail>({
   staleTimeMs: 60_000,
   maxMemory: 50,
-  storageKey: 'cherry.plugin.github.prDetails.v1',
+  storageKey: 'cherry.plugin.github.prDetails.v2',
   maxPersisted: 20
 })
 
