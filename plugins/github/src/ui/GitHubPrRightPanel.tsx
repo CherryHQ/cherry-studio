@@ -1,0 +1,920 @@
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  FileCode2,
+  GitBranch,
+  GitMerge,
+  GitPullRequest,
+  Loader2,
+  MessageSquare,
+  MinusCircle,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  XCircle
+} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+
+import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
+import {
+  Badge,
+  Button,
+  Checkbox,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Input,
+  Label,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Separator,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Textarea
+} from '@cherrystudio/ui'
+
+import type {
+  GitHubRpcContract,
+  PrMergeMethod,
+  PullRequestCheck,
+  PullRequestDetail,
+  PullRequestReviewThread,
+  WorkspaceGitHubStatus
+} from '../server/rpcContract'
+import { dispatchGitHubWorkspaceRefresh, subscribeGitHubWorkspaceRefresh } from './events'
+import { buildAutofixPrompt, buildReviewAddressPrompt } from './gitActionsLogic'
+
+function CheckStateIcon({ state }: { readonly state: PullRequestCheck['normalizedState'] }) {
+  if (state === 'SUCCESS') return <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
+  if (state === 'FAILURE' || state === 'CANCELLED') return <XCircle className="size-3.5 shrink-0 text-destructive" />
+  if (state === 'PENDING') return <Loader2 className="size-3.5 shrink-0 animate-spin text-amber-500" />
+  return <MinusCircle className="size-3.5 shrink-0 text-muted-foreground" />
+}
+
+function getPrBadgeVariant(
+  state: PullRequestDetail['state'],
+  isDraft: boolean
+): 'default' | 'secondary' | 'destructive' | 'outline' {
+  if (isDraft) return 'outline'
+  if (state === 'MERGED') return 'secondary'
+  if (state === 'CLOSED') return 'destructive'
+  return 'default'
+}
+
+export function GitHubPrRightPanel({
+  active,
+  scope
+}: {
+  readonly active: boolean
+  readonly panelId: string
+  readonly scope: AgentSessionScope
+}) {
+  const { t } = usePluginTranslation()
+  const client = usePluginRpcClient<GitHubRpcContract>()
+  const { notify, openExternalUrl } = useHostActions()
+  const sessionActions = useAgentSessionActions()
+
+  const workspacePath = scope.workspacePath
+  const [loading, setLoading] = useState(false)
+  const [pluginDisabled, setPluginDisabled] = useState(false)
+  const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(null)
+  const [detail, setDetail] = useState<PullRequestDetail | null>(null)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const [tab, setTab] = useState<'overview' | 'checks' | 'reviews'>('overview')
+  const [newComment, setNewComment] = useState('')
+  const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
+  const [reviewBody, setReviewBody] = useState('')
+  const [deleteBranchOnMerge, setDeleteBranchOnMerge] = useState(true)
+  const [pendingMergeMethod, setPendingMergeMethod] = useState<PrMergeMethod | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+
+  // Inline create PR form when current branch has no PR yet
+  const [createTitle, setCreateTitle] = useState('')
+  const [createBody, setCreateBody] = useState('')
+  const [createDraft, setCreateDraft] = useState(false)
+
+  // Checks log expansion state
+  const [expandedLogs, setExpandedLogs] = useState<
+    Record<string, { loading: boolean; log?: string; truncated?: boolean; error?: string }>
+  >({})
+
+  // Reviews filter + inline reply drafts
+  const [showResolvedThreads, setShowResolvedThreads] = useState(false)
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
+
+  const loadData = useCallback(async () => {
+    if (!workspacePath) {
+      setStatus(null)
+      setDetail(null)
+      return
+    }
+    setLoading(true)
+    setErrorMsg(null)
+    setPluginDisabled(false)
+    try {
+      const nextStatus = await client.workspace.status({ workspacePath })
+      setStatus(nextStatus)
+      if (nextStatus.isGitHubRepo && nextStatus.ghInstalled && nextStatus.ghAuthenticated && nextStatus.pr) {
+        const nextDetail = await client.pr.detail({ workspacePath, number: nextStatus.pr.number })
+        setDetail(nextDetail)
+      } else {
+        setDetail(null)
+      }
+    } catch (err) {
+      const code = (err as { code?: string })?.code
+      if (code === PluginErrorCode.UNAVAILABLE) {
+        setPluginDisabled(true)
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : String(err))
+      }
+    } finally {
+      setLoading(false)
+    }
+  }, [client, workspacePath])
+
+  useEffect(() => {
+    if (active) {
+      void loadData()
+    }
+  }, [active, loadData])
+
+  useEffect(() => {
+    return subscribeGitHubWorkspaceRefresh(workspacePath, () => {
+      if (active) void loadData()
+    })
+  }, [active, loadData, workspacePath])
+
+  const handleCreatePrInline = async () => {
+    if (!workspacePath || !createTitle.trim()) return
+    setSubmitting(true)
+    try {
+      const res = await client.action.runStacked({
+        workspacePath,
+        action: 'commit_push_pr',
+        featureBranch: Boolean(status?.isDefaultBranch),
+        prTitle: createTitle.trim(),
+        prBody: createBody,
+        draft: createDraft,
+        baseBranch: status?.defaultBranch ?? undefined
+      })
+      notify({ level: 'success', title: t('toast.action_success'), description: res.summary })
+      setCreateTitle('')
+      setCreateBody('')
+      dispatchGitHubWorkspaceRefresh(workspacePath)
+      await loadData()
+    } catch (err) {
+      notify({
+        level: 'error',
+        title: t('toast.action_failed'),
+        description: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleSubmitReview = async (event: 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES') => {
+    if (!workspacePath || !detail) return
+    setSubmitting(true)
+    try {
+      await client.pr.review({ workspacePath, number: detail.number, event, body: reviewBody })
+      notify({ level: 'success', title: t('toast.review_submitted') })
+      setReviewBody('')
+      setReviewPopoverOpen(false)
+      dispatchGitHubWorkspaceRefresh(workspacePath)
+      await loadData()
+    } catch (err) {
+      notify({
+        level: 'error',
+        title: t('toast.action_failed'),
+        description: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleAddComment = async () => {
+    if (!workspacePath || !detail || !newComment.trim()) return
+    setSubmitting(true)
+    try {
+      await client.pr.comment({ workspacePath, number: detail.number, body: newComment.trim() })
+      setNewComment('')
+      notify({ level: 'success', title: t('toast.comment_posted') })
+      await loadData()
+    } catch (err) {
+      notify({
+        level: 'error',
+        title: t('toast.action_failed'),
+        description: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleMerge = async (method: PrMergeMethod) => {
+    if (!workspacePath || !detail) return
+    setSubmitting(true)
+    try {
+      await client.pr.merge({
+        workspacePath,
+        number: detail.number,
+        method,
+        deleteBranch: deleteBranchOnMerge
+      })
+      notify({ level: 'success', title: t('toast.pr_merged', { number: detail.number }) })
+      dispatchGitHubWorkspaceRefresh(workspacePath)
+      await loadData()
+    } catch (err) {
+      notify({
+        level: 'error',
+        title: t('toast.action_failed'),
+        description: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleToggleCheckLog = async (check: PullRequestCheck) => {
+    if (!workspacePath || !check.runId) return
+    const existing = expandedLogs[check.id]
+    if (existing) {
+      setExpandedLogs((prev) => {
+        const next = { ...prev }
+        delete next[check.id]
+        return next
+      })
+      return
+    }
+    setExpandedLogs((prev) => ({ ...prev, [check.id]: { loading: true } }))
+    try {
+      const res = await client.pr.checkLog({ workspacePath, runId: check.runId, jobName: check.name })
+      setExpandedLogs((prev) => ({
+        ...prev,
+        [check.id]: { loading: false, log: res.log, truncated: res.truncated }
+      }))
+    } catch (err) {
+      setExpandedLogs((prev) => ({
+        ...prev,
+        [check.id]: { loading: false, error: err instanceof Error ? err.message : String(err) }
+      }))
+    }
+  }
+
+  const handleAutofixCheck = async (check: PullRequestCheck) => {
+    if (!detail) return
+    let logExcerpt = expandedLogs[check.id]?.log
+    if (!logExcerpt && check.runId && workspacePath) {
+      try {
+        const res = await client.pr.checkLog({ workspacePath, runId: check.runId, jobName: check.name })
+        logExcerpt = res.log.slice(-6000)
+      } catch {
+        // Proceed without log excerpt if log fetch fails.
+      }
+    }
+    const prompt = buildAutofixPrompt({
+      prNumber: detail.number,
+      prTitle: detail.title,
+      check,
+      logExcerpt
+    })
+    await sessionActions.sendAgentPrompt(prompt, { sessionId: scope.sessionId })
+    notify({ level: 'info', title: t('toast.sent_to_agent') })
+  }
+
+  const handleReplyThread = async (threadId: string) => {
+    if (!workspacePath || !detail) return
+    const body = replyDrafts[threadId]?.trim()
+    if (!body) return
+    setSubmitting(true)
+    try {
+      await client.pr.replyThread({ workspacePath, number: detail.number, threadId, body })
+      setReplyDrafts((prev) => ({ ...prev, [threadId]: '' }))
+      await loadData()
+    } catch (err) {
+      notify({
+        level: 'error',
+        title: t('toast.action_failed'),
+        description: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleResolveThread = async (thread: PullRequestReviewThread) => {
+    if (!workspacePath) return
+    setSubmitting(true)
+    try {
+      await client.pr.resolveThread({ workspacePath, threadId: thread.id, resolved: !thread.isResolved })
+      await loadData()
+    } catch (err) {
+      notify({
+        level: 'error',
+        title: t('toast.action_failed'),
+        description: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleAddressThread = async (thread: PullRequestReviewThread) => {
+    if (!detail) return
+    const prompt = buildReviewAddressPrompt({
+      prNumber: detail.number,
+      prTitle: detail.title,
+      thread
+    })
+    await sessionActions.sendAgentPrompt(prompt, { sessionId: scope.sessionId })
+    notify({ level: 'info', title: t('toast.sent_to_agent') })
+  }
+
+  const visibleThreads = useMemo(() => {
+    if (!detail) return []
+    return showResolvedThreads ? detail.reviewThreads : detail.reviewThreads.filter((thread) => !thread.isResolved)
+  }, [detail, showResolvedThreads])
+
+  const mergeBlockReason = useMemo(() => {
+    if (!detail) return null
+    if (detail.isDraft) return t('pr.merge.blocked_draft')
+    if (detail.mergeable === 'CONFLICTING' || detail.mergeStateStatus === 'DIRTY') {
+      return t('pr.merge.blocked_conflicts')
+    }
+    if (detail.mergeStateStatus === 'BLOCKED') return t('pr.merge.blocked_status')
+    return null
+  }, [detail, t])
+
+  if (pluginDisabled) {
+    return <div className="p-4 text-xs text-muted-foreground">{t('settings.status.enable_hint')}</div>
+  }
+
+  // State 1: Not a Git / GitHub repository
+  if (status && (!status.isGitRepo || !status.isGitHubRepo)) {
+    return (
+      <div
+        data-testid="github-pr-panel"
+        className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <GitPullRequest className="size-8 text-muted-foreground/60" />
+        <div className="space-y-1">
+          <p className="text-sm font-medium text-foreground">{t('panel.no_github_repo.title')}</p>
+          <p className="max-w-xs text-xs text-muted-foreground">{t('panel.no_github_repo.description')}</p>
+        </div>
+        <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void loadData()}>
+          <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
+          <span>{t('common.recheck')}</span>
+        </Button>
+      </div>
+    )
+  }
+
+  // State 2: gh CLI missing or unauthenticated
+  if (status && (!status.ghInstalled || !status.ghAuthenticated)) {
+    return (
+      <div data-testid="github-pr-panel" className="flex h-full flex-col gap-4 p-4">
+        <div className="rounded-xl border border-border/80 bg-card/60 p-4">
+          <div className="flex items-start gap-2.5">
+            <Terminal className="mt-0.5 size-4 shrink-0 text-amber-500" />
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-medium text-foreground">
+                {status.ghInstalled ? t('setup.login_title') : t('setup.install_title')}
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                {status.ghInstalled ? t('setup.login_hint') : t('setup.install_hint')}
+              </p>
+              <pre className="mt-2 overflow-x-auto rounded-md bg-muted/60 px-2.5 py-2 font-mono text-[11px] text-foreground">
+                {status.ghInstalled ? 'gh auth login' : 'brew install gh\ngh auth login'}
+              </pre>
+            </div>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => openExternalUrl('https://cli.github.com/')}>
+              <ExternalLink className="size-3.5" />
+              <span>{t('setup.open_docs')}</span>
+            </Button>
+            <Button type="button" size="sm" disabled={loading} onClick={() => void loadData()}>
+              <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
+              <span>{t('common.recheck')}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // Loading initial status or PR detail
+  if (loading && (!status || (status.pr && !detail))) {
+    return (
+      <div
+        data-testid="github-pr-panel"
+        className="flex h-full items-center justify-center gap-2 p-6 text-xs text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" />
+        <span>{t('common.loading')}</span>
+      </div>
+    )
+  }
+
+  // State 3: Valid GitHub repo + authenticated gh CLI, no open PR on current branch
+  if (status && !detail) {
+    return (
+      <div data-testid="github-pr-panel" className="flex h-full flex-col gap-4 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <GitBranch className="size-3.5 shrink-0" />
+            <span className="truncate font-mono text-foreground">{status.branch ?? 'HEAD'}</span>
+            {status.dirtyCount > 0 && <Badge variant="secondary">{status.dirtyCount} dirty</Badge>}
+            {status.ahead > 0 && <Badge variant="outline">+{status.ahead}</Badge>}
+          </div>
+          <Button type="button" variant="ghost" size="sm" disabled={loading} onClick={() => void loadData()}>
+            <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
+          </Button>
+        </div>
+
+        <div className="rounded-xl border border-border/80 bg-card/50 p-4">
+          <h3 className="text-sm font-medium text-foreground">{t('panel.no_pr.title')}</h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {status.isDefaultBranch
+              ? t('panel.no_pr.default_branch_hint', { branch: status.branch ?? 'main' })
+              : t('panel.no_pr.feature_branch_hint', { branch: status.branch ?? '' })}
+          </p>
+
+          <div className="mt-4 space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="inline-pr-title">{t('dialog.pr_title_label')}</Label>
+              <Input
+                id="inline-pr-title"
+                value={createTitle}
+                onChange={(e) => setCreateTitle(e.target.value)}
+                placeholder={t('dialog.pr_title_placeholder')}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="inline-pr-body">{t('dialog.pr_body_label')}</Label>
+              <Textarea.Input
+                id="inline-pr-body"
+                rows={4}
+                value={createBody}
+                onChange={(e) => setCreateBody(e.target.value)}
+                placeholder={t('dialog.pr_body_placeholder')}
+              />
+            </div>
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+              <Checkbox checked={createDraft} onCheckedChange={(checked) => setCreateDraft(Boolean(checked))} />
+              <span>{t('dialog.pr_draft_label')}</span>
+            </label>
+            <Button
+              type="button"
+              size="sm"
+              className="w-full"
+              disabled={submitting || !createTitle.trim()}
+              onClick={() => void handleCreatePrInline()}>
+              {submitting && <Loader2 className="size-3.5 animate-spin" />}
+              <span>{t('dialog.create_pr.submit')}</span>
+            </Button>
+          </div>
+        </div>
+        {errorMsg && <p className="text-xs text-destructive">{errorMsg}</p>}
+      </div>
+    )
+  }
+
+  if (!detail) return null
+
+  const unresolvedCount = detail.reviewThreads.filter((thread) => !thread.isResolved).length
+
+  // State 4: Full T3-style PullRequestDetailPanel
+  return (
+    <div data-testid="github-pr-panel" className="flex h-full flex-col overflow-hidden">
+      {/* PR Header */}
+      <div className="space-y-2.5 border-b border-border/70 px-4 py-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant={getPrBadgeVariant(detail.state, detail.isDraft)}>
+                {detail.isDraft ? t('pr.state.draft') : detail.state}
+              </Badge>
+              <span className="font-mono text-xs text-muted-foreground">#{detail.number}</span>
+              <span className="text-xs text-muted-foreground">@{detail.author}</span>
+            </div>
+            <h2 className="text-sm leading-snug font-semibold text-foreground">{detail.title}</h2>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={loading}
+              onClick={() => void loadData()}
+              title={t('common.refresh')}>
+              <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => openExternalUrl(detail.url)}
+              title={t('pr.open_in_browser')}>
+              <ExternalLink className="size-3.5" />
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 font-mono text-foreground">
+            {detail.headRefName} → {detail.baseRefName}
+          </span>
+          <span className="font-mono text-emerald-600 dark:text-emerald-400">+{detail.additions}</span>
+          <span className="font-mono text-destructive">-{detail.deletions}</span>
+          <span>{t('pr.changed_files', { count: detail.changedFiles })}</span>
+        </div>
+
+        {/* Review & Merge Toolbar */}
+        {detail.state === 'OPEN' && (
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <Popover open={reviewPopoverOpen} onOpenChange={setReviewPopoverOpen}>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
+                  <ShieldCheck className="size-3.5" />
+                  <span>{t('pr.review.button')}</span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-80 space-y-2.5 p-3">
+                <div className="text-xs font-medium text-foreground">{t('pr.review.title')}</div>
+                <Textarea.Input
+                  rows={3}
+                  value={reviewBody}
+                  onChange={(e) => setReviewBody(e.target.value)}
+                  placeholder={t('pr.review.placeholder')}
+                />
+                <div className="flex flex-wrap items-center justify-end gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={submitting || !reviewBody.trim()}
+                    onClick={() => void handleSubmitReview('COMMENT')}>
+                    {t('pr.review.comment')}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    disabled={submitting || !reviewBody.trim()}
+                    onClick={() => void handleSubmitReview('REQUEST_CHANGES')}>
+                    {t('pr.review.request_changes')}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={submitting}
+                    onClick={() => void handleSubmitReview('APPROVE')}>
+                    {t('pr.review.approve')}
+                  </Button>
+                </div>
+              </PopoverContent>
+            </Popover>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={submitting || Boolean(mergeBlockReason)}
+                  title={mergeBlockReason ?? undefined}
+                  className="h-7 gap-1.5 text-xs">
+                  <GitMerge className="size-3.5" />
+                  <span>{t('pr.merge.button')}</span>
+                  <ChevronDown className="size-3" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-56">
+                <div className="px-2 py-1.5">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                    <Checkbox
+                      checked={deleteBranchOnMerge}
+                      onCheckedChange={(checked) => setDeleteBranchOnMerge(Boolean(checked))}
+                    />
+                    <span>{t('pr.merge.delete_branch')}</span>
+                  </label>
+                </div>
+                <Separator />
+                <DropdownMenuItem onSelect={() => setPendingMergeMethod('squash')}>
+                  {t('pr.merge.squash')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setPendingMergeMethod('merge')}>
+                  {t('pr.merge.merge')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setPendingMergeMethod('rebase')}>
+                  {t('pr.merge.rebase')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {mergeBlockReason && (
+              <span className="text-[11px] text-amber-600 dark:text-amber-400">{mergeBlockReason}</span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Tabs: Overview / Checks / Reviews */}
+      <Tabs
+        value={tab}
+        onValueChange={(value) => setTab(value as 'overview' | 'checks' | 'reviews')}
+        className="flex min-h-0 flex-1 flex-col">
+        <TabsList className="mx-4 mt-2.5 grid w-auto grid-cols-3">
+          <TabsTrigger value="overview" className="text-xs">
+            {t('pr.tabs.overview')}
+          </TabsTrigger>
+          <TabsTrigger value="checks" className="gap-1 text-xs">
+            <span>{t('pr.tabs.checks')}</span>
+            <Badge variant="secondary" className="h-4 px-1 text-[10px]">
+              {detail.checks.length}
+            </Badge>
+          </TabsTrigger>
+          <TabsTrigger value="reviews" className="gap-1 text-xs">
+            <span>{t('pr.tabs.reviews')}</span>
+            <Badge variant={unresolvedCount > 0 ? 'destructive' : 'secondary'} className="h-4 px-1 text-[10px]">
+              {unresolvedCount}
+            </Badge>
+          </TabsTrigger>
+        </TabsList>
+
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+          <TabsContent value="overview" className="min-w-0 space-y-4 p-4">
+            <div className="rounded-lg border border-border/70 bg-muted/20 p-3 text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">
+              {detail.body.trim() || t('pr.overview.empty_body')}
+            </div>
+
+            {detail.reviews.length > 0 && (
+              <div className="space-y-2">
+                <h4 className="text-xs font-medium text-muted-foreground">{t('pr.overview.reviews_heading')}</h4>
+                <div className="space-y-1.5">
+                  {detail.reviews.map((review) => (
+                    <div key={review.id} className="rounded-lg border border-border/60 bg-card/40 px-3 py-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-foreground">@{review.author}</span>
+                        <Badge variant="outline" className="text-[10px]">
+                          {review.state}
+                        </Badge>
+                      </div>
+                      {review.body.trim() && (
+                        <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{review.body}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <h4 className="text-xs font-medium text-muted-foreground">{t('pr.overview.comments_heading')}</h4>
+              {detail.comments.length === 0 ? (
+                <p className="text-xs text-muted-foreground">{t('pr.overview.no_comments')}</p>
+              ) : (
+                <div className="space-y-2">
+                  {detail.comments.map((comment) => (
+                    <div key={comment.id} className="rounded-lg border border-border/60 bg-card/40 p-2.5 text-xs">
+                      <div className="font-medium text-foreground">@{comment.author}</div>
+                      <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{comment.body}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-2 pt-1">
+                <Textarea.Input
+                  rows={2}
+                  value={newComment}
+                  onChange={(e) => setNewComment(e.target.value)}
+                  placeholder={t('pr.overview.add_comment_placeholder')}
+                />
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={submitting || !newComment.trim()}
+                    onClick={() => void handleAddComment()}>
+                    <MessageSquare className="size-3.5" />
+                    <span>{t('pr.overview.post_comment')}</span>
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="checks" className="space-y-2 p-4">
+            {detail.checks.length === 0 ? (
+              <p className="text-xs text-muted-foreground">{t('pr.checks.empty')}</p>
+            ) : (
+              detail.checks.map((check) => {
+                const failed = check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED'
+                const logEntry = expandedLogs[check.id]
+                return (
+                  <div key={check.id} className="rounded-lg border border-border/70 bg-card/40 p-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <CheckStateIcon state={check.normalizedState} />
+                        <span className="truncate font-medium text-foreground">{check.name}</span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {failed && check.runId && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-1.5 text-[11px]"
+                            onClick={() => void handleToggleCheckLog(check)}>
+                            {logEntry ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+                            <span>{t('pr.checks.view_log')}</span>
+                          </Button>
+                        )}
+                        {failed && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-6 gap-1 px-2 text-[11px]"
+                            onClick={() => void handleAutofixCheck(check)}>
+                            <Sparkles className="size-3" />
+                            <span>{t('pr.checks.autofix')}</span>
+                          </Button>
+                        )}
+                        {check.detailsUrl && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 w-6 px-0"
+                            onClick={() => openExternalUrl(check.detailsUrl!)}>
+                            <ExternalLink className="size-3" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    {logEntry && (
+                      <div className="mt-2 rounded bg-muted/60 p-2 font-mono text-[11px] text-foreground">
+                        {logEntry.loading ? (
+                          <div className="flex items-center gap-1.5 text-muted-foreground">
+                            <Loader2 className="size-3 animate-spin" />
+                            <span>{t('common.loading')}</span>
+                          </div>
+                        ) : logEntry.error ? (
+                          <p className="text-destructive">{logEntry.error}</p>
+                        ) : (
+                          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all">
+                            {logEntry.log || t('pr.checks.empty_log')}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })
+            )}
+          </TabsContent>
+
+          <TabsContent value="reviews" className="space-y-3 p-4">
+            {detail.reviewThreads.length > 0 && (
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>
+                  {t('pr.reviews.summary', {
+                    unresolved: unresolvedCount,
+                    total: detail.reviewThreads.length
+                  })}
+                </span>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <Checkbox
+                    checked={showResolvedThreads}
+                    onCheckedChange={(checked) => setShowResolvedThreads(Boolean(checked))}
+                  />
+                  <span>{t('pr.reviews.show_resolved')}</span>
+                </label>
+              </div>
+            )}
+
+            {visibleThreads.length === 0 ? (
+              <p className="text-xs text-muted-foreground">{t('pr.reviews.empty')}</p>
+            ) : (
+              visibleThreads.map((thread) => (
+                <div key={thread.id} className="space-y-2 rounded-lg border border-border/70 bg-card/40 p-3 text-xs">
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      title={thread.line ? `${thread.path}:${thread.line}` : thread.path}
+                      className="flex w-full min-w-0 items-center gap-1.5 text-left font-mono text-[11px] text-primary hover:underline"
+                      onClick={() => sessionActions.openFileInEditor(thread.path, thread.line ?? undefined)}>
+                      <FileCode2 className="size-3.5 shrink-0" />
+                      <span className="truncate">{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
+                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-6 gap-1 px-2 text-[11px]"
+                        onClick={() => void handleAddressThread(thread)}>
+                        <Sparkles className="size-3" />
+                        <span>{t('pr.reviews.address_with_agent')}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={submitting}
+                        className="h-6 px-2 text-[11px]"
+                        onClick={() => void handleResolveThread(thread)}>
+                        {thread.isResolved ? t('pr.reviews.unresolve') : t('pr.reviews.resolve')}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {thread.comments.map((comment) => (
+                    <div key={comment.id} className="rounded bg-muted/40 px-2.5 py-2">
+                      <div className="font-medium text-foreground">@{comment.author}</div>
+                      <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">
+                        {comment.body}
+                      </p>
+                    </div>
+                  ))}
+
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <Input
+                      className="h-7 text-xs"
+                      value={replyDrafts[thread.id] ?? ''}
+                      onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [thread.id]: e.target.value }))}
+                      placeholder={t('pr.reviews.reply_placeholder')}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 shrink-0"
+                      disabled={submitting || !replyDrafts[thread.id]?.trim()}
+                      onClick={() => void handleReplyThread(thread.id)}>
+                      {t('pr.reviews.reply')}
+                    </Button>
+                  </div>
+                </div>
+              ))
+            )}
+          </TabsContent>
+        </div>
+      </Tabs>
+
+      <Dialog
+        open={pendingMergeMethod !== null}
+        onOpenChange={(open) => {
+          if (!open && !submitting) setPendingMergeMethod(null)
+        }}>
+        <DialogContent size="sm">
+          <DialogHeader>
+            <DialogTitle>{t('pr.merge.confirm_title', { number: detail.number })}</DialogTitle>
+            {pendingMergeMethod && <DialogDescription>{t(`pr.merge.${pendingMergeMethod}`)}</DialogDescription>}
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:justify-end">
+            <Button type="button" variant="ghost" disabled={submitting} onClick={() => setPendingMergeMethod(null)}>
+              {t('pr.merge.cancel')}
+            </Button>
+            {pendingMergeMethod && (
+              <Button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  const method = pendingMergeMethod
+                  setPendingMergeMethod(null)
+                  void handleMerge(method)
+                }}>
+                {t('pr.merge.button')}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}

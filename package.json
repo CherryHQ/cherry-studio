@@ -255,6 +255,7 @@
     "@cherrystudio/extension-table-plus": "workspace:^",
     "@cherrystudio/file-preview": "workspace:*",
     "@cherrystudio/openai": "6.15.0",
+    "@cherrystudio/plugin-github": "workspace:*",
     "@cherrystudio/plugin-sdk": "workspace:*",
     "@cherrystudio/plugin-vcs": "workspace:*",
     "@cherrystudio/protocol": "workspace:*",

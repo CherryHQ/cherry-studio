@@ -1,3 +1,4 @@
+import { githubUiPlugin } from '@cherrystudio/plugin-github/ui'
 import type { UiPluginModule } from '@cherrystudio/plugin-sdk/ui'
 import { vcsUiPlugin } from '@cherrystudio/plugin-vcs/ui'
 
@@ -7,5 +8,5 @@ import { vcsUiPlugin } from '@cherrystudio/plugin-vcs/ui'
  * importing concrete `@cherrystudio/plugin-*` packages.
  */
 export function getBuiltinUiPlugins(): readonly UiPluginModule[] {
-  return [vcsUiPlugin]
+  return [vcsUiPlugin, githubUiPlugin]
 }
