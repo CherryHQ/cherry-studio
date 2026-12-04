@@ -2,8 +2,8 @@ import { openaiCompatible } from './types'
 
 // This preset exposes OpenAI Chat Completions and Anthropic Messages.
 // Models are discovered from the authenticated /v1/models endpoint; their
-// capabilities and reasoning options vary. Jev's separate System One API
-// is outside this chat preset. See https://api.topxai.xyz/docs/api-reference.
+// capabilities and reasoning options vary. topx-decision's separate
+// `/v1/systemone` API is outside this chat preset. See https://api.topxai.xyz/docs/api-reference.
 export default openaiCompatible({
   id: 'topxai',
   name: 'TopxAI',
