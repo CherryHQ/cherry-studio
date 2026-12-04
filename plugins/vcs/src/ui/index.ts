@@ -91,6 +91,7 @@ export const vcsUiPlugin = defineUiPlugin({
     })
     ctx.slots.register(agentRightPanelSlot, {
       id: VCS_CHANGES_PANEL_ID,
+      order: 10,
       icon: FileDiff,
       titleKey: 'panel.diff.title',
       widthPreset: 'inspector',

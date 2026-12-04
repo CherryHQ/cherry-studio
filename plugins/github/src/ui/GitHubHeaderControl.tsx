@@ -37,6 +37,7 @@ import {
 import type { GitHubRpcContract, WorkspaceGitHubStatus } from '../server/rpcContract'
 import { dispatchGitHubWorkspaceRefresh, subscribeGitHubWorkspaceRefresh } from './events'
 import { computeGitActionMenu, type GitActionKind, needsDefaultBranchConfirmation } from './gitActionsLogic'
+import { workspaceStatusCache } from './githubDataCache'
 
 type StackedMode = 'commit' | 'commit_push' | 'commit_push_pr'
 
@@ -56,7 +57,14 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   const sessionActions = useAgentSessionActions()
 
   const workspacePath = scope.workspacePath
-  const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(null)
+  const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(() =>
+    workspacePath ? (workspaceStatusCache.get(workspacePath)?.value ?? null) : null
+  )
+  const [syncedWorkspacePath, setSyncedWorkspacePath] = useState<string | null | undefined>(workspacePath)
+  if (syncedWorkspacePath !== workspacePath) {
+    setSyncedWorkspacePath(workspacePath)
+    setStatus(workspacePath ? (workspaceStatusCache.get(workspacePath)?.value ?? null) : null)
+  }
   const [busy, setBusy] = useState(false)
 
   // Modal state for Commit / Push / Create PR
@@ -72,21 +80,31 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   // 3-button Default Branch Guard dialog (T3 UX)
   const [defaultBranchGuardAction, setDefaultBranchGuardAction] = useState<GitActionKind | null>(null)
 
-  const refreshStatus = useCallback(async () => {
-    if (!workspacePath) {
-      setStatus(null)
-      return
-    }
-    try {
-      const next = await client.workspace.status({ workspacePath })
-      setStatus(next)
-    } catch (err) {
-      const code = (err as { code?: string })?.code
-      if (code === PluginErrorCode.UNAVAILABLE) {
+  const refreshStatus = useCallback(
+    async (force = false) => {
+      if (!workspacePath) {
         setStatus(null)
+        return
       }
-    }
-  }, [client, workspacePath])
+      const cached = workspaceStatusCache.get(workspacePath)
+      if (cached) {
+        setStatus(cached.value)
+        if (!force && !cached.isStale) return
+      }
+      try {
+        const next = await workspaceStatusCache.fetch(workspacePath, () => client.workspace.status({ workspacePath }), {
+          force: force || Boolean(cached?.isStale)
+        })
+        setStatus(next)
+      } catch (err) {
+        const code = (err as { code?: string })?.code
+        if (code === PluginErrorCode.UNAVAILABLE) {
+          setStatus(null)
+        }
+      }
+    },
+    [client, workspacePath]
+  )
 
   useEffect(() => {
     void refreshStatus()
@@ -94,7 +112,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
 
   useEffect(() => {
     return subscribeGitHubWorkspaceRefresh(workspacePath, () => {
-      void refreshStatus()
+      void refreshStatus(true)
     })
   }, [refreshStatus, workspacePath])
 
@@ -140,7 +158,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
         setPrTitle('')
         setPrBody('')
         dispatchGitHubWorkspaceRefresh(workspacePath)
-        await refreshStatus()
+        await refreshStatus(true)
         if (res.prUrl || input.action === 'commit_push_pr') {
           sessionActions.openRightPanel('github-pr')
         }
@@ -168,7 +186,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
         description: res.summary
       })
       dispatchGitHubWorkspaceRefresh(workspacePath)
-      await refreshStatus()
+      await refreshStatus(true)
     } catch (err) {
       notify({
         level: 'error',
@@ -245,7 +263,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
     <>
       <div
         data-testid="github-header-split-button"
-        className="inline-flex h-7 items-center overflow-hidden rounded-md border border-border/80 bg-background/90 shadow-2xs">
+        className="flex h-7.5 w-full items-center overflow-hidden rounded-md border border-border-subtle bg-background">
         <Button
           type="button"
           variant="ghost"
@@ -253,9 +271,9 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
           data-testid="github-quick-action-btn"
           disabled={busy || quick.disabled}
           onClick={() => handleTriggerAction(quick.kind)}
-          className="h-7 gap-1.5 rounded-none px-2 text-xs font-medium text-foreground">
+          className="h-7.5 min-w-0 flex-1 justify-start gap-1.5 rounded-none px-2.5 text-xs font-medium text-foreground">
           {renderQuickIcon()}
-          <span className="max-w-28 truncate">{quickLabel}</span>
+          <span className="min-w-0 flex-1 truncate text-left">{quickLabel}</span>
           {status.dirtyCount > 0 && quick.kind === 'commit' && (
             <Badge variant="secondary" className="h-4 px-1 text-[10px]">
               {status.dirtyCount}
@@ -268,7 +286,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
           )}
         </Button>
 
-        <span className="h-4 w-px bg-border/80" />
+        <span className="h-4 w-px bg-border-subtle" />
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -279,7 +297,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
               data-testid="github-action-menu-trigger"
               disabled={busy}
               aria-label={t('header.menu.aria_label')}
-              className="h-7 w-6 rounded-none px-0 text-muted-foreground hover:text-foreground">
+              className="h-7.5 w-7 shrink-0 rounded-none px-0 text-muted-foreground hover:text-foreground">
               <ChevronDown className="size-3.5" />
             </Button>
           </DropdownMenuTrigger>

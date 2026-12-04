@@ -44,6 +44,14 @@ import type {
 } from './rpcContract'
 import { DEFAULT_GITHUB_SETTINGS, type GitHubPluginSettings, normalizeGitHubHost } from './settings'
 
+export function extractPrNumberFromBranch(branch: string | null | undefined): number | null {
+  if (!branch) return null
+  const match = /^pr\/(\d+)(?:[-/]|$)/i.exec(branch.trim())
+  if (!match) return null
+  const num = Number(match[1])
+  return Number.isSafeInteger(num) && num > 0 ? num : null
+}
+
 export interface GitHubRemoteInfo {
   readonly host: string
   readonly owner: string
@@ -1974,12 +1982,13 @@ export function createGhCliGitHubAdapter(
 
     let pr: PullRequestSummary | null = null
     if (auth.installed && auth.authenticated && repo.branch) {
-      try {
+      const currentBranch = repo.branch
+      const fetchPrSummary = async (prNumber?: number): Promise<PullRequestSummary> => {
         const prRes = await cli.runGh(
           [
             'pr',
             'view',
-            repo.branch,
+            prNumber !== undefined ? String(prNumber) : currentBranch,
             '-R',
             formatRepoSpec(repo.remote),
             '--json',
@@ -1999,7 +2008,7 @@ export function createGhCliGitHubAdapter(
           statusCheckRollup?: unknown
         }
         const checks = mapRawChecks(raw.statusCheckRollup)
-        pr = {
+        return {
           number: raw.number,
           title: raw.title,
           state: normalizePrState(raw.state),
@@ -2010,9 +2019,18 @@ export function createGhCliGitHubAdapter(
           reviewDecision: normalizeReviewDecision(raw.reviewDecision),
           ...summarizePrChecks(checks)
         }
+      }
+
+      try {
+        pr = await fetchPrSummary()
       } catch (err) {
-        if (!isNoPrFoundError(err)) {
-          // Do not crash workspace status polling if PR lookup fails transiently.
+        const fallbackNumber = isNoPrFoundError(err) ? extractPrNumberFromBranch(repo.branch) : null
+        if (fallbackNumber !== null) {
+          try {
+            pr = await fetchPrSummary(fallbackNumber)
+          } catch {
+            // Ignore transient lookup failures for fallback PR numbers.
+          }
         }
       }
     }

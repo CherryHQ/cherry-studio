@@ -1,9 +1,9 @@
-import { FileDiff, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
-import { AccordionContent, AccordionItem, AccordionTrigger, Button, Checkbox, Textarea } from '@cherrystudio/ui'
+import { Button, Checkbox, Textarea } from '@cherrystudio/ui'
 
 import type { VcsChangedFileDto, VcsRpcContract, VcsStatusDto } from '../server/rpcContract'
 import { setSelectedDiff } from './events'
@@ -11,6 +11,7 @@ import { setSelectedDiff } from './events'
 export const VCS_CHANGES_PANEL_ID = 'vcs-changes'
 
 const WORKING_SCOPE = { kind: 'working' } as const
+const PREVIEW_ROW_LIMIT = 4
 
 function splitPath(path: string): { readonly dir: string; readonly name: string } {
   const index = path.lastIndexOf('/')
@@ -33,9 +34,8 @@ function expandChangePaths(files: readonly VcsChangedFileDto[], blockedPaths?: R
 }
 
 /**
- * Session details section listing the working-tree changes of the session's
- * workspace, with per-file selection feeding the commit box. Picking a file
- * opens the diff right panel, which the 280px card has no room to render.
+ * Overview section listing the working-tree changes of the session's workspace,
+ * with quick diff inspection and an optional inline commit form.
  */
 export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope }) {
   const { t } = usePluginTranslation()
@@ -51,6 +51,8 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  const [showAll, setShowAll] = useState(false)
+  const [commitOpen, setCommitOpen] = useState(false)
 
   const load = useCallback(async () => {
     if (!workspacePath) return
@@ -74,6 +76,7 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
 
   useEffect(() => {
     setLoaded(false)
+    setShowAll(false)
     void load()
   }, [load])
 
@@ -89,6 +92,7 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
   )
 
   const toggle = (path: string, checked: boolean) => {
+    setCommitOpen(true)
     setExcluded((prev) => {
       const next = new Set(prev)
       if (checked) next.delete(path)
@@ -134,6 +138,7 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
       if (committedSha !== null) {
         setMessage('')
         setExcluded(new Set())
+        setCommitOpen(false)
         await load()
       }
       setBusy(false)
@@ -142,65 +147,96 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
 
   if (!workspacePath || !loaded || files.length === 0) return null
 
+  const visibleFiles = showAll ? files : files.slice(0, PREVIEW_ROW_LIMIT)
+  const hasMore = files.length > PREVIEW_ROW_LIMIT
+
   return (
-    <AccordionItem value="vcs-changes" className="mx-3 border-border-subtle last:border-0">
-      <AccordionTrigger className="gap-2 py-2.5 text-xs font-medium">
-        <span className="flex min-w-0 items-center gap-2 text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:stroke-[1.5]">
-          <FileDiff />
-          <span className="shrink-0">{t('changes.title')}</span>
-          <span className="ms-auto text-right text-xs font-normal tabular-nums">
-            {t('changes.summary', { count: files.length, additions: totals.additions, deletions: totals.deletions })}
-          </span>
+    <section aria-label={t('changes.title')} className="border-t border-border-subtle px-3 py-2.5">
+      <div className="mb-1.5 flex items-center gap-1.5">
+        <span className="text-xs font-medium text-muted-foreground">{t('changes.title')}</span>
+        <span className="text-xs text-foreground-tertiary tabular-nums">{files.length}</span>
+        <span className="ms-auto text-[11px] tabular-nums">
+          <span className="text-success">+{totals.additions}</span>{' '}
+          <span className="text-error">−{totals.deletions}</span>
         </span>
-      </AccordionTrigger>
-      <AccordionContent className="pb-3">
-        <div className="space-y-0.5">
-          {files.map((file) => {
-            const { dir, name } = splitPath(file.path)
-            return (
-              <div key={file.path} className="flex min-w-0 items-center gap-2 px-1 py-1 text-xs">
-                <Checkbox
-                  checked={!excluded.has(file.path)}
-                  aria-label={file.path}
-                  onCheckedChange={(checked) => toggle(file.path, checked === true)}
-                />
-                <button
-                  type="button"
-                  title={file.path}
-                  className="min-w-0 flex-1 truncate rounded-sm text-left hover:underline focus-visible:bg-accent focus-visible:outline-none"
-                  onClick={() => {
-                    setSelectedDiff({ workspacePath, path: file.path })
-                    openRightPanel(VCS_CHANGES_PANEL_ID)
-                  }}>
-                  <span className="text-muted-foreground">{dir}</span>
-                  {name}
-                </button>
-                <span className="shrink-0 tabular-nums text-muted-foreground">
-                  +{file.additions} −{file.deletions}
-                </span>
-              </div>
-            )
-          })}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+          onClick={() => openRightPanel(VCS_CHANGES_PANEL_ID)}>
+          {t('changes.review')}
+        </Button>
+      </div>
+      <div className="space-y-0.5">
+        {visibleFiles.map((file) => {
+          const { dir, name } = splitPath(file.path)
+          return (
+            <div key={file.path} className="flex min-w-0 items-center gap-2 rounded-md px-1 py-1 text-xs">
+              <Checkbox
+                checked={!excluded.has(file.path)}
+                aria-label={file.path}
+                onCheckedChange={(checked) => toggle(file.path, checked === true)}
+              />
+              <button
+                type="button"
+                title={file.path}
+                className="min-w-0 flex-1 truncate rounded-sm text-left hover:underline focus-visible:bg-accent focus-visible:outline-none"
+                onClick={() => {
+                  setSelectedDiff({ workspacePath, path: file.path })
+                  openRightPanel(VCS_CHANGES_PANEL_ID)
+                }}>
+                {name}
+                {dir && <span className="ms-1 text-muted-foreground">{dir}</span>}
+              </button>
+              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                +{file.additions} −{file.deletions}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+      <div className="mt-1 flex items-center justify-between gap-2">
+        {hasMore ? (
+          <button
+            type="button"
+            onClick={() => setShowAll((prev) => !prev)}
+            className="px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:underline focus-visible:outline-none">
+            {t(showAll ? 'changes.show_less' : 'changes.show_all')}
+          </button>
+        ) : (
+          <span />
+        )}
+        <button
+          type="button"
+          aria-expanded={commitOpen}
+          onClick={() => setCommitOpen((prev) => !prev)}
+          className="px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:underline focus-visible:outline-none">
+          {t('changes.commit.submit')}
+        </button>
+      </div>
+      {commitOpen && (
+        <div className="mt-2">
+          <Textarea.Input
+            value={message}
+            rows={2}
+            placeholder={t('changes.commit.placeholder')}
+            className="text-xs"
+            onValueChange={setMessage}
+          />
+          {error && <p className="mt-1 text-xs text-error">{error}</p>}
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void submit(false)}>
+              {busy && <Loader2 className="size-3.5 animate-spin" />}
+              {t('changes.commit.submit')}
+            </Button>
+            <Button size="sm" disabled={busy} onClick={() => void submit(true)}>
+              {busy && <Loader2 className="size-3.5 animate-spin" />}
+              {t('changes.commit.submit_push')}
+            </Button>
+          </div>
         </div>
-        <Textarea.Input
-          value={message}
-          rows={2}
-          placeholder={t('changes.commit.placeholder')}
-          className="mt-2 text-xs"
-          onValueChange={setMessage}
-        />
-        {error && <p className="mt-1 text-xs text-error">{error}</p>}
-        <div className="mt-2 flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void submit(false)}>
-            {busy && <Loader2 className="size-3.5 animate-spin" />}
-            {t('changes.commit.submit')}
-          </Button>
-          <Button size="sm" disabled={busy} onClick={() => void submit(true)}>
-            {busy && <Loader2 className="size-3.5 animate-spin" />}
-            {t('changes.commit.submit_push')}
-          </Button>
-        </div>
-      </AccordionContent>
-    </AccordionItem>
+      )}
+    </section>
   )
 }
