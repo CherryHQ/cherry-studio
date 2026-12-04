@@ -776,7 +776,6 @@ describe('createGhCliGitHubAdapter', () => {
       changedFiles: 4,
       reviewDecision: 'APPROVED',
       mergeable: 'MERGEABLE',
-      mergeStateStatus: 'CLEAN',
       repository: { nameWithOwner: 'CherryHQ/cherry-studio', name: 'cherry-studio', owner: { login: 'CherryHQ' } },
       author: { login: '1lck', avatarUrl: 'https://avatars.example/1lck.png' },
       labels: { nodes: [{ name: 'feature', color: '0e8a16' }] },
@@ -789,10 +788,8 @@ describe('createGhCliGitHubAdapter', () => {
                 state: 'SUCCESS',
                 contexts: {
                   totalCount: 2,
-                  nodes: [
-                    { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' },
-                    { __typename: 'CheckRun', name: 'unit', status: 'COMPLETED', conclusion: 'SUCCESS' }
-                  ]
+                  checkRunCountsByState: [{ state: 'SUCCESS', count: 2 }],
+                  statusContextCountsByState: []
                 }
               }
             }
@@ -803,14 +800,13 @@ describe('createGhCliGitHubAdapter', () => {
 
     const { runner } = createMockGh((args) => {
       if (args[0] === 'api' && args[1] === 'graphql') {
+        const qArg = args.find((a) => a.startsWith('q=')) ?? ''
+        const isHit = qArg.includes('author:@me') || qArg.includes('review-requested:@me')
         return {
           stdout: JSON.stringify({
             data: {
               viewer: { login: '1lck', avatarUrl: 'https://avatars.example/1lck.png' },
-              authored: { issueCount: 1, nodes: [pr200] },
-              reviewRequested: { issueCount: 1, nodes: [pr200] },
-              assigned: { issueCount: 0, nodes: [] },
-              mentioned: { issueCount: 0, nodes: [] }
+              search: { issueCount: isHit ? 1 : 0, nodes: isHit ? [pr200] : [] }
             }
           })
         }
@@ -831,6 +827,96 @@ describe('createGhCliGitHubAdapter', () => {
       checksPassed: 2
     })
     expect(inbox.items[0].categories.sort()).toEqual(['authored', 'review_requested'])
+  })
+
+  it('retries transient HTTP 504 gateway errors on GraphQL reads and preserves partial buckets', async () => {
+    const { provider } = createMockVcs()
+    let reviewAttempts = 0
+    const { runner } = createMockGh((args) => {
+      const qArg = args.find((a) => a.startsWith('q=')) ?? ''
+      if (qArg.includes('review-requested:@me')) {
+        reviewAttempts += 1
+        if (reviewAttempts === 1) {
+          return new CliCommandError(
+            'gh',
+            args,
+            1,
+            '',
+            'gh: HTTP 504 <!DOCTYPE html><head><title>Unicorn! &middot; GitHub</title></head><body></body></html>'
+          )
+        }
+      }
+      if (qArg.includes('author:@me')) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              viewer: { login: '1lck', avatarUrl: null },
+              search: {
+                issueCount: 1,
+                nodes: [
+                  {
+                    id: 'PR_201',
+                    number: 201,
+                    title: 'Lighten PR query',
+                    url: 'https://github.com/CherryHQ/cherry-studio/pull/201',
+                    state: 'OPEN',
+                    isDraft: false,
+                    createdAt: '2026-12-03T00:00:00Z',
+                    updatedAt: '2026-12-03T12:00:00Z',
+                    baseRefName: 'main',
+                    headRefName: 'fix/pr-504',
+                    additions: 10,
+                    deletions: 2,
+                    changedFiles: 1,
+                    reviewDecision: null,
+                    mergeable: 'MERGEABLE',
+                    repository: {
+                      nameWithOwner: 'CherryHQ/cherry-studio',
+                      name: 'cherry-studio',
+                      owner: { login: 'CherryHQ' }
+                    },
+                    author: { login: '1lck', avatarUrl: null },
+                    labels: { nodes: [] },
+                    reviewRequests: { nodes: [] },
+                    commits: { nodes: [] }
+                  }
+                ]
+              }
+            }
+          })
+        }
+      }
+      return {
+        stdout: JSON.stringify({
+          data: {
+            viewer: { login: '1lck', avatarUrl: null },
+            search: { issueCount: 0, nodes: [] }
+          }
+        })
+      }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    const inbox = await adapter.listAccountPullRequests({ filter: 'all' })
+
+    expect(reviewAttempts).toBe(2)
+    expect(inbox.viewerLogin).toBe('1lck')
+    expect(inbox.items.map((item) => item.number)).toEqual([201])
+  })
+
+  it('sanitizes persistent HTTP 504 Unicorn HTML error responses into a clean message', async () => {
+    const { provider } = createMockVcs()
+    const html504 =
+      'gh: HTTP 504 <!DOCTYPE html><!-- Hello future GitHubber! --><html><head><title>Unicorn! &middot; GitHub</title><style>body{background:#f1f1f1}</style></head><body><p>We couldn&#39;t respond to your request in time.</p></body></html>'
+    const { runner } = createMockGh((args) => new CliCommandError('gh', args, 1, '', html504))
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    await expect(adapter.listAccountPullRequests({ filter: 'authored' })).rejects.toMatchObject({
+      message: expect.stringMatching(/HTTP 504/i)
+    })
+    await expect(adapter.listAccountPullRequests({ filter: 'authored' })).rejects.toMatchObject({
+      message: expect.not.stringMatching(/<!doctype|<html|<style|<body/i)
+    })
   })
 
   it('fetches repo PR detail, truncates oversized diff, validates owner/repo, and merges via -R', async () => {

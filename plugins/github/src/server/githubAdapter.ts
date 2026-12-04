@@ -448,13 +448,61 @@ function isNoPrFoundError(error: unknown): boolean {
   )
 }
 
+function sanitizeGitHubErrorMessage(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+
+  const looksLikeHtml = /<(!doctype|html|head|body|style|script|title)\b/i.test(trimmed)
+  if (looksLikeHtml) {
+    const statusMatch = /\bHTTP\s+(50[0-4]|429|52\d)\b/i.exec(trimmed) ?? /\b(502|503|504)\b/.exec(trimmed)
+    const status = statusMatch?.[1]
+    if (status === '504') {
+      return 'GitHub API timed out (HTTP 504). The query took too long to respond — please retry.'
+    }
+    if (status === '502' || status === '503') {
+      return `GitHub API is temporarily unavailable (HTTP ${status}). Please retry in a moment.`
+    }
+    return status
+      ? `GitHub API returned an HTML error page (HTTP ${status}). Please retry.`
+      : 'GitHub API returned an unexpected HTML error response. Please retry.'
+  }
+
+  return trimmed
+}
+
+function isTransientGatewayError(error: unknown): boolean {
+  if (!(error instanceof CliCommandError)) return false
+  const msg = `${error.stderr}\n${error.stdout}`
+  return (
+    /\bHTTP\s+50[234]\b/i.test(msg) ||
+    /\b(502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|ETIMEDOUT|ECONNRESET)\b/i.test(msg) ||
+    /Unicorn!|We couldn't respond to your request in time|Something went wrong while executing your query/i.test(msg)
+  )
+}
+
+function waitWithAbort(delayMs: number, signal?: AbortSignal): Promise<void> {
+  if (delayMs <= 0) return Promise.resolve()
+  if (signal?.aborted) return Promise.reject(new Error('Aborted'))
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(new Error('Aborted'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, delayMs)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 function mapAdapterError(error: unknown, fallbackMessage: string): never {
   if (error instanceof PluginError) throw error
   if (error instanceof CliBinaryUnavailableError) {
     throw new PluginError(error.code, error.message, { outcome: 'response-received', cause: error })
   }
   if (error instanceof CliCommandError) {
-    const combined = `${error.stderr}\n${error.stdout}`.trim()
+    const combined = sanitizeGitHubErrorMessage(`${error.stderr}\n${error.stdout}`.trim())
     if (/not logged into any github|authentication failed|gh auth login/i.test(combined)) {
       throw new PluginError('GH_UNAUTHENTICATED', combined || 'GitHub CLI is not authenticated.', {
         outcome: 'response-received',
@@ -466,7 +514,8 @@ function mapAdapterError(error: unknown, fallbackMessage: string): never {
       cause: error
     })
   }
-  throw new PluginError(PluginErrorCode.INTERNAL, error instanceof Error ? error.message : fallbackMessage, {
+  const message = error instanceof Error ? sanitizeGitHubErrorMessage(error.message) : fallbackMessage
+  throw new PluginError(PluginErrorCode.INTERNAL, message || fallbackMessage, {
     outcome: 'response-received',
     cause: error
   })
@@ -553,7 +602,6 @@ const ACCOUNT_PR_CARD_FIELDS = `
     changedFiles
     reviewDecision
     mergeable
-    mergeStateStatus
     repository {
       nameWithOwner
       name
@@ -578,12 +626,15 @@ const ACCOUNT_PR_CARD_FIELDS = `
         commit {
           statusCheckRollup {
             state
-            contexts(first: 50) {
+            contexts {
               totalCount
-              nodes {
-                __typename
-                ... on CheckRun { name status conclusion detailsUrl }
-                ... on StatusContext { context state targetUrl }
+              checkRunCountsByState {
+                state
+                count
+              }
+              statusContextCountsByState {
+                state
+                count
               }
             }
           }
@@ -593,31 +644,13 @@ const ACCOUNT_PR_CARD_FIELDS = `
   }
 `
 
-const ACCOUNT_INBOX_QUERY = `
-query(
-  $qAuthored: String!,
-  $qReviewRequested: String!,
-  $qAssigned: String!,
-  $qMentioned: String!,
-  $limit: Int!
-) {
+const ACCOUNT_PR_SEARCH_QUERY = `
+query($q: String!, $limit: Int!) {
   viewer {
     login
     avatarUrl
   }
-  authored: search(query: $qAuthored, type: ISSUE, first: $limit) {
-    issueCount
-    nodes { ${ACCOUNT_PR_CARD_FIELDS} }
-  }
-  reviewRequested: search(query: $qReviewRequested, type: ISSUE, first: $limit) {
-    issueCount
-    nodes { ${ACCOUNT_PR_CARD_FIELDS} }
-  }
-  assigned: search(query: $qAssigned, type: ISSUE, first: $limit) {
-    issueCount
-    nodes { ${ACCOUNT_PR_CARD_FIELDS} }
-  }
-  mentioned: search(query: $qMentioned, type: ISSUE, first: $limit) {
+  search(query: $q, type: ISSUE, first: $limit) {
     issueCount
     nodes { ${ACCOUNT_PR_CARD_FIELDS} }
   }
@@ -952,6 +985,82 @@ function mapRequestedReviewers(nodes: unknown): PrReviewer[] {
   return out
 }
 
+interface RawStateCountEntry {
+  readonly state?: string
+  readonly count?: number
+}
+
+interface RawRollupContextsCounts {
+  readonly totalCount?: number
+  readonly checkRunCountsByState?: readonly RawStateCountEntry[]
+  readonly statusContextCountsByState?: readonly RawStateCountEntry[]
+  readonly nodes?: unknown[]
+}
+
+function summarizeRollupCounts(contexts: RawRollupContextsCounts | null | undefined): {
+  readonly checksTotal: number
+  readonly checksPassed: number
+  readonly checksFailed: number
+  readonly checksPending: number
+} {
+  if (!contexts) {
+    return { checksTotal: 0, checksPassed: 0, checksFailed: 0, checksPending: 0 }
+  }
+
+  const countBuckets = [...(contexts.checkRunCountsByState ?? []), ...(contexts.statusContextCountsByState ?? [])]
+  if (countBuckets.length === 0 && Array.isArray(contexts.nodes)) {
+    const fallbackSummary = summarizePrChecks(mapRawChecks(contexts.nodes))
+    return {
+      ...fallbackSummary,
+      checksTotal: contexts.totalCount ?? fallbackSummary.checksTotal
+    }
+  }
+
+  let checksPassed = 0
+  let checksFailed = 0
+  let checksPending = 0
+
+  for (const entry of countBuckets) {
+    const count = entry.count ?? 0
+    if (count <= 0) continue
+    const state = (entry.state ?? '').toUpperCase()
+    if (
+      state === 'FAILURE' ||
+      state === 'TIMED_OUT' ||
+      state === 'STARTUP_FAILURE' ||
+      state === 'ACTION_REQUIRED' ||
+      state === 'ERROR' ||
+      state === 'CANCELLED'
+    ) {
+      checksFailed += count
+    } else if (
+      state === 'PENDING' ||
+      state === 'EXPECTED' ||
+      state === 'IN_PROGRESS' ||
+      state === 'QUEUED' ||
+      state === 'WAITING'
+    ) {
+      checksPending += count
+    } else if (
+      state === 'SUCCESS' ||
+      state === 'SKIPPED' ||
+      state === 'NEUTRAL' ||
+      state === 'COMPLETED' ||
+      state === 'STALE'
+    ) {
+      checksPassed += count
+    }
+  }
+
+  const summed = checksPassed + checksFailed + checksPending
+  return {
+    checksTotal: contexts.totalCount ?? summed,
+    checksPassed,
+    checksFailed,
+    checksPending
+  }
+}
+
 function normalizeRollupChecksState(
   rollup: { state?: string; contexts?: { totalCount?: number } } | null | undefined,
   summary: { checksTotal: number; checksFailed: number; checksPending: number }
@@ -1098,6 +1207,35 @@ export function createGhCliGitHubAdapter(
   const invalidateCaches = (): void => {
     authCache.clear()
     workspaceStatusCache.clear()
+  }
+
+  const runGhWithRetry = async (
+    args: readonly string[],
+    runOpts?: {
+      readonly cwd?: string
+      readonly host?: string
+      readonly signal?: AbortSignal
+      readonly timeoutMs?: number
+    },
+    maxRetries = 2
+  ): Promise<Awaited<ReturnType<GhCliRunner['runGh']>>> => {
+    let lastError: unknown
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (attempt > 0) {
+        await waitWithAbort(200 * attempt, runOpts?.signal).catch(() => {
+          throw lastError
+        })
+      }
+      try {
+        return await cli.runGh(args, runOpts)
+      } catch (err) {
+        lastError = err
+        if (runOpts?.signal?.aborted || !isTransientGatewayError(err) || attempt === maxRetries) {
+          throw err
+        }
+      }
+    }
+    throw lastError
   }
 
   const getSettings = async (): Promise<GitHubPluginSettings> => {
@@ -1836,48 +1974,83 @@ export function createGhCliGitHubAdapter(
       const limit = Math.min(Math.max(input.limit ?? 30, 1), 50)
       const queryText = input.query ?? ''
 
-      try {
-        const res = await cli.runGh(
+      const allBuckets: ReadonlyArray<{ readonly cat: AccountPrCategory; readonly qualifier: string }> = [
+        { cat: 'review_requested', qualifier: 'review-requested:@me' },
+        { cat: 'authored', qualifier: 'author:@me' },
+        { cat: 'assigned', qualifier: 'assignee:@me' },
+        { cat: 'mentioned', qualifier: 'mentions:@me' }
+      ]
+      const targetBuckets = filter === 'all' ? allBuckets : allBuckets.filter((bucket) => bucket.cat === filter)
+
+      type SingleSearchPayload = {
+        data?: {
+          viewer?: { login?: string; avatarUrl?: string | null } | null
+          search?: { issueCount?: number; nodes?: unknown[] }
+        }
+      }
+
+      const queryBucket = async (qualifier: string): Promise<SingleSearchPayload> => {
+        const res = await runGhWithRetry(
           [
             'api',
             'graphql',
             '-f',
-            `query=${ACCOUNT_INBOX_QUERY}`,
+            `query=${ACCOUNT_PR_SEARCH_QUERY}`,
             '-f',
-            `qAuthored=${buildSearchString('author:@me', state, sort, queryText)}`,
-            '-f',
-            `qReviewRequested=${buildSearchString('review-requested:@me', state, sort, queryText)}`,
-            '-f',
-            `qAssigned=${buildSearchString('assignee:@me', state, sort, queryText)}`,
-            '-f',
-            `qMentioned=${buildSearchString('mentions:@me', state, sort, queryText)}`,
+            `q=${buildSearchString(qualifier, state, sort, queryText)}`,
             '-F',
             `limit=${limit}`
           ],
           { host, signal, timeoutMs: 30_000 }
         )
+        return JSON.parse(res.stdout) as SingleSearchPayload
+      }
 
-        const payload = JSON.parse(res.stdout) as {
-          data?: {
-            viewer?: { login?: string; avatarUrl?: string | null } | null
-            authored?: { issueCount?: number; nodes?: unknown[] }
-            reviewRequested?: { issueCount?: number; nodes?: unknown[] }
-            assigned?: { issueCount?: number; nodes?: unknown[] }
-            mentioned?: { issueCount?: number; nodes?: unknown[] }
-          }
+      try {
+        // Bound concurrent GitHub search queries to waves of 2 to avoid gateway 504 timeouts.
+        const results: Array<{
+          readonly cat: AccountPrCategory
+          readonly settled: PromiseSettledResult<SingleSearchPayload>
+        }> = []
+        for (let i = 0; i < targetBuckets.length; i += 2) {
+          const wave = targetBuckets.slice(i, i + 2)
+          const settledWave = await Promise.allSettled(wave.map((bucket) => queryBucket(bucket.qualifier)))
+          wave.forEach((bucket, idx) => {
+            results.push({ cat: bucket.cat, settled: settledWave[idx] })
+          })
         }
-        const data = payload.data ?? {}
 
+        const fulfilled = results.filter(
+          (
+            entry
+          ): entry is {
+            readonly cat: AccountPrCategory
+            readonly settled: PromiseFulfilledResult<SingleSearchPayload>
+          } => entry.settled.status === 'fulfilled'
+        )
+        if (fulfilled.length === 0) {
+          const firstRejected = results.find(
+            (entry): entry is { readonly cat: AccountPrCategory; readonly settled: PromiseRejectedResult } =>
+              entry.settled.status === 'rejected'
+          )
+          throw firstRejected?.settled.reason ?? new Error('Failed to load GitHub pull request inbox')
+        }
+
+        const counts: Record<AccountPrCategory, number> = {
+          authored: 0,
+          review_requested: 0,
+          assigned: 0,
+          mentioned: 0
+        }
+        let viewer: { login?: string; avatarUrl?: string | null } | null = null
         const byKey = new Map<string, AccountPullRequestItem & { categories: AccountPrCategory[] }>()
-        const bucketList: Array<{ readonly cat: AccountPrCategory; readonly nodes?: unknown[] }> = [
-          { cat: 'review_requested', nodes: data.reviewRequested?.nodes },
-          { cat: 'authored', nodes: data.authored?.nodes },
-          { cat: 'assigned', nodes: data.assigned?.nodes },
-          { cat: 'mentioned', nodes: data.mentioned?.nodes }
-        ]
 
-        for (const bucket of bucketList) {
-          for (const rawNode of bucket.nodes ?? []) {
+        for (const entry of fulfilled) {
+          const data = entry.settled.value.data
+          if (!viewer && data?.viewer) viewer = data.viewer
+          counts[entry.cat] = data?.search?.issueCount ?? 0
+
+          for (const rawNode of data?.search?.nodes ?? []) {
             const node = rawNode as {
               id?: string
               number?: number
@@ -1902,7 +2075,7 @@ export function createGhCliGitHubAdapter(
               commits?: {
                 nodes?: Array<{
                   commit?: {
-                    statusCheckRollup?: { state?: string; contexts?: { totalCount?: number; nodes?: unknown[] } } | null
+                    statusCheckRollup?: { state?: string; contexts?: RawRollupContextsCounts } | null
                   }
                 }>
               }
@@ -1915,14 +2088,12 @@ export function createGhCliGitHubAdapter(
             const itemKey = `${nameWithOwner}#${number}`
             const existing = byKey.get(itemKey)
             if (existing) {
-              if (!existing.categories.includes(bucket.cat)) existing.categories.push(bucket.cat)
+              if (!existing.categories.includes(entry.cat)) existing.categories.push(entry.cat)
               continue
             }
 
             const rollup = node.commits?.nodes?.[0]?.commit?.statusCheckRollup
-            const checks = mapRawChecks(rollup?.contexts?.nodes)
-            const checkSummary = summarizePrChecks(checks)
-            const checksTotal = rollup?.contexts?.totalCount ?? checkSummary.checksTotal
+            const checkSummary = summarizeRollupCounts(rollup?.contexts)
 
             byKey.set(itemKey, {
               id: node.id ?? itemKey,
@@ -1948,29 +2119,28 @@ export function createGhCliGitHubAdapter(
               mergeStateStatus: node.mergeStateStatus ?? 'UNKNOWN',
               labels: mapRawLabels(node.labels?.nodes),
               requestedReviewers: mapRequestedReviewers(node.reviewRequests?.nodes),
-              checksState: normalizeRollupChecksState(rollup, { ...checkSummary, checksTotal }),
-              checksTotal,
+              checksState: normalizeRollupChecksState(rollup, checkSummary),
+              checksTotal: checkSummary.checksTotal,
               checksPassed: checkSummary.checksPassed,
               checksFailed: checkSummary.checksFailed,
               checksPending: checkSummary.checksPending,
-              categories: [bucket.cat]
+              categories: [entry.cat]
             })
           }
         }
 
-        const allItems = [...byKey.values()]
+        const allItems = [...byKey.values()].sort((a, b) => {
+          const left = sort === 'created' ? a.createdAt : a.updatedAt
+          const right = sort === 'created' ? b.createdAt : b.updatedAt
+          return right.localeCompare(left)
+        })
         const filteredItems = filter === 'all' ? allItems : allItems.filter((item) => item.categories.includes(filter))
 
         return {
-          viewerLogin: data.viewer?.login ?? null,
-          viewerAvatarUrl: data.viewer?.avatarUrl ?? null,
+          viewerLogin: viewer?.login ?? null,
+          viewerAvatarUrl: viewer?.avatarUrl ?? null,
           items: filteredItems,
-          counts: {
-            authored: data.authored?.issueCount ?? 0,
-            review_requested: data.reviewRequested?.issueCount ?? 0,
-            assigned: data.assigned?.issueCount ?? 0,
-            mentioned: data.mentioned?.issueCount ?? 0
-          }
+          counts
         }
       } catch (err) {
         mapAdapterError(err, 'Failed to load GitHub pull request inbox')
@@ -1983,7 +2153,7 @@ export function createGhCliGitHubAdapter(
       const host = settings.githubHost
 
       try {
-        const res = await cli.runGh(
+        const res = await runGhWithRetry(
           [
             'api',
             'graphql',
@@ -2258,7 +2428,7 @@ export function createGhCliGitHubAdapter(
       const q = buildIssueSearchString(input)
 
       try {
-        const res = await cli.runGh(
+        const res = await runGhWithRetry(
           ['api', 'graphql', '-f', `query=${ACCOUNT_ISSUES_QUERY}`, '-f', `q=${q}`, '-F', `limit=${limit}`],
           { host, signal, timeoutMs: 30_000 }
         )
@@ -2334,7 +2504,7 @@ export function createGhCliGitHubAdapter(
       assertValidOwnerRepo(owner, repo)
       const settings = await getSettings()
       try {
-        const res = await cli.runGh(
+        const res = await runGhWithRetry(
           [
             'api',
             'graphql',
