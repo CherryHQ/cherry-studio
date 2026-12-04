@@ -174,15 +174,23 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
 export async function fetchResolvedProviderModels(providerId: string): Promise<ListedModels<Model>> {
   try {
     logger.info('Fetching provider models via IPC', { providerId })
-    const { models: fetched, skippedModels } = await ipcApi.request('ai.provider.model.list', {
+    const {
+      models: fetched,
+      skippedModels,
+      isPartial
+    } = await ipcApi.request('ai.provider.model.list', {
       providerId,
       throwOnError: true
     })
     logger.info('Fetched provider models', { providerId, fetchedModelCount: fetched.length })
-    // Enrichment rebuilds the array, so the notice main reported alongside the
-    // models is carried onto the result.
+    // Enrichment rebuilds the array, so the notice and completeness flag main
+    // reported alongside the models are carried onto the result.
     const models = await enrichFetchedModels(providerId, fetched)
-    return skippedModels ? { models, skippedModels } : { models }
+    return {
+      models,
+      ...(skippedModels ? { skippedModels } : {}),
+      ...(isPartial ? { isPartial: true } : {})
+    }
   } catch (error) {
     logger.error('Failed to fetch and resolve provider models', {
       providerId,
