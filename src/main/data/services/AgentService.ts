@@ -87,7 +87,7 @@ type AgentCreateInput = Omit<AgentBase, 'model'> & {
   type: AgentType
   skillIds?: string[]
   channels?: AgentChannelDraft[]
-  localRuntime?: CreateLocalAgentBindingDto & { encryptedEnv?: string | null }
+  localRuntime?: CreateLocalAgentBindingDto & Pick<LocalAgentBindingPatch, 'encryptedEnv'>
 }
 
 interface EnsureBuiltinAgentInput extends BuiltinAgentDefaults {
@@ -922,7 +922,7 @@ export class AgentService {
       replaceAvatarImage?: boolean
       expected?: AgentUpdatePrecondition
       localAccount?: LocalAgentBindingPatch['account']
-      encryptedLocalEnv?: string | null
+      encryptedLocalEnv?: LocalAgentBindingPatch['encryptedEnv']
       expectedLocalProvider?: LocalAgentProviderPrecondition
     } = {}
   ): AgentEntity | null {
@@ -1276,7 +1276,7 @@ export class AgentService {
   restoreAgentTx(
     tx: DbOrTx,
     id: string,
-    launchSettings?: LocalAgentLaunchSettings & { encryptedEnv?: string | null }
+    launchSettings?: LocalAgentLaunchSettings & Pick<LocalAgentBindingPatch, 'encryptedEnv'>
   ): { agent: AgentEntity; restoredSessionIds: string[] } {
     const [target] = tx
       .select({

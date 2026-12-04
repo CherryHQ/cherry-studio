@@ -47,7 +47,16 @@ export function LocalAgentAdvancedSettings({
   detection?: LocalAgentDetection
   hasAgent: boolean
   restoring?: boolean
-  busyAction?: 'save' | 'check' | 'toggle' | 'install' | 'uninstall' | 'confirm-uninstall' | 'model' | 'terminal'
+  busyAction?:
+    | 'save'
+    | 'check'
+    | 'toggle'
+    | 'install'
+    | 'uninstall'
+    | 'confirm-uninstall'
+    | 'model'
+    | 'terminal'
+    | 'clear-authorization'
   pendingSelection?: string
   feedback?: ReactNode
   onClose: () => void

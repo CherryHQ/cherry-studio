@@ -1738,7 +1738,7 @@ export class AgentSessionRuntimeService extends BaseService {
         : undefined
     const generation = entry.connectionGeneration
     const contextId = connection?.contextId
-    if (native && contextId && generation) {
+    if (native && contextId && generation && connection.claimLocalContext?.(message.id) !== false) {
       const input: AgentRuntimeUserInput = {
         // oxlint-disable-next-line no-restricted-globals -- Native placement can mutate its submitted message.
         message: structuredClone(message),

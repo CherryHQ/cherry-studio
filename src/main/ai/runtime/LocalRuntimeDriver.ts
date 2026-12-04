@@ -1,7 +1,9 @@
 import type { RuntimeAccountAccess, RuntimeAccountResult } from '@cherrystudio/agent-runtime'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { authenticateViaCli, readCliAccount, resolveCliAuthCommand } from '@main/services/codeCli'
+import { assertLocalAgentAuthorized } from '@main/services/localAgentCredentials'
 import {
   getLocalAgentPreset,
   getLocalAgentProtocol,
@@ -15,7 +17,7 @@ import {
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
-import { resolveLocalLaunch, type LocalLaunchTarget } from '../agentSession/localContext'
+import { localBindingMatches, resolveLocalLaunch, type LocalLaunchTarget } from '../agentSession/localContext'
 import { prepareAgentSessionWorkspaceDirectory } from './agentSessionWorkspace'
 import { enrichLocalAgentModels } from './localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from './LocalAgentSessionRestoreError'
@@ -64,10 +66,11 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     if (!agent?.localRuntime?.enabled) throw new Error('Local agent is disabled')
     if (!session.workspace?.path) throw new Error('Session has no working directory')
   }
-  async connect(input: AgentRuntimeConnectInput) {
+  async connect(input: AgentRuntimeConnectInput): ReturnType<AgentSessionRuntimeDriver['connect']> {
     const session = agentSessionService.getById(input.sessionId)
     this.validateSession(session)
     const launch = resolveLocalLaunch(input.sessionId, input.agentId, input.branchHead)
+    assertLocalAgentAuthorized(launch?.target.encryptedEnv)
     const context = launch?.target.kind === 'resume' ? launch.target.context : undefined
     if (
       !launch ||
@@ -84,6 +87,13 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     await prepareAgentSessionWorkspaceDirectory(session)
     const { config, target } = launch
     const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
+    const launchStillCurrent = () => {
+      const binding = agentProviderService.getBinding(input.agentId)
+      assertLocalAgentAuthorized(binding?.encryptedEnv)
+      return localBindingMatches(target, binding, config.browserControl)
+    }
+    if (!launchStillCurrent()) return this.connect(input)
+
     const connect = (localTarget: LocalLaunchTarget) => {
       const saved = localTarget.kind === 'resume' ? localTarget.context : undefined
       return adapter.connect(
@@ -101,6 +111,7 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
       return await connect(target)
     } catch (error) {
       if (target.kind !== 'resume' || !(error instanceof LocalAgentSessionRestoreError)) throw error
+      if (!launchStillCurrent()) return this.connect(input)
       return connect({ ...target, kind: 'new', replaces: target.context })
     }
   }

@@ -29,7 +29,7 @@ import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@mai
 import { PathStaleVersionError } from '@main/utils/file'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import type { LocalAgentAccount, LocalAgentConfiguration } from '@shared/ai/localAgent'
+import { getLocalAgentProtocol, type LocalAgentConfiguration, type LocalAgentRuntime } from '@shared/ai/localAgent'
 import type { ProjectionNotification } from '@shared/ai/messageProjection'
 import { ErrorCode, isDataApiError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
@@ -47,7 +47,7 @@ const logger = loggerService.withContext('ipc/ai')
 function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
   draft: T,
   agentId?: string
-): T & { account?: LocalAgentAccount } {
+): T & Pick<LocalAgentRuntime, 'account' | 'authorizationStatus'> {
   if (!agentId) return draft
   const saved = agentProviderService.getBinding(agentId)
   if (
@@ -61,7 +61,12 @@ function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
   )
     return draft
 
-  return { ...draft, env: resolveLocalAgentCredentials(saved).env, account: saved.account }
+  return {
+    ...draft,
+    env: resolveLocalAgentCredentials(saved).env,
+    account: saved.account,
+    authorizationStatus: saved.authorizationStatus
+  }
 }
 
 async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
@@ -326,8 +331,19 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.codebuddy_web.stop': () => application.get('CodeBuddyWebUiService').stop(),
   'ai.local_agents.open_terminal': ({ agentId, ...config }) =>
     openLocalAgentTerminal(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.check': ({ agentId, ...config }) => checkLocalAgent(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.models': ({ agentId, ...config }) => listLocalAgentModels(resolveLocalAgentRequest(config, agentId)),
+  'ai.local_agents.check': async ({ agentId, ...config }) => {
+    const resolved = resolveLocalAgentRequest(config, agentId)
+    if (resolved.authorizationStatus !== 'cleared') return checkLocalAgent(resolved)
+    // ACP initialize can advertise sign-in methods without creating a session.
+    const protocolInfo =
+      getLocalAgentProtocol(resolved.presetId) === 'acp' ? (await checkLocalAgent(resolved)).protocolInfo : undefined
+    return { ok: false, status: 'authentication-required', protocolInfo }
+  },
+  'ai.local_agents.models': async ({ agentId, ...config }) => {
+    const resolved = resolveLocalAgentRequest(config, agentId)
+    if (resolved.authorizationStatus === 'cleared') throw new IpcError('authentication-required')
+    return listLocalAgentModels(resolved)
+  },
   'ai.local_agents.subscription_usage': ({ agentId, sessionId }) =>
     application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId),
   'ai.local_agents.read_account': ({ agentId, ...config }) =>
@@ -338,6 +354,16 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       .authenticate(requestId, config, methodId, { secret, provider }, senderId, agentId),
   'ai.local_agents.cancel_auth': ({ requestId }, { senderId }) =>
     application.get('LocalAgentAuthService').cancel(requestId, senderId),
+  'ai.local_agents.confirm_cli_login': ({ agentId, providerId }) =>
+    application.get('LocalAgentAuthService').confirmCliLogin(agentId, providerId),
+  'ai.local_agents.clear_authorization': async ({ providerId }, { senderId }) => {
+    const sender = senderWebContents(senderId)
+    if (!sender || senderId === null) throw new Error('Clearing local Agent authorization requires a window')
+    const result = agentProviderService.clearAuthorization(providerId)
+    if (!result) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, 'Local Agent connection not found')
+    agentService.notifyReadModelChange(result.agentIds, 'projection')
+    return { cleared: result.cleared }
+  },
   'ai.local_agents.respond_auth_consent': async ({ requestId, promptId, decision }, { senderId }) =>
     application.get('LocalAgentAuthService').respondToBrowserConsent(requestId, promptId, decision, senderId),
   'ai.local_agents.select_model': ({ agentId, nativeModel, ...selection }) =>

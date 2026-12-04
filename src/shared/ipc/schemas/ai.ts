@@ -707,6 +707,14 @@ export const aiRequestSchemas = {
     output: LocalAgentAccountSchema.optional()
   }),
   'ai.local_agents.cancel_auth': defineRoute({ input: z.strictObject({ requestId: z.uuid() }), output: z.void() }),
+  'ai.local_agents.confirm_cli_login': defineRoute({
+    input: z.strictObject({ agentId: z.string().min(1), providerId: z.string().min(1) }),
+    output: z.boolean()
+  }),
+  'ai.local_agents.clear_authorization': defineRoute({
+    input: z.strictObject({ providerId: z.string().min(1) }),
+    output: z.object({ cleared: z.boolean() })
+  }),
   'ai.local_agents.respond_auth_consent': defineRoute({
     input: z.strictObject({ requestId: z.uuid(), promptId: z.uuid(), decision: z.enum(['accept', 'decline']) }),
     output: z.void()

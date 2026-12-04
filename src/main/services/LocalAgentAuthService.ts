@@ -10,10 +10,9 @@ import type {
   SubscriptionUsageResult
 } from '@cherrystudio/agent-runtime'
 import { minimaxCli } from '@cherrystudio/agent-runtime-minimax-acp/cli'
-import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentProviderService, CLI_MANAGED_AUTHORIZATION } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { resolveLocalSessionBinding } from '@main/ai/agentSession/localContext'
 import { resolveLocalRuntimeAccount } from '@main/ai/runtime/LocalRuntimeDriver'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import {
@@ -72,6 +71,38 @@ export class LocalAgentAuthService extends BaseService {
   private readonly usageRequests = new Map<string, Promise<SubscriptionUsageResult>>()
   private readonly accountGenerations = new Map<string, number>()
   private readonly pending = new Map<string, AuthAttempt>()
+
+  async confirmCliLogin(agentId: string, providerId: string): Promise<boolean> {
+    const saved = agentProviderService.getBinding(agentId)
+    if (
+      saved?.providerId !== providerId ||
+      saved.encryptedEnv !== null ||
+      !getLocalAgentPreset(saved.presetId)?.loginArgs ||
+      !agentService.agentExists(agentId)
+    )
+      return false
+    const config = resolveLocalAgentCredentials(saved)
+    const owner = credentialOwner(config)
+    if ([...this.pending.values()].some((attempt) => attempt.owner === owner)) return false
+    const generation = this.accountGenerations.get(owner)
+    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(10_000)])
+    const access = await resolveLocalRuntimeAccount(config)
+    const status = await access.readAccount?.(signal).catch(() => undefined)
+    if (signal.aborted || status?.status !== 'signed-in' || generation !== this.accountGenerations.get(owner))
+      return false
+    const identity = accountId(status)
+    const updated = agentService.updateAgent(
+      agentId,
+      {},
+      {
+        localAccount: { methodId: 'terminal', ...(identity && { accountId: identity }) },
+        encryptedLocalEnv: CLI_MANAGED_AUTHORIZATION,
+        expectedLocalProvider: saved
+      }
+    )
+    if (updated) this.bumpAccountGeneration(owner)
+    return Boolean(updated)
+  }
 
   async authenticate(
     requestId: string,
@@ -133,17 +164,27 @@ export class LocalAgentAuthService extends BaseService {
         ...(identity && { accountId: identity })
       }
       if (agentId && resolved) {
-        const { encryptedEnv, ...localRuntime } = protectLocalAgentEnvironment(
-          { env, clearEnvironment: [...clearEnvironment] },
-          agentId
+        const submittedEnv = Object.fromEntries(
+          Object.entries(env).filter(
+            ([key]) => !isSensitiveKey(key) || (fields.includes(key) && Object.hasOwn(draft.env, key))
+          )
+        )
+        const {
+          encryptedEnv,
+          account: localAccount,
+          ...localRuntime
+        } = protectLocalAgentEnvironment(
+          { env: submittedEnv, clearEnvironment: [...clearEnvironment], account: confirmation },
+          agentId,
+          true
         )
         const updated = agentService.updateAgent(
           agentId,
           { localRuntime },
           {
-            localAccount: confirmation,
+            localAccount,
             encryptedLocalEnv: encryptedEnv,
-            expectedLocalProvider: { providerId: resolved.providerId, encryptedEnv: resolved.encryptedEnv }
+            expectedLocalProvider: resolved
           }
         )
         if (!updated) throw new Error('Local agent is unavailable')
@@ -254,19 +295,19 @@ export class LocalAgentAuthService extends BaseService {
   async readSubscriptionUsage(agentId: string, sessionId?: string): Promise<SubscriptionUsageResult> {
     const resolveBinding = () => {
       if (!agentService.agentExists(agentId)) return undefined
-      if (!sessionId) {
-        const saved = agentProviderService.getBinding(agentId)
-        return saved && resolveLocalAgentCredentials(saved)
-      }
-      if (agentSessionService.getById(sessionId)?.agentId !== agentId) return undefined
-      const persisted = resolveLocalSessionBinding(sessionId, agentId)
-      if (!persisted) return undefined
-      const live = application.get('AgentSessionRuntimeService').getConnectedLocalRuntime(sessionId)
-      if (!live) return persisted
-      return live.providerId === persisted.providerId ? live : undefined
+      const saved = agentProviderService.getBinding(agentId)
+      if (!saved || (sessionId && !saved.enabled)) return undefined
+      if (sessionId && agentSessionService.getById(sessionId)?.agentId !== agentId) return undefined
+      const live = sessionId
+        ? application.get('AgentSessionRuntimeService').getConnectedLocalRuntime(sessionId)
+        : undefined
+      if (live && live.providerId !== saved.providerId) return undefined
+      return saved
     }
-    const config = resolveBinding()
-    if (!config || config.sourceModelViaGateway) return { status: 'unsupported' }
+    const saved = resolveBinding()
+    if (!saved || saved.sourceModelViaGateway) return { status: 'unsupported' }
+    if (saved.encryptedEnv === null) return { status: 'unavailable' }
+    const config = resolveLocalAgentCredentials(saved)
     const sessionModel = () =>
       sessionId
         ? application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId).info?.activeModel?.id
@@ -279,7 +320,7 @@ export class LocalAgentAuthService extends BaseService {
       return { status: 'unavailable' }
     const generation = this.accountGenerations.get(owner)
     const routeKey = subscriptionRouteKey(config, activeModel)
-    const key = JSON.stringify([routeKey, generation, sessionId])
+    const key = JSON.stringify([routeKey, generation, sessionId, saved.providerUpdatedAt])
     const existing = this.usageRequests.get(key)
     if (existing) return existing
 
@@ -301,8 +342,10 @@ export class LocalAgentAuthService extends BaseService {
           generation !== this.accountGenerations.get(owner) ||
           !current ||
           current.sourceModelViaGateway ||
+          saved.encryptedEnv !== current.encryptedEnv ||
+          saved.providerUpdatedAt !== current.providerUpdatedAt ||
           (current.presetId === minimaxCli.id && !currentModel) ||
-          subscriptionRouteKey(current, currentModel) !== routeKey
+          subscriptionRouteKey(resolveLocalAgentCredentials(current), currentModel) !== routeKey
         )
           return { status: 'unavailable' }
         return result

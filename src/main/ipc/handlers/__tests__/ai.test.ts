@@ -1,6 +1,10 @@
+import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { APICallError, RetryError } from 'ai'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { agentProviderAuthorizationTable, agentProviderTable } from '@data/db/schemas/agentProvider'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
@@ -12,7 +16,6 @@ import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 const {
-  appGetMock,
   agentSessionMessageService,
   agentSessionService,
   fileEntryService,
@@ -23,7 +26,6 @@ const {
   createBuiltinSupportSession,
   openRequestPath
 } = vi.hoisted(() => ({
-  appGetMock: vi.fn(),
   agentSessionMessageService: {
     getSessionMessage: vi.fn(),
     getSessionToolOutput: vi.fn(),
@@ -38,7 +40,6 @@ const {
   createBuiltinSupportSession: vi.fn(),
   openRequestPath: vi.fn()
 }))
-vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
@@ -131,33 +132,21 @@ beforeEach(() => {
     ext: 'txt'
   })
   windowManager.getWindow.mockReturnValue({ webContents: fakeWebContents })
-  appGetMock.mockImplementation((name: string) => {
-    switch (name) {
-      case 'AiService':
-        return aiService
-      case 'AiStreamManager':
-        return aiStreamManager
-      case 'ClaudeCodeWarmQueryManager':
-        return claudeCodeWarmQueryManager
-      case 'AgentSessionRuntimeService':
-        return agentSessionRuntimeService
-      case 'AgentLifecycleService':
-        return agentLifecycleService
-      case 'ClaudeCodeTraceBridgeService':
-        return claudeCodeTraceBridgeService
-      case 'AgentJobsService':
-        return agentJobsService
-      case 'WindowManager':
-        return windowManager
-      case 'FileManager':
-        return fileManager
-      case 'IpcApiService':
-        return ipcApiService
-      default:
-        throw new Error(`Unexpected application.get(${name})`)
-    }
-  })
+  const services = {
+    AiService: aiService,
+    AiStreamManager: aiStreamManager,
+    ClaudeCodeWarmQueryManager: claudeCodeWarmQueryManager,
+    AgentSessionRuntimeService: agentSessionRuntimeService,
+    AgentLifecycleService: agentLifecycleService,
+    ClaudeCodeTraceBridgeService: claudeCodeTraceBridgeService,
+    AgentJobsService: agentJobsService,
+    WindowManager: windowManager,
+    FileManager: fileManager,
+    IpcApiService: ipcApiService
+  }
+  for (const [name, service] of Object.entries(services)) MockApplicationUtils.setService(name, service)
 })
+afterEach(() => MockApplicationUtils.resetServices())
 
 // AI handlers act on provider/model capabilities, not the caller's window, so they
 // ignore IpcContext — pass a stable stub.
@@ -881,6 +870,24 @@ describe('aiHandlers — agent sessions & tasks', () => {
 
     expect(aiService.respondToolApproval).toHaveBeenCalledWith(payload, undefined)
     expect(windowManager.getWindow).not.toHaveBeenCalled()
+  })
+})
+
+describe('aiHandlers — local Agent authorization', () => {
+  const dbh = setupTestDatabase()
+
+  it('rejects unmanaged senders without clearing the stored authorization', async () => {
+    const { id: providerId } = dbh.db.insert(agentProviderTable).values({ presetId: 'codex' }).returning().get()
+    const encryptedEnv = 'c2VhbGVk'
+    dbh.db.insert(agentProviderAuthorizationTable).values({ providerId, encryptedEnv }).run()
+    windowManager.getWindow.mockReturnValue(undefined)
+
+    for (const senderId of [null, 'unmanaged']) {
+      await expect(aiHandlers['ai.local_agents.clear_authorization']({ providerId }, { senderId })).rejects.toThrow(
+        'Clearing local Agent authorization requires a window'
+      )
+    }
+    expect(agentProviderService.getProviderConfiguration(providerId)?.encryptedEnv).toBe(encryptedEnv)
   })
 })
 

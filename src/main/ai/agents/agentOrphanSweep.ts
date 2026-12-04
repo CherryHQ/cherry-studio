@@ -9,6 +9,7 @@ import type {
   AgentSessionContextRuntimeMeta
 } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { loggerService } from '@logger'
 import { listEntries, reclaimStale } from '@main/ai/runtime/orphanSessionReclaim'
@@ -62,7 +63,9 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
     return { removed: [], failedDrivers: [] }
   }
 
-  const db = application.get('DbService').getDb()
+  const dbService = application.get('DbService')
+  dbService.withWriteTx((tx) => agentProviderService.pruneUnreferencedTx(tx))
+  const db = dbService.getDb()
   const options: OrphanSessionReclaimOptions = { freshnessGateMs: FRESHNESS_GATE_MS, now: Date.now() }
   const agentsRoot = application.getPath('feature.agents.data')
   const workspacesRoot = application.getPath('feature.agents.system_workspaces')

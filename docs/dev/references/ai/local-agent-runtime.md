@@ -30,16 +30,21 @@ sources:
   - packages/agent-runtime-kiro-acp/src
   - packages/agent-runtime-vibe-acp/src
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
+  - src/main/ai/agentSession/localContext.ts
+  - src/main/ai/agents/agentOrphanSweep.ts
   - src/main/data/services/AgentProviderService.ts
   - src/main/data/db/schemas/agentProvider.ts
   - src/main/services/codeCli
   - src/main/services/LocalAgentAuthService.ts
   - src/main/services/localAgentCredentials.ts
+  - src/main/ipc/handlers/ai.ts
+  - src/shared/ipc/schemas/ai.ts
   - src/main/ai/mcp/LocalAgentMcpBridgeService.ts
   - src/main/services/deepSeekHarness
   - src/main/services/OpenClawService.ts
   - src/main/features/apiGateway/proxyStream.ts
   - src/renderer/pages/code/components/LocalAgentDirectory.tsx
+  - src/renderer/pages/code/components/LocalAgentLogin.tsx
   - src/renderer/pages/code/CodeCliPage.tsx
 ---
 
@@ -81,18 +86,34 @@ are preserved.
   Presets supply the protocol and launch defaults. A custom executable uses ACP. The Agent read
   model exposes the binding as `localRuntime`. Discovery, checks and session
   capability reads use IpcApi.
-- The local settings and login commands encrypt credential environment values
-  before writing them. Agent DataApi reads expose ordinary overrides. Saving a
-  model or other binding policy uses the existing Agent DataApi.
+- A provider has at most one `agent_provider_authorization` row, separate from
+  its connection identity. No row permits ordinary CLI authentication. A row
+  with ciphertext supplies the current Cherry-managed protected environment. A
+  row with `NULL` ciphertext means authorization was cleared. Agent DataApi
+  reads expose ordinary overrides and authorization status. Saving a model or
+  other binding policy uses the existing Agent DataApi.
+- **Clear saved credentials for this connection** in Agent Services affects
+  every Agent sharing that provider. The command clears the protected
+  environment saved by Cherry Studio and retains the connection, bindings and
+  CLI sign-in. The next input, startup or resume that needs authorization
+  requires sign-in or configuration again. Settings also blocks model discovery
+  and reports that sign-in or configuration is required when checking the
+  connection. A turn already executing can finish.
 - A session context records its provider directly in `agent_session_context.local_provider_id`.
   A new context uses the current Agent binding. Changing the launch target creates a new
   provider, and switching a Session's provider binding or Agent runtime opens a fresh context
   on the next turn with reference-history handoff (`handoff_cutoff_message_id`) from the
-  selected branch, superseding the prior context once confirmed. Signing in updates the
-  existing provider. Resuming an unchanged active context uses the current credentials of
+  selected branch, superseding the prior context once confirmed. Compatible sign-in
+  and credential rotation update the existing connection. An incompatible account
+  creates a new connection and follows the same history handoff. Resuming an unchanged
+  active context uses the current credentials of
   its provider. If the adapter confirms that the native thread cannot be restored, the next
   message continues in a replacement thread with reference history from the selected Cherry
   conversation branch.
+- Multiple Agents can share a provider while keeping independent binding policies.
+  Binding changes and the existing orphan sweep use the same prune operation.
+  The last binding's removal clears any retained authorization. The connection
+  stays while a context references it and is removed after its last reference is gone.
 - `AgentSessionRuntimeService` owns scheduling, approvals, persistence and disposal.
   Session opening, connection checks and model discovery use the same adapter
   table in `LocalRuntimeDriver`. The table loads the ACP, Cursor, Claude Code or
@@ -416,7 +437,7 @@ Antigravity uses a successful authenticated live session as its sign-in signal.
 
 The sign-in dialog offers the runtime's supported CLI and ACP flows, then
 refreshes the catalog on success. The CLI owns its native credentials. Cherry
-saves environment overrides explicitly entered for the selected Agent. A
+saves protected environment overrides explicitly entered for the selected connection. A
 credential that belongs to a model provider is configured through that provider.
 Qoder and Qoder CN each use their own installation and account.
 TRAE CN signs in through `traecli login`. TRAE CLI 2.0 requires the TRAE
@@ -424,6 +445,9 @@ Enterprise Flagship plan. Copilot, Command Code, and Auggie use their native
 terminal login commands. MiniMax waits for `mcode login` to complete. Vibe
 checks the active credential through its ACP status operation. ZCode signs in
 through the native CLI selected by the bridge.
+For a cleared connection with an account probe, choose **Confirm CLI sign-in**
+after signing in through the terminal. A successful probe restores CLI-managed
+authorization for the connection.
 Antigravity can sign in from the terminal with `agy acp --login` and reuses the
 CLI's saved credentials in ACP sessions. Explicit overrides retain their command.
 

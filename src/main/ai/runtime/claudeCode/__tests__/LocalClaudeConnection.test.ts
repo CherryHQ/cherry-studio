@@ -17,12 +17,12 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { resolveLocalLaunch } from '@main/ai/agentSession/localContext'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { LocalPermissionOptionsSchema, type LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
 import type * as BrowserBridgeModule from '../../../mcp/localAgentBrowserBridge'
-import { localLaunch } from '../../__tests__/fixtures/localLaunch'
 import type { AgentRuntimeEvent } from '../../types'
 import { LocalClaudeConnection } from '../LocalClaudeConnection'
 import type * as ClaudeLaunchModule from '../localClaudeLaunch'
@@ -148,8 +148,8 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
     .insert(agentTable)
     .values({ id: agentId, type: 'local', name: 'Claude', instructions: '', orderKey: 'a0' })
     .run()
-  const runtime = agentProviderService.setBindingTx(db.db, agentId, config)
-  const launch = localLaunch(runtime, runtime.providerId)
+  agentProviderService.setBindingTx(db.db, agentId, config)
+  const launch = resolveLocalLaunch(sessionId, agentId)!
   const connection = new LocalClaudeConnection(
     { sessionId, agentId, modelId: 'runtime:agent', localTarget: launch.target },
     launch.config

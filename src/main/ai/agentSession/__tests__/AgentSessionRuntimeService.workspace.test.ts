@@ -6,10 +6,12 @@ import { fileURLToPath } from 'node:url'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { safeStorage } from 'electron'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentProviderAuthorizationTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
@@ -23,7 +25,9 @@ import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeConnection, AgentRuntimeEvent } from '@main/ai/runtime/types'
+import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { protectLocalAgentEnvironment } from '@main/services/localAgentCredentials'
 import type * as ShellEnv from '@main/utils/shellEnv'
 import { AGENT_SESSION_COMPACTION_CACHE_KEY } from '@shared/ai/agentSessionCompaction'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
@@ -169,6 +173,35 @@ async function readAcpRequests(file = 'wire.jsonl'): Promise<
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line))
+}
+
+async function sendLocalFixtureTurn(text: string) {
+  const userMessage = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text }] } }
+  })
+  const assistant = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const turn = service.beginTurn({
+    sessionId: 'session',
+    topicId: buildAgentSessionTopicId('session'),
+    agentId: 'agent',
+    agentType: 'local',
+    modelId: 'runtime:agent',
+    assistantMessageId: assistant.id,
+    userMessage
+  })
+  const { stream } = service.openTurnStream({
+    sessionId: 'session',
+    turnId: turn.turnId,
+    signal: turn.abortController.signal
+  })
+  for await (const event of stream) {
+    if (event.type === 'error') throw event.error
+  }
+  service.markTurnTerminal('session', 'success', turn.turnId)
 }
 
 it('opens ACP only when the conversation becomes interactive and shares the connection with the first prompt', async () => {
@@ -771,6 +804,47 @@ it('switches a claimed ACP session to the new provider via fresh handoff after i
   await service.closeSession(fresh.id)
 })
 
+it.each([
+  { accountId: 'work', profileRef: 'default-profile' },
+  { accountId: 'personal', profileRef: 'another-profile' }
+])('hands off existing history once after switching to $accountId / $profileRef', async (identity) => {
+  setup('acp')
+  const account = { methodId: 'oauth', accountId: 'personal', profileRef: 'default-profile' }
+  agentProviderService.setBindingTx(dbh.db, 'agent', { account })
+  await service.refreshSessionCommands('session')
+  expect(resolveLocalContext('session')).toBeUndefined()
+  const message = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first' }] } }
+  })
+  await connections[0].send({ message })
+  const original = resolveLocalContext('session')!
+  expect(original.context.nativeThreadId).toBe('native-session')
+  await service.closeSession('session')
+
+  const next = agentProviderService.setBindingTx(
+    dbh.db,
+    'agent',
+    { account: { ...account, ...identity } },
+    agentProviderService.getBinding('agent')
+  )
+  expect(next.providerId).not.toBe(original.providerId)
+  await service.refreshSessionCommands('session')
+  expect(service.getLocalSessionView('session').providerId).toBe(next.providerId)
+  expect((await readAcpRequests()).filter(({ method }) => method === 'session/load')).toHaveLength(0)
+  expect((await readAcpRequests()).filter(({ method }) => method === 'session/new')).toHaveLength(2)
+
+  await sendLocalFixtureTurn('second')
+  const switched = resolveLocalContext('session')!
+  expect(switched.providerId).toBe(next.providerId)
+  expect(switched.context.id).not.toBe(original.context.id)
+
+  await sendLocalFixtureTurn('third')
+  const prompts = (await readAcpRequests()).filter(({ method }) => method === 'session/prompt')
+  expect(prompts[1].params.prompt?.map(({ text }) => text).join(' ')).toContain('first')
+  expect(prompts[2].params.prompt?.map(({ text }) => text)).toEqual(['third'])
+})
+
 it('replaces an unclaimed ACP warmup when the Agent provider changes during startup', async () => {
   setup('acp', true)
   const opening = service.refreshSessionCommands('session')
@@ -794,33 +868,152 @@ it('replaces an unclaimed ACP warmup when the Agent provider changes during star
   expect(resolveLocalContext('session')?.providerId).toBe(next.providerId)
 })
 
-it('reopens the original native thread when the provider login changes', async () => {
+it('reopens the same native thread after shared credential rotation, clearing and re-login', async () => {
+  vi.spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(true)
+  vi.spyOn(safeStorage, 'getSelectedStorageBackend').mockReturnValue('gnome_libsecret')
+  vi.spyOn(safeStorage, 'encryptString').mockImplementation((value) => Buffer.from(value).reverse())
+  vi.spyOn(safeStorage, 'decryptString').mockImplementation((value) => Buffer.from(value).reverse().toString())
   setup('acp')
-  agentProviderService.setBindingTx(dbh.db, 'agent', { account: { methodId: 'oauth', accountId: 'first' } })
-  const message = agentSessionMessageService.saveMessage({
+  const account = { methodId: 'oauth', accountId: 'same-account' }
+  function saveCredential(secret?: string) {
+    const env = agentProviderService.getBinding('agent')!.env
+    const { encryptedEnv } = protectLocalAgentEnvironment(
+      secret ? { env: { ...env, TEST_API_KEY: secret } } : { clearEnvironment: ['TEST_API_KEY'] },
+      'agent'
+    )
+    return agentService.updateAgent('agent', {}, { encryptedLocalEnv: encryptedEnv })
+  }
+  const { providerId } = agentProviderService.setBindingTx(dbh.db, 'agent', { account })
+  saveCredential('old-fixture-key')
+  const shared = agentService.createAgentWithId('shared-agent', {
+    type: 'local',
+    name: 'Shared',
+    model: null,
+    localRuntime: { providerId, enabled: true }
+  })
+  const cold = agentSessionService.create({
+    agentId: shared.id,
+    name: 'Cold',
+    workspace: { type: 'user', workspaceId: 'B' }
+  })
+  const remembered = agentSessionMessageService.saveMessage({
     sessionId: 'session',
-    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first' }] } }
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'existing history' }] } }
   })
   const launch = resolveLocalLaunch('session', 'agent')!
-  const seeded = localContext('session', 'agent', message.id, launch.target, undefined, 'native-session')!
+  const seeded = localContext('session', 'agent', remembered.id, launch.target, undefined, 'native-session')!
   agentSessionContextService.confirmNativeAdmission(seeded.id)
-  const original = resolveLocalContext('session')!
   await service.refreshSessionCommands('session')
+  expect(connections[0].localRuntime?.env.TEST_API_KEY).toBe('old-fixture-key')
 
-  const updated = agentProviderService.setBindingTx(dbh.db, 'agent', {
-    account: { methodId: 'oauth', accountId: 'second' }
-  })
-  expect(updated.providerId).toBe(original.providerId)
+  expect(saveCredential('rotated-fixture-key')?.localRuntime).toMatchObject({ providerId, account })
+  expect(connections[0].claimLocalContext?.(remembered.id)).toBe(false)
   await service.refreshSessionCommands('session')
+  expect(connections[1].localRuntime?.env.TEST_API_KEY).toBe('rotated-fixture-key')
+  await sendLocalFixtureTurn('after rotation')
+  const afterRotation = await readAcpRequests()
+  expect(
+    afterRotation
+      .filter(({ method }) => method === 'session/prompt')
+      .map(({ params }) => params.prompt?.map(({ text }) => text))
+  ).toEqual([['after rotation']])
 
+  saveCredential()
+  expect(agentProviderService.getBinding(shared.id)?.encryptedEnv).toBeNull()
+  for (const id of ['session', cold.id]) {
+    await expect(service.refreshSessionCommands(id)).rejects.toMatchObject({
+      name: 'AuthenticationError',
+      message: expect.stringMatching(/^Authentication required\b/),
+      code: 'authentication-required'
+    })
+    expect(service.getLocalSessionView(id)).toMatchObject({ info: null, providerId })
+  }
+  await service.closeSession('session')
+  await expect(service.refreshSessionCommands('session')).rejects.toHaveProperty('code', 'authentication-required')
+  expect(await readAcpRequests()).toEqual(afterRotation)
+  expect(agentSessionMessageService.getSessionMessage('session', remembered.id).data.parts).toEqual([
+    { type: 'text', text: 'existing history' }
+  ])
+  expect(resolveLocalContext('session')?.context.id).toBe(seeded.id)
+
+  expect(saveCredential('renewed-fixture-key')?.localRuntime?.providerId).toBe(providerId)
+  await service.refreshSessionCommands('session')
+  expect(connections[2].localRuntime?.env.TEST_API_KEY).toBe('renewed-fixture-key')
   const requests = await readAcpRequests()
   expect(requests.filter(({ method }) => method === 'session/new')).toHaveLength(0)
   expect(requests.filter(({ method }) => method === 'session/load').map(({ params }) => params.sessionId)).toEqual([
-    original.context.nativeThreadId,
-    original.context.nativeThreadId
+    'native-session',
+    'native-session',
+    'native-session'
   ])
-  expect(resolveLocalContext('session')?.context.id).toBe(original.context.id)
-  expect(connections.at(-1)?.localRuntime?.account?.accountId).toBe('second')
+  expect(resolveLocalContext('session')?.context.id).toBe(seeded.id)
+  await service.closeSession(cold.id)
+})
+
+it('keeps follow-up input off the streaming connection after its authorization is cleared', async () => {
+  setup('acp', false, 'rich-cancel')
+  const { providerId } = agentProviderService.getBinding('agent')!
+  vi.spyOn(safeStorage, 'decryptString').mockReturnValue(JSON.stringify({ TEST_API_KEY: 'old-fixture-key' }))
+  dbh.db.insert(agentProviderAuthorizationTable).values({ providerId, encryptedEnv: 'fixture-envelope' }).run()
+  const nextTurn = Promise.withResolvers<StartRuntimeTurnInput>()
+  MockApplicationUtils.setService('AiStreamManager', { startRuntimeTurn: nextTurn.resolve })
+
+  const userMessage = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first prompt' }] } }
+  })
+  const assistant = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const turn = service.beginTurn({
+    sessionId: 'session',
+    topicId: buildAgentSessionTopicId('session'),
+    agentId: 'agent',
+    agentType: 'local',
+    modelId: 'runtime:agent',
+    assistantMessageId: assistant.id,
+    userMessage
+  })
+  const { stream } = service.openTurnStream({
+    sessionId: 'session',
+    turnId: turn.turnId,
+    signal: turn.abortController.signal
+  })
+  await vi.waitFor(() => expect(events.some(({ type }) => type === 'message.parts')).toBe(true))
+  const connection = connections[0]
+  const submit = vi.fn()
+  vi.spyOn(connection, 'threadInput', 'get').mockReturnValue({ followUp: { persistence: 'volatile', submit } })
+  expect(agentProviderService.clearAuthorization(providerId)?.cleared).toBe(true)
+  const followup = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'after clearing' }] } }
+  })
+  service.enqueueUserMessage('session', followup, { followUp: true })
+  expect(submit).not.toHaveBeenCalled()
+
+  const nativeEvents = connection.events as unknown as { push: (event: AgentRuntimeEvent) => void }
+  nativeEvents.push({ type: 'turn-complete' })
+  for await (const event of stream) {
+    if (event.type === 'error') throw event.error
+  }
+  service.markTurnTerminal('session', 'success', turn.turnId)
+
+  const next = await nextTurn.promise
+  expect(next.taskIds).toEqual([followup.id])
+  const runtime = next.request.runtime
+  if (runtime?.kind !== 'agent-session') throw new Error('Expected a runtime turn')
+  const queued = service.openTurnStream({
+    sessionId: 'session',
+    turnId: runtime.turnId,
+    signal: next.abortController!.signal
+  })
+  const errors: unknown[] = []
+  for await (const event of queued.stream) {
+    if (event.type === 'error') errors.push(event.error)
+  }
+  expect(errors).toEqual([expect.objectContaining({ code: 'authentication-required' })])
+  expect((await readAcpRequests()).filter(({ method }) => method === 'session/prompt')).toHaveLength(1)
 })
 
 it.each([
