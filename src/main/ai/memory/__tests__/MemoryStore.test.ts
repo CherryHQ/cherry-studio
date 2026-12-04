@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
 import * as fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -172,7 +172,9 @@ describe('structured memory disk protection', () => {
       serializeMemoryEntries([entry, { ...entry, id: 'unrelated', status: 'active', text: 'New fact', sources: [] }])
     )
     await writeFile(path.join(root, target), current)
-    const original = await createMemoryBackup(backups, [{ path: target, before, after: current }], 'controlled')
+    const original = await createMemoryBackup(backups, [], 'controlled', {
+      confirmed: [{ path: target, before, after: current }]
+    })
     const preview = (await store.previewRecovery(caller))!
     const write = memoryFiles.writeMemoryBytes
     const fail = vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (...args) => {
@@ -291,14 +293,14 @@ describe('structured memory disk protection', () => {
           })
     const current = encode(entry)
     await writeFile(path.join(root, 'MEMORY.md'), current)
-    await createMemoryBackup(
-      backups,
-      [{ path: 'MEMORY.md', before: Buffer.from(original), after: Buffer.from(current) }],
-      'controlled'
-    )
+    await createMemoryBackup(backups, [], 'controlled', {
+      confirmed: [{ path: 'MEMORY.md', before: Buffer.from(original), after: Buffer.from(current) }]
+    })
     const preview = await store.previewRecovery(caller)
     expect(preview!.files.every((file) => file.conflict)).toBe(true)
-    await expect(store.recover(caller, preview!.token, approve)).rejects.toMatchObject({ code: 'conflict' })
+    const approval = vi.fn(approve)
+    await expect(store.recover(caller, preview!.token, approval)).rejects.toMatchObject({ code: 'conflict' })
+    expect(approval).not.toHaveBeenCalled()
     expect(await readFile(path.join(root, 'MEMORY.md'), 'utf8')).toBe(current)
   })
 
@@ -403,10 +405,10 @@ describe('memory save contract', () => {
           return result
         })
       } else {
-        const original = memoryBackups.saveMemoryBackup
-        vi.spyOn(memoryBackups, 'saveMemoryBackup').mockImplementation(async (...args) => {
-          await original(...args)
-          invalidate()
+        const write = memoryFiles.writeMemoryBytes
+        vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (...args) => {
+          await write(...args)
+          if (args[0] === backups) invalidate()
         })
       }
       await expect(
@@ -513,9 +515,9 @@ describe('memory save contract', () => {
 
   it('leaves the target intact when the pre-change backup cannot be written', async () => {
     const originalWrite = memoryFiles.writeMemoryBytes
-    vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (directory, relative, bytes) => {
+    vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (directory, ...args) => {
       if (directory === backups) throw new Error('Injected backup failure')
-      await originalWrite(directory, relative, bytes)
+      await originalWrite(directory, ...args)
     })
     await expect(save('MEMORY.md', 'Must not appear')).rejects.toThrow('Injected backup failure')
     expect(await readFile(path.join(root, 'MEMORY.md'), 'utf8')).toBe('')
@@ -523,8 +525,8 @@ describe('memory save contract', () => {
 
   it('reports a replacement that succeeded before the write returned an error', async () => {
     const originalWrite = memoryFiles.writeMemoryBytes
-    vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (directory, relative, bytes) => {
-      await originalWrite(directory, relative, bytes)
+    vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (directory, ...args) => {
+      await originalWrite(directory, ...args)
       if (directory === root) throw new Error('Injected uncertain outcome')
     })
     const result = await save('MEMORY.md', 'Actually saved')
@@ -542,9 +544,9 @@ describe('limits, access, and recovery', () => {
   it('rechecks approval revocation at the final replacement boundary', async () => {
     let approved = true
     const originalWrite = memoryFiles.writeMemoryBytes
-    vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (directory, relative, bytes, assertCurrent) => {
+    vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (directory, ...args) => {
       if (directory === root) approved = false
-      await originalWrite(directory, relative, bytes, assertCurrent)
+      await originalWrite(directory, ...args)
     })
     const read = await store.read(caller, 'MEMORY.md')
     const result = await store.commit(
@@ -693,9 +695,9 @@ describe('limits, access, and recovery', () => {
       }
     }
     const originalWrite = memoryFiles.writeMemoryBytes
-    vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (directory, relative, bytes, assertCurrent) => {
+    vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (directory, ...args) => {
       if (directory === root) allowed = false
-      await originalWrite(directory, relative, bytes, assertCurrent)
+      await originalWrite(directory, ...args)
     })
     const result = await save('MEMORY.md', 'Must remain uncommitted')
     expect(result.files[0].outcome).toBe('unchanged')
@@ -755,9 +757,9 @@ describe('limits, access, and recovery', () => {
     const destination = await store.read(caller, '.memories/destination.md')
     const entry = await store.read(caller, 'MEMORY.md')
     const originalWrite = memoryFiles.writeMemoryBytes
-    vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (directory, relative, bytes) => {
+    vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (directory, relative, ...args) => {
       if (directory === root && relative === 'MEMORY.md') throw new Error('Entry update failed')
-      await originalWrite(directory, relative, bytes)
+      await originalWrite(directory, relative, ...args)
     })
     const result = await store.commit(
       caller,
@@ -1059,13 +1061,19 @@ describe('limits, access, and recovery', () => {
     const tombstone = (await store.read(caller, 'MEMORY.md')).content!
     const first = tombstone + '\n- "New fact one"\n'
     const second = first + '- "New fact two"\n'
-    await writeFile(path.join(root, 'MEMORY.md'), second)
-    await createMemoryBackup(
-      backups,
-      [{ path: 'MEMORY.md', before: Buffer.from(first), after: Buffer.from(second) }],
-      'extraction'
+    await writeFile(path.join(root, 'MEMORY.md'), first)
+    const source = { kind: 'chat' as const, conversationId: 'topic', messageId: 'later-message', sourceVersion: 'v1' }
+    const afterClear = entriesIn(parseMemoryEntries(tombstone))[0].clearedAt! + 1
+    const read = await store.modelRead(caller, 'MEMORY.md', 'extraction', [source], true, afterClear)
+    const saved = await store.commit(
+      caller,
+      [{ kind: 'write', receipt: read.receipt, content: second }],
+      'extraction',
+      approve
     )
+    expect(saved.files[0].outcome).toBe('applied')
     const preview = await store.previewRecovery(caller)
+    expect(preview!.batchId).toBe(saved.batchId)
     expect(preview!.files[0].conflict).toBe(false)
     await store.recover(caller, preview!.token, approve)
     expect((await store.read(caller, 'MEMORY.md')).content).toBe(first)
@@ -1074,9 +1082,9 @@ describe('limits, access, and recovery', () => {
   it('recovers a confirmed disk write after its manifest update failed and the owner restarted', async () => {
     const originalWrite = memoryFiles.writeMemoryBytes
     let manifestWrites = 0
-    vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (directory, relative, bytes) => {
+    vi.spyOn(memoryFiles, 'writeMemoryBytes').mockImplementation(async (directory, ...args) => {
       if (directory === backups && ++manifestWrites > 1) throw new Error('Manifest update failed')
-      await originalWrite(directory, relative, bytes)
+      await originalWrite(directory, ...args)
     })
     const saved = await save('MEMORY.md', 'Saved before the crash')
     expect(saved.files[0].outcome).toBe('applied')
@@ -1088,6 +1096,34 @@ describe('limits, access, and recovery', () => {
     await store.recover(caller, preview!.token, approve)
     expect(await readFile(path.join(root, 'MEMORY.md'), 'utf8')).toBe('')
   })
+
+  it.each([
+    { version: 1, alreadyUpgraded: false, outcome: 'applied' },
+    { version: 1, alreadyUpgraded: true, outcome: 'conflict' },
+    { version: 2, alreadyUpgraded: true, outcome: 'conflict' }
+  ] as const)(
+    'reconciles pending v$version writes as $outcome (already upgraded: $alreadyUpgraded)',
+    async ({ version, alreadyUpgraded, outcome }) => {
+      const directory = path.join(fixture, 'ExistingMemory')
+      const history = path.join(fixture, 'ExistingBackups')
+      await mkdir(directory)
+      await mkdir(history)
+      if (alreadyUpgraded) await new MemoryStore(directory, history).initialize()
+      const target = 'MEMORY.md'
+      const before = Buffer.from('Original')
+      const after = Buffer.from('Same bytes as the planned write')
+      const batch = await createMemoryBackup(history, [{ path: target, before, after }], 'controlled')
+      await memoryBackups.saveMemoryBackup(history, { ...batch, version })
+      await writeFile(path.join(directory, target), after)
+
+      const restarted = new MemoryStore(directory, history)
+      await restarted.initialize()
+      expect((await memoryBackups.latestMemoryBackup(history, batch.id))?.steps[0].outcome).toBe(outcome)
+      const preview = await restarted.previewRecovery(caller)
+      await restarted.recover(caller, preview!.token, approve)
+      expect(await readFile(path.join(directory, target))).toEqual(outcome === 'applied' ? before : after)
+    }
+  )
 
   it.each([false, true])('preserves entry deletion across restart (later pending write=%s)', async (pending) => {
     await save('MEMORY.md', 'Keep this original')
