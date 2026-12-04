@@ -138,6 +138,7 @@ const fake = vi.hoisted(() => {
       async prepareBranch() {},
       isSlashCommandPending: () => false,
       isSessionBusy: () => false,
+      whenSessionClosingSettled: async (): Promise<void> => undefined,
       isSessionBusyForArchive: () => false,
       respondToolApproval: vi.fn((): AiToolApprovalRespondResponse => ({ ok: true })),
       cancelSessionForks: async () => {},
