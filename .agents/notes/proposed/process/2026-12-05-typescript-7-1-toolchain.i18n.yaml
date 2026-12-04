@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/process/2026-12-05-typescript-7-1-toolchain.md
+2026-12-05-typescript-7-1-toolchain.md: 3bae32befe6db3430fbdf04042bf96c98c856a44
+2026-12-05-typescript-7-1-toolchain.zh.md: a1ef630793bcdf2ee538773bbe27c79a399d706d
