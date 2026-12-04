@@ -56,6 +56,7 @@ export interface DurableRoot {
   }
 }
 const logger = loggerService.withContext('DurableBackend')
+const WARNED_ORPHAN_FOLLOWUPS = new Set<string>()
 
 /** One Harness and its host resources for a native store; connections only borrow root accesses. */
 export class DurableBackend {
@@ -176,14 +177,14 @@ export class DurableBackend {
         },
         onInputPlaced: (id, thread, promotion) => owner.forThread(thread).sink?.placed(id, promotion),
         onFollowupsChanged: (thread, queue, paused) => {
-          const root = owner.forThread(thread)
-          if (root.context.nativeThreadId !== thread) return
+          const root = owner.findFollowupRoot(durableStoreId, thread)
+          if (!root || root.context.nativeThreadId !== thread) return
           for (const edit of queue) projectFollowupEdit(root.context, edit.inputId, edit)
           root.sink?.followups(queue, paused)
         },
         onFollowupEdit: (thread, inputId, edit) => {
-          const root = owner.forThread(thread)
-          if (root.context.nativeThreadId === thread) projectFollowupEdit(root.context, inputId, edit)
+          const root = owner.findFollowupRoot(durableStoreId, thread)
+          if (root?.context.nativeThreadId === thread) projectFollowupEdit(root.context, inputId, edit)
         },
         // A diagnostic only: Durable keeps its work and records a real failure as the input's outcome.
         onError: (error) => logger.error('Durable backend failed', { durableStoreId, error })
@@ -417,9 +418,24 @@ export class DurableBackend {
     this.nativeRoots.set(thread, rootContextId)
   }
 
-  private forThread(thread: ThreadId): DurableRoot {
+  private findRoot(thread: ThreadId): DurableRoot | undefined {
     const id = this.nativeRoots.get(thread)
-    const root = id && this.roots.get(id)
+    return id === undefined ? undefined : this.roots.get(id)
+  }
+
+  private findFollowupRoot(durableStoreId: string, thread: ThreadId): DurableRoot | undefined {
+    const root = this.findRoot(thread)
+    if (root) return root
+    const key = JSON.stringify([durableStoreId, thread])
+    if (!WARNED_ORPHAN_FOLLOWUPS.has(key)) {
+      WARNED_ORPHAN_FOLLOWUPS.add(key)
+      logger.warn('Could not deliver Durable follow-ups', { durableStoreId, thread, reason: 'no product host' })
+    }
+    return undefined
+  }
+
+  private forThread(thread: ThreadId): DurableRoot {
+    const root = this.findRoot(thread)
     if (!root) throw new Error(`Durable conversation ${thread} has no product host`)
     return root
   }

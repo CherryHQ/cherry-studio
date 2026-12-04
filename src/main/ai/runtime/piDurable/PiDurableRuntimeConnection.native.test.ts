@@ -17,6 +17,7 @@ import {
   createRegistry,
   createSession,
   Harness,
+  InboxDoc,
   type ConversationId
 } from '@earendil-works/pi-durable'
 import { trace } from '@opentelemetry/api'
@@ -36,6 +37,7 @@ import {
   toolCallPart
 } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { eq } from 'drizzle-orm'
@@ -47,6 +49,7 @@ import { runtimeId, ThreadFeed, type InputState } from '@cherrystudio/agent-runt
 import type {
   createPiDurableRuntime,
   DurableObservation,
+  PiDurableRuntime,
   PiDurableThreadHandle
 } from '@cherrystudio/agent-runtime-pi-durable'
 import { agentTable } from '@data/db/schemas/agent'
@@ -128,6 +131,8 @@ const mocks = vi.hoisted(() => ({
   delegated: vi.fn(),
   adopt: vi.fn(),
   skipFollowupProjection: false,
+  followups: vi.fn<NonNullable<Parameters<typeof createPiDurableRuntime>[0]['onFollowupsChanged']>>(),
+  followupEdit: vi.fn<NonNullable<Parameters<typeof createPiDurableRuntime>[0]['onFollowupEdit']>>(),
   backendError: undefined as ((error: unknown) => void) | undefined
 }))
 vi.mock('@application', async () => {
@@ -173,9 +178,11 @@ vi.mock('@cherrystudio/agent-runtime-pi-durable', async (importOriginal) => {
       return actual.createPiDurableRuntime({
         ...options,
         onFollowupsChanged: (thread, queue, paused) => {
+          mocks.followups(thread, queue, paused)
           if (!mocks.skipFollowupProjection) options.onFollowupsChanged?.(thread, queue, paused)
         },
         onFollowupEdit: (thread, inputId, edit) => {
+          mocks.followupEdit(thread, inputId, edit)
           if (!mocks.skipFollowupProjection) options.onFollowupEdit?.(thread, inputId, edit)
         }
       })
@@ -218,6 +225,8 @@ describe('desktop Pi Durable connection', () => {
     mocks.interaction.mockReturnValue({ currentTurn: 'interactive', userResponse: 'stream' })
     mocks.delegated.mockClear()
     mocks.adopt.mockReset()
+    mocks.followups.mockClear()
+    mocks.followupEdit.mockClear()
     directory = await realpath(tempDir('desktop-pi'))
     vi.mocked(application.getPath).mockImplementation((key, file) => {
       const dir = join(directory, key)
@@ -1638,8 +1647,8 @@ describe('desktop Pi Durable connection', () => {
     bindNativeInput(input.sessionId, connection.contextId!, user)
     return connection.threadInput![kind]!.submit({ inputId: runtimeId(user.id), message: user })
   }
-  async function connect() {
-    const connection = await driver.connect(input)
+  async function connect(request = input) {
+    const connection = await driver.connect(request)
     connections.push(connection)
     const nativeInputs: InputState[] = []
     const handle = (connection as unknown as { handle: PiDurableThreadHandle }).handle
@@ -3745,6 +3754,228 @@ describe('desktop Pi Durable connection', () => {
     expect(nativeInputs.some((state) => state.inputId === second.id && state.outcome === 'completed')).toBe(true)
     expect(events.filter((event) => event.type === 'turn-complete')).toHaveLength(1)
     expect(events.filter((event) => event.type === 'error')).toEqual([])
+  })
+
+  async function attachOrphan(runtime: PiDurableRuntime, thread: PiDurableThreadHandle['thread']) {
+    const opened = await runtime.open(thread)
+    if (opened.status !== 'confirmed') throw new Error(`Could not open orphan thread ${thread.id}: ${opened.status}`)
+    return opened.value
+  }
+
+  function orphanDiagnostics({ backendId, id }: PiDurableThreadHandle['thread']) {
+    return {
+      errors: mockMainLoggerService.error.mock.calls.flatMap(([message, detail]) =>
+        message === 'Durable backend failed' &&
+        detail?.durableStoreId === backendId &&
+        detail.error?.message === `Durable conversation ${id} has no product host`
+          ? [detail.error.message]
+          : []
+      ),
+      warnings: mockMainLoggerService.warn.mock.calls.filter(
+        ([message, detail]) =>
+          message === 'Could not deliver Durable follow-ups' &&
+          detail?.durableStoreId === backendId &&
+          detail.thread === id &&
+          detail.reason === 'no product host'
+      ).length
+    }
+  }
+
+  it('suppresses orphan follow-up queue and edit delivery until the same thread gains a product host', async () => {
+    const healthy = await connect()
+    const runtime = healthy.connection['runtime']!
+    const { backendId } = healthy.handle.thread
+    const sessionId = uuid()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: sessionId,
+        agentId: input.agentId,
+        workspaceId: snapshot.session.workspace.id,
+        name: 'Unbound',
+        orderKey: 'a1'
+      })
+      .run()
+    const original = [{ type: 'text' as const, text: 'Unedited input' }]
+    const [queued, edited] = [uuid(), uuid()].map((id) =>
+      messages.saveMessage({ sessionId, message: { id, role: 'user', data: { parts: original } } })
+    )
+    const editData = (inputId: string, revision: number) => ({
+      cherryInputId: inputId,
+      queueEdit: { revision, parts: JSON.stringify([{ type: 'text', text: `Revision ${revision}` }]) }
+    })
+    const { conversation, submission } = await runtime.durable.commit(async (tx) => {
+      const conversation = await tx.createConversation({ ownership: { kind: 'ownerless' } })
+      const inbox = await tx.doc(InboxDoc, conversation.id)
+      const submission = await tx.createSubmission({
+        conversationId: conversation.id,
+        requestId: queued.id,
+        type: 'input',
+        status: 'queued'
+      })
+      inbox.followUpsPaused = true
+      inbox.items.push({
+        id: submission.id,
+        mode: 'followUp',
+        content: 'Unedited input',
+        entry: { kind: 'cherry.user-input', data: { cherryInputId: queued.id } }
+      })
+      return { conversation, submission }
+    }, BACKGROUND_CONTEXT)
+    const thread = { backendId, id: runtimeId<'thread'>(String(conversation.id)) }
+    const expectStoredOrphan = async (revision: number) => {
+      const storage = await openDurableStorage(contexts.durableStore(backendId), 'ro')
+      try {
+        expect(await storage.conversation(conversation.id, BACKGROUND_CONTEXT)).toEqual(conversation)
+        expect(
+          (await storage.scanSubmissions({ conversationId: conversation.id }, 10, undefined, BACKGROUND_CONTEXT)).items
+        ).toEqual([submission])
+        const inbox = await storage.findDocument(
+          { scope: { kind: 'conversation', conversationId: conversation.id }, kind: InboxDoc.definition.kind },
+          'current',
+          BACKGROUND_CONTEXT
+        )
+        expect(inbox).toBeDefined()
+        expect((await storage.document(inbox!.id, 'current', BACKGROUND_CONTEXT))?.value).toEqual({
+          followUpsPaused: true,
+          items: [
+            {
+              id: submission.id,
+              mode: 'followUp',
+              content: revision ? `Revision ${revision}` : 'Unedited input',
+              entry: {
+                kind: 'cherry.user-input',
+                data: revision ? editData(queued.id, revision) : { cherryInputId: queued.id }
+              }
+            }
+          ]
+        })
+      } finally {
+        await storage.close(BACKGROUND_CONTEXT)
+      }
+    }
+    await expectStoredOrphan(0)
+    expect(contexts.rootForThread(backendId, thread.id)).toBeUndefined()
+    const orphan = await attachOrphan(runtime, thread)
+    const queuePublications = () => mocks.followups.mock.calls.filter(([id]) => id === thread.id)
+    const changeQueue = (revision: number) =>
+      runtime.durable.commit(async (tx) => {
+        const inbox = await tx.doc(InboxDoc, conversation.id)
+        inbox.items.splice(0, 1, {
+          id: submission.id,
+          mode: 'followUp',
+          content: `Revision ${revision}`,
+          entry: { kind: 'cherry.user-input', data: editData(queued.id, revision) }
+        })
+      }, BACKGROUND_CONTEXT)
+    try {
+      for (const revision of [1, 2, 3]) await changeQueue(revision)
+      expect(queuePublications()).toEqual(
+        [0, 1, 2, 3].map((revision) => [thread.id, [expect.objectContaining({ inputId: queued.id, revision })], true])
+      )
+      const queueErrors = orphanDiagnostics(thread).errors
+      await runtime.durable.commit(
+        (tx) => tx.appendEntry(conversation.id, { kind: 'cherry.user-input', data: editData(edited.id, 1) }),
+        BACKGROUND_CONTEXT
+      )
+      expect(mocks.followupEdit.mock.calls.filter(([id]) => id === thread.id)).toEqual([
+        [thread.id, edited.id, expect.objectContaining({ revision: 1 })]
+      ])
+      expect(queuePublications()).toHaveLength(4)
+      const editErrors = orphanDiagnostics(thread).errors.slice(queueErrors.length)
+      await expectStoredOrphan(3)
+      for (const { id } of [queued, edited]) {
+        expect(messages.getSessionMessage(sessionId, id).data.parts).toEqual(original)
+        expect(messages.replyTo(sessionId, id)).toBeUndefined()
+      }
+      expect(
+        healthy.events.some(
+          (event) => event.type === 'followup-queue' && event.queue.some(({ id }) => id === queued.id)
+        )
+      ).toBe(false)
+      expect(script.calls).toHaveLength(0)
+      const healthyInput = message('Healthy input in the same store')
+      await healthy.connection.send({ message: healthyInput })
+      await done(healthy.events)
+      expect(text(healthy.events)).toContain('Hello world')
+      expect(script.calls).toHaveLength(1)
+      expect(
+        healthy.nativeInputs.some((state) => state.inputId === healthyInput.id && state.outcome === 'completed')
+      ).toBe(true)
+      expect(
+        healthy.events.some(
+          (event) =>
+            event.type === 'turn-complete' && event.nativeRun?.inputs.some(({ inputId }) => inputId === healthyInput.id)
+        )
+      ).toBe(true)
+
+      const root = application.get('DbService').withWriteTx((tx) =>
+        contexts.reserveBranchTx(tx, {
+          sessionId,
+          runtimeKind: 'pi-durable',
+          durableStoreId: backendId,
+          nativeThreadId: thread.id
+        })
+      )
+      bindNativeInput(sessionId, root.id, queued)
+      snapshot = { ...snapshot, session: agentSessionService.getById(sessionId) }
+      const rebound = await connect({ ...input, sessionId })
+      expect(rebound.connection.contextId).toBe(root.id)
+      expect(rebound.connection['runtime']).toBe(runtime)
+      expect(rebound.handle.thread).toEqual(thread)
+      await changeQueue(4)
+      await expect
+        .poll(() => rebound.events.filter((event) => event.type === 'followup-queue'))
+        .toContainEqual({
+          type: 'followup-queue',
+          paused: true,
+          queue: [{ id: queued.id, revision: 4, parts: [{ type: 'text', text: 'Revision 4' }] }]
+        })
+      await runtime.durable.commit(
+        (tx) => tx.appendEntry(conversation.id, { kind: 'cherry.user-input', data: editData(queued.id, 5) }),
+        BACKGROUND_CONTEXT
+      )
+      expect(messages.getSessionMessage(sessionId, queued.id).data.parts).toEqual([
+        { type: 'text', text: 'Revision 5' }
+      ])
+      expect({ queueErrors, editErrors, ...orphanDiagnostics(thread) }).toEqual({
+        queueErrors: [],
+        editErrors: [],
+        errors: [],
+        warnings: 1
+      })
+    } finally {
+      await orphan.release()
+    }
+  })
+
+  it('deduplicates an orphan follow-up warning across owners of the same store', async () => {
+    const healthy = await connect()
+    const runtime = healthy.connection['runtime']!
+    const { backendId } = healthy.handle.thread
+    const conversation = await runtime.durable.commit(
+      (tx) => tx.createConversation({ ownership: { kind: 'ownerless' } }),
+      BACKGROUND_CONTEXT
+    )
+    const thread = { backendId, id: runtimeId<'thread'>(String(conversation.id)) }
+    expect(contexts.rootForThread(backendId, thread.id)).toBeUndefined()
+    const publications = () => mocks.followups.mock.calls.filter(([id]) => id === thread.id)
+    const orphan = await attachOrphan(runtime, thread)
+    await orphan.release()
+    expect(publications()).toEqual([[thread.id, [], false]])
+    await healthy.connection.close()
+
+    const reopened = await connect()
+    const replacement = reopened.connection['runtime']!
+    expect(replacement).not.toBe(runtime)
+    expect(reopened.handle.thread.backendId).toBe(backendId)
+    const reopenedOrphan = await attachOrphan(replacement, thread)
+    await reopenedOrphan.release()
+    expect(publications()).toEqual([
+      [thread.id, [], false],
+      [thread.id, [], false]
+    ])
+    expect(orphanDiagnostics(thread)).toEqual({ errors: [], warnings: 1 })
   })
 
   it('edits a file-only queued input in place, retaining one attachment and replacing another', async () => {
