@@ -29,6 +29,16 @@ describe('sanitizeFilename', () => {
     expect(sanitizeFilename('COM1.log')).toBe('_.log')
   })
 
+  it.each(['CON ', 'lpt9   ', `AUX${' '.repeat(252)}suffix`])(
+    'avoids a Windows device name after trimming %j',
+    (name) => {
+      const sanitized = sanitizeFilename(name)
+
+      expect(sanitized).toBe('untitled')
+      expect(validateFileName(sanitized, 'win32').valid).toBe(true)
+    }
+  )
+
   it('trims trailing whitespace and dots (Windows convention)', () => {
     expect(sanitizeFilename('hello.')).toBe('hello')
     expect(sanitizeFilename('hello  ')).toBe('hello')

@@ -228,7 +228,7 @@ export function sanitizeFilename(fileName: string, replacement = '_'): string {
   // half that Node writes as U+FFFD, so the on-disk name stops matching.
   sanitized = sanitized.slice(0, clampSurrogateBoundary(sanitized, FILE_NAME_MAX_LENGTH)).replace(/[\s.]+$/, '')
 
-  if (!sanitized) {
+  if (!sanitized || WINDOWS_RESERVED_NAMES.test(sanitized)) {
     sanitized = 'untitled'
   }
 
