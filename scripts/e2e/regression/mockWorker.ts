@@ -2,7 +2,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { LLMock } from '@copilotkit/aimock'
+import { isChatCompletionBody, LLMock } from '@copilotkit/aimock'
 import { escapeRegExp } from 'es-toolkit'
 
 import { AIMOCK_VERSION } from './mockProvider'
@@ -36,17 +36,33 @@ async function main() {
     (stopping ??= (async () => {
       const entries = mock.journal.getAll()
       const unmatched = entries.filter((entry) => !entry.response.fixture || entry.response.status >= 400)
+      let remainingMessageBytes = 50 * 1024
       writeFileSync(
         join(paths.logs, 'aimock-summary.json'),
         JSON.stringify({
           version: AIMOCK_VERSION,
           requests: entries.length,
           unmatched: unmatched.length,
-          unmatchedRequests: unmatched.map(({ timestamp, response }) => ({
-            time: new Date(timestamp).toISOString(),
-            status: response.status,
-            matchedFixture: response.fixture !== null
-          }))
+          unmatchedRequests: unmatched.map(({ timestamp, response, body }) => {
+            let messages = isChatCompletionBody(body)
+              ? body.messages.slice(-4).map(({ role, content }) => {
+                  const text =
+                    typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? '').join('')
+                  return { role, text: text.length > 400 ? `${text.slice(0, 400)}…` : text, chars: text.length }
+                })
+              : undefined
+            if (messages) {
+              const bytes = Buffer.byteLength(`,"messages":${JSON.stringify(messages)}`)
+              if (bytes <= remainingMessageBytes) remainingMessageBytes -= bytes
+              else messages = undefined
+            }
+            return {
+              time: new Date(timestamp).toISOString(),
+              status: response.status,
+              matchedFixture: response.fixture !== null,
+              messages
+            }
+          })
         })
       )
       await mock.stop()
