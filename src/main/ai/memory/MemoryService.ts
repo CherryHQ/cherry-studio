@@ -1,7 +1,11 @@
 import path from 'node:path'
 
 import { application } from '@application'
-import { agentDataDirectoryPath, ensureAgentStorageDirectory } from '@main/ai/agents/agentDataDirectory'
+import {
+  agentDataDirectoryPath,
+  assertAgentStorageDirectory,
+  ensureAgentStorageDirectory
+} from '@main/ai/agents/agentDataDirectory'
 import { createInFlightWorkTracker } from '@main/core/concurrency/inFlightWork'
 import { BaseService, type Disposable, Emitter, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { MemoryScope } from '@shared/types/memory'
@@ -129,8 +133,8 @@ export class MemoryService extends BaseService {
     this.sessions.add(release)
     const access: MemoryAccess = {
       assertAuthorized: () => {
-        if (disposed || this.stopped || generation !== this.generation) throw new Error('Memory session expired')
-        if (this.pauses.size) throw new Error('Memory operations are paused')
+        if (disposed) throw new Error('Memory session expired')
+        this.assertAvailable(generation)
         return authority.assertAuthorized()
       }
     }
@@ -228,6 +232,38 @@ export class MemoryService extends BaseService {
     }
   }
 
+  /** Browsing must not initialize files or start a migration, even on a cold open. */
+  inspectPrivateFiles<T>(
+    agentId: string,
+    caller: MemoryAccess,
+    inspect: (files: Pick<MemorySession, 'list' | 'read'>) => Promise<T>
+  ): Promise<T> {
+    const generation = this.generation
+    const access: MemoryAccess = {
+      assertAuthorized: () => {
+        this.assertAvailable(generation)
+        return caller.assertAuthorized()
+      }
+    }
+    const existingStore = async () => {
+      const agents = application.getPath('feature.agents.data')
+      const root = agentDataDirectoryPath(agents, agentId)
+      await assertAgentStorageDirectory(agents, root)
+      return new MemoryStore(root, path.join(application.getPath('feature.memory.backups'), 'agent', agentId))
+    }
+    return this.work.track(
+      (async () => {
+        access.assertAuthorized()
+        const result = await inspect({
+          list: async () => (await existingStore()).list(access),
+          read: async (target) => (await existingStore()).read(access, target)
+        })
+        access.assertAuthorized()
+        return result
+      })()
+    )
+  }
+
   prepareAgent(agentId: string): Promise<boolean> {
     return this.work.track(
       (async () => {
@@ -267,6 +303,11 @@ export class MemoryService extends BaseService {
   protected onDestroy(): void {
     this.changed.dispose()
     this.invalidated.dispose()
+  }
+
+  private assertAvailable(generation: number): void {
+    if (this.stopped || generation !== this.generation) throw new Error('Memory session expired')
+    if (this.pauses.size) throw new Error('Memory operations are paused')
   }
 
   private async getStore(scope: MemoryScope): Promise<MemoryStore> {

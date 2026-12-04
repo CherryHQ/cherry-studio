@@ -13,6 +13,7 @@ import { memoryHandlers } from '@main/ipc/handlers/memory'
 import { MemoryEditorService } from '../MemoryEditorService'
 import { parseMemoryEntries } from '../memoryEntries'
 import { MemoryService } from '../MemoryService'
+import { MemoryStore } from '../MemoryStore'
 
 let fixture: string
 let memory: MemoryService
@@ -83,6 +84,43 @@ describe('memory editor command boundary', () => {
       memoryHandlers['memory.private.read']({ agentId: 'agent', path: 'MEMORY.md' }, sender)
     ).resolves.toEqual({ content: null, truncated: false })
     expect(await readdir(root)).toEqual([])
+    expect(await readdir(fixture)).toEqual(['feature.agents.data'])
+  })
+
+  it('pauses private browsing and drains an already admitted read before restore', async () => {
+    vi.spyOn(agentService, 'getAgent').mockReturnValue({ id: 'agent' } as ReturnType<typeof agentService.getAgent>)
+    MockApplicationUtils.setService('MemoryMigrationService', { status: () => 'complete', isMigrated: () => true })
+    const root = path.join(fixture, 'feature.agents.data', 'agent')
+    await mkdir(root, { recursive: true })
+    await writeFile(path.join(root, 'MEMORY.md'), 'before restore')
+    const input = { agentId: 'agent', path: 'MEMORY.md' }
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const read = MemoryStore.prototype.read
+    vi.spyOn(MemoryStore.prototype, 'read').mockImplementationOnce(async function (this: MemoryStore, access, target) {
+      started.resolve()
+      await release.promise
+      return read.call(this, access, target)
+    })
+
+    const inFlight = memoryHandlers['memory.private.read'](input, main)
+    await started.promise
+    const pause = memory.pause('restore')
+    try {
+      await expect(memory.drainInFlight({ timeoutMs: 0 })).resolves.toEqual({ settled: false })
+      await expect(memoryHandlers['memory.private.list']({ agentId: 'agent' }, main)).rejects.toThrow()
+      await expect(memoryHandlers['memory.private.read'](input, main)).rejects.toThrow()
+    } finally {
+      release.resolve()
+      await Promise.allSettled([inFlight])
+      pause.dispose()
+    }
+    await expect(inFlight).rejects.toThrow()
+    await expect(memory.drainInFlight({ timeoutMs: 0 })).resolves.toEqual({ settled: true })
+    await expect(memoryHandlers['memory.private.read'](input, main)).resolves.toEqual({
+      content: 'before restore',
+      truncated: false
+    })
     expect(await readdir(fixture)).toEqual(['feature.agents.data'])
   })
 
