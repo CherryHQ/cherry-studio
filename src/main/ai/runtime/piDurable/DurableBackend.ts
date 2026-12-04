@@ -22,7 +22,7 @@ import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
-import { openDurableStorage, prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
+import { isStoreDefectError, openDurableStorage, prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
 import { createPiTelemetry } from '@main/ai/observability'
 import { planModelTransportRetry, type RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { Model } from '@shared/data/types/model'
@@ -241,6 +241,14 @@ export class DurableBackend {
       if (storageOwned) await root.storage.close(BACKGROUND_CONTEXT)
       if (owner.runtime) await owner.shutdown()
       else await owner.closeHosts()
+      if (isStoreDefectError(error)) {
+        logger.warn('Durable store failed integrity check during open; marking context unavailable for rebuild', {
+          contextId: context.id,
+          durableStoreId,
+          error
+        })
+        return unavailableNativeContext(context, 'Durable store is corrupted or invalid')
+      }
       throw error
     }
   }

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from '
 import { realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
@@ -532,7 +533,7 @@ describe('desktop Pi Durable connection', () => {
     expect(resumedRequest).not.toContain('Sibling banana')
     expect(resumedRequest.match(/Previous conversation history/g)).toHaveLength(1)
   })
-  it.each(['store', 'conversation', 'binding', 'corrupt'])(
+  it.each(['store', 'conversation', 'binding', 'corrupt', 'missing-tasks-table'])(
     'continues from product history after losing the native %s',
     async (missing) => {
       runtimeDriverRegistry.register(driver)
@@ -556,7 +557,14 @@ describe('desktop Pi Durable connection', () => {
       } else {
         if (missing === 'store') unlinkSync(path)
         else if (missing === 'corrupt') writeFileSync(path, 'corrupted-sqlite-bytes')
-        else writeFileSync(path, emptyStore)
+        else if (missing === 'missing-tasks-table') {
+          const db = new DatabaseSync(path)
+          try {
+            db.exec('DROP TABLE tasks')
+          } finally {
+            db.close()
+          }
+        } else writeFileSync(path, emptyStore)
       }
 
       messages.selectBranch(input.sessionId, answer.id)

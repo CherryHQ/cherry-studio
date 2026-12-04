@@ -1,24 +1,39 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import * as fsPromises from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { AgentSessionEntitySchema, type AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 const mocks = vi.hoisted(() => ({
   agent: vi.fn(),
   workspace: vi.fn(),
   openDurableStorage: vi.fn(),
-  hasDurableStoreFile: vi.fn(() => true),
+  probeDurableStoreFile: vi.fn(() => 'present'),
   durableStore: vi.fn(),
-  markDurableStoreRecoveryCheck: vi.fn()
+  isDurableStoreClaimed: vi.fn(() => false),
+  markDurableStoreRecoveryCheck: vi.fn(),
+  hasPendingRestore: vi.fn(() => false)
 }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof fsPromises>()
+  return { ...actual, default: { ...actual, lstat: vi.fn(actual.lstat), unlink: vi.fn(actual.unlink) } }
+})
+vi.mock('@application', () => ({ application: { getPath: vi.fn() } }))
+vi.mock('@data/db/restore/restoreJournal', () => ({ hasPendingRestore: mocks.hasPendingRestore }))
 vi.mock('@data/services/AgentService', () => ({ agentService: { getAgent: mocks.agent } }))
 vi.mock('@data/services/AgentSessionContextService', () => ({
   agentSessionContextService: {
     durableStore: mocks.durableStore,
+    isDurableStoreClaimed: mocks.isDurableStoreClaimed,
     markDurableStoreRecoveryCheck: mocks.markDurableStoreRecoveryCheck
   }
 }))
 vi.mock('@main/ai/agentSession/durableNativeContext', () => ({
   openDurableStorage: mocks.openDurableStorage,
-  hasDurableStoreFile: mocks.hasDurableStoreFile
+  probeDurableStoreFile: mocks.probeDurableStoreFile
 }))
 vi.mock('../agentSessionWorkspace', () => ({ prepareAgentSessionWorkspaceDirectory: mocks.workspace }))
 vi.mock('./DurableBackend', () => ({ DurableBackend: {} }))
@@ -85,25 +100,63 @@ describe('Pi Durable missing-store bypass guards', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.durableStore.mockReturnValue(store)
-    mocks.hasDurableStoreFile.mockReturnValue(true)
+    mocks.probeDurableStoreFile.mockReturnValue('present')
+    mocks.isDurableStoreClaimed.mockReturnValue(false)
+    mocks.hasPendingRestore.mockReturnValue(false)
   })
 
-  it('returns null from readGoalStatus when the store file is missing or opening fails', async () => {
+  it('returns null from readGoalStatus when the store file is missing, inaccessible, or opening fails', async () => {
     const driver = new PiDurableRuntimeDriver()
-    mocks.hasDurableStoreFile.mockReturnValueOnce(false)
+    mocks.probeDurableStoreFile.mockReturnValueOnce('missing')
     await expect(driver.readGoalStatus(context)).resolves.toBeNull()
     expect(mocks.openDurableStorage).not.toHaveBeenCalled()
 
-    mocks.hasDurableStoreFile.mockReturnValueOnce(true)
+    mocks.probeDurableStoreFile.mockReturnValueOnce('inaccessible')
+    await expect(driver.readGoalStatus(context)).resolves.toBeNull()
+    expect(mocks.openDurableStorage).not.toHaveBeenCalled()
+
+    mocks.probeDurableStoreFile.mockReturnValueOnce('present')
     mocks.openDurableStorage.mockRejectedValueOnce(new Error('unable to open database file'))
     await expect(driver.readGoalStatus(context)).resolves.toBeNull()
   })
 
-  it('clears needsRecoveryCheck without opening storage when recoverBackend sees a missing store file', async () => {
-    mocks.hasDurableStoreFile.mockReturnValueOnce(false)
+  it('clears needsRecoveryCheck for missing files but retains it when the store is temporarily inaccessible', async () => {
     const driver = new PiDurableRuntimeDriver()
+
+    mocks.probeDurableStoreFile.mockReturnValueOnce('missing')
     await expect(driver.recoverBackend(store as never, new Set(), () => true)).resolves.toBeUndefined()
     expect(mocks.openDurableStorage).not.toHaveBeenCalled()
     expect(mocks.markDurableStoreRecoveryCheck).toHaveBeenCalledWith('store-1', false)
+
+    mocks.markDurableStoreRecoveryCheck.mockClear()
+    mocks.probeDurableStoreFile.mockReturnValueOnce('inaccessible')
+    await expect(driver.recoverBackend(store as never, new Set(), () => true)).resolves.toBeUndefined()
+    expect(mocks.openDurableStorage).not.toHaveBeenCalled()
+    expect(mocks.markDurableStoreRecoveryCheck).not.toHaveBeenCalled()
+  })
+
+  it('aborts reclaimDurableBackend without unlinking if a backup restore starts while lstat is awaiting', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reclaim-restore-race-'))
+    const filePath = join(dir, 'store-1.sqlite')
+    writeFileSync(filePath, 'sqlite-bytes')
+    vi.mocked(application.getPath).mockReturnValue(filePath)
+    mocks.durableStore.mockReturnValue({ ...store, needsRecoveryCheck: false })
+
+    const actual = await vi.importActual<typeof fsPromises>('node:fs/promises')
+    let pendingRestore = false
+    mocks.hasPendingRestore.mockImplementation(() => pendingRestore)
+    vi.mocked(fsPromises.default.lstat).mockImplementation(async (target) => {
+      const stat = await actual.lstat(target)
+      if (String(target) === filePath) pendingRestore = true
+      return stat
+    })
+
+    try {
+      const driver = new PiDurableRuntimeDriver()
+      await expect(driver.reclaimDurableBackend('store-1')).resolves.toEqual([])
+      expect(vi.mocked(fsPromises.default.unlink)).not.toHaveBeenCalled()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

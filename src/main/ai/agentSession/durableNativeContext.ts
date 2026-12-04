@@ -55,12 +55,15 @@ function durablePath(store: AgentDurableStoreRow): string {
   return application.getPath('feature.agents.durable.stores', store.fileName)
 }
 
-export function hasDurableStoreFile(store: AgentDurableStoreRow): boolean {
+export type DurableStoreFileState = 'present' | 'missing' | 'non-file' | 'inaccessible'
+
+export function probeDurableStoreFile(store: AgentDurableStoreRow): DurableStoreFileState {
   try {
     const stat = lstatSync(durablePath(store), { throwIfNoEntry: false })
-    return Boolean(stat && !stat.isSymbolicLink() && stat.isFile())
+    if (!stat) return 'missing'
+    return !stat.isSymbolicLink() && stat.isFile() ? 'present' : 'non-file'
   } catch {
-    return false
+    return 'inaccessible'
   }
 }
 
@@ -75,7 +78,7 @@ function matchesStoreDefect(candidate: unknown): boolean {
   return typeof message === 'string' && STORE_DEFECT_MESSAGE_RE.test(message)
 }
 
-function isStoreDefectError(error: unknown): boolean {
+export function isStoreDefectError(error: unknown): boolean {
   if (matchesStoreDefect(error)) return true
   if (error && typeof error === 'object' && 'cause' in error) {
     return matchesStoreDefect((error as { cause?: unknown }).cause)
@@ -107,6 +110,10 @@ export async function createDurableBackend(backendId: string) {
       }, nativeContext)
     } finally {
       await session.close(nativeContext)
+    }
+    // Clear stale sidecars left by an uncommitted residue so SQLite cannot replay them onto the new store.
+    for (const suffix of ['-wal', '-shm', '-journal']) {
+      rmSync(`${path}${suffix}`, { force: true })
     }
     // Native close checkpoints the WAL; renaming publishes the complete store atomically.
     renameSync(tempPath, path)

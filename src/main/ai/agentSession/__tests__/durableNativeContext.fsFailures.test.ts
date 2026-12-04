@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import { createSession, defineDoc } from '@earendil-works/pi-durable'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { setupTestDatabase } from '@test-helpers/db'
 import { mockMainLoggerService as logger } from '@test-mocks/MainLoggerService'
@@ -22,6 +23,7 @@ import {
   createDurableBackend,
   openDurableStorage,
   prepareDurableRoot,
+  probeDurableStoreFile,
   reconcileDurableBackend
 } from '../durableNativeContext'
 
@@ -262,5 +264,52 @@ describe('durable publication and recovery filesystem handling', () => {
       cause: expect.stringContaining('EACCES'),
       i18nKey: 'durable_storage_failed'
     })
+  })
+
+  it('clears stale WAL sidecars at the target path so publishing a new store never replays an old identity', async () => {
+    const oldStorage = await openNodeSqliteStorage(target)
+    const oldSession = createSession(oldStorage)
+    const backendDocument = defineDoc({
+      kind: 'cherry.runtime-backend',
+      version: 1,
+      scope: 'session',
+      checkpointWhen: () => false,
+      initial: () => ({ backendId: '' })
+    })
+    let walBytes: Buffer
+    let shmBytes: Buffer | undefined
+    try {
+      await oldSession.commit(async (tx) => {
+        ;(await tx.doc(backendDocument)).backendId = 'old-backend'
+      }, BACKGROUND_CONTEXT)
+      walBytes = fs.readFileSync(`${target}-wal`)
+      if (fs.existsSync(`${target}-shm`)) shmBytes = fs.readFileSync(`${target}-shm`)
+    } finally {
+      await oldSession.close(BACKGROUND_CONTEXT)
+    }
+
+    fs.rmSync(target, { force: true })
+    fs.writeFileSync(`${target}-wal`, walBytes)
+    if (shmBytes) fs.writeFileSync(`${target}-shm`, shmBytes)
+
+    await createDurableBackend(backend.id)
+    const reopened = await openDurableStorage(contexts.durableStore(backend.id))
+    await reopened.close(BACKGROUND_CONTEXT)
+  })
+
+  it('distinguishes missing, non-file, present, and inaccessible states in probeDurableStoreFile', () => {
+    expect(probeDurableStoreFile(backend)).toBe('missing')
+
+    fs.writeFileSync(target, '')
+    expect(probeDurableStoreFile(backend)).toBe('present')
+
+    fs.rmSync(target)
+    fs.mkdirSync(target)
+    expect(probeDurableStoreFile(backend)).toBe('non-file')
+
+    vi.mocked(fs.lstatSync).mockImplementationOnce(() => {
+      throw failure('EACCES', 'lstat')
+    })
+    expect(probeDurableStoreFile(backend)).toBe('inaccessible')
   })
 })

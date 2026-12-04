@@ -13,7 +13,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
-import { hasDurableStoreFile, openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
+import { openDurableStorage, probeDurableStoreFile } from '@main/ai/agentSession/durableNativeContext'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { SequencerByKey } from '@shared/utils/async'
 
@@ -47,7 +47,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   async readGoalStatus(context: AgentSessionContextRow) {
     if (!context.nativeThreadId || !context.durableStoreId) return null
     const store = contexts.durableStore(context.durableStoreId)
-    if (store.state !== 'bound' || !hasDurableStoreFile(store)) return null
+    if (store.state !== 'bound' || probeDurableStoreFile(store) !== 'present') return null
     const { readDurableGoalStatus } = await import('@cherrystudio/agent-runtime-pi-durable')
     let storage: Storage
     try {
@@ -155,8 +155,15 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     return this.operations.queue(store.id, async () => {
       if (!canWrite() || this.backends.get(store.id)?.owner || !contexts.durableStore(store.id).needsRecoveryCheck)
         return
-      if (!hasDurableStoreFile(store)) {
+      const fileState = probeDurableStoreFile(store)
+      if (fileState === 'missing' || fileState === 'non-file') {
         contexts.markDurableStoreRecoveryCheck(store.id, false)
+        return
+      }
+      if (fileState === 'inaccessible') {
+        logger.warn('Durable store is temporarily inaccessible; keeping recovery check pending', {
+          durableStoreId: store.id
+        })
         return
       }
       const [{ BACKGROUND_CONTEXT }, { readFollowupProjections }] = await Promise.all([
@@ -383,6 +390,16 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       }
       if (stat.isSymbolicLink() || !stat.isFile()) return []
 
+      // Re-check synchronous restore and claim gates after async stat I/O before unlinking.
+      if (
+        hasPendingRestore() ||
+        contexts.durableStore(durableStoreId).needsRecoveryCheck ||
+        contexts.isDurableStoreClaimed(durableStoreId) ||
+        this.backends.get(durableStoreId)?.owner
+      ) {
+        return []
+      }
+
       try {
         await fs.unlink(filePath)
         return [filePath]
@@ -399,10 +416,12 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
 
   private async clearIfSettled(durableStoreId: string): Promise<void> {
     const store = contexts.durableStore(durableStoreId)
-    if (!hasDurableStoreFile(store)) {
+    const fileState = probeDurableStoreFile(store)
+    if (fileState === 'missing' || fileState === 'non-file') {
       contexts.markDurableStoreRecoveryCheck(durableStoreId, false)
       return
     }
+    if (fileState === 'inaccessible') return
     const [{ BACKGROUND_CONTEXT }, { readFollowupProjections }] = await Promise.all([
       import('@earendil-works/chord/context'),
       import('@cherrystudio/agent-runtime-pi-durable')
