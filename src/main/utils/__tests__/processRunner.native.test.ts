@@ -74,30 +74,34 @@ describe('executeCommand', () => {
     await expect(running).rejects.toThrow('cancelled')
   })
 
-  it.skipIf(process.platform === 'win32')('terminates descendants of an aborted command before rejecting', async () => {
-    const pidFile = path.join(os.tmpdir(), `process-runner-grandchild-${process.pid}-${Date.now()}.pid`)
-    const script = [
-      "const { spawn } = require('child_process')",
-      "const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })",
-      `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(grandchild.pid))`,
-      'setInterval(() => {}, 1000)'
-    ].join(';')
-    const controller = new AbortController()
-    const running = executeCommand(process.execPath, ['-e', script], { env: process.env, signal: controller.signal })
-    const rejection = expect(running).rejects.toThrow('cancelled')
-    await vi.waitFor(() => expect(fs.existsSync(pidFile)).toBe(true))
-    await vi.waitFor(() => expect(fs.readFileSync(pidFile, 'utf8')).not.toBe(''))
-    const grandchildPid = Number(fs.readFileSync(pidFile, 'utf8'))
-    expect(isRunning(grandchildPid)).toBe(true)
+  it.skipIf(process.platform === 'win32')(
+    'terminates descendants of an aborted command before rejecting',
+    { tags: ['native/macos'] },
+    async () => {
+      const pidFile = path.join(os.tmpdir(), `process-runner-grandchild-${process.pid}-${Date.now()}.pid`)
+      const script = [
+        "const { spawn } = require('child_process')",
+        "const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })",
+        `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(grandchild.pid))`,
+        'setInterval(() => {}, 1000)'
+      ].join(';')
+      const controller = new AbortController()
+      const running = executeCommand(process.execPath, ['-e', script], { env: process.env, signal: controller.signal })
+      const rejection = expect(running).rejects.toThrow('cancelled')
+      await vi.waitFor(() => expect(fs.existsSync(pidFile)).toBe(true))
+      await vi.waitFor(() => expect(fs.readFileSync(pidFile, 'utf8')).not.toBe(''))
+      const grandchildPid = Number(fs.readFileSync(pidFile, 'utf8'))
+      expect(isRunning(grandchildPid)).toBe(true)
 
-    controller.abort(new Error('cancelled'))
-    await rejection
+      controller.abort(new Error('cancelled'))
+      await rejection
 
-    // Rejection means the tree was signalled: the grandchild dies on SIGTERM, but reaping is
-    // asynchronous, so under load its exit can lag the child's. Wait for death, not just signal.
-    await vi.waitFor(() => expect(isRunning(grandchildPid)).toBe(false), { timeout: 5000 })
-    fs.rmSync(pidFile, { force: true })
-  })
+      // Rejection means the tree was signalled: the grandchild dies on SIGTERM, but reaping is
+      // asynchronous, so under load its exit can lag the child's. Wait for death, not just signal.
+      await vi.waitFor(() => expect(isRunning(grandchildPid)).toBe(false), { timeout: 5000 })
+      fs.rmSync(pidFile, { force: true })
+    }
+  )
 
   it('does not spawn when the signal is already aborted', async () => {
     const controller = new AbortController()
