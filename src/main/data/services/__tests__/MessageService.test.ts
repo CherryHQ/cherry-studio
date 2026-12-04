@@ -417,6 +417,23 @@ describe('MessageService', () => {
     })
   })
 
+  it('finds imported messages by their original dates and preserves topic activity', () => {
+    const createdAt = '2025-02-03T09:00:00.125Z'
+    const updatedAt = '2025-02-04T11:30:00.750Z'
+    const topic = topicService.create({ createdAt, lastActivityAt: updatedAt })
+    const message = messageService.create(topic.id, { role: 'user', data: mainText('Hello'), createdAt, updatedAt })
+
+    expect(message).toMatchObject({ createdAt, updatedAt })
+    expect(topicService.getById(topic.id)).toMatchObject({ createdAt, lastActivityAt: updatedAt })
+    const { items } = messageService.listLiveCreatedInRangeMetadataPage({
+      topicId: topic.id,
+      fromMs: Date.parse(createdAt),
+      toMs: Date.parse(updatedAt),
+      limit: 10
+    })
+    expect(items.map((item) => item.id)).toEqual([message.id])
+  })
+
   it('tracks conversation activity independently from metadata and later assistant rewrites', async () => {
     await dbh.db.insert(topicTable).values({
       id: 'topic-activity',

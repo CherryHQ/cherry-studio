@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c9f8ec70-2748-4c37-b26a-1c3a82a34bbe",
+  "id": "23d5cb59-be21-4b24-a42e-76acd6496b13",
   "prevId": "f60834a2-ff4a-49c4-9be0-c2647b1da2f7",
   "tables": {
     "agent": {
@@ -1836,6 +1836,14 @@
           "notNull": true,
           "autoincrement": false
         },
+        "part_id": {
+          "name": "part_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
         "session_id": {
           "name": "session_id",
           "type": "text",
@@ -1903,12 +1911,13 @@
         }
       },
       "compositePrimaryKeys": {
-        "agent_session_tool_output_message_id_tool_call_id_pk": {
+        "agent_session_tool_output_message_id_tool_call_id_part_id_pk": {
           "columns": [
             "message_id",
-            "tool_call_id"
+            "tool_call_id",
+            "part_id"
           ],
-          "name": "agent_session_tool_output_message_id_tool_call_id_pk"
+          "name": "agent_session_tool_output_message_id_tool_call_id_part_id_pk"
         }
       },
       "uniqueConstraints": {},
@@ -3644,7 +3653,7 @@
       "checkConstraints": {
         "asmfr_role_check": {
           "name": "asmfr_role_check",
-          "value": "\"agent_session_message_file_ref\".\"role\" IN ('attachment', 'author_avatar', 'generated')"
+          "value": "\"agent_session_message_file_ref\".\"role\" IN ('attachment', 'author_avatar')"
         }
       }
     },
@@ -3839,7 +3848,7 @@
       "checkConstraints": {
         "cmfr_role_check": {
           "name": "cmfr_role_check",
-          "value": "\"chat_message_file_ref\".\"role\" IN ('attachment', 'tool_output', 'author_avatar', 'generated')"
+          "value": "\"chat_message_file_ref\".\"role\" IN ('attachment', 'tool_output', 'author_avatar')"
         }
       }
     },

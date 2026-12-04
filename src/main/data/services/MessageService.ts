@@ -1044,7 +1044,7 @@ export class MessageService {
       }
 
       // Step 3: Insert the message using the resolved parentId.
-      const createdAt = Date.now()
+      const createdAt = dto.createdAt ? Date.parse(dto.createdAt) : Date.now()
       const [row] = tx
         .insert(messageTable)
         .values({
@@ -1057,7 +1057,7 @@ export class MessageService {
           modelId: dto.modelId ?? null,
           messageSnapshot: dto.messageSnapshot,
           createdAt,
-          updatedAt: createdAt
+          updatedAt: dto.updatedAt ? Math.max(createdAt, Date.parse(dto.updatedAt)) : createdAt
         })
         .returning()
         .all()

@@ -46,6 +46,7 @@ export interface CommandHeredoc {
   range: CommandRange
 }
 export interface CommandAnalysis {
+  hasPowerShellAssignment?: boolean
   sources: { text: string; dialect?: CommandDialect; origin?: CommandRange }[]
   commands: ExecutableCommand[]
   redirections: CommandRedirection[]
@@ -279,7 +280,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
           })
         }
       }
-      // Script blocks and assignments are walked as ordinary commands; .NET calls stay opaque.
+      if (dialect === 'powershell' && node.type === 'assignment_expression') result.hasPowerShellAssignment = true
       if (dialect === 'powershell' && node.type === 'invokation_expression')
         diagnostic('dynamic-executable-input', range(node))
       for (const child of children(node)) walk(child, pipeline, controls, depth + 1, functionSource, heredocPipeline)

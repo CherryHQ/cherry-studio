@@ -149,8 +149,6 @@ const AGENT_BEHAVIOR_IMPORTS = {
         '@shared/**',
         '@renderer/**',
         '@data/**',
-        '@cherrystudio/agent-runtime-pi',
-        '@cherrystudio/agent-runtime-pi/**',
         '@cherrystudio/agent-runtime-pi-durable',
         '@cherrystudio/agent-runtime-pi-durable/**',
         '**/src/main/**',
@@ -268,13 +266,7 @@ const collectIndexTs = (dir, out = []) => {
   }
   return out
 }
-const RUNTIME_PACKAGES = [
-  'agent-runtime',
-  'agent-behavior',
-  'agent-runtime-pi',
-  'agent-runtime-pi-durable',
-  'agent-runtime-claude-code'
-]
+const RUNTIME_PACKAGES = ['agent-runtime', 'agent-behavior', 'agent-runtime-pi-durable', 'agent-runtime-claude-code']
 const RUNTIME_SOURCE_DIRS = RUNTIME_PACKAGES.map((name) => path.join(RENDERER_DIRNAME, 'packages', name, 'src'))
 const RUNTIME_PACKAGE_ENTRIES = new Set(
   RUNTIME_PACKAGES.flatMap((name) => {
@@ -1260,6 +1252,19 @@ export default defineConfig([
       ]
     }
   },
+  // The app resolves @cherrystudio/ui from src through root node_modules, so a missing declaration
+  // only surfaces when tsdown inlines that package into dist next to the externalized ones.
+  {
+    files: ['packages/ui/src/**/*.{ts,tsx}'],
+    ignores: ['packages/ui/src/**/*.test.*', 'packages/ui/src/**/__tests__/**'],
+    plugins: { 'import-x': importX },
+    rules: {
+      'import-x/no-extraneous-dependencies': [
+        'error',
+        { devDependencies: false, packageDir: path.join(RENDERER_DIRNAME, 'packages/ui') }
+      ]
+    }
+  },
   {
     files: ['packages/file-preview/src/{core,source,selection,documentAnchor,officeZipPreflight}.ts'],
     rules: {
@@ -1388,6 +1393,16 @@ export default defineConfig([
         '(?:^|/)(?:orchestration|fake|index)(?:[./]|$)|^(?:\\.\\./)*\\.\\.?/?$',
         'contract/ depends only on core/ and ports/.'
       )
+    }
+  },
+  {
+    files: ['src/renderer/**/*.{ts,tsx,js,jsx}'],
+    ignores: RENDERER_IGNORES,
+    plugins: { 'import-x': importX },
+    settings: { ...boundarySettings, 'import-x/extensions': ['.js', '.jsx', '.ts', '.tsx'] },
+    rules: {
+      'import-x/no-cycle': ['error', { ignoreExternal: true }],
+      'import-x/no-self-import': 'error'
     }
   },
   // Renderer boundary block L: layer edges into shared buckets — Zone A (shared→pages/windows) + Zone C (utils impurity).

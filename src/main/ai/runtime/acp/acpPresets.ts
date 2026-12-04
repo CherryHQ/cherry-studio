@@ -17,15 +17,15 @@ import {
   type AcpModelCatalogReader,
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
-import { ampSubscriptionUsage } from '@cherrystudio/agent-runtime-amp-acp'
+import { ampSubscriptionUsage, readAmpSkills } from '@cherrystudio/agent-runtime-amp-acp'
 import { ampCli } from '@cherrystudio/agent-runtime-amp-acp/cli'
-import { antigravityPreset, readAntigravitySubscriptionUsage } from '@cherrystudio/agent-runtime-antigravity-acp'
-import { antigravityCli } from '@cherrystudio/agent-runtime-antigravity-acp/cli'
+import { antigravityPreset, createAntigravityAdapter } from '@cherrystudio/agent-runtime-antigravity-acp'
 import { clinePreset } from '@cherrystudio/agent-runtime-cline-acp'
 import { codeBuddyPreset } from '@cherrystudio/agent-runtime-codebuddy-acp'
 import {
   copilotModelProfile,
   readCopilotAccount,
+  readCopilotSkills,
   readCopilotSubscriptionUsage
 } from '@cherrystudio/agent-runtime-copilot-acp'
 import { copilotCli } from '@cherrystudio/agent-runtime-copilot-acp/cli'
@@ -51,36 +51,39 @@ import { grokCli } from '@cherrystudio/agent-runtime-grok-acp/cli'
 import { hermesPreset } from '@cherrystudio/agent-runtime-hermes-acp'
 import { applyJunieGatewayModel } from '@cherrystudio/agent-runtime-junie-acp'
 import { junieCli } from '@cherrystudio/agent-runtime-junie-acp/cli'
-import { kimiModelProfile, readKimiAccount } from '@cherrystudio/agent-runtime-kimi-acp'
+import { kimiAcpAdapter, kimiModelProfile, readKimiAccount } from '@cherrystudio/agent-runtime-kimi-acp'
 import { kimiCli } from '@cherrystudio/agent-runtime-kimi-acp/cli'
-import { readKiroSubscriptionUsage } from '@cherrystudio/agent-runtime-kiro-acp'
+import { kiroAcpAdapter, readKiroSubscriptionUsage } from '@cherrystudio/agent-runtime-kiro-acp'
 import { kiroCli } from '@cherrystudio/agent-runtime-kiro-acp/cli'
 import { minimaxPreset, readMiniMaxSubscriptionUsage } from '@cherrystudio/agent-runtime-minimax-acp'
 import { minimaxCli } from '@cherrystudio/agent-runtime-minimax-acp/cli'
-import { readMuseSubscriptionUsage } from '@cherrystudio/agent-runtime-muse-code-acp'
+import { readMuseSkills, readMuseSubscriptionUsage } from '@cherrystudio/agent-runtime-muse-code-acp'
 import { museCodeCli } from '@cherrystudio/agent-runtime-muse-code-acp/cli'
-import { ompModelProfile } from '@cherrystudio/agent-runtime-omp-acp'
+import { ompAcpAdapter, ompModelProfile } from '@cherrystudio/agent-runtime-omp-acp'
 import { attachOpenClawGateway, openClawPreset, openClawEnvironment } from '@cherrystudio/agent-runtime-openclaw-acp'
 import {
   kiloModelProfile,
+  readKiloSkills,
   openCodeAcpAdapter,
   openCodeModelProfile,
-  readOpenCodeGoSubscriptionUsage
+  readOpenCodeGoSubscriptionUsage,
+  readOpenCodeSkills
 } from '@cherrystudio/agent-runtime-opencode-acp'
 import { openCodeCli } from '@cherrystudio/agent-runtime-opencode-acp/cli'
 import { piAcpAdapter, piModelProfile, preparePiAcpLaunch } from '@cherrystudio/agent-runtime-pi-acp'
 import { poolsidePreset } from '@cherrystudio/agent-runtime-poolside-acp'
-import { readQoderSubscriptionUsage } from '@cherrystudio/agent-runtime-qoder-acp'
+import { readQoderSkills, readQoderSubscriptionUsage } from '@cherrystudio/agent-runtime-qoder-acp'
 import { qoderCli, qoderGlobalCli } from '@cherrystudio/agent-runtime-qoder-acp/cli'
 import { qwenPreset } from '@cherrystudio/agent-runtime-qwen-acp'
 import { snowPreset } from '@cherrystudio/agent-runtime-snow-acp'
-import { readVibeAccount, vibeModelProfile } from '@cherrystudio/agent-runtime-vibe-acp'
+import { readVibeAccount, vibeAcpAdapter, vibeModelProfile } from '@cherrystudio/agent-runtime-vibe-acp'
 import { zcodePreset } from '@cherrystudio/agent-runtime-zcode-acp'
 import type { AgentPermissionMode } from '@cherrystudio/agent-runtime/cli'
-import type { LaunchSpec, SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
+import { runUsageCommand, type LaunchSpec, type SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
 import type { CliModelBinding } from '@main/ai/runtime/cli/cliModelProfile'
 import { requireLaunchRuntime, type PrepareCliCommand } from '@main/ai/runtime/cli/cliProgram'
 import type { DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { findExecutableInEnv } from '@main/utils/commandResolver'
 import {
   getLocalAgentLaunchMode,
   getLocalPermissionChoice,
@@ -88,18 +91,27 @@ import {
   type LocalAgentSelection
 } from '@shared/ai/localAgent'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
-import { CodeCli } from '@shared/types/codeCli'
+import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
+import { readAntigravityCheckpoint } from './antigravityCheckpoint'
 import { readKiroQuotaIdentity } from './kiroQuotaIdentity'
 
-type RequestDecision = <T>(
+export type RequestDecision = <T>(
   target: { sessionId: string; toolCallId: string },
   tool: 'AskUserQuestion' | 'ExitPlanMode',
   input: Record<string, unknown>,
   signal: AbortSignal,
   settle: (decision: DispatchDecision) => { reply: T; output: unknown }
 ) => Promise<T>
+
+export interface AcpChatGateway {
+  dispose(): Promise<void>
+  modelSwitch?: {
+    contextWindow?: number
+    pending(): { id: string; contextWindow?: number; authorize(): boolean } | undefined
+  }
+}
 
 type DesktopAcpPreset = {
   account?:
@@ -109,6 +121,7 @@ type DesktopAcpPreset = {
         read(launch: LaunchSpec, spawn: SpawnStdio, signal: AbortSignal): Promise<RuntimeAccountResult>
       }
   subscriptionUsage?:
+    | 'unsupported'
     | { transport: 'acp'; read: AcpSubscriptionUsageReader }
     | (({ transport: 'cli'; executable: string } | { transport: 'terminal' }) & {
         read(
@@ -118,7 +131,12 @@ type DesktopAcpPreset = {
         ): Promise<SubscriptionUsageResult>
       })
   readModelCatalog?: AcpModelCatalogReader
-  protocol?: AcpHarnessAdapter | ((decide: RequestDecision) => AcpHarnessAdapter)
+  readSkills?(
+    launch: LaunchSpec,
+    spawn: SpawnStdio,
+    signal: AbortSignal
+  ): Promise<readonly { name: string; description: string; descriptionPrefix?: true }[]>
+  protocol?: AcpHarnessAdapter | ((decide: RequestDecision, launch: AcpLaunch) => AcpHarnessAdapter)
   selectModel?(configured: string | undefined, launch: AcpLaunch): AcpModelSelection
   catalogId?(model: string, available: readonly string[]): string
   defaultEnv?(): Record<string, string>
@@ -139,10 +157,10 @@ type DesktopAcpPreset = {
     sessionId: string,
     permissionMode?: AgentPermissionMode
   ): Promise<{
-    gateway?: { dispose(): Promise<void> }
+    gateway?: AcpChatGateway
     mode: LocalAgentSelection & { application: 'reconnect' }
   }>
-  chatConfigSignature?(config: LocalAgentConfiguration): string | undefined
+  chatConfigSignature?(config: LocalAgentConfiguration, liveGatewayModel?: boolean): string | undefined
 } & CliModelBinding
 
 const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAcpPreset>([
@@ -180,11 +198,12 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     openCodeCli.id,
     {
       profile: openCodeModelProfile,
+      readSkills: readOpenCodeSkills,
       protocol: openCodeAcpAdapter,
       subscriptionUsage: { transport: 'cli', executable: openCodeCli.executable, read: readOpenCodeGoSubscriptionUsage }
     }
   ],
-  ['kilo', { profile: kiloModelProfile }],
+  ['kilo', { profile: kiloModelProfile, readSkills: readKiloSkills }],
   [
     glmCli.id,
     {
@@ -195,16 +214,18 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     kimiCli.id,
     {
+      protocol: kimiAcpAdapter,
       profile: kimiModelProfile,
       account: { transport: 'acp', read: readKimiAccount },
       subscriptionUsage: { transport: 'acp', read: readNegotiatedAcpUsage }
     }
   ],
-  ['omp', { profile: ompModelProfile }],
+  ['omp', { protocol: ompAcpAdapter, profile: ompModelProfile }],
   [
     copilotCli.id,
     {
       profile: copilotModelProfile,
+      readSkills: readCopilotSkills,
       account: { transport: 'cli', read: readCopilotAccount },
       subscriptionUsage: { transport: 'cli', executable: copilotCli.executable, read: readCopilotSubscriptionUsage }
     }
@@ -217,10 +238,20 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       subscriptionUsage: { transport: 'cli', executable: factoryCli.executable, read: readFactorySubscriptionUsage }
     }
   ],
-  [ampCli.id, { subscriptionUsage: ampSubscriptionUsage }],
+  [
+    ampCli.id,
+    {
+      async readSkills(launch, spawn, signal) {
+        const executable = await findExecutableInEnv(ampCli.terminalCli.executable, { env: launch.env, signal })
+        return executable ? readAmpSkills({ ...launch, executable }, spawn, signal) : []
+      },
+      subscriptionUsage: ampSubscriptionUsage
+    }
+  ],
   [
     qoderCli.id,
     {
+      readSkills: readQoderSkills,
       subscriptionUsage: {
         transport: 'cli',
         executable: qoderCli.executable,
@@ -228,7 +259,10 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       }
     }
   ],
-  ['mistral-vibe', { profile: vibeModelProfile, account: { transport: 'acp', read: readVibeAccount } }],
+  [
+    'mistral-vibe',
+    { protocol: vibeAcpAdapter, profile: vibeModelProfile, account: { transport: 'acp', read: readVibeAccount } }
+  ],
   [
     'pi-acp',
     {
@@ -257,12 +291,24 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     antigravityPreset.id,
     {
-      protocol: antigravityPreset.protocol,
-      subscriptionUsage: {
-        transport: 'cli',
-        executable: antigravityCli.executable,
-        read: readAntigravitySubscriptionUsage
-      }
+      protocol: (_decide, launch) => {
+        const home = application.getPath('sys.home')
+        if (
+          (launch.env.HOME && launch.env.HOME !== home) ||
+          (launch.env.USERPROFILE && launch.env.USERPROFILE !== home) ||
+          launch.args.some((arg) => /^--?(?:gemini[-_]dir|app[-_]data[-_]dir|cli[-_]dir[-_]name)(?:=|$)/.test(arg))
+        )
+          return antigravityPreset.protocol
+        return createAntigravityAdapter((sessionId, after) => {
+          if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(sessionId)) return
+          return readAntigravityCheckpoint(
+            application.getPath('external.antigravity.conversations', `${sessionId}.db`),
+            sessionId,
+            after
+          )
+        })
+      },
+      subscriptionUsage: 'unsupported'
     }
   ],
   [
@@ -281,12 +327,19 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
             application.get('DeepSeekHarnessService').prepareAgent(defaultProfile ? sessionId : undefined)
         )
       },
-      chatConfigSignature: () =>
-        JSON.stringify(
-          application.getExisting?.('PreferenceService')?.get?.('feature.code_cli.configs')?.[
-            CodeCli.DEEPSEEK_HARNESS
-          ] ?? null
-        )
+      chatConfigSignature: (_config, liveGatewayModel) => {
+        const state = application.getExisting?.('PreferenceService')?.get?.('feature.code_cli.configs')?.[
+          CodeCli.DEEPSEEK_HARNESS
+        ]
+        const gateway = state?.providers?.[CLI_API_GATEWAY_PROVIDER_ID]
+        if (!liveGatewayModel || state?.current !== CLI_API_GATEWAY_PROVIDER_ID || !gateway?.modelId) {
+          return JSON.stringify(state ?? null)
+        }
+        return JSON.stringify({
+          ...state,
+          providers: { ...state.providers, [CLI_API_GATEWAY_PROVIDER_ID]: { ...gateway, modelId: null } }
+        })
+      }
     }
   ],
   [clinePreset.id, clinePreset],
@@ -297,6 +350,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     qoderGlobalCli.id,
     {
+      readSkills: readQoderSkills,
       subscriptionUsage: {
         transport: 'cli',
         executable: qoderGlobalCli.executable,
@@ -309,6 +363,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     kiroCli.id,
     {
+      protocol: kiroAcpAdapter,
       subscriptionUsage: {
         transport: 'cli',
         executable: kiroCli.executable,
@@ -319,6 +374,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     museCodeCli.id,
     {
+      readSkills: readMuseSkills,
       subscriptionUsage: { transport: 'cli', executable: museCodeCli.executable, read: readMuseSubscriptionUsage }
     }
   ],
@@ -351,16 +407,60 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       }
     }
   ],
-  [zcodePreset.id, zcodePreset]
+  [zcodePreset.id, zcodePreset],
+  [
+    'command-code',
+    {
+      async readSkills(launch, spawn, signal) {
+        const result = await runUsageCommand(
+          { ...launch, args: ['skills', 'list'], env: { ...launch.env, NO_COLOR: '1' } },
+          spawn,
+          AbortSignal.any([signal, AbortSignal.timeout(8000)])
+        )
+        if (!result.ok) return []
+        return [...result.stdout.matchAll(/^ {2}([a-z0-9-]+) · ([^\r\n]*)\r?$/gm)].map(([, name, description]) =>
+          description.endsWith('...')
+            ? { name, description: description.slice(0, -3), descriptionPrefix: true }
+            : { name, description }
+        )
+      },
+      protocol: {
+        bind: () => ({
+          // Command Code reserves this namespace for Skills that need a distinct name.
+          describeCommand: ({ name }) => (/^skill:\S+$/.test(name) ? { skill: true } : undefined)
+        })
+      }
+    }
+  ],
+  [
+    'devin',
+    {
+      protocol: {
+        bind: () => ({
+          describeCommand: ({ _meta }) => (_meta?.['cognition.ai/category'] === 'Skills' ? { skill: true } : undefined)
+        })
+      }
+    }
+  ],
+  [
+    'cortex-code',
+    {
+      protocol: {
+        bind: () => ({
+          describeCommand: ({ _meta }) => (_meta?.type === 'skill' ? { skill: true } : undefined)
+        })
+      }
+    }
+  ]
 ])
 
 export function acpPreset(id: string | undefined): DesktopAcpPreset | undefined {
   return id ? presets.get(id) : undefined
 }
 
-export function bindAcpHarness(id: string | undefined, decide: RequestDecision) {
+export function bindAcpHarness(id: string | undefined, decide: RequestDecision, launch: AcpLaunch) {
   const protocol = acpPreset(id)?.protocol
-  return typeof protocol === 'function' ? protocol(decide) : protocol
+  return typeof protocol === 'function' ? protocol(decide, launch) : protocol
 }
 
 const profiles = new Map(

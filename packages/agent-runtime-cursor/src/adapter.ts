@@ -23,6 +23,7 @@ import { readCursorSdkLoginKey, readCursorSubscriptionUsage } from './accountUsa
 import { cursorApiKeyMethod, cursorLoginMethod, type CursorPermissionMode } from './cli'
 
 export type { Run, SDKAgent, SDKUserMessage } from '@cursor/sdk'
+export { cursorCommandCatalog } from './commands'
 
 export async function listCursorModels(
   env: CursorEnvironment,
@@ -165,10 +166,31 @@ export function sendCursorTurn(
     append(kind: 'text' | 'reasoning', text: string): void
     toolStarted(id: string, name: string, args: Record<string, unknown>): void
     toolCompleted(id: string, output: unknown, failed: boolean): void
+    compactionStarted?(): void
+    compactionFinished?(result: { failed: boolean; fallback: boolean; summary?: string }): void
   },
   model?: ModelSelection
 ) {
+  let summary: string | undefined
   const onDelta: NonNullable<SendOptions['onDelta']> = ({ update }) => {
+    if (update.type === 'summary-started') {
+      summary = undefined
+      host.compactionStarted?.()
+      return
+    }
+    if (update.type === 'summary') {
+      summary = update.summary
+      return
+    }
+    if (update.type === 'summary-completed') {
+      host.compactionFinished?.({
+        failed: update.failed === true,
+        fallback: update.fallback === true,
+        ...(summary && { summary })
+      })
+      summary = undefined
+      return
+    }
     if (update.type === 'model-call-completed') {
       host.modelCallCompleted(update.modelCallId, update.usage.inputTokens)
       return
@@ -225,19 +247,22 @@ export function bindCursorSteer(
   }
 }
 
-export async function completeCursorCompaction(run: Run): ReturnType<CompactThread> {
+export async function completeCursorCompaction(run: Pick<Run, 'id' | 'stream' | 'wait'>): ReturnType<CompactThread> {
   let summaryCompleted = false
+  let fallback = false
   const observe = async () => {
     for await (const message of run.stream()) {
-      if (message.type === 'summary' && message.run_id === run.id && message.status === 'completed')
+      if (message.type === 'summary' && message.run_id === run.id && message.status === 'completed') {
         summaryCompleted = true
+        fallback = message.fallback === true
+      }
     }
   }
   const [terminal, summary] = await Promise.allSettled([run.wait(), observe()])
   if (terminal.status === 'rejected') throw terminal.reason
   const result = terminal.value
   if (result.status === 'finished' && summary.status === 'fulfilled' && summaryCompleted)
-    return { status: 'confirmed', value: undefined }
+    return { status: 'confirmed', value: !fallback && result.result?.trim() ? { summary: result.result } : undefined }
   const cancelled = result.status === 'cancelled'
   return {
     status: result.status === 'finished' ? 'unknown' : 'rejected',

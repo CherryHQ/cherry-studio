@@ -119,6 +119,25 @@ describe('SettingsSearchBox', () => {
     expect(navigateMock).toHaveBeenCalledTimes(1)
   })
 
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    'leaves IME confirmation and dismissal to the input method (%j)',
+    (compositionEvent) => {
+      vi.useFakeTimers()
+      render(<SettingsSearchBox onCollapse={onCollapseMock} />)
+      const input = screen.getByTestId('search-input')
+      fireEvent.change(input, { target: { value: 'ni' } })
+
+      expect(fireEvent.keyDown(input, { key: 'Enter', ...compositionEvent })).toBe(true)
+      expect(fireEvent.keyDown(input, { key: 'Escape', ...compositionEvent })).toBe(true)
+      expect(input).toHaveValue('ni')
+      expect(navigateMock).not.toHaveBeenCalled()
+      expect(onCollapseMock).not.toHaveBeenCalled()
+
+      fireEvent.keyDown(input, { key: 'Enter' })
+      expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ search: { q: 'ni' } }))
+    }
+  )
+
   it('clearing before the first push keeps search available and cancels navigation', async () => {
     vi.useFakeTimers()
     const { result } = renderHook(() => useSettingsSearchKeyboard())
