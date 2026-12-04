@@ -113,4 +113,53 @@ describe('AgentSessionDeliveryFailureNotice', () => {
     expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
     expect(ipcApi.request).not.toHaveBeenCalled()
   })
+
+  it('hides retry for permanent failures the service refuses to requeue', () => {
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'a', sessionId: 'session-a' },
+          receiver: { agentId: 'b', sessionId: 'session-b' },
+          replyPolicy: 'none',
+          sourceMessageId: null,
+          outcome: 'failed',
+          error: { code: 'DELIVERY_TURN_DELETED', message: 'turn deleted' },
+          statusAt: new Date().toISOString(),
+          status: 'failed',
+          inReplyTo: null,
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
+    expect(ipcApi.request).not.toHaveBeenCalled()
+  })
+
+  it('hides retry once the failed attempt already produced a follow-up request', () => {
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'a', sessionId: 'session-a' },
+          receiver: { agentId: 'b', sessionId: 'session-b' },
+          replyPolicy: 'none',
+          sourceMessageId: null,
+          outcome: 'failed',
+          error: { code: 'TARGET_UNAVAILABLE', message: 'raw' },
+          retriedAsRequestId: 'request-2',
+          statusAt: new Date().toISOString(),
+          status: 'failed',
+          inReplyTo: null,
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
+    expect(ipcApi.request).not.toHaveBeenCalled()
+  })
 })

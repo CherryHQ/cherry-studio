@@ -9,7 +9,7 @@ import { SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import type { ResolvedAgentToolPresentation, ToolInput, ToolOutput } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
 import { extractToolErrorText } from '../toolError'
-import { getSessionDeliveryStatus } from './sessionDeliveryStatus'
+import { getSessionDeliveryStatus, shouldPollSessionDelivery } from './sessionDeliveryStatus'
 import { parseSessionSendResult } from './sessionToolResult'
 
 interface SessionSendInput {
@@ -78,7 +78,8 @@ function SessionSendBody({ input, output, hasError = false }: SessionSendProps) 
     () => ipcApi.request('ai.agent.delivery.read', { originSessionId: originSessionId!, requestId: requestId! }),
     // Keep polling failed deliveries: a retry from the target window flips them back to
     // accepted, and a stopped cache would leave this card stale until remount or focus.
-    { refreshInterval: (snapshot) => (snapshot?.delivery?.status === 'consumed' ? 0 : 1000) }
+    // Permanent failures the service refuses to retry stop polling instead.
+    { refreshInterval: (snapshot) => (shouldPollSessionDelivery(snapshot?.delivery) ? 1000 : 0) }
   )
   const liveDelivery = live?.delivery
   const liveStatus = liveDelivery?.status ?? result?.status
