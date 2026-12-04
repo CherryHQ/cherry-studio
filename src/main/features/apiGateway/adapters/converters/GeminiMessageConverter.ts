@@ -235,6 +235,8 @@ function geminiSchemaToJsonSchema(schema: unknown): JsonSchemaLike {
       result.properties = properties
     } else if (key === 'items') {
       result.items = geminiSchemaToJsonSchema(value)
+    } else if (key === 'anyOf' && Array.isArray(value)) {
+      result.anyOf = value.map(geminiSchemaToJsonSchema)
     } else {
       result[key] = value
     }

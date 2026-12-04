@@ -106,8 +106,7 @@ function getWindowDays(windowKey: WindowKey): number {
 export function getWindowRange(windowKey: WindowKey, endingAt: number): BoundedTimeRange {
   const days = getWindowDays(windowKey)
   const endDay = startOfLocalDay(new Date(endingAt))
-  const from = new Date(endDay)
-  from.setDate(endDay.getDate() - days + 1)
+  const from = new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate() - days + 1)
 
   return {
     from: from.getTime(),

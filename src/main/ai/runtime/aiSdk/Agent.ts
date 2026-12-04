@@ -372,12 +372,10 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
         params.toolResultMediaCapabilities,
         {
           preserveSignedGeminiWhitespace: true,
-          preserveEmptyAnthropicThinking:
-            params.contextOwner !== 'caller' &&
-            usesAnthropicMessagesSdk(params.providerId, {
-              endpointType: params.endpointType,
-              sdkConfig: { modelId: params.modelId }
-            })
+          preserveEmptyAnthropicThinking: usesAnthropicMessagesSdk(params.providerId, {
+            endpointType: params.endpointType,
+            sdkConfig: { modelId: params.modelId }
+          })
         }
       )
       let hasUsedProvidedMessageId = false
