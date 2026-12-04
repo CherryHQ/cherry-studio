@@ -1,33 +1,49 @@
-import type { Api, AssistantMessage, Model, TranscriptContext } from '@earendil-works/pi-ai'
+import type { Api, AssistantMessage, ImageContent, Model, TextContent, TranscriptContext } from '@earendil-works/pi-ai'
 
-import { selectToolContinuation } from '../../provider/replayRoute'
+import { decideContinuationRoute } from '../../replay/routePolicy'
+import type { ActiveToolStep, ReplayBinding } from '../../replay/types'
 
 export type ReplayAssistantMessage = AssistantMessage & {
   cherryReplayRouteId?: string
   cherryRequiresToolReasoning?: boolean
 }
 
-export function getPendingPiReplayMessage(context: TranscriptContext): ReplayAssistantMessage | undefined {
+export function getPendingPiReplay(
+  context: TranscriptContext,
+  options?: { targetRequiresPlainReasoning?: boolean }
+): ReplayAssistantMessage | undefined {
+  const targetRequiresPlainReasoning = options?.targetRequiresPlainReasoning ?? true
   const active = context.messages.slice(context.messages.findLastIndex((message) => message.role === 'user') + 1)
   const results = new Set(active.flatMap((message) => (message.role === 'toolResult' ? [message.toolCallId] : [])))
-  const steps = active
+  const steps: ActiveToolStep<ReplayAssistantMessage>[] = active
     .filter((message) => message.role === 'assistant')
-    .map((message) => {
+    .flatMap((message) => {
       const source = message as ReplayAssistantMessage
-      const hasRequiredState = source.content.some((part) =>
+      if (!source.cherryReplayRouteId) return []
+      const hasBoundState = source.content.some((part) =>
         part.type === 'thinking'
-          ? part.thinkingSignature || part.redacted || (source.cherryRequiresToolReasoning && part.thinking)
+          ? Boolean(part.thinkingSignature || part.redacted)
           : part.type === 'text'
-            ? part.textSignature
-            : part.thoughtSignature
+            ? Boolean(part.textSignature)
+            : Boolean(part.thoughtSignature)
       )
-      return {
-        source,
-        toolCallIds: source.content.flatMap((part) => (part.type === 'toolCall' ? [part.id] : [])),
-        requiredRoutes: source.cherryReplayRouteId && hasRequiredState ? [source.cherryReplayRouteId] : []
-      }
+      const hasPlainState = Boolean(
+        source.cherryRequiresToolReasoning &&
+        source.content.some((part) => part.type === 'thinking' && Boolean(part.thinking))
+      )
+      const binding: ReplayBinding = hasBoundState ? 'opaque-state' : hasPlainState ? 'plain-reasoning' : 'none'
+      if (binding === 'none') return []
+      return [
+        {
+          routeId: source.cherryReplayRouteId,
+          binding,
+          toolCallIds: source.content.flatMap((part) => (part.type === 'toolCall' ? [part.id] : [])),
+          target: source
+        }
+      ]
     })
-  return selectToolContinuation(steps, results)?.source
+  const decision = decideContinuationRoute({ steps, completedToolCallIds: results, targetRequiresPlainReasoning })
+  return decision.kind === 'pin-origin' ? decision.target : undefined
 }
 
 export function getForeignPiToolOrdinals(context: TranscriptContext, routeId: string): ReadonlySet<number> {
@@ -45,8 +61,36 @@ export function getForeignPiToolOrdinals(context: TranscriptContext, routeId: st
   return ordinals
 }
 
+function sanitizeNullBytes(text: string): string {
+  if (!text.includes('\0')) return text
+  const stripped = text.replaceAll('\0', '')
+  return stripped.length > 0 ? stripped : '\\u0000'
+}
+
+function sanitizePiTextBlocks<T extends TextContent | ImageContent>(content: T[]): T[] {
+  let changed = false
+  const next = content.map((block) => {
+    if (block.type !== 'text' || block.textSignature !== undefined || !block.text.includes('\0')) return block
+    changed = true
+    return { ...block, text: sanitizeNullBytes(block.text) }
+  })
+  return changed ? next : content
+}
+
 export function preparePiReplay(context: TranscriptContext, model: Model<Api>, routeId: string): TranscriptContext {
   const messages = context.messages.map((message) => {
+    if (message.role === 'user') {
+      if (typeof message.content === 'string') {
+        const content = sanitizeNullBytes(message.content)
+        return content !== message.content ? { ...message, content } : message
+      }
+      const content = sanitizePiTextBlocks(message.content)
+      return content !== message.content ? { ...message, content } : message
+    }
+    if (message.role === 'toolResult') {
+      const content = sanitizePiTextBlocks(message.content)
+      return content !== message.content ? { ...message, content } : message
+    }
     if (message.role !== 'assistant') return message
     const sourceRoute = (message as ReplayAssistantMessage).cherryReplayRouteId
     if (!sourceRoute) return message

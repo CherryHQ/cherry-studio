@@ -5,6 +5,10 @@ packages:
 engineStrict: true
 
 packageExtensions:
+  # Langium imports JSON-RPC 8 internals without declaring it; sandbox uses JSON-RPC 9.
+  "langium@4.2.1":
+    dependencies:
+      vscode-jsonrpc: "8.2.0"
   # Published declaration files import Shiki types, but upstream lists it only as a devDependency.
   "streamdown@2.5.0":
     dependencies:
@@ -53,7 +57,10 @@ overrides:
   "source-map-js@<1.2.2": "1.2.2"
   "fast-uri@>=3.0.0 <3.1.5": "3.1.5"
   "ip-address@<10.3.1": "10.3.1"
-  "js-yaml@>=3.0.0 <3.15.0": "3.15.0"
+  # CVE-2026-39244: crafted ZIP declaring a huge uncompressed size forced an unbounded Buffer.alloc (#348).
+  "adm-zip@<0.6.0": "0.6.1"
+  # CVE-2026-84375: maxTotalMergeKeys does not limit CPU use for empty merge sources (#503).
+  "js-yaml@>=3.0.0 <3.15.2": "3.15.2"
   "js-yaml@>=4.0.0 <4.3.0": "4.3.0"
   "linkify-it@>=5.0.0 <5.0.2": "5.0.2"
   "lodash-es@<4.18.1": "4.18.1"
@@ -147,6 +154,9 @@ patchedDependencies:
   pi-acp@0.0.34: patches/pi-acp@0.0.34.patch
   "@radix-ui/react-collapsible@1.1.12": patches/@radix-ui__react-collapsible@1.1.12.patch
   "@radix-ui/react-presence@1.1.5": patches/@radix-ui__react-presence@1.1.5.patch
+  # Mount the tabbable edge focus guards only for modal popovers (radix-ui/primitives#4294).
+  # Remove when an upstream release includes radix-ui/primitives#4296 or an equivalent fix.
+  "@radix-ui/react-popover@1.1.19": patches/@radix-ui__react-popover@1.1.19.patch
   ai-retry@1.11.1: patches/ai-retry@1.11.1.patch
 
 allowBuilds:
@@ -161,8 +171,10 @@ allowBuilds:
   electron: true
   electron-winstaller: true
   esbuild: true
+  koffi: true
   msw: true
   node-mac-permissions: true
+  node-pty: true
   onnxruntime-node: true
   protobufjs: true
   registry-js: true
@@ -225,3 +237,5 @@ minimumReleaseAgeExclude:
   - "@earendil-works/pi-schema@1.7.0"
   - "@earendil-works/pi-telemetry@1.7.0"
   - "@earendil-works/pi-tui@1.7.0"
+  - "@cherrystudio/relay-client@0.1.0"
+  - "@cherrystudio/relay-protocol@0.1.0"
