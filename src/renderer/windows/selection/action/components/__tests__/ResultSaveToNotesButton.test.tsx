@@ -13,7 +13,10 @@ import { ResultSaveToNotesButton } from '../ResultSaveToNotesButton'
 vi.unmock('@cherrystudio/ui')
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('@renderer/i18n/resolver', () => ({ default: { t: (key: string) => key } }))
-vi.mock('@renderer/services/NotesService', () => ({ addNote: vi.fn() }))
+vi.mock('@renderer/services/NotesService', () => ({
+  addNote: vi.fn(),
+  resolveNotesPath: async (path: string) => ({ path, isFallback: false })
+}))
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: vi.fn().mockResolvedValue(undefined) }
 }))

@@ -26,7 +26,10 @@ const state = vi.hoisted(() => ({
 }))
 
 vi.mock('@renderer/services/voice', () => ({ readTextAloud: state.readAloud }))
-vi.mock('@renderer/services/NotesService', () => ({ addNote: state.addNote }))
+vi.mock('@renderer/services/NotesService', () => ({
+  addNote: state.addNote,
+  resolveNotesPath: async () => ({ path: '/synthetic-notes', isFallback: false })
+}))
 
 import ActionGeneral from '../ActionGeneral'
 
@@ -405,7 +408,11 @@ describe('ActionGeneral', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /notes\.save/ }))
     await waitFor(() =>
-      expect(addNote).toHaveBeenCalledWith('ORIGINAL_EXCERPT', '> ORIGINAL_EXCERPT\n\nEXPLAIN_RESULT', 'en-US')
+      expect(addNote).toHaveBeenCalledWith(
+        'ORIGINAL_EXCERPT',
+        '> ORIGINAL_EXCERPT\n\nEXPLAIN_RESULT',
+        '/synthetic-notes'
+      )
     )
   })
 })
