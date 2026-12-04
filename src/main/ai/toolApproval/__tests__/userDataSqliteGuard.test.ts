@@ -112,7 +112,9 @@ describe('evaluateUserDataSqliteGuard', () => {
       evaluate({ cwd: outsideWorkspace, workspacePath: outsideWorkspace, args: { file_path: outsideDatabase } })
     ).resolves.toBeUndefined()
     await expect(evaluate({ toolName: 'Read' })).resolves.toBeUndefined()
-    await expect(evaluate({ runtime: 'pi', toolName: 'read', args: { path: databaseFile } })).resolves.toBeUndefined()
+    await expect(
+      evaluate({ runtime: 'pi-durable', toolName: 'read', args: { path: databaseFile } })
+    ).resolves.toBeUndefined()
   })
 
   it.each([
@@ -120,17 +122,21 @@ describe('evaluateUserDataSqliteGuard', () => {
     ['claude-code', 'Edit', 'file_path'],
     ['claude-code', 'MultiEdit', 'file_path'],
     ['claude-code', 'NotebookEdit', 'notebook_path'],
-    ['pi', 'write', 'path'],
-    ['pi', 'edit', 'path']
+    ['pi-durable', 'write', 'path'],
+    ['pi-durable', 'edit', 'path']
   ] as const)('binds %s %s.%s to the same policy', async (runtime, toolName, field) => {
     await expect(evaluate({ runtime, toolName, args: { [field]: databaseFile } })).resolves.toEqual(DENIAL)
   })
 
   it.each(['write', 'edit'] as const)('matches Pi %s handling of the @ path prefix', async (toolName) => {
-    await expect(evaluate({ runtime: 'pi', toolName, args: { path: `@${databaseFile}` } })).resolves.toEqual(DENIAL)
+    await expect(evaluate({ runtime: 'pi-durable', toolName, args: { path: `@${databaseFile}` } })).resolves.toEqual(
+      DENIAL
+    )
 
     const localDatabase = path.join(workspacePath, 'artifact.sqlite')
-    await expect(evaluate({ runtime: 'pi', toolName, args: { path: `@${localDatabase}` } })).resolves.toBeUndefined()
+    await expect(
+      evaluate({ runtime: 'pi-durable', toolName, args: { path: `@${localDatabase}` } })
+    ).resolves.toBeUndefined()
   })
 
   it.each(PI_UNICODE_SPACE_CASES)('matches Pi handling of Unicode space %s', async (_name, unicodeSpace) => {
@@ -142,8 +148,10 @@ describe('evaluateUserDataSqliteGuard', () => {
     await mkdir(localDirectory, { recursive: true })
 
     for (const toolName of ['write', 'edit'] as const) {
-      await expect(evaluate({ runtime: 'pi', toolName, args: { path: protectedPath } })).resolves.toEqual(DENIAL)
-      await expect(evaluate({ runtime: 'pi', toolName, args: { path: localPath } })).resolves.toBeUndefined()
+      await expect(evaluate({ runtime: 'pi-durable', toolName, args: { path: protectedPath } })).resolves.toEqual(
+        DENIAL
+      )
+      await expect(evaluate({ runtime: 'pi-durable', toolName, args: { path: localPath } })).resolves.toBeUndefined()
     }
   })
 
@@ -153,7 +161,7 @@ describe('evaluateUserDataSqliteGuard', () => {
 
   it('does not scan third-party MCP arguments', async () => {
     await expect(
-      evaluate({ runtime: 'pi', toolName: 'mcp__sqlite__execute', args: { path: databaseFile } })
+      evaluate({ runtime: 'pi-durable', toolName: 'mcp__sqlite__execute', args: { path: databaseFile } })
     ).resolves.toBeUndefined()
   })
 
@@ -207,8 +215,8 @@ describe('evaluateUserDataSqliteGuard', () => {
     it.each([
       ['claude-code', 'Bash'],
       ['claude-code', 'PowerShell'],
-      ['pi', 'bash'],
-      ['pi', 'powershell']
+      ['pi-durable', 'bash'],
+      ['pi-durable', 'powershell']
     ] as const)('protects %s %s commands', async (runtime, toolName) => {
       await expect(evaluate({ runtime, toolName, args: { command: `sqlite3 "${databaseFile}"` } })).resolves.toEqual(
         DENIAL
@@ -229,7 +237,7 @@ describe('evaluateUserDataSqliteGuard', () => {
     it.each([
       ['claude-code', 'Bash', (target: string) => `python -c "import sqlite3; sqlite3.connect('${target}')"`],
       ['claude-code', 'PowerShell', (target: string) => `python -c "import sqlite3; sqlite3.connect('${target}')"`],
-      ['pi', 'bash', (target: string) => `node -e "require('better-sqlite3')('${target}')"`]
+      ['pi-durable', 'bash', (target: string) => `node -e "require('better-sqlite3')('${target}')"`]
     ] as const)(
       'checks protected SQLite literals inside %s %s interpreter code',
       async (runtime, toolName, command) => {

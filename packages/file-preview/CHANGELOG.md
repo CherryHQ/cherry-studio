@@ -6,6 +6,18 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.5.6
+
+### Patch Changes
+
+- [#26384](https://github.com/CherryHQ/cherry-studio/pull/26384) [`4536429`](https://github.com/CherryHQ/cherry-studio/commit/45364298ec1cbe31a93c7109eed4213f9933bb7a) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Fix stray punctuation and garbled hyperlink labels when previewing Word RTF documents.
+
+## 0.5.5
+
+### Patch Changes
+
+- [#26143](https://github.com/CherryHQ/cherry-studio/pull/26143) [`0a988f9`](https://github.com/CherryHQ/cherry-studio/commit/0a988f925ce19e0376645f8e20811b1317a2d5ad) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Display cached formula results of zero and false in XLSX previews.
+
 ## 0.5.4
 
 ### Patch Changes

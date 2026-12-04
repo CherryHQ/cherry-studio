@@ -58,6 +58,10 @@ export const COMPOSER_MESSAGE_TEXT_TOKEN_KINDS = getComposerTokenKinds('messageT
 export const COMPOSER_CLIPBOARD_TOKEN_KINDS = getComposerTokenKinds('clipboard')
 export const COMPOSER_CLIPBOARD_PROMPT_TOKEN_KINDS = getComposerTokenKinds('clipboardPromptText')
 
+export function isComposerSkillCommandToken(token: { kind: string; id: string }): boolean {
+  return token.kind === 'skill' && token.id.startsWith('skill:/')
+}
+
 const composerTokenKindSet = new Set<string>(COMPOSER_TOKEN_KINDS)
 const composerInputTokenKindSet = new Set<string>(COMPOSER_INPUT_TOKEN_KINDS)
 const composerMessageTokenKindSet = new Set<string>(COMPOSER_MESSAGE_TOKEN_KINDS)

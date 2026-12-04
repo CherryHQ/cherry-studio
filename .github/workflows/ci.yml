@@ -34,6 +34,7 @@ jobs:
       renderer: ${{ steps.plan.outputs.renderer }}
       packages: ${{ steps.plan.outputs.packages }}
       platform: ${{ steps.plan.outputs.platform }}
+      affected-test-shards: ${{ steps.affected-test-shards.outputs.shards }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,6 +60,22 @@ jobs:
           else
             node scripts/validation/run.mjs --all --github-output
           fi
+
+      - name: Plan affected PR test shards
+        id: affected-test-shards
+        if: github.event_name == 'pull_request' && steps.plan.outputs.lint == 'true'
+        shell: bash
+        run: |
+          lines=$(git diff --numstat HEAD^1 HEAD -- | awk '{ total += $1 + $2 } END { print total + 0 }')
+          if (( lines >= 2000 )); then
+            shards='[1,2,3]'
+          elif (( lines >= 500 )); then
+            shards='[1,2]'
+          else
+            shards='[1]'
+          fi
+          echo "PR changed $lines lines. Affected test shards: $shards"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
 
       - name: "Validation scope: ${{ steps.plan.outputs.scope }}"
         run: ":"
@@ -218,10 +235,24 @@ jobs:
           VALIDATION_STEPS: ${{ toJSON(steps) }}
         run: node scripts/validation/verify.mjs basic
 
-      - name: Run affected PR tests
-        id: pr-affected-tests
-        if: github.event_name == 'pull_request' && needs.changes.outputs.lint == 'true'
-        run: pnpm exec vitest run --changed HEAD^1
+  affected-test-shard:
+    name: affected-test (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.lint == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.affected-test-shards) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/setup-validation
+        id: dependencies
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}"
+        run: ":"
+      - run: pnpm exec vitest run --changed HEAD^1 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   main-test-shard:
     name: main-test (${{ matrix.shard }}/2)
@@ -354,7 +385,7 @@ jobs:
 
   general-test:
     runs-on: ubuntu-latest
-    needs: [changes, main-test-shard, package-test, platform-test]
+    needs: [changes, affected-test-shard, main-test-shard, package-test, platform-test]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     steps:
       - uses: actions/checkout@v7

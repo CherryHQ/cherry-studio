@@ -18,6 +18,14 @@ const METADATA_FIELDS = [
   'image'
 ] as const
 
+function setOverflowTitle(element: HTMLElement, text: string) {
+  if (element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight) {
+    element.title = text
+  } else {
+    element.removeAttribute('title')
+  }
+}
+
 export const OgCard = ({ link, show }: Props) => {
   const { metadata, isLoading, parseMetadata } = useMetaDataParser(link, METADATA_FIELDS)
 
@@ -55,8 +63,16 @@ export const OgCard = ({ link, show }: Props) => {
           />
         )}
         <div className="flex flex-col gap-1 px-3 py-2.5">
-          <div className="truncate text-sm font-medium">{title}</div>
-          <div className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground">{description}</div>
+          <div
+            className="truncate text-sm font-medium"
+            onMouseEnter={({ currentTarget }) => setOverflowTitle(currentTarget, title)}>
+            {title}
+          </div>
+          <div
+            className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground"
+            onMouseEnter={({ currentTarget }) => setOverflowTitle(currentTarget, description)}>
+            {description}
+          </div>
         </div>
       </a>
     </Container>

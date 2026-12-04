@@ -87,7 +87,7 @@ For Engineering Task, read [references/engineering-task.md](references/engineeri
 
 Based on the selected template, ask the user for required information only. Follow the template's required fields and option constraints (for example, Platform and Priority choices).
 
-A bug or request visible in the UI needs evidence a reader believes at a glance. Decide on it yourself rather than asking the user: use screenshots or recordings the user supplied; otherwise reproduce it in a dev instance and capture it with the `capture-ui` skill. When it cannot be reproduced locally (it needs credentials, another platform, or the user's data), describe it in text instead. For a capture:
+A bug or request visible in the UI needs evidence a reader believes at a glance. Decide on it yourself rather than asking the user: use screenshots or recordings the user supplied; otherwise reproduce it in a dev instance and follow [UI capture](../verification/references/ui-capture.md). When it cannot be reproduced locally (it needs credentials, another platform, or the user's data), describe it in text instead. For a capture:
 - Reach the problem in the fewest steps, in the scene where it stands out most: a gap missing under a button with a strong border reads at once, under a pale card it barely does. Adjust the scene (window size, data) rather than open more UI.
 - Frame the region where the problem shows, plus whatever it is measured against (both edges of a missing gap), not the whole window.
 - Record only a problem seen in motion: an animation, flicker, timing, or the order in which things happen. A state that steps end in is a still, however many steps reach it: capture that end state with what proves it in frame, such as the scrollbar thumb at the end of its track.

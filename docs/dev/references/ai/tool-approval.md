@@ -22,7 +22,7 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/policySchema.ts
   - src/main/ai/toolApproval/commandPolicy/command-policy.json
   - src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts
-  - src/main/ai/runtime/pi/piApprovalFacts.ts
+  - src/main/ai/runtime/piDurable/piApprovalFacts.ts
   - packages/agent-behavior/src/orchestration/gate.ts
   - src/main/ai/toolApproval/builtinToolPolicy.ts
   - src/main/ai/mcp/createMcpBridgeServer.ts
@@ -60,9 +60,9 @@ question nothing can receive. When Pi Durable resumes an interactive turn on sta
 a still-pending tool approval or Ask User Question registers a fresh interaction.
 Turns recorded without a desktop responder keep their headless behavior.
 
-Claude Code Plan Only omits built-in file mutation tools from the model's tool list.
-Switching into or out of Plan Only refreshes that list for the next turn. A switch
-into Plan Only during a turn also blocks file mutation calls and non-read-only `Bash`
+Claude Code in Plan Mode omits built-in file mutation tools from the model's tool list.
+Switching into or out of Plan Mode refreshes that list for the next turn. A switch
+into Plan Mode during a turn also blocks file mutation calls and non-read-only `Bash`
 or `PowerShell` calls (including writes via redirections or pipelines) immediately via
 `PreToolUse` and `canUseTool`, while leaving provably read-only inspection commands available.
 
@@ -329,9 +329,9 @@ Each new model tool call that reaches the per-call decision branch of
 `canUseTool` gets a fresh `approvalId`
 (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:513`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:599`).
 Dispatch consumes that approval entry once, without memoising by tool name or
-arguments (`src/main/ai/toolApproval/ToolApprovalRegistry.ts:88`). Pi and Pi
-Durable likewise give every approval registration a fresh ID
-(`src/main/ai/runtime/pi/piBehaviorHost.ts`), because a native call reference
+arguments (`src/main/ai/toolApproval/ToolApprovalRegistry.ts:88`). Pi Durable
+likewise gives every approval registration a fresh ID
+(`src/main/ai/runtime/piDurable/piBehaviorHost.ts`), because a native call reference
 repeats across Durable stores, including a new store in the same session. SDK permission
 suggestions (`permission_suggestions` / `permissionSuggestions`) are unused.
 The MCP portion of the pre-approved tool list contains built-in tool policies

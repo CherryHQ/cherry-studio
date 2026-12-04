@@ -1,26 +1,31 @@
+import fs from 'node:fs/promises'
+
 import type { Cursor, Storage } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import type { DurableRecoveryWork } from '@cherrystudio/agent-runtime-pi-durable'
-import type { AgentRuntimeBackendRow } from '@data/db/schemas/agentRuntimeBackend'
+import { hasPendingRestore } from '@data/db/restore/restoreJournal'
+import type { AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
+import { asDurableStoreId } from '@main/ai/agentSession/threadOwnership'
+import { mintVerifiedStorageReclaim, unlinkVerifiedStorage } from '@main/ai/runtime/verifiedStorageUnlink'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { SequencerByKey } from '@shared/utils/async'
 
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { AgentSessionForkError, type RuntimeForkInput } from '../fork'
-import { piCommandCapabilities } from '../pi/piCommandCatalog'
 import { type AgentRuntimeConnectInput, type AgentSessionRuntimeDriver, unavailableNativeContext } from '../types'
 import { DurableBackend, type DurableRoot } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
 import { forkDurable } from './durableFork'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
+import { piCommandCapabilities } from './piCommandCatalog'
 import { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { recoverDurableFollowups } from './recoverDurableReplies'
 
@@ -41,11 +46,11 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   ) {}
 
   async readGoalStatus(context: AgentSessionContextRow) {
-    if (!context.nativeThreadId) return null
-    const backend = contexts.backend(context.backendId)
-    if (backend.state !== 'bound') return null
+    if (!context.nativeThreadId || !context.durableStoreId) return null
+    const store = contexts.durableStore(context.durableStoreId)
+    if (store.state !== 'bound') return null
     const { readDurableGoalStatus } = await import('@cherrystudio/agent-runtime-pi-durable')
-    const goal = await readDurableGoalStatus(await openDurableStorage(backend, 'ro'), runtimeId(context.nativeThreadId))
+    const goal = await readDurableGoalStatus(await openDurableStorage(store, 'ro'), runtimeId(context.nativeThreadId))
     return goal && { ...goal, armed: false }
   }
 
@@ -55,12 +60,15 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     return this.backends.get(id) ?? { connections: new Map() }
   }
 
-  isForkCheckpoint(value: unknown, binding?: Pick<AgentSessionContextRow, 'backendId' | 'nativeThreadId'>): boolean {
+  isForkCheckpoint(
+    value: unknown,
+    binding?: Pick<AgentSessionContextRow, 'durableStoreId' | 'nativeThreadId'>
+  ): boolean {
     const parsed = DurableForkCheckpointSchema.safeParse(value)
     return (
       parsed.success &&
       (!binding ||
-        (parsed.data.backendId === binding.backendId && parsed.data.conversationId === binding.nativeThreadId))
+        (parsed.data.backendId === binding.durableStoreId && parsed.data.conversationId === binding.nativeThreadId))
     )
   }
 
@@ -76,14 +84,14 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     return this.operations.queue(checkpoint.backendId, async () => {
       const slot = this.backends.get(checkpoint.backendId)
       input.signal.throwIfAborted()
-      contexts.markRecoveryCheck(checkpoint.backendId, true)
+      contexts.markDurableStoreRecoveryCheck(checkpoint.backendId, true)
       await input.recordNativePreparation?.(input.targetSessionId)
       if (slot?.owner) return forkDurable(slot.owner.runtime.durable, input)
       const [{ createSession }, { BACKGROUND_CONTEXT }] = await Promise.all([
         import('@earendil-works/pi-durable'),
         import('@earendil-works/chord/context')
       ])
-      const session = createSession(await openDurableStorage(contexts.backend(checkpoint.backendId)))
+      const session = createSession(await openDurableStorage(contexts.durableStore(checkpoint.backendId)))
       try {
         return await forkDurable(session, input)
       } finally {
@@ -101,23 +109,23 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   }
 
   async recoverWork(blockedSessions: ReadonlySet<string> = new Set(), canWrite = () => true): Promise<void> {
-    for (const backend of contexts.backendsNeedingRecovery()) {
+    for (const store of contexts.durableStoresNeedingRecovery()) {
       if (!canWrite()) return
       try {
-        await this.recoverBackend(backend, blockedSessions, canWrite)
+        await this.recoverBackend(store, blockedSessions, canWrite)
       } catch (error) {
-        logger.warn('Durable store remains pending recovery', { backendId: backend.id, error })
+        logger.warn('Durable store remains pending recovery', { durableStoreId: store.id, error })
       }
     }
   }
 
   private async recoverProjections(
-    backend: AgentRuntimeBackendRow,
+    store: AgentDurableStoreRow,
     storage: Storage,
     isWritable: (sessionId: string) => boolean,
     scope?: Parameters<typeof recoverDurableFollowups>[3]
   ): Promise<void> {
-    const { acknowledged, replies } = await recoverDurableFollowups(backend.id, storage, isWritable, scope)
+    const { acknowledged, replies } = await recoverDurableFollowups(store.id, storage, isWritable, scope)
     for (const reply of replies) if (isWritable(reply.sessionId)) await this.recoverReply(reply)
     if (!acknowledged.length) return
     const [{ createSession }, { acknowledgeFollowupProjections }, { BACKGROUND_CONTEXT }] = await Promise.all([
@@ -125,7 +133,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       import('@cherrystudio/agent-runtime-pi-durable'),
       import('@earendil-works/chord/context')
     ])
-    const session = createSession(await openDurableStorage(backend))
+    const session = createSession(await openDurableStorage(store))
     try {
       await session.commit((tx) => acknowledgeFollowupProjections(tx, acknowledged), BACKGROUND_CONTEXT)
     } finally {
@@ -134,23 +142,23 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   }
 
   recoverBackend(
-    backend: AgentRuntimeBackendRow,
+    store: AgentDurableStoreRow,
     blockedSessions: ReadonlySet<string>,
     canWrite: () => boolean
   ): Promise<void> {
-    return this.operations.queue(backend.id, async () => {
-      if (!canWrite() || this.backends.get(backend.id)?.owner || !contexts.backend(backend.id).needsRecoveryCheck)
+    return this.operations.queue(store.id, async () => {
+      if (!canWrite() || this.backends.get(store.id)?.owner || !contexts.durableStore(store.id).needsRecoveryCheck)
         return
       const [{ BACKGROUND_CONTEXT }, { readFollowupProjections }] = await Promise.all([
         import('@earendil-works/chord/context'),
         import('@cherrystudio/agent-runtime-pi-durable')
       ])
-      const storage = await openDurableStorage(backend, 'ro')
+      const storage = await openDurableStorage(store, 'ro')
       let work: DurableRecoveryWork
       let root: AgentSessionContextRow
       let request: AgentRuntimeConnectInput
       try {
-        await this.recoverProjections(backend, storage, (id) => canWrite() && !blockedSessions.has(id))
+        await this.recoverProjections(store, storage, (id) => canWrite() && !blockedSessions.has(id))
         let cursor: Cursor | undefined
         let blockedWithdrawal = false
         do {
@@ -165,7 +173,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
               !record.requestId
             )
               continue
-            const root = contexts.rootForThread(backend.id, String(record.conversationId))
+            const root = contexts.rootForThread(store.id, String(record.conversationId))
             if (!root || messages.inputBinding(root.sessionId, record.requestId)?.contextId !== root.id) continue
             if (blockedSessions.has(root.sessionId)) {
               blockedWithdrawal = true
@@ -175,15 +183,15 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
           }
           cursor = page.next
         } while (cursor)
-        work = await DurableBackend.readWork(backend.id, storage)
-        const roots = [...new Set(work.roots.values())].map((id) => contexts.rootForThread(backend.id, id))
+        work = await DurableBackend.readWork(store.id, storage)
+        const roots = [...new Set(work.roots.values())].map((id) => contexts.rootForThread(store.id, id))
         if (!roots.length) {
           if (work.needsInventory && canWrite()) {
             const [{ createSession }, { recoveryIndex }] = await Promise.all([
               import('@earendil-works/pi-durable'),
               import('@cherrystudio/agent-runtime-pi-durable')
             ])
-            const session = createSession(await openDurableStorage(backend))
+            const session = createSession(await openDurableStorage(store))
             try {
               await session.commit(async (tx) => {
                 ;(await tx.doc(recoveryIndex)).initialized = true
@@ -193,7 +201,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
             }
           }
           if (!blockedWithdrawal && canWrite() && !(await readFollowupProjections(storage)).length)
-            contexts.markRecoveryCheck(backend.id, false)
+            contexts.markDurableStoreRecoveryCheck(store.id, false)
           return
         }
         if (roots.some((binding) => !binding || blockedSessions.has(binding.sessionId))) return
@@ -203,7 +211,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
         await storage.close(BACKGROUND_CONTEXT)
       }
       if (canWrite()) {
-        const opened = await this.open(this.slot(backend.id), request, root, work)
+        const opened = await this.open(this.slot(store.id), request, root, work)
         if ('status' in opened) throw new Error(opened.reason)
       }
     })
@@ -227,7 +235,9 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   }
 
   private connectBranch(input: AgentRuntimeConnectInput, context: AgentSessionContextRow) {
-    return this.operations.queue(context.backendId, () => this.open(this.slot(context.backendId), input, context))
+    const storeId = context.durableStoreId
+    if (!storeId) throw new Error('Pi Durable context requires durableStoreId')
+    return this.operations.queue(storeId, () => this.open(this.slot(storeId), input, context))
   }
 
   private async open(
@@ -239,7 +249,10 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     const existing = slot.connections.get(context.id)
     if (existing) return existing
     const current = contexts.context(context.id)
-    if (!current.anchorMessageId) return unavailableNativeContext(context, 'Durable branch binding was replaced')
+    if (current.status === 'reclaimable' || !current.durableStoreId) {
+      return unavailableNativeContext(context, 'Durable branch binding was replaced')
+    }
+    const storeId = current.durableStoreId
     if (!slot.owner && !recovery) {
       const inputIds: string[] = []
       for (const { contextId, messageId } of messages.stagedFollowups(current.sessionId)) {
@@ -248,22 +261,22 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       }
       if (current.nativeThreadId && inputIds.length) {
         const { BACKGROUND_CONTEXT } = await import('@earendil-works/chord/context')
-        const backend = contexts.backend(current.backendId)
-        const storage = await openDurableStorage(backend, 'ro').catch(() => undefined)
+        const store = contexts.durableStore(storeId)
+        const storage = await openDurableStorage(store, 'ro').catch(() => undefined)
         if (storage) {
           try {
-            await this.recoverProjections(backend, storage, () => true, { context: current, inputIds })
+            await this.recoverProjections(store, storage, () => true, { context: current, inputIds })
           } finally {
             await storage.close(BACKGROUND_CONTEXT)
           }
         }
       }
     }
-    contexts.markRecoveryCheck(context.backendId, true)
+    contexts.markDurableStoreRecoveryCheck(storeId, true)
     const created = slot.owner ? undefined : await DurableBackend.open(input, current, recovery)
     if (created && 'status' in created) return created
     const owner = (slot.owner ??= created!.owner)
-    this.backends.set(context.backendId, slot)
+    this.backends.set(storeId, slot)
     const root = created?.root ?? (await owner.prepare(input, current))
     const preparing: PiDurableRuntimeConnection[] = []
     let inPreparation = true
@@ -280,11 +293,11 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
             slot.connections.delete(id)
             if (!slot.connections.size) {
               slot.owner = undefined
-              this.backends.delete(context.backendId)
-              if (!inPreparation) await this.clearIfSettled(context.backendId)
+              this.backends.delete(storeId)
+              if (!inPreparation) await this.clearIfSettled(storeId)
             }
           }
-          return inPreparation ? release() : this.operations.queue(context.backendId, release)
+          return inPreparation ? release() : this.operations.queue(storeId, release)
         }
       })
       slot.connections.set(id, connection)
@@ -323,18 +336,83 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     }
   }
 
-  private async clearIfSettled(backendId: string): Promise<void> {
+  async reclaimDurableBackend(durableStoreId: string): Promise<string[]> {
+    return this.operations.queue(durableStoreId, async () => {
+      if (hasPendingRestore()) return []
+      let store: AgentDurableStoreRow
+      try {
+        store = contexts.durableStore(durableStoreId)
+      } catch {
+        return []
+      }
+      if (
+        store.needsRecoveryCheck ||
+        contexts.isDurableStoreClaimed(durableStoreId) ||
+        this.backends.get(durableStoreId)?.owner
+      ) {
+        return []
+      }
+      const filePath = application.getPath('feature.agents.durable.stores', store.fileName)
+      const hasSidecars = async () => {
+        for (const suffix of ['-wal', '-shm', '-journal']) {
+          try {
+            await fs.lstat(`${filePath}${suffix}`)
+            return true
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true
+          }
+        }
+        return false
+      }
+      if (await hasSidecars()) return []
+      let initialStat
+      try {
+        initialStat = await fs.lstat(filePath)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+        throw error
+      }
+      if (initialStat.isSymbolicLink() || !initialStat.isFile()) return []
+
+      // Re-verify DB claims, sidecars, recovery state, and file identity right before unlinking.
+      if (
+        hasPendingRestore() ||
+        contexts.durableStore(durableStoreId).needsRecoveryCheck ||
+        contexts.isDurableStoreClaimed(durableStoreId) ||
+        this.backends.get(durableStoreId)?.owner ||
+        (await hasSidecars())
+      ) {
+        return []
+      }
+      try {
+        const currentStat = await fs.lstat(filePath)
+        if (currentStat.ino !== initialStat.ino || currentStat.dev !== initialStat.dev) return []
+        const proof = mintVerifiedStorageReclaim(asDurableStoreId(durableStoreId), 'pi-durable', filePath)
+        await unlinkVerifiedStorage(proof)
+        return [filePath]
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'ENOENT' || code === 'EBUSY' || code === 'EPERM') {
+          logger.debug('Skipped busy or missing durable store during autoGC', { durableStoreId, filePath, code })
+          return []
+        }
+        throw error
+      }
+    })
+  }
+
+  private async clearIfSettled(durableStoreId: string): Promise<void> {
     const [{ BACKGROUND_CONTEXT }, { readFollowupProjections }] = await Promise.all([
       import('@earendil-works/chord/context'),
       import('@cherrystudio/agent-runtime-pi-durable')
     ])
-    const storage = await openDurableStorage(contexts.backend(backendId), 'ro')
+    const storage = await openDurableStorage(contexts.durableStore(durableStoreId), 'ro')
     try {
       if (
         !(await readFollowupProjections(storage)).length &&
-        !(await DurableBackend.readWork(backendId, storage)).roots.size
+        !(await DurableBackend.readWork(durableStoreId, storage)).roots.size
       )
-        contexts.markRecoveryCheck(backendId, false)
+        contexts.markDurableStoreRecoveryCheck(durableStoreId, false)
     } finally {
       await storage.close(BACKGROUND_CONTEXT)
     }

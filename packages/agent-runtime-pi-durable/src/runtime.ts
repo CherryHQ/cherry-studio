@@ -5,6 +5,7 @@ import type { Op } from '@earendil-works/chord/delta'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
 import {
   ConversationBusy,
+  CompactionEntry,
   ProviderDoc,
   ToolTask,
   createRegistry,
@@ -139,7 +140,7 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     configure(change: AgentChange): Promise<void>
     /** Admit reference text once without starting a run or displaying a product message. */
     initializeContext(text: string): Promise<void>
-    compact(instructions?: string): Promise<OperationResult<{ compacted: boolean }>>
+    compact(instructions?: string): Promise<OperationResult<{ compacted: boolean; summary?: string }>>
     executeCommand(command: RuntimeCommandInvocation): Promise<GoalNotice>
     permissionModeChanged(): Promise<OperationResult<void>>
   }
@@ -942,7 +943,7 @@ export async function createPiDurableRuntime(
       entry.admission = completed.then(() => {})
       return track(completed)
     }
-    async function compact(instructions?: string): Promise<OperationResult<{ compacted: boolean }>> {
+    async function compact(instructions?: string): ReturnType<PiDurableThreadHandle['durable']['compact']> {
       if (unavailable()) return rejected('compact', 'closed')
       try {
         const task = await entry.conversation.compact(instructions, context)
@@ -952,13 +953,26 @@ export async function createPiDurableRuntime(
         if (outcome.status !== 'completed') {
           return { status: 'rejected', error: error('compact', 'native-error', outcome.error?.message) }
         }
+        let entryId = outcome.result.entryId
         if (outcome.result.submissionId) {
           const submission = await native.submission(outcome.result.submissionId, context)
           const placed = await submission?.wait(context)
           if (placed?.status !== 'done') return rejected('compact', 'summary-not-placed')
-          return { status: 'confirmed', value: { compacted: true } }
+          entryId = placed.entry
         }
-        return { status: 'confirmed', value: { compacted: outcome.result.entryId !== undefined } }
+        const stored =
+          entryId === undefined
+            ? undefined
+            : await committedStorage.entry(entry.conversation.id, entryId, context).catch(report)
+        const message = stored && CompactionEntry.is(stored.entry) ? stored.entry.model?.[0] : undefined
+        const text = message?.role === 'user' && Array.isArray(message.content) ? message.content[0] : undefined
+        const summary =
+          text?.type === 'text'
+            ? /^The conversation history before this point was compacted into the following summary:\n\n<summary>\n([\s\S]*)\n<\/summary>$/.exec(
+                text.text
+              )?.[1]
+            : undefined
+        return { status: 'confirmed', value: { compacted: entryId !== undefined, ...(summary && { summary }) } }
       } catch (cause) {
         report(cause)
         return {
@@ -969,12 +983,7 @@ export async function createPiDurableRuntime(
     }
     return {
       thread: entry.ref,
-      ...(!entry.managedChild && {
-        async compact(instructions) {
-          const result = await compact(instructions)
-          return result.status === 'confirmed' ? { status: 'confirmed', value: undefined } : result
-        }
-      }),
+      ...(!entry.managedChild && { compact }),
       async contextUsage() {
         if (unavailable()) return rejected('contextUsage', 'released')
         try {

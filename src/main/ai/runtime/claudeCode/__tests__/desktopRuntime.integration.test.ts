@@ -35,6 +35,7 @@ import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/cla
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
@@ -175,8 +176,7 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
   return { ...test, sessionId, input, connect, events, wait, nativeInputs }
 }
 
-it('continues product history and keeps SDK background notifications in one Main reply', async () => {
-  const test = await desktop()
+function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>) {
   const agentId = randomUUID()
   const modelId = 'native-test::claude-sonnet-4-6'
   dbh.db.insert(userProviderTable).values({ providerId: 'native-test', name: 'Test', orderKey: 'a0' }).run()
@@ -224,6 +224,12 @@ it('continues product history and keeps SDK background notifications in one Main
     runtimeDriverRegistry.clearForTest()
     BaseService.resetInstances()
   })
+  return { agentId, modelId, service, unexpected } as const
+}
+
+it('continues product history and keeps SDK background notifications in one Main reply', async () => {
+  const test = await desktop()
+  const { agentId, modelId, service, unexpected } = setupBackgroundReply(test)
   test.input('Remember historical mango')
   const historical = messages.saveMessage({
     sessionId: test.sessionId,
@@ -310,6 +316,84 @@ it('continues product history and keeps SDK background notifications in one Main
       .data.parts?.filter((part) => part.type === 'text')
       .map((part) => part.text)
   ).toEqual(['Delegated reviews', 'First review received', 'Final combined summary'])
+  expect(service.isSessionBusy(test.sessionId)).toBe(false)
+  expect(unexpected).toEqual([])
+  expect(mockMainLoggerService.warn).not.toHaveBeenCalledWith(
+    'Background result attribution is unknown',
+    expect.anything()
+  )
+}, 30000)
+
+it('settles the original Main reply when the CLI background wake is rejected', async () => {
+  const test = await desktop()
+  const { agentId, modelId, service, unexpected } = setupBackgroundReply(test)
+  const user = test.input('Run a background review').message
+  const reply = messages.saveMessage({
+    sessionId: test.sessionId,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const handle = service.beginTurn({
+    sessionId: test.sessionId,
+    topicId: `agent-session:${test.sessionId}`,
+    agentId,
+    agentType: 'claude-code',
+    modelId,
+    assistantMessageId: reply.id,
+    userMessage: user,
+    headless: true
+  })
+  const source = service.openTurnStream({
+    sessionId: test.sessionId,
+    turnId: handle.turnId,
+    signal: handle.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const reading = pipeMessageStream(
+    source,
+    handle.abortController.signal,
+    { id: reply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  const request = await test.request()
+  const callId = 'toolu_rejected_review'
+  request.reply.block(spawnChild(callId, true))
+  request.reply.finish('tool_use')
+  const requests = [await test.request(), await test.request()]
+  const parent = requests.find((value) => JSON.stringify(value.body.messages).includes(`"tool_use_id":"${callId}"`))!
+  const child = requests.find((value) => value !== parent)!
+  parent.reply.block({ type: 'text', text: 'Delegated review' })
+  parent.reply.finish()
+  await expect.poll(() => test.nativeInputs.some((input) => input.outcome === 'completed')).toBe(true)
+  expect(service.isSessionBusy(test.sessionId)).toBe(true)
+
+  test.refuseRequests(400, { type: 'error', error: { type: 'invalid_request_error', message: 'Wake rejected' } })
+  child.reply.block({ type: 'text', text: 'Review complete' })
+  child.reply.finish()
+  const { threw, finalMessage } = await reading
+  expect(threw?.error).toMatchObject({ statusCode: 400, message: expect.stringContaining('Wake rejected') })
+  expect(finalMessage?.id).toBe(reply.id)
+  expect(finalMessage?.parts).toContainEqual(expect.objectContaining({ type: 'text', text: 'Delegated review' }))
+  for (const listener of handle.listeners)
+    await listener.onError({ status: 'error', error: serializeError(threw!.error), finalMessage }, threw!.error)
+
+  const rows = dbh.db
+    .select()
+    .from(sessionMessagesTable)
+    .where(eq(sessionMessagesTable.sessionId, test.sessionId))
+    .all()
+    .filter((row) => row.role === 'assistant')
+  expect(rows.map((row) => row.id)).toEqual([reply.id])
+  const saved = messages.getSessionMessage(test.sessionId, reply.id)
+  expect(saved.status).toBe('error')
+  expect(saved.data.parts).toContainEqual(expect.objectContaining({ type: 'text', text: 'Delegated review' }))
+  expect(saved.data.parts).toContainEqual(
+    expect.objectContaining({
+      type: 'data-error',
+      data: expect.objectContaining({ message: expect.stringContaining('Wake rejected') })
+    })
+  )
   expect(service.isSessionBusy(test.sessionId)).toBe(false)
   expect(unexpected).toEqual([])
 }, 30000)
@@ -859,12 +943,12 @@ it.each(['rejected', 'unsupported', 'unknown'] as const)(
 it('creates a reserved empty Claude branch and reopens it after its first answer', async () => {
   const test = await desktop()
   const original = prepareClaudeBranch(test.sessionId, test.configDir)
-  contexts.bindContext(original.id, original.nativeThreadId!)
+  contexts.activateContext(original.id, original.nativeThreadId!, { supersedeSession: false })
   const edited = test.input('Edited first request')
   const nativeId = randomUUID()
   dbh.db.transaction((tx) => {
-    reserveClaudeBranchTx(tx, test.sessionId, edited.message.id, nativeId)
-    messages.setEditRuntimeTx(tx, test.sessionId, edited.message.id, nativeId)
+    const reserved = reserveClaudeBranchTx(tx, test.sessionId, edited.message.id, nativeId)
+    messages.stampMessageContextTx(tx, test.sessionId, [edited.message.id], reserved.id)
   })
   const request = await ports.build()
   ports.build.mockImplementation(async (_sessionId: string, resume?: string | null) => ({
@@ -880,7 +964,7 @@ it('creates a reserved empty Claude branch and reopens it after its first answer
   await connection.closeForEdit!()
   expect(messages.getLastRuntimeResumeToken(test.sessionId, edited.message.id)).toBe(nativeId)
   const selected = prepareClaudeBranch(test.sessionId, test.configDir)
-  expect(selected).toMatchObject({ nativeThreadId: nativeId, bindingState: 'bound' })
+  expect(selected).toMatchObject({ nativeThreadId: nativeId, status: 'active' })
   expect(contexts.context(original.id).nativeThreadId).toBe(original.nativeThreadId)
   test.events.length = 0
   const reopened = await test.connect(nativeId, edited.message.id)
@@ -899,11 +983,11 @@ it.each(['missing archive', 'invalid token', 'missing binding'])(
     const token = failure === 'invalid token' ? 'invalid-session-id' : randomUUID()
     const previous = test.input('Remember the blue notebook')
     const original = prepareClaudeBranch(test.sessionId, test.configDir, token, previous.message.id)
-    if (failure === 'missing archive') contexts.bindContext(original.id, token)
+    if (failure === 'missing archive') contexts.activateContext(original.id, token, { supersedeSession: false })
     if (failure === 'missing binding') dbh.db.transaction((tx) => contexts.detachBranchTx(tx, original.id))
     const answer = messages.saveMessage({
       sessionId: test.sessionId,
-      runtimeResumeToken: token,
+      contextId: original.id,
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Notebook saved' }] } }
     })
     const request = await ports.build()
@@ -956,7 +1040,7 @@ it('reuses the original Claude archive with a stale hint or missing product bind
   const original = contexts.context(first.contextId!)
   const answer = messages.saveMessage({
     sessionId: test.sessionId,
-    runtimeResumeToken: original.nativeThreadId!,
+    contextId: original.id,
     message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Notebook saved' }] } }
   })
   const reopened = await test.connect('stale-token', answer.id)
@@ -965,11 +1049,13 @@ it('reuses the original Claude archive with a stale hint or missing product bind
   dbh.db.transaction((tx) => contexts.detachBranchTx(tx, original.id))
 
   const restored = await test.connect('stale-token', answer.id)
-  expect(contexts.context(restored.contextId!).nativeThreadId).toBe(original.nativeThreadId)
+  expect(restored.contextId).not.toBe(original.id)
+  expect(contexts.context(restored.contextId!).nativeThreadId).not.toBe(original.nativeThreadId)
   const next = test.input('What should you remember?')
-  expect(await readSessionHistory(test.sessionId, next.message.id, restored.contextId)).toBeUndefined()
+  const history = await readSessionHistory(test.sessionId, next.message.id, restored.contextId)
+  expect(history).toBeDefined()
   test.events.length = 0
-  await restored.send(next)
+  await restored.send({ ...next, context: history })
   const continuation = await test.request()
   expect(JSON.stringify(continuation.body.messages)).toContain('Remember the blue notebook')
   continuation.reply.block({ type: 'text', text: 'Context kept' })
@@ -1251,6 +1337,8 @@ it.each(['unmappable child', 'root compaction'] as const)(
       usage: {
         input_tokens: 1,
         output_tokens: 1,
+        output_tokens_details: { thinking_tokens: 0 },
+        fallback_credit: null,
         cache_creation_input_tokens: 0,
         cache_read_input_tokens: 0,
         cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
@@ -1290,10 +1378,11 @@ it.each(['unmappable child', 'root compaction'] as const)(
 )
 
 // Committed sources use bare UUIDs; historical content cannot satisfy the current turn's salvage threshold.
-it.each(['current-answer', 'history-only', 'user-only'])(
+it.each(['current-answer', 'history-only', 'user-only', 'pending-background-result'])(
   'salvages only current assistant output after native JSON truncation (%s)',
   async (source) => {
     const historyOnly = source === 'history-only'
+    const pendingBackgroundResult = source === 'pending-background-result'
     const wire = wireProcess()
     const test = await desktop({ spawnClaudeCodeProcess: () => wire.process })
     const connection = await test.connect()
@@ -1324,6 +1413,8 @@ it.each(['current-answer', 'history-only', 'user-only'])(
         usage: {
           input_tokens: 1,
           output_tokens: 1,
+          output_tokens_details: { thinking_tokens: 0 },
+          fallback_credit: null,
           cache_creation_input_tokens: 0,
           cache_read_input_tokens: 0,
           cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
@@ -1346,7 +1437,10 @@ it.each(['current-answer', 'history-only', 'user-only'])(
       [
         {
           type: 'text',
-          text: source === 'current-answer' ? 'Current answer'.repeat(60) : 'Short current answer',
+          text:
+            source === 'current-answer' || pendingBackgroundResult
+              ? 'Current answer'.repeat(60)
+              : 'Short current answer',
           citations: null
         }
       ],
@@ -1359,6 +1453,16 @@ it.each(['current-answer', 'history-only', 'user-only'])(
     }
     wire.send(current)
     await test.wait('message-projection', (event) => event.projection.live.includes(current.uuid))
+    if (pendingBackgroundResult) {
+      wire.send({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        uuid: randomUUID(),
+        session_id: context.nativeThreadId!,
+        tasks: [{ task_id: 'child', run_id: 'run-1', task_type: 'local_agent', description: 'work' }]
+      })
+      await test.wait('background-tasks', (event) => event.tasks.some((task) => task.id === 'child'))
+    }
     const archiveDir = path.join(
       test.configDir,
       'projects',
@@ -1479,6 +1583,8 @@ it.each([
       usage: {
         input_tokens: 1,
         output_tokens: 0,
+        output_tokens_details: { thinking_tokens: 0 },
+        fallback_credit: null,
         cache_creation_input_tokens: 0,
         cache_read_input_tokens: 0,
         cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
