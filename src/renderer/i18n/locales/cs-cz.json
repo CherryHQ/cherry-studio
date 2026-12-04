@@ -4896,6 +4896,7 @@
   "settings.data.markdown_export.path": "Výchozí cesta pro export",
   "settings.data.markdown_export.path_placeholder": "Cesta pro export",
   "settings.data.markdown_export.select": "Vybrat",
+  "settings.data.markdown_export.show_message_timestamp": "Zahrnout čas zpráv do souborů Markdown",
   "settings.data.markdown_export.show_model_name.help": "Po zapnutí se při exportu do Markdownu zobrazí název modelu. Pozor: tato volba ovlivní také všechny způsoby exportu přes Markdown, například Notion, Yuque apod.",
   "settings.data.markdown_export.show_model_name.title": "Při exportu používat název modelu",
   "settings.data.markdown_export.show_model_provider.help": "Při exportu do Markdownu zobrazit poskytovatele modelu (např. OpenAI, Gemini)",

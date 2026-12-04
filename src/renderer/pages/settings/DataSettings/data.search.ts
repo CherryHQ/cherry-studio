@@ -202,6 +202,12 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: 'settings.data.markdown_export.title'
   },
   {
+    anchorId: 'markdown-export-message-timestamps',
+    titleKey: 'settings.data.markdown_export.show_message_timestamp',
+    panel: 'markdown_export',
+    groupKey: 'settings.data.markdown_export.title'
+  },
+  {
     anchorId: 'markdown-export-model-name',
     titleKey: 'settings.data.markdown_export.show_model_name.title',
     panel: 'markdown_export',

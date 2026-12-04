@@ -4892,6 +4892,7 @@
   "settings.data.markdown_export.path": "默认导出路径",
   "settings.data.markdown_export.path_placeholder": "导出路径",
   "settings.data.markdown_export.select": "选择",
+  "settings.data.markdown_export.show_message_timestamp": "在 Markdown 文件中包含消息时间",
   "settings.data.markdown_export.show_model_name.help": "开启后，导出 Markdown 时会显示模型名称。注意：该项也会影响所有通过 Markdown 导出的方式，如 Notion、语雀等。",
   "settings.data.markdown_export.show_model_name.title": "导出时使用模型名称",
   "settings.data.markdown_export.show_model_provider.help": "在导出 Markdown 时显示模型供应商，如 OpenAI、Gemini 等",

@@ -63,6 +63,7 @@ beforeEach(() => {
     value: {
       file: {
         read: vi.fn().mockResolvedValue('[]'),
+        save: vi.fn(),
         writeWithId: vi.fn()
       }
     },
@@ -170,6 +171,7 @@ import { withPriorCitationParts } from '@renderer/utils/message/exportView'
 
 import {
   exportMarkdownToObsidian,
+  exportMessagesAsMarkdown,
   exportMessagesToNotion,
   exportMessageToNotion,
   exportNote,
@@ -1023,6 +1025,44 @@ describe('ExportService', () => {
     })
   })
 
+  it.each([false, true])(
+    'includes stored local times only in opted-in Markdown files (reasoning=%s)',
+    async (reasoning) => {
+      const [north, south] = createRegionalAnswers()
+      const messages = [
+        { ...createExportView([{ type: 'text', text: 'First' }], 'user'), createdAt: '2026-04-01T09:04:00' },
+        { ...north, createdAt: '2026-04-01T11:15:00' },
+        { ...south, createdAt: '' }
+      ]
+      const save = vi.mocked(window.api.file.save).mockResolvedValue('/tmp/notes.md')
+      const headers = (text: string) => text.split('\n').filter((line) => line.startsWith('## '))
+      const writeFile = async () => {
+        expect(await exportMessagesAsMarkdown(messages, reasoning, 'notes')).toBe(true)
+        return String(save.mock.lastCall?.[1])
+      }
+      const plain = ['## 🧑‍💻 User', '## 🤖 Assistant', '## 🤖 Assistant']
+
+      await preferenceService.set('data.export.markdown.path', null)
+      expect(headers(await writeFile())).toEqual(plain)
+      await preferenceService.set('data.export.markdown.show_message_timestamp', true)
+      try {
+        const markdown = await writeFile()
+        expect(headers(markdown)).toEqual([
+          '## 🧑‍💻 User (2026-04-01 09:04)',
+          '## 🤖 Assistant (2026-04-01 11:15)',
+          plain[2]
+        ])
+        expectFootnoteSources(markdown, {
+          North: ['https://example.org/north', 'https://example.org/north'],
+          South: ['https://example.org/south']
+        })
+        expect(headers(await messagesToMarkdown(messages))).toEqual(plain)
+      } finally {
+        await preferenceService.set('data.export.markdown.show_message_timestamp', false)
+      }
+    }
+  )
+
   describe('exportTopicToNotes', () => {
     beforeEach(() => {
       vi.clearAllMocks()
@@ -1828,7 +1868,7 @@ describe('Obsidian-only model attribution', () => {
     async (reasoning) => {
       const converter = reasoning ? messageToMarkdownWithReasoning : messageToMarkdown
       const reply = frozenReply()
-      const markdown = await converter(reply, undefined, undefined, true)
+      const markdown = await converter(reply, undefined, undefined, { attributeModel: true })
       expect(markdown).toContain('## F Frozen Assistant\n\n**Frozen Model**')
       expect(markdown).toContain('Frozen reply text')
       if (reasoning) expect(markdown).toContain('Frozen reasoning')
@@ -1839,23 +1879,25 @@ describe('Obsidian-only model attribution', () => {
   it.each(['user', 'system'] as const)('does not attribute %s messages even with a model snapshot', async (role) => {
     const reply = frozenReply()
     reply.role = role
-    expect(await messageToMarkdown(reply, undefined, undefined, true)).not.toContain('**Frozen Model**')
+    expect(await messageToMarkdown(reply, undefined, undefined, { attributeModel: true })).not.toContain(
+      '**Frozen Model**'
+    )
   })
 
   it('does not invent an empty model label when no model is available', async () => {
     const reply = createExportView([{ type: 'text', text: 'No model reply' }])
-    expect(await messageToMarkdown(reply, undefined, undefined, true)).not.toContain('****')
-    expect(await messageToMarkdown(reply, undefined, undefined, true)).toContain('No model reply')
+    expect(await messageToMarkdown(reply, undefined, undefined, { attributeModel: true })).not.toContain('****')
+    expect(await messageToMarkdown(reply, undefined, undefined, { attributeModel: true })).toContain('No model reply')
   })
 
   it('passes attribution through message-list and topic exporters and keeps raw overrides', async () => {
     const reply = frozenReply()
     const overrides = new Map([[reply.id, 'Overridden reply']])
-    const list = await messagesToMarkdown([reply], false, undefined, overrides, true)
+    const list = await messagesToMarkdown([reply], false, undefined, overrides, { attributeModel: true })
     expect(list).toContain('**Frozen Model**')
     expect(list).toContain('Overridden reply')
     expect(list).not.toContain('Frozen reply text')
-    const topic = await topicToMarkdown(createTopic(), true, undefined, undefined, [reply], true)
+    const topic = await topicToMarkdown(createTopic(), true, undefined, undefined, [reply], { attributeModel: true })
     expect(topic).toContain('# Test Topic')
     expect(topic).toContain('**Frozen Model**')
     expect(topic).toContain('Frozen reasoning')

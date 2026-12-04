@@ -4892,6 +4892,7 @@
   "settings.data.markdown_export.path": "デフォルトのエクスポートパス",
   "settings.data.markdown_export.path_placeholder": "エクスポートパス",
   "settings.data.markdown_export.select": "選択",
+  "settings.data.markdown_export.show_message_timestamp": "Markdown ファイルにメッセージの日時を含める",
   "settings.data.markdown_export.show_model_name.help": "有効にすると、Markdownエクスポート時にモデル名を表示します。注意：この設定はNotion、Yuqueなど、Markdownを通じたすべてのエクスポート方法にも影響します。",
   "settings.data.markdown_export.show_model_name.title": "エクスポート時にモデル名を使用",
   "settings.data.markdown_export.show_model_provider.help": "Markdownエクスポート時にモデルプロバイダー（例：OpenAI、Geminiなど）を表示します。",
