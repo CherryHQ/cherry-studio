@@ -15,7 +15,9 @@ function renderInline(text: string, onOpenUrl: (url: string) => void): ReactNode
     const token = match[0]
     if (token.startsWith('`') && token.endsWith('`')) {
       parts.push(
-        <code key={key++} className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
+        <code
+          key={key++}
+          className="rounded-sm border border-border/70 bg-muted/75 px-1.5 py-0.5 font-mono text-[11.5px] text-foreground">
           {token.slice(1, -1)}
         </code>
       )
@@ -32,7 +34,7 @@ function renderInline(text: string, onOpenUrl: (url: string) => void): ReactNode
           key={key++}
           type="button"
           onClick={() => onOpenUrl(href)}
-          className="text-link underline hover:opacity-80">
+          className="text-link underline decoration-link/40 underline-offset-2 hover:decoration-link">
           {match[2]}
         </button>
       )
@@ -73,7 +75,9 @@ export function IssueMarkdownBody({
       }
       idx += 1
       blocks.push(
-        <pre key={key++} className="overflow-x-auto rounded-md border border-border bg-muted/60 p-3 font-mono text-xs">
+        <pre
+          key={key++}
+          className="overflow-x-auto rounded-lg border border-border-subtle bg-muted/50 p-3 font-mono text-xs leading-relaxed text-foreground">
           {codeLines.join('\n')}
         </pre>
       )
@@ -114,8 +118,8 @@ export function IssueMarkdownBody({
                 aria-hidden="true"
                 className={`mt-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border ${
                   checked
-                    ? 'border-border bg-muted text-muted-foreground'
-                    : 'border-border bg-background text-transparent'
+                    ? 'border-success-border bg-success-subtle text-success-subtle-foreground'
+                    : 'border-border-strong bg-background text-transparent'
                 }`}>
                 <Check className="size-2.5" strokeWidth={2.5} />
               </span>

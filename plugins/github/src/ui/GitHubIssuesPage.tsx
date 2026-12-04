@@ -9,6 +9,7 @@ import {
   CircleSlash,
   ExternalLink,
   Filter,
+  FolderGit2,
   LayoutList,
   Link2,
   Loader2,
@@ -58,6 +59,7 @@ import type {
   GhAuthStatus,
   GitHubRpcContract
 } from '../server/rpcContract'
+import { GitHubLabelBadge, SmallAvatar } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 
 interface IssueTabRef {
@@ -119,40 +121,9 @@ function IssueStateIcon({
   readonly size?: 'sm' | 'xs'
 }) {
   const cls = size === 'xs' ? 'size-3 shrink-0' : 'size-3.5 shrink-0'
-  if (state === 'OPEN') return <CircleDot className={`${cls} text-emerald-600 dark:text-emerald-400`} />
+  if (state === 'OPEN') return <CircleDot className={`${cls} text-success`} />
   if (stateReason === 'NOT_PLANNED') return <CircleSlash className={`${cls} text-muted-foreground`} />
   return <CheckCircle2 className={`${cls} text-purple-600 dark:text-purple-400`} />
-}
-
-function SmallAvatar({
-  login,
-  avatarUrl,
-  size = 16
-}: {
-  readonly login: string
-  readonly avatarUrl: string | null
-  readonly size?: number
-}) {
-  if (avatarUrl) {
-    return (
-      <img
-        src={avatarUrl}
-        alt={login}
-        width={size}
-        height={size}
-        className="shrink-0 rounded-full object-cover"
-        style={{ width: size, height: size }}
-      />
-    )
-  }
-  return (
-    <span
-      aria-label={login}
-      className="inline-flex shrink-0 items-center justify-center rounded-full bg-muted text-[9px] font-semibold uppercase text-muted-foreground"
-      style={{ width: size, height: size }}>
-      {login.slice(0, 1)}
-    </span>
-  )
 }
 
 export function GitHubIssuesPage() {
@@ -166,7 +137,7 @@ export function GitHubIssuesPage() {
   const [listError, setListError] = useState<string | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const leftPanelRef = useRef<ResizablePanelHandle | null>(null)
-  const leftWidthRef = useRef(440)
+  const leftWidthRef = useRef(460)
 
   // Filters
   const [searchInput, setSearchInput] = useState('')
@@ -285,6 +256,15 @@ export function GitHubIssuesPage() {
       return next
     })
   }
+
+  const selectedLabelColor = useMemo(() => {
+    if (!selectedLabel) return null
+    for (const item of issueList?.items ?? []) {
+      const found = item.labels.find((l) => l.name === selectedLabel)
+      if (found) return found.color
+    }
+    return activeDetail?.labels.find((l) => l.name === selectedLabel)?.color ?? null
+  }, [activeDetail?.labels, issueList?.items, selectedLabel])
 
   const activeFilterCount = useMemo(() => {
     let count = 0
@@ -489,8 +469,8 @@ export function GitHubIssuesPage() {
         onClick={() => selectIssue(item)}
         className={`flex w-full flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
           isSelected
-            ? 'border-border-selected bg-accent text-foreground'
-            : 'border-transparent text-foreground hover:bg-accent/50'
+            ? 'border-border bg-accent/75 text-foreground shadow-2xs'
+            : 'border-transparent text-foreground hover:bg-accent/45'
         }`}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -517,16 +497,16 @@ export function GitHubIssuesPage() {
             <SmallAvatar login={item.author} avatarUrl={item.authorAvatarUrl} size={14} />
             <span className="shrink-0 truncate max-w-28">{item.author}</span>
             {visibleLabels.map((label) => (
-              <Badge
+              <GitHubLabelBadge
                 key={label.name}
-                variant="secondary"
+                name={label.name}
+                color={label.color}
+                size="xs"
                 onClick={(e) => {
                   e.stopPropagation()
                   setSelectedLabel((cur) => (cur === label.name ? null : label.name))
                 }}
-                className="h-4 shrink-0 cursor-pointer px-1.5 text-[10px] font-normal">
-                {label.name}
-              </Badge>
+              />
             ))}
             {extraLabels > 0 && <span className="shrink-0 text-[10px] text-muted-foreground">+{extraLabels}</span>}
           </div>
@@ -538,7 +518,7 @@ export function GitHubIssuesPage() {
   }
 
   const leftSidebarPane = (
-    <aside className="flex h-full min-h-0 flex-1 flex-col bg-background-subtle">
+    <aside className="flex h-full min-h-0 flex-1 flex-col bg-background">
       <div className="flex items-center justify-between px-4 pt-3 pb-2">
         <h1 className="text-sm font-semibold text-foreground">{t('issues.title')}</h1>
         <Button
@@ -553,7 +533,7 @@ export function GitHubIssuesPage() {
       </div>
 
       {/* Search & filter bar */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 pb-2.5">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle px-3 pb-2.5">
         <div className="relative min-w-[120px] flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -584,7 +564,9 @@ export function GitHubIssuesPage() {
               <Filter className="size-3" />
               <span>{t('issues.filter_button')}</span>
               {activeFilterCount > 0 && (
-                <Badge variant="secondary" className="h-4 px-1 text-[10px]">
+                <Badge
+                  variant="secondary"
+                  className="h-4 rounded-full border border-info-border bg-info-subtle px-1.5 text-[10px] font-medium text-info-subtle-foreground">
                   {activeFilterCount}
                 </Badge>
               )}
@@ -634,7 +616,12 @@ export function GitHubIssuesPage() {
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+            <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 px-2 text-xs">
+              {stateFilter === 'ALL' ? (
+                <CircleDot className="size-3 text-muted-foreground" />
+              ) : (
+                <IssueStateIcon state={stateFilter} stateReason={null} size="xs" />
+              )}
               <span>{t(STATE_FILTER_LABEL_KEYS[stateFilter])}</span>
               <ChevronDown className="size-3" />
             </Button>
@@ -661,14 +648,15 @@ export function GitHubIssuesPage() {
       </div>
 
       {selectedLabel && (
-        <div className="flex items-center gap-1.5 border-b border-border px-3 py-1.5 text-xs">
+        <div className="flex items-center gap-1.5 border-b border-border-subtle px-3 py-1.5 text-xs">
           <Tag className="size-3 text-muted-foreground" />
-          <Badge variant="secondary" className="gap-1 text-[11px]">
-            <span>{selectedLabel}</span>
-            <button type="button" onClick={() => setSelectedLabel(null)} aria-label={t('common.cancel')}>
-              <X className="size-2.5" />
-            </button>
-          </Badge>
+          <GitHubLabelBadge
+            name={selectedLabel}
+            color={selectedLabelColor}
+            size="sm"
+            onRemove={() => setSelectedLabel(null)}
+            removeAriaLabel={t('common.cancel')}
+          />
         </div>
       )}
 
@@ -691,7 +679,8 @@ export function GitHubIssuesPage() {
             groupedByRepo.map((group) => (
               <div key={group.repoName} className="space-y-1">
                 <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-muted-foreground">
-                  <span>{group.repoName}</span>
+                  <FolderGit2 className="size-3.5 text-muted-foreground" />
+                  <span className="text-foreground/80">{group.repoName}</span>
                   <span>·</span>
                   <span>{t('issues.group_count', { count: group.items.length })}</span>
                 </div>
@@ -709,7 +698,7 @@ export function GitHubIssuesPage() {
   /* Right Pane: Issue Tabs & Details */
   const rightDetailPane = (
     <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle/50 px-3">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {sidebarCollapsed && (
             <Button
@@ -728,10 +717,10 @@ export function GitHubIssuesPage() {
             return (
               <div
                 key={tab.key}
-                className={`flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors ${
+                className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
                   isCurrent
-                    ? 'bg-accent font-medium text-foreground'
-                    : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
+                    ? 'border-border bg-background font-medium text-foreground shadow-2xs'
+                    : 'border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground'
                 }`}>
                 <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
                   <IssueStateIcon
@@ -806,11 +795,19 @@ export function GitHubIssuesPage() {
                 <button
                   type="button"
                   onClick={() => openExternalUrl(activeDetail.url)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
-                  <span>
-                    {activeDetail.nameWithOwner} #{activeDetail.number}
+                  className="inline-flex items-center gap-1 text-xs font-medium hover:underline">
+                  <span className="text-muted-foreground">{activeDetail.nameWithOwner}</span>
+                  <span
+                    className={`inline-flex items-center gap-1 font-mono ${
+                      activeDetail.state === 'OPEN'
+                        ? 'text-success'
+                        : activeDetail.stateReason === 'NOT_PLANNED'
+                          ? 'text-muted-foreground'
+                          : 'text-purple-600 dark:text-purple-400'
+                    }`}>
+                    <span>#{activeDetail.number}</span>
+                    <ExternalLink className="size-3" />
                   </span>
-                  <ExternalLink className="size-3" />
                 </button>
 
                 <div className="flex items-center gap-1.5">
@@ -821,7 +818,13 @@ export function GitHubIssuesPage() {
                         variant="outline"
                         size="sm"
                         disabled={submitting}
-                        className="h-7 gap-1.5 text-xs">
+                        className={`h-7 gap-1.5 rounded-full px-3 text-xs font-medium ${
+                          activeDetail.state === 'OPEN'
+                            ? 'border-success-border bg-success-subtle text-success-subtle-foreground hover:bg-success-subtle/80'
+                            : activeDetail.stateReason === 'NOT_PLANNED'
+                              ? 'border-border bg-muted text-muted-foreground'
+                              : 'border-purple-500/35 bg-purple-500/12 text-purple-700 hover:bg-purple-500/20 dark:text-purple-300'
+                        }`}>
                         <IssueStateIcon state={activeDetail.state} stateReason={activeDetail.stateReason} size="xs" />
                         <span>{activeDetail.state === 'OPEN' ? t('issues.state.open') : t('issues.state.closed')}</span>
                         <ChevronDown className="size-3" />
@@ -885,17 +888,15 @@ export function GitHubIssuesPage() {
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {activeDetail.labels.map((label) => (
-                    <Badge key={label.name} variant="secondary" className="gap-1 text-[11px]">
-                      <span>{label.name}</span>
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        aria-label={label.name}
-                        onClick={() => void handleRemoveLabel(label.name)}
-                        className="text-muted-foreground hover:text-foreground">
-                        <X className="size-2.5" />
-                      </button>
-                    </Badge>
+                    <GitHubLabelBadge
+                      key={label.name}
+                      name={label.name}
+                      color={label.color}
+                      size="sm"
+                      disabled={submitting}
+                      removeAriaLabel={label.name}
+                      onRemove={() => void handleRemoveLabel(label.name)}
+                    />
                   ))}
                   <Popover open={labelPopoverOpen} onOpenChange={setLabelPopoverOpen}>
                     <PopoverTrigger asChild>
@@ -995,7 +996,9 @@ export function GitHubIssuesPage() {
                       {t('pr.overview.comments_heading')} ({activeDetail.comments.length})
                     </h3>
                     {activeDetail.comments.map((comment) => (
-                      <div key={comment.id} className="space-y-2 rounded-lg border border-border bg-card p-3.5">
+                      <div
+                        key={comment.id}
+                        className="space-y-2.5 rounded-xl border border-border-subtle bg-card p-4 shadow-2xs">
                         <div className="flex items-center justify-between text-xs text-muted-foreground">
                           <div className="flex items-center gap-2">
                             <SmallAvatar login={comment.author} avatarUrl={comment.authorAvatarUrl} size={18} />
@@ -1014,7 +1017,7 @@ export function GitHubIssuesPage() {
 
           {/* Floating comment composer matching T3 */}
           <div className="pointer-events-none absolute inset-x-6 bottom-4 flex justify-center">
-            <div className="pointer-events-auto flex w-full max-w-4xl items-end gap-2 rounded-2xl border border-border bg-card/95 p-2.5 shadow-lg backdrop-blur-md">
+            <div className="pointer-events-auto flex w-full max-w-4xl items-end gap-2 rounded-2xl border border-border bg-composer-surface/95 p-2.5 shadow-lg backdrop-blur-md transition-colors focus-within:border-ring">
               <Textarea.Input
                 rows={2}
                 value={newComment}
@@ -1033,7 +1036,7 @@ export function GitHubIssuesPage() {
                 size="icon"
                 disabled={submitting || !newComment.trim()}
                 aria-label={t('pr.overview.post_comment')}
-                className="size-8 shrink-0 rounded-full"
+                className="size-8 shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                 onClick={() => void handleAddComment()}>
                 <ArrowUp className="size-4" />
               </Button>
@@ -1060,7 +1063,7 @@ export function GitHubIssuesPage() {
             id="github-issues-list"
             panelRef={leftPanelRef}
             defaultSize={`${leftWidthRef.current}px`}
-            minSize="300px"
+            minSize="320px"
             maxSize="65%"
             groupResizeBehavior="preserve-pixel-size"
             className="flex min-h-0 min-w-0 flex-col">
