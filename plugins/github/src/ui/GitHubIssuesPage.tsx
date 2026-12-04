@@ -24,7 +24,7 @@ import {
   Users,
   X
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import {
@@ -39,6 +39,10 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+  type ResizablePanelHandle,
   ScrollArea,
   Separator,
   Textarea
@@ -161,6 +165,8 @@ export function GitHubIssuesPage() {
   const [loadingList, setLoadingList] = useState(true)
   const [listError, setListError] = useState<string | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const leftPanelRef = useRef<ResizablePanelHandle | null>(null)
+  const leftWidthRef = useRef(440)
 
   // Filters
   const [searchInput, setSearchInput] = useState('')
@@ -531,520 +537,541 @@ export function GitHubIssuesPage() {
     )
   }
 
-  return (
-    <div className="flex h-full min-h-0 flex-1 bg-background" data-testid="github-issues-page">
-      {!sidebarCollapsed && (
-        <aside className="flex w-[400px] shrink-0 flex-col border-r border-border bg-background-subtle">
-          <div className="flex items-center justify-between px-4 pt-3 pb-2">
-            <h1 className="text-sm font-semibold text-foreground">{t('issues.title')}</h1>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              aria-label={t('issues.toggle_sidebar')}
-              onClick={() => setSidebarCollapsed(true)}>
-              <PanelLeftClose className="size-4 text-muted-foreground" />
-            </Button>
-          </div>
+  const leftSidebarPane = (
+    <aside className="flex h-full min-h-0 flex-1 flex-col bg-background-subtle">
+      <div className="flex items-center justify-between px-4 pt-3 pb-2">
+        <h1 className="text-sm font-semibold text-foreground">{t('issues.title')}</h1>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-7"
+          aria-label={t('issues.toggle_sidebar')}
+          onClick={() => setSidebarCollapsed(true)}>
+          <PanelLeftClose className="size-4 text-muted-foreground" />
+        </Button>
+      </div>
 
-          {/* Search & filter bar */}
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 pb-2.5">
-            <div className="relative min-w-[120px] flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder={t('issues.search_placeholder')}
-                className="h-7 pl-7 text-xs"
-              />
-            </div>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
-                  <ArrowDownUp className="size-3" />
-                  <span>{t(SORT_LABEL_KEYS[sort])}</span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                <DropdownMenuItem onSelect={() => setSort('updated')}>{t('inbox.sort.updated')}</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setSort('created')}>{t('inbox.sort.created')}</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setSort('comments')}>{t('inbox.sort.comments')}</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
-                  <Filter className="size-3" />
-                  <span>{t('issues.filter_button')}</span>
-                  {activeFilterCount > 0 && (
-                    <Badge variant="secondary" className="h-4 px-1 text-[10px]">
-                      {activeFilterCount}
-                    </Badge>
-                  )}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-64">
-                <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-                  {t('issues.filter.scope_heading')}
-                </div>
-                {(['involves', 'assigned', 'authored', 'mentioned', 'repo'] as const).map((sc) => (
-                  <DropdownMenuItem key={sc} onSelect={() => setScope(sc)}>
-                    <span className="flex-1">{t(SCOPE_LABEL_KEYS[sc])}</span>
-                    {scope === sc && <span className="text-xs text-primary">✓</span>}
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-                  {t('issues.filter.repo_heading')}
-                </div>
-                <DropdownMenuItem onSelect={() => setSelectedRepo(null)}>
-                  <span className="flex-1">{t('issues.all_repos')}</span>
-                  {selectedRepo === null && <span className="text-xs text-primary">✓</span>}
-                </DropdownMenuItem>
-                {(issueList?.repositories ?? []).slice(0, 12).map((repoName) => (
-                  <DropdownMenuItem
-                    key={repoName}
-                    onSelect={() => {
-                      setSelectedRepo(repoName)
-                      if (scope !== 'repo') setScope('repo')
-                    }}>
-                    <span className="flex-1 truncate font-mono text-xs">{repoName}</span>
-                    {selectedRepo === repoName && <span className="text-xs text-primary">✓</span>}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 gap-1 px-2 text-xs"
-              onClick={() => setViewMode((v) => (v === 'grouped' ? 'flat' : 'grouped'))}>
-              <LayoutList className="size-3" />
-              <span>{t(VIEW_LABEL_KEYS[viewMode])}</span>
-            </Button>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
-                  <span>{t(STATE_FILTER_LABEL_KEYS[stateFilter])}</span>
-                  <ChevronDown className="size-3" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => setStateFilter('OPEN')}>
-                  {t('inbox.state_filter.OPEN')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setStateFilter('CLOSED')}>
-                  {t('inbox.state_filter.CLOSED')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setStateFilter('ALL')}>
-                  {t('inbox.state_filter.ALL')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              disabled={loadingList}
-              aria-label={t('common.refresh')}
-              onClick={() => void loadIssues()}>
-              <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
-            </Button>
-          </div>
-
-          {selectedLabel && (
-            <div className="flex items-center gap-1.5 border-b border-border px-3 py-1.5 text-xs">
-              <Tag className="size-3 text-muted-foreground" />
-              <Badge variant="secondary" className="gap-1 text-[11px]">
-                <span>{selectedLabel}</span>
-                <button type="button" onClick={() => setSelectedLabel(null)} aria-label={t('common.cancel')}>
-                  <X className="size-2.5" />
-                </button>
-              </Badge>
-            </div>
-          )}
-
-          <ScrollArea className="min-h-0 flex-1">
-            <div className="space-y-2 p-2">
-              {listError && (
-                <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-                  {listError}
-                </div>
-              )}
-
-              {loadingList && !issueList ? (
-                <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin" />
-                  <span>{t('common.loading')}</span>
-                </div>
-              ) : (issueList?.items.length ?? 0) === 0 ? (
-                <div className="py-12 text-center text-xs text-muted-foreground">{t('issues.empty')}</div>
-              ) : viewMode === 'grouped' ? (
-                groupedByRepo.map((group) => (
-                  <div key={group.repoName} className="space-y-1">
-                    <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-muted-foreground">
-                      <span>{group.repoName}</span>
-                      <span>·</span>
-                      <span>{t('issues.group_count', { count: group.items.length })}</span>
-                    </div>
-                    <div className="space-y-0.5">{group.items.map(renderIssueRow)}</div>
-                  </div>
-                ))
-              ) : (
-                <div className="space-y-0.5">{issueList?.items.map(renderIssueRow)}</div>
-              )}
-            </div>
-          </ScrollArea>
-        </aside>
-      )}
-
-      {/* Right Pane: Issue Tabs & Details */}
-      <main className="flex min-w-0 flex-1 flex-col bg-background">
-        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-            {sidebarCollapsed && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-7 shrink-0"
-                aria-label={t('issues.toggle_sidebar')}
-                onClick={() => setSidebarCollapsed(false)}>
-                <PanelLeftOpen className="size-4 text-muted-foreground" />
-              </Button>
-            )}
-            {openTabs.map((tab) => {
-              const isCurrent = tab.key === activeKey
-              const tabDetail = detailsByKey[tab.key]
-              return (
-                <div
-                  key={tab.key}
-                  className={`flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors ${
-                    isCurrent
-                      ? 'bg-accent font-medium text-foreground'
-                      : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
-                  }`}>
-                  <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
-                    <IssueStateIcon
-                      state={tabDetail?.state ?? 'OPEN'}
-                      stateReason={tabDetail?.stateReason ?? null}
-                      size="xs"
-                    />
-                    <span className="font-mono">#{tab.number}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={t('common.cancel')}
-                    onClick={() => closeIssueTab(tab.key)}
-                    className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-                    <X className="size-3" />
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-
-          {openTabs.length > 1 && (
-            <div className="flex shrink-0 items-center gap-0.5">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-7"
-                disabled={activeTabIndex <= 0}
-                onClick={() => {
-                  if (activeTabIndex > 0) setActiveKey(openTabs[activeTabIndex - 1].key)
-                }}>
-                <ChevronLeft className="size-3.5" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-7"
-                disabled={activeTabIndex < 0 || activeTabIndex >= openTabs.length - 1}
-                onClick={() => {
-                  if (activeTabIndex >= 0 && activeTabIndex < openTabs.length - 1) {
-                    setActiveKey(openTabs[activeTabIndex + 1].key)
-                  }
-                }}>
-                <ChevronRight className="size-3.5" />
-              </Button>
-            </div>
-          )}
+      {/* Search & filter bar */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 pb-2.5">
+        <div className="relative min-w-[120px] flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder={t('issues.search_placeholder')}
+            className="h-7 pl-7 text-xs"
+          />
         </div>
 
-        {!activeTab ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
-            <CircleDot className="size-8 text-muted-foreground/50" />
-            <p>{t('issues.select_hint')}</p>
-          </div>
-        ) : !activeDetail && loadingDetailKey === activeTab.key ? (
-          <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />
-            <span>{t('common.loading')}</span>
-          </div>
-        ) : !activeDetail ? (
-          <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
-            {t('issues.detail_unavailable')}
-          </div>
-        ) : (
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            <ScrollArea className="min-h-0 flex-1">
-              <div className="mx-auto max-w-4xl space-y-5 px-6 pt-5 pb-32">
-                {/* Header row: owner/repo #number + Open/Close + Copy URL + Refresh */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openExternalUrl(activeDetail.url)}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
-                    <span>
-                      {activeDetail.nameWithOwner} #{activeDetail.number}
-                    </span>
-                    <ExternalLink className="size-3" />
-                  </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+              <ArrowDownUp className="size-3" />
+              <span>{t(SORT_LABEL_KEYS[sort])}</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem onSelect={() => setSort('updated')}>{t('inbox.sort.updated')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setSort('created')}>{t('inbox.sort.created')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setSort('comments')}>{t('inbox.sort.comments')}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
-                  <div className="flex items-center gap-1.5">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={submitting}
-                          className="h-7 gap-1.5 text-xs">
-                          <IssueStateIcon state={activeDetail.state} stateReason={activeDetail.stateReason} size="xs" />
-                          <span>
-                            {activeDetail.state === 'OPEN' ? t('issues.state.open') : t('issues.state.closed')}
-                          </span>
-                          <ChevronDown className="size-3" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        {activeDetail.state === 'OPEN' ? (
-                          <>
-                            <DropdownMenuItem onSelect={() => void handleSetState('CLOSED', 'completed')}>
-                              {t('issues.action.close_completed')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => void handleSetState('CLOSED', 'not_planned')}>
-                              {t('issues.action.close_not_planned')}
-                            </DropdownMenuItem>
-                          </>
-                        ) : (
-                          <DropdownMenuItem onSelect={() => void handleSetState('OPEN')}>
-                            {t('issues.action.reopen')}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+              <Filter className="size-3" />
+              <span>{t('issues.filter_button')}</span>
+              {activeFilterCount > 0 && (
+                <Badge variant="secondary" className="h-4 px-1 text-[10px]">
+                  {activeFilterCount}
+                </Badge>
+              )}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-64">
+            <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+              {t('issues.filter.scope_heading')}
+            </div>
+            {(['involves', 'assigned', 'authored', 'mentioned', 'repo'] as const).map((sc) => (
+              <DropdownMenuItem key={sc} onSelect={() => setScope(sc)}>
+                <span className="flex-1">{t(SCOPE_LABEL_KEYS[sc])}</span>
+                {scope === sc && <span className="text-xs text-primary">✓</span>}
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator />
+            <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+              {t('issues.filter.repo_heading')}
+            </div>
+            <DropdownMenuItem onSelect={() => setSelectedRepo(null)}>
+              <span className="flex-1">{t('issues.all_repos')}</span>
+              {selectedRepo === null && <span className="text-xs text-primary">✓</span>}
+            </DropdownMenuItem>
+            {(issueList?.repositories ?? []).slice(0, 12).map((repoName) => (
+              <DropdownMenuItem
+                key={repoName}
+                onSelect={() => {
+                  setSelectedRepo(repoName)
+                  if (scope !== 'repo') setScope('repo')
+                }}>
+                <span className="flex-1 truncate font-mono text-xs">{repoName}</span>
+                {selectedRepo === repoName && <span className="text-xs text-primary">✓</span>}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 px-2 text-xs"
+          onClick={() => setViewMode((v) => (v === 'grouped' ? 'flat' : 'grouped'))}>
+          <LayoutList className="size-3" />
+          <span>{t(VIEW_LABEL_KEYS[viewMode])}</span>
+        </Button>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+              <span>{t(STATE_FILTER_LABEL_KEYS[stateFilter])}</span>
+              <ChevronDown className="size-3" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => setStateFilter('OPEN')}>{t('inbox.state_filter.OPEN')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setStateFilter('CLOSED')}>
+              {t('inbox.state_filter.CLOSED')}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setStateFilter('ALL')}>{t('inbox.state_filter.ALL')}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-7"
+          disabled={loadingList}
+          aria-label={t('common.refresh')}
+          onClick={() => void loadIssues()}>
+          <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
+        </Button>
+      </div>
+
+      {selectedLabel && (
+        <div className="flex items-center gap-1.5 border-b border-border px-3 py-1.5 text-xs">
+          <Tag className="size-3 text-muted-foreground" />
+          <Badge variant="secondary" className="gap-1 text-[11px]">
+            <span>{selectedLabel}</span>
+            <button type="button" onClick={() => setSelectedLabel(null)} aria-label={t('common.cancel')}>
+              <X className="size-2.5" />
+            </button>
+          </Badge>
+        </div>
+      )}
+
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="space-y-2 p-2">
+          {listError && (
+            <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+              {listError}
+            </div>
+          )}
+
+          {loadingList && !issueList ? (
+            <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" />
+              <span>{t('common.loading')}</span>
+            </div>
+          ) : (issueList?.items.length ?? 0) === 0 ? (
+            <div className="py-12 text-center text-xs text-muted-foreground">{t('issues.empty')}</div>
+          ) : viewMode === 'grouped' ? (
+            groupedByRepo.map((group) => (
+              <div key={group.repoName} className="space-y-1">
+                <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                  <span>{group.repoName}</span>
+                  <span>·</span>
+                  <span>{t('issues.group_count', { count: group.items.length })}</span>
+                </div>
+                <div className="space-y-0.5">{group.items.map(renderIssueRow)}</div>
+              </div>
+            ))
+          ) : (
+            <div className="space-y-0.5">{issueList?.items.map(renderIssueRow)}</div>
+          )}
+        </div>
+      </ScrollArea>
+    </aside>
+  )
+
+  /* Right Pane: Issue Tabs & Details */
+  const rightDetailPane = (
+    <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {sidebarCollapsed && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-7 shrink-0"
+              aria-label={t('issues.toggle_sidebar')}
+              onClick={() => setSidebarCollapsed(false)}>
+              <PanelLeftOpen className="size-4 text-muted-foreground" />
+            </Button>
+          )}
+          {openTabs.map((tab) => {
+            const isCurrent = tab.key === activeKey
+            const tabDetail = detailsByKey[tab.key]
+            return (
+              <div
+                key={tab.key}
+                className={`flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors ${
+                  isCurrent
+                    ? 'bg-accent font-medium text-foreground'
+                    : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
+                }`}>
+                <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
+                  <IssueStateIcon
+                    state={tabDetail?.state ?? 'OPEN'}
+                    stateReason={tabDetail?.stateReason ?? null}
+                    size="xs"
+                  />
+                  <span className="font-mono">#{tab.number}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={t('common.cancel')}
+                  onClick={() => closeIssueTab(tab.key)}
+                  className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+                  <X className="size-3" />
+                </button>
+              </div>
+            )
+          })}
+        </div>
+
+        {openTabs.length > 1 && (
+          <div className="flex shrink-0 items-center gap-0.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              disabled={activeTabIndex <= 0}
+              onClick={() => {
+                if (activeTabIndex > 0) setActiveKey(openTabs[activeTabIndex - 1].key)
+              }}>
+              <ChevronLeft className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              disabled={activeTabIndex < 0 || activeTabIndex >= openTabs.length - 1}
+              onClick={() => {
+                if (activeTabIndex >= 0 && activeTabIndex < openTabs.length - 1) {
+                  setActiveKey(openTabs[activeTabIndex + 1].key)
+                }
+              }}>
+              <ChevronRight className="size-3.5" />
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {!activeTab ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
+          <CircleDot className="size-8 text-muted-foreground/50" />
+          <p>{t('issues.select_hint')}</p>
+        </div>
+      ) : !activeDetail && loadingDetailKey === activeTab.key ? (
+        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" />
+          <span>{t('common.loading')}</span>
+        </div>
+      ) : !activeDetail ? (
+        <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
+          {t('issues.detail_unavailable')}
+        </div>
+      ) : (
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="mx-auto max-w-4xl space-y-5 px-6 pt-5 pb-36">
+              {/* Header row: owner/repo #number + Open/Close + Copy URL + Refresh */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => openExternalUrl(activeDetail.url)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
+                  <span>
+                    {activeDetail.nameWithOwner} #{activeDetail.number}
+                  </span>
+                  <ExternalLink className="size-3" />
+                </button>
+
+                <div className="flex items-center gap-1.5">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={submitting}
+                        className="h-7 gap-1.5 text-xs">
+                        <IssueStateIcon state={activeDetail.state} stateReason={activeDetail.stateReason} size="xs" />
+                        <span>{activeDetail.state === 'OPEN' ? t('issues.state.open') : t('issues.state.closed')}</span>
+                        <ChevronDown className="size-3" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {activeDetail.state === 'OPEN' ? (
+                        <>
+                          <DropdownMenuItem onSelect={() => void handleSetState('CLOSED', 'completed')}>
+                            {t('issues.action.close_completed')}
                           </DropdownMenuItem>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                          <DropdownMenuItem onSelect={() => void handleSetState('CLOSED', 'not_planned')}>
+                            {t('issues.action.close_not_planned')}
+                          </DropdownMenuItem>
+                        </>
+                      ) : (
+                        <DropdownMenuItem onSelect={() => void handleSetState('OPEN')}>
+                          {t('issues.action.reopen')}
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
 
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-7"
-                      aria-label={t('issues.copy_url')}
-                      onClick={() => void handleCopyUrl()}>
-                      <Link2 className="size-3.5" />
-                    </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    aria-label={t('issues.copy_url')}
+                    onClick={() => void handleCopyUrl()}>
+                    <Link2 className="size-3.5" />
+                  </Button>
 
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-7"
-                      aria-label={t('common.refresh')}
-                      onClick={() => void loadDetail(activeTab, true)}>
-                      <RefreshCw
-                        className={loadingDetailKey === activeTab.key ? 'size-3.5 animate-spin' : 'size-3.5'}
-                      />
-                    </Button>
-                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    aria-label={t('common.refresh')}
+                    onClick={() => void loadDetail(activeTab, true)}>
+                    <RefreshCw className={loadingDetailKey === activeTab.key ? 'size-3.5 animate-spin' : 'size-3.5'} />
+                  </Button>
                 </div>
+              </div>
 
-                {/* Title + author */}
-                <div className="space-y-2">
-                  <h2 className="text-base font-semibold leading-snug text-foreground">{activeDetail.title}</h2>
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <SmallAvatar login={activeDetail.author} avatarUrl={activeDetail.authorAvatarUrl} size={18} />
-                    <span className="font-medium text-foreground">{activeDetail.author}</span>
-                    <span>{t('issues.opened_at', { time: formatRelativeTime(activeDetail.createdAt, t) })}</span>
-                  </div>
+              {/* Title + author */}
+              <div className="space-y-2">
+                <h2 className="text-base font-semibold leading-snug text-foreground">{activeDetail.title}</h2>
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <SmallAvatar login={activeDetail.author} avatarUrl={activeDetail.authorAvatarUrl} size={18} />
+                  <span className="font-medium text-foreground">{activeDetail.author}</span>
+                  <span>{t('issues.opened_at', { time: formatRelativeTime(activeDetail.createdAt, t) })}</span>
                 </div>
+              </div>
 
-                {/* Metadata: Labels & Assignees */}
-                <div className="grid grid-cols-[88px_1fr] items-center gap-y-2.5 text-xs">
-                  <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                    <Tag className="size-3.5" />
-                    <span>{t('inbox.labels')}</span>
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {activeDetail.labels.map((label) => (
-                      <Badge key={label.name} variant="secondary" className="gap-1 text-[11px]">
-                        <span>{label.name}</span>
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          aria-label={label.name}
-                          onClick={() => void handleRemoveLabel(label.name)}
-                          className="text-muted-foreground hover:text-foreground">
-                          <X className="size-2.5" />
-                        </button>
-                      </Badge>
-                    ))}
-                    <Popover open={labelPopoverOpen} onOpenChange={setLabelPopoverOpen}>
-                      <PopoverTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="size-6"
-                          aria-label={t('issues.add_label')}>
-                          <Plus className="size-3.5 text-muted-foreground" />
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent align="start" className="w-60 space-y-2 p-2.5">
-                        <div className="flex items-center gap-1.5">
-                          <Input
-                            value={newLabelName}
-                            onChange={(e) => setNewLabelName(e.target.value)}
-                            placeholder={t('issues.add_label_placeholder')}
-                            className="h-7 text-xs"
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault()
-                                void handleAddLabel()
-                              }
-                            }}
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            className="h-7 shrink-0"
-                            disabled={submitting || !newLabelName.trim()}
-                            onClick={() => void handleAddLabel()}>
-                            {t('issues.add')}
-                          </Button>
-                        </div>
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-
-                  <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                    <Users className="size-3.5" />
-                    <span>{t('issues.assignees')}</span>
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {activeDetail.assignees.map((a) => (
-                      <span
-                        key={a.login}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs">
-                        <SmallAvatar login={a.login} avatarUrl={a.avatarUrl} size={16} />
-                        <span>{a.login}</span>
-                      </span>
-                    ))}
-                    {issueList?.viewerLogin && (
+              {/* Metadata: Labels & Assignees */}
+              <div className="grid grid-cols-[88px_1fr] items-start gap-x-2 gap-y-2.5 text-xs">
+                <span className="inline-flex min-h-6 items-center gap-1.5 text-muted-foreground">
+                  <Tag className="size-3.5" />
+                  <span>{t('inbox.labels')}</span>
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {activeDetail.labels.map((label) => (
+                    <Badge key={label.name} variant="secondary" className="gap-1 text-[11px]">
+                      <span>{label.name}</span>
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        aria-label={label.name}
+                        onClick={() => void handleRemoveLabel(label.name)}
+                        className="text-muted-foreground hover:text-foreground">
+                        <X className="size-2.5" />
+                      </button>
+                    </Badge>
+                  ))}
+                  <Popover open={labelPopoverOpen} onOpenChange={setLabelPopoverOpen}>
+                    <PopoverTrigger asChild>
                       <Button
                         type="button"
                         variant="ghost"
-                        size="sm"
-                        disabled={submitting}
-                        className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                        onClick={() => void handleToggleSelfAssign()}>
-                        <UserPlus className="size-3.5" />
-                        <span>
-                          {activeDetail.assignees.some((a) => a.login === issueList.viewerLogin)
-                            ? t('issues.unassign_me')
-                            : t('issues.assign_me')}
-                        </span>
+                        size="icon"
+                        className="size-6"
+                        aria-label={t('issues.add_label')}>
+                        <Plus className="size-3.5 text-muted-foreground" />
                       </Button>
-                    )}
-                  </div>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-60 space-y-2 p-2.5">
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          value={newLabelName}
+                          onChange={(e) => setNewLabelName(e.target.value)}
+                          placeholder={t('issues.add_label_placeholder')}
+                          className="h-7 text-xs"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              void handleAddLabel()
+                            }
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-7 shrink-0"
+                          disabled={submitting || !newLabelName.trim()}
+                          onClick={() => void handleAddLabel()}>
+                          {t('issues.add')}
+                        </Button>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
                 </div>
 
-                <Separator />
-
-                {/* Description */}
-                <div className="space-y-3">
-                  <button
-                    type="button"
-                    onClick={() => setDescriptionOpen((v) => !v)}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
-                    <span>{t('issues.description')}</span>
-                    {descriptionOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                  </button>
-                  {descriptionOpen &&
-                    (activeDetail.body.trim() ? (
-                      <IssueMarkdownBody content={activeDetail.body} onOpenUrl={openExternalUrl} />
-                    ) : (
-                      <div className="text-xs italic text-muted-foreground">{t('pr.overview.empty_body')}</div>
-                    ))}
+                <span className="inline-flex min-h-6 items-center gap-1.5 text-muted-foreground">
+                  <Users className="size-3.5" />
+                  <span>{t('issues.assignees')}</span>
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeDetail.assignees.map((a) => (
+                    <span
+                      key={a.login}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs">
+                      <SmallAvatar login={a.login} avatarUrl={a.avatarUrl} size={16} />
+                      <span>{a.login}</span>
+                    </span>
+                  ))}
+                  {issueList?.viewerLogin && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={submitting}
+                      className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={() => void handleToggleSelfAssign()}>
+                      <UserPlus className="size-3.5" />
+                      <span>
+                        {activeDetail.assignees.some((a) => a.login === issueList.viewerLogin)
+                          ? t('issues.unassign_me')
+                          : t('issues.assign_me')}
+                      </span>
+                    </Button>
+                  )}
                 </div>
-
-                {/* Comments */}
-                {activeDetail.comments.length > 0 && (
-                  <>
-                    <Separator />
-                    <div className="space-y-3">
-                      <h3 className="text-xs font-medium text-muted-foreground">
-                        {t('pr.overview.comments_heading')} ({activeDetail.comments.length})
-                      </h3>
-                      {activeDetail.comments.map((comment) => (
-                        <div key={comment.id} className="space-y-2 rounded-lg border border-border bg-card p-3.5">
-                          <div className="flex items-center justify-between text-xs text-muted-foreground">
-                            <div className="flex items-center gap-2">
-                              <SmallAvatar login={comment.author} avatarUrl={comment.authorAvatarUrl} size={18} />
-                              <span className="font-medium text-foreground">{comment.author}</span>
-                            </div>
-                            <span>{formatRelativeTime(comment.createdAt, t)}</span>
-                          </div>
-                          <IssueMarkdownBody content={comment.body} onOpenUrl={openExternalUrl} />
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
               </div>
-            </ScrollArea>
 
-            {/* Floating comment composer matching T3 */}
-            <div className="pointer-events-none absolute right-6 bottom-4 left-6 flex justify-center">
-              <div className="pointer-events-auto flex w-full max-w-4xl items-end gap-2 rounded-2xl border border-border bg-card/95 p-2.5 shadow-lg backdrop-blur">
-                <Textarea.Input
-                  rows={2}
-                  value={newComment}
-                  onChange={(e) => setNewComment(e.target.value)}
-                  placeholder={t('issues.comment_placeholder')}
-                  className="min-h-11 resize-none border-0 bg-transparent text-xs shadow-none focus-visible:ring-0"
-                  onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                      e.preventDefault()
-                      void handleAddComment()
-                    }
-                  }}
-                />
-                <Button
+              <Separator />
+
+              {/* Description */}
+              <div className="space-y-3">
+                <button
                   type="button"
-                  size="icon"
-                  disabled={submitting || !newComment.trim()}
-                  aria-label={t('pr.overview.post_comment')}
-                  className="size-8 shrink-0 rounded-full"
-                  onClick={() => void handleAddComment()}>
-                  <ArrowUp className="size-4" />
-                </Button>
+                  onClick={() => setDescriptionOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
+                  <span>{t('issues.description')}</span>
+                  {descriptionOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                </button>
+                {descriptionOpen &&
+                  (activeDetail.body.trim() ? (
+                    <IssueMarkdownBody content={activeDetail.body} onOpenUrl={openExternalUrl} />
+                  ) : (
+                    <div className="text-xs italic text-muted-foreground">{t('pr.overview.empty_body')}</div>
+                  ))}
               </div>
+
+              {/* Comments */}
+              {activeDetail.comments.length > 0 && (
+                <>
+                  <Separator />
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-medium text-muted-foreground">
+                      {t('pr.overview.comments_heading')} ({activeDetail.comments.length})
+                    </h3>
+                    {activeDetail.comments.map((comment) => (
+                      <div key={comment.id} className="space-y-2 rounded-lg border border-border bg-card p-3.5">
+                        <div className="flex items-center justify-between text-xs text-muted-foreground">
+                          <div className="flex items-center gap-2">
+                            <SmallAvatar login={comment.author} avatarUrl={comment.authorAvatarUrl} size={18} />
+                            <span className="font-medium text-foreground">{comment.author}</span>
+                          </div>
+                          <span>{formatRelativeTime(comment.createdAt, t)}</span>
+                        </div>
+                        <IssueMarkdownBody content={comment.body} onOpenUrl={openExternalUrl} />
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </ScrollArea>
+
+          {/* Floating comment composer matching T3 */}
+          <div className="pointer-events-none absolute inset-x-6 bottom-4 flex justify-center">
+            <div className="pointer-events-auto flex w-full max-w-4xl items-end gap-2 rounded-2xl border border-border bg-card/95 p-2.5 shadow-lg backdrop-blur-md">
+              <Textarea.Input
+                rows={2}
+                value={newComment}
+                onChange={(e) => setNewComment(e.target.value)}
+                placeholder={t('issues.comment_placeholder')}
+                className="min-h-11 min-w-0 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-xs shadow-none focus-visible:ring-0"
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault()
+                    void handleAddComment()
+                  }
+                }}
+              />
+              <Button
+                type="button"
+                size="icon"
+                disabled={submitting || !newComment.trim()}
+                aria-label={t('pr.overview.post_comment')}
+                className="size-8 shrink-0 rounded-full"
+                onClick={() => void handleAddComment()}>
+                <ArrowUp className="size-4" />
+              </Button>
             </div>
           </div>
-        )}
-      </main>
+        </div>
+      )}
+    </main>
+  )
+
+  return (
+    <div className="flex h-full min-h-0 flex-1 bg-background" data-testid="github-issues-page">
+      {sidebarCollapsed ? (
+        rightDetailPane
+      ) : (
+        <ResizablePanelGroup
+          direction="horizontal"
+          className="min-h-0 flex-1"
+          onLayoutChanged={() => {
+            const width = leftPanelRef.current?.getSize().inPixels
+            if (width && width >= 280) leftWidthRef.current = Math.round(width)
+          }}>
+          <ResizablePanel
+            id="github-issues-list"
+            panelRef={leftPanelRef}
+            defaultSize={`${leftWidthRef.current}px`}
+            minSize="300px"
+            maxSize="65%"
+            groupResizeBehavior="preserve-pixel-size"
+            className="flex min-h-0 min-w-0 flex-col">
+            {leftSidebarPane}
+          </ResizablePanel>
+          <ResizableHandle className="cursor-col-resize" />
+          <ResizablePanel id="github-issues-detail" minSize="360px" className="flex min-h-0 min-w-0 flex-col">
+            {rightDetailPane}
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      )}
     </div>
   )
 }
