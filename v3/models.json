@@ -34812,6 +34812,66 @@
     {
       "capabilities": [
         "function-call",
+        "reasoning",
+        "image-recognition",
+        "video-recognition",
+        "structured-output",
+        "file-input"
+      ],
+      "contextWindow": 1048576,
+      "family": "glm",
+      "id": "glm-5-4",
+      "inputModalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "maxOutputTokens": 131072,
+      "metadata": {},
+      "name": "GLM-5.4",
+      "outputModalities": [
+        "text"
+      ],
+      "ownedBy": "zhipu",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.14
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.4
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.4
+        }
+      },
+      "reasoning": {
+        "controls": [
+          {
+            "kind": "effort",
+            "values": [
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        ],
+        "supportedEfforts": [
+          "low",
+          "high",
+          "max"
+        ]
+      }
+    },
+    {
+      "capabilities": [
+        "function-call",
         "reasoning"
       ],
       "contextWindow": 202752,
@@ -35098,5 +35158,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "369ddffc5b9aec77"
+  "version": "22f351f619c5affe"
 }
