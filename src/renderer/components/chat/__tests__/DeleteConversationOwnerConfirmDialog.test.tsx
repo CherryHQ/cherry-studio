@@ -13,12 +13,16 @@ import i18n from '@renderer/i18n/resolver'
 import { POPUP_EXIT_MS, popupService } from '@renderer/services/popup'
 import { formatErrorMessage } from '@renderer/utils/error'
 
-const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }))
+const { toastError, ipcRequest } = vi.hoisted(() => ({ toastError: vi.fn(), ipcRequest: vi.fn() }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 vi.mock('@renderer/services/popup', async (importOriginal) => await importOriginal())
 vi.mock('@renderer/services/toast', () => ({
   toast: { error: toastError }
+}))
+vi.mock('@renderer/ipc', async (importOriginal) => ({
+  ...(await importOriginal()),
+  ipcApi: { request: ipcRequest }
 }))
 
 import {
@@ -593,6 +597,129 @@ describe('permanent deletion confirmation', () => {
 
     expect(screen.queryByText(/working folder will also be deleted from disk/)).not.toBeInTheDocument()
     expect(screen.getByText(/\/Users\/jd\/project/)).toBeInTheDocument()
+  })
+
+  describe('session with an unreleased workspace environment', () => {
+    const workspace = {
+      type: 'user' as const,
+      path: '/Users/jd/project'
+    }
+    const environment = {
+      id: 'env-1',
+      path: '/worktrees/feature',
+      releasedAt: null
+    }
+
+    function inspectWith(result: { inUse?: boolean; risks?: Array<{ messageKey: string }> }) {
+      ipcRequest.mockImplementation(async (route: string) =>
+        route === 'agent.workspace.environment.inspect_release'
+          ? {
+              available: true,
+              inUse: result.inUse ?? false,
+              pluginId: 'vcs',
+              risks: result.risks ?? [],
+              options: [{ id: 'deleteBranch', labelKey: 'Delete branch', defaultChecked: true }]
+            }
+          : undefined
+      )
+    }
+
+    function renderDialog(onConfirm: () => void) {
+      render(
+        <PermanentConversationDeleteDialog
+          target="session"
+          workspace={workspace}
+          environment={environment}
+          sessionId="session-1"
+          name="Deploy"
+          open
+          pending={false}
+          onOpenChange={() => {}}
+          onConfirm={onConfirm}
+        />
+      )
+    }
+
+    beforeEach(() => ipcRequest.mockReset())
+
+    it('removes a clean environment with the provisioner options after deleting the session', async () => {
+      const user = userEvent.setup()
+      const order: string[] = []
+      ipcRequest.mockImplementation(async (route: string) => {
+        order.push(route)
+        return route === 'agent.workspace.environment.inspect_release'
+          ? {
+              available: true,
+              inUse: false,
+              pluginId: 'vcs',
+              risks: [],
+              options: [{ id: 'deleteBranch', labelKey: 'Delete branch', defaultChecked: true }]
+            }
+          : undefined
+      })
+      renderDialog(() => void order.push('delete'))
+
+      expect(await screen.findByRole('checkbox', { name: 'Also remove the isolated copy' })).toBeChecked()
+      await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+
+      await waitFor(() =>
+        expect(ipcRequest).toHaveBeenCalledWith('agent.workspace.environment.release', {
+          environmentId: 'env-1',
+          keepFiles: false,
+          force: false,
+          options: { deleteBranch: true }
+        })
+      )
+      expect(order).toEqual([
+        'agent.workspace.environment.inspect_release',
+        'delete',
+        'agent.workspace.environment.release'
+      ])
+    })
+
+    it('keeps an environment with risks unless the user opts in, and forces removal only then', async () => {
+      const user = userEvent.setup()
+      inspectWith({ risks: [{ messageKey: 'Unpushed commits' }] })
+      renderDialog(() => {})
+
+      const remove = await screen.findByRole('checkbox', { name: 'Also remove the isolated copy' })
+      expect(remove).not.toBeChecked()
+      await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+      await waitFor(() =>
+        expect(ipcRequest).toHaveBeenCalledWith('agent.workspace.environment.release', {
+          environmentId: 'env-1',
+          keepFiles: true,
+          force: false,
+          options: {}
+        })
+      )
+
+      cleanup()
+      ipcRequest.mockClear()
+      renderDialog(() => {})
+      await user.click(await screen.findByRole('checkbox', { name: 'Also remove the isolated copy' }))
+      expect(screen.getByText('Unpushed commits')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+      await waitFor(() =>
+        expect(ipcRequest).toHaveBeenCalledWith(
+          'agent.workspace.environment.release',
+          expect.objectContaining({ environmentId: 'env-1', keepFiles: false, force: true })
+        )
+      )
+    })
+
+    it('leaves an environment that other conversations still use alone', async () => {
+      const user = userEvent.setup()
+      const onConfirm = vi.fn()
+      inspectWith({ inUse: true })
+      renderDialog(onConfirm)
+
+      expect(await screen.findByText(/Other conversations still use this isolated copy/)).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+
+      await waitFor(() => expect(onConfirm).toHaveBeenCalled())
+      expect(ipcRequest).not.toHaveBeenCalledWith('agent.workspace.environment.release', expect.anything())
+    })
   })
 
   it('does not delete a conversation until the permanent action is confirmed', async () => {
