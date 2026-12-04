@@ -45,21 +45,36 @@ function splitDiagramPages(diagram: string[], trim: boolean): string[] {
 
 /** The engine accepts one diagram per render. A source can contain several, each with its own pages. */
 export function splitPlantUmlPages(source: string): string[] {
-  const diagrams: string[][] = [[]]
-  let lines = diagrams[0]
+  const diagrams: string[][] = []
+  let lines: string[] = []
   let diagramEnded = false
+  let nextStart = -1
   let continued = false
+  let inComment = false
   for (const line of source.split(/(?<=\n)/)) {
+    if (inComment) {
+      lines[lines.length - 1] += line
+      inComment = !line.includes("'/")
+      continue
+    }
+    if (!continued && line.trimStart().startsWith("/'")) {
+      inComment = !line.trimStart().slice(2).includes("'/")
+      lines.push(line)
+      continue
+    }
     if (continued) {
       lines[lines.length - 1] += line
     } else {
       if (OPEN_DIRECTIVE.test(line)) {
         if (diagramEnded) {
-          lines = []
-          diagrams.push(lines)
+          nextStart = lines.length
         }
-        diagramEnded = false
       } else if (CLOSE_DIRECTIVE.test(line)) {
+        if (nextStart !== -1) {
+          diagrams.push(lines.slice(0, nextStart))
+          lines = lines.slice(nextStart)
+          nextStart = -1
+        }
         diagramEnded = true
       }
       lines.push(line)
@@ -67,5 +82,6 @@ export function splitPlantUmlPages(source: string): string[] {
     // PlantUML continues a line ending in one backslash, but treats doubled backslashes as literal text.
     continued = /(?<!\\)\\\r?\n$/.test(line)
   }
+  diagrams.push(lines)
   return diagrams.flatMap((diagram) => splitDiagramPages(diagram, diagrams.length > 1))
 }
