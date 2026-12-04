@@ -197,11 +197,11 @@ it.each(['connected', 'reconnected'])(
     const stale = f.projection.checkpoint()
 
     messages.deleteSessionMessage(f.sessionId, deleted)
-    const saved = contexts.context(f.context.id).checkpointMapping!.root!
+    const saved = contexts.context(f.context.id).projectionState!.root!
     expect(Object.keys(saved.sources)).toEqual(['retained'])
     expect(saved.removed).toEqual(expect.arrayContaining(['old', 'old:2']))
     messages.replaceMessageParts(f.sessionId, retained, text('', 'Retained answer').parts, stale)
-    expect(Object.keys(contexts.context(f.context.id).checkpointMapping!.root!.sources)).toEqual(['retained'])
+    expect(Object.keys(contexts.context(f.context.id).projectionState!.root!.sources)).toEqual(['retained'])
 
     const projection = mode === 'connected' ? f.projection : f.reopen()
     const next = f.reply()
@@ -227,12 +227,12 @@ it('recovers an existing dangling checkpoint without assigning its sources to th
   const deleted = f.reply()
   f.projection.accept(f.update([text('old', 'Deleted answer')]), deleted)
   f.save(deleted)
-  const checkpointMapping = contexts.context(f.context.id).checkpointMapping
+  const projectionState = contexts.context(f.context.id).projectionState
   messages.deleteSessionMessage(f.sessionId, deleted)
   // Reproduce the checkpoint left by the old deletion path.
   dbh.db
     .update(agentSessionContextTable)
-    .set({ checkpointMapping })
+    .set({ projectionState })
     .where(eq(agentSessionContextTable.id, f.context.id))
     .run()
 
@@ -241,7 +241,7 @@ it('recovers an existing dangling checkpoint without assigning its sources to th
   projection.accept(f.update([text('old', 'Replay'), text('next', 'New answer')]), next)
   saveProjection(f.sessionId, next, projection)
   expect(f.reopen().parts(next)).toEqual(text('', 'New answer').parts)
-  expect(contexts.context(f.context.id).checkpointMapping!.root!.removed).toContain('old')
+  expect(contexts.context(f.context.id).projectionState!.root!.removed).toContain('old')
 })
 
 it('rolls back root ownership and tombstones with a failed message deletion transaction', () => {
@@ -249,7 +249,7 @@ it('rolls back root ownership and tombstones with a failed message deletion tran
   const id = f.reply()
   f.projection.accept(f.update([text('native', 'Answer')]), id)
   f.save(id)
-  const before = contexts.context(f.context.id).checkpointMapping
+  const before = contexts.context(f.context.id).projectionState
   expect(() =>
     application.get('DbService').withWriteTx((tx) => {
       messages.deleteSessionMessageTx(tx, f.sessionId, id)
@@ -257,7 +257,7 @@ it('rolls back root ownership and tombstones with a failed message deletion tran
     })
   ).toThrow('Rollback deletion')
   expect(messages.getSessionMessage(f.sessionId, id).data.parts).toEqual(text('', 'Answer').parts)
-  expect(contexts.context(f.context.id).checkpointMapping).toEqual(before)
+  expect(contexts.context(f.context.id).projectionState).toEqual(before)
 })
 
 it.each(['success', 'paused'] as const)(
@@ -395,10 +395,14 @@ it('recovers interleaved native parts by ID and admits a newly discovered source
 
 it('updates only the owning reply across interleaved sources, replacements, removal and host display', () => {
   const f = fixture()
-  const fork = { prefix: { runtime: 'claude-code', sessionId: 'original', messageId: 'boundary' } }
+  const checkpointMsg = f.reply()
+  const forkCheckpoint = {
+    checkpoint: { runtime: 'claude-code' as const, runtimeSessionId: 'original', messageUuid: checkpointMsg },
+    excludedMessageIds: []
+  }
   application
     .get('DbService')
-    .withWriteTx((tx) => contexts.publishBranchTx(tx, f.sessionId, f.context.nativeThreadId!, fork))
+    .withWriteTx((tx) => contexts.saveCheckpointTx(tx, f.context.id, checkpointMsg, forkCheckpoint))
   const first = f.reply()
   const second = f.reply()
   f.projection.accept(f.update([text('a', 'A')]), first)
@@ -420,7 +424,7 @@ it('updates only the owning reply across interleaved sources, replacements, remo
   ])
   expect(restored.parts(second)).toEqual(text('', 'B').parts)
   expect(Object.keys(restored.checkpoint().root.sources)).toEqual(['b', 'c', 'd'])
-  expect(contexts.context(f.context.id).checkpointMapping?.fork).toEqual(fork)
+  expect(contexts.readCheckpointTx(dbh.db, f.context.id, checkpointMsg)).toEqual(forkCheckpoint)
 })
 
 it('keeps root history when incremental thread reconciliation drops compacted sources', () => {

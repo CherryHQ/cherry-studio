@@ -18,6 +18,51 @@ sources:
 [Agent API](../ai/remote-agent-access.md)继续负责业务 RPC、事件、checkpoint 与命令回执；本文不复制或改变这些业务契约。
 [Unified Gateway](./README.md)继续负责本机 HTTP 服务与直接 WebSocket 入口。
 
+## Relay 接入增量（2026-11-04）
+
+本节记录后续已实现的接入代码；下文“首期”仍指 2026-09-23 的发现与直连基线。
+实际跨网 Electron/iOS/Android 验收和依赖发布尚未完成。
+
+- 桌面 `RemoteAccessService` 同时接收 direct 和 Relay `MessageStream`，共用 Noise、配对与 grants。
+  LAN 开关只管理 direct 和 Bonjour；Relay 使用独立的默认关闭设置与出站 WSS listener。
+- Main 用现有桌面身份和规范化的 HTTPS origin 派生 Relay 注册凭据。配对时公开 origin 与 targetId。
+  listener 断线退避重连；已 ready 的 data stream 独立存活；停用或更换 origin 取消相关流。
+- QR v4 可表达纯 Relay 或直连加 Relay；QR v2/v3 继续可读。`connection.endpoints` 的 capability
+  版本仍为 1，新增可选 relay；缺字段保留既有地址，显式 null 表示移除。
+- App 沿用 `DesktopConnectionManager` 串行拨号。一轮仍最多 15 秒；有 Relay 时 direct 最多占用
+  前 5 秒，失败或无 direct 候选后立即尝试 Relay，不等待 mDNS 用尽整轮预算。
+- App 在身份验证和配对批准后保存 origin/targetId。增量 SQLite 列不改动设备身份、grants、历史
+  或用户直连地址。所有路径继续共用租约、AppState、重试与取消 owner。
+- 原生 `RelaySocket` 计量 JS 队列加一个原生在途写入，并对桥接消息逐条确认；不使用 RN 未维护的
+  bufferedAmount。原生构建、慢网内存和 OS 挂起仍须独立验证。
+
+桌面在「设备互联」中可以选择官方或自建 Relay。官方入口跟随当前登录账号的 Cloud 区域，
+使用同一账号会话申请服务准入。手机也需要支持官方准入才能使用该地址。自建使用手填的
+HTTPS 地址，在未登录 Cherry Cloud 时也可以连接。
+
+在移动端安装引导中选「已安装，去连接」后，配对卡会显示二维码或当前需要的操作。
+点击配对卡上的「自定义」后，可在卡片内展开「自建 Cherry Relay」或「局域网 / VPN 直连」。
+自建 Relay 和直连地址各自保存。直连默认使用自动地址，需要时可选网卡地址或手动填写。
+统一网关的监听开关只控制直连。
+Cherry Relay 在线时可单独生成配对二维码。
+
+## Relay 通道内的 P2P 协商
+
+已配对设备先尝试直连。跨网时，移动端在 Relay 的 Noise 认证完成后读取
+`connection.hello.connectionP2PVersion`。双方支持 v1 时，移动端在同一加密通道内发送
+`p2p.offer` 和 `p2p.exchange`，传递 SDP 和 ICE 候选。两个端点分别访问 STUN 服务。
+Relay 继续转发 Noise 密文。
+
+DataChannel 建立后，双方执行新的 Noise 握手和设备授权，再通过 `p2p.commit` 确认切换。
+成功后移动端释放 Relay 数据流，后续业务走 P2P。提交前遇到连通性问题时，移动端可以沿用
+已认证的 Relay。身份或授权不符以及切换结果不确定时，当前轮终止。P2P 尝试最多 3 秒，并给
+15 秒整轮预算保留至少 1 秒。
+
+测试构建默认使用 `stun:stun.cloudflare.com:3478`。桌面启动时可以通过
+`CHERRY_REMOTE_P2P_STUN` 配置 STUN，移动端在构建时使用
+`EXPO_PUBLIC_CHERRY_REMOTE_P2P_STUN`。任一端将该值设为空字符串即可关闭 P2P。
+使用 P2P 时，两端会交换可用于直连的地址。移动端需要带 WebRTC 模块的原生构建。
+
 ## 首期实施边界
 
 - 桌面 `RemoteAdvertisement` 使用现有 Bonjour 库发布 `_cherry-remote._tcp`；TXT 仅公开身份与发现版本，

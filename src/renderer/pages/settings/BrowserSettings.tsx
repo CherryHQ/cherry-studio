@@ -23,6 +23,7 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { cacheService } from '@renderer/data/CacheService'
@@ -83,9 +84,8 @@ export function BrowserSettings() {
 
   return (
     <SettingsContentColumn>
+      <SettingsPageHeader title={t('settings.browser.title')} description={t('settings.browser.description')} />
       <SettingGroup>
-        <SettingTitle>{t('settings.browser.title')}</SettingTitle>
-        <SettingDivider />
         <SettingRow id="setting-browser-agent-control" className="scroll-mt-6 flex-nowrap">
           <div className="min-w-0">
             <SettingRowTitle className="flex items-center gap-1.5">
@@ -199,7 +199,11 @@ export function BrowserSettings() {
                 setSaving(false)
               }
             }}>
-            <SelectTrigger aria-label={t('settings.browser.startPage')} className={settingsControlClasses.field}>
+            <SelectTrigger
+              variant="ghost"
+              size="sm"
+              aria-label={t('settings.browser.startPage')}
+              className={settingsControlClasses.select}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -230,12 +234,14 @@ export function BrowserSettings() {
           )}
         </SettingRow>
         {error && (
-          <p role="alert" className="mt-2 text-error text-sm">
+          <p role="alert" className="mt-2 text-sm text-error">
             {t('settings.browser.error')}
           </p>
         )}
       </SettingGroup>
       <SettingGroup>
+        <SettingTitle>{t('settings.browser.dataSection')}</SettingTitle>
+        <SettingDivider />
         {sections.map(({ kind, title, help, action }) => (
           <Dialog key={kind} open={dialog === kind} onOpenChange={(open) => setDialog(open ? kind : null)}>
             {kind !== 'import' && <SettingDivider />}
@@ -246,7 +252,7 @@ export function BrowserSettings() {
                 </SettingRowTitle>
               </div>
               <DialogTrigger asChild>
-                <Button variant="outline" aria-labelledby={`browser-${kind}-action browser-${kind}-title`}>
+                <Button variant="outline" size="sm" aria-labelledby={`browser-${kind}-action browser-${kind}-title`}>
                   <span id={`browser-${kind}-action`}>{t(action)}</span>
                 </Button>
               </DialogTrigger>

@@ -22,7 +22,7 @@ export type AgentRuntimeEvent =
   | { type: 'session-append'; entries: readonly AppendedEntry[] }
   | { type: 'input-placed'; inputId: string; entryId: string }
   | { type: 'compaction-start'; reason: CompactionReason }
-  | { type: 'compaction-end'; reason: CompactionReason; error?: string; aborted?: boolean }
+  | { type: 'compaction-end'; reason: CompactionReason; error?: string; aborted?: boolean; summary?: string }
   | { type: 'turn-complete'; headEntryId: string | undefined }
 
 /** Observes native entries; the session manager remains the only persistence writer. */
@@ -67,6 +67,7 @@ export class SessionEvents {
           type: 'compaction-end',
           reason: event.reason,
           aborted: event.aborted,
+          ...(event.result && { summary: event.result.summary }),
           ...(error ? { error } : {})
         })
         break

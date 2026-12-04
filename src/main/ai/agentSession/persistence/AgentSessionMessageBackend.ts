@@ -45,6 +45,8 @@ export interface AgentSessionMessageBackendOptions {
   messageSnapshot?: () => MessageSnapshot | undefined
   /** Opaque runtime resume token persisted for future recovery; `undefined` when unknown. */
   runtimeResumeToken?: string | (() => string | undefined)
+  /** Executing harness context id when message attribution cannot come from dispatch alone. */
+  contextId?: () => string | undefined
   localTurnUsage?: () => LocalAgentTurnUsage | undefined
   localSessionCost?: () => AgentSessionCostSnapshot | undefined
   forkAnchor?: () => RuntimeForkAnchor | undefined
@@ -245,6 +247,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
     projection: RootProjectionCheckpoint | undefined
   ): PersistedAssistant<'agents-db'> {
     const save = (runtimeAnchor?: RuntimeForkAnchor) => {
+      const contextId = this.opts.contextId?.()
       const nativeContext =
         runtimeResumeToken && runtimeAnchor?.checkpoint.runtime === 'pi'
           ? preparePiBranch(this.opts.sessionId, messageId, runtimeResumeToken)
@@ -255,8 +258,9 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
           runtimeAnchor,
           localSessionCost: this.opts.localSessionCost?.(),
           localTurnUsage: this.opts.localTurnUsage?.(),
+          ...(contextId ? { contextId } : {}),
           ...(runtimeAnchor && nativeContext ? { nativeContextId: nativeContext.id } : {}),
-          ...(runtimeResumeToken ? { runtimeResumeToken } : {}),
+          ...(runtimeResumeToken ? { nativeThreadId: runtimeResumeToken } : {}),
           ...(runtimeStats ? { runtimeStats } : {}),
           partBody,
           message: {
