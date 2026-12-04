@@ -1,9 +1,16 @@
-import { GitBranch } from 'lucide-react'
+import { FileDiff, GitBranch } from 'lucide-react'
 
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
+import {
+  agentRightPanelSlot,
+  agentSessionDetailsSlot,
+  agentWorkspaceInlineStatusSlot,
+  agentWorkspaceProvisionerOptionsSlot
+} from '@cherrystudio/plugin-sdk/ui/agent'
 
 import { GitBranchStatusPill } from './GitBranchStatusPill'
+import { GitChangesSection, VCS_CHANGES_PANEL_ID } from './GitChangesSection'
+import { GitDiffPanel } from './GitDiffPanel'
 import { WorktreeBaseRefPicker } from './WorktreeBaseRefPicker'
 
 const localeLoaders = Object.fromEntries(
@@ -77,6 +84,26 @@ export const vcsUiPlugin = defineUiPlugin({
     ctx.slots.register(agentWorkspaceInlineStatusSlot, {
       id: 'git-branch-status',
       component: GitBranchStatusPill
+    })
+    ctx.slots.register(agentSessionDetailsSlot, {
+      id: 'git-changes',
+      component: GitChangesSection
+    })
+    ctx.slots.register(agentRightPanelSlot, {
+      id: VCS_CHANGES_PANEL_ID,
+      icon: FileDiff,
+      titleKey: 'panel.diff.title',
+      widthPreset: 'inspector',
+      resolve: (scope) => {
+        if (!scope.workspacePath) return null
+        return {
+          instanceKey: `vcs-changes:${scope.workspacePath}`,
+          title: 'Changes',
+          readiness: 'ready',
+          canMaximize: true
+        }
+      },
+      component: GitDiffPanel
     })
   }
 })
