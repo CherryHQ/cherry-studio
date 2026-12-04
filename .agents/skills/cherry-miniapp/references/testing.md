@@ -10,7 +10,7 @@ What the scripts do NOT prove: that the app runs under the real MiniApp protocol
 
 ## Host preview (when the authoring tools exist)
 
-With the `mini_app` / `miniapp-browser` tools: `validate` the packaged artifact to obtain an `artifactToken`, `preview` it, drive the bound preview page (snapshot, click, type, wait, logs, screenshots), then `close`. Preview storage and files are temporary and never migrate into an installed app. Automation must never touch host permission or installation dialogs — if a flow requires one, stop and hand it to the user.
+With the `mini_app` / `miniapp-browser` tools: `validate` the packaged artifact to obtain an `artifactToken`, then call `preview`. The tool never opens anything: opening a preview is the user's consent, so `preview` returns a consent request. Ask the user to press "Preview and test" on the package's artifact card, then find the live preview with `status`, drive the bound preview page (snapshot, click, type, wait, logs, screenshots), and `close` when done. Preview storage and files are temporary and never migrate into an installed app. Automation must never touch host permission or installation dialogs — if a flow requires one, stop and hand it to the user.
 
 Without those tools: deliver the validated package plus its SHA-256, state clearly that no real-runtime testing or installation was performed, and point at the upgrade path. Never imply a preview happened.
 

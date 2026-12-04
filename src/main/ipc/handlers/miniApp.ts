@@ -88,8 +88,9 @@ export const miniAppHandlers: IpcHandlersFor<typeof miniAppRequestSchemas> = {
   'mini_app.update.check_on_open': async ({ appId }) => checkUpdateOnOpen(appId),
   'mini_app.update.apply': async (input) => applyUpdate(input.appId, input),
   'mini_app.update.rollback': async ({ appId }) => rollbackUpdate(appId),
-  // Agent-authored previews (stage 2, issue #21646): reads and closes only. Opening
-  // goes through the `mini_app` tool, the one path that can prove an artifact token.
+  // Agent-authored previews (stage 2, issue #21646): reads and closes only. Opening is
+  // the user's consent and happens only through `request_preview` below; the `mini_app`
+  // tool's preview action returns a consent request and opens nothing.
   'mini_app.authoring.list': async ({ sessionId }) =>
     application.get('MiniAppPreviewService').listSessionPreviews(sessionId),
   'mini_app.authoring.close': async ({ sessionId, previewId }) => {

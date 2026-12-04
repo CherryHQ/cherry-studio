@@ -8,11 +8,14 @@
  *     Only paths under the request's workspace roots validate at all: the agent
  *     may only preview what its own session could have written. A token from
  *     another session, or a package whose bytes changed since validation, is
- *     refused by the preview service at open time.
- *   - `preview` opens the validated package as an isolated preview run
- *     (`MiniAppPreviewService`): real protocol, CSP, bridge and network policy,
- *     own partition and temporary tree, and automatic replacement of the
- *     session's previous preview.
+ *     refused.
+ *   - `preview` proves the token and returns a consent request. It never opens
+ *     anything: previewing is the user's decision (AC6, AC8), made by pressing the
+ *     package card's "Preview and test" (`mini_app.authoring.request_preview`),
+ *     which opens the isolated preview run (`MiniAppPreviewService`): real
+ *     protocol, CSP, bridge and network policy, own partition and temporary tree,
+ *     and automatic replacement of the session's previous preview. The agent then
+ *     finds the live preview with `status`.
  *   - `status` lists the session's live previews (or one by id).
  *   - `close` closes one preview, or every preview the session owns when no id is
  *     given — session teardown in tool form.
@@ -42,7 +45,7 @@ import { ArtifactTokenError } from '@main/features/miniApp/preview/artifactToken
 import { MiniAppPreviewError } from '@main/features/miniApp/preview/MiniAppPreviewService'
 
 import { previewMiniAppArchive } from '../../features/miniApp/install/archive'
-import { issueArtifactToken } from '../../features/miniApp/preview/artifactTokens'
+import { expectArtifactToken, issueArtifactToken } from '../../features/miniApp/preview/artifactTokens'
 import {
   getRepairBlocked,
   isRepairBlocked,
@@ -55,7 +58,7 @@ const logger = loggerService.withContext('MiniAppAuthoring')
 
 export const MINI_APP_TOOL_NAME = 'mini_app'
 
-export const MINI_APP_DESCRIPTION = `Validate, preview, inspect and close agent-authored Mini Apps. validate a .miniapp package under the session workspace first, then preview with the returned artifactToken. status lists live previews; close ends one preview or all of the session's.`
+export const MINI_APP_DESCRIPTION = `Validate, request a preview of, inspect and close agent-authored Mini Apps. validate a .miniapp package under the session workspace first. preview with the returned artifactToken does not open anything: previewing is the user's decision, so it returns a consent request and the user opens the preview from the package's "Preview and test" card in the conversation. Ask them to do that, then call status to find the live preview. status lists live previews; close ends one preview or all of the session's.`
 
 /** What the tool layer threads in from the request context. */
 export interface MiniAppAuthoringContext {
@@ -104,6 +107,20 @@ const validateOutputSchema = z.object({
   size: z.number()
 })
 
+/**
+ * Preview consent is the user's, never the agent's (issue #21646: "operations requiring
+ * consent return a request state; the host presents the confirmation UI and the Agent
+ * queries the result"). The tool therefore proves the token and stops: the preview opens
+ * only from the artifact card's click (`mini_app.authoring.request_preview`).
+ */
+const consentRequiredOutputSchema = z.object({
+  status: z.literal('consent-required'),
+  appId: z.string(),
+  version: z.string(),
+  sha256: z.string(),
+  message: z.string()
+})
+
 const statusOutputSchema = z.object({ previews: z.array(miniAppPreviewSummarySchema) })
 
 /**
@@ -127,6 +144,7 @@ export type MiniAppAuthoringError = z.infer<typeof miniAppAuthoringErrorSchema>
 
 export const miniAppAuthoringOutputSchema = z.union([
   validateOutputSchema,
+  consentRequiredOutputSchema,
   miniAppPreviewSummarySchema,
   statusOutputSchema,
   closeOutputSchema,
@@ -266,12 +284,27 @@ export async function previewValidatedMiniApp(
   const sessionId = requireSession(ctx)
   if (typeof sessionId !== 'string') return sessionId
   try {
-    return await application.get('MiniAppPreviewService').openPreview({ sessionId, artifactToken })
+    // Opening a preview is the user's consent (AC6, AC8), so the tool never calls
+    // `openPreview`. It still proves the token and the session, so a stale or foreign
+    // token is refused here rather than at the card.
+    const record = expectArtifactToken(artifactToken, sessionId)
+    const { manifest, sha256 } = await previewMiniAppArchive(record.packagePath)
+    if (sha256 !== record.sha256) {
+      return failure('The package changed since it was validated; run validate again', 'package-changed')
+    }
+    return {
+      status: 'consent-required',
+      appId: manifest.id,
+      version: manifest.version,
+      sha256,
+      message:
+        'Preview needs the user to open it. Ask them to press "Preview and test" on this package\'s card in the conversation, then call status to find the live preview.'
+    }
   } catch (error) {
     if (error instanceof ArtifactTokenError || error instanceof MiniAppPreviewError) {
       return failure(error.message, error.code)
     }
-    throw error
+    return failure(`Package check failed: ${error instanceof Error ? error.message : String(error)}`, 'invalid-package')
   }
 }
 
