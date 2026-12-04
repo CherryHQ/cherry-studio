@@ -1,16 +1,9 @@
-import { ListCollapse } from 'lucide-react'
-import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { SquareMenu } from 'lucide-react'
+import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea, Tooltip } from '@cherrystudio/ui'
-import { usePersistCache } from '@renderer/data/hooks/useCache'
 
-import {
-  AGENT_DETAILS_INSET,
-  AGENT_DETAILS_WIDTH,
-  type AgentDetailsMode,
-  resolveAgentDetailsMode
-} from './agentSessionDetailsLayout'
 import { AgentSessionDetailsContext, useAgentSessionDetails } from './useAgentSessionDetails'
 
 export function AgentSessionDetailsProvider({
@@ -22,60 +15,39 @@ export function AgentSessionDetailsProvider({
   available: boolean
   children: ReactNode
 }) {
-  const [storedInlineOpen, setStoredInlineOpen] = usePersistCache('ui.agent.details.open')
   const [presentation, setPresentation] = useState<{
     sessionId?: string
     available: boolean
-    mode: AgentDetailsMode
     popupOpen: boolean
   }>({
     sessionId,
     available,
-    mode: 'popover',
     popupOpen: false
   })
   const triggerRef = useRef<HTMLButtonElement>(null)
   const suppressCloseFocusRef = useRef(false)
   if (presentation.sessionId !== sessionId || presentation.available !== available) {
-    setPresentation({ ...presentation, sessionId, available, popupOpen: false })
+    setPresentation({ sessionId, available, popupOpen: false })
   }
-  const inlineOpen = !!sessionId && storedInlineOpen
-  const setInlineOpen = useCallback(
-    (open: boolean) => {
-      if (!sessionId) return
-      setStoredInlineOpen(open)
-    },
-    [sessionId, setStoredInlineOpen]
-  )
-  const measure = useCallback((width: number, height: number) => {
-    setPresentation((previous) => {
-      const mode = resolveAgentDetailsMode(width, height, previous.mode)
-      return mode === previous.mode ? previous : { ...previous, mode, popupOpen: false }
-    })
-  }, [])
+  const measure = useCallback(() => {}, [])
   const dismissPopup = useCallback(() => {
     suppressCloseFocusRef.current = true
     setPresentation((previous) => (previous.popupOpen ? { ...previous, popupOpen: false } : previous))
   }, [])
-  const setOpen = useCallback(
-    (open: boolean) => {
-      if (open) suppressCloseFocusRef.current = false
-      if (presentation.mode === 'inline') setInlineOpen(open)
-      else setPresentation((previous) => ({ ...previous, popupOpen: open }))
-    },
-    [presentation.mode, setInlineOpen]
-  )
+  const setOpen = useCallback((open: boolean) => {
+    if (open) suppressCloseFocusRef.current = false
+    setPresentation((previous) => ({ ...previous, popupOpen: open }))
+  }, [])
   const openDetails = useCallback(() => {
     triggerRef.current?.focus()
     suppressCloseFocusRef.current = false
-    setInlineOpen(true)
-    setPresentation((previous) => ({ ...previous, popupOpen: previous.mode === 'popover' }))
-  }, [setInlineOpen])
+    setPresentation((previous) => ({ ...previous, popupOpen: true }))
+  }, [])
   const state = useMemo(
     () => ({
-      mode: presentation.mode,
+      mode: 'popover' as const,
       available,
-      inlineOpen,
+      inlineOpen: false,
       popupOpen: available && presentation.popupOpen,
       triggerRef,
       suppressCloseFocusRef,
@@ -84,11 +56,11 @@ export function AgentSessionDetailsProvider({
       openDetails,
       dismissPopup
     }),
-    [presentation.mode, presentation.popupOpen, available, inlineOpen, measure, setOpen, openDetails, dismissPopup]
+    [presentation.popupOpen, available, measure, setOpen, openDetails, dismissPopup]
   )
   return (
     <AgentSessionDetailsContext value={state}>
-      <Popover open={state.mode === 'popover' && state.popupOpen} onOpenChange={setOpen}>
+      <Popover open={state.popupOpen} onOpenChange={setOpen}>
         {children}
       </Popover>
     </AgentSessionDetailsContext>
@@ -106,14 +78,9 @@ export function AgentSessionDetailsToggle({ children }: { children: ReactNode })
       size="icon-sm"
       variant="ghost"
       aria-label={label}
-      aria-expanded={state.mode === 'inline' ? state.inlineOpen : state.popupOpen}
-      onClick={(event) => {
-        if (state.mode !== 'inline') return
-        event.preventDefault()
-        state.setOpen(!state.inlineOpen)
-      }}
+      aria-expanded={state.popupOpen}
       className="text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground">
-      <ListCollapse className="size-3.5" />
+      <SquareMenu className="size-3.5" />
     </Button>
   )
   return (
@@ -121,79 +88,46 @@ export function AgentSessionDetailsToggle({ children }: { children: ReactNode })
       <Tooltip content={label} placement="bottom" delay={800} asChild>
         <PopoverTrigger asChild>{button}</PopoverTrigger>
       </Tooltip>
-      {state.mode === 'popover' && (
-        <PopoverContent
-          align="end"
-          sideOffset={8}
-          collisionPadding={12}
-          aria-label={label}
-          className="w-70 max-w-[calc(100vw_-_24px)] overflow-hidden rounded-xl p-0"
-          onCloseAutoFocus={(event) => {
-            if (state.suppressCloseFocusRef.current || !state.available || !state.triggerRef.current?.isConnected)
-              event.preventDefault()
-          }}>
-          <ScrollArea
-            className="max-h-[min(70vh,var(--radix-popover-content-available-height))]"
-            viewportProps={{ className: 'overflow-x-hidden' }}
-            contentProps={{ className: 'py-1' }}>
-            {children}
-          </ScrollArea>
-        </PopoverContent>
-      )}
+      <PopoverContent
+        align="end"
+        sideOffset={8}
+        collisionPadding={12}
+        aria-label={label}
+        className="w-72 max-w-[calc(100vw_-_24px)] overflow-hidden rounded-xl border border-border-subtle bg-popover p-0 shadow-lg"
+        onInteractOutside={(event) => {
+          const target = event.target as Element | null
+          if (
+            target?.closest(
+              '[role="dialog"], [data-slot="dialog-overlay"], [data-slot="dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"]'
+            )
+          ) {
+            event.preventDefault()
+          }
+        }}
+        onEscapeKeyDown={(event) => {
+          if (document.querySelector('[data-slot="dialog-content"], [data-slot="dropdown-menu-content"]')) {
+            event.preventDefault()
+          }
+        }}
+        onCloseAutoFocus={(event) => {
+          if (state.suppressCloseFocusRef.current || !state.available || !state.triggerRef.current?.isConnected)
+            event.preventDefault()
+        }}>
+        <ScrollArea
+          className="max-h-[min(80vh,var(--radix-popover-content-available-height))]"
+          viewportProps={{ className: 'overflow-x-hidden' }}
+          contentProps={{ className: 'pb-2' }}>
+          {children}
+        </ScrollArea>
+      </PopoverContent>
     </>
   )
 }
 
-export function AgentSessionDetailsLayout({ children, details }: { children: ReactNode; details: ReactNode }) {
-  const { t } = useTranslation()
-  const state = useAgentSessionDetails()
-  const containerRef = useRef<HTMLDivElement>(null)
-  const cardRef = useRef<HTMLElement>(null)
-  const { measure } = state
-  useLayoutEffect(() => {
-    const element = containerRef.current
-    if (!element) return
-    const update = () => {
-      if (
-        cardRef.current?.contains(document.activeElement) &&
-        resolveAgentDetailsMode(element.clientWidth, element.clientHeight, 'inline') === 'popover'
-      ) {
-        state.triggerRef.current?.focus()
-      }
-      measure(element.clientWidth, element.clientHeight)
-    }
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [measure, state.triggerRef])
-  const visible = state.available && state.mode === 'inline' && state.inlineOpen
+export function AgentSessionDetailsLayout({ children }: { children: ReactNode; details?: ReactNode }) {
   return (
-    <div ref={containerRef} data-agent-details-layout className="relative flex min-h-0 min-w-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col" style={{ marginRight: visible ? AGENT_DETAILS_INSET : 0 }}>
-        {children}
-      </div>
-      {visible && (
-        <aside
-          ref={cardRef}
-          aria-label={t('agent.right_pane.tabs.details')}
-          data-agent-details-inline
-          className="absolute top-3 right-3 grid max-h-[calc(100%_-_24px)] min-h-0 grid-rows-[minmax(0,1fr)] overflow-hidden rounded-xl border border-border-subtle bg-card"
-          style={{ width: AGENT_DETAILS_WIDTH }}
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape' || event.defaultPrevented) return
-            event.stopPropagation()
-            state.setOpen(false)
-            state.triggerRef.current?.focus()
-          }}>
-          <ScrollArea
-            className="min-h-0"
-            viewportProps={{ className: 'overflow-x-hidden' }}
-            contentProps={{ className: 'py-1' }}>
-            {details}
-          </ScrollArea>
-        </aside>
-      )}
+    <div data-agent-details-layout className="relative flex min-h-0 min-w-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
     </div>
   )
 }

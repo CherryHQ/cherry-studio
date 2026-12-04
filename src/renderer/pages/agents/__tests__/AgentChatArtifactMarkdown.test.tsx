@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { join } from 'node:path'
 
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { type ComponentProps, useLayoutEffect } from 'react'
@@ -92,7 +92,17 @@ function Conversation({ onCommit, ...props }: ConversationProps) {
   )
 }
 
-const filesEntry = () => screen.queryByRole('button', { name: enUs['agent.right_pane.tabs.files'] })
+const openOverviewIfClosed = () => {
+  const toggle = screen.queryByRole('button', { name: enUs['agent.right_pane.tabs.details'] })
+  if (toggle && toggle.getAttribute('aria-expanded') === 'false') {
+    fireEvent.click(toggle)
+  }
+}
+
+const filesEntry = () => {
+  openOverviewIfClosed()
+  return screen.queryByRole('button', { name: enUs['agent.right_pane.tabs.files'] })
+}
 
 async function expectMarkdownPreview() {
   const preview = await screen.findByTestId('artifact-file-preview-overlay')
