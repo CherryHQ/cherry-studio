@@ -38,7 +38,8 @@ describe('PluginRegistryService', () => {
     BaseService.resetInstances()
     persistStore = {}
     broadcastSpy = vi.fn()
-    vi.spyOn(application, 'getOptional').mockImplementation((name: string) => {
+    const container = application.getContainer()
+    vi.spyOn(application, 'get').mockImplementation((name: string) => {
       if (name === 'CacheService') {
         return {
           getPersist: (key: string) => (key === 'plugin.persist_cache' ? persistStore : undefined),
@@ -50,7 +51,7 @@ describe('PluginRegistryService', () => {
       if (name === 'IpcApiService') {
         return { broadcast: broadcastSpy } as any
       }
-      return undefined
+      return container.get(name)
     })
     service = new PluginRegistryService()
   })
