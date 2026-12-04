@@ -13,7 +13,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentRuntimeBackendTable } from '@data/db/schemas/agentRuntimeBackend'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import {
@@ -505,17 +504,13 @@ describe('AgentSessionMessageService', () => {
     }
     agentSessionMessageService.saveMessage({ sessionId: SESSION_ID, message })
     dbh.db
-      .insert(agentRuntimeBackendTable)
-      .values({ id: 'backend-1', locator: { version: 1, kind: 'pi' }, state: 'bound' })
-      .run()
-    dbh.db
       .insert(agentSessionContextTable)
       .values({
         id: 'ctx-1',
         sessionId: SESSION_ID,
-        backendId: 'backend-1',
+        runtimeKind: 'claude-code' as const,
         nativeThreadId: 'thread-1',
-        bindingState: 'bound'
+        status: 'active' as const
       })
       .run()
     dbh.db
@@ -523,7 +518,6 @@ describe('AgentSessionMessageService', () => {
       .set({
         inputContextId: 'ctx-1',
         nativeInputId: 'input-1',
-        runtimeResumeToken: 'thread-1',
         data: {
           runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'thread-1', leafId: 'leaf' } }
         }
@@ -543,7 +537,7 @@ describe('AgentSessionMessageService', () => {
     const storedParts = () =>
       agentSessionMessageService.getStoredMessageParts(SESSION_ID, USER_MESSAGE_ID).map(({ payload }) => payload)
     expect(storedParts()).toEqual(message.data.parts)
-    expect(raw).toMatchObject({ inputContextId: 'ctx-1', nativeInputId: 'input-1', runtimeResumeToken: 'thread-1' })
+    expect(raw).toMatchObject({ inputContextId: 'ctx-1', nativeInputId: 'input-1' })
     expect(raw.data.runtimeAnchor).toEqual({
       checkpoint: { runtime: 'pi', runtimeSessionId: 'thread-1', leafId: 'leaf' }
     })
