@@ -14,7 +14,7 @@ import {
   SettingsContentColumn,
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 
@@ -41,6 +41,14 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
   useEffect(() => {
     void refresh()
   }, [refresh, uiSnapshot.version])
+
+  useIpcOn('plugin.state_changed', (summary) => {
+    setServerPlugins((prev) =>
+      prev.some((item) => item.id === summary.id)
+        ? prev.map((item) => (item.id === summary.id ? summary : item))
+        : [...prev, summary]
+    )
+  })
 
   const allPluginIds = [
     ...new Set([...serverPlugins.map((item) => item.id), ...uiSnapshot.plugins.map((item) => item.id)])

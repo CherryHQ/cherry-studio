@@ -10,6 +10,7 @@ import {
   type PluginI18nLoader,
   UiPluginRegistry
 } from '@cherrystudio/plugin-sdk/ui'
+import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 
 import { getBuiltinUiPlugins } from './registerBuiltinUiPlugins'
@@ -18,6 +19,20 @@ const logger = loggerService.withContext('PluginI18nBridge')
 const FALLBACK_LOCALE = 'en-US'
 
 export const uiPluginRegistry = new UiPluginRegistry()
+
+/** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId`. */
+export function clearPluginUiPersistCache(pluginId: string): void {
+  const prefix = `plugin:${pluginId}:`
+  cacheService.setPersist('plugin.ui_persist_cache', (prev) => {
+    const keys = Object.keys(prev)
+    if (!keys.some((key) => key.startsWith(prefix))) return prev
+    const next: Record<string, unknown> = {}
+    for (const key of keys) {
+      if (!key.startsWith(prefix)) next[key] = prev[key]
+    }
+    return next
+  })
+}
 
 function unwrapBundle(loaded: PluginI18nBundle | { readonly default: PluginI18nBundle }): PluginI18nBundle {
   if ('default' in loaded && typeof loaded.default === 'object' && loaded.default !== null) {
@@ -134,7 +149,7 @@ export function bootstrapBuiltinUiPlugins(): void {
   attachPluginI18nBridge(uiPluginRegistry, i18n)
 
   for (const mod of getBuiltinUiPlugins()) {
-    uiPluginRegistry.registerPlugin(mod, { enabled: true })
+    uiPluginRegistry.registerPlugin(mod, { enabled: false })
   }
 }
 

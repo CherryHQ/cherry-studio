@@ -5,9 +5,10 @@ import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { type PluginHostActions, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/ui'
 import { usePersistCache as useCherryPersistCache } from '@data/hooks/useCache'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   bootstrapBuiltinUiPlugins,
+  clearPluginUiPersistCache,
   uiPluginRegistry,
   usePluginNamespaceTranslation
 } from '@renderer/services/plugins/uiPluginRegistry'
@@ -123,7 +124,9 @@ export function CherryPluginUiHostProvider({ children }: { readonly children: Re
       .then((list) => {
         if (!active || !Array.isArray(list)) return
         for (const item of list) {
-          if (item.installState === 'installed-disabled') {
+          if (item.installState === 'installed-enabled') {
+            uiPluginRegistry.enablePlugin(item.id)
+          } else if (item.installState === 'installed-disabled') {
             uiPluginRegistry.disablePlugin(item.id)
           }
         }
@@ -133,6 +136,18 @@ export function CherryPluginUiHostProvider({ children }: { readonly children: Re
       active = false
     }
   }, [])
+
+  useIpcOn('plugin.state_changed', (summary) => {
+    if (summary.installState === 'installed-enabled') {
+      uiPluginRegistry.enablePlugin(summary.id)
+    } else if (summary.installState === 'installed-disabled') {
+      uiPluginRegistry.disablePlugin(summary.id)
+    }
+  })
+
+  useIpcOn('plugin.storage_cleared', ({ pluginId }) => {
+    clearPluginUiPersistCache(pluginId)
+  })
 
   return <PluginUiHostProvider bridge={CHERRY_PLUGIN_UI_HOST_BRIDGE}>{children}</PluginUiHostProvider>
 }

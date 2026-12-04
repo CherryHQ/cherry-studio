@@ -32,11 +32,13 @@ const pingContract = {
 describe('PluginRegistryService', () => {
   let service: PluginRegistryService
   let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
+  let disabledPluginIds: string[]
   let broadcastSpy: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     BaseService.resetInstances()
     persistStore = {}
+    disabledPluginIds = []
     broadcastSpy = vi.fn()
     const container = application.getContainer()
     vi.spyOn(application, 'get').mockImplementation((name: string) => {
@@ -46,6 +48,14 @@ describe('PluginRegistryService', () => {
           setPersist: (key: string, val: typeof persistStore) => {
             if (key === 'plugin.persist_cache') persistStore = val
           }
+        } as any
+      }
+      if (name === 'PreferenceService') {
+        return {
+          get: (key: string) => (key === 'feature.plugins.disabled_ids' ? disabledPluginIds : undefined),
+          set: vi.fn(async (key: string, val: string[]) => {
+            if (key === 'feature.plugins.disabled_ids') disabledPluginIds = [...val]
+          })
         } as any
       }
       if (name === 'IpcApiService') {
@@ -172,12 +182,65 @@ describe('PluginRegistryService', () => {
     // Stale generation handle cannot write cache or emit zombie events after disable.
     capturedCtx.persistCache.set('zombie', true)
     capturedCtx.events.emit('status', { dirty: true }, { resourceId: 'r1' })
-    expect(broadcastSpy).not.toHaveBeenCalled()
+    expect(broadcastSpy).not.toHaveBeenCalledWith('plugin.event', expect.anything())
     expect(persistStore['fixture.alpha']?.['zombie']).toBeUndefined()
     expect(persistStore['fixture.alpha']?.['entry:1']?.value).toEqual({ value: 'saved' })
 
     service.clearPluginCache('fixture.alpha')
     expect(persistStore['fixture.alpha']).toBeUndefined()
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
+      pluginId: 'fixture.alpha',
+      scope: 'cache'
+    })
+  })
+
+  it('persists disabled plugin IDs across service restarts, broadcasts state changes, and preserves state on preference failure', async () => {
+    const mod = defineServerPlugin({ id: 'fixture.toggle', setup() {} })
+    await service.registerPlugin(mod, { builtin: true })
+
+    await service.disablePlugin('fixture.toggle')
+    expect(disabledPluginIds).toEqual(['fixture.toggle'])
+    expect(broadcastSpy).toHaveBeenCalledWith(
+      'plugin.state_changed',
+      expect.objectContaining({ id: 'fixture.toggle', installState: 'installed-disabled', runtimeState: 'disposed' })
+    )
+
+    // Simulated restart: reading persisted disabled IDs keeps the plugin disabled
+    BaseService.resetInstances()
+    const restarted = new PluginRegistryService()
+    const restoredSummary = await restarted.registerPlugin(mod, {
+      builtin: true,
+      enabled: !disabledPluginIds.includes(mod.id)
+    })
+    expect(restoredSummary.installState).toBe('installed-disabled')
+    expect(restoredSummary.runtimeState).toBe('dormant')
+
+    // Re-enable clears persisted disabled ID
+    await restarted.enablePlugin('fixture.toggle')
+    expect(disabledPluginIds).toEqual([])
+    expect(broadcastSpy).toHaveBeenCalledWith(
+      'plugin.state_changed',
+      expect.objectContaining({ id: 'fixture.toggle', installState: 'installed-enabled', runtimeState: 'active' })
+    )
+
+    // Preference write failure must leave installState and runtime untouched
+    const baseGet = vi.mocked(application.get).getMockImplementation()!
+    vi.spyOn(application, 'get').mockImplementation((name) => {
+      if (name === 'PreferenceService') {
+        return {
+          get: () => [],
+          set: vi.fn(async () => {
+            throw new Error('disk full')
+          })
+        } as any
+      }
+      return baseGet(name)
+    })
+
+    await expect(restarted.disablePlugin('fixture.toggle')).rejects.toThrow('disk full')
+    const afterFailure = restarted.listPlugins().find((item) => item.id === 'fixture.toggle')
+    expect(afterFailure?.installState).toBe('installed-enabled')
+    expect(afterFailure?.runtimeState).toBe('active')
   })
 
   it('rolls back partial registrations and transitions to faulted if setup throws', async () => {
