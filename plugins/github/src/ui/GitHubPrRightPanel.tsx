@@ -56,7 +56,13 @@ import type {
   PullRequestReviewThread,
   WorkspaceGitHubStatus
 } from '../server/rpcContract'
-import { dispatchGitHubWorkspaceRefresh, subscribeGitHubWorkspaceRefresh } from './events'
+import {
+  dispatchGitHubWorkspaceRefresh,
+  getSelectedGitHubPr,
+  setSelectedGitHubPr,
+  subscribeGitHubWorkspaceRefresh,
+  subscribeSelectedGitHubPr
+} from './events'
 import { buildAutofixPrompt, buildReviewAddressPrompt } from './gitActionsLogic'
 
 function CheckStateIcon({ state }: { readonly state: PullRequestCheck['normalizedState'] }) {
@@ -94,6 +100,7 @@ export function GitHubPrRightPanel({
   const [pluginDisabled, setPluginDisabled] = useState(false)
   const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(null)
   const [detail, setDetail] = useState<PullRequestDetail | null>(null)
+  const [selectedPrNumber, setSelectedPrNumber] = useState<number | null>(() => getSelectedGitHubPr(workspacePath))
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const [tab, setTab] = useState<'overview' | 'checks' | 'reviews'>('overview')
@@ -118,6 +125,11 @@ export function GitHubPrRightPanel({
   const [showResolvedThreads, setShowResolvedThreads] = useState(false)
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
 
+  useEffect(() => {
+    setSelectedPrNumber(getSelectedGitHubPr(workspacePath))
+    return subscribeSelectedGitHubPr(workspacePath, setSelectedPrNumber)
+  }, [workspacePath])
+
   const loadData = useCallback(async () => {
     if (!workspacePath) {
       setStatus(null)
@@ -130,8 +142,9 @@ export function GitHubPrRightPanel({
     try {
       const nextStatus = await client.workspace.status({ workspacePath })
       setStatus(nextStatus)
-      if (nextStatus.isGitHubRepo && nextStatus.ghInstalled && nextStatus.ghAuthenticated && nextStatus.pr) {
-        const nextDetail = await client.pr.detail({ workspacePath, number: nextStatus.pr.number })
+      const targetPrNumber = selectedPrNumber ?? nextStatus.pr?.number ?? null
+      if (nextStatus.isGitHubRepo && nextStatus.ghInstalled && nextStatus.ghAuthenticated && targetPrNumber !== null) {
+        const nextDetail = await client.pr.detail({ workspacePath, number: targetPrNumber })
         setDetail(nextDetail)
       } else {
         setDetail(null)
@@ -146,7 +159,7 @@ export function GitHubPrRightPanel({
     } finally {
       setLoading(false)
     }
-  }, [client, workspacePath])
+  }, [client, selectedPrNumber, workspacePath])
 
   useEffect(() => {
     if (active) {
@@ -424,8 +437,10 @@ export function GitHubPrRightPanel({
     )
   }
 
+  const targetPrNumber = selectedPrNumber ?? status?.pr?.number ?? null
+
   // Loading initial status or PR detail
-  if (loading && (!status || (status.pr && !detail))) {
+  if (loading && (!status || (targetPrNumber !== null && !detail))) {
     return (
       <div
         data-testid="github-pr-panel"
@@ -517,6 +532,16 @@ export function GitHubPrRightPanel({
               </Badge>
               <span className="font-mono text-xs text-muted-foreground">#{detail.number}</span>
               <span className="text-xs text-muted-foreground">@{detail.author}</span>
+              {selectedPrNumber !== null && status?.pr && selectedPrNumber !== status.pr.number && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-5 px-1.5 text-[11px] text-muted-foreground"
+                  onClick={() => setSelectedGitHubPr(null)}>
+                  {t('details.pr.back_to_branch')}
+                </Button>
+              )}
             </div>
             <h2 className="text-sm leading-snug font-semibold text-foreground">{detail.title}</h2>
           </div>
