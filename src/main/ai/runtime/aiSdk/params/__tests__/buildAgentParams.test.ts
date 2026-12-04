@@ -994,6 +994,59 @@ describe('buildAgentParams provider resolution', () => {
 })
 
 describe('buildAgentParams standard model parameters', () => {
+  it('keeps OpenAI store out of native Gemini requests while preserving custom Gemini fields', async () => {
+    const baseURL = 'https://generativelanguage.googleapis.com/v1beta'
+    const requests: { url: string; body: unknown }[] = []
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return Response.json({
+        candidates: [{ content: { role: 'model', parts: [{ text: 'Gemini answer' }] }, finishReason: 'STOP' }]
+      })
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'google', providerSettings: { baseURL, apiKey: 'test-key', fetch } },
+      credentialReceipt: { attribution: 'auth', method: 'api-key' }
+    })
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION, contextOwner: 'caller' },
+      signal: undefined,
+      provider: makeProvider({
+        id: 'gemini',
+        defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        endpointConfigs: { [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { adapterFamily: 'google' } }
+      }),
+      model: makeModel({ id: 'gemini::gemini-3.6-flash', providerId: 'gemini', apiModelId: 'gemini-3.6-flash' }),
+      assistant: makeAssistant({
+        settings: {
+          customParameters: [
+            { name: 'store', type: 'boolean', value: false },
+            {
+              name: 'safetySettings',
+              type: 'json',
+              value: [{ category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' }]
+            }
+          ]
+        }
+      })
+    })
+    const model = createGoogleGenerativeAI({
+      baseURL,
+      apiKey: 'test-key',
+      fetch: result.sdkConfig.providerSettings.fetch
+    })('gemini-3.6-flash')
+    const response = await model.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+      providerOptions: result.options.providerOptions
+    })
+    expect(response.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'Gemini answer' }))
+    expect(requests).toHaveLength(1)
+    expect(new URL(requests[0].url).pathname).toBe('/v1beta/models/gemini-3.6-flash:generateContent')
+    expect(requests[0].body).toMatchObject({
+      safetySettings: [{ category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' }]
+    })
+    expect(requests[0].body).not.toHaveProperty('store')
+  })
+
   it('keeps disabled stream usage off when a saved custom parameter supplies stream_options', async () => {
     const bodies: unknown[] = []
     const fetch: typeof globalThis.fetch = async (_url, init) => {
