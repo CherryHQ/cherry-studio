@@ -2184,6 +2184,37 @@ describe('listModels — Poe declared chat endpoints', () => {
   })
 })
 
+describe('listModels — Phase Router model kinds', () => {
+  const provider = makeProvider({
+    id: 'phase-router',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://router.phase.xyz/v1' } }
+  })
+  const mixedCatalog = {
+    object: 'list',
+    data: [
+      { id: 'gpt-oss-120b', object: 'model', owned_by: 'phase', phase: { kind: 'chat', context_window: 131072 } },
+      { id: 'acestep-v15-xl-sft', object: 'model', owned_by: 'phase', phase: { kind: 'music' } },
+      { id: 'video-foreground-mask', object: 'model', owned_by: 'phase', phase: { kind: 'video' } },
+      { id: 'bge-m3', object: 'model', owned_by: 'phase', phase: { kind: 'embeddings' } },
+      { id: 'no-kind', object: 'model', owned_by: 'phase' },
+      { id: 'claude-opus-5-5', object: 'model', owned_by: 'phase', phase: { kind: 'chat' } }
+    ]
+  }
+
+  it.each([
+    ['phase-router', undefined],
+    ['phase-router-copy', 'phase-router']
+  ] as const)('lists only chat models for %s', async (id, presetProviderId) => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: mixedCatalog })
+    const { models } = await listModels(makeProvider({ ...provider, id, presetProviderId }), undefined, {
+      throwOnError: true
+    })
+    expect(models.map((m) => m.apiModelId)).toEqual(['gpt-oss-120b', 'claude-opus-5-5'])
+    expect(aiSdkGetFromApiMock.mock.calls[0][0].url).toBe('https://router.phase.xyz/v1/models')
+  })
+})
+
 describe('listModels — Command Code advertised routes', () => {
   const provider = makeProvider({
     id: 'commandcode',
