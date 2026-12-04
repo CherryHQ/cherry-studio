@@ -2,10 +2,10 @@
 
 Portable shared and Agent-private memory for Cherry Studio. The package reads Markdown, validates model evidence, applies approved changes, organizes topics and recovers interrupted writes. Hosts own the physical files, chat history, models, permissions and wakeups.
 
-Install the tarball from the consuming application. See the [Chinese API and integration guide](./USAGE.zh.md) for host ports, a controlled edit, background processing, recovery and recall.
+Desktop consumes the workspace package. Mobile applications pin a tarball built from the same source and upgrade it in their own pull requests. See the [Chinese API and integration guide](./USAGE.zh.md) for host ports, a controlled edit, background processing, recovery and recall.
 
 ```sh
-npm install ./cherrystudio-memory-0.1.0.tgz
+npm install ./cherrystudio-memory-0.1.1.tgz
 ```
 
 ```ts

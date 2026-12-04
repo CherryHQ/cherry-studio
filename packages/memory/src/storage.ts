@@ -41,8 +41,8 @@ export interface MemoryBackupStorage extends MemoryClock {
   list(): Promise<string[]>
   read(path: string): Promise<Uint8Array | null>
   /** Durably replace the entire manifest; a failed write preserves its previous bytes. */
-  write(path: string, bytes: Uint8Array): Promise<void>
-  remove(path: string): Promise<void>
+  write(path: string, bytes: Uint8Array, replacedBatchId?: string): Promise<void>
+  remove(path: string, batchId?: string): Promise<void>
 }
 
 export function digest(clock: MemoryClock, bytes: Uint8Array): string

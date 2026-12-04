@@ -1,9 +1,16 @@
 import { Mutex } from 'async-mutex'
 
-import { DREAMING_INSTRUCTIONS, fitDreamingInputs, prepareDreamingPlan } from './dreaming'
+import {
+  DREAMING_INSTRUCTIONS,
+  fitDreamingInputs,
+  prepareDreamingPlan,
+  memoryCapacityWarning,
+  organizationDue,
+  organizationPaths
+} from './dreaming'
 import { extractAndSave, prepareExtraction } from './extract-and-save'
 import type { MemoryModel, ConversationMessage } from './extraction'
-import { MEMORY_ENTRY, MEMORY_WARNING_BYTES, MEMORY_WARNING_LINES, utf8Length, memoryLineCount } from './files'
+import { MEMORY_ENTRY, utf8Length } from './files'
 import { automaticWindow, ExtractionQueue, type ExtractionProgress, type MemoryStateStore, type TurnRef } from './queue'
 import type { MemoryStorage, MemoryBackupStorage } from './storage'
 import {
@@ -11,7 +18,8 @@ import {
   type MemoryAccess,
   type MemoryApproval,
   type MemoryCommitResult,
-  type MemoryMutation
+  type MemoryMutation,
+  type MemoryRead
 } from './store'
 
 export interface ScopedAccess extends MemoryAccess {
@@ -43,6 +51,7 @@ export interface MemoryConversationSource {
   }>
 }
 interface OrganizationState {
+  cursor?: string
   files?: Record<string, { hash?: string | null; count: number; first: number }>
   revision: number
   retryAt: number
@@ -385,7 +394,8 @@ export function createMemoryEngine(ports: MemoryEnginePorts) {
                     return check()
                   }
                 },
-                applied
+                applied,
+                applied.length ? due.intent?.filter((file) => remaining.has(file.path)) : undefined
               )
               if (applied.length && remaining.size && !result) throw Error('Partial extraction remains pending')
               if (result?.error) throw Error(result.error)
@@ -432,10 +442,7 @@ export function createMemoryEngine(ports: MemoryEnginePorts) {
             const pending = state.files?.[f.path]
             return (
               pending &&
-              (pending.count >= 10 ||
-                ports.now() - pending.first >= 7 * 86400000 ||
-                utf8Length(f.content ?? '') >= MEMORY_WARNING_BYTES ||
-                (f.path === MEMORY_ENTRY && memoryLineCount(f.content ?? '') >= MEMORY_WARNING_LINES))
+              organizationDue(pending.count, pending.first, ports.now(), memoryCapacityWarning(f.path, f.content))
             )
           })
           if (!dueFiles.length) return 'idle'
@@ -445,12 +452,18 @@ export function createMemoryEngine(ports: MemoryEnginePorts) {
           const eligible = dueFiles.filter((f) => modelChanged || state.blocked?.[f.path] !== f.hash)
           if (!eligible.length) return 'idle'
           try {
-            const topics = eligible.filter((f) => f.path !== MEMORY_ENTRY)
-            const stable = reads.filter((f) => f.path !== MEMORY_ENTRY && !dueFiles.includes(f))
-            const candidates = []
-            for (const file of [reads[0], ...topics, ...stable].slice(0, 10)) {
-              const checked = await store.modelRead(guard, file.path, 'current', undefined, true)
-              if (checked.hash !== file.hash) throw Error('Organization snapshot changed')
+            const upcoming = new Set(eligible.map((file) => file.path))
+            const available = reads.filter((file) => upcoming.has(file.path) || !dueFiles.includes(file))
+            const selected = organizationPaths(
+              available.map((file) => file.path),
+              state.cursor ?? '',
+              (path) => upcoming.has(path)
+            )
+            const byPath = new Map(reads.map((file) => [file.path, file]))
+            const candidates: MemoryRead[] = []
+            for (const path of selected) {
+              const checked = await store.modelRead(guard, path, 'current', undefined, true)
+              if (checked.hash !== byPath.get(path)?.hash) throw Error('Organization snapshot changed')
               candidates.push(checked)
             }
             const batch = fitDreamingInputs(candidates, model)
@@ -476,6 +489,7 @@ export function createMemoryEngine(ports: MemoryEnginePorts) {
             await ports.organization.update(access.scope, (old) => {
               const s = old ?? initial()
               if (s.revision === state.revision) {
+                s.cursor = selected.at(-1)
                 s.processed ??= {}
                 if (modelChanged) s.blocked = {}
                 s.blocked ??= {}

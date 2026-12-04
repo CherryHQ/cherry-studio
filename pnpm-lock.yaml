@@ -670,6 +670,9 @@ importers:
       '@cherrystudio/ui':
         specifier: workspace:*
         version: link:packages/ui
+      '@cherrystudio/memory':
+        specifier: workspace:*
+        version: link:packages/memory
       '@cherrystudio/web-search':
         specifier: workspace:*
         version: link:packages/web-search
@@ -2754,8 +2757,8 @@ importers:
         specifier: ^2.0.2
         version: 2.0.2(supports-color@8.1.1)
       zod:
-        specifier: 4.4.3
-        version: 4.4.3
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@types/mdast':
         specifier: 4.0.4

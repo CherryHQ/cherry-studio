@@ -2,16 +2,11 @@ import { eq, like } from 'drizzle-orm'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { memoryCapacityWarning, organizationDue } from '@cherrystudio/memory'
 import { appStateTable } from '@data/db/schemas/appState'
 import { MemoryDreamingStatusSchema, MemoryScopeSchema, type MemoryScope } from '@shared/types/memory'
 
-import {
-  assertMemoryTarget,
-  MEMORY_ENTRY,
-  MEMORY_WARNING_BYTES,
-  MEMORY_WARNING_LINES,
-  memoryLineCount
-} from './memoryFiles'
+import { assertMemoryTarget } from './memoryFiles'
 import type { MemoryRead } from './MemoryStore'
 
 const fingerprint = z
@@ -140,10 +135,7 @@ export function observeMemory(
     file.reason = undefined
     state.cancelled = false
   }
-  file.warning =
-    read.content !== null &&
-    (Buffer.byteLength(read.content, 'utf8') >= MEMORY_WARNING_BYTES ||
-      (read.path === MEMORY_ENTRY && memoryLineCount(read.content) >= MEMORY_WARNING_LINES))
+  file.warning = memoryCapacityWarning(read.path, read.content)
   if (file.processedHash !== read.hash || file.changes > 0) file.pendingSince ??= now
   else file.pendingSince = undefined
   state.files[read.path] = file
@@ -159,6 +151,6 @@ export function needsDreaming(file: DreamingFileState | undefined, now: number):
     !!file &&
     file.pendingSince !== undefined &&
     canAttemptDreaming(file, now) &&
-    (file.changes >= 10 || now - file.pendingSince >= 7 * 24 * 60 * 60_000 || file.warning)
+    organizationDue(file.changes, file.pendingSince, now, file.warning)
   )
 }

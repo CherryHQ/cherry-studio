@@ -4,10 +4,10 @@
 
 ## 安装与接入
 
-把压缩包放到应用目录，从该目录运行：
+桌面主进程直接依赖工作区里的包。移动端把指定版本的压缩包放到应用目录，在移动端 PR 中升级版本和锁文件。安装命令如下：
 
 ```sh
-npm install ./cherrystudio-memory-0.1.0.tgz
+npm install ./cherrystudio-memory-0.1.1.tgz
 ```
 
 从 `@cherrystudio/memory` 导入公开接口。包提供 ESM、CommonJS 和 React Native 入口，以及 TypeScript 类型声明。
