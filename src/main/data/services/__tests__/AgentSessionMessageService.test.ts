@@ -715,7 +715,7 @@ describe('AgentSessionMessageService', () => {
           order,
           parts: new Map([[first, { type: 'text', text: 'first needle' }]])
         })
-      ).toBe(true)
+      ).toEqual([first])
       now.mockReturnValue(2_000)
       agentSessionMessageService.saveCompletedMessageParts(SESSION_ID, ASSISTANT_MESSAGE_ID, {
         order,
@@ -835,7 +835,7 @@ describe('AgentSessionMessageService', () => {
             order: [...fillIds.slice(0, position + 1)],
             parts: new Map([[id, { type: 'text' as const, text: 'f'.repeat(512 * 1024) }]])
           })
-        ).toBe(true)
+        ).toEqual([id])
       }
       // A 600 KiB completion no longer fits: it must shrink into the remaining
       // budget rather than push the message over the cap.
@@ -844,7 +844,7 @@ describe('AgentSessionMessageService', () => {
           order: [...fillIds, 'squeezed'],
           parts: new Map([['squeezed', { type: 'text' as const, text: 's'.repeat(600 * 1024) }]])
         })
-      ).toBe(true)
+      ).toEqual(['squeezed'])
       const stored = dbh.db
         .select({ id: agentSessionMessagePartTable.id, payload: agentSessionMessagePartTable.payload })
         .from(agentSessionMessagePartTable)
@@ -876,14 +876,15 @@ describe('AgentSessionMessageService', () => {
       }
       expect(fillIds.length).toBeLessThan(30)
       const storedBefore = partRows().map((row) => row.id)
-      // Shed completions report done so the live turn continues; crash
-      // recovery just loses the tail. The stored rows are untouched.
+      // Shed completions persist nothing so the runtime keeps the live payload
+      // for final settlement; crash recovery just loses the tail. The stored
+      // rows are untouched.
       expect(
         agentSessionMessageService.saveCompletedMessageParts(SESSION_ID, ASSISTANT_MESSAGE_ID, {
           order: [...fillIds, 'shed'],
           parts: new Map([['shed', { type: 'text' as const, text: 'h'.repeat(300) }]])
         })
-      ).toBe(true)
+      ).toEqual([])
       expect(partRows().map((row) => row.id)).toEqual(storedBefore)
     })
 
