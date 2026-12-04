@@ -1,0 +1,202 @@
+import i18n, { type i18n as I18nInstance } from 'i18next'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import type { Disposable } from '@cherrystudio/plugin-sdk'
+import {
+  getPluginI18nNamespace,
+  normalizePluginLocale,
+  type PluginI18nBundle,
+  type PluginI18nLoader,
+  UiPluginRegistry
+} from '@cherrystudio/plugin-sdk/ui'
+import { loggerService } from '@logger'
+
+import { getBuiltinUiPlugins } from './registerBuiltinUiPlugins'
+
+const logger = loggerService.withContext('PluginI18nBridge')
+const FALLBACK_LOCALE = 'en-US'
+
+export const uiPluginRegistry = new UiPluginRegistry()
+
+function unwrapBundle(loaded: PluginI18nBundle | { readonly default: PluginI18nBundle }): PluginI18nBundle {
+  if ('default' in loaded && typeof loaded.default === 'object' && loaded.default !== null) {
+    return loaded.default
+  }
+  return loaded as PluginI18nBundle
+}
+
+/**
+ * Bridges `UiPluginRegistry` i18n registrations into an isolated `plugin:<id>`
+ * namespace on `i18next`. Never mutates the host `'translation'` namespace,
+ * lazy-loads only active + `en-US` fallback bundles, guards against stale async
+ * loads after disable, and removes bundles on plugin disposal.
+ */
+export function attachPluginI18nBridge(registry: UiPluginRegistry, i18nInstance: I18nInstance = i18n): Disposable {
+  const loadedLocalesByPlugin = new Map<string, Set<string>>()
+  const loadersByPlugin = new Map<string, Record<string, PluginI18nLoader>>()
+  const generationByPlugin = new Map<string, number>()
+
+  const bumpGeneration = (pluginId: string): number => {
+    const next = (generationByPlugin.get(pluginId) ?? 0) + 1
+    generationByPlugin.set(pluginId, next)
+    return next
+  }
+
+  const addBundle = (pluginId: string, locale: string, bundle: PluginI18nBundle): void => {
+    const canonical = normalizePluginLocale(locale)
+    const ns = getPluginI18nNamespace(pluginId)
+    i18nInstance.addResourceBundle(canonical, ns, { ...bundle }, true, true)
+    const loaded = loadedLocalesByPlugin.get(pluginId) ?? new Set<string>()
+    loaded.add(canonical)
+    loadedLocalesByPlugin.set(pluginId, loaded)
+  }
+
+  const loadForLanguage = async (pluginId: string, rawLanguage: string): Promise<void> => {
+    const loaders = loadersByPlugin.get(pluginId)
+    if (!loaders) return
+    const targetLocale = normalizePluginLocale(rawLanguage || FALLBACK_LOCALE)
+    const generation = generationByPlugin.get(pluginId) ?? 0
+    const localesToLoad = targetLocale === FALLBACK_LOCALE ? [FALLBACK_LOCALE] : [FALLBACK_LOCALE, targetLocale]
+
+    for (const locale of localesToLoad) {
+      const loader = loaders[locale]
+      if (!loader) continue
+      if (loadedLocalesByPlugin.get(pluginId)?.has(locale)) continue
+      try {
+        const result = await loader()
+        if ((generationByPlugin.get(pluginId) ?? 0) !== generation) return
+        addBundle(pluginId, locale, unwrapBundle(result))
+      } catch (err) {
+        logger.warn(`Failed to load i18n bundle "${locale}" for plugin "${pluginId}"`, {
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
+    }
+  }
+
+  const removeAllBundles = (pluginId: string): void => {
+    bumpGeneration(pluginId)
+    loadersByPlugin.delete(pluginId)
+    const loaded = loadedLocalesByPlugin.get(pluginId)
+    if (!loaded) return
+    const ns = getPluginI18nNamespace(pluginId)
+    for (const locale of loaded) {
+      i18nInstance.removeResourceBundle(locale, ns)
+    }
+    loadedLocalesByPlugin.delete(pluginId)
+  }
+
+  const onLanguageChanged = (nextLanguage: string): void => {
+    for (const pluginId of loadersByPlugin.keys()) {
+      void loadForLanguage(pluginId, nextLanguage)
+    }
+  }
+
+  i18nInstance.on('languageChanged', onLanguageChanged)
+
+  const unsubscribeRegistry = registry.onI18nChange((event) => {
+    if (event.type === 'dispose') {
+      removeAllBundles(event.pluginId)
+      return
+    }
+    if (event.type === 'resources') {
+      for (const [locale, bundle] of Object.entries(event.resources)) {
+        addBundle(event.pluginId, locale, bundle)
+      }
+      return
+    }
+    if (event.type === 'loaders') {
+      const existing = loadersByPlugin.get(event.pluginId) ?? {}
+      loadersByPlugin.set(event.pluginId, { ...existing, ...event.loaders })
+      void loadForLanguage(event.pluginId, i18nInstance.language || FALLBACK_LOCALE)
+    }
+  })
+
+  return {
+    dispose() {
+      unsubscribeRegistry.dispose()
+      i18nInstance.off('languageChanged', onLanguageChanged)
+      const pluginIds = new Set([...loadedLocalesByPlugin.keys(), ...loadersByPlugin.keys()])
+      for (const pluginId of pluginIds) {
+        removeAllBundles(pluginId)
+      }
+    }
+  }
+}
+
+let bootstrapped = false
+
+export function bootstrapBuiltinUiPlugins(): void {
+  if (bootstrapped) return
+  bootstrapped = true
+
+  attachPluginI18nBridge(uiPluginRegistry, i18n)
+
+  for (const mod of getBuiltinUiPlugins()) {
+    uiPluginRegistry.registerPlugin(mod, { enabled: true })
+  }
+}
+
+/** Re-renders consumers when a plugin's lazy `plugin:<id>` bundle is added or removed. */
+export function usePluginI18nBundleVersion(pluginId: string, i18nInstance: I18nInstance = i18n): number {
+  const targetNs = getPluginI18nNamespace(pluginId)
+  const storeRef = i18nInstance.store as
+    | {
+        on?: (event: string, listener: (...args: unknown[]) => void) => void
+        off?: (event: string, listener: (...args: unknown[]) => void) => void
+      }
+    | undefined
+
+  const versionRef = useMemo(() => ({ current: 0 }), [])
+
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!storeRef?.on || !storeRef?.off) return () => {}
+      const handleAdded = (_lng: unknown, ns: unknown) => {
+        if (ns !== targetNs) return
+        versionRef.current += 1
+        onStoreChange()
+      }
+      const handleRemoved = (_lng: unknown, ns: unknown) => {
+        if (ns !== targetNs) return
+        versionRef.current += 1
+        onStoreChange()
+      }
+      storeRef.on('added', handleAdded)
+      storeRef.on('removed', handleRemoved)
+      return () => {
+        storeRef.off?.('added', handleAdded)
+        storeRef.off?.('removed', handleRemoved)
+      }
+    },
+    [storeRef, targetNs, versionRef]
+  )
+
+  return useSyncExternalStore(
+    subscribe,
+    () => versionRef.current,
+    () => 0
+  )
+}
+
+/**
+ * Translates within `[plugin:<id>, 'translation']` while explicitly passing `ns`
+ * per call (required by `react-i18next@14` to fall back to `'translation'`) and
+ * refreshing mounted views when deferred plugin locale bundles arrive.
+ */
+export function usePluginNamespaceTranslation(pluginId: string): {
+  readonly t: (key: string, vars?: Record<string, unknown>) => string
+} {
+  const pluginNs = getPluginI18nNamespace(pluginId)
+  const namespaces = useMemo(() => [pluginNs, 'translation'] as const, [pluginNs])
+  const bundleVersion = usePluginI18nBundleVersion(pluginId)
+  const { t } = useTranslation(namespaces, { useSuspense: false })
+
+  return useMemo(() => {
+    void bundleVersion
+    return {
+      t: (key: string, vars?: Record<string, unknown>) => String(t(key, { ...vars, ns: namespaces }))
+    }
+  }, [bundleVersion, namespaces, t])
+}
