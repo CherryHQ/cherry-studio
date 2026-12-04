@@ -71,7 +71,7 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
         window.api.ipcApi.request('ai.agent.create', {
           name,
           model,
-          type: 'pi',
+          type: 'pi-durable',
           configuration: { permission_mode: 'bypassPermissions' }
         }),
       { name: agentName, model: createUniqueModelId(providerId, server.modelId) }
