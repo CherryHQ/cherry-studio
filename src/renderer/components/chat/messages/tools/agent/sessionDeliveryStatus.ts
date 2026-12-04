@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next'
 
-import type { AgentSessionDeliveryStatus } from '@shared/ai/agentSessionDelivery'
+import { isDeliveryErrorRetryable, type AgentSessionDeliveryStatus } from '@shared/ai/agentSessionDelivery'
 
 const DELIVERY_STATUS_LABEL_KEYS = {
   accepted: 'agent.session_delivery.status.accepted',
@@ -29,4 +29,23 @@ export function getSessionDeliveryStatus(status: string | undefined, t: TFunctio
     className: DELIVERY_STATUS_CLASS_NAMES.accepted,
     label: t('message.tools.pending')
   }
+}
+
+/**
+ * Sender cards poll the live delivery read so a target-side retry un-stales them.
+ * Keep polling failed deliveries that retry can still flip back to accepted, but
+ * stop for consumed rows and for permanent failures the service refuses to retry.
+ */
+export function shouldPollSessionDelivery(
+  delivery?: {
+    status?: string | null
+    error?: { code?: string | null } | null
+  } | null
+): boolean {
+  const status = delivery?.status
+  // No snapshot yet: keep polling until the first read lands.
+  if (!status) return true
+  if (status === 'consumed') return false
+  if (status === 'failed' && !isDeliveryErrorRetryable(delivery?.error?.code ?? null)) return false
+  return true
 }

@@ -1395,6 +1395,70 @@ describe('AgentSessionDeliveryService', () => {
     expect(() => service.readDelivery('other', 'missing')).toThrow('Delivery does not belong to this Session')
   })
 
+  it('follows a retried delivery chain for the live sender card', async () => {
+    const superseded = {
+      ...accepted,
+      id: 'request-1',
+      sessionId: 'target',
+      delivery: {
+        ...accepted.delivery,
+        sender: { agentId: 'agent-a', sessionId: 'sender' },
+        status: 'failed',
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
+        retriedAsRequestId: 'request-2'
+      }
+    }
+    const followup = {
+      ...accepted,
+      id: 'request-2',
+      sessionId: 'target',
+      delivery: {
+        ...accepted.delivery,
+        sender: { agentId: 'agent-a', sessionId: 'sender' },
+        status: 'delivering',
+        outcome: null,
+        error: null
+      }
+    }
+    mocks.listSessionDeliveries.mockReturnValue([superseded])
+    mocks.getMessage.mockReturnValue(followup)
+    const service = new AgentSessionDeliveryService()
+
+    const snapshot = service.readDelivery('sender', 'request-1')
+
+    expect(mocks.getMessage).toHaveBeenCalledWith('target', 'request-2')
+    expect(snapshot).toMatchObject({ requestId: 'request-2', originSessionId: 'sender', terminal: false })
+    expect(snapshot.delivery.status).toBe('delivering')
+  })
+
+  it('stays on the failed attempt when its follow-up request is gone', async () => {
+    const superseded = {
+      ...accepted,
+      id: 'request-1',
+      sessionId: 'target',
+      delivery: {
+        ...accepted.delivery,
+        sender: { agentId: 'agent-a', sessionId: 'sender' },
+        status: 'failed',
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
+        retriedAsRequestId: 'request-2'
+      }
+    }
+    mocks.listSessionDeliveries.mockReturnValue([superseded])
+    const { DataApiErrorFactory } = await import('@shared/data/api/errors')
+    mocks.getMessage.mockImplementation(() => {
+      throw DataApiErrorFactory.notFound('Message', 'request-2')
+    })
+    const service = new AgentSessionDeliveryService()
+
+    const snapshot = service.readDelivery('sender', 'request-1')
+
+    expect(snapshot).toMatchObject({ requestId: 'request-1', terminal: true })
+    expect(snapshot.delivery.status).toBe('failed')
+  })
+
   it('re-queues a failed delivery and kicks its session', async () => {
     const retried = { ...accepted, id: 'request-1', sessionId: 'target' }
     mocks.retrySessionDelivery.mockReturnValue(retried)

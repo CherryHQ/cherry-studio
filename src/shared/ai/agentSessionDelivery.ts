@@ -39,6 +39,13 @@ export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   sourceMessageId: z.string().nullable(),
   outcome: AgentSessionDeliveryOutcomeSchema.nullable(),
   error: AgentSessionDeliveryErrorSchema.nullable(),
+  /**
+   * Set when this failed attempt was superseded by a retry: the follow-up request
+   * row that carries the redelivery. A retry mints a new request instead of
+   * flipping this row back so the single frozen result per request (and the unique
+   * `delivery_in_reply_to` index) stays intact.
+   */
+  retriedAsRequestId: z.string().nullable().optional(),
   statusAt: z.iso.datetime()
 })
 export type AgentSessionDeliveryEnvelope = z.infer<typeof AgentSessionDeliveryEnvelopeSchema>
@@ -80,5 +87,21 @@ export const AGENT_DELEGATE_TOOL_NAME = 'agent_delegate'
 export const DELEGATION_CANCEL_TOOL_NAME = 'delegation_cancel'
 export const SESSION_DELIVERIES_TOOL_NAME = 'session_deliveries'
 export const SESSION_SEND_TOOL_NAME = 'session_send'
+
+/**
+ * Delivery failures that prove the turn already ran past admission (or the
+ * caller is gone) must never requeue: retrying them would run the input twice
+ * or queue work for a deleted session.
+ */
+export const NON_RETRYABLE_DELIVERY_ERROR_CODES = [
+  'CALLER_SESSION_DELETED',
+  'DELIVERY_TURN_DELETED',
+  'TARGET_EXECUTION_FAILED'
+] as const
+
+export function isDeliveryErrorRetryable(code: string | null | undefined): boolean {
+  if (!code) return true
+  return !(NON_RETRYABLE_DELIVERY_ERROR_CODES as readonly string[]).includes(code)
+}
 
 export const AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES = ['accepted', 'delivering'] as const
