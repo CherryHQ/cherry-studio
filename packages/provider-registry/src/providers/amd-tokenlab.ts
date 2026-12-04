@@ -4,7 +4,7 @@ const TOKEN_LAB_URL = 'https://notebooks.amd.com/tokenlab'
 
 export default openaiCompatible({
   id: 'amd-tokenlab',
-  name: 'AMD Token Lab',
+  name: 'AMD GPU Cloud (Global)',
   availableInEditions: ['global'],
   baseUrl: 'https://api.tokenlab.amd.com/v1',
   website: {
