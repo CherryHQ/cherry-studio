@@ -224,7 +224,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
       }
       return merged
     }
-    const sidecar = agentSessionMessageService.getSessionToolOutput(
+    const sidecar = agentSessionMessageService.getRawSessionToolOutput(
       this.opts.sessionId,
       ref.messageId ?? messageId,
       part.toolCallId,
@@ -233,7 +233,9 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
     if (!sidecar.found) return undefined
     // Same semantics as history reads (archived provider-metadata pairs
     // restore output and metadata together); malformed pairs throw and the
-    // caller keeps the deferred ref.
+    // caller keeps the deferred ref. The raw pair is required here — the
+    // unwrapping read path would return only the inner output and break the
+    // archived-metadata hydrator.
     return hydrateStoredToolPart(part, sidecar.output)
   }
 
