@@ -1,0 +1,51 @@
+import { execFile } from 'node:child_process'
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { createGhCliRunner } from '../cli'
+import { DEFAULT_GITHUB_SETTINGS } from '../settings'
+
+vi.mock('node:child_process', () => ({
+  execFile: vi.fn()
+}))
+
+const mockedExecFile = vi.mocked(execFile)
+
+describe('createGhCliRunner', () => {
+  beforeEach(() => {
+    mockedExecFile.mockReset()
+  })
+
+  it('returns null from findGh when configured ghExecutablePath does not exist', async () => {
+    const runner = createGhCliRunner({
+      findExecutable: vi.fn(async () => '/usr/bin/gh'),
+      shellEnv: async () => ({}),
+      getSettings: async () => ({
+        ...DEFAULT_GITHUB_SETTINGS,
+        ghExecutablePath: '/nonexistent/path/to/gh'
+      })
+    })
+
+    expect(await runner.findGh()).toBeNull()
+  })
+
+  it('strips inherited GH_HOST for github.com and sets GH_HOST for enterprise hosts', async () => {
+    const seenEnvs: Array<Record<string, string | undefined>> = []
+    mockedExecFile.mockImplementation((_file, _args, options: any, cb: any) => {
+      seenEnvs.push(options.env)
+      cb(null, 'ok', '')
+      return {} as any
+    })
+
+    const runner = createGhCliRunner({
+      findExecutable: vi.fn(async () => '/opt/homebrew/bin/gh'),
+      shellEnv: async () => ({ GH_HOST: 'ghe.internal.example', PATH: '/usr/bin' })
+    })
+
+    await runner.runGh(['--version'], { host: 'github.com' })
+    expect(seenEnvs[0].GH_HOST).toBeUndefined()
+
+    await runner.runGh(['--version'], { host: 'ghe.custom.example' })
+    expect(seenEnvs[1].GH_HOST).toBe('ghe.custom.example')
+  })
+})
