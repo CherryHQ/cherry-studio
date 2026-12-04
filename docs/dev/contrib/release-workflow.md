@@ -15,7 +15,6 @@ sources:
   - .github/workflows/backport-release-fixes.yml
   - .github/workflows/post-release.yml
   - .github/workflows/ci.yml
-  - .agents/skills/prepare-release/SKILL.md
   - scripts/release/js-bundle.js
 ---
 

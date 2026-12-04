@@ -109,3 +109,15 @@ lint directives requires checking their intended scope.
 
 Run `pnpm test:scripts scripts/lint/__tests__/import-layout.test.ts` for rule and
 repository configuration coverage.
+
+## Main process conventions
+
+`main-conventions.mjs` enforces main-process boundaries in `src/main/**`:
+- `main-conventions/no-direct-app-get-path`: rejects Electron `app.getPath()` outside `src/main/core/paths/**`, `src/main/core/preboot/**`, and tests; use `application.getPath('namespace.key', filename?)`.
+- `main-conventions/no-direct-homedir`: rejects `os.homedir()` / `homedir()` outside `src/main/core/paths/**`, `src/main/utils/legacyFile.ts`, and tests; use `application.getPath('sys.home')`.
+- `main-conventions/no-singleton-get-instance`: rejects `static getInstance()` outside the lifecycle/API kernel (`ServiceContainer`, `LifecycleManager`, `Application`, `ApiServer`) and tests; extend `BaseService` or export a named singleton.
+- `main-conventions/no-window-manager-create-destroy`: rejects `windowManager.create()` / `.destroy()` outside `src/main/core/window/**` and tests; use `open()` / `close()`.
+- `main-conventions/no-async-with-write-tx`: rejects `async` callbacks passed to `withWriteTx(...)` (including tests), because `better-sqlite3` transactions must be synchronous.
+- `main-conventions/no-application-mock-reset`: rejects `vi.mocked(application.*).mockReset()` in `src/main` tests because resetting shared `@application` mocks wipes the global `tests/main.setup.ts` defaults; use `MockApplicationUtils` or `vi.restoreAllMocks()`.
+
+Run `pnpm test:scripts scripts/lint/__tests__/main-conventions.test.ts` to check rule behavior and exemptions.

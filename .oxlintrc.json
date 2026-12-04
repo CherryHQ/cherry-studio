@@ -12,7 +12,8 @@
     "./scripts/lint/ui-composition.mjs",
     "./scripts/lint/import-layout.mjs",
     "./scripts/lint/native-platform.mjs",
-    "./scripts/lint/incremental-projection.mjs"
+    "./scripts/lint/incremental-projection.mjs",
+    "./scripts/lint/main-conventions.mjs"
   ],
   "ignorePatterns": [
     "node_modules/**",
@@ -615,6 +616,69 @@
       "files": ["packages/ai-sdk-provider/**"],
       "globals": {
         "fetch": "readonly"
+      }
+    },
+    {
+      "files": ["src/main/**/*.{ts,tsx,js,mjs,cjs}"],
+      "rules": {
+        "main-conventions/no-direct-app-get-path": "error",
+        "main-conventions/no-direct-homedir": "error",
+        "main-conventions/no-singleton-get-instance": "error",
+        "main-conventions/no-window-manager-create-destroy": "error",
+        "main-conventions/no-async-with-write-tx": "error"
+      }
+    },
+    {
+      "files": ["src/main/core/paths/**", "src/main/core/preboot/**"],
+      "rules": {
+        "main-conventions/no-direct-app-get-path": "off"
+      }
+    },
+    {
+      "files": ["src/main/core/paths/**", "src/main/utils/legacyFile.ts"],
+      "rules": {
+        "main-conventions/no-direct-homedir": "off"
+      }
+    },
+    {
+      "files": [
+        "src/main/core/lifecycle/ServiceContainer.ts",
+        "src/main/core/lifecycle/LifecycleManager.ts",
+        "src/main/core/application/Application.ts",
+        "src/main/data/api/core/ApiServer.ts"
+      ],
+      "rules": {
+        "main-conventions/no-singleton-get-instance": "off"
+      }
+    },
+    {
+      "files": ["src/main/core/window/**"],
+      "rules": {
+        "main-conventions/no-window-manager-create-destroy": "off"
+      }
+    },
+    {
+      "files": ["src/main/**/*.test.*", "src/main/**/*.spec.*", "src/main/**/__tests__/**", "src/main/**/__mocks__/**"],
+      "rules": {
+        "main-conventions/no-direct-app-get-path": "off",
+        "main-conventions/no-direct-homedir": "off",
+        "main-conventions/no-singleton-get-instance": "off",
+        "main-conventions/no-window-manager-create-destroy": "off",
+        "main-conventions/no-application-mock-reset": "error"
+      }
+    },
+    {
+      "files": [
+        "src/main/ai/toolApproval/__tests__/userDataSqliteGuard.test.ts",
+        "src/main/ai/runtime/pi/__tests__/retiredSessionHistory.test.ts",
+        "src/main/ai/runtime/__tests__/orphanSessionReclaim.test.ts",
+        "src/main/ai/agents/__tests__/heartbeatDocument.test.ts",
+        "src/main/ai/observability/storage/__tests__/TraceStorageService.test.ts",
+        "src/main/services/trash/__tests__/agentPurgedRuntimeSessions.test.ts",
+        "src/main/services/trash/__tests__/agentOrphanSweep.test.ts"
+      ],
+      "rules": {
+        "main-conventions/no-application-mock-reset": "off"
       }
     }
   ],
