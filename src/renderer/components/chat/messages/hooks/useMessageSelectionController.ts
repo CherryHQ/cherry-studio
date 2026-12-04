@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useCache } from '@data/hooks/useCache'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import type {
   MessageListActions,
@@ -291,16 +292,18 @@ export function useMessageSelectionController({
 
       const { messages: latestMessages, partsByMessageId: latestPartsByMessageId } = latestExportDataRef.current
       const exportMessages = createSelectedMessageExportViews(ids, latestMessages, latestPartsByMessageId)
-      const contentToSave = exportMessages.length
-        ? await import('@renderer/services/ExportService').then(({ messagesToMarkdown }) =>
-            messagesToMarkdown(exportMessages)
-          )
-        : getSelectedMessagesPlainText(ids, latestMessages, latestPartsByMessageId)
-
-      if (!contentToSave) return
-
-      const fileName = `chat_export_${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.md`
       try {
+        let contentToSave: string
+        if (exportMessages.length) {
+          const { messagesToMarkdown } = await import('@renderer/services/ExportService')
+          const showTimestamp = await preferenceService.get('data.export.markdown.show_message_timestamp')
+          contentToSave = await messagesToMarkdown(exportMessages, false, undefined, undefined, { showTimestamp })
+        } else {
+          contentToSave = getSelectedMessagesPlainText(ids, latestMessages, latestPartsByMessageId)
+        }
+        if (!contentToSave) return
+
+        const fileName = `chat_export_${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.md`
         const savedPath = await saveTextFile(fileName, contentToSave)
         if (savedPath === null) return
 

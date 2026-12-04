@@ -2,6 +2,7 @@ import { MockUseCache } from '@test-mocks/renderer/useCache'
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { preferenceService } from '@data/PreferenceService'
 import type { MessageListItem, MessageListSelectAllPagination } from '@renderer/components/chat/messages/types'
 import { toast } from '@renderer/services/toast'
 import { COMPOSER_CLIPBOARD_FRAGMENT_MIME } from '@renderer/utils/message/composerClipboard'
@@ -80,6 +81,44 @@ describe('useMessageSelectionController', () => {
       error: vi.fn()
     }
     popupConfirm.mockResolvedValue(true)
+  })
+
+  it('uses the Markdown timestamp preference when saving selected messages to a file', async () => {
+    const saveTextFile = vi.fn<(name: string, content: string) => Promise<string | null>>().mockResolvedValue('chat.md')
+    const { result } = renderHook(() =>
+      useMessageSelectionController({
+        topicId: 'topic-1',
+        messages: [
+          { ...message('a'), createdAt: '2026-04-01T09:04:00' },
+          { ...message('b'), role: 'assistant', createdAt: '2026-04-01T11:15:00' }
+        ],
+        partsByMessageId: {
+          a: [{ type: 'text', text: 'First selection' }],
+          b: [{ type: 'text', text: 'Second selection' }]
+        },
+        saveTextFile
+      })
+    )
+    const save = async () => {
+      await act(async () => {
+        await result.current.actions.saveSelectedMessages?.(['a', 'b'])
+      })
+      const [name, content] = saveTextFile.mock.lastCall!
+      expect(name).toMatch(/^chat_export_.*\.md$/)
+      expect(content).toContain('First selection')
+      expect(content).toContain('Second selection')
+      return content.split('\n').filter((line) => line.startsWith('## '))
+    }
+    const key = 'data.export.markdown.show_message_timestamp'
+    const original = await preferenceService.get(key)
+    try {
+      await preferenceService.set(key, false)
+      expect(await save()).toEqual(['## 🧑‍💻 User', '## 🤖 Assistant'])
+      await preferenceService.set(key, true)
+      expect(await save()).toEqual(['## 🧑‍💻 User (2026-04-01 09:04)', '## 🤖 Assistant (2026-04-01 11:15)'])
+    } finally {
+      await preferenceService.set(key, original)
+    }
   })
 
   it('copies selected composer tokens through rich clipboard when available', async () => {
