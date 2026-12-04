@@ -10,6 +10,7 @@ import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { buildAgentConfigInstructions } from './agentConfigInstructions'
 import { buildArtifactReportingInstructions } from './artifactReportingInstructions'
 import { buildCitationInstructions } from './citationInstructions'
+import { collectAgentPluginContext } from './pluginContext'
 import { type AgentPromptBase, PromptBuilder } from './promptContext'
 
 const logger = loggerService.withContext('AgentPrompt')
@@ -139,6 +140,7 @@ export async function buildAgentPrompt({
       ['bootstrap', 'guidance', parts.bootstrap],
       ['memories', 'guidance', parts.memories],
       ['cwd', 'live', base.kind === 'custom' ? customBaseContext : undefined],
+      ['plugin_context', 'live', await collectAgentPluginContext(workspacePath)],
       ['citations', 'guidance', referenceTool && buildCitationInstructions(referenceTool, includeKnowledgeCitations)],
       ['language', 'setting', getLanguageInstruction(agent, effectiveLanguage)]
     ] satisfies [string, AgentPromptBlockKind, string | undefined][]
