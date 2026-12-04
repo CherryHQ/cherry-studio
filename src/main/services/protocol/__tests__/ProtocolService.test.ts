@@ -433,7 +433,7 @@ describe('ProtocolService', () => {
     })
   })
 
-  describe('second-instance handler', () => {
+  describe('application activation', () => {
     function getSecondInstanceHandler() {
       const call = appMock.on.mock.calls.find((call) => call[0] === 'second-instance')
       if (!call) throw new Error('second-instance listener not registered')
@@ -492,6 +492,19 @@ describe('ProtocolService', () => {
       expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
       await (service as any).onAllReady()
       expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(1)
+    })
+
+    it('honors a native macOS reopen during a tray upgrade once at readiness and again after startup', async () => {
+      await (service as any).onInit()
+      const activate = appMock.on.mock.calls.find(([event]) => event === 'activate')?.[1]
+      expect(activate).toBeTypeOf('function')
+      activate({}, false)
+      getSecondInstanceHandler()({}, [])
+      expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+      await (service as any).onAllReady()
+      expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(1)
+      activate({}, false)
+      expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(2)
     })
 
     it('surfaces the main window when argv has no protocol URL', async () => {

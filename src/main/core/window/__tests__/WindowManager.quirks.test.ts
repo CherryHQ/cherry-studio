@@ -1,4 +1,8 @@
+import { BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { WindowType } from '@main/core/window/types'
 
 import { BaseService } from '../../lifecycle/BaseService'
 
@@ -195,6 +199,7 @@ const basePool = {
 
 vi.mock('../windowRegistry', () => {
   const registry: Record<string, unknown> = {
+    main: { type: 'main', lifecycle: 'singleton', showMode: 'manual', htmlPath: 'main/index.html', windowOptions: {} },
     // Singleton toolbar with all three quirks + showMode:'manual' (like SelectionToolbar)
     toolbar: {
       type: 'toolbar',
@@ -318,6 +323,38 @@ function resetPlatform(): void {
   platform.isWin = false
   platform.isLinux = false
 }
+
+it('keeps the Dock visible continuously from the foreground upgrade through Main adoption', async ({
+  onTestFinished
+}) => {
+  resetPlatform()
+  BaseService.resetInstances()
+  const window = Object.assign(new BrowserWindow(), { setClosable: vi.fn() })
+  const startup = vi.spyOn(application, 'startupMainWindow', 'get').mockReturnValue(window)
+  vi.mocked(application.takeStartupMainWindow).mockImplementationOnce(() => {
+    startup.mockReturnValue(undefined)
+    return window
+  })
+  const visibility = [true]
+  dockSpies.hide.mockImplementation(() => {
+    visibility.push(false)
+  })
+  dockSpies.show.mockImplementation(async () => {
+    visibility.push(true)
+  })
+  const wm = new WindowManager()
+  onTestFinished(async () => {
+    await wm._doDestroy()
+    startup.mockRestore()
+    vi.clearAllMocks()
+  })
+  await wm._doInit()
+  const id = wm.open(WindowType.Main)
+  expect(wm.getWindow(id)).toBe(window)
+  expect(visibility).toEqual([true])
+  wm.behavior.setMacShowInDockByType(WindowType.Main, false)
+  expect(visibility.at(-1)).toBe(false)
+})
 
 describe('WindowManager quirks — applyQuirks monkey-patching', () => {
   let wm: InstanceType<typeof WindowManager>

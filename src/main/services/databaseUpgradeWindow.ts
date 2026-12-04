@@ -1,6 +1,6 @@
-import { app, type BrowserWindow, nativeTheme } from 'electron'
+import { app, nativeTheme } from 'electron'
 
-import { application } from '@application'
+import { application, type StartupMainWindow } from '@application'
 import { createNativeWindow, loadWindowEntry } from '@main/core/window/nativeWindow'
 import { WindowType } from '@main/core/window/types'
 import { applySavedBounds } from '@main/core/window/windowBoundsTracker'
@@ -12,7 +12,7 @@ import { resolveSystemLanguage, t } from '@main/i18n'
 import { resolveMainWindowOptions } from './mainWindowBounds'
 import { getMainWindowOptions } from './mainWindowOptions'
 
-export async function prepareDatabaseUpgradeWindow(): Promise<BrowserWindow | undefined> {
+export async function prepareDatabaseUpgradeWindow(): Promise<StartupMainWindow | undefined> {
   const settings = readDatabaseUpgradeSettings(
     application.getPath('app.database.file'),
     application.getPath('app.database.migrations')
@@ -37,6 +37,7 @@ export async function prepareDatabaseUpgradeWindow(): Promise<BrowserWindow | un
   const saved = applySavedBounds(config, bounds?.[WindowType.Main])
   resolveMainWindowOptions(config)
   const window = createNativeWindow(metadata, { ...config, closable: false })
+  const startup = application.holdStartupMainWindow(window)
 
   // Wait for both the entry and its first paint before allowing BeforeReady to start.
   const ready = Promise.withResolvers<void>()
@@ -54,7 +55,7 @@ export async function prepareDatabaseUpgradeWindow(): Promise<BrowserWindow | un
     ])
     if (saved?.isMaximized) window.maximize()
     window.show()
-    return window
+    return startup
   } catch (error) {
     if (!window.isDestroyed()) window.destroy()
     throw error

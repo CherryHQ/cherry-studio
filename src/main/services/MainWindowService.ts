@@ -136,7 +136,6 @@ export class MainWindowService extends BaseService {
     this.registerWindowShortcuts()
     this.registerContextMenu()
     this.registerIpcHandlers()
-    this.registerActivateHandler()
   }
 
   private registerWindowShortcuts() {
@@ -191,14 +190,6 @@ export class MainWindowService extends BaseService {
       throw new Error('Main window does not exist or has been destroyed')
     }
     return mainWindow
-  }
-
-  private registerActivateHandler() {
-    // showMainWindow's fallback re-opens via WindowManager when the previous window
-    // has been destroyed; reuse path falls through to focus + restore.
-    const handler = () => this.showMainWindow()
-    app.on('activate', handler)
-    this.registerDisposable(() => app.removeListener('activate', handler))
   }
 
   private registerIpcHandlers() {

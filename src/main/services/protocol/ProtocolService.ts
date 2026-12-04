@@ -54,24 +54,29 @@ export class ProtocolService extends BaseService {
     app.on('open-url', openUrlHandler)
     this.registerDisposable(() => app.removeListener('open-url', openUrlHandler))
 
+    const activate = () => {
+      if (this.areServicesReady) {
+        application.get('MainWindowService').showMainWindow()
+        return
+      }
+      const window = application.startupMainWindow
+      if (!window) {
+        this.pendingActivation = true
+        return
+      }
+      if (window.isMinimized()) window.restore()
+      window.show()
+      window.focus()
+      if (isMac) app.focus({ steal: true })
+    }
+    app.on('activate', activate)
+    this.registerDisposable(() => app.removeListener('activate', activate))
+
     // Deep links decide whether to raise Main when dispatched. A plain relaunch raises the current surface.
     const secondInstanceHandler = (_event: Electron.Event, argv: string[]) => {
       const url = argv.find((arg) => arg.startsWith(`${CHERRY_STUDIO_PROTOCOL}://`))
-      if (url) {
-        this.handleProtocolUrl(url)
-      } else if (this.areServicesReady) {
-        application.get('MainWindowService').showMainWindow()
-      } else {
-        const window = application.startupMainWindow
-        if (window) {
-          if (window.isMinimized()) window.restore()
-          window.show()
-          window.focus()
-          if (isMac) app.focus({ steal: true })
-        } else {
-          this.pendingActivation = true
-        }
-      }
+      if (url) this.handleProtocolUrl(url)
+      else activate()
     }
     app.on('second-instance', secondInstanceHandler)
     this.registerDisposable(() => app.removeListener('second-instance', secondInstanceHandler))

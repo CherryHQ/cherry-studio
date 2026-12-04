@@ -1802,7 +1802,7 @@ export class WindowManager extends BaseService {
   }
 
   /**
-   * Whether a managed window currently contributes to "app wants the Dock icon".
+   * Whether this native window keeps the macOS Dock icon visible.
    * Checks, in order:
    *   - window not destroyed (destroyed windows never contribute)
    *   - per-type override (if set, wins over registry default)
@@ -1813,11 +1813,9 @@ export class WindowManager extends BaseService {
    * the Dock. Apps opt into tray-style "hide Dock when hidden" behavior
    * explicitly via `wm.behavior.setMacShowInDockByType`.
    */
-  private windowContributesToDock(managed: ManagedWindow): boolean {
-    if (managed.window.isDestroyed()) return false
-    const typeOverride = this.behavior.getMacShowInDockOverride(managed.type)
-    if (typeOverride !== undefined) return typeOverride
-    return managed.metadata.behavior?.macShowInDock !== false
+  private windowContributesToDock(type: WindowType, window: BrowserWindow): boolean {
+    if (window.isDestroyed()) return false
+    return this.behavior.getMacShowInDockOverride(type) ?? getWindowTypeMetadata(type).behavior?.macShowInDock !== false
   }
 
   /**
@@ -1835,9 +1833,11 @@ export class WindowManager extends BaseService {
   private updateDockVisibility(): void {
     if (!isMac || this.dockVisibilityStopped) return
 
+    const startup = application.startupMainWindow
     const shouldShow =
       !this.behavior.isHidingMacDock() &&
-      Array.from(this.windows.values()).some((managed) => this.windowContributesToDock(managed))
+      ((startup && this.windowContributesToDock(WindowType.Main, startup)) ||
+        Array.from(this.windows.values()).some(({ type, window }) => this.windowContributesToDock(type, window)))
 
     if (shouldShow && !this.dockShouldBeVisible) {
       this.dockShouldBeVisible = true

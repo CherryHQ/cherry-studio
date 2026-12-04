@@ -12,7 +12,8 @@ import {
   type ServiceConstructor,
   ServiceContainer,
   ServiceInitError,
-  SHUTDOWN_TIMEOUT_MS
+  SHUTDOWN_TIMEOUT_MS,
+  toDisposable
 } from '@main/core/lifecycle'
 import { buildPathRegistry, type PathKey, type PathMap, shouldAutoEnsure } from '@main/core/paths/pathRegistry'
 import { isDev, isLinux, isMac, isPortable, isWin } from '@main/core/platform'
@@ -29,6 +30,10 @@ interface QuitPreventionHold extends Disposable {
 
 type QuitGuard = () => boolean | Promise<boolean>
 
+export interface StartupMainWindow extends Disposable {
+  readonly window: BrowserWindow
+}
+
 /**
  * Application
  * Main application class that orchestrates the entire application lifecycle
@@ -38,7 +43,7 @@ export class Application {
   private static instance: Application | null = null
   private container: ServiceContainer
   private lifecycleManager: LifecycleManager
-  private startupWindow?: BrowserWindow
+  private startupWindow?: StartupMainWindow
   private isBootstrapped = false
   private isShuttingDown = false
   private _isQuitting = false
@@ -83,11 +88,27 @@ export class Application {
   }
 
   public get startupMainWindow(): BrowserWindow | undefined {
-    return this.startupWindow && !this.startupWindow.isDestroyed() ? this.startupWindow : undefined
+    const window = this.startupWindow?.window
+    return window && !window.isDestroyed() ? window : undefined
+  }
+
+  public holdStartupMainWindow(window: BrowserWindow): StartupMainWindow {
+    // Linux ignores the closable flag. macOS begins quitting before asking the window to close.
+    const quitHold = this.preventQuit('Startup main window')
+    const preventClose = (event: Electron.Event) => event.preventDefault()
+    const protection = toDisposable(() => {
+      window.off('close', preventClose)
+      window.off('closed', protection.dispose)
+      quitHold.dispose()
+    })
+    window.on('close', preventClose)
+    window.once('closed', protection.dispose)
+    return { window, dispose: protection.dispose }
   }
 
   public takeStartupMainWindow(): BrowserWindow | undefined {
     const window = this.startupMainWindow
+    this.startupWindow?.dispose()
     this.startupWindow = undefined
     return window
   }
@@ -173,7 +194,7 @@ export class Application {
    * `initPathRegistry()` fails fast with a clear error pointing at the
    * fix location.
    */
-  public async bootstrap(prepareMainWindow?: () => Promise<BrowserWindow | undefined>): Promise<void> {
+  public async bootstrap(prepareMainWindow?: () => Promise<StartupMainWindow | undefined>): Promise<void> {
     if (this.isBootstrapped) {
       logger.warn('Already bootstrapped')
       return

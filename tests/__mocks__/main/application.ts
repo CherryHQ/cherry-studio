@@ -222,6 +222,9 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     ),
     registerAll: vi.fn(),
     initPathRegistry: vi.fn(),
+    get startupMainWindow(): BrowserWindow | undefined {
+      return undefined
+    },
     takeStartupMainWindow: vi.fn<() => BrowserWindow | undefined>(),
     bootstrap: vi.fn().mockResolvedValue(undefined),
     isReady: vi.fn(() => true),
