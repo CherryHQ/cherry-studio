@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import {
   agentSessionMessagePartTable,
   agentSessionMessageTable,
@@ -27,6 +28,7 @@ import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionForkService } from '@data/services/AgentSessionForkService'
 import { sessionMessageOrdering } from '@data/services/agentSessionMessageOrder'
 import type { AgentSessionDeliveryRoutingError } from '@data/services/AgentSessionMessageService'
@@ -49,6 +51,7 @@ import { PiForkCheckpointSchema } from '@main/ai/runtime/pi/forkCheckpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { DEFER_TOOL_OUTPUT_BYTES } from '@main/utils/messageOutputProjection'
+import { asMessagePartId, MessagePartBody, newMessagePartId } from '@main/utils/MessagePartBody'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { AiUsageRecordStatsQuerySchema } from '@shared/data/api/schemas/aiUsageRecords'
@@ -70,8 +73,12 @@ type AgentSessionInsert = typeof agentSessionTable.$inferInsert
 describe('AgentSessionMessageService', () => {
   const dbh = setupTestDatabase()
 
-  function commitData(input: Omit<Parameters<typeof agentSessionForkService.commitTx>[1], 'contexts'>): void {
-    application.get('DbService').withWriteTx((tx) => agentSessionForkService.commitTx(tx, { ...input, contexts: [] }))
+  function commitData(
+    input: Omit<Parameters<typeof agentSessionForkService.commitTx>[1], 'contexts'> & {
+      contexts?: Parameters<typeof agentSessionForkService.commitTx>[1]['contexts']
+    }
+  ): void {
+    application.get('DbService').withWriteTx((tx) => agentSessionForkService.commitTx(tx, { contexts: [], ...input }))
   }
 
   async function seedSession(values: Omit<AgentSessionInsert, 'workspaceId'> & { workspaceId?: string }) {
@@ -122,7 +129,7 @@ describe('AgentSessionMessageService', () => {
     expect(second.anchor).not.toBe(first.anchor)
     expect(messages.captureHead(SESSION_ID)).toBe(second.anchor)
     expect(prepareClaudeBranch(SESSION_ID, '/test/context', undefined, undefined, true)).toMatchObject({
-      bindingState: 'bound',
+      status: 'active',
       nativeThreadId: 'second-native'
     })
     expect(messages.getSessionMessage(SESSION_ID, second.anchor)).toMatchObject({
@@ -337,6 +344,34 @@ describe('AgentSessionMessageService', () => {
     ).toBeUndefined()
   })
 
+  it.each([
+    ['turn', 'agent_session_message_local_turn_usage_idx'],
+    ['session-cost', 'agent_session_message_local_session_cost_idx']
+  ] as const)('reads %s local usage through its date index instead of scanning every message', (scope, index) => {
+    const plan: string[] = []
+    const prepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+    const spy = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((source: string) => {
+      const statement = prepare(source)
+      if (!source.includes('WITH native AS')) return statement
+      const all = statement.all.bind(statement)
+      statement.all = (...params: unknown[]) => {
+        const rows = prepare('EXPLAIN QUERY PLAN ' + source).all(...params) as Array<{ detail: string }>
+        plan.push(...rows.map((row) => row.detail))
+        return all(...params)
+      }
+      return statement
+    })
+
+    try {
+      aiUsageRecordService.listLocalUsage({ from: 0, to: 100, scope, limit: 25 })
+    } finally {
+      spy.mockRestore()
+    }
+
+    expect(plan.some((detail) => detail.startsWith(`SEARCH m USING INDEX ${index} `))).toBe(true)
+    expect(plan).not.toContain('SCAN m')
+  })
+
   it('pins a snapshot avatar across message updates and releases it when the file is deleted', () => {
     dbh.db
       .insert(fileEntryTable)
@@ -419,10 +454,10 @@ describe('AgentSessionMessageService', () => {
   })
 
   it('settles a tool approval in the stored body without dropping message metadata', () => {
-    const runtimeAnchor = { checkpoint: { runtime: 'pi', boundary: 2 } }
+    const localSessionCost = { nativeSessionId: 'native', reportedAt: 1, cost: { currency: 'USD', amount: 0.2 } }
     agentSessionMessageService.saveMessage({
       sessionId: SESSION_ID,
-      runtimeAnchor,
+      localSessionCost,
       message: {
         id: ASSISTANT_MESSAGE_ID,
         role: 'assistant',
@@ -463,7 +498,7 @@ describe('AgentSessionMessageService', () => {
       .from(agentSessionMessageTable)
       .where(eq(agentSessionMessageTable.id, ASSISTANT_MESSAGE_ID))
       .all()
-    expect(stored.data).toEqual({ runtimeAnchor })
+    expect(stored.data).toEqual({ localSessionCost })
   })
 
   describe('completed part saves', () => {
@@ -821,6 +856,18 @@ describe('AgentSessionMessageService', () => {
     const base = Date.UTC(2026, 0, 1)
     const ids = ['wb-user', 'wb-call', 'wb-result', 'wb-answer']
     const times = [base, base + 200, base + 9, base + 300]
+    const importedContext = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: SESSION_ID,
+      runtimeKind: 'pi',
+      nativeThreadId: 'imported-token',
+      status: 'active'
+    })
+    const nativeContext = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: SESSION_ID,
+      runtimeKind: 'pi',
+      nativeThreadId: 'native-token',
+      status: 'active'
+    })
     application.get('DbService').withWriteTx((tx) => {
       agentSessionMessageService.importMessagesTx(
         tx,
@@ -832,14 +879,15 @@ describe('AgentSessionMessageService', () => {
           data: { parts: [{ type: 'text', text: id }] },
           createdAt: times[sourceOrder],
           updatedAt: times[sourceOrder],
-          runtimeResumeToken: 'imported-token',
+          contextId: importedContext.id,
           provenance: { source: 'workbuddy', sourceOrder }
         }))
       )
     })
     agentSessionMessageService.saveMessage({
       sessionId: SESSION_ID,
-      runtimeResumeToken: 'native-token',
+      nativeContextId: nativeContext.id,
+      nativeThreadId: 'native-token',
       message: { id: USER_MESSAGE_ID, role: 'user', data: { parts: [{ type: 'text', text: 'continue' }] } }
     })
     const read: string[] = []
@@ -960,10 +1008,17 @@ describe('AgentSessionMessageService', () => {
 
   describe('native fork persistence', () => {
     it('adds a late Run checkpoint without replacing parts and ignores duplicate or non-success checkpoints', () => {
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'native',
+        status: 'active'
+      })
       const anchor = { checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: 'answer' } }
       for (const status of ['success', 'pending', 'paused', 'error'] as const) {
         const run = agentSessionMessageService.saveMessage({
           sessionId: SESSION_ID,
+          contextId: context.id,
           message: { role: 'assistant', status, data: { parts: [{ type: 'text', text: 'Saved answer' }] } }
         })
         const before = dbh.db
@@ -974,14 +1029,15 @@ describe('AgentSessionMessageService', () => {
         notifyDataApiDataChangeMock.mockClear()
         agentSessionMessageService.saveRunCheckpoint(SESSION_ID, run.id, anchor)
         const row = dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, run.id)).get()!
+        expect(row.data).not.toHaveProperty('runtimeAnchor')
         if (status === 'success') {
-          expect(row.data).toMatchObject({ runtimeAnchor: anchor })
+          expect(agentSessionContextService.readCheckpointTx(dbh.db, context.id, run.id)).toEqual(anchor)
           expect(notifyDataApiDataChangeMock.mock.calls.flat(2)).toContainEqual(
             expect.objectContaining({ entityIds: [run.id] })
           )
           notifyDataApiDataChangeMock.mockClear()
           agentSessionMessageService.saveRunCheckpoint(SESSION_ID, run.id, anchor)
-        } else expect(row.data).not.toHaveProperty('runtimeAnchor')
+        } else expect(agentSessionContextService.readCheckpointTx(dbh.db, context.id, run.id)).toBeUndefined()
         expect(notifyDataApiDataChangeMock.mock.calls).toEqual([])
         expect(
           dbh.db
@@ -1026,9 +1082,18 @@ describe('AgentSessionMessageService', () => {
           })
         }
         try {
+          const sourceContextId =
+            storedType === 'pi'
+              ? agentSessionContextService.reserveBranchTx(dbh.db, {
+                  sessionId: 'fork-source',
+                  runtimeKind: 'pi',
+                  nativeThreadId: 'native-parent',
+                  status: 'active'
+                }).id
+              : prepareClaudeBranch('fork-source', directory, 'native-parent', undefined, false, dbh.db).id
           agentSessionMessageService.saveMessage({
             sessionId: 'fork-source',
-            runtimeResumeToken: 'native-parent',
+            contextId: sourceContextId,
             runtimeAnchor: { checkpoint },
             message: {
               id: ASSISTANT_MESSAGE_ID,
@@ -1037,7 +1102,6 @@ describe('AgentSessionMessageService', () => {
               data: { parts: [{ type: 'text', text: 'answer' }] }
             }
           })
-          if (storedType !== 'pi') prepareClaudeBranch('fork-source', directory, 'native-parent')
           const operations = new AgentSessionForkOperations()
           if (storedType === 'claude-code') {
             fork.mockRejectedValueOnce(new AgentSessionForkError('history_missing'))
@@ -1060,11 +1124,11 @@ describe('AgentSessionMessageService', () => {
             })
             const child = agentSessionMessageService.listSessionMessages(childId).items[0]
             expect(child.id).not.toBe(ASSISTANT_MESSAGE_ID)
-            expect(child.runtimeResumeToken).toBe('native-child')
+            expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBe('native-child')
 
-            expect(
-              agentSessionMessageService.readForkPrefixTx(dbh.db, childId, child.id)![0].data.runtimeAnchor
-            ).toMatchObject({ checkpoint: { ...checkpoint, runtimeSessionId: 'native-child' } })
+            expect(agentSessionMessageService.readForkPrefixTx(dbh.db, childId, child.id)![0].forkAnchor).toMatchObject(
+              { checkpoint: { ...checkpoint, runtimeSessionId: 'native-child' } }
+            )
           }
           expect(connect).not.toHaveBeenCalled()
           expect(agentSessionMessageService.getLastRuntimeResumeToken('fork-source')).toBe('native-parent')
@@ -1151,13 +1215,15 @@ describe('AgentSessionMessageService', () => {
         }
       })
       try {
+        const sourceContextId = prepareClaudeBranch(SESSION_ID, directory, 'native-parent').id
         agentSessionMessageService.saveMessage({
           sessionId: SESSION_ID,
+          contextId: sourceContextId,
           message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Prompt' }] } }
         })
         const run = agentSessionMessageService.saveMessage({
           sessionId: SESSION_ID,
-          runtimeResumeToken: 'native-parent',
+          contextId: sourceContextId,
           runtimeAnchor: { checkpoint },
           partIds: ['run-before', 'run-after'],
           positions: new Map([
@@ -1217,6 +1283,12 @@ describe('AgentSessionMessageService', () => {
     })
 
     it.each(['edit', 'delete'])('preserves earlier checkpoints at the same timestamp on %s', (operation) => {
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'native',
+        status: 'active'
+      })
       const rows = [
         { id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d009', createdAt: 999 },
         { id: USER_MESSAGE_ID, createdAt: 1000 },
@@ -1227,6 +1299,7 @@ describe('AgentSessionMessageService', () => {
       for (const row of rows) {
         agentSessionMessageService.saveMessage({
           sessionId: SESSION_ID,
+          contextId: context.id,
           runtimeAnchor: {
             checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: row.id }
           },
@@ -1250,7 +1323,7 @@ describe('AgentSessionMessageService', () => {
       notifyDataApiDataChangeMock.mockImplementationOnce(() => {
         expect(dbh.sqlite.inTransaction).toBe(false)
         expect(
-          agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, FILE_ENTRY_ID)!.at(-1)!.data.runtimeAnchor
+          agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, FILE_ENTRY_ID)!.at(-1)!.forkAnchor
         ).toBeUndefined()
       })
       if (operation === 'edit') {
@@ -1273,12 +1346,12 @@ describe('AgentSessionMessageService', () => {
       ])
       for (const row of rows.slice(0, 2)) {
         expect(
-          agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, row.id)!.at(-1)!.data.runtimeAnchor
+          agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, row.id)!.at(-1)!.forkAnchor
         ).toBeDefined()
       }
       for (const row of rows.slice(operation === 'edit' ? 2 : 3)) {
         expect(
-          agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, row.id)!.at(-1)!.data.runtimeAnchor
+          agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, row.id)!.at(-1)!.forkAnchor
         ).toBeUndefined()
       }
       if (operation === 'delete')
@@ -1295,8 +1368,15 @@ describe('AgentSessionMessageService', () => {
       },
       { runtime: 'dsh', runtimeSessionId: 'native-dsh', boundary: 7 }
     ] as const)('keeps $runtime native identifiers out of public messages', (checkpoint) => {
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: checkpoint.runtime === 'claude-code' ? 'claude-code' : 'pi',
+        nativeThreadId: checkpoint.runtimeSessionId,
+        status: 'active'
+      })
       const saved = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
+        contextId: context.id,
         runtimeAnchor: { checkpoint, excludedMessageIds: [USER_MESSAGE_ID] },
         message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
       })
@@ -1339,15 +1419,20 @@ describe('AgentSessionMessageService', () => {
           }
         })
         await seedSession({ id: 'fork-source', agentId: 'fork-agent', name: 'Source', orderKey: 'fork-order' })
+        const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+          sessionId: 'fork-source',
+          runtimeKind: 'pi',
+          nativeThreadId: 'native',
+          status: 'active'
+        })
         agentSessionMessageService.saveMessage({
           sessionId: 'fork-source',
+          contextId: context.id,
           message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
         })
-        dbh.db
-          .update(agentSessionMessageTable)
-          .set({ data: { runtimeAnchor } })
-          .where(eq(agentSessionMessageTable.id, ASSISTANT_MESSAGE_ID))
-          .run()
+        if (runtimeAnchor !== undefined) {
+          agentSessionContextService.saveCheckpointTx(dbh.db, context.id, ASSISTANT_MESSAGE_ID, runtimeAnchor)
+        }
         await expect(new AgentSessionForkOperations().fork('fork-source', ASSISTANT_MESSAGE_ID)).rejects.toMatchObject({
           reason
         })
@@ -1363,8 +1448,15 @@ describe('AgentSessionMessageService', () => {
     )
 
     it.each(['edit', 'delete'])('rolls back checkpoint invalidation and %s without notifying windows', (operation) => {
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'native',
+        status: 'active'
+      })
       agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
+        contextId: context.id,
         runtimeAnchor: {
           checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: 'leaf' }
         },
@@ -1397,8 +1489,7 @@ describe('AgentSessionMessageService', () => {
       }
       expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
       expect(
-        agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, ASSISTANT_MESSAGE_ID)!.at(-1)!.data
-          .runtimeAnchor
+        agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, ASSISTANT_MESSAGE_ID)!.at(-1)!.forkAnchor
       ).toBeDefined()
       expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).data.parts).toEqual([
         { type: 'text', text: 'answer' }
@@ -1406,8 +1497,15 @@ describe('AgentSessionMessageService', () => {
     })
 
     it('keeps native checkpoints private and invalidates a selected history after edits', () => {
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'native',
+        status: 'active'
+      })
       const saved = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
+        contextId: context.id,
         runtimeAnchor: {
           checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: 'leaf' }
         },
@@ -1426,8 +1524,7 @@ describe('AgentSessionMessageService', () => {
       }
       agentSessionMessageService.updateSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID, { data: forgedData })
       expect(
-        agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, ASSISTANT_MESSAGE_ID)!.at(-1)!.data
-          .runtimeAnchor
+        agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, ASSISTANT_MESSAGE_ID)!.at(-1)!.forkAnchor
       ).toBeUndefined()
     })
 
@@ -1444,9 +1541,15 @@ describe('AgentSessionMessageService', () => {
       await seedAgent('fork-agent', 'Fork Agent')
       await seedSession({ id: 'fork-source', agentId: 'fork-agent', name: sourceName, orderKey: 'fork-order' })
       await seedSession({ id: 'existing-name', agentId: 'fork-agent', name: existingName, orderKey: 'existing-order' })
+      const sourceCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: 'fork-source',
+        runtimeKind: 'pi',
+        nativeThreadId: 'original-token',
+        status: 'active'
+      })
       agentSessionMessageService.saveMessage({
         sessionId: 'fork-source',
-        runtimeResumeToken: 'original-token',
+        contextId: sourceCtx.id,
         runtimeAnchor: {
           checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: 'leaf' }
         },
@@ -1477,17 +1580,35 @@ describe('AgentSessionMessageService', () => {
           data: { parts: [{ type: 'text', text: 'later' }] }
         }
       })
+      const childContextId = 'fork-child-ctx'
       commitData({
         source,
         messageId: ASSISTANT_MESSAGE_ID,
         targetSessionId: journal.targetSessionId,
         createdAt: journal.createdAt,
         excludedIds: [],
+        contexts: [
+          {
+            id: childContextId,
+            runtimeKind: 'pi',
+            durableStoreId: null,
+            localProviderId: null,
+            runtimeMeta: null,
+            nativeThreadId: 'child-token'
+          }
+        ],
+        checkpoints: [
+          {
+            contextId: childContextId,
+            messageId: FILE_ENTRY_ID,
+            checkpoint: source.messages[0].forkAnchor!
+          }
+        ],
         messages: source.messages.map((row) => ({
           ...row,
           partIds: undefined,
           id: FILE_ENTRY_ID,
-          runtimeResumeToken: 'child-token'
+          contextId: childContextId
         }))
       })
       expect(agentSessionService.getById('fork-child').workspaceId).toBe(source.workspace.id)
@@ -1495,12 +1616,12 @@ describe('AgentSessionMessageService', () => {
       expect(agentSessionService.getById('existing-name').name).toBe(existingName)
       expect(agentSessionService.getById('fork-source').name).toBe(sourceName)
       const child = agentSessionMessageService.getSessionMessage('fork-child', FILE_ENTRY_ID)
-      expect(child.runtimeResumeToken).toBe('child-token')
+      expect(agentSessionMessageService.getLastRuntimeResumeToken('fork-child')).toBe('child-token')
       expect(child.data.parts).toEqual(source.messages[0].data.parts)
 
-      expect(
-        agentSessionMessageService.readForkPrefixTx(dbh.db, 'fork-child', FILE_ENTRY_ID)![0].data.runtimeAnchor
-      ).toEqual(source.messages[0].data.runtimeAnchor)
+      expect(agentSessionMessageService.readForkPrefixTx(dbh.db, 'fork-child', FILE_ENTRY_ID)![0].forkAnchor).toEqual(
+        source.messages[0].forkAnchor
+      )
       expect(child.stats).toBeNull()
       expect(child.delivery).toBeNull()
       if (sourceName === 'test(1)' && existingName === 'unrelated') {
@@ -1511,7 +1632,12 @@ describe('AgentSessionMessageService', () => {
           targetSessionId: 'fork-grandchild',
           createdAt: journal.createdAt,
           excludedIds: [],
-          messages: childSource.messages.map((row) => ({ ...row, partIds: undefined, id: 'grandchild-message' }))
+          messages: childSource.messages.map((row) => ({
+            ...row,
+            partIds: undefined,
+            id: 'grandchild-message',
+            contextId: null
+          }))
         })
         expect(agentSessionService.getById('fork-grandchild').name).toBe('test(3)')
         commitData({
@@ -1520,7 +1646,12 @@ describe('AgentSessionMessageService', () => {
           targetSessionId: 'fork-sibling',
           createdAt: journal.createdAt,
           excludedIds: [],
-          messages: source.messages.map((row) => ({ ...row, partIds: undefined, id: 'sibling-message' }))
+          messages: source.messages.map((row) => ({
+            ...row,
+            partIds: undefined,
+            id: 'sibling-message',
+            contextId: null
+          }))
         })
         expect(agentSessionService.getById('fork-sibling').name).toBe('test(4)')
         expect(agentSessionService.getById('fork-child').name).toBe('test(2)')
@@ -2274,25 +2405,69 @@ describe('AgentSessionMessageService', () => {
       ])
     })
 
+    it('finds boot orphans through indexes instead of scanning every message and part', () => {
+      const plan: string[] = []
+      const prepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+      const spy = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((source: string) => {
+        const statement = prepare(source)
+        if (!source.includes("'approval-requested'")) return statement
+        const all = statement.all.bind(statement)
+        statement.all = (...params: unknown[]) => {
+          const rows = prepare('EXPLAIN QUERY PLAN ' + source).all(...params) as Array<{ detail: string }>
+          plan.push(...rows.map((row) => row.detail))
+          return all(...params)
+        }
+        return statement
+      })
+
+      try {
+        agentSessionMessageService.findCrashOrphanedAssistantMessages(['pi'])
+      } finally {
+        spy.mockRestore()
+      }
+
+      expect(plan).toContain('SCAN part USING INDEX agent_session_message_part_approval_requested_idx')
+      expect(plan).not.toContain('SCAN agent_session_message')
+      expect(plan).not.toContain('SCAN part')
+    })
+
     it('discards resume tokens only for the affected sessions', async () => {
       const OTHER_SESSION_ID = 'session-2'
       await seedSession({ id: OTHER_SESSION_ID, name: 'Other', orderKey: 'a1' })
       const PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d020'
       const EARLIER = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d021'
       const OTHER = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d022'
+      const earlierCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'token-earlier',
+        status: 'active'
+      })
+      const crashedCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'token-crashed',
+        status: 'active'
+      })
+      const otherCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: OTHER_SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'token-other',
+        status: 'active'
+      })
       agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
-        runtimeResumeToken: 'token-earlier',
+        contextId: earlierCtx.id,
         message: { id: EARLIER, role: 'assistant', status: 'success', data: { parts: [] } }
       })
       agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
-        runtimeResumeToken: 'token-crashed',
+        contextId: crashedCtx.id,
         message: { id: PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
       })
       agentSessionMessageService.saveMessage({
         sessionId: OTHER_SESSION_ID,
-        runtimeResumeToken: 'token-other',
+        contextId: otherCtx.id,
         message: { id: OTHER, role: 'assistant', status: 'success', data: { parts: [] } }
       })
 
@@ -2723,9 +2898,15 @@ describe('AgentSessionMessageService', () => {
   })
 
   it('terminalizes a pending assistant after live persistence fails', () => {
+    const resumeCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: SESSION_ID,
+      runtimeKind: 'pi',
+      nativeThreadId: 'resume-token',
+      status: 'active'
+    })
     agentSessionMessageService.saveMessage({
       sessionId: SESSION_ID,
-      runtimeResumeToken: 'resume-token',
+      contextId: resumeCtx.id,
       message: { id: USER_MESSAGE_ID, role: 'user', status: 'success', data: { parts: [] } }
     })
     agentSessionMessageService.saveMessage({
@@ -3185,7 +3366,6 @@ describe('AgentSessionMessageService', () => {
         role: 'assistant',
         data: { parts: [{ type: 'text', text: '结束🙂\n"quoted"\\slash' }] },
         status: 'success',
-        runtimeResumeToken: 'resume-token',
         delivery: {
           version: 1,
           sender: { agentId: 'sender-agent', sessionId: 'sender-session' },
@@ -4403,143 +4583,140 @@ describe('AgentSessionMessageService', () => {
 
   describe('stale scoped invalidation (#23519)', () => {
     it('clears only the failed runtime token, preserving healthy sibling rows', () => {
-      const STALE_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d040'
-      const HEALTHY_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d041'
-      agentSessionMessageService.saveMessage({
-        sessionId: SESSION_ID,
-        runtimeResumeToken: 'stale-id',
-        message: { id: STALE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
-      })
-      agentSessionMessageService.saveMessage({
-        sessionId: SESSION_ID,
-        runtimeResumeToken: 'healthy-id',
-        message: { id: HEALTHY_ID, role: 'assistant', status: 'success', data: { parts: [] } }
-      })
+      const stale = application.get('DbService').withWriteTx((tx) =>
+        agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: SESSION_ID,
+          runtimeKind: 'pi',
+          nativeThreadId: 'stale-id',
+          status: 'active'
+        })
+      )
+      const healthy = application.get('DbService').withWriteTx((tx) =>
+        agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: SESSION_ID,
+          runtimeKind: 'pi',
+          nativeThreadId: 'healthy-id',
+          status: 'active'
+        })
+      )
 
       agentSessionMessageService.clearRuntimeResumeTokens(SESSION_ID, 'stale-id')
 
       const rows = dbh.db
-        .select({ id: agentSessionMessageTable.id, token: agentSessionMessageTable.runtimeResumeToken })
-        .from(agentSessionMessageTable)
-        .where(eq(agentSessionMessageTable.sessionId, SESSION_ID))
+        .select({ id: agentSessionContextTable.id, token: agentSessionContextTable.nativeThreadId })
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.sessionId, SESSION_ID))
         .all()
-      expect(rows.find((row) => row.id === STALE_ID)?.token).toBeNull()
-      expect(rows.find((row) => row.id === HEALTHY_ID)?.token).toBe('healthy-id')
+      expect(rows.find((row) => row.id === stale.id)?.token).toBeNull()
+      expect(rows.find((row) => row.id === healthy.id)?.token).toBe('healthy-id')
+      expect(agentSessionContextService.context(stale.id).status).toBe('reclaimable')
+      expect(agentSessionContextService.context(healthy.id).status).toBe('active')
     })
 
     it('clears only the failed native id, preserving healthy sibling bindings', () => {
-      const STALE_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d042'
-      const HEALTHY_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d043'
-      // `saveMessage` strips `data.nativeSessionId` via `publicMessageData`,
-      // so bind native ids the same way edits do.
-      agentSessionMessageService.saveMessage({
-        sessionId: SESSION_ID,
-        message: { id: STALE_ID, role: 'user', status: 'success', data: { parts: [] } }
-      })
-      agentSessionMessageService.saveMessage({
-        sessionId: SESSION_ID,
-        message: { id: HEALTHY_ID, role: 'user', status: 'success', data: { parts: [] } }
-      })
-      application.get('DbService').withWriteTx((tx) => {
-        agentSessionMessageService.setEditRuntimeTx(tx, SESSION_ID, STALE_ID, 'native-stale')
-        agentSessionMessageService.setEditRuntimeTx(tx, SESSION_ID, HEALTHY_ID, 'native-healthy')
-      })
+      const stale = application.get('DbService').withWriteTx((tx) =>
+        agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: SESSION_ID,
+          runtimeKind: 'pi',
+          nativeThreadId: 'native-stale',
+          status: 'active'
+        })
+      )
+      const healthy = application.get('DbService').withWriteTx((tx) =>
+        agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: SESSION_ID,
+          runtimeKind: 'pi',
+          nativeThreadId: 'native-healthy',
+          status: 'active'
+        })
+      )
 
       agentSessionMessageService.clearNativeSessionIds(SESSION_ID, 'native-stale')
 
       const rows = dbh.db
         .select()
-        .from(agentSessionMessageTable)
-        .where(eq(agentSessionMessageTable.sessionId, SESSION_ID))
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.sessionId, SESSION_ID))
         .all()
-      expect(rows.find((row) => row.id === STALE_ID)?.data.nativeSessionId).toBeUndefined()
-      expect(rows.find((row) => row.id === HEALTHY_ID)?.data.nativeSessionId).toBe('native-healthy')
+      expect(rows.find((row) => row.id === stale.id)?.nativeThreadId).toBeNull()
+      expect(rows.find((row) => row.id === healthy.id)?.nativeThreadId).toBe('native-healthy')
     })
 
     it('clears multiple stale values in one call (inArray path)', () => {
-      const STALE_A = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d044'
-      const STALE_B = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d045'
-      const HEALTHY = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d046'
-      agentSessionMessageService.saveMessage({
-        sessionId: SESSION_ID,
-        runtimeResumeToken: 'stale-a',
-        message: { id: STALE_A, role: 'assistant', status: 'success', data: { parts: [] } }
-      })
-      agentSessionMessageService.saveMessage({
-        sessionId: SESSION_ID,
-        runtimeResumeToken: 'stale-b',
-        message: { id: STALE_B, role: 'assistant', status: 'success', data: { parts: [] } }
-      })
-      agentSessionMessageService.saveMessage({
-        sessionId: SESSION_ID,
-        runtimeResumeToken: 'healthy-id',
-        message: { id: HEALTHY, role: 'assistant', status: 'success', data: { parts: [] } }
-      })
+      const mk = (nativeThreadId: string) =>
+        application.get('DbService').withWriteTx((tx) =>
+          agentSessionContextService.reserveBranchTx(tx, {
+            sessionId: SESSION_ID,
+            runtimeKind: 'pi',
+            nativeThreadId,
+            status: 'active'
+          })
+        )
+      const staleA = mk('stale-a')
+      const staleB = mk('stale-b')
+      const healthy = mk('healthy-id')
 
       agentSessionMessageService.clearRuntimeResumeTokens(SESSION_ID, ['stale-a', 'stale-b'])
 
       const tokenRows = dbh.db
-        .select({ id: agentSessionMessageTable.id, token: agentSessionMessageTable.runtimeResumeToken })
-        .from(agentSessionMessageTable)
-        .where(eq(agentSessionMessageTable.sessionId, SESSION_ID))
+        .select({ id: agentSessionContextTable.id, token: agentSessionContextTable.nativeThreadId })
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.sessionId, SESSION_ID))
         .all()
-      expect(tokenRows.find((row) => row.id === STALE_A)?.token).toBeNull()
-      expect(tokenRows.find((row) => row.id === STALE_B)?.token).toBeNull()
-      expect(tokenRows.find((row) => row.id === HEALTHY)?.token).toBe('healthy-id')
+      expect(tokenRows.find((row) => row.id === staleA.id)?.token).toBeNull()
+      expect(tokenRows.find((row) => row.id === staleB.id)?.token).toBeNull()
+      expect(tokenRows.find((row) => row.id === healthy.id)?.token).toBe('healthy-id')
 
-      const NATIVE_A = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d047'
-      const NATIVE_B = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d048'
-      const NATIVE_OK = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d049'
-      agentSessionMessageService.saveMessage({
-        sessionId: SESSION_ID,
-        message: { id: NATIVE_A, role: 'user', status: 'success', data: { parts: [] } }
-      })
-      agentSessionMessageService.saveMessage({
-        sessionId: SESSION_ID,
-        message: { id: NATIVE_B, role: 'user', status: 'success', data: { parts: [] } }
-      })
-      agentSessionMessageService.saveMessage({
-        sessionId: SESSION_ID,
-        message: { id: NATIVE_OK, role: 'user', status: 'success', data: { parts: [] } }
-      })
-      application.get('DbService').withWriteTx((tx) => {
-        agentSessionMessageService.setEditRuntimeTx(tx, SESSION_ID, NATIVE_A, 'native-a')
-        agentSessionMessageService.setEditRuntimeTx(tx, SESSION_ID, NATIVE_B, 'native-b')
-        agentSessionMessageService.setEditRuntimeTx(tx, SESSION_ID, NATIVE_OK, 'native-ok')
-      })
+      const nativeA = mk('native-a')
+      const nativeB = mk('native-b')
+      const nativeOk = mk('native-ok')
 
       agentSessionMessageService.clearNativeSessionIds(SESSION_ID, ['native-a', 'native-b'])
 
       const nativeRows = dbh.db
         .select()
-        .from(agentSessionMessageTable)
-        .where(eq(agentSessionMessageTable.sessionId, SESSION_ID))
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.sessionId, SESSION_ID))
         .all()
-      expect(nativeRows.find((row) => row.id === NATIVE_A)?.data.nativeSessionId).toBeUndefined()
-      expect(nativeRows.find((row) => row.id === NATIVE_B)?.data.nativeSessionId).toBeUndefined()
-      expect(nativeRows.find((row) => row.id === NATIVE_OK)?.data.nativeSessionId).toBe('native-ok')
+      expect(nativeRows.find((row) => row.id === nativeA.id)?.nativeThreadId).toBeNull()
+      expect(nativeRows.find((row) => row.id === nativeB.id)?.nativeThreadId).toBeNull()
+      expect(nativeRows.find((row) => row.id === nativeOk.id)?.nativeThreadId).toBe('native-ok')
     })
 
     it('blocks ancestor fallback with a branch-specific reset boundary while preserving siblings', () => {
       const PARENT_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d060'
       const STALE_CHILD_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d061'
       const SIBLING_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d062'
-      agentSessionMessageService.saveMessage({
+      const parentMsg = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
-        runtimeResumeToken: 'healthy-parent',
         message: { id: PARENT_ID, role: 'assistant', status: 'success', data: { parts: [] } }
       })
-      agentSessionMessageService.saveMessage({
+      const staleMsg = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
         parentId: PARENT_ID,
-        runtimeResumeToken: 'stale-id',
         message: { id: STALE_CHILD_ID, role: 'assistant', status: 'success', data: { parts: [] } }
       })
-      agentSessionMessageService.saveMessage({
+      const siblingMsg = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
         parentId: PARENT_ID,
-        runtimeResumeToken: 'healthy-sibling',
         message: { id: SIBLING_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const mkActive = (nativeThreadId: string) =>
+        application.get('DbService').withWriteTx((tx) =>
+          agentSessionContextService.reserveBranchTx(tx, {
+            sessionId: SESSION_ID,
+            runtimeKind: 'pi',
+            nativeThreadId,
+            status: 'active'
+          })
+        )
+      const parentCtx = mkActive('healthy-parent')
+      const staleCtx = mkActive('stale-id')
+      const siblingCtx = mkActive('healthy-sibling')
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [parentMsg.id], parentCtx.id)
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [staleMsg.id], staleCtx.id)
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [siblingMsg.id], siblingCtx.id)
       })
 
       // Sanity: the stale child resolves to its own token before reset.
@@ -4565,24 +4742,36 @@ describe('AgentSessionMessageService', () => {
       const PARENT_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d070'
       const STALE_CHILD_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d071'
       const SIBLING_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d072'
-      agentSessionMessageService.saveMessage({
+      const parentMsg = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
         message: { id: PARENT_ID, role: 'user', status: 'success', data: { parts: [] } }
       })
-      agentSessionMessageService.saveMessage({
+      const staleMsg = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
         parentId: PARENT_ID,
         message: { id: STALE_CHILD_ID, role: 'user', status: 'success', data: { parts: [] } }
       })
-      agentSessionMessageService.saveMessage({
+      const siblingMsg = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
         parentId: PARENT_ID,
         message: { id: SIBLING_ID, role: 'user', status: 'success', data: { parts: [] } }
       })
+      const mkActive = (nativeThreadId: string) =>
+        application.get('DbService').withWriteTx((tx) =>
+          agentSessionContextService.reserveBranchTx(tx, {
+            sessionId: SESSION_ID,
+            runtimeKind: 'pi',
+            nativeThreadId,
+            status: 'active'
+          })
+        )
+      const parentCtx = mkActive('native-healthy-parent')
+      const staleCtx = mkActive('native-stale')
+      const siblingCtx = mkActive('native-healthy-sibling')
       application.get('DbService').withWriteTx((tx) => {
-        agentSessionMessageService.setEditRuntimeTx(tx, SESSION_ID, PARENT_ID, 'native-healthy-parent')
-        agentSessionMessageService.setEditRuntimeTx(tx, SESSION_ID, STALE_CHILD_ID, 'native-stale')
-        agentSessionMessageService.setEditRuntimeTx(tx, SESSION_ID, SIBLING_ID, 'native-healthy-sibling')
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [parentMsg.id], parentCtx.id)
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [staleMsg.id], staleCtx.id)
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [siblingMsg.id], siblingCtx.id)
       })
 
       expect(agentSessionMessageService.getPersistedNativeSessionId(SESSION_ID, STALE_CHILD_ID)).toBe('native-stale')
@@ -4607,16 +4796,29 @@ describe('AgentSessionMessageService', () => {
     it('preserves the stale-reset boundary across message PATCH without accepting caller markers', () => {
       const PARENT_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d080'
       const STALE_CHILD_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d081'
-      agentSessionMessageService.saveMessage({
+      const parentMsg = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
-        runtimeResumeToken: 'healthy-parent',
         message: { id: PARENT_ID, role: 'assistant', status: 'success', data: { parts: [] } }
       })
-      agentSessionMessageService.saveMessage({
+      const staleMsg = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
         parentId: PARENT_ID,
-        runtimeResumeToken: 'stale-id',
         message: { id: STALE_CHILD_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const mkActive = (nativeThreadId: string) =>
+        application.get('DbService').withWriteTx((tx) =>
+          agentSessionContextService.reserveBranchTx(tx, {
+            sessionId: SESSION_ID,
+            runtimeKind: 'pi',
+            nativeThreadId,
+            status: 'active'
+          })
+        )
+      const parentCtx = mkActive('healthy-parent')
+      const staleCtx = mkActive('stale-id')
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [parentMsg.id], parentCtx.id)
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [staleMsg.id], staleCtx.id)
       })
       agentSessionMessageService.clearRuntimeResumeTokens(SESSION_ID, 'stale-id')
       agentSessionMessageService.markStaleResumeResetBoundary(SESSION_ID, STALE_CHILD_ID)
@@ -4885,23 +5087,31 @@ describe('AgentSessionMessageService', () => {
     })
 
     it('keeps only the latest tool output, skips unchanged writes and cleans up removed or cascade-deleted outputs', () => {
-      agentSessionMessageService.saveMessage({
+      const part1Id = asMessagePartId(newMessagePartId())
+      const part2Id = asMessagePartId(newMessagePartId())
+      const tailId = asMessagePartId(newMessagePartId())
+      const initial = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
-        message: {
-          id: ASSISTANT_MESSAGE_ID,
-          role: 'assistant',
-          status: 'pending',
-          data: {
-            parts: [
-              {
+        partBody: MessagePartBody.fromEntries([
+          [
+            part1Id,
+            {
+              pos: null,
+              payload: {
                 type: 'dynamic-tool',
                 toolName: 'Read',
                 toolCallId: 'call-1',
                 state: 'output-available',
                 input: {},
                 output: oversizedOutputA
-              },
-              {
+              }
+            }
+          ],
+          [
+            part2Id,
+            {
+              pos: null,
+              payload: {
                 type: 'dynamic-tool',
                 toolName: 'Read',
                 toolCallId: 'call-2',
@@ -4909,10 +5119,17 @@ describe('AgentSessionMessageService', () => {
                 input: {},
                 output: oversizedOutputB
               }
-            ]
-          }
+            }
+          ]
+        ]),
+        message: {
+          id: ASSISTANT_MESSAGE_ID,
+          role: 'assistant',
+          status: 'pending',
+          data: {}
         }
       })
+      expect(initial.id).toBe(ASSISTANT_MESSAGE_ID)
 
       dbh.db
         .update(agentSessionToolOutputTable)
@@ -4920,49 +5137,70 @@ describe('AgentSessionMessageService', () => {
         .where(eq(agentSessionToolOutputTable.messageId, ASSISTANT_MESSAGE_ID))
         .run()
 
-      agentSessionMessageService.replaceMessageParts(SESSION_ID, ASSISTANT_MESSAGE_ID, [
-        {
-          type: 'dynamic-tool',
-          toolName: 'Read',
-          toolCallId: 'call-1',
-          state: 'output-available',
-          input: {},
-          output: oversizedOutputA
-        },
-        {
-          type: 'text',
-          text: 'Completed'
-        }
-      ])
+      agentSessionMessageService.replaceMessageParts(
+        SESSION_ID,
+        ASSISTANT_MESSAGE_ID,
+        MessagePartBody.fromEntries([
+          [
+            part1Id,
+            {
+              pos: null,
+              payload: {
+                type: 'dynamic-tool',
+                toolName: 'Read',
+                toolCallId: 'call-1',
+                state: 'output-available',
+                input: {},
+                output: oversizedOutputA
+              }
+            }
+          ],
+          [tailId, { pos: null, payload: { type: 'text', text: 'Completed' } }]
+        ])
+      )
 
       const remaining = dbh.db.select().from(agentSessionToolOutputTable).all()
       expect(remaining).toHaveLength(1)
       expect(remaining[0]).toMatchObject({
         messageId: ASSISTANT_MESSAGE_ID,
         toolCallId: 'call-1',
+        partId: part1Id,
         updatedAt: 1000
       })
 
-      agentSessionMessageService.replaceMessageParts(SESSION_ID, ASSISTANT_MESSAGE_ID, [
-        {
-          type: 'dynamic-tool',
-          toolName: 'Read',
-          toolCallId: 'call-1',
-          state: 'output-available',
-          input: {},
-          output: oversizedOutputB
-        }
-      ])
+      agentSessionMessageService.replaceMessageParts(
+        SESSION_ID,
+        ASSISTANT_MESSAGE_ID,
+        MessagePartBody.fromEntries([
+          [
+            part1Id,
+            {
+              pos: null,
+              payload: {
+                type: 'dynamic-tool',
+                toolName: 'Read',
+                toolCallId: 'call-1',
+                state: 'output-available',
+                input: {},
+                output: oversizedOutputB
+              }
+            }
+          ]
+        ])
+      )
 
       const replaced = dbh.db.select().from(agentSessionToolOutputTable).all()
       expect(replaced).toHaveLength(1)
       expect(replaced[0]).toMatchObject({
         messageId: ASSISTANT_MESSAGE_ID,
         toolCallId: 'call-1',
+        partId: part1Id,
         output: oversizedOutputB,
         createdAt: remaining[0].createdAt
       })
-      expect(agentSessionMessageService.getSessionToolOutput(SESSION_ID, ASSISTANT_MESSAGE_ID, 'call-1')).toEqual({
+      expect(
+        agentSessionMessageService.getSessionToolOutput(SESSION_ID, ASSISTANT_MESSAGE_ID, 'call-1', part1Id)
+      ).toEqual({
         found: true,
         output: oversizedOutputB
       })
@@ -4974,6 +5212,91 @@ describe('AgentSessionMessageService', () => {
 
       agentSessionMessageService.deleteSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)
       expect(dbh.db.select().from(agentSessionToolOutputTable).all()).toHaveLength(0)
+    })
+
+    it('rejects combining partBody with message.data.parts at compile time and falls back to legacy part_id empty rows', () => {
+      if (false as boolean) {
+        // @ts-expect-error partBody and message.data.parts cannot both be passed
+        agentSessionMessageService.saveMessage({
+          sessionId: SESSION_ID,
+          partBody: MessagePartBody.fromFreshParts([{ type: 'text', text: 'conflict' }]),
+          message: {
+            id: ASSISTANT_MESSAGE_ID,
+            role: 'assistant',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: 'conflict' }] }
+          }
+        })
+      }
+
+      const partId = asMessagePartId(newMessagePartId())
+      const legacyDeferred = {
+        $deferredToolResult: {
+          topicId: `agent-session:${SESSION_ID}`,
+          messageId: ASSISTANT_MESSAGE_ID,
+          toolCallId: 'legacy-call',
+          byteLength: Buffer.byteLength(JSON.stringify(oversizedOutputA)),
+          lineCount: 1
+        }
+      }
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        partBody: MessagePartBody.fromEntries([
+          [
+            partId,
+            {
+              pos: null,
+              payload: {
+                type: 'dynamic-tool',
+                toolName: 'Read',
+                toolCallId: 'legacy-call',
+                state: 'output-available',
+                input: {},
+                output: legacyDeferred
+              }
+            }
+          ]
+        ]),
+        message: {
+          id: ASSISTANT_MESSAGE_ID,
+          role: 'assistant',
+          status: 'success',
+          data: {}
+        }
+      })
+      dbh.db
+        .insert(agentSessionToolOutputTable)
+        .values({
+          messageId: ASSISTANT_MESSAGE_ID,
+          toolCallId: 'legacy-call',
+          partId: '',
+          sessionId: SESSION_ID,
+          output: oversizedOutputA,
+          createdAt: 1000,
+          updatedAt: 1000
+        })
+        .run()
+
+      expect(
+        agentSessionMessageService.getSessionToolOutput(SESSION_ID, ASSISTANT_MESSAGE_ID, 'legacy-call', partId)
+      ).toEqual({
+        found: true,
+        output: oversizedOutputA
+      })
+      const range = agentSessionMessageService.getSessionToolOutputRange(
+        SESSION_ID,
+        ASSISTANT_MESSAGE_ID,
+        'legacy-call',
+        0,
+        partId
+      )
+      expect(range?.bytes.toString()).toContain('a'.repeat(100))
+      expect(
+        agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).data.parts?.[0]
+      ).toMatchObject({
+        toolCallId: 'legacy-call',
+        output: oversizedOutputA
+      })
     })
   })
 })

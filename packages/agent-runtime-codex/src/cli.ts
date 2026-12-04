@@ -7,6 +7,8 @@ export const CODEX_PERMISSION_MODES = {
   options: [
     { value: 'readOnly', name: 'Read Only', permissionMode: 'plan' },
     { value: 'workspace', name: 'Workspace', permissionMode: 'acceptEdits' },
+    { value: 'manualReview', name: 'Manual Review', permissionMode: 'default' },
+    { value: 'autoReview', name: 'Auto-review', permissionMode: 'auto' },
     { value: 'fullAccess', name: 'Full Access', permissionMode: 'bypassPermissions' }
   ]
 } as const satisfies PermissionModeCatalog

@@ -97,6 +97,12 @@ Create `src/main/ai/runtime/<name>/` implementing the contract in
      execution. The fork operation still verifies native history before publication.
    - A driver can use `onSessionIdle` to prepare for its next command. Main invokes
      `recoverWork` after lifecycle initialization for work that survives a restart.
+   - Drivers managing on-disk native storage implement optional scoped autoGC hooks
+     (`reclaimDurableBackend` or `reclaimTranscript`) alongside `reclaimOrphanSessions` /
+     `reclaimPurgedSessions`, routing every physical delete through `mintVerifiedStorageReclaim`
+     and `unlinkVerifiedStorage` after confirming zero `pending`/`active` DB claims, no live
+     connections, and no pending backup restore (see
+     [Agent Session Architecture](./agent-session-architecture.md#cross-harness-switching-and-scoped-autogc)).
 
 2. **Connection** (`AgentRuntimeConnection`) — required members:
    - `events` — an `AsyncIterable<AgentRuntimeEvent>`. Use `message-projection` to

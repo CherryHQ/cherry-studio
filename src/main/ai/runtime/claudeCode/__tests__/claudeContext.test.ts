@@ -5,7 +5,6 @@ import { eq } from 'drizzle-orm'
 import { beforeEach, expect, it } from 'vitest'
 
 import { application } from '@application'
-import { agentRuntimeBackendTable } from '@data/db/schemas/agentRuntimeBackend'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
@@ -29,20 +28,16 @@ beforeEach(() => {
   dbh.db.insert(agentSessionTable).values({ id: sessionId, workspaceId, name: 'Root', orderKey: 'a0' }).run()
 })
 
-it('reuses a reserved Claude identity only within its captured backend', () => {
+it('reuses a reserved Claude identity only within its captured configDir', () => {
   const context = prepareClaudeBranch(sessionId, '/test/claude')
-  expect(context.bindingState).toBe('pending')
+  expect(context.status).toBe('pending')
   expect(context.nativeThreadId).toBeTruthy()
   expect(prepareClaudeBranch(sessionId, '/test/claude').id).toBe(context.id)
-  expect(() => prepareClaudeBranch(sessionId, '/test/another-config')).toThrow('another runtime backend')
-  expect(sessionContexts().map((row) => row.id)).toEqual([context.id])
-  expect(
-    dbh.db
-      .select()
-      .from(agentRuntimeBackendTable)
-      .all()
-      .map((row) => row.id)
-  ).toEqual([context.backendId])
+  const switched = prepareClaudeBranch(sessionId, '/test/another-config')
+  expect(switched.id).not.toBe(context.id)
+  expect(switched.runtimeMeta).toEqual({ configDir: '/test/another-config' })
+  expect(switched.status).toBe('pending')
+  expect(sessionContexts().map((row) => row.id)).toEqual([context.id, switched.id])
 })
 
 it('rolls back an edit binding with its message metadata and then captures the selected branch', () => {
@@ -54,50 +49,56 @@ it('rolls back an edit binding with its message metadata and then captures the s
   const nativeId = randomUUID()
   expect(() =>
     application.get('DbService').withWriteTx((tx) => {
-      reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
-      messages.setEditRuntimeTx(tx, sessionId, edited.id, nativeId)
+      const reserved = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
+      messages.stampMessageContextTx(tx, sessionId, [edited.id], reserved.id)
       throw new Error('Edit was cancelled')
     })
   ).toThrow('cancelled')
   expect(sessionContexts().map((row) => row.id)).toEqual([original.id])
   expect(
-    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, edited.id)).get()?.data
-      .nativeSessionId
-  ).toBeUndefined()
+    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, edited.id)).get()?.contextId
+  ).toBeNull()
 
   const branch = application.get('DbService').withWriteTx((tx) => {
     const reserved = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
-    messages.setEditRuntimeTx(tx, sessionId, edited.id, nativeId)
+    messages.stampMessageContextTx(tx, sessionId, [edited.id], reserved.id)
     return reserved
   })
   expect(prepareClaudeBranch(sessionId, '/test/claude')).toMatchObject({
     id: branch.id,
-    backendId: original.backendId,
+    runtimeMeta: original.runtimeMeta,
     nativeThreadId: nativeId,
-    bindingState: 'pending'
+    status: 'pending'
   })
   expect(contexts.context(original.id).nativeThreadId).toBe(original.nativeThreadId)
 })
 
-it('reconnects fresh after a stale-resume reset without violating the root anchor', () => {
-  const rootContext = prepareClaudeBranch(sessionId, '/test/claude')
+it('reconnects fresh after a stale-resume reset without falling back to the ancestor', () => {
+  const rootContext = contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude').id,
+    prepareClaudeBranch(sessionId, '/test/claude').nativeThreadId!,
+    { supersedeSession: false }
+  ).activated
   const parent = messages.saveMessage({
     sessionId,
-    runtimeResumeToken: 'healthy-parent',
     message: { role: 'assistant', data: { parts: [] } }
   })
   const staleChild = messages.saveMessage({
     sessionId,
     parentId: parent.id,
-    runtimeResumeToken: 'stale-id',
     message: { role: 'assistant', data: { parts: [] } }
   })
   const sibling = messages.saveMessage({
     sessionId,
     parentId: parent.id,
-    runtimeResumeToken: 'healthy-sibling',
     message: { role: 'assistant', data: { parts: [] } }
   })
+  // Simulate the failed conversation owning `stale-id` at the failed head.
+  const staleCtx = contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude', 'stale-id', staleChild.id).id,
+    'stale-id',
+    { supersedeSession: false }
+  ).activated
 
   messages.clearRuntimeResumeTokens(sessionId, 'stale-id')
   messages.markStaleResumeResetBoundary(sessionId, staleChild.id)
@@ -105,44 +106,55 @@ it('reconnects fresh after a stale-resume reset without violating the root ancho
   // Failed branch goes fresh instead of falling back to the healthy ancestor.
   expect(messages.getLastRuntimeResumeToken(sessionId, staleChild.id)).toBeNull()
 
-  // Previously this threw `UNIQUE constraint failed:
-  // agent_session_context.session_id, agent_session_context.anchor_message_id`
-  // because the hidden root binding still occupied `(sessionId, root)` (#23519).
+  // The hidden root binding no longer blocks fresh allocation: the reset
+  // boundary truncates ancestor fallback so the failed head reserves fresh.
   const reconnected = prepareClaudeBranch(sessionId, '/test/claude', undefined, staleChild.id)
-  expect(reconnected.anchorMessageId).toBe(staleChild.id)
+  expect(reconnected.id).not.toBe(rootContext.id)
+  expect(reconnected.id).not.toBe(staleCtx.id)
   expect(reconnected.nativeThreadId).toBeTruthy()
   expect(reconnected.nativeThreadId).not.toBe(rootContext.nativeThreadId)
-  expect(reconnected.backendId).toBe(rootContext.backendId)
+  expect(reconnected.handoffCutoffMessageId).toBe(staleChild.id)
+  expect(reconnected.status).toBe('pending')
 
   // Reconnect is idempotent — the fresh head-anchored binding is reused.
   expect(prepareClaudeBranch(sessionId, '/test/claude', undefined, staleChild.id).id).toBe(reconnected.id)
 
   // Healthy sibling paths exclude the boundary row and keep the root binding.
   expect(prepareClaudeBranch(sessionId, '/test/claude', undefined, sibling.id).id).toBe(rootContext.id)
-  expect(messages.getLastRuntimeResumeToken(sessionId, sibling.id)).toBe('healthy-sibling')
-  expect(sessionContexts()).toHaveLength(2)
+  expect(messages.getLastRuntimeResumeToken(sessionId, sibling.id)).toBe(rootContext.nativeThreadId)
+  // root (active) + stale (reclaimable) + reconnected (pending).
+  expect(sessionContexts()).toHaveLength(3)
 })
 
 it('preserves the recovered context when /clear runs on a descendant after stale recovery', () => {
-  prepareClaudeBranch(sessionId, '/test/claude')
+  contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude').id,
+    prepareClaudeBranch(sessionId, '/test/claude').nativeThreadId!,
+    { supersedeSession: false }
+  )
   const parent = messages.saveMessage({
     sessionId,
-    runtimeResumeToken: 'healthy-parent',
     message: { role: 'assistant', data: { parts: [] } }
   })
   const staleChild = messages.saveMessage({
     sessionId,
     parentId: parent.id,
-    runtimeResumeToken: 'stale-id',
     message: { role: 'assistant', data: { parts: [] } }
   })
+  const staleCtx = contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude', 'stale-id', staleChild.id).id,
+    'stale-id',
+    { supersedeSession: false }
+  ).activated
   messages.clearRuntimeResumeTokens(sessionId, 'stale-id')
+  expect(contexts.context(staleCtx.id).status).toBe('reclaimable')
   messages.markStaleResumeResetBoundary(sessionId, staleChild.id)
 
   const reconnected = prepareClaudeBranch(sessionId, '/test/claude', undefined, staleChild.id)
-  // Simulate successful recovery: the fresh binding is now bound.
-  contexts.bindContext(reconnected.id, reconnected.nativeThreadId!)
-  const recoveredNative = contexts.context(reconnected.id).nativeThreadId!
+  // Simulate successful recovery: the fresh binding is now active.
+  const recoveredNative = contexts.activateContext(reconnected.id, reconnected.nativeThreadId!, {
+    supersedeSession: false
+  }).activated.nativeThreadId!
 
   // Same-anchor reconnect is truly idempotent — no churn of the native identity.
   const sameAnchor = prepareClaudeBranch(sessionId, '/test/claude', undefined, staleChild.id)
@@ -161,99 +173,115 @@ it('preserves the recovered context when /clear runs on a descendant after stale
   expect(resumed.nativeThreadId).toBe(recoveredNative)
 
   // `/clear` with a new native on the descendant must fork a separate context
-  // instead of rewriting the healthy recovered one in place (#23519 review).
-  // Rewriting would break observers holding `(contextId, nativeThreadId)` and
-  // surface `Native input target does not match the captured context`.
+  // instead of rewriting the healthy recovered one in place.
   const clearedNative = randomUUID()
   const cleared = prepareClaudeBranch(sessionId, '/test/claude', clearedNative, descendant.id)
   expect(cleared.id).not.toBe(reconnected.id)
-  expect(cleared.anchorMessageId).toBe(descendant.id)
   expect(cleared.nativeThreadId).toBe(clearedNative)
-  expect(cleared.backendId).toBe(reconnected.backendId)
+  expect(cleared.runtimeMeta).toEqual(reconnected.runtimeMeta)
 
   // Healthy recovered binding is untouched.
   expect(contexts.context(reconnected.id).nativeThreadId).toBe(recoveredNative)
-  expect(contexts.context(reconnected.id).anchorMessageId).toBe(staleChild.id)
+  expect(contexts.context(reconnected.id).status).toBe('active')
 
   // Fork is idempotent for the same new native.
   expect(prepareClaudeBranch(sessionId, '/test/claude', clearedNative, descendant.id).id).toBe(cleared.id)
-  expect(sessionContexts()).toHaveLength(3)
+  // root + stale (reclaimable) + reconnected + cleared.
+  expect(sessionContexts()).toHaveLength(4)
 })
 
 it('preserves the recovered context when /clear uses a stale branchHead after recovery', () => {
-  prepareClaudeBranch(sessionId, '/test/claude')
+  contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude').id,
+    prepareClaudeBranch(sessionId, '/test/claude').nativeThreadId!,
+    { supersedeSession: false }
+  )
   const parent = messages.saveMessage({
     sessionId,
-    runtimeResumeToken: 'healthy-parent',
     message: { role: 'assistant', data: { parts: [] } }
   })
   const staleChild = messages.saveMessage({
     sessionId,
     parentId: parent.id,
-    runtimeResumeToken: 'stale-id',
     message: { role: 'assistant', data: { parts: [] } }
   })
+  const staleCtx = contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude', 'stale-id', staleChild.id).id,
+    'stale-id',
+    { supersedeSession: false }
+  ).activated
   messages.clearRuntimeResumeTokens(sessionId, 'stale-id')
+  expect(contexts.context(staleCtx.id).status).toBe('reclaimable')
   messages.markStaleResumeResetBoundary(sessionId, staleChild.id)
 
   const reconnected = prepareClaudeBranch(sessionId, '/test/claude', undefined, staleChild.id)
-  contexts.bindContext(reconnected.id, reconnected.nativeThreadId!)
-  const recoveredNative = contexts.context(reconnected.id).nativeThreadId!
+  const recoveredNative = contexts.activateContext(reconnected.id, reconnected.nativeThreadId!, {
+    supersedeSession: false
+  }).activated.nativeThreadId!
 
   // Follow-up advances the product head past the reset anchor.
-  const descendant = messages.saveMessage({
+  messages.saveMessage({
     sessionId,
     parentId: staleChild.id,
     message: { role: 'user', data: { parts: [{ type: 'text', text: 'follow-up' }] } }
   })
 
-  // Persistent connections pass the stale `branchHead` (here `staleChild.id`)
-  // on native `/clear` rotation, while the product head is already the
-  // descendant. The healthy recovered context must be preserved and the new
-  // identity forked at the current head instead of rewriting in place, which
-  // would break observers holding `(contextId, nativeThreadId)` (#23519).
+  // Persistent connections pass the stale `branchHead` on native `/clear`
+  // rotation while the product head is already the descendant. The healthy
+  // recovered context must be preserved and the new identity forked instead
+  // of rewriting in place.
   const clearedNative = randomUUID()
   const cleared = prepareClaudeBranch(sessionId, '/test/claude', clearedNative, staleChild.id)
   expect(cleared.id).not.toBe(reconnected.id)
-  expect(cleared.anchorMessageId).toBe(descendant.id)
   expect(cleared.nativeThreadId).toBe(clearedNative)
-  expect(cleared.backendId).toBe(reconnected.backendId)
   expect(contexts.context(reconnected.id).nativeThreadId).toBe(recoveredNative)
-  expect(sessionContexts()).toHaveLength(3)
+  expect(sessionContexts()).toHaveLength(4)
 })
 
-it('preserves the recovered context when same-anchor /clear has no descendant yet', () => {
-  prepareClaudeBranch(sessionId, '/test/claude')
+it('forks a separate context when same-anchor /clear supplies a new native', () => {
+  contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude').id,
+    prepareClaudeBranch(sessionId, '/test/claude').nativeThreadId!,
+    { supersedeSession: false }
+  )
   const parent = messages.saveMessage({
     sessionId,
-    runtimeResumeToken: 'healthy-parent',
     message: { role: 'assistant', data: { parts: [] } }
   })
   const staleChild = messages.saveMessage({
     sessionId,
     parentId: parent.id,
-    runtimeResumeToken: 'stale-id',
     message: { role: 'assistant', data: { parts: [] } }
   })
+  const staleCtx = contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude', 'stale-id', staleChild.id).id,
+    'stale-id',
+    { supersedeSession: false }
+  ).activated
   messages.clearRuntimeResumeTokens(sessionId, 'stale-id')
+  expect(contexts.context(staleCtx.id).status).toBe('reclaimable')
   messages.markStaleResumeResetBoundary(sessionId, staleChild.id)
 
   const reconnected = prepareClaudeBranch(sessionId, '/test/claude', undefined, staleChild.id)
-  contexts.bindContext(reconnected.id, reconnected.nativeThreadId!)
-  const recoveredNative = contexts.context(reconnected.id).nativeThreadId!
+  const recoveredNative = contexts.activateContext(reconnected.id, reconnected.nativeThreadId!, {
+    supersedeSession: false
+  }).activated.nativeThreadId!
 
-  // Head hasn't advanced past the reset anchor: there is no free descendant
-  // anchor, so the healthy binding must be preserved instead of rewritten.
-  // The caller must retry with a descendant anchor (current head after `/clear`).
-  expect(() => prepareClaudeBranch(sessionId, '/test/claude', randomUUID(), staleChild.id)).toThrow(
-    'cannot change native identity at the same anchor'
-  )
+  // No unique-anchor constraint remains in the thread-ownership model, so a
+  // same-anchor `/clear` with a new native forks instead of throwing. The
+  // healthy binding is preserved.
+  const forked = prepareClaudeBranch(sessionId, '/test/claude', randomUUID(), staleChild.id)
+  expect(forked.id).not.toBe(reconnected.id)
   expect(contexts.context(reconnected.id).nativeThreadId).toBe(recoveredNative)
-  expect(contexts.context(reconnected.id).anchorMessageId).toBe(staleChild.id)
+  expect(contexts.context(reconnected.id).handoffCutoffMessageId).toBe(staleChild.id)
 })
 
-it('rotates a reset-bound edit fork instead of reusing its dead identity', () => {
-  prepareClaudeBranch(sessionId, '/test/claude')
+it('allocates fresh instead of reusing a reclaimed edit fork identity', () => {
+  contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude').id,
+    prepareClaudeBranch(sessionId, '/test/claude').nativeThreadId!,
+    { supersedeSession: false }
+  )
   const edited = messages.saveMessage({
     sessionId,
     message: { role: 'user', data: { parts: [{ type: 'text', text: 'Edited request' }] } }
@@ -261,7 +289,7 @@ it('rotates a reset-bound edit fork instead of reusing its dead identity', () =>
   const deadId = randomUUID()
   const fork = application.get('DbService').withWriteTx((tx) => {
     const reserved = reserveClaudeBranchTx(tx, sessionId, edited.id, deadId)
-    messages.setEditRuntimeTx(tx, sessionId, edited.id, deadId)
+    messages.stampMessageContextTx(tx, sessionId, [edited.id], reserved.id)
     return reserved
   })
 
@@ -269,31 +297,38 @@ it('rotates a reset-bound edit fork instead of reusing its dead identity', () =>
   messages.markStaleResumeResetBoundary(sessionId, edited.id)
 
   const rotated = prepareClaudeBranch(sessionId, '/test/claude', undefined, edited.id)
-  expect(rotated.id).toBe(fork.id)
-  expect(rotated.anchorMessageId).toBe(edited.id)
+  expect(rotated.id).not.toBe(fork.id)
   expect(rotated.nativeThreadId).toBeTruthy()
   expect(rotated.nativeThreadId).not.toBe(deadId)
-  expect(rotated.bindingState).toBe('pending')
+  expect(rotated.status).toBe('pending')
 })
 
-it('marks an edit fork below a reset boundary as having handled the reset', () => {
-  prepareClaudeBranch(sessionId, '/test/claude')
+it('reserves an edit fork below a reset boundary with a fresh cutoff', () => {
+  contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude').id,
+    prepareClaudeBranch(sessionId, '/test/claude').nativeThreadId!,
+    { supersedeSession: false }
+  )
   const parent = messages.saveMessage({
     sessionId,
-    runtimeResumeToken: 'healthy-parent',
     message: { role: 'assistant', data: { parts: [] } }
   })
   const staleChild = messages.saveMessage({
     sessionId,
     parentId: parent.id,
-    runtimeResumeToken: 'stale-id',
     message: { role: 'assistant', data: { parts: [] } }
   })
+  const staleCtx = contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude', 'stale-id', staleChild.id).id,
+    'stale-id',
+    { supersedeSession: false }
+  ).activated
   messages.clearRuntimeResumeTokens(sessionId, 'stale-id')
+  expect(contexts.context(staleCtx.id).status).toBe('reclaimable')
   messages.markStaleResumeResetBoundary(sessionId, staleChild.id)
   // Recover first so a healthy binding exists at the reset anchor.
   const recovered = prepareClaudeBranch(sessionId, '/test/claude', undefined, staleChild.id)
-  expect(recovered.anchorMessageId).toBe(staleChild.id)
+  expect(recovered.handoffCutoffMessageId).toBe(staleChild.id)
   const edited = messages.saveMessage({
     sessionId,
     parentId: staleChild.id,
@@ -303,13 +338,12 @@ it('marks an edit fork below a reset boundary as having handled the reset', () =
   const reserved = application
     .get('DbService')
     .withWriteTx((tx) => reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId))
-  expect(reserved.anchorMessageId).toBe(edited.id)
+  expect(reserved.handoffCutoffMessageId).toBe(edited.id)
   expect(reserved.nativeThreadId).toBe(nativeId)
-  expect(reserved.checkpointMapping).toMatchObject({ staleResetHandled: staleChild.id })
 })
 
 // The first reply owns the native binding and is removed atomically when the user resends an edit.
-it('reuses the original backend after replacing the first reply', () => {
+it('reuses the original configDir after replacing the first reply', () => {
   const original = messages.saveMessage({
     sessionId,
     message: { role: 'user', data: { parts: [{ type: 'text', text: 'First request' }] } }
@@ -323,19 +357,40 @@ it('reuses the original backend after replacing the first reply', () => {
 
   const edited = application.get('DbService').withWriteTx((tx) => {
     const target = messages.readEditSnapshotTx(tx, sessionId, original.id)
-    const sourceBackendId = contexts.branchTx(tx, sessionId, reply.id)?.backendId
+    const sourceConfigDir =
+      contexts.resolveBranchContextTx(tx, sessionId, reply.id).branchContext?.row?.runtimeMeta?.configDir ?? undefined
     messages.replaceEditBranchTx(tx, sessionId, target.plan)
     const edited = messages.saveMessage(
       { sessionId, message: { role: 'user', data: { parts: [{ type: 'text', text: 'Edited request' }] } } },
       { db: tx }
     )
-    reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId, sourceBackendId)
+    reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId, sourceConfigDir)
     return edited
   })
 
   expect(prepareClaudeBranch(sessionId, '/test/claude', nativeId, edited.id)).toMatchObject({
-    backendId: root.backendId,
+    runtimeMeta: root.runtimeMeta,
     nativeThreadId: nativeId,
-    anchorMessageId: edited.id
+    handoffCutoffMessageId: edited.id
   })
+})
+
+it('supersedes an incompatible active Claude configDir context even on an empty segment', () => {
+  const original = contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude', 'cc-original').id,
+    'cc-original',
+    { supersedeSession: false }
+  ).activated
+  expect(contexts.context(original.id)).toMatchObject({ status: 'active', handoffStatus: 'none' })
+  expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(true)
+
+  const switched = prepareClaudeBranch(sessionId, '/test/another-config')
+  expect(switched.id).not.toBe(original.id)
+  expect(switched.handoffStatus).toBe('none')
+
+  const settled = contexts.confirmNativeAdmission(switched.id)
+  expect(settled?.activated).toMatchObject({ id: switched.id, status: 'active' })
+  expect(settled?.superseded.map((row) => row.id)).toContain(original.id)
+  expect(contexts.context(original.id).status).toBe('reclaimable')
+  expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(false)
 })

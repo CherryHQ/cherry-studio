@@ -4,6 +4,7 @@ import { lstat, mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 
 import { application } from '@application'
+import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
@@ -25,6 +26,7 @@ import { Sequencer } from '@shared/utils/async'
 import { ensureRetiredSessionHistory } from '../../runtime/pi/retiredSessionHistory'
 import { runtimeDriverRegistry } from '../../runtime/registry'
 import type { AgentSessionRuntimeDriver } from '../../runtime/types'
+import { isLiveRuntimeKind } from '../threadOwnership'
 import { copyForkWorkspace, forkFileIdentity, publishForkArtifact } from './files'
 import { getEditFailure, resolveForkBoundary } from './historyActions'
 import { type AgentSessionForkResources, readForkResources, writeForkResources, removeForkResources } from './resources'
@@ -123,18 +125,26 @@ export class AgentSessionForkOperations {
     let nativeSessionId: string = randomUUID()
     let nativeContextId: string | undefined
     let resources: AgentSessionForkResources | undefined
+    let orphanedContexts: AgentSessionContextRow[] = []
+    let remappedGroupRowIds: Set<string> | undefined
     try {
-      if (prefix.length) {
+      const canForkPrefix =
+        prefix.length > 0 && source.boundary && resolveForkBoundary(driver, source.boundary).reason === null
+      const isSegmentHandoffEdit =
+        prefix.length > 0 && Boolean(source.user.contextId) && source.user.contextId !== source.boundary?.contextId
+      if (prefix.length && (canForkPrefix || !isSegmentHandoffEdit)) {
         const row = source.boundary!
         const boundary = resolveForkBoundary(driver, row)
         if (boundary.reason) throw new AgentSessionEditError('checkpoint_unsupported')
         const { anchor } = boundary
         if (anchor.excludedMessageIds?.some((id) => prefix.some((row) => row.id === id)))
           throw new AgentSessionForkError('history_changed')
-        const group = groupNativeHistory(prefix, bindings, driver).find((group) => group.rows.at(-1)?.id === row.id)
-        if (!group) throw new AgentSessionForkError('unsupported_checkpoint')
-        if (group.context.locator.kind !== driver?.type) throw new AgentSessionEditError('checkpoint_unsupported')
-        const checkpoints = group.rows.map((row) => RuntimeForkAnchorSchema.parse(row.data.runtimeAnchor).checkpoint)
+        const group = groupNativeHistory(prefix, bindings, driver).find((group) => group.rows.at(-1)?.id === row.id)!
+        if (!group || group.context.runtimeKind !== driver?.type)
+          throw new AgentSessionEditError('checkpoint_unsupported')
+        const checkpoints = group.rows.map((row) => RuntimeForkAnchorSchema.parse(row.forkAnchor).checkpoint)
+        const groupBackendId = group.context.durableStoreId ?? group.context.id
+        remappedGroupRowIds = new Set(group.rows.map((item) => item.id))
         resources = {
           version: 1,
           operationId,
@@ -147,12 +157,12 @@ export class AgentSessionForkOperations {
         await this.prepareResources(resources)
         const native = await boundary.fork({
           sourceSessionId: sessionId,
-          sourceBackendId: group.context.backendId,
+          sourceBackendId: groupBackendId,
           checkpoint: anchor.checkpoint,
           checkpoints,
           targetSessionId: nativeSessionId,
           recordNativePreparation: async (contextId) => {
-            resources!.nativePreparations = [{ backendId: group.context.backendId, contextId }]
+            resources!.nativePreparations = [{ backendId: groupBackendId, contextId }]
             await writeForkResources(resources!)
           },
           targetCwd: source.workspace.path,
@@ -171,7 +181,7 @@ export class AgentSessionForkOperations {
       signal.throwIfAborted()
       await closeSource()
       signal.throwIfAborted()
-      return database.withWriteTx((tx) => {
+      const editResult = database.withWriteTx((tx) => {
         if (
           JSON.stringify(agentSessionForkService.readBindingsTx(tx, sessionId, target.messageId)) !==
           JSON.stringify(bindings)
@@ -180,23 +190,43 @@ export class AgentSessionForkOperations {
         // The first Claude binding can be anchored to the reply being deleted below.
         const sourceHead = agent?.type === 'claude-code' && prefix.length === 0 && getAgentSessionHead(tx, sessionId)
         const sourceBackendId = sourceHead
-          ? agentSessionContextService.branchTx(tx, sessionId, sourceHead)?.backendId
+          ? agentSessionContextService.resolveBranchContextTx(tx, sessionId, sourceHead, 'claude-code').branchContext
+              ?.row.id
           : undefined
-        agentSessionMessageService.replaceEditBranchTx(tx, sessionId, source.plan)
+        orphanedContexts = agentSessionMessageService.replaceEditBranchTx(tx, sessionId, source.plan)
         const result = persist(tx, nativeSessionId, nativeContextId, sourceBackendId)
         if (resources) {
-          const checkpointMapping = Object.fromEntries(
-            prefix.flatMap((row) => {
-              const anchor = RuntimeForkAnchorSchema.safeParse(row.data.runtimeAnchor)
-              return anchor.success && row.runtimeResumeToken === nativeSessionId
-                ? [[row.id, anchor.data.checkpoint]]
-                : []
+          const preferredKind = agent && isLiveRuntimeKind(agent.type) ? agent.type : undefined
+          const targetContext = agentSessionContextService.resolveBranchContextTx(
+            tx,
+            sessionId,
+            getAgentSessionHead(tx, sessionId)!,
+            preferredKind
+          ).branchContext?.row
+          const entries = prefix.flatMap((row) => {
+            const anchor = RuntimeForkAnchorSchema.safeParse(row.forkAnchor)
+            return anchor.success && (remappedGroupRowIds?.has(row.id) || row.contextId === targetContext?.id)
+              ? [{ messageId: row.id, checkpoint: anchor.data }]
+              : []
+          })
+          if (targetContext?.nativeThreadId === nativeSessionId) {
+            agentSessionContextService.saveCheckpointsTx(tx, targetContext.id, entries)
+            agentSessionContextService.activateContextTx(tx, targetContext.id, nativeSessionId, {
+              supersedeSession: false
             })
-          )
-          agentSessionContextService.publishBranchTx(tx, sessionId, nativeSessionId, checkpointMapping)
+          } else {
+            agentSessionContextService.publishBranchTx(
+              tx,
+              sessionId,
+              nativeSessionId,
+              Object.fromEntries(entries.map((e) => [e.messageId, e.checkpoint.checkpoint]))
+            )
+          }
         }
         return result
       })
+      if (orphanedContexts.length) agentSessionContextService.notifyReclaimable(orphanedContexts)
+      return editResult
     } catch (error) {
       if (resources && !this.hasPublishedResources(resources)) {
         await this.cleanup(resources).catch((cleanupError) =>
@@ -254,7 +284,7 @@ export class AgentSessionForkOperations {
     const agent = agentService.getAgent(preliminary.agent.id)
     if (!agent) throw new AgentSessionForkSourceError('source_missing')
     const driver = runtimeDriverRegistry.getAgentSessionDriver(agent.type)
-    const boundary = resolveForkBoundary(driver, { ...selected, anchor: selected.data.runtimeAnchor })
+    const boundary = resolveForkBoundary(driver, { ...selected, anchor: selected.forkAnchor })
     if (boundary.reason) throw new AgentSessionForkError(boundary.reason)
     const { anchor } = boundary
     const excludedIds = [
@@ -274,19 +304,14 @@ export class AgentSessionForkOperations {
     ]
     const source = agentSessionForkService.read(sourceSessionId, messageId, excludedIds)
     const groups = groupNativeHistory(source.messages, source.contexts, driver)
-    // A stale-resume reset clears `runtimeResumeToken` for the failed conversation
-    // while its checkpoint anchor survives. `groupNativeHistory` skips those rows,
+    // A stale-resume reset reclaims the failed conversation's context while
+    // its checkpoint anchor survives. `groupNativeHistory` skips those rows,
     // so an entirely cleared prefix yields zero groups: that is missing native
-    // history, not an empty fork — reject explicitly instead of publishing a child
-    // with no native contexts. Likewise, the selected checkpoint must have native
-    // coverage; otherwise the child would copy a reset marker that hides its root
-    // binding and its first send would hit `Native context already belongs to
-    // another branch` (#23519 review inv_49fb89d210e5df10).
-    const anchoredRows = source.messages.filter(
-      (row) => RuntimeForkAnchorSchema.safeParse(row.data.runtimeAnchor).success
-    )
+    // history, not an empty fork — reject explicitly. Likewise, the selected
+    // checkpoint must have native coverage.
+    const anchoredRows = source.messages.filter((row) => RuntimeForkAnchorSchema.safeParse(row.forkAnchor).success)
     if (anchoredRows.length > 0 && groups.length === 0) throw new AgentSessionForkError('unsupported_checkpoint')
-    const selectedAnchor = RuntimeForkAnchorSchema.safeParse(selected.data.runtimeAnchor)
+    const selectedAnchor = RuntimeForkAnchorSchema.safeParse(selected.forkAnchor)
     if (selectedAnchor.success && !groups.some((group) => group.rows.some((row) => row.id === selected.id)))
       throw new AgentSessionForkError('unsupported_checkpoint')
     const resources: AgentSessionForkResources = {
@@ -318,23 +343,24 @@ export class AgentSessionForkOperations {
       const prepared: PreparedContext[] = []
       for (const group of groups) {
         signal.throwIfAborted()
-        if (group.context.locator.kind !== driver?.type) throw new AgentSessionForkError('unsupported_checkpoint')
+        if (group.context.runtimeKind !== driver?.type) throw new AgentSessionForkError('unsupported_checkpoint')
         const row = group.rows.at(-1)!
-        const selected = resolveForkBoundary(driver, { ...row, anchor: row.data.runtimeAnchor })
+        const selected = resolveForkBoundary(driver, { ...row, anchor: row.forkAnchor })
         if (selected.reason) throw new AgentSessionForkError(selected.reason)
         const artifactDirectory = path.join(resources.artifactDirectory, group.context.id)
         await mkdir(artifactDirectory)
-        const checkpoints = group.rows.map((row) => RuntimeForkAnchorSchema.parse(row.data.runtimeAnchor).checkpoint)
+        const checkpoints = group.rows.map((row) => RuntimeForkAnchorSchema.parse(row.forkAnchor).checkpoint)
         const targetContextId = randomUUID()
+        const groupBackendId = group.context.durableStoreId ?? group.context.id
         const result = await selected.fork({
           sourceSessionId,
-          sourceBackendId: group.context.backendId,
+          sourceBackendId: groupBackendId,
           checkpoint: selected.anchor.checkpoint,
           checkpoints,
           targetSessionId: targetContextId,
           recordNativePreparation: async (contextId) => {
             resources.nativePreparations ??= []
-            resources.nativePreparations.push({ backendId: group.context.backendId, contextId })
+            resources.nativePreparations.push({ backendId: groupBackendId, contextId })
             await writeForkResources(resources)
           },
           targetCwd,
@@ -344,69 +370,19 @@ export class AgentSessionForkOperations {
         if (!result.resumeToken.trim() || result.checkpoints.length !== checkpoints.length)
           throw new AgentSessionForkError('history_corrupt')
         for (const artifact of result.publish) assertArtifactSource(artifactDirectory, artifact.source)
-        prepared.push({ group, result })
+        prepared.push({ group, result: { ...result, contextId: result.contextId ?? targetContextId } })
       }
       signal.throwIfAborted()
-      const messages = cloneMessages(source.messages, resources.targetSessionId, prepared, messageId)
-      const positions = new Map(source.messages.map((row, index) => [row.id, index]))
-      // Place each copied binding on the visible side of the stale-resume reset
-      // covering its own ancestry: the reset marker is copied into the child,
-      // so a root (`null`) or pre-reset anchor would be hidden by
-      // `effectivePath` while still occupying its unique anchor — the child's
-      // first send would then reserve the same native id at a descendant and
-      // hit `Native context already belongs to another branch`. Anchoring at
-      // the copied reset row keeps the binding resolvable, and persisting the
-      // copied reset id marks it handled so the first send reuses its forked
-      // native id (#23519 inv_49fb89d210e5df10, inv_1b2f2c06988481f7,
-      // inv_d75af90853619a5a). The first group's marker must not cover later
-      // groups: after `/clear` + stale recovery the earlier healthy context is
-      // still copied, but only the recovered binding's ancestry contains the
-      // reset, so each group derives its own marker.
-      const resetSourceIndexByGroup = groups.map((group) => {
-        const firstPos = positions.get(group.rows[0].id)!
-        let lastResetSourceIndex = -1
-        source.messages.forEach((row, index) => {
-          if (index <= firstPos && (row.data as { staleResumeReset?: unknown }).staleResumeReset)
-            lastResetSourceIndex = index
-        })
-        return lastResetSourceIndex
-      })
-      const contexts = prepared.map(({ group, result }, index) => {
-        const first = positions.get(group.rows[0].id)!
-        const start = source.contexts.reduce((latest, context) => {
-          const position = context.anchorMessageId ? positions.get(context.anchorMessageId) : undefined
-          return position !== undefined && position <= first && position > latest ? position : latest
-        }, -1)
-        if (index > 0 && start < 0) throw new AgentSessionForkError('history_changed')
-        const groupResetSourceIndex = resetSourceIndexByGroup[index]
-        const groupResetVisibleId = groupResetSourceIndex >= 0 ? messages[groupResetSourceIndex].id : null
-        let anchorMessageId: string | null
-        if (index === 0) {
-          anchorMessageId = groupResetVisibleId ?? null
-        } else if (groupResetVisibleId !== null) {
-          // The source anchor may predate the reset covering this group; the
-          // copied anchor would then be hidden by `effectivePath`. Clamp to
-          // the visible side so the binding stays resolvable.
-          anchorMessageId = start >= groupResetSourceIndex ? messages[start].id : groupResetVisibleId
-        } else {
-          anchorMessageId = messages[start].id
-        }
-        return {
-          id: result.contextId,
-          backendId: group.context.backendId,
-          nativeThreadId: result.resumeToken,
-          anchorMessageId,
-          // The copied reset marker makes the child look unhandled on startup:
-          // without `staleResetHandled` it would try to reserve the same fresh
-          // forked native id at a descendant and hit `Native context already
-          // belongs to another branch`. Persist the copied reset id so the
-          // recovered binding is treated as handled and the child's first send
-          // reuses its forked native id (#23519 review inv_1b2f2c06988481f7).
-          // Derived per binding: a later recovered context needs its own
-          // marker even when the first group has none (inv_d75af90853619a5a).
-          ...(groupResetVisibleId !== null ? { checkpointMapping: { staleResetHandled: groupResetVisibleId } } : {})
-        }
-      })
+      const cloned = cloneMessages(source.messages, resources.targetSessionId, prepared, messageId)
+      const messages = cloned.messages
+      const contexts = prepared.map(({ group, result }) => ({
+        id: result.contextId,
+        runtimeKind: group.context.runtimeKind,
+        durableStoreId: group.context.durableStoreId,
+        localProviderId: group.context.localProviderId,
+        runtimeMeta: group.context.runtimeMeta,
+        nativeThreadId: result.resumeToken
+      }))
       await this.publish(
         resources,
         prepared.flatMap(({ result }) => result.publish),
@@ -421,6 +397,7 @@ export class AgentSessionForkOperations {
           excludedIds,
           messages,
           contexts,
+          checkpoints: cloned.checkpoints,
           messageId
         })
       })
@@ -546,9 +523,10 @@ export class AgentSessionForkOperations {
 }
 
 type ForkBinding = ReturnType<typeof agentSessionForkService.readBindingsTx>[number]
+type ForkMessage = AgentSessionMessageRecord & { forkAnchor?: unknown; checkpointContextId?: string }
 interface NativeHistoryGroup {
   context: ForkBinding
-  rows: AgentSessionMessageRecord[]
+  rows: ForkMessage[]
 }
 interface PreparedContext {
   group: NativeHistoryGroup
@@ -556,27 +534,22 @@ interface PreparedContext {
 }
 
 function groupNativeHistory(
-  rows: AgentSessionMessageRecord[],
+  rows: ForkMessage[],
   contexts: ForkBinding[],
   driver: AgentSessionRuntimeDriver | undefined
 ): NativeHistoryGroup[] {
   const groups = new Map<string, NativeHistoryGroup>()
+  const byId = new Map(contexts.map((context) => [context.id, context]))
   for (const row of rows) {
-    const anchor = RuntimeForkAnchorSchema.safeParse(row.data.runtimeAnchor)
+    const lookupId = row.checkpointContextId ?? row.contextId
+    if (lookupId && !byId.has(lookupId)) continue
+    const anchor = RuntimeForkAnchorSchema.safeParse(row.forkAnchor)
     if (!anchor.success) continue
-    // A stale-resume reset clears `runtimeResumeToken` for the failed conversation
-    // while its checkpoint anchor survives. That row no longer has native history
-    // to fork, so skip it instead of failing the whole prefix: the recovered
-    // suffix still groups by its fresh token and edit/resend stays usable (#23519).
-    if (!row.runtimeResumeToken) continue
-    const matches = contexts.filter(
-      (context) =>
-        context.nativeThreadId &&
-        context.nativeThreadId === row.runtimeResumeToken &&
-        driver?.isForkCheckpoint?.(anchor.data.checkpoint, context)
-    )
-    if (matches.length !== 1) throw new AgentSessionForkError('unsupported_checkpoint')
-    const context = matches[0]
+    const direct = lookupId ? byId.get(lookupId) : undefined
+    if (!direct || !driver?.isForkCheckpoint?.(anchor.data.checkpoint, direct)) {
+      throw new AgentSessionForkError('unsupported_checkpoint')
+    }
+    const context = direct
     let group = groups.get(context.id)
     if (!group) {
       group = { context, rows: [] }
@@ -587,33 +560,40 @@ function groupNativeHistory(
   return [...groups.values()]
 }
 
-function remapNativeHistory(rows: AgentSessionMessageRecord[], prepared: PreparedContext[]): void {
+function remapNativeHistory(rows: ForkMessage[], prepared: PreparedContext[]): void {
   const checkpoints = new Map<string, RuntimeForkCheckpoint>()
-  const tokens = new Map<string | null, string>()
+  const contextIds = new Map<string, string>()
   for (const { group, result } of prepared) {
     group.rows.forEach((row, index) => checkpoints.set(row.id, result.checkpoints[index]))
-    tokens.set(group.context.nativeThreadId, result.resumeToken)
+    if (result.contextId) contextIds.set(group.context.id, result.contextId)
   }
   for (const row of rows) {
-    const anchor = RuntimeForkAnchorSchema.safeParse(row.data.runtimeAnchor)
+    const anchor = RuntimeForkAnchorSchema.safeParse(row.forkAnchor)
     const checkpoint = checkpoints.get(row.id)
     if (anchor.success && checkpoint) {
-      row.data.runtimeAnchor = RuntimeForkAnchorSchema.parse({
+      row.forkAnchor = RuntimeForkAnchorSchema.parse({
         ...anchor.data,
         checkpoint
       })
     }
-    if (row.runtimeResumeToken && tokens.has(row.runtimeResumeToken))
-      row.runtimeResumeToken = tokens.get(row.runtimeResumeToken)!
+    const sourceContextId = row.checkpointContextId ?? row.contextId
+    if (sourceContextId) {
+      const remapped = contextIds.get(sourceContextId) ?? null
+      row.contextId = remapped
+      if (row.checkpointContextId) row.checkpointContextId = remapped ?? undefined
+    }
   }
 }
 
 function cloneMessages(
-  rows: readonly AgentSessionMessageRecord[],
+  rows: readonly ForkMessage[],
   targetSessionId: string,
   prepared: PreparedContext[],
   selectedMessageId: string
-): AgentSessionMessageRecord[] {
+): {
+  messages: AgentSessionMessageRecord[]
+  checkpoints: Array<{ contextId: string; messageId: string; checkpoint: unknown }>
+} {
   // Preserve the existing (createdAt, id) order even when several source rows share a timestamp.
   const newIds = rows.map(() => randomUUID()).sort()
   const ids = new Map(rows.map((row, index) => [row.id, newIds[index]]))
@@ -627,20 +607,21 @@ function cloneMessages(
   // oxlint-disable-next-line no-restricted-globals -- Fork once: isolate the selected branch rows before assigning destination IDs.
   const messages = rows.map((row) => structuredClone(row))
   remapNativeHistory(messages, prepared)
-  const nativeIds = new Map(prepared.map(({ group, result }) => [group.context.nativeThreadId, result.resumeToken]))
-  const copiedIds = new Set(nativeIds.values())
-  return messages.map((row) => {
+  const checkpoints: Array<{ contextId: string; messageId: string; checkpoint: unknown }> = []
+  const cloned = messages.map((row) => {
     const data = row.data
-    const nativeId = data.nativeSessionId && nativeIds.get(data.nativeSessionId)
-    if (nativeId) data.nativeSessionId = nativeId
-    else delete data.nativeSessionId
-    if (row.runtimeResumeToken && !copiedIds.has(row.runtimeResumeToken)) row.runtimeResumeToken = null
-    const anchor = RuntimeForkAnchorSchema.safeParse(data.runtimeAnchor)
-    if (anchor.success) {
-      data.runtimeAnchor = {
-        ...anchor.data,
-        excludedMessageIds: anchor.data.excludedMessageIds?.flatMap((id) => (ids.has(id) ? [ids.get(id)!] : []))
-      }
+    const newMessageId = ids.get(row.id)!
+    const targetContextId = row.contextId
+    const anchor = RuntimeForkAnchorSchema.safeParse(row.forkAnchor)
+    if (anchor.success && targetContextId) {
+      checkpoints.push({
+        contextId: targetContextId,
+        messageId: newMessageId,
+        checkpoint: {
+          ...anchor.data,
+          excludedMessageIds: anchor.data.excludedMessageIds?.flatMap((id) => (ids.has(id) ? [ids.get(id)!] : []))
+        }
+      })
     }
     // Task events are live execution registries, not conversation content.
     const retained = (data.parts ?? []).flatMap((part, index) =>
@@ -690,10 +671,13 @@ function cloneMessages(
         { type: 'data-agent-session-fork', data: { sourceSessionId: row.sessionId } }
       ]
     }
+    const cleanRow = { ...row }
+    delete cleanRow.forkAnchor
     return {
-      ...row,
-      id: ids.get(row.id)!,
+      ...cleanRow,
+      id: newMessageId,
       sessionId: targetSessionId,
+      contextId: targetContextId,
       replyId: row.replyId ? (ids.get(row.replyId) ?? null) : null,
       partIds,
       partPositions,
@@ -707,4 +691,5 @@ function cloneMessages(
       deliverySenderSessionId: null
     }
   })
+  return { messages: cloned, checkpoints }
 }

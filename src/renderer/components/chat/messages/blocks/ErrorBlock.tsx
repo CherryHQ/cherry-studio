@@ -21,6 +21,7 @@ import {
   getProviderAuthenticationFailure,
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
+import { parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
@@ -164,6 +165,22 @@ const MessageErrorInfo: React.FC<{
   const authentication = getProviderAuthenticationFailure(error)
   const providerId = authentication?.providerId ?? getMessageListItemModel(message)?.provider ?? errorProviderId
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
+  // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
+  // rejection; surface both numbers in the heading instead of the generic text.
+  const creditReservation = useMemo(() => {
+    if (classification.category !== 'quota') return undefined
+    const bag = error as Record<string, unknown> | undefined
+    const responseBodyText = typeof bag?.responseBody === 'string' ? bag.responseBody : ''
+    let dataText = ''
+    if (bag?.data !== undefined && bag.data !== null) {
+      try {
+        dataText = typeof bag.data === 'string' ? bag.data : JSON.stringify(bag.data)
+      } catch {
+        // Ignore non-serializable provider data.
+      }
+    }
+    return parseInsufficientCreditMaxTokens([errorMessage ?? '', responseBodyText, dataText].filter(Boolean).join('\n'))
+  }, [classification.category, error, errorMessage])
   const localModelFailure = useMemo(() => getLocalModelResolutionFailure(error), [error])
   const cloudPresentation = getCherryCloudErrorPresentation(error, providerId, classification.category)
   const cherryCloudQuotaRejection = cloudPresentation.quota
@@ -192,12 +209,19 @@ const MessageErrorInfo: React.FC<{
       return t('code.select_provider_model')
     }
     if (isUnattributedClaudeCodeExit(error)) return getClaudeCodeExitMessage(error, t)
+    if (creditReservation) {
+      return t('error.diagnosis.quota_insufficient_credit_max_tokens', {
+        requested: String(creditReservation.requested),
+        affordable: String(creditReservation.affordable)
+      })
+    }
     return t(classification.i18nKey, providerId ? { provider: t(getProviderLabelKey(providerId)) } : undefined)
   }, [
     cherryCloudQuotaRejection,
     hasAppOwnedI18nKey,
     appOwnedErrorKey,
     classification.i18nKey,
+    creditReservation,
     error,
     localModelFailure,
     providerId,

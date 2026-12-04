@@ -74,7 +74,7 @@ export const permissionModeCards: PermissionModeCard[] = [
     mode: 'plan',
     // t('agent.settings.tooling.permissionMode.plan.title')
     titleKey: 'agent.settings.tooling.permissionMode.plan.title',
-    titleFallback: 'Plan Only',
+    titleFallback: 'Plan Mode',
     descriptionKey: 'agent.settings.tooling.permissionMode.plan.description',
     descriptionFallback: 'Plans without editing files. Only read-only or vetted commands run.'
   },

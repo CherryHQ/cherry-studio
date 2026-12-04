@@ -72,7 +72,7 @@ function GatewayIllustration({ running, sharing }: { running: boolean; sharing: 
         'pointer-events-none relative flex h-24 items-center justify-center overflow-hidden',
         !running && 'grayscale'
       )}>
-      <div className="absolute inset-0 bg-[radial-gradient(var(--success-border)_1px,transparent_1px)] bg-size-[11px_11px] mask-[radial-gradient(ellipse,black,transparent_75%)]" />
+      <div className="absolute inset-0 bg-[radial-gradient(var(--success-border)_1px,transparent_1px)] mask-[radial-gradient(ellipse,black,transparent_75%)] bg-size-[11px_11px]" />
       <div className={cn('relative h-24 w-full max-w-52', !running && 'opacity-60')}>
         <div className="absolute start-[17%] top-12 w-[26%] border-t border-success-border" />
         <div className="absolute start-[57%] top-6 h-6 w-[25%] rounded-ss-lg border-s border-t border-success-border" />
@@ -115,17 +115,7 @@ export function ApiGatewayContent({
     <SettingsContentColumn theme={theme} className={className} innerClassName={cn('pb-6', innerClassName)}>
       <ApiGatewayPanel
         renderHeader={(controls) => (
-          <SettingsPageHeader
-            title={
-              <>
-                <GatewayIcon width={16} height={16} />
-                {title}
-              </>
-            }
-            help={t('apiGateway.description')}
-            action={controls}
-            className="mb-0"
-          />
+          <SettingsPageHeader title={title} description={t('apiGateway.description')} action={controls} />
         )}
       />
     </SettingsContentColumn>
@@ -152,7 +142,7 @@ function GatewayEndpoints({ origin }: { origin: string }) {
               {label}
             </dt>
             <dd className="flex min-h-8 min-w-0 items-center justify-between gap-2">
-              <code className={cn('min-w-0 font-mono text-xs select-text wrap-anywhere', isBaseUrl && 'font-medium')}>
+              <code className={cn('min-w-0 font-mono text-xs wrap-anywhere select-text', isBaseUrl && 'font-medium')}>
                 {origin}
                 <wbr />
                 {path}
@@ -430,8 +420,8 @@ export default function ApiGatewayPanel({ renderHeader }: { renderHeader?: (cont
 
   return (
     <div data-ui="api-gateway.panel" className="@container flex flex-col gap-4">
-      <div className="flex min-w-0 flex-col gap-3">
-        {renderHeader ? renderHeader(controls) : controls}
+      <div>
+        {renderHeader ? renderHeader(controls) : <div className="mb-3">{controls}</div>}
         <GatewayIllustration running={apiGatewayRunning} sharing={lanRunning} />
       </div>
 

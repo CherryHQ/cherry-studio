@@ -87,13 +87,13 @@ describe('fork stale reset multi-context', () => {
     await rm(directory, { recursive: true, force: true })
   })
 
-  it('derives a per-binding reset marker so the recovered child reuses its native id (inv_d75af90853619a5a)', async () => {
+  it('skips stale-cleared rows so the recovered child forks with two contexts', async () => {
     // Healthy root context + first answer (group A).
     const rootCtx = prepareClaudeBranch(sessionId, configDir)
     const nativeRoot = rootCtx.nativeThreadId!
     const parent = messages.saveMessage({
       sessionId,
-      runtimeResumeToken: nativeRoot,
+      nativeContextId: rootCtx.id,
       runtimeAnchor: { checkpoint: claudeCheckpoint(nativeRoot) },
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'old answer' }] } }
     })
@@ -105,11 +105,11 @@ describe('fork stale reset multi-context', () => {
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'q' }] } }
     })
     const clearedNative = randomUUID()
-    prepareClaudeBranch(sessionId, configDir, clearedNative, descendant.id)
+    const clearedCtx = prepareClaudeBranch(sessionId, configDir, clearedNative, descendant.id)
     const staleChild = messages.saveMessage({
       sessionId,
       parentId: descendant.id,
-      runtimeResumeToken: clearedNative,
+      nativeContextId: clearedCtx.id,
       runtimeAnchor: { checkpoint: claudeCheckpoint(clearedNative) },
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'new answer' }] } }
     })
@@ -118,8 +118,7 @@ describe('fork stale reset multi-context', () => {
     messages.clearRuntimeResumeTokens(sessionId, clearedNative)
     messages.markStaleResumeResetBoundary(sessionId, staleChild.id)
     const reconnected = prepareClaudeBranch(sessionId, configDir, undefined, staleChild.id)
-    contexts.bindContext(reconnected.id, reconnected.nativeThreadId!)
-    const recoveredNative = contexts.context(reconnected.id).nativeThreadId!
+    const recoveredNative = reconnected.nativeThreadId!
 
     // Two replies complete on the recovered native.
     const user3 = messages.saveMessage({
@@ -130,7 +129,7 @@ describe('fork stale reset multi-context', () => {
     messages.saveMessage({
       sessionId,
       parentId: user3.id,
-      runtimeResumeToken: recoveredNative,
+      nativeContextId: reconnected.id,
       runtimeAnchor: { checkpoint: claudeCheckpoint(recoveredNative) },
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'recovered 1' }] } }
     })
@@ -142,7 +141,7 @@ describe('fork stale reset multi-context', () => {
     const selected = messages.saveMessage({
       sessionId,
       parentId: user4.id,
-      runtimeResumeToken: recoveredNative,
+      nativeContextId: reconnected.id,
       runtimeAnchor: { checkpoint: claudeCheckpoint(recoveredNative) },
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'recovered 2' }] } }
     })
@@ -164,22 +163,11 @@ describe('fork stale reset multi-context', () => {
     const resetCopyId = childRows.find((row) => (row.data as { staleResumeReset?: unknown }).staleResumeReset)?.id
     expect(resetCopyId).toBeTruthy()
 
-    const byAnchor = new Map(childContexts.map((ctx) => [ctx.anchorMessageId, ctx]))
-    // First group stays on the healthy root without a reset marker.
-    const rootId = childRows.find((row) => row.role === 'root')?.id ?? null
-    const healthy = byAnchor.get(rootId)
-    expect(healthy).toBeTruthy()
-    expect(healthy!.checkpointMapping?.staleResetHandled).toBeUndefined()
-
-    // Recovered group is anchored on the visible side and marked handled.
-    const recovered = byAnchor.get(resetCopyId!)
-    expect(recovered).toBeTruthy()
-    expect(recovered!.checkpointMapping?.staleResetHandled).toBe(resetCopyId)
-
-    // Child first send reuses the forked recovered native instead of throwing
-    // `Native context already belongs to another branch`.
+    // Child first send reuses its forked native instead of throwing.
     const childHead = getAgentSessionHead(dbh.db, childId)!
-    expect(() => prepareClaudeBranch(childId, configDir, recovered!.nativeThreadId!, childHead)).not.toThrow()
-    expect(prepareClaudeBranch(childId, configDir, recovered!.nativeThreadId!, childHead).id).toBe(recovered!.id)
+    const childBranch = contexts.resolveBranchContextTx(dbh.db, childId, childHead).branchContext?.row
+    expect(childBranch).toBeTruthy()
+    expect(() => prepareClaudeBranch(childId, configDir, childBranch!.nativeThreadId!, childHead)).not.toThrow()
+    expect(prepareClaudeBranch(childId, configDir, childBranch!.nativeThreadId!, childHead).id).toBe(childBranch!.id)
   })
 })
