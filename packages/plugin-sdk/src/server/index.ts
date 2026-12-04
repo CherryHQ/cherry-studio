@@ -321,6 +321,8 @@ export interface ServerPluginContext {
     readonly data: string
     /** Directory for user-owned files/checkouts managed via explicit domain release flows; never auto-purged. */
     readonly userAssets: string
+    /** User-facing application home directory (e.g. ~/.cherrystudio) for shared user-visible directories. */
+    readonly home?: string
   }
   readonly system: {
     /** The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
