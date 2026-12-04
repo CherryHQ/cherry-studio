@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
@@ -529,10 +530,18 @@ describe('FileManager (integration)', () => {
 
       if (nativeBound) {
         dbh.db
-          .update(agentSessionMessageTable)
-          .set({
-            data: { nativeSessionId: 'native-thread' }
+          .insert(agentSessionContextTable)
+          .values({
+            id: 'ctx-1',
+            sessionId: 'session-detach',
+            runtimeKind: 'claude-code' as const,
+            nativeThreadId: 'thread-1',
+            status: 'active' as const
           })
+          .run()
+        dbh.db
+          .update(agentSessionMessageTable)
+          .set({ inputContextId: 'ctx-1' })
           .where(eq(agentSessionMessageTable.id, '019606a0-0000-7000-8000-00000000dd01'))
           .run()
       }
@@ -542,7 +551,7 @@ describe('FileManager (integration)', () => {
       })
 
       const row = dbh.db
-        .select({ data: agentSessionMessageTable.data })
+        .select({ data: agentSessionMessageTable.data, inputContextId: agentSessionMessageTable.inputContextId })
         .from(agentSessionMessageTable)
         .where(eq(agentSessionMessageTable.id, '019606a0-0000-7000-8000-00000000dd01'))
         .get()
@@ -551,7 +560,7 @@ describe('FileManager (integration)', () => {
           .parts
       ).toEqual([{ type: 'text', text: 'see attachment' }])
       if (nativeBound) {
-        expect(row?.data.nativeSessionId).toBe('native-thread')
+        expect(row?.inputContextId).toBe('ctx-1')
       }
       expect(
         agentSessionMessageService

@@ -517,10 +517,7 @@ describe('AgentSessionMessageService', () => {
       .update(agentSessionMessageTable)
       .set({
         inputContextId: 'ctx-1',
-        nativeInputId: 'input-1',
-        data: {
-          runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'thread-1', leafId: 'leaf' } }
-        }
+        nativeInputId: 'input-1'
       })
       .where(eq(agentSessionMessageTable.id, USER_MESSAGE_ID))
       .run()
@@ -538,9 +535,6 @@ describe('AgentSessionMessageService', () => {
       agentSessionMessageService.getStoredMessageParts(SESSION_ID, USER_MESSAGE_ID).map(({ payload }) => payload)
     expect(storedParts()).toEqual(message.data.parts)
     expect(raw).toMatchObject({ inputContextId: 'ctx-1', nativeInputId: 'input-1' })
-    expect(raw.data.runtimeAnchor).toEqual({
-      checkpoint: { runtime: 'pi', runtimeSessionId: 'thread-1', leafId: 'leaf' }
-    })
     expect(agentSessionMessageService.getSessionMessage(SESSION_ID, USER_MESSAGE_ID).data.parts).toEqual([
       { type: 'text', text: 'see attachment' },
       { type: 'file', mediaType: 'text/plain', url: 'file:///files/survivor.txt' }

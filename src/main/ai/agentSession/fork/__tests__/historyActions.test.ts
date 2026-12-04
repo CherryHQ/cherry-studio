@@ -280,6 +280,8 @@ it('enables Durable edits at first inputs and committed predecessor boundaries',
 })
 
 it('prepares an edit without explicitly detached native attachments while preserving stored input', async () => {
+  dbh.db.update(agentTable).set({ type: 'pi-durable' }).where(eq(agentTable.id, agentId)).run()
+  runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
   const first = messages.saveMessage({
     sessionId,
     message: {
@@ -300,10 +302,16 @@ it('prepares an edit without explicitly detached native attachments while preser
   })
   dbh.db
     .update(agentSessionMessageTable)
-    .set({ data: { nativeSessionId: 'native-thread' } })
+    .set({ inputContextId: ensureContext() })
     .where(eq(agentSessionMessageTable.id, first.id))
     .run()
   messages.detachFileEntryParts(sessionId, first.id, 'deleted-file')
+  // Edit preparation reads the retained raw input through the detached-file projection; clear the binding so it is editable.
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ inputContextId: null })
+    .where(eq(agentSessionMessageTable.id, first.id))
+    .run()
   expect((await runtime.getEditTarget(sessionId, first.id)).parts).toEqual([{ type: 'text', text: 'First' }])
   expect(messages.getStoredMessageParts(sessionId, first.id).map(({ payload }) => payload)).toEqual(first.data.parts)
 })

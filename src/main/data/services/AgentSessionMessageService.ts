@@ -2781,7 +2781,7 @@ export class AgentSessionMessageService {
       const parts = existing.data.parts
       const keptParts = new Set(withoutDetachedFileParts(parts, [fileEntryId]))
       if (keptParts.size === parts.length) return false
-      const nativeBound = Boolean(existing.inputContextId || existing.data.nativeSessionId)
+      const nativeBound = Boolean(existing.inputContextId)
       if (nativeBound && existing.data.detachedFileEntryIds?.includes(fileEntryId)) return false
       const stored = { ...existing.data }
       delete (stored as { parts?: unknown }).parts
@@ -2796,11 +2796,16 @@ export class AgentSessionMessageService {
         .run()
       if (!nativeBound) {
         const keptIndexes = parts.flatMap((part, index) => (keptParts.has(part) ? [index] : []))
+        const storedPartIds = readAgentSessionMessagePartIdsTx(tx, messageId)
         replaceAgentSessionMessagePartsTx(tx, {
           sessionId,
           messageId,
-          parts: keptIndexes.map((index) => parts[index]),
-          partIds: keptIndexes.map((index) => existing.partIds![index]),
+          body: MessagePartBody.fromParallel(
+            keptIndexes.map((index) => parts[index]),
+            keptIndexes.map((index) => storedPartIds[index]),
+            undefined,
+            { sessionId, messageId }
+          ),
           timestampMs: updatedAt
         })
       }
