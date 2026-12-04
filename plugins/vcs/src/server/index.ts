@@ -3,11 +3,13 @@ import path from 'node:path'
 import { type CallContext, defineServerPlugin, implement } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook, agentWorkspaceProvisionerToken } from '@cherrystudio/plugin-sdk/server/agent'
 
+import { vcsProviderToken } from '../contract'
 import { createGitContextProvider } from './agentContext'
 import { createGit } from './git'
 import { getWorkspaceCurrentBranch, inspectBranchSwitch, listGitRefs, switchBranch } from './refs'
 import { vcsRpcContract } from './rpcContract'
 import { readVcsSettings } from './settings'
+import { createGitVcsProvider } from './vcsProvider'
 import { createWorktreeProvisioner } from './worktreeProvisioner'
 
 export const VCS_PLUGIN_ID = 'builtin.vcs'
@@ -19,6 +21,8 @@ export const vcsServerPlugin = defineServerPlugin({
     const git = createGit(ctx.system, process.platform, {
       getExecutableOverride: async () => (await getSettings()).gitExecutablePath || undefined
     })
+    const provider = createGitVcsProvider(git, { tempDir: path.join(ctx.paths.data, 'tmp') })
+    ctx.registerProvider(vcsProviderToken, provider)
     ctx.registerProvider(
       agentWorkspaceProvisionerToken,
       createWorktreeProvisioner({
@@ -48,6 +52,44 @@ export const vcsServerPlugin = defineServerPlugin({
           switch: osContract.branch.switch.handler(({ input, context }) =>
             switchBranch(git, input.workspacePath, input.targetRef, input.targetKind, input.strategy, context.signal)
           )
+        },
+        changes: {
+          status: osContract.changes.status.handler(({ input, context }) =>
+            provider.getStatus(input.workspacePath, { signal: context.signal })
+          ),
+          summary: osContract.changes.summary.handler(async ({ input, context }) => [
+            ...(await provider.getDiffSummary(input.workspacePath, input.scope, { signal: context.signal }))
+          ]),
+          fileDiff: osContract.changes.fileDiff.handler(({ input, context }) =>
+            provider.getFileDiff(input.workspacePath, input.scope, input.filePath, { signal: context.signal })
+          ),
+          stage: osContract.changes.stage.handler(async ({ input, context }) => {
+            await provider.stage(input.workspacePath, input.paths, { signal: context.signal })
+            return { ok: true as const }
+          }),
+          unstage: osContract.changes.unstage.handler(async ({ input, context }) => {
+            await provider.unstage(input.workspacePath, input.paths, { signal: context.signal })
+            return { ok: true as const }
+          }),
+          discard: osContract.changes.discard.handler(async ({ input, context }) => {
+            await provider.discard(input.workspacePath, input.paths, { signal: context.signal })
+            return { ok: true as const }
+          }),
+          commit: osContract.changes.commit.handler(({ input, context }) =>
+            provider.commit(
+              input.workspacePath,
+              { message: input.message, amend: input.amend },
+              { signal: context.signal }
+            )
+          ),
+          push: osContract.changes.push.handler(async ({ input, context }) => {
+            await provider.push(
+              input.workspacePath,
+              { remote: input.remote, branch: input.branch, setUpstream: input.setUpstream },
+              { signal: context.signal }
+            )
+            return { ok: true as const }
+          })
         }
       })
     )

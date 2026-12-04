@@ -12,6 +12,72 @@ export const GitRefItemSchema = z.object({
 })
 export type GitRefItem = z.infer<typeof GitRefItemSchema>
 
+export const VcsHeadSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('branch'), name: z.string() }),
+  z.object({ kind: z.literal('detached'), sha: z.string() })
+])
+
+export const VcsStatusSchema = z.object({
+  head: VcsHeadSchema,
+  upstream: z.string().nullable(),
+  ahead: z.number().int(),
+  behind: z.number().int(),
+  dirtyCount: z.number().int(),
+  stagedCount: z.number().int(),
+  unstagedCount: z.number().int(),
+  untrackedCount: z.number().int(),
+  hasConflicts: z.boolean()
+})
+export type VcsStatusDto = z.infer<typeof VcsStatusSchema>
+
+export const VcsDiffScopeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('working') }),
+  z.object({ kind: z.literal('staged') }),
+  z.object({ kind: z.literal('unstaged') }),
+  z.object({ kind: z.literal('target'), targetBranch: z.string().min(1) }),
+  z.object({ kind: z.literal('commit'), sha: z.string().min(1) }),
+  z.object({
+    kind: z.literal('turn'),
+    assistantMessageId: z.string().min(1),
+    beforeTreeOid: z.string().min(1),
+    afterTreeOid: z.string().min(1)
+  })
+])
+export type VcsDiffScopeDto = z.infer<typeof VcsDiffScopeSchema>
+
+export const VcsFileChangeKindSchema = z.enum([
+  'added',
+  'modified',
+  'deleted',
+  'renamed',
+  'copied',
+  'type-changed',
+  'untracked'
+])
+
+export const VcsChangedFileSchema = z.object({
+  path: z.string(),
+  previousPath: z.string().nullable(),
+  kind: VcsFileChangeKindSchema,
+  additions: z.number().int(),
+  deletions: z.number().int(),
+  binary: z.boolean()
+})
+export type VcsChangedFileDto = z.infer<typeof VcsChangedFileSchema>
+
+export const VcsFileDiffSchema = z.object({
+  path: z.string(),
+  previousPath: z.string().nullable(),
+  kind: VcsFileChangeKindSchema,
+  binary: z.boolean(),
+  patch: z.string(),
+  truncated: z.boolean()
+})
+export type VcsFileDiffDto = z.infer<typeof VcsFileDiffSchema>
+
+const WorkspacePathInput = z.object({ workspacePath: z.string().min(1) })
+const OkOutput = z.object({ ok: z.literal(true) })
+
 export const vcsRpcContract = {
   worktree: {
     listRefs: oc
@@ -64,6 +130,28 @@ export const vcsRpcContract = {
           stashed: z.boolean()
         })
       )
+  },
+  changes: {
+    status: oc.input(WorkspacePathInput).output(VcsStatusSchema),
+    summary: oc.input(WorkspacePathInput.extend({ scope: VcsDiffScopeSchema })).output(z.array(VcsChangedFileSchema)),
+    fileDiff: oc
+      .input(WorkspacePathInput.extend({ scope: VcsDiffScopeSchema, filePath: z.string().min(1) }))
+      .output(VcsFileDiffSchema),
+    stage: oc.input(WorkspacePathInput.extend({ paths: z.array(z.string()) })).output(OkOutput),
+    unstage: oc.input(WorkspacePathInput.extend({ paths: z.array(z.string()) })).output(OkOutput),
+    discard: oc.input(WorkspacePathInput.extend({ paths: z.array(z.string()) })).output(OkOutput),
+    commit: oc
+      .input(WorkspacePathInput.extend({ message: z.string(), amend: z.boolean().optional() }))
+      .output(z.object({ sha: z.string() })),
+    push: oc
+      .input(
+        WorkspacePathInput.extend({
+          remote: z.string().optional(),
+          branch: z.string().optional(),
+          setUpstream: z.boolean().optional()
+        })
+      )
+      .output(OkOutput)
   }
 }
 
