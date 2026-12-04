@@ -757,4 +757,144 @@ describe('createGhCliGitHubAdapter', () => {
       expect(calls.some((args) => args.includes('DELETE'))).toBe(false)
     }
   })
+
+  it('lists account pull requests deduplicated across categories with check counts', async () => {
+    const { provider } = createMockVcs()
+    const pr200 = {
+      id: 'PR_200',
+      number: 200,
+      title: 'Fix sidebar navigation slot',
+      url: 'https://github.com/CherryHQ/cherry-studio/pull/200',
+      state: 'OPEN',
+      isDraft: false,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-03T10:00:00Z',
+      baseRefName: 'main',
+      headRefName: 'feat/sidebar-slot',
+      additions: 120,
+      deletions: 10,
+      changedFiles: 4,
+      reviewDecision: 'APPROVED',
+      mergeable: 'MERGEABLE',
+      mergeStateStatus: 'CLEAN',
+      repository: { nameWithOwner: 'CherryHQ/cherry-studio', name: 'cherry-studio', owner: { login: 'CherryHQ' } },
+      author: { login: '1lck', avatarUrl: 'https://avatars.example/1lck.png' },
+      labels: { nodes: [{ name: 'feature', color: '0e8a16' }] },
+      reviewRequests: { nodes: [] },
+      commits: {
+        nodes: [
+          {
+            commit: {
+              statusCheckRollup: {
+                state: 'SUCCESS',
+                contexts: {
+                  totalCount: 2,
+                  nodes: [
+                    { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' },
+                    { __typename: 'CheckRun', name: 'unit', status: 'COMPLETED', conclusion: 'SUCCESS' }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+
+    const { runner } = createMockGh((args) => {
+      if (args[0] === 'api' && args[1] === 'graphql') {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              viewer: { login: '1lck', avatarUrl: 'https://avatars.example/1lck.png' },
+              authored: { issueCount: 1, nodes: [pr200] },
+              reviewRequested: { issueCount: 1, nodes: [pr200] },
+              assigned: { issueCount: 0, nodes: [] },
+              mentioned: { issueCount: 0, nodes: [] }
+            }
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    const inbox = await adapter.listAccountPullRequests({ state: 'OPEN', sort: 'updated' })
+
+    expect(inbox.viewerLogin).toBe('1lck')
+    expect(inbox.counts).toEqual({ authored: 1, review_requested: 1, assigned: 0, mentioned: 0 })
+    expect(inbox.items).toHaveLength(1)
+    expect(inbox.items[0]).toMatchObject({
+      nameWithOwner: 'CherryHQ/cherry-studio',
+      number: 200,
+      checksState: 'SUCCESS',
+      checksTotal: 2,
+      checksPassed: 2
+    })
+    expect(inbox.items[0].categories.sort()).toEqual(['authored', 'review_requested'])
+  })
+
+  it('fetches repo PR detail, truncates oversized diff, validates owner/repo, and merges via -R', async () => {
+    const { provider } = createMockVcs()
+    const bigDiff = 'a'.repeat(600 * 1024)
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === 'api' && args[1] === 'graphql') {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                nameWithOwner: 'CherryHQ/cherry-studio',
+                pullRequest: {
+                  number: 201,
+                  title: 'Improve PR inbox',
+                  body: 'Details here',
+                  state: 'OPEN',
+                  isDraft: false,
+                  url: 'https://github.com/CherryHQ/cherry-studio/pull/201',
+                  updatedAt: '2026-12-03T12:00:00Z',
+                  headRefName: 'feat/inbox',
+                  baseRefName: 'main',
+                  additions: 10,
+                  deletions: 2,
+                  changedFiles: 1,
+                  mergeable: 'MERGEABLE',
+                  mergeStateStatus: 'CLEAN',
+                  reviewDecision: null,
+                  author: { login: '1lck', avatarUrl: null },
+                  labels: { nodes: [] },
+                  reviewRequests: { nodes: [] },
+                  commits: { nodes: [] },
+                  reviews: { nodes: [] },
+                  comments: { nodes: [] },
+                  reviewThreads: { nodes: [] },
+                  files: { nodes: [{ path: 'src/a.ts', additions: 10, deletions: 2, changeType: 'MODIFIED' }] }
+                }
+              }
+            }
+          })
+        }
+      }
+      if (args[0] === 'pr' && args[1] === 'diff') {
+        return { stdout: bigDiff }
+      }
+      return { stdout: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    await expect(adapter.getRepoPullRequestDetail('bad owner', 'repo', 1)).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
+
+    const detail = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 201)
+    expect(detail).toMatchObject({ nameWithOwner: 'CherryHQ/cherry-studio', number: 201 })
+    expect(detail?.files).toHaveLength(1)
+
+    const diffRes = await adapter.getRepoPullRequestDiff('CherryHQ', 'cherry-studio', 201)
+    expect(diffRes.truncated).toBe(true)
+    expect(diffRes.diff.length).toBe(512 * 1024)
+
+    await adapter.mergeRepoPullRequest('CherryHQ', 'cherry-studio', 201, 'squash', true, 'feat/inbox')
+    expect(calls).toContainEqual(['pr', 'merge', '201', '-R', 'CherryHQ/cherry-studio', '--squash'])
+    expect(calls).toContainEqual(['api', '-X', 'DELETE', 'repos/CherryHQ/cherry-studio/git/refs/heads/feat/inbox'])
+  })
+  })
 })

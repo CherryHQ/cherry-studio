@@ -6,8 +6,18 @@ import type { VcsProvider } from '@cherrystudio/plugin-vcs/contract'
 
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from './cli'
 import type {
+  AccountPrCategory,
+  AccountPrFilter,
+  AccountPrSort,
+  AccountPrStateFilter,
+  AccountPullRequestDetail,
+  AccountPullRequestInbox,
+  AccountPullRequestItem,
   GhAuthStatus,
+  PrChangedFile,
+  PrLabel,
   PrMergeMethod,
+  PrReviewer,
   PullRequestCheck,
   PullRequestComment,
   PullRequestDetail,
@@ -37,10 +47,58 @@ export interface StackedActionInput {
   readonly branchPrefix?: string
 }
 
+export interface AccountInboxQuery {
+  readonly query?: string
+  readonly filter?: AccountPrFilter
+  readonly state?: AccountPrStateFilter
+  readonly sort?: AccountPrSort
+  readonly limit?: number
+}
+
 export interface GitHubAdapter {
   getAuthStatus(signal?: AbortSignal): Promise<GhAuthStatus>
   getWorkspaceStatus(workspacePath: string, signal?: AbortSignal): Promise<WorkspaceGitHubStatus>
   getPullRequestDetail(workspacePath: string, number?: number, signal?: AbortSignal): Promise<PullRequestDetail | null>
+  listAccountPullRequests(input: AccountInboxQuery, signal?: AbortSignal): Promise<AccountPullRequestInbox>
+  getRepoPullRequestDetail(
+    owner: string,
+    repo: string,
+    number: number,
+    signal?: AbortSignal
+  ): Promise<AccountPullRequestDetail | null>
+  getRepoPullRequestDiff(
+    owner: string,
+    repo: string,
+    number: number,
+    signal?: AbortSignal
+  ): Promise<{ readonly diff: string; readonly truncated: boolean }>
+  submitRepoReview(
+    owner: string,
+    repo: string,
+    number: number,
+    event: 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES',
+    body?: string,
+    signal?: AbortSignal
+  ): Promise<void>
+  addRepoComment(owner: string, repo: string, number: number, body: string, signal?: AbortSignal): Promise<void>
+  replyRepoReviewThread(
+    owner: string,
+    repo: string,
+    number: number,
+    threadId: string,
+    body: string,
+    signal?: AbortSignal
+  ): Promise<void>
+  setRepoReviewThreadResolved(threadId: string, resolved: boolean, signal?: AbortSignal): Promise<void>
+  mergeRepoPullRequest(
+    owner: string,
+    repo: string,
+    number: number,
+    method: PrMergeMethod,
+    deleteBranch?: boolean,
+    headRefName?: string,
+    signal?: AbortSignal
+  ): Promise<void>
   getCheckLog(
     workspacePath: string,
     runId: string,
@@ -414,6 +472,298 @@ mutation($threadId: ID!) {
   }
 }
 `
+
+const MAX_INBOX_DIFF_BYTES = 512 * 1024
+const REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/
+
+function assertValidOwnerRepo(owner: string, repo: string): void {
+  if (!REPO_SEGMENT_RE.test(owner) || owner === '..' || !REPO_SEGMENT_RE.test(repo) || repo === '..') {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid repository identifier: "${owner}/${repo}"`, {
+      outcome: 'response-received'
+    })
+  }
+}
+
+const ACCOUNT_PR_CARD_FIELDS = `
+  ... on PullRequest {
+    id
+    number
+    title
+    url
+    state
+    isDraft
+    createdAt
+    updatedAt
+    baseRefName
+    headRefName
+    additions
+    deletions
+    changedFiles
+    reviewDecision
+    mergeable
+    mergeStateStatus
+    repository {
+      nameWithOwner
+      name
+      owner { login }
+    }
+    author {
+      login
+      avatarUrl
+    }
+    labels(first: 10) {
+      nodes { name color }
+    }
+    reviewRequests(first: 10) {
+      nodes {
+        requestedReviewer {
+          ... on User { login avatarUrl }
+        }
+      }
+    }
+    commits(last: 1) {
+      nodes {
+        commit {
+          statusCheckRollup {
+            state
+            contexts(first: 50) {
+              totalCount
+              nodes {
+                __typename
+                ... on CheckRun { name status conclusion detailsUrl }
+                ... on StatusContext { context state targetUrl }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`
+
+const ACCOUNT_INBOX_QUERY = `
+query(
+  $qAuthored: String!,
+  $qReviewRequested: String!,
+  $qAssigned: String!,
+  $qMentioned: String!,
+  $limit: Int!
+) {
+  viewer {
+    login
+    avatarUrl
+  }
+  authored: search(query: $qAuthored, type: ISSUE, first: $limit) {
+    issueCount
+    nodes { ${ACCOUNT_PR_CARD_FIELDS} }
+  }
+  reviewRequested: search(query: $qReviewRequested, type: ISSUE, first: $limit) {
+    issueCount
+    nodes { ${ACCOUNT_PR_CARD_FIELDS} }
+  }
+  assigned: search(query: $qAssigned, type: ISSUE, first: $limit) {
+    issueCount
+    nodes { ${ACCOUNT_PR_CARD_FIELDS} }
+  }
+  mentioned: search(query: $qMentioned, type: ISSUE, first: $limit) {
+    issueCount
+    nodes { ${ACCOUNT_PR_CARD_FIELDS} }
+  }
+}
+`
+
+const REPO_PR_DETAIL_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    pullRequest(number: $number) {
+      number
+      title
+      body
+      state
+      isDraft
+      url
+      createdAt
+      updatedAt
+      headRefName
+      baseRefName
+      additions
+      deletions
+      changedFiles
+      mergeable
+      mergeStateStatus
+      reviewDecision
+      author { login avatarUrl }
+      labels(first: 20) {
+        nodes { name color }
+      }
+      reviewRequests(first: 20) {
+        nodes {
+          requestedReviewer {
+            ... on User { login avatarUrl }
+          }
+        }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              contexts(first: 100) {
+                nodes {
+                  __typename
+                  ... on CheckRun { name status conclusion detailsUrl }
+                  ... on StatusContext { context state targetUrl }
+                }
+              }
+            }
+          }
+        }
+      }
+      reviews(last: 50) {
+        nodes {
+          id
+          state
+          body
+          submittedAt
+          author { login avatarUrl }
+        }
+      }
+      comments(last: 100) {
+        nodes {
+          id
+          body
+          createdAt
+          url
+          author { login }
+        }
+      }
+      reviewThreads(first: 100) {
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          line
+          startLine
+          comments(first: 50) {
+            nodes {
+              id
+              body
+              createdAt
+              diffHunk
+              url
+              author { login }
+            }
+          }
+        }
+      }
+      files(first: 100) {
+        nodes {
+          path
+          additions
+          deletions
+          changeType
+        }
+      }
+    }
+  }
+}
+`
+
+function mapRawReviews(rawReviews: unknown): PullRequestReview[] {
+  if (!Array.isArray(rawReviews)) return []
+  return rawReviews.map((item, idx) => {
+    const r = (item ?? {}) as {
+      id?: string
+      author?: { login?: string } | null
+      state?: string
+      body?: string
+      submittedAt?: string
+    }
+    return {
+      id: r.id ?? `review-${idx}`,
+      author: r.author?.login ?? 'ghost',
+      state: r.state ?? 'COMMENTED',
+      body: r.body ?? '',
+      submittedAt: r.submittedAt
+    }
+  })
+}
+
+function mapRawComments(rawComments: unknown): PullRequestComment[] {
+  if (!Array.isArray(rawComments)) return []
+  return rawComments.map((item, idx) => {
+    const c = (item ?? {}) as {
+      id?: string
+      author?: { login?: string } | null
+      body?: string
+      createdAt?: string
+      url?: string
+    }
+    return {
+      id: c.id ?? `comment-${idx}`,
+      author: c.author?.login ?? 'ghost',
+      body: c.body ?? '',
+      createdAt: c.createdAt ?? '',
+      url: c.url
+    }
+  })
+}
+
+function mapRawLabels(nodes: unknown): PrLabel[] {
+  if (!Array.isArray(nodes)) return []
+  return nodes
+    .map((entry) => {
+      const l = entry as { name?: string; color?: string }
+      if (!l?.name) return null
+      return { name: l.name, color: l.color ?? '6b7280' }
+    })
+    .filter((item): item is PrLabel => item !== null)
+}
+
+function mapRequestedReviewers(nodes: unknown): PrReviewer[] {
+  if (!Array.isArray(nodes)) return []
+  const seen = new Set<string>()
+  const out: PrReviewer[] = []
+  for (const entry of nodes) {
+    const reviewer = (entry as { requestedReviewer?: { login?: string; avatarUrl?: string | null } | null })
+      ?.requestedReviewer
+    const login = reviewer?.login
+    if (!login || seen.has(login)) continue
+    seen.add(login)
+    out.push({ login, avatarUrl: reviewer?.avatarUrl ?? null, state: 'PENDING' })
+  }
+  return out
+}
+
+function normalizeRollupChecksState(
+  rollup: { state?: string; contexts?: { totalCount?: number } } | null | undefined,
+  summary: { checksTotal: number; checksFailed: number; checksPending: number }
+): AccountPullRequestItem['checksState'] {
+  if (summary.checksTotal === 0) {
+    if (!rollup?.state) return 'NONE'
+  }
+  if (summary.checksFailed > 0 || rollup?.state === 'FAILURE' || rollup?.state === 'ERROR') return 'FAILURE'
+  if (summary.checksPending > 0 || rollup?.state === 'PENDING' || rollup?.state === 'EXPECTED') return 'PENDING'
+  if (summary.checksTotal > 0 || rollup?.state === 'SUCCESS') return 'SUCCESS'
+  return 'NONE'
+}
+
+function buildSearchString(
+  qualifier: string,
+  state: AccountPrStateFilter,
+  sort: AccountPrSort,
+  queryText: string
+): string {
+  const parts = ['is:pr', qualifier]
+  if (state === 'OPEN') parts.push('is:open')
+  else if (state === 'MERGED') parts.push('is:merged')
+  else if (state === 'CLOSED') parts.push('is:closed is:unmerged')
+  parts.push(`sort:${sort}-desc`)
+  const cleanedQuery = queryText.replace(/[\r\n]+/g, ' ').trim()
+  if (cleanedQuery) parts.push(cleanedQuery)
+  return parts.join(' ')
+}
 
 export function mapGraphqlReviewThreads(payload: unknown): PullRequestReviewThread[] {
   const root = payload as {
@@ -904,43 +1254,8 @@ export function createGhCliGitHubAdapter(
         reviewThreads = []
       }
 
-      const reviews: PullRequestReview[] = Array.isArray(raw.reviews)
-        ? raw.reviews.map((item, idx) => {
-            const r = item as {
-              id?: string
-              author?: { login?: string } | null
-              state?: string
-              body?: string
-              submittedAt?: string
-            }
-            return {
-              id: r.id ?? `review-${idx}`,
-              author: r.author?.login ?? 'ghost',
-              state: r.state ?? 'COMMENTED',
-              body: r.body ?? '',
-              submittedAt: r.submittedAt
-            }
-          })
-        : []
-
-      const comments: PullRequestComment[] = Array.isArray(raw.comments)
-        ? raw.comments.map((item, idx) => {
-            const c = item as {
-              id?: string
-              author?: { login?: string } | null
-              body?: string
-              createdAt?: string
-              url?: string
-            }
-            return {
-              id: c.id ?? `comment-${idx}`,
-              author: c.author?.login ?? 'ghost',
-              body: c.body ?? '',
-              createdAt: c.createdAt ?? '',
-              url: c.url
-            }
-          })
-        : []
+      const reviews = mapRawReviews(raw.reviews)
+      const comments = mapRawComments(raw.comments)
 
       return {
         number: raw.number,
@@ -1288,6 +1603,404 @@ export function createGhCliGitHubAdapter(
             cwd: repo.root,
             signal
           })
+        }
+      } catch (err) {
+        mapAdapterError(err, 'Failed to merge pull request')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async listAccountPullRequests(input, signal): Promise<AccountPullRequestInbox> {
+      const settings = await getSettings()
+      const host = settings.githubHost
+      const state: AccountPrStateFilter = input.state ?? 'OPEN'
+      const sort: AccountPrSort = input.sort ?? 'updated'
+      const filter: AccountPrFilter = input.filter ?? 'all'
+      const limit = Math.min(Math.max(input.limit ?? 30, 1), 50)
+      const queryText = input.query ?? ''
+
+      try {
+        const res = await cli.runGh(
+          [
+            'api',
+            'graphql',
+            '-f',
+            `query=${ACCOUNT_INBOX_QUERY}`,
+            '-f',
+            `qAuthored=${buildSearchString('author:@me', state, sort, queryText)}`,
+            '-f',
+            `qReviewRequested=${buildSearchString('review-requested:@me', state, sort, queryText)}`,
+            '-f',
+            `qAssigned=${buildSearchString('assignee:@me', state, sort, queryText)}`,
+            '-f',
+            `qMentioned=${buildSearchString('mentions:@me', state, sort, queryText)}`,
+            '-F',
+            `limit=${limit}`
+          ],
+          { host, signal, timeoutMs: 30_000 }
+        )
+
+        const payload = JSON.parse(res.stdout) as {
+          data?: {
+            viewer?: { login?: string; avatarUrl?: string | null } | null
+            authored?: { issueCount?: number; nodes?: unknown[] }
+            reviewRequested?: { issueCount?: number; nodes?: unknown[] }
+            assigned?: { issueCount?: number; nodes?: unknown[] }
+            mentioned?: { issueCount?: number; nodes?: unknown[] }
+          }
+        }
+        const data = payload.data ?? {}
+
+        const byKey = new Map<string, AccountPullRequestItem & { categories: AccountPrCategory[] }>()
+        const bucketList: Array<{ readonly cat: AccountPrCategory; readonly nodes?: unknown[] }> = [
+          { cat: 'review_requested', nodes: data.reviewRequested?.nodes },
+          { cat: 'authored', nodes: data.authored?.nodes },
+          { cat: 'assigned', nodes: data.assigned?.nodes },
+          { cat: 'mentioned', nodes: data.mentioned?.nodes }
+        ]
+
+        for (const bucket of bucketList) {
+          for (const rawNode of bucket.nodes ?? []) {
+            const node = rawNode as {
+              id?: string
+              number?: number
+              title?: string
+              url?: string
+              state?: string
+              isDraft?: boolean
+              createdAt?: string
+              updatedAt?: string
+              baseRefName?: string
+              headRefName?: string
+              additions?: number
+              deletions?: number
+              changedFiles?: number
+              reviewDecision?: string | null
+              mergeable?: string
+              mergeStateStatus?: string
+              repository?: { nameWithOwner?: string; name?: string; owner?: { login?: string } }
+              author?: { login?: string; avatarUrl?: string | null } | null
+              labels?: { nodes?: unknown[] }
+              reviewRequests?: { nodes?: unknown[] }
+              commits?: {
+                nodes?: Array<{
+                  commit?: {
+                    statusCheckRollup?: { state?: string; contexts?: { totalCount?: number; nodes?: unknown[] } } | null
+                  }
+                }>
+              }
+            }
+            const number = node?.number
+            const repoName = node?.repository?.name
+            const ownerLogin = node?.repository?.owner?.login
+            if (!number || !repoName || !ownerLogin) continue
+            const nameWithOwner = node.repository?.nameWithOwner ?? `${ownerLogin}/${repoName}`
+            const itemKey = `${nameWithOwner}#${number}`
+            const existing = byKey.get(itemKey)
+            if (existing) {
+              if (!existing.categories.includes(bucket.cat)) existing.categories.push(bucket.cat)
+              continue
+            }
+
+            const rollup = node.commits?.nodes?.[0]?.commit?.statusCheckRollup
+            const checks = mapRawChecks(rollup?.contexts?.nodes)
+            const checkSummary = summarizePrChecks(checks)
+            const checksTotal = rollup?.contexts?.totalCount ?? checkSummary.checksTotal
+
+            byKey.set(itemKey, {
+              id: node.id ?? itemKey,
+              owner: ownerLogin,
+              repo: repoName,
+              nameWithOwner,
+              number,
+              title: node.title ?? '',
+              url: node.url ?? '',
+              state: normalizePrState(node.state),
+              isDraft: Boolean(node.isDraft),
+              createdAt: node.createdAt ?? '',
+              updatedAt: node.updatedAt ?? '',
+              baseRefName: node.baseRefName ?? '',
+              headRefName: node.headRefName ?? '',
+              additions: node.additions ?? 0,
+              deletions: node.deletions ?? 0,
+              changedFiles: node.changedFiles ?? 0,
+              author: node.author?.login ?? 'ghost',
+              authorAvatarUrl: node.author?.avatarUrl ?? null,
+              reviewDecision: normalizeReviewDecision(node.reviewDecision),
+              mergeable: node.mergeable ?? 'UNKNOWN',
+              mergeStateStatus: node.mergeStateStatus ?? 'UNKNOWN',
+              labels: mapRawLabels(node.labels?.nodes),
+              requestedReviewers: mapRequestedReviewers(node.reviewRequests?.nodes),
+              checksState: normalizeRollupChecksState(rollup, { ...checkSummary, checksTotal }),
+              checksTotal,
+              checksPassed: checkSummary.checksPassed,
+              checksFailed: checkSummary.checksFailed,
+              checksPending: checkSummary.checksPending,
+              categories: [bucket.cat]
+            })
+          }
+        }
+
+        const allItems = [...byKey.values()]
+        const filteredItems = filter === 'all' ? allItems : allItems.filter((item) => item.categories.includes(filter))
+
+        return {
+          viewerLogin: data.viewer?.login ?? null,
+          viewerAvatarUrl: data.viewer?.avatarUrl ?? null,
+          items: filteredItems,
+          counts: {
+            authored: data.authored?.issueCount ?? 0,
+            review_requested: data.reviewRequested?.issueCount ?? 0,
+            assigned: data.assigned?.issueCount ?? 0,
+            mentioned: data.mentioned?.issueCount ?? 0
+          }
+        }
+      } catch (err) {
+        mapAdapterError(err, 'Failed to load GitHub pull request inbox')
+      }
+    },
+
+    async getRepoPullRequestDetail(owner, repo, number, signal): Promise<AccountPullRequestDetail | null> {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      const host = settings.githubHost
+
+      try {
+        const res = await cli.runGh(
+          [
+            'api',
+            'graphql',
+            '-f',
+            `query=${REPO_PR_DETAIL_QUERY}`,
+            '-f',
+            `owner=${owner}`,
+            '-f',
+            `name=${repo}`,
+            '-F',
+            `number=${number}`
+          ],
+          { host, signal, timeoutMs: 30_000 }
+        )
+        const payload = JSON.parse(res.stdout) as {
+          data?: {
+            repository?: {
+              nameWithOwner?: string
+              pullRequest?: {
+                number?: number
+                title?: string
+                body?: string
+                state?: string
+                isDraft?: boolean
+                url?: string
+                updatedAt?: string
+                headRefName?: string
+                baseRefName?: string
+                additions?: number
+                deletions?: number
+                changedFiles?: number
+                mergeable?: string
+                mergeStateStatus?: string
+                reviewDecision?: string | null
+                author?: { login?: string; avatarUrl?: string | null } | null
+                labels?: { nodes?: unknown[] }
+                reviewRequests?: { nodes?: unknown[] }
+                commits?: {
+                  nodes?: Array<{
+                    commit?: { statusCheckRollup?: { contexts?: { nodes?: unknown[] } } | null }
+                  }>
+                }
+                reviews?: { nodes?: Array<Record<string, unknown>> }
+                comments?: { nodes?: unknown[] }
+                files?: {
+                  nodes?: Array<{ path?: string; additions?: number; deletions?: number; changeType?: string }>
+                }
+              } | null
+            } | null
+          }
+        }
+        const pr = payload.data?.repository?.pullRequest
+        if (!pr?.number) return null
+
+        const rollupNodes = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes
+        const checks = mapRawChecks(rollupNodes)
+        const reviewThreads = mapGraphqlReviewThreads(payload)
+        const reviews = mapRawReviews(pr.reviews?.nodes)
+        const comments = mapRawComments(pr.comments?.nodes)
+
+        // Merge latest non-pending reviewer states with still-pending requested reviewers.
+        const reviewerMap = new Map<string, PrReviewer>()
+        for (const req of mapRequestedReviewers(pr.reviewRequests?.nodes)) {
+          reviewerMap.set(req.login, req)
+        }
+        for (const revNode of pr.reviews?.nodes ?? []) {
+          const r = revNode as { author?: { login?: string; avatarUrl?: string | null } | null; state?: string }
+          const login = r.author?.login
+          if (!login) continue
+          reviewerMap.set(login, {
+            login,
+            avatarUrl: r.author?.avatarUrl ?? reviewerMap.get(login)?.avatarUrl ?? null,
+            state: r.state ?? null
+          })
+        }
+
+        const files: PrChangedFile[] = (pr.files?.nodes ?? [])
+          .filter((f): f is { path: string; additions?: number; deletions?: number; changeType?: string } =>
+            Boolean(f?.path)
+          )
+          .map((f) => ({
+            path: f.path,
+            additions: f.additions ?? 0,
+            deletions: f.deletions ?? 0,
+            changeType: f.changeType ?? 'MODIFIED'
+          }))
+
+        return {
+          owner,
+          repo,
+          nameWithOwner: payload.data?.repository?.nameWithOwner ?? `${owner}/${repo}`,
+          number: pr.number,
+          title: pr.title ?? '',
+          body: pr.body ?? '',
+          state: normalizePrState(pr.state),
+          isDraft: Boolean(pr.isDraft),
+          url: pr.url ?? '',
+          headRefName: pr.headRefName ?? '',
+          baseRefName: pr.baseRefName ?? '',
+          author: pr.author?.login ?? 'ghost',
+          authorAvatarUrl: pr.author?.avatarUrl ?? null,
+          updatedAt: pr.updatedAt ?? '',
+          additions: pr.additions ?? 0,
+          deletions: pr.deletions ?? 0,
+          changedFiles: pr.changedFiles ?? 0,
+          mergeable: pr.mergeable ?? 'UNKNOWN',
+          mergeStateStatus: pr.mergeStateStatus ?? 'UNKNOWN',
+          reviewDecision: normalizeReviewDecision(pr.reviewDecision),
+          labels: mapRawLabels(pr.labels?.nodes),
+          reviewers: [...reviewerMap.values()],
+          files,
+          checks,
+          reviews,
+          reviewThreads,
+          comments
+        }
+      } catch (err) {
+        if (isNoPrFoundError(err)) return null
+        mapAdapterError(err, `Failed to load pull request #${number} in ${owner}/${repo}`)
+      }
+    },
+
+    async getRepoPullRequestDiff(owner, repo, number, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      try {
+        const res = await cli.runGh(['pr', 'diff', String(number), '-R', `${owner}/${repo}`], {
+          host: settings.githubHost,
+          signal,
+          timeoutMs: 30_000
+        })
+        const truncated = res.stdout.length > MAX_INBOX_DIFF_BYTES
+        return {
+          diff: truncated ? res.stdout.slice(0, MAX_INBOX_DIFF_BYTES) : res.stdout,
+          truncated
+        }
+      } catch (err) {
+        mapAdapterError(err, `Failed to load diff for pull request #${number} in ${owner}/${repo}`)
+      }
+    },
+
+    async submitRepoReview(owner, repo, number, event, body, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      const flag = event === 'APPROVE' ? '--approve' : event === 'REQUEST_CHANGES' ? '--request-changes' : '--comment'
+      const args = ['pr', 'review', String(number), '-R', `${owner}/${repo}`, flag]
+      if (body?.trim()) args.push('--body', body.trim())
+      try {
+        await cli.runGh(args, { host: settings.githubHost, signal })
+      } catch (err) {
+        mapAdapterError(err, 'Failed to submit pull request review')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async addRepoComment(owner, repo, number, body, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      try {
+        await cli.runGh(['pr', 'comment', String(number), '-R', `${owner}/${repo}`, '--body', body], {
+          host: settings.githubHost,
+          signal
+        })
+      } catch (err) {
+        mapAdapterError(err, 'Failed to post pull request comment')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async replyRepoReviewThread(owner, repo, _number, threadId, body, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      try {
+        await cli.runGh(
+          [
+            'api',
+            'graphql',
+            '-f',
+            `query=${REPLY_THREAD_MUTATION}`,
+            '-f',
+            `threadId=${threadId}`,
+            '-f',
+            `body=${body}`
+          ],
+          { host: settings.githubHost, signal }
+        )
+      } catch (err) {
+        mapAdapterError(err, 'Failed to reply to review thread')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async setRepoReviewThreadResolved(threadId, resolved, signal) {
+      const settings = await getSettings()
+      const mutation = resolved ? RESOLVE_THREAD_MUTATION : UNRESOLVE_THREAD_MUTATION
+      try {
+        await cli.runGh(['api', 'graphql', '-f', `query=${mutation}`, '-f', `threadId=${threadId}`], {
+          host: settings.githubHost,
+          signal
+        })
+      } catch (err) {
+        mapAdapterError(err, 'Failed to update review thread status')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async mergeRepoPullRequest(owner, repo, number, method, deleteBranch, headRefName, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      const host = settings.githubHost
+      try {
+        await cli.runGh(['pr', 'merge', String(number), '-R', `${owner}/${repo}`, `--${method}`], {
+          host,
+          signal,
+          timeoutMs: 45_000
+        })
+        if (deleteBranch && headRefName) {
+          const encodedRef = headRefName.split('/').map(encodeURIComponent).join('/')
+          await cli
+            .runGh(['api', '-X', 'DELETE', `repos/${owner}/${repo}/git/refs/heads/${encodedRef}`], {
+              host,
+              signal
+            })
+            .catch((err) => {
+              const msg = err instanceof Error ? err.message : String(err)
+              if (!/404|422|Reference does not exist|Not Found/i.test(msg)) {
+                throw err
+              }
+            })
         }
       } catch (err) {
         mapAdapterError(err, 'Failed to merge pull request')
