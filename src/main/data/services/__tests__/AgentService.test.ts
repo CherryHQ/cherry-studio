@@ -558,35 +558,18 @@ describe('AgentService', () => {
         .all()
     }
 
-    it.each(['new', 'existing'] as const)('ensures a %s Doctor Agent with Pi Durable restrictions', (profile) => {
-      const legacy =
-        profile === 'existing'
-          ? agentService.ensureBuiltinAgent({
-              ...defaults,
-              builtinRole: 'doctor',
-              name: 'Cherry Doctor',
-              disabledTools: ['Bash', 'mcp__cherry-tools__web_fetch'],
-              configuration: { permission_mode: 'bypassPermissions' }
-            })
-          : undefined
+    it('creates a new Doctor Agent on demand with Pi Durable restrictions', () => {
       vi.spyOn(application, 'getPath').mockReturnValueOnce(resolve('resources/builtin-agents'))
-      const input: Parameters<typeof agentService.ensureBuiltinAgent>[0] = {
+      const doctor = agentService.ensureBuiltinAgent({
         ...loadBuiltinAgentDefaults('doctor', 'en-US'),
         builtinRole: 'doctor',
-        preferredModelId: legacy ? null : TEST_MODEL_ID
-      }
-      const migrated = agentService.ensureBuiltinAgent(input)
-      expect(migrated).toMatchObject({
+        preferredModelId: TEST_MODEL_ID
+      })
+      expect(agentService.getAgent(doctor.id)).toMatchObject({
         type: 'pi-durable',
         model: TEST_MODEL_ID,
         disabledTools: expect.arrayContaining(['bash', 'powershell', 'read', 'edit', 'write', 'codemode'])
       })
-      if (legacy) {
-        expect(migrated.id).toBe(legacy.id)
-        expect(migrated.configuration).toEqual(legacy.configuration)
-      }
-      expect(agentService.getAgent(migrated.id)).toEqual(migrated)
-      expect(agentService.ensureBuiltinAgent(input)).toEqual(migrated)
     })
 
     it('creates one protected assistant and returns it unchanged on repeated calls', () => {

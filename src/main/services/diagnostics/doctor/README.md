@@ -162,8 +162,9 @@ own analysis, and its redacted error parts go into the prompt. Routes:
 (`DoctorAgentDialog`: model picker → consultation with proposals/ledger) in the Doctor panel and the Error Details
 dialog; a completed analysis also shows as the `DoctorAgentAccordionItem` row above the checks.
 
-The first consultation upgrades an existing Claude Code Doctor Agent in place. An interrupted analysis
-stops on restart because the report binding and proposal state belong to the previous process.
+The startup seeder upgrades existing Claude Code Doctor Agents in place. A profile without a Doctor
+creates one from the bundled template when the first consultation starts. An interrupted analysis stops
+on restart because the report binding and proposal state belong to the previous process.
 
 Diagnosis is open-ended: the Agent mounts the `assistant` server (`diagnose`, `product_info`) and the `doctor`
 server (`session`, `read_file`, `report`, `data_api`, `preference`, `probe_endpoint`, `doctor_fix`; see `ai/agents/doctor/doctorTools.ts`).
