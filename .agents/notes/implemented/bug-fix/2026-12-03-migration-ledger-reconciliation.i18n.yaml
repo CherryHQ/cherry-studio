@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-migration-ledger-reconciliation.md
+2026-12-03-migration-ledger-reconciliation.md: b05391f986002debedd773e4b0f4af908a02caf5
+2026-12-03-migration-ledger-reconciliation.zh.md: 26c6021227b5d93f5a235ceda9492aed87b588f9

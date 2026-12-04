@@ -7,6 +7,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { loggerService } from '@logger'
 
 import { CUSTOM_SQL_STATEMENTS } from './customSqls'
+import { reconcileMigrationChain, restoreMigrationLedger } from './migrationChain'
 import { repairLegacyAgentSessionTrees } from './repairLegacyAgentSessionTrees'
 import type { DbType } from './types'
 
@@ -21,6 +22,11 @@ const logger = loggerService.withContext('applyMigrations')
  * and the backup restore pipeline (detached work.sqlite migrate-forward).
  */
 export function applyMigrations(db: DbType, migrationsFolder: string): void {
+  // Must precede migrate(): drizzle compares only the last applied timestamp,
+  // so a ledger forked by an unreleased build either re-runs merged DDL or
+  // silently skips it. The gate rewrites the ledger only when the schema
+  // already matches this build; otherwise it fails before touching anything.
+  const reconciled = reconcileMigrationChain(db, migrationsFolder)
   repairLegacyAgentSessionTrees(db, migrationsFolder)
 
   // SQLite cannot alter a table constraint in place, so drizzle-kit compiles any
@@ -35,6 +41,15 @@ export function applyMigrations(db: DbType, migrationsFolder: string): void {
   db.run(sql.raw('PRAGMA foreign_keys = OFF'))
   try {
     migrate(db, { migrationsFolder })
+  } catch (error) {
+    if (reconciled) {
+      try {
+        restoreMigrationLedger(db, reconciled.applied)
+      } catch (restoreError) {
+        logger.error('Failed to restore the original migration ledger', restoreError as Error)
+      }
+    }
+    throw error
   } finally {
     db.run(sql.raw(`PRAGMA foreign_keys = ${enforced ? 'ON' : 'OFF'}`))
   }
