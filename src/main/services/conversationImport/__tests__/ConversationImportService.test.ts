@@ -4,9 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
 
-import { SessionManager } from '@earendil-works/pi-coding-agent'
 import { setupTestDatabase } from '@test-helpers/db'
-import { createTestSession, scriptedModel, textParts, finish, gatewayModel } from '@test-helpers/piGateway'
 import Database from 'better-sqlite3'
 import { eq, ne } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,8 +20,6 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { readStoredAgentSessionPath, replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { getImportedHistoryState } from '@data/services/importedSessionHistory'
-import { ensureImportedSessionHistory } from '@main/ai/runtime/pi/importedSessionHistory'
-import * as piSdk from '@main/ai/runtime/pi/piSdk'
 import { BaseService } from '@main/core/lifecycle'
 
 import { ConversationImportService } from '../ConversationImportService'
@@ -46,8 +42,8 @@ describe('local history atomic import', () => {
     dbh.db
       .insert(agentTable)
       .values([
-        { id: 'pi', type: 'pi', name: 'Same name', instructions: 'Keep these instructions', orderKey: 'a0' },
-        { id: 'other', type: 'pi', name: 'Same name', instructions: 'Other instructions', orderKey: 'a1' },
+        { id: 'pi', type: 'pi-durable', name: 'Same name', instructions: 'Keep these instructions', orderKey: 'a0' },
+        { id: 'other', type: 'pi-durable', name: 'Same name', instructions: 'Other instructions', orderKey: 'a1' },
         { id: 'claude', type: 'claude-code', name: 'Claude target', instructions: '', orderKey: 'a2' }
       ])
       .run()
@@ -302,29 +298,6 @@ describe('local history atomic import', () => {
       name: 'actual-history-model',
       provider: 'workbuddy'
     })
-    const directory = path.join(root, 'feature.agents.pi.sessions')
-    const manager = SessionManager.open(path.join(directory, (await readdir(directory))[0]), directory)
-    const { model } = scriptedModel([[...textParts('response', 'Continued'), finish('stop')]])
-    const { upstream: port, requests } = gatewayModel(model)
-    const session = await createTestSession({
-      port,
-      sessionManager: manager,
-      builtinTools: [],
-      systemPrompt: 'Current agent rules'
-    })
-    await session.prompt('WB continue')
-    const input = JSON.stringify(requests[0].messages)
-    labels.push('WB continue')
-    for (let i = 1; i < labels.length; i++) {
-      expect(input.indexOf(labels[i - 1])).toBeGreaterThanOrEqual(0)
-      expect(input.indexOf(labels[i - 1])).toBeLessThan(input.indexOf(labels[i]))
-    }
-    expect(requests[0].tools).not.toHaveProperty('inspect')
-    expect(
-      requests[0].messages.every(
-        (message) => typeof message.content === 'string' || message.content.every((part) => part.type === 'text')
-      )
-    ).toBe(true)
     const again = await service.preview('window', scan.scanId, 'pi', [{ ref: valid.ref }])
     expect((await service.commit('window', again.previewId, [valid.ref]))[0].status).toBe('existing')
     const backup = path.join(root, 'workbuddy-backup.sqlite')
@@ -628,144 +601,6 @@ describe('local history atomic import', () => {
     expect(older.items[0].role).toBe('user')
     expect(older.items[0].createdAt).toBe('2026-01-01T00:00:00.000Z')
   })
-  it('initializes actual Pi context including a final user message without a model', async () => {
-    await source('tail', ['2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z', '2026-01-01T00:00:02Z'])
-    const p = await preview()
-    const [result] = await service.commit('window', p.previewId, [p.items[0].ref])
-    const state = getImportedHistoryState(dbh.db, result.sessionId!)!
-    const directory = path.join(root, 'feature.agents.pi.sessions')
-    const file = path.join(directory, (await readdir(directory))[0])
-    const context = SessionManager.open(file, directory).buildSessionContext()
-    expect(context.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user'])
-    expect(JSON.stringify(context.messages)).toContain('Message 2')
-    await ensureImportedSessionHistory(result.sessionId!)
-    expect(SessionManager.open(file, directory).getEntries()).toHaveLength(3)
-    expect(state.status).toBe('ready')
-  })
-  it('blocks continuation after crash recovery clears the imported resume token', async () => {
-    await source()
-    const p = await preview()
-    const [created] = await service.commit('window', p.previewId, [p.items[0].ref])
-    const sessionId = created.sessionId!
-    const message = agentSessionMessageService.saveMessage({
-      sessionId,
-      runtimeResumeToken: getImportedHistoryState(dbh.db, sessionId)!.nativeSessionId,
-      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
-    })
-    agentSessionMessageService.resolveCrashOrphanedMessages([{ id: message.id, data: message.data }], [sessionId])
-    expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBeNull()
-    await expect(ensureImportedSessionHistory(sessionId)).rejects.toThrow('history_unrecoverable')
-    expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBeNull()
-    const messages = agentSessionMessageService.listSessionMessages(sessionId).items
-    expect(messages).toHaveLength(3)
-    application.get('DbService').withWriteTx((tx) => {
-      for (const { id } of messages) agentSessionMessageService.deleteSessionMessageTx(tx, sessionId, id)
-    })
-    await expect(ensureImportedSessionHistory(sessionId)).resolves.toBeUndefined()
-  })
-  it('recovers a missing native file when only a model-switch handoff follows the import', async () => {
-    await source()
-    const p = await preview()
-    const [created] = await service.commit('window', p.previewId, [p.items[0].ref])
-    const sessionId = created.sessionId!
-    agentSessionMessageService.saveMessage({
-      sessionId,
-      message: {
-        role: 'system',
-        status: 'success',
-        data: {
-          parts: [{ type: 'text', text: 'Continue with the next model' }],
-          modelSwitchHandoff: { previousModel: 'pi::old', nextModel: 'pi::new', sourceHead: 'head' }
-        }
-      }
-    })
-    const directory = path.join(root, 'feature.agents.pi.sessions')
-    const file = path.join(directory, (await readdir(directory))[0])
-    await rm(file)
-    await expect(ensureImportedSessionHistory(sessionId)).resolves.toBeUndefined()
-    // The handoff stays in product history; the rebuilt native file holds only imported entries.
-    expect(agentSessionMessageService.listSessionMessages(sessionId).items).toHaveLength(3)
-    expect(SessionManager.open(file, directory).getEntries()).toHaveLength(2)
-    // A real continuation row still blocks reconstruction once the native file is gone again.
-    agentSessionMessageService.saveMessage({
-      sessionId,
-      runtimeResumeToken: getImportedHistoryState(dbh.db, sessionId)!.nativeSessionId,
-      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Real follow-up' }] } }
-    })
-    await rm(file)
-    await expect(ensureImportedSessionHistory(sessionId)).rejects.toThrow('history_unrecoverable')
-  })
-  it.each(['malformed', 'truncated', 'replaced'] as const)('rejects a %s imported native prefix', async (damage) => {
-    await source()
-    const p = await preview()
-    const [created] = await service.commit('window', p.previewId, [p.items[0].ref])
-    const directory = path.join(root, 'feature.agents.pi.sessions')
-    const file = path.join(directory, (await readdir(directory))[0])
-    const lines = (await readFile(file, 'utf8')).trimEnd().split('\n')
-    if (damage === 'malformed') lines[lines.length - 1] = '{"type":"message",'
-    else if (damage === 'truncated') lines.pop()
-    else lines[lines.length - 1] = lines.at(-1)!.replace('Message 1', 'Incomplete replacement')
-    const damaged = lines.join('\n') + '\n'
-    await writeFile(file, damaged)
-    await expect(ensureImportedSessionHistory(created.sessionId!)).rejects.toThrow('history_corrupt')
-    expect(await readFile(file, 'utf8')).toBe(damaged)
-    expect(agentSessionMessageService.listSessionMessages(created.sessionId!).items).toHaveLength(2)
-  })
-  it.each(['delete-first', 'delete-middle', 'update', 'legacy-delete-first'] as const)(
-    'allows continuation after a legal %s of the imported display history',
-    async (action) => {
-      await source(
-        'editable',
-        [0, 1, 2, 3].map((second) => new Date(1767225600000 + second * 1000).toISOString())
-      )
-      const p = await preview()
-      const [created] = await service.commit('window', p.previewId, [p.items[0].ref])
-      const sessionId = created.sessionId!
-      const directory = path.join(root, 'feature.agents.pi.sessions')
-      const file = path.join(directory, (await readdir(directory))[0])
-      const manager = SessionManager.open(file, directory)
-      manager.appendMessage({ role: 'user', content: 'Continue the task', timestamp: Date.now() })
-      agentSessionMessageService.saveMessage({
-        sessionId,
-        runtimeResumeToken: manager.getSessionId(),
-        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Continue the task' }] } }
-      })
-      const before = await readFile(file, 'utf8')
-      if (action === 'legacy-delete-first') {
-        dbh.sqlite
-          .prepare("UPDATE app_state SET value = json_remove(value, '$.initialization.nativePrefix') WHERE key = ?")
-          .run('conversation-import:session:' + sessionId)
-        await ensureImportedSessionHistory(sessionId)
-      }
-      const messages = agentSessionMessageService.listSessionMessages(sessionId).items.reverse()
-      if (action === 'update')
-        agentSessionMessageService.updateSessionMessage(sessionId, messages[1].id, {
-          data: { parts: [{ type: 'text', text: 'Edited display text' }] }
-        })
-      else agentSessionMessageService.deleteSessionMessage(sessionId, messages[action === 'delete-middle' ? 1 : 0].id)
-      await expect(ensureImportedSessionHistory(sessionId)).resolves.toBeUndefined()
-      expect(await readFile(file, 'utf8')).toBe(before)
-      expect(SessionManager.open(file, directory).buildSessionContext().messages).toHaveLength(5)
-      await writeFile(file, before.replace('Message 0', 'Damaged native history'))
-      await expect(ensureImportedSessionHistory(sessionId)).rejects.toThrow('history_corrupt')
-    }
-  )
-  it('accepts native continuation after the complete imported prefix', async () => {
-    await source()
-    const p = await preview()
-    const [created] = await service.commit('window', p.previewId, [p.items[0].ref])
-    const directory = path.join(root, 'feature.agents.pi.sessions')
-    const file = path.join(directory, (await readdir(directory))[0])
-    const manager = SessionManager.open(file, directory)
-    manager.appendMessage({ role: 'user', content: 'Continue the task', timestamp: Date.now() })
-    agentSessionMessageService.saveMessage({
-      sessionId: created.sessionId!,
-      runtimeResumeToken: manager.getSessionId(),
-      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Continue the task' }] } }
-    })
-    await ensureImportedSessionHistory(created.sessionId!)
-    expect(SessionManager.open(file, directory).buildSessionContext().messages).toHaveLength(3)
-  })
   it.each(['cancel', 'rescan'])('invalidates a discovery awaiting its root on %s', async (action) => {
     await source()
     const delayed = Promise.withResolvers<string>()
@@ -1023,41 +858,6 @@ describe('local history atomic import', () => {
       await import('node:fs/promises').then((fs) => fs.realpath(root))
     )
   })
-  it('sends imported history before a new prompt through the actual Pi gateway', async () => {
-    const file = await source()
-    const records = (await readFile(file, 'utf8')).split('\n').map((line) => JSON.parse(line))
-    records[1].message.content = [
-      { type: 'text', text: 'Message 1' },
-      { type: 'tool_use', id: 'past-call', name: 'historical_probe', input: {} }
-    ]
-    await writeFile(file, records.map((record) => JSON.stringify(record)).join('\n'))
-    const p = await preview()
-    const [created] = await service.commit('window', p.previewId, [p.items[0].ref])
-    const directory = path.join(root, 'feature.agents.pi.sessions')
-    const manager = SessionManager.open(path.join(directory, (await readdir(directory))[0]), directory)
-    const { model } = scriptedModel([[...textParts('response', 'Continued'), finish('stop')]])
-    const { upstream: port, requests } = gatewayModel(model)
-    const session = await createTestSession({
-      port,
-      sessionManager: manager,
-      builtinTools: [],
-      systemPrompt: dbh.db.select().from(agentTable).where(eq(agentTable.id, 'pi')).get()!.instructions
-    })
-    await session.prompt('Continue this task')
-    expect(requests).toHaveLength(1)
-    expect(requests[0].system).toContain('Keep these instructions')
-    const input = JSON.stringify(requests[0].messages)
-    expect(input.indexOf('Message 0')).toBeLessThan(input.indexOf('Message 1'))
-    expect(input.indexOf('Message 1')).toBeLessThan(input.indexOf('Continue this task'))
-    expect(input).toContain('historical_probe')
-    expect(requests[0].tools).not.toHaveProperty('historical_probe')
-    expect(
-      requests[0].messages.every(
-        (message) => typeof message.content === 'string' || message.content.every((part) => part.type === 'text')
-      )
-    ).toBe(true)
-    expect(created.initialization).toBe('ready')
-  })
   it('stops after a committed session when cancellation arrives', async () => {
     await source('one')
     await source('two')
@@ -1075,42 +875,13 @@ describe('local history atomic import', () => {
     expect(results.map((result) => result.status)).toEqual(['imported', 'unprocessed'])
     expect(counts()).toEqual([1, 2, 1, 3])
   })
-  it('rejects expired previews and keeps initialization failures readable and retryable', async () => {
+  it('rejects expired previews before committing', async () => {
     await source()
     const p = await preview()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(p.expiresAt + 1)
     await expect(service.commit('window', p.previewId, [p.items[0].ref])).rejects.toThrow('preview_expired')
     expect(counts()).toEqual([0, 0, 0, 0])
     clock.mockRestore()
-    const fresh = await preview()
-    vi.spyOn(piSdk, 'loadPiSdk').mockRejectedValueOnce(new Error('disk_unavailable'))
-    const [created] = await service.commit('window', fresh.previewId, [fresh.items[0].ref])
-    expect(created).toMatchObject({ status: 'imported', initialization: 'failed' })
-    expect(agentSessionMessageService.listSessionMessages(created.sessionId!).items).toHaveLength(2)
-    await ensureImportedSessionHistory(created.sessionId!)
-    await ensureImportedSessionHistory(created.sessionId!)
-    expect(getImportedHistoryState(dbh.db, created.sessionId!)!.status).toBe('ready')
-    expect(counts()).toEqual([1, 2, 1, 3])
-  })
-  it('retries initialization from remaining messages after deletion', async () => {
-    await source()
-    const p = await preview()
-    vi.spyOn(piSdk, 'loadPiSdk').mockRejectedValueOnce(new Error('disk_unavailable'))
-    const [created] = await service.commit('window', p.previewId, [p.items[0].ref])
-    const message = agentSessionMessageService.listSessionMessages(created.sessionId!).items[0]
-    application
-      .get('DbService')
-      .withWriteTx((tx) => agentSessionMessageService.deleteSessionMessageTx(tx, created.sessionId!, message.id))
-    await ensureImportedSessionHistory(created.sessionId!)
-    const directory = path.join(root, 'feature.agents.pi.sessions')
-    const context = SessionManager.open(
-      path.join(directory, (await readdir(directory))[0]),
-      directory
-    ).buildSessionContext()
-    expect(JSON.stringify(context.messages)).toContain('Message 0')
-    expect(JSON.stringify(context.messages)).not.toContain('Message 1')
-    expect(getImportedHistoryState(dbh.db, created.sessionId!)!.messageCount).toBe(1)
-    expect(counts()).toEqual([1, 1, 1, 2])
   })
   it('rolls back metadata, messages and workspace when a message-state insert fails', async () => {
     await source()
@@ -1155,22 +926,6 @@ describe('local history atomic import', () => {
     ).toEqual(['existing', 'imported'])
     expect(counts()).toEqual([1, 2, 1, 3])
   })
-  it('rebuilds a missing pristine native file but blocks loss after continuation', async () => {
-    await source()
-    const p = await preview()
-    const [created] = await service.commit('window', p.previewId, [p.items[0].ref])
-    const directory = path.join(root, 'feature.agents.pi.sessions')
-    const file = path.join(directory, (await readdir(directory))[0])
-    await rm(file)
-    await ensureImportedSessionHistory(created.sessionId!)
-    expect(SessionManager.open(file, directory).buildSessionContext().messages).toHaveLength(2)
-    agentSessionMessageService.saveMessage({
-      sessionId: created.sessionId!,
-      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'A later question' }] } }
-    })
-    await rm(file)
-    await expect(ensureImportedSessionHistory(created.sessionId!)).rejects.toThrow('history_unrecoverable')
-  })
 
   it('stores imports without changing the existing database schema', async () => {
     dbh.db
@@ -1199,7 +954,7 @@ describe('local history atomic import', () => {
       { type: 'text', text: 'Existing history' }
     ])
   })
-  it('retains import identity, ownership and initialization state in a database backup', async () => {
+  it('retains import identity and ownership in a database backup', async () => {
     await source()
     const p = await preview()
     const [created] = await service.commit('window', p.previewId, [p.items[0].ref])
@@ -1215,8 +970,7 @@ describe('local history atomic import', () => {
         .prepare('SELECT value FROM app_state WHERE key = ?')
         .get('conversation-import:session:' + created.sessionId) as { value: string }
       expect(JSON.parse(state.value)).toMatchObject({
-        metadata: { source: 'claude-code', originalSessionId: 'source' },
-        initialization: { status: 'ready' }
+        metadata: { source: 'claude-code', originalSessionId: 'source' }
       })
       expect(
         restored

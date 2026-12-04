@@ -203,6 +203,11 @@ export class ProtocolService extends BaseService {
         case 'oauth':
           // Retired OAuth callbacks must never fall through to the renderer broadcast.
           return
+        case 'cherry-cloud':
+          // The sign-in page only returns focus; credentials travel through the loopback callback.
+          if (urlObj.pathname === '/login-complete') application.get('MainWindowService').showMainWindow()
+          else logger.warn('Ignored unknown Cherry Cloud protocol URL', { path: urlObj.pathname })
+          return
       }
 
       // Default branch: deep link with no main-process handler. Fan out to every

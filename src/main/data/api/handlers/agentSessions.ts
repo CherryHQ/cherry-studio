@@ -8,6 +8,7 @@
  * session relation.
  */
 
+import { application } from '@application'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { toDataApiError } from '@shared/data/api/errors'
 import { OrderBatchRequestSchema, OrderRequestSchema } from '@shared/data/api/schemas/_endpointHelpers'
@@ -58,6 +59,9 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
       agentSessionService.getConversationById(params.sessionId)
       const parsed = UpdateAgentSessionSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
+      if (parsed.data.agentId !== undefined && application.isReady()) {
+        return application.get('AgentLifecycleService').reassignSession(params.sessionId, parsed.data)
+      }
       return agentSessionService.update(params.sessionId, parsed.data)
     }
   },

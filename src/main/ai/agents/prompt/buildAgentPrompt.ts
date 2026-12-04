@@ -1,9 +1,11 @@
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
+import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
+import { CONFIG_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
 import { buildAgentConfigInstructions } from './agentConfigInstructions'
@@ -107,7 +109,10 @@ export async function buildAgentPrompt({
     agent.configuration,
     hasAgentInstructions,
     agentDataPath,
-    agent.name
+    agent.name,
+    // The call form differs per runtime (Pi spells the server `cherry_tools`), so name the tool the way
+    // this session can reach it. Without a runtime reference the default spelling is kept.
+    referenceTool ? (referenceTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CONFIG_TOOL_NAME) ?? '`config`') : undefined
   )
 
   const base: AgentPromptBase =

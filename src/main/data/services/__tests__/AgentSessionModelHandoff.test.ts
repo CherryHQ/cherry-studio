@@ -8,6 +8,7 @@ import { agentSessionMessagePartTable, agentSessionMessageTable } from '@data/db
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { resolveAgentSessionRunHistory } from '@data/services/agentSessionRunHistory'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -86,9 +87,15 @@ describe('model-switch handoff persistence and generation', () => {
       name: 'Task',
       workspace: { type: 'user', workspaceId: workspace.id }
     }).id
+    const nativeContext = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId,
+      runtimeKind: 'claude-code',
+      nativeThreadId: 'native-original',
+      status: 'active'
+    })
     agentSessionMessageService.saveMessagesTx(dbh.db, {
       sessionId,
-      runtimeResumeToken: 'native-original',
+      contextId: nativeContext.id,
       messages: [
         { role: 'user', data: { parts: [{ type: 'text', text: 'Finish export.ts' }] }, status: 'success' },
         {
@@ -212,7 +219,7 @@ describe('model-switch handoff persistence and generation', () => {
       status: 'success' as const,
       parentId: user.id,
       pos: 2,
-      data: { ...assistant.data, runtimeAnchor: { checkpoint: 'native-run' } }
+      data: assistant.data
     }
     const first = { ...user, replyId: run.id, pos: 1 }
     const steer = {
@@ -233,7 +240,10 @@ describe('model-switch handoff persistence and generation', () => {
     }
     const secondHandoff = { ...handoff, id: 'handoff-2', parentId: handoff.id, pos: 5 }
     const next = { ...user, id: 'next', replyId: null, parentId: secondHandoff.id, pos: 6 }
-    const history = resolveAgentSessionRunHistory([first, run, steer, handoff, secondHandoff, next])
+    const history = resolveAgentSessionRunHistory(
+      [first, run, steer, handoff, secondHandoff, next],
+      new Map([[run.id, 'native-run']])
+    )
     expect(history.inspect(steer.id)?.edit).toEqual({ kind: 'steer' })
     expect(history.inspect(next.id)?.edit).toMatchObject({
       kind: 'ready',
@@ -241,7 +251,7 @@ describe('model-switch handoff persistence and generation', () => {
         id: run.id,
         role: 'assistant',
         status: 'success',
-        anchor: run.data.runtimeAnchor
+        anchor: 'native-run'
       }
     })
   })
