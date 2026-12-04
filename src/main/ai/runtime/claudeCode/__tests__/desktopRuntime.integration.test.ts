@@ -1800,7 +1800,8 @@ async function gateWire() {
   cleanups.push(async () => {
     wire.exit()
   })
-  await connection.send(test.input('Gate failure'))
+  const gateInput = test.input('Gate failure')
+  await connection.send(gateInput)
   await expect.poll(() => wire.inputs.length).toBe(1)
   const context = sessionContexts(test.sessionId).find((context) => context.nativeThreadId)!
   const fail = () => {
@@ -1811,7 +1812,7 @@ async function gateWire() {
     const hold = holdResultControls(connection)
     return { paused: hold.paused, resume: hold.resume, spy: { mockRestore: hold.restore } }
   }
-  return { test, wire, connection, context, fail, pause }
+  return { test, wire, connection, context, anchor: gateInput.message.id, fail, pause }
 }
 const gateDelay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 it('GATE no EOF has bounded terminal and closed queue', async () => {
@@ -1875,6 +1876,8 @@ it('GATE native error result while process failure latched is a single terminal'
       usage: {
         input_tokens: 1,
         output_tokens: 0,
+        output_tokens_details: { thinking_tokens: 0 },
+        fallback_credit: null,
         cache_creation_input_tokens: 0,
         cache_read_input_tokens: 0,
         cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
@@ -2100,7 +2103,7 @@ it('terminates a placed model-backed slash reply exactly once when the process e
     g.connection as unknown as {
       runSlashCommand(name: string, args: string, requestId: string, branchHead: string): Promise<unknown>
     }
-  ).runSlashCommand('review', '', requestId, g.context.anchorMessageId!)
+  ).runSlashCommand('review', '', requestId, g.anchor)
   const commandResult = command.catch((error) => error)
   await expect.poll(() => g.wire.inputs.length).toBe(2)
   g.wire.send({
