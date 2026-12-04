@@ -106,19 +106,25 @@ test('launchpad, sidebar and device connections reach the gateway', async ({ mai
   await expect(
     uiLocator(page, 'settings.content').getByRole('heading', { name: uiLocale['deviceConnections.title'], exact: true })
   ).toBeVisible()
-  // The gateway action only exists on the connect step.
+  // #26393 puts connection setup on the connect step and lets the LAN card start the gateway itself.
   await uiLocator(page, 'settings.content')
     .getByRole('button', { name: uiLocale['deviceConnections.guide.continue'] })
     .click()
-  // Direct (gateway) settings moved behind the relay card's Customize > LAN / VPN accordion.
   await uiLocator(page, 'settings.content')
-    .getByRole('button', { name: uiLocale['deviceConnections.relay.customize'], exact: true })
+    .getByRole('combobox', { name: uiLocale['deviceConnections.relay.method'], exact: true })
     .click()
+  await page.getByRole('option', { name: uiLocale['deviceConnections.relay.customize'], exact: true }).click()
   await uiLocator(page, 'settings.content')
-    .getByRole('button', { name: uiLocale['deviceConnections.lan.title'], exact: true })
+    .getByRole('radio', { name: uiLocale['deviceConnections.lan.title'], exact: true })
     .click()
-  await uiLocator(page, 'settings.content')
-    .getByRole('button', { name: uiLocale['deviceConnections.gateway.openSettings'] })
+  await expect(
+    uiLocator(page, 'settings.content').getByRole('button', {
+      name: uiLocale['deviceConnections.lan.enable'],
+      exact: true
+    })
+  ).toBeVisible()
+  await uiLocator(page, 'settings.navigation')
+    .getByRole('button', { name: uiLocale['apiGateway.title'], exact: true })
     .click()
   await expect(settingsPanel).toBeVisible()
   await expect(settingsPanel.getByText(uiLocale['apiGateway.status.stopped'], { exact: true })).toBeVisible()
