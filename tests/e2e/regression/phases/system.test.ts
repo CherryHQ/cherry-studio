@@ -236,6 +236,9 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     await screenshot('MP-141 mobile download guide')
     await continueButton().click()
     await expect(page.getByRole('button', { name: 'Download mobile app', exact: true })).toBeVisible()
+    // Direct connections moved behind the relay card's Customize > LAN / VPN accordion.
+    await page.getByRole('button', { name: 'Customize', exact: true }).click()
+    await page.getByRole('button', { name: 'LAN / VPN connection', exact: true }).click()
     await expect(
       settings()
         .getByText('Start the gateway in Unified Gateway settings before allowing network access.', { exact: true })
@@ -247,6 +250,8 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     await page.getByRole('button', { name: 'Start', exact: true }).click()
     await expect(settings().getByText('Running', { exact: true })).toBeVisible()
     await openSettingsSection(page, 'Device Connections')
+    await page.getByRole('button', { name: 'Customize', exact: true }).click()
+    await page.getByRole('button', { name: 'LAN / VPN connection', exact: true }).click()
     await page.getByRole('button', { name: 'Allow network access', exact: true }).click()
     await expect(settings().getByText('Network access is allowed', { exact: true })).toBeVisible()
     await expect(
