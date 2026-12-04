@@ -21,6 +21,88 @@ const pluginDescriptorSummarySchema = z.object({
   lastError: z.string().optional()
 })
 
+export const pluginDisplayMetadataSchema = z.object({
+  displayName: z.string(),
+  shortDescription: z.string().optional(),
+  longDescription: z.string().optional(),
+  developerName: z.string().optional(),
+  category: z.string().optional(),
+  capabilities: z.array(z.string()).optional(),
+  websiteUrl: z.string().optional(),
+  privacyPolicyUrl: z.string().optional(),
+  termsOfServiceUrl: z.string().optional(),
+  starterPrompts: z.array(z.string()).optional(),
+  brandColor: z.string().optional(),
+  logoDataUrl: z.string().optional(),
+  homepage: z.string().optional(),
+  repository: z.string().optional(),
+  license: z.string().optional(),
+  keywords: z.array(z.string()).optional()
+})
+
+export const pluginSkillSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+  relativeDir: z.string()
+})
+
+export const pluginMcpServerSummarySchema = z.object({
+  key: z.string(),
+  name: z.string(),
+  type: z.enum(['stdio', 'sse', 'streamableHttp']),
+  command: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  baseUrl: z.string().optional(),
+  sourceFile: z.string()
+})
+
+export const pluginDiagnosticSchema = z.object({
+  level: z.enum(['warning', 'error']),
+  code: z.string(),
+  message: z.string(),
+  path: z.string().optional()
+})
+
+export const pluginCatalogItemSchema = pluginDescriptorSummarySchema.extend({
+  source: z.enum(['builtin', 'remote', 'local', 'archive']),
+  sourceUrl: z.string().nullable().optional(),
+  manifestSource: z.string().optional(),
+  display: pluginDisplayMetadataSchema,
+  skills: z.array(pluginSkillSummarySchema),
+  mcpServers: z.array(pluginMcpServerSummarySchema),
+  diagnostics: z.array(pluginDiagnosticSchema).optional(),
+  installedAt: z.number().optional(),
+  updatedAt: z.number().optional()
+})
+
+export const pluginInstallSourceInputSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('url'), target: z.string().min(1).max(2048) }).strict(),
+  z.object({ kind: z.literal('local_dir'), target: z.string().min(1).max(4096) }).strict(),
+  z.object({ kind: z.literal('zip'), target: z.string().min(1).max(4096) }).strict()
+])
+
+export const pluginInstallPreviewSchema = z.object({
+  previewId: z.string(),
+  pluginId: z.string(),
+  name: z.string(),
+  version: z.string(),
+  digest: z.string(),
+  source: z.enum(['remote', 'local', 'archive']),
+  sourceUrl: z.string().nullable(),
+  manifestSource: z.string(),
+  isUpgrade: z.boolean(),
+  existingVersion: z.string().nullable(),
+  display: pluginDisplayMetadataSchema,
+  skills: z.array(pluginSkillSummarySchema),
+  mcpServers: z.array(pluginMcpServerSummarySchema),
+  diagnostics: z.array(pluginDiagnosticSchema)
+})
+
+export type PluginCatalogItem = z.infer<typeof pluginCatalogItemSchema>
+export type PluginInstallPreview = z.infer<typeof pluginInstallPreviewSchema>
+export type PluginInstallSourceRequest = z.infer<typeof pluginInstallSourceInputSchema>
+
 export const pluginRequestSchemas = {
   'plugin.rpc.call': defineRoute({
     input: z
@@ -44,6 +126,10 @@ export const pluginRequestSchemas = {
     input: z.void(),
     output: z.array(pluginDescriptorSummarySchema)
   }),
+  'plugin.catalog': defineRoute({
+    input: z.void(),
+    output: z.array(pluginCatalogItemSchema)
+  }),
   'plugin.set_enabled': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128), enabled: z.boolean() }).strict(),
     output: pluginDescriptorSummarySchema
@@ -59,6 +145,22 @@ export const pluginRequestSchemas = {
         includeSecrets: z.boolean().optional()
       })
       .strict(),
+    output: z.void()
+  }),
+  'plugin.install.preview': defineRoute({
+    input: pluginInstallSourceInputSchema,
+    output: pluginInstallPreviewSchema
+  }),
+  'plugin.install.confirm': defineRoute({
+    input: z.object({ previewId: z.string().min(1).max(128) }).strict(),
+    output: pluginCatalogItemSchema
+  }),
+  'plugin.install.cancel': defineRoute({
+    input: z.object({ previewId: z.string().min(1).max(128) }).strict(),
+    output: z.void()
+  }),
+  'plugin.uninstall': defineRoute({
+    input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
     output: z.void()
   }),
   'plugin.settings.get': defineRoute({

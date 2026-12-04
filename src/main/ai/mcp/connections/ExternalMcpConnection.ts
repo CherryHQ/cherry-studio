@@ -220,12 +220,13 @@ export async function createExternalMcpConnection({
     Object.assign(serverEnv, launch.env, getBuiltinAutoInstallEnv(server))
     if (launch.command.includes('bun')) removeEnvProxy(loginShellEnv)
 
+    const cwd = server.cwd || server.dxtPath
     const parameters: StdioServerParameters = {
       command: launch.command,
       args: launch.args,
       env: buildStdioEnvironment(loginShellEnv, serverEnv),
       stderr: 'pipe',
-      ...(server.dxtPath ? { cwd: server.dxtPath } : {})
+      ...(cwd ? { cwd } : {})
     }
     const transport = new StdioClientTransport(parameters)
     transport.stderr?.on('data', (data) => log.stdio(data.toString().trim()))

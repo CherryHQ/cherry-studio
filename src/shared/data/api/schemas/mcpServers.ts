@@ -21,6 +21,7 @@ const MCP_SERVER_MUTABLE_FIELDS = {
   description: true,
   baseUrl: true,
   command: true,
+  cwd: true,
   registryUrl: true,
   args: true,
   env: true,
@@ -43,6 +44,7 @@ const MCP_SERVER_MUTABLE_FIELDS = {
   sortOrder: true,
   isActive: true,
   installSource: true,
+  sourcePluginId: true,
   isTrusted: true,
   trustedAt: true,
   installedAt: true
