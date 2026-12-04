@@ -27,9 +27,8 @@ This information helps ensure that core features work properly, securely, and ac
 
 To continue improving the product experience, we collect the following information under the same conditions:
 
-1. Feature usage: how often each feature is used, the outcome (success or failure and the type of failure), and the time taken. This includes interactions such as page views and time spent on pages, clicks, keyboard shortcuts, and changes to settings. For settings that accept text, we record only whether the setting changed.
-2. Model usage: model service type, model name, and token usage.
-3. Errors and crashes: error logs, crash stack traces, and similar information generated while the Software is running, used to troubleshoot issues and improve stability. For native crashes, the diagnostic report may also include a crash dump.
+1. Model usage: model service type, model name, and token usage.
+2. Errors and crashes: error logs, crash stack traces, and similar information generated while the Software is running, used to troubleshoot issues and improve stability. For native crashes, the diagnostic report may also include a crash dump.
 
 This information does not include your conversation content, API keys, knowledge base content, or text you enter.
 

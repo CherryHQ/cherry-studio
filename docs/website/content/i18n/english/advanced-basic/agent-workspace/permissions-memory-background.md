@@ -5,7 +5,7 @@ icon: shield-halved
 
 Agents can perform file, terminal, and network operations, and can also invoke sub-agents and background tasks. Permissions determine "whether to ask first," memory determines "whether it will still know next time," and the status panel on the right tells you "what is happening now."
 
-<figure><img src="../../../../assets/82ac06f29f62ff95d5863bbe.webp" alt="The Permission mode dropdown in Edit Agent with Ask Before Acting, Plan Only, Auto-accept Edits, Approve for Me and Full Access"><figcaption><p>For daily use, start with Ask Before Acting; use Plan Only when you want to review the approach first, and use Full Access only for tasks with clear boundaries that are recoverable. </p></figcaption></figure>
+<figure><img src="../../../../assets/82ac06f29f62ff95d5863bbe.webp" alt="The Permission mode dropdown in Edit Agent with Ask Before Acting, Plan Mode, Auto-accept Edits, Approve for Me and Full Access"><figcaption><p>For daily use, start with Ask Before Acting; use Plan Mode when you want to review the approach first, and use Full Access only for tasks with clear boundaries that are recoverable. </p></figcaption></figure>
 
 ### Permission Modes
 
@@ -14,10 +14,10 @@ Agents can perform file, terminal, and network operations, and can also invoke s
 | **Ask Before Acting** | Asks before editing files or running commands | Default starting point, real project directories | Frequent confirmations for many operations, but easiest to control |
 | **Auto-accept Edits** | Edits files freely, asks before running commands | Document organization, recoverable code changes | Confirm working directory and version control status first |
 | **Approve for Me** | Runs ordinary commands; asks for each risky or incompletely parsed invocation | Clear, recoverable tasks | No first-use Shell grant; risky commands ask again each time |
-| **Plan Only** | Plans without editing files; only read-only or vetted commands run | Solution review, pre-release audit | Suitable for reviewing the plan before execution |
+| **Plan Mode** | Plans without editing files; only read-only or vetted commands run | Solution review, pre-release audit | Suitable for reviewing the plan before execution |
 | **Full Access** | Skips bypassable approvals | Isolated, trusted, recoverable environments | May delete files or access the network, highest risk |
 
-Detected system or global package installs require approval and a live responder outside **Full Access**; **Plan Only** still blocks installation. **Full Access** permits unattended installs, but direct `mise` mutations remain blocked in every mode.
+Detected system or global package installs require approval and a live responder outside **Full Access**; **Plan Mode** still blocks installation. **Full Access** permits unattended installs, but direct `mise` mutations remain blocked in every mode.
 
 **Approve for Me** distinguishes commands from ordinary text: `git status` runs automatically, `git reset --hard` asks for this invocation, and the text in `echo 'git reset --hard'` is not treated as a Git command. Composite commands are checked as a whole; no part starts before approval. “Allow this invocation” does not authorize later commands. The card shows the origin, child-task link, full command, working directory and matching reasons.
 
@@ -25,7 +25,7 @@ Subagents use their root conversation's current permission mode. Background task
 
 Auto approval reduces interruptions; it is not operating-system isolation or proof of safety. Unmatched programs, scripts, aliases, Git hooks and ambient configuration can still delete data or perform other actions. Shell access is not contained within the working directory.
 
-The available modes depend on the runtime mode: Pi does not provide **Plan Only**, and new Pi Agents default to **Approve for Me**; **Claude Agent** provides all five modes.
+The available modes depend on the runtime mode: Pi does not provide **Plan Mode**, and new Pi Agents default to **Approve for Me**; **Claude Agent** provides all five modes.
 
 Configuration path: Left navigation **Work** → Agent menu → **Edit** → **Basic** → **Permission mode**.
 

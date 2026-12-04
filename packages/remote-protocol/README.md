@@ -25,7 +25,11 @@ for atomic recovery; their weakly held cache entries disappear with those object
 `connection.hello.connectionEndpointsVersion: 1` advertises `connection.endpoints`.
 The request names an already approved domain; the desktop rechecks its current grant
 before and after preparing the response. The result contains the desktop identity and
-at most 32 direct endpoints, with no invitation or VPN credentials. Clients pin the
+at most 32 direct endpoints plus optional `relay: { origin, targetId } | null`, with no
+invitation, Relay host key or VPN credentials. An omitted Relay field preserves the saved
+value when talking to an older peer; explicit null clears it. QR v4 carries direct endpoints
+and/or a Relay address; v2/v3 remain accepted. Relay origins are canonical HTTPS origins,
+without credentials, paths, queries or fragments. Clients pin the
 identity, keep suggestions ephemeral, and persist only explicitly verified selections.
 Peers without this optional capability retain existing pairing and manual-address flows.
 
@@ -45,10 +49,10 @@ versioned reason vocabulary without rewriting bytes used by checkpoint digests.
 
 ## Interaction and workspace additions
 
-- Interaction summaries may declare `kind: question`; full questions stay in the versioned input
-  resource and use `questionInputSchema`. Responses are explicit approve, deny-with-optional-reason,
-  or answer-with-question-keyed-values. Validate completeness against the current interaction at
-  the host; the schema validates shape and bounds. Question text keys must be unique.
+- Interaction summaries may declare `kind: question`. Legacy clients use `questionInputSchema`
+  to read questions from the versioned input resource and can send approve, deny with an
+  optional reason, or answer with question-keyed values. The host validates completeness
+  against the current interaction. Question text keys must be unique.
 - Workspace catalogs advertise `systemWorkspace`; creation accepts an explicit system or registered
   selection. The host owns directory resolution and returns the real workspace ID and kind.
 - Legacy plain `decision` and `workspaceId` mutations remain accepted, including journal recovery.
@@ -60,6 +64,36 @@ versioned reason vocabulary without rewriting bytes used by checkpoint digests.
 Agent catalogs optionally include `emoji` (nonempty Unicode text, at most 64 UTF-16 units).
 It is display metadata, not a file path or URL. Omission remains compatible with older hosts;
 clients keep their normal fallback. Image transfer is outside this field's contract.
+
+### Declarative interaction forms
+
+Desktop advertises `agentInteractionFormsVersion: 1` on `connection.hello`. Live events and
+checkpoints carry the compact `toolName` and `hasForm` summary fields. Fetch a pending
+interaction through `agent.interactions.get` to read its `form`; `agent.interactions.list`
+returns compact entries with `hasForm` and `inputDigest` to stay within page byte budgets.
+It is either an inline `InteractionForm` or `{ ref: ContentRef }`. For a reference, read all
+pages of `agent.content.read` using its content ID and revision, verify the length and SHA-256,
+then decode the UTF-8 JSON. The existing `input` field still carries the legacy tool input.
+
+Render notices, preview blocks, fields, and actions in their supplied order. A stepper's
+`steps` associate field IDs with each step. Use `labelKey` and any `labelParams` for known
+translations, with `label` as fallback. Submit the form's `dismissActionId` when dismissal
+is supported. `always` actions can run with empty or incomplete fields. `validate-required`
+actions require the current form's required values and constraints to pass on Desktop.
+
+Use `{ kind: 'submit', actionId, values? }` with the interaction's revision, execution ID,
+and input digest. Field keys come from `fields[].id`. Text, numbers, and booleans use JSON
+primitives. A single select uses an option value and a multiple select uses an array of
+option values. A select with custom text also accepts `{ selected: string[], text?: string }`.
+In `note` mode, text supplements selected options or supplies an answer by itself. In
+`fallback` mode, text supplies an alternative to a selection. Send displayed defaults as
+field values when accepting them.
+
+Desktop verifies that the action belongs to the pending interaction and maps it to the
+runtime's decision. Unknown actions, invalid values, and stale interaction preconditions
+return a rejected command receipt with `CONFLICT`. Retrying a command ID with a changed
+action or field value conflicts with its recorded identity. When the capability or form is
+absent, clients can use the existing approval and question responses.
 
 ### Choosing a model at Session creation
 

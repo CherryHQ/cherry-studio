@@ -440,7 +440,7 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
     })
 
   const createImageModel = (modelId: string, settings: OpenAIProviderSettings = {}) => {
-    if (isGoogleImageModel(modelId)) {
+    if (endpointType === 'gemini' || isGoogleImageModel(modelId)) {
       const googleProvider = createGoogleGenerativeAI({
         apiKey: resolveApiKey(options),
         baseURL: geminiBaseURL,

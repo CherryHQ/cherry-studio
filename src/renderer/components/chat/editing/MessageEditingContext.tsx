@@ -27,26 +27,50 @@ interface MessageEditingContextType {
 
 const MessageEditingContext = createContext<MessageEditingContextType | null>(null)
 
-export function MessageEditingProvider({ children }: { children: ReactNode }) {
+const IDLE_MESSAGE_EDITING_CONTEXT: MessageEditingContextType = {
+  editingMessageId: null,
+  editingMessage: null,
+  startEditing: () => {},
+  cancelEditing: () => {},
+  stopEditing: () => {}
+}
+
+export function MessageEditingProvider({ children, scopeKey }: { children: ReactNode; scopeKey?: string }) {
   const parent = use(MessageEditingContext)
-  const [editingMessage, setEditingMessage] = useState<EditingMessageSnapshot | null>(null)
+  const [prevScopeKey, setPrevScopeKey] = useState(scopeKey)
+  const [editingState, setEditingState] = useState<{
+    scopeKey?: string
+    snapshot: EditingMessageSnapshot
+  } | null>(null)
   const editingSessionIdRef = useRef(0)
+  const scopeKeyRef = useRef(scopeKey)
+  scopeKeyRef.current = scopeKey
+  if (prevScopeKey !== scopeKey) {
+    setPrevScopeKey(scopeKey)
+    if (editingState !== null) {
+      setEditingState(null)
+    }
+  }
+  const editingMessage = editingState && editingState.scopeKey === scopeKey ? editingState.snapshot : null
 
   const startEditing = useCallback(
     (message: MessageListItem, parts: CherryMessagePart[], options?: { lockedMentionedModels?: Model[] }) => {
       editingSessionIdRef.current += 1
-      setEditingMessage({
-        message,
-        parts,
-        lockedMentionedModels: options?.lockedMentionedModels,
-        editingSessionId: editingSessionIdRef.current
+      setEditingState({
+        scopeKey: scopeKeyRef.current,
+        snapshot: {
+          message,
+          parts,
+          lockedMentionedModels: options?.lockedMentionedModels,
+          editingSessionId: editingSessionIdRef.current
+        }
       })
     },
     []
   )
 
   const stopEditing = useCallback(() => {
-    setEditingMessage(null)
+    setEditingState(null)
   }, [])
 
   const value = useMemo<MessageEditingContextType>(
@@ -63,6 +87,15 @@ export function MessageEditingProvider({ children }: { children: ReactNode }) {
   if (parent) return <>{children}</>
 
   return <MessageEditingContext value={value}>{children}</MessageEditingContext>
+}
+
+export function MessageEditingSlotBoundary({ active, children }: { active: boolean; children: ReactNode }) {
+  const parent = use(MessageEditingContext)
+  return (
+    <MessageEditingContext value={active ? (parent ?? IDLE_MESSAGE_EDITING_CONTEXT) : IDLE_MESSAGE_EDITING_CONTEXT}>
+      {children}
+    </MessageEditingContext>
+  )
 }
 
 export function useMessageEditing() {

@@ -17,9 +17,9 @@ import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { useTabInputFocus } from '@renderer/hooks/tab'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
-import { getAppEdition } from '@renderer/utils/appEdition'
 import {
   getComposerShortcutLabel,
   matchesComposerShortcut,
@@ -71,7 +71,8 @@ function cloneTransfer(source: DataTransfer | null): DataTransfer | undefined {
 
 function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const { t } = useTranslation()
-  const showAiDisclaimer = props.showAiDisclaimer && getAppEdition() === 'cn'
+  const edition = useAppEdition()
+  const showAiDisclaimer = props.showAiDisclaimer && edition === 'cn'
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const selectionRef = useRef({ start: props.text.length, end: props.text.length })
   const intentRef = useRef<ComposerDeferredIntent>({})
@@ -243,10 +244,12 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       focus: focusTextarea,
       onTextChange: updateText,
       appendText: () => false,
-      replaceDraft: (draft) => {
+      replaceDraft: (draft, options) => {
         selectionRef.current = { start: draft.text.length, end: draft.text.length }
-        props.onTextChange(draft.text)
-        updateTokens(draft.tokens)
+        if (options?.emitUpdate !== false) {
+          props.onTextChange(draft.text)
+          updateTokens(draft.tokens)
+        }
         return true
       },
       toggleExpanded: (expanded) => props.onExpandedChange(expanded ?? !props.isExpanded),
