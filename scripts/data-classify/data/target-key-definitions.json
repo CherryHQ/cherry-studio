@@ -1307,6 +1307,27 @@
       "description": "User-configurable Cherry reasoning-effort tier to provider-native effort mappings with global/provider/model inheritance (#20961)"
     },
     {
+      "targetKey": "feature.remote_access.relay_enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Enable outbound Relay connections independently of the LAN listener."
+    },
+    {
+      "targetKey": "feature.remote_access.relay_origin",
+      "type": "string",
+      "defaultValue": "",
+      "status": "classified",
+      "description": "Explicit HTTPS origin of the Relay service; contains no credentials."
+    },
+    {
+      "targetKey": "feature.remote_access.relay_mode",
+      "type": "PreferenceTypes.RemoteRelayMode",
+      "defaultValue": "auto",
+      "status": "classified",
+      "description": "Official or self-hosted Relay. Auto preserves an existing custom origin and otherwise uses Official."
+    },
+    {
       "targetKey": "feature.remote_access.advertised_endpoint",
       "type": "PreferenceTypes.AdvertisedRemoteEndpoint",
       "defaultValue": "VALUE: null",
@@ -1632,6 +1653,20 @@
       },
       "status": "classified",
       "description": "Independent conversation list sorting"
+    },
+    {
+      "targetKey": "chat.narrow_mode.resizable",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Allow dragging conversation edges to resize centered column width when wide layout mode is off"
+    },
+    {
+      "targetKey": "chat.input.context_usage_format",
+      "type": "PreferenceTypes.ContextUsageDisplayFormat",
+      "defaultValue": "compact",
+      "status": "classified",
+      "description": "Display format for token counts in composer context usage indicator"
     }
   ]
 }

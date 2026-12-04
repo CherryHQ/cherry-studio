@@ -1,5 +1,5 @@
 import { History, Search, Zap } from 'lucide-react'
-import type { FocusEvent, MouseEvent } from 'react'
+import { type FocusEvent, type MouseEvent, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Input, ScrollArea } from '@cherrystudio/ui'
@@ -9,24 +9,55 @@ import { useRecallQuery, useRecallResult } from './RecallTestProvider'
 
 const RecallSearchBar = () => {
   const { t } = useTranslation()
+  const queryInputRef = useRef<HTMLInputElement>(null)
+  const searchGroupRef = useRef<HTMLDivElement>(null)
   const {
     state: { query, historyItems, isHistoryOpen },
-    actions: { setQuery, setHistoryOpen, runSearch }
+    actions: { setQuery, setHistoryOpen, runSearch, selectHistory }
   } = useRecallQuery()
   const {
     state: { isSearching }
   } = useRecallResult()
   const canSearch = query.trim().length > 0 && !isSearching
   const hasHistory = historyItems.length > 0
+  const isHistoryVisible = hasHistory && isHistoryOpen
 
-  const closeHistoryOnInputBlur = (event: FocusEvent<HTMLInputElement>) => {
-    const nextFocusedElement = event.relatedTarget
+  useEffect(() => {
+    const group = searchGroupRef.current
+    if (!isHistoryVisible || !group) return
+    const { ownerDocument } = group
+    const ownerWindow = ownerDocument.defaultView
+    if (!ownerWindow) return
 
-    if (nextFocusedElement instanceof HTMLElement && nextFocusedElement.closest('[data-recall-history]')) {
-      return
+    const dismissHistoryOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (!event.composedPath().includes(group)) return
+      // Keep the IME default action while preventing the drawer from closing.
+      // oxlint-disable-next-line no-deprecated
+      if (event.isComposing || event.keyCode === 229) {
+        event.stopPropagation()
+        return
+      }
+
+      event.preventDefault()
+      event.stopPropagation()
+      const input = queryInputRef.current
+      if (input && input !== ownerDocument.activeElement) input.focus()
+      setHistoryOpen(false)
     }
 
-    setHistoryOpen(false)
+    ownerWindow.addEventListener('keydown', dismissHistoryOnEscape, { capture: true })
+    return () => ownerWindow.removeEventListener('keydown', dismissHistoryOnEscape, { capture: true })
+  }, [isHistoryVisible, setHistoryOpen])
+
+  const closeHistoryOnFocusLeave = (event: FocusEvent<HTMLDivElement>) => {
+    const group = event.currentTarget
+    if (group.contains(event.relatedTarget)) return
+
+    // Let the next control receive focus before unmounting the focused history button.
+    requestAnimationFrame(() => {
+      if (!group.contains(group.ownerDocument.activeElement)) setHistoryOpen(false)
+    })
   }
 
   const keepInputFocus = (event: MouseEvent) => {
@@ -39,14 +70,21 @@ const RecallSearchBar = () => {
           clipped by the panel's `overflow-x-hidden` ancestor (and overlapped by the open
           history dropdown), leaving the lower/right edge incomplete. Drawing it inset keeps
           the whole focus border within the wrapper, so it always renders fully. */}
-      <div className="relative flex flex-1 items-center gap-1.5 rounded-lg border border-border-subtle bg-transparent px-2.5 py-1.25 transition-all focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/50 focus-within:ring-inset">
+      <div
+        ref={searchGroupRef}
+        className="relative flex flex-1 items-center gap-1.5 rounded-lg border border-border-subtle bg-transparent px-2.5 py-1.25 transition-all focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/50 focus-within:ring-inset"
+        onBlur={closeHistoryOnFocusLeave}>
         <Search className="size-3.5 shrink-0 text-foreground-tertiary" />
         <Input
+          ref={queryInputRef}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onFocus={() => setHistoryOpen(hasHistory)}
-          onBlur={closeHistoryOnInputBlur}
           onKeyDown={(event) => {
+            // Some browsers only identify IME keydowns by key code 229.
+            // oxlint-disable-next-line no-deprecated
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
+
             if (event.key === 'Enter' && canSearch) {
               runSearch()
               setHistoryOpen(false)
@@ -71,15 +109,21 @@ const RecallSearchBar = () => {
           </Button>
         ) : null}
 
-        {hasHistory && isHistoryOpen ? (
-          <ScrollArea
-            type="auto"
+        {isHistoryVisible ? (
+          <div
             data-recall-history
-            className="absolute top-full right-0 left-0 z-300 mt-1 max-h-45 rounded-lg border border-border bg-popover shadow-lg"
-            contentProps={{ className: 'p-1' }}
+            className="absolute top-full right-0 left-0 z-300 mt-1 rounded-lg border border-border bg-popover shadow-lg"
             onMouseDown={keepInputFocus}>
-            <RecallHistoryList />
-          </ScrollArea>
+            <ScrollArea type="auto" className="max-h-45" contentProps={{ className: 'p-1' }}>
+              <RecallHistoryList
+                onSelect={(item) => {
+                  // Focusing the input can open history, so restore focus before selecting the item closes it.
+                  queryInputRef.current?.focus()
+                  selectHistory(item)
+                }}
+              />
+            </ScrollArea>
+          </div>
         ) : null}
       </div>
 

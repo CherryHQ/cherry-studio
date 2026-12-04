@@ -12,6 +12,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { AgentSessionPartInvariantError } from '@data/services/agentSessionMessageTree'
 import { prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode'
 import { ClaudeCodeSessionStateService } from '@main/ai/runtime/claudeCode/ClaudeCodeSessionStateService'
@@ -26,6 +27,11 @@ import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY } from '@shared/ai/agentSessionApiRetry'
+import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
+import {
+  AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY,
+  type AgentSessionSlashCommand
+} from '@shared/ai/agentSessionSlashCommands'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { AsyncEventQueue } from '@shared/utils/async'
 
@@ -43,7 +49,8 @@ async function fixture(
   retainOnStop = false,
   agentType: 'pi' | 'pi-durable' | 'claude-code' = 'pi',
   lastPos = 0,
-  onPartAppend: Parameters<typeof pipeMessageStream>[5] = () => {}
+  onPartAppend: Parameters<typeof pipeMessageStream>[5] = () => {},
+  retainWhileIdle = true
 ) {
   dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
   dbh.db
@@ -143,7 +150,7 @@ async function fixture(
           closed.resolve()
         },
         reconcile: async () => 'current',
-        retainWhileIdle: true,
+        retainWhileIdle,
         retainOnStop,
         ...(interrupt && { interrupt: () => interrupt(emit) })
       }
@@ -311,6 +318,46 @@ it('keeps SDK backoff through an empty projection and clears it when the reply r
   expect(cache.getShared(key)?.status).toBe('retrying')
   await f.project([reply([{ type: 'text', text: 'First resumed', state: 'streaming' }])])
   expect(cache.getShared(key)?.status).toBe('idle')
+})
+
+it('keeps a completed goal and its controls after the native connection idles out', async () => {
+  MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { close: async () => {} })
+  const f = await fixture(undefined, false, 'pi', 0, undefined, false)
+  const cache = application.get('CacheService')
+  const goalKey = AGENT_SESSION_GOAL_CACHE_KEY('root')
+  const commandsKey = AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('root')
+  const status = { id: 'goal', objective: 'Verify the release', phase: 'complete', canResume: false } as const
+  const command = {
+    name: 'goal',
+    description: 'Manage goal',
+    argumentHint: '',
+    builtin: true,
+    goalStatus: true,
+    subcommands: ['clear']
+  } satisfies AgentSessionSlashCommand
+  await f.emit({ type: 'goal-status', status })
+  await f.emit({
+    type: 'supported-commands',
+    commands: [command, { name: 'skill:release', description: 'Release', argumentHint: '' }]
+  })
+  expect(cache.getShared(goalKey)).toEqual({ contextId: f.context.id, status })
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await f.emit({ type: 'turn-complete' })
+    const result: StreamDoneResult = { status: 'success', finalMessage: (await f.done).finalMessage }
+    for (const listener of f.handle.listeners) await listener.onDone(result)
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+    expect(f.connections.closed).toBe(1)
+    expect(cache.getShared(goalKey)).toEqual({ contextId: f.context.id, status })
+    expect(cache.getShared(commandsKey)).toEqual([command])
+
+    await f.service.closeSessionForArchive('root')
+    expect(cache.getShared(goalKey)).toBeFalsy()
+    expect(cache.getShared(commandsKey) ?? []).toEqual([])
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it.each(['claude-code', 'pi', 'pi-durable'] as const)(
@@ -1778,4 +1825,68 @@ it('keeps a late child tool flow on its originating reply during the next turn',
   await f.emit({ type: 'turn-complete' })
   expect((await done).finalMessage?.parts).toEqual(text('', 'Foreground').parts)
   expect(messages.getSessionMessage('root', f.reply.id).data.parts).toEqual([tool, ...text('', 'Child finished').parts])
+})
+
+it('preserves errorSource: "local" from a real PersistenceListener failure through report-delivery-failure broadcast', async () => {
+  const broadcasts: Array<{ topicId: string; error: unknown }> = []
+  let workTurn: StartRuntimeTurnInput | undefined
+  MockApplicationUtils.setService('AiStreamManager', {
+    broadcastTopicError: (topicId: string, _modelId: unknown, error: unknown) => {
+      broadcasts.push({ topicId, error })
+    },
+    startRuntimeTurn: (input: StartRuntimeTurnInput) => {
+      workTurn = input
+    },
+    suspendUnadmittedRuntimeTurn: async () => {},
+    resumeUnadmittedRuntimeTurn: () => {}
+  })
+
+  const f = await fixture(undefined, false, 'pi-durable')
+  await settleFirstTurn(f)
+  await f.emit({ type: 'autonomous-turn-state', state: 'started', origin: { kind: 'background-work' } })
+  await expect.poll(() => workTurn).toBeDefined()
+
+  const workRuntime = workTurn!.request.runtime
+  if (workRuntime?.kind !== 'agent-session') throw new Error('Expected agent-session work turn')
+  const workSource = f.service.openTurnStream({
+    sessionId: 'root',
+    turnId: workRuntime.turnId,
+    signal: workTurn!.abortController!.signal
+  })
+  if (workSource.kind !== 'messages') throw new Error('Expected work message stream')
+  const workMessageId = workTurn!.request.messageId!
+  const workDone = pipeMessageStream(
+    workSource,
+    workTurn!.abortController!.signal,
+    { id: workMessageId, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+
+  await f.project([text('work-msg', 'Work output')])
+  await f.emit({ type: 'turn-complete' })
+  const finished = await workDone
+
+  using saveSpy = vi.spyOn(messages, 'saveMessage').mockImplementationOnce(() => {
+    throw new AgentSessionPartInvariantError('duplicate-part-id', {
+      sessionId: 'root',
+      messageId: workMessageId,
+      partId: 'dup-part-1'
+    })
+  })
+  await expect(
+    workTurn!.listeners[0].onDone({ status: 'success', finalMessage: finished.finalMessage })
+  ).rejects.toThrow('Terminal persistence failed')
+  expect(saveSpy).toHaveBeenCalledTimes(1)
+
+  expect(broadcasts).toHaveLength(1)
+  expect(broadcasts[0]).toMatchObject({
+    topicId: 'agent-session:root',
+    error: expect.objectContaining({
+      name: 'AgentSessionPartInvariantError',
+      errorSource: 'local',
+      message: expect.stringContaining('dup-part-1')
+    })
+  })
 })

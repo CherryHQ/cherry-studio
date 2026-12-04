@@ -59,7 +59,7 @@ it('delivers committed compaction entries before completion and preserves a late
   expect(appended).toBeGreaterThanOrEqual(0)
   expect(appended).toBeLessThan(events.findIndex((event) => event.type === 'compaction-end'))
   expect(events.filter((event) => event.type === 'compaction-end')).toEqual([
-    { type: 'compaction-end', reason: 'manual', aborted: false },
+    { type: 'compaction-end', reason: 'manual', aborted: false, summary: 'summary' },
     { type: 'compaction-end', reason: 'threshold', error: 'summary unavailable', aborted: false }
   ])
 })

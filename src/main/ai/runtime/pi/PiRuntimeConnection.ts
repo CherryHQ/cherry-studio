@@ -32,6 +32,7 @@ import {
   lookupNativeInput,
   applyNativeSubmissionResult
 } from '@main/ai/agentSession/nativeSubmission'
+import { contextRuntimeBackendKey } from '@main/ai/agentSession/threadOwnership'
 import { ThreadProjection } from '@main/ai/agentSession/ThreadProjection'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '@main/ai/runtime/agentMcpServers'
@@ -56,6 +57,8 @@ import { AsyncEventQueue } from '@shared/utils/async'
 import { markReportingHandled } from '@shared/utils/errorReporting'
 
 import { PROMPT_SUGGESTION_INSTRUCTION } from '../promptSuggestion'
+import { withRuntimeSkillPrompt } from '../skillCommands'
+import type { RuntimeSlashCommand } from '../types'
 import type {
   AgentRuntimeConnectInput,
   AgentRuntimeConnection,
@@ -84,7 +87,12 @@ import { buildPiMcpToolName, createPiMcpExtension, isPiToolDisabled } from './pi
 import { PiMessageMetadata, resolvePiMcpToolMetadata } from './PiMessageMetadata'
 import { buildPiAgentPrompt } from './piPrompt'
 import { loadPiSdk } from './piSdk'
-import { buildPiLoginPathPrefix, mergePiShellExecutionEnv, resolvePiShellPath } from './piShell'
+import {
+  buildPiLoginPathPrefix,
+  createPiPowerShellOperations,
+  mergePiShellExecutionEnv,
+  resolvePiShellPath
+} from './piShell'
 import { withPiShellTimeout } from './piShellTimeout'
 import { PiTurnUsage } from './PiTurnUsage'
 
@@ -107,6 +115,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
   readonly events = this.eventQueue
   private runtime?: PiRuntime
   private handle?: PiThreadHandle
+  private readonly slashCommands = new Set<string>()
   private observation?: Observation
   private context?: ReturnType<typeof preparePiBranch>
   private closing = false
@@ -263,7 +272,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     if (files.length > 1) return unavailableNativeContext(this.context, 'Pi session identity is ambiguous')
     if (
       !files.length &&
-      (this.context.bindingState === 'bound' ||
+      (this.context.status === 'active' ||
         nativeId === resume ||
         messages.hasContextInput(this.input.sessionId, this.context.id))
     )
@@ -309,13 +318,17 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       ...(process.platform === 'win32'
         ? [
             pi.createPowerShellToolDefinition(workspacePath, {
+              operations: createPiPowerShellOperations(),
               spawnHook: (context) => ({ ...context, env: mergePiShellExecutionEnv(context.env) })
             })
           ]
         : [])
     ].map(withPiShellTimeout) as ToolDefinition[]
     const toolCallIdentity = async (call: CallRef) => {
-      const opened = await this.runtime!.open({ backendId: runtimeId(this.context!.backendId), id: call.thread })
+      const opened = await this.runtime!.open({
+        backendId: runtimeId(contextRuntimeBackendKey(this.context!)),
+        id: call.thread
+      })
       if (opened.status !== 'confirmed') throw new Error(opened.error.message)
       try {
         const id = opened.value.pi.toolCallId(call)
@@ -368,8 +381,9 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       ],
       onEvent: (event: PiEvent) => this.handleNativeEvent(event)
     }
+    const runtimeBackendKey = contextRuntimeBackendKey(this.context)
     const created = await createPiRuntime({
-      backendId: runtimeId(this.context.backendId),
+      backendId: runtimeId(runtimeBackendKey),
       load: async (thread) => {
         if (thread.id !== nativeId) return undefined
         return options
@@ -380,7 +394,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
         if (
           compactionFailure &&
           context?.thread.id === nativeId &&
-          context?.thread.backendId === this.context!.backendId
+          context?.thread.backendId === contextRuntimeBackendKey(this.context!)
         ) {
           // The matching root compaction-end already classified this occurrence.
           markReportingHandled(error)
@@ -401,12 +415,13 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     this.runtime = created.value
     try {
       const opened = files.length
-        ? await this.runtime.open({ backendId: runtimeId(this.context.backendId), id: runtimeId(nativeId) })
+        ? await this.runtime.open({ backendId: runtimeId(runtimeBackendKey), id: runtimeId(nativeId) })
         : await this.runtime.create(options)
       if (opened.status !== 'confirmed') throw this.failure ?? new Error(opened.error.message)
       this.failure = undefined
       this.handle = opened.value
-      if (files.length) this.context = contexts.bindContext(this.context.id, nativeId)
+      if (files.length)
+        this.context = contexts.activateContext(this.context.id, nativeId, { supersedeSession: false }).activated
       const observed = await this.handle.pi.observe((batch) => this.handleObservation(batch))
       if (observed.status !== 'confirmed') throw new Error(observed.error.message)
       this.observation = observed.value
@@ -429,22 +444,24 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     this.sending = true
     this.failure = undefined
     this.turnUsage.reset()
-    const content = buildAgentUserContent(input.message)
-    const command = input.systemReminder ? undefined : parseManualCompactCommand(content)
-    if (command) {
-      this.manualCompactInFlight = 'command'
-      try {
-        const result = await this.handle.compact!(command.instructions || undefined)
-        await this.observation?.drain()
-        if (result.status !== 'confirmed') this.failure ??= new Error(result.error.message)
-        this.finishTurn()
-      } finally {
-        this.manualCompactInFlight = undefined
-      }
-      return
-    }
     try {
-      const prompt = input.context ? buildAgentUserContent(input.message, input.context) : content
+      const message = await withRuntimeSkillPrompt(this.input.sessionId, input.message)
+      if (this.closing) return
+      const content = buildAgentUserContent(message)
+      const command = input.systemReminder ? undefined : parseManualCompactCommand(content)
+      if (command) {
+        this.manualCompactInFlight = 'command'
+        try {
+          const result = await this.handle.compact!(command.instructions || undefined)
+          await this.observation?.drain()
+          if (result.status !== 'confirmed') this.failure ??= new Error(result.error.message)
+          this.finishTurn()
+        } finally {
+          this.manualCompactInFlight = undefined
+        }
+        return
+      }
+      const prompt = input.context ? buildAgentUserContent(message, input.context) : content
       await this.submit(input, input.systemReminder ? wrapSteerReminder(prompt) : prompt)
     } catch (error) {
       this.sending = false
@@ -461,7 +478,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       inputId,
       this.runtime &&
         this.context && {
-          backendId: this.context.backendId,
+          backendId: contextRuntimeBackendKey(this.context),
           lookupInput: this.runtime.lookupInput
         }
     )
@@ -474,6 +491,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       steer: {
         whenIdle: 'reject',
         submit: async ({ inputId, message, context }) => {
+          const prompt = await withRuntimeSkillPrompt(this.input.sessionId, message)
           if (!this.active || this.closing || this.handle !== handle)
             return {
               status: 'rejected',
@@ -483,12 +501,28 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
           this.pendingSteers.add(inputId)
           const result = await handle.input.steer.submit({
             inputId,
-            text: wrapSteerReminder(buildAgentUserContent(message, context))
+            text: wrapSteerReminder(buildAgentUserContent(prompt, context))
           })
           if (result.status === 'rejected' || result.status === 'unsupported') this.pendingSteers.delete(inputId)
           return result
         }
       }
+    }
+  }
+
+  async executeCommand({ command, args, requestId }: RuntimeSlashCommand) {
+    return this.runSlashCommand(command.name, args, requestId)
+  }
+
+  async runSlashCommand(name: string, args: string, requestId: string) {
+    const handle = this.handle
+    if (!handle || this.closing) throw new Error('Pi slash command is unavailable')
+    this.slashCommands.add(requestId)
+    try {
+      const notice = await handle.pi.executeCommand({ name, args, inputId: runtimeId(requestId) })
+      return { severity: notice.level, title: notice.text }
+    } finally {
+      this.slashCommands.delete(requestId)
     }
   }
 
@@ -523,7 +557,8 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     const send = this.handle?.input.submit
     if (!send) throw new Error('Pi input operation is unavailable')
     const result = await send(draft)
-    applyNativeSubmissionResult(this.input.sessionId, this.context!.id, result)
+    const admitted = applyNativeSubmissionResult(this.input.sessionId, this.context!.id, result)
+    if (admitted) this.context = admitted
     if (result.status === 'acknowledged') {
       if (result.facts.includes('locally-handled') && !this.active) this.finishTurn()
     } else {
@@ -647,12 +682,13 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     if (this.handle && event.thread !== this.handle.thread.id) return
     if (event.type === 'goal-round') this.nextOrigin = { kind: 'goal-round', round: event.round.round }
     else if (event.type === 'goal-notice') {
-      this.projection?.notice(event.notice.text)
+      if (!this.slashCommands.has(event.requestKey)) this.projection?.notice(event.notice.text)
     } else if (event.type === 'subagents') this.childTasks.showSubagents(event.views, true)
+    else if (event.type === 'goal-status') this.eventQueue.push({ type: 'goal-status', status: event.status })
   }
 
   private childKey(id: string): string {
-    return JSON.stringify([this.context!.backendId, id])
+    return JSON.stringify([contextRuntimeBackendKey(this.context!), id])
   }
 
   private childOrigin(id: string) {
@@ -688,7 +724,10 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       .then(async () => {
         if (granted) handle = granted
         else {
-          const opened = await this.runtime!.open({ backendId: runtimeId(this.context!.backendId), id: runtimeId(id) })
+          const opened = await this.runtime!.open({
+            backendId: runtimeId(contextRuntimeBackendKey(this.context!)),
+            id: runtimeId(id)
+          })
           if (opened.status !== 'confirmed') throw new Error(opened.error.message)
           handle = opened.value
         }
@@ -824,11 +863,11 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       // Native SessionManager synchronously flushes on the first conversation entry.
       const id = this.context.nativeThreadId
       if (
-        this.context.bindingState === 'pending' &&
+        this.context.status === 'pending' &&
         id &&
         event.entries.some((entry) => entry.type === 'message' && (entry.role === 'user' || entry.role === 'assistant'))
       ) {
-        this.context = contexts.bindContext(this.context.id, id)
+        this.context = contexts.confirmNativeAdmission(this.context.id)?.activated ?? this.context
         this.eventQueue.push({ type: 'resume-token', token: id })
       }
     } else if (event.type === 'compaction-start') {
@@ -860,6 +899,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
             status: 'done',
             phase: 'agent-session',
             trigger: mapCompactionTrigger(event.reason),
+            ...(event.summary && { summary: event.summary }),
             completedAt: new Date().toISOString()
           }
         })

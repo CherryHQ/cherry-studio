@@ -68,6 +68,7 @@ export type ValidatedAgentDispatch = {
   agentUpdatedAt: string
   agentType: string
   agentName: string
+  localProviderId?: string
   /** Parent agent default model — used for optimistic concurrency, not turn routing. */
   agentDefaultModel: UniqueModelId | null
   uniqueModelId: ExecutionId
@@ -226,6 +227,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       agentUpdatedAt: agent.updatedAt,
       agentType: agent.type,
       agentName: agent.name,
+      ...(localRuntime ? { localProviderId: localRuntime.providerId } : {}),
       agentDefaultModel: agent.model,
       uniqueModelId,
       reasoningEffort: req.reasoningEffort ?? agent.configuration?.reasoning_effort ?? 'default',
@@ -264,7 +266,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
     tx: DbOrTx,
     validated: ValidatedAgentDispatch,
     expectedAgent?: ExpectedAgent,
-    intent: 'append' | 'edit' = 'append'
+    intent: 'append' | 'edit' = 'append',
+    contextId?: string
   ): PersistedAgentDispatch {
     if (intent === 'append') this.assertAppendable(validated, tx)
     const assistantMessageId = uuidv7()
@@ -273,6 +276,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       {
         sessionId: validated.sessionId,
         parentId: validated.parentMessageId,
+        ...(contextId ? { contextId } : {}),
         messages: [
           {
             id: validated.userMessageId,
@@ -436,19 +440,33 @@ export class AgentChatContextProvider implements ChatContextProvider {
             },
             'edit'
           )
+          let reserved: { id?: string } | undefined
           if (validated.agentType === 'pi')
-            reservePiBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId)
+            reserved = reservePiBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId)
           else if (validated.agentType === 'claude-code')
-            reserveClaudeBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, sourceBackendId)
-          else if (validated.agentType === 'pi-durable')
-            reserveDurableBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, nativeContextId)
-          if (validated.agentType !== 'pi-durable' || nativeContextId)
-            agentSessionMessageService.setEditRuntimeTx(
+            reserved = reserveClaudeBranchTx(
               tx,
               validated.sessionId,
               validated.userMessageId,
-              nativeSessionId
+              nativeSessionId,
+              sourceBackendId
             )
+          else if (validated.agentType === 'pi-durable')
+            reserved = reserveDurableBranchTx(
+              tx,
+              validated.sessionId,
+              validated.userMessageId,
+              nativeSessionId,
+              nativeContextId
+            )
+          if (reserved?.id) {
+            agentSessionMessageService.stampMessageContextTx(
+              tx,
+              validated.sessionId,
+              [validated.userMessageId, result.assistantMessageId],
+              reserved.id
+            )
+          }
           return result
         }
       )
@@ -457,6 +475,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
 
     await runtime.prepareBranch(validated.sessionId, validated.deliveryMessage?.id ?? validated.parentMessageId)
+    if (runtime.isSlashCommandPending(validated.sessionId))
+      throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a pending slash command')
 
     // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
     // are gated by AgentSessionDeliveryService and never enter this branch.
