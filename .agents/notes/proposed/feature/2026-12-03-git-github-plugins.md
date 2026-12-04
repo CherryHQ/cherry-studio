@@ -235,6 +235,8 @@ To keep `packages/plugin-sdk`, `plugins/vcs`, `plugins/code-hosting`, and Cherry
 | PR 5 | `plugins/code-hosting` (`./contract` `CodeHostingProvider` + `codeHostingProviderToken`, `./server` built-in GitHub adapter + PR prompt context + oRPC router querying `vcsProviderToken`), dual auth (`gh` CLI + RFC 8628 Device Flow + PAT in `ctx.storage.kv` + `ctx.secrets`), GitHub REST/GraphQL client, Code Hosting settings page | Mock-HTTP, database, and token-redaction tests + live `gh`/OAuth verification |
 | PR 6 | `plugins/code-hosting` `ui/` `PR` right panel (CI checks/logs + Autofix, PR review/approve/reply/resolve, merge, commit/push/pull via `vcsProviderToken`, Resolve Conflict, timeline, Create PR) | Renderer contract tests + live Electron PR workflow verification |
 
+> **Phase 1 delivery scope (`plugins/github`)**: The initial vertical pilot may land GitHub PR workflows first as `plugins/github` (`@cherrystudio/plugin-github`, `gh`-CLI backed over `@cherrystudio/plugin-vcs/contract`, sharing the same `agentSessionHeaderSlot` / `agentSessionDetailsSlot` / `agentRightPanelSlot` host surfaces) before generalizing into `plugins/code-hosting` (`CodeHostingProvider`) with built-in OAuth Device Flow and PAT storage in a follow-up phase.
+
 ## Alternatives considered
 
 - **Keep `VcsProvider` and `CodeHostingProvider` inside `packages/plugin-sdk` plus host `VcsService` / `CodeHostingService`**: rejected because host code does not call VCS or code-hosting directly; placing domain SPIs inside the platform SDK would bloat `packages/plugin-sdk` for every future plugin domain. Moving SPIs into domain plugin `./contract` subpaths keeps `packages/plugin-sdk` strictly host-owned.

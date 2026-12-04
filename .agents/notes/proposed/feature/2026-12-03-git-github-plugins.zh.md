@@ -235,6 +235,8 @@ export interface CodeHostingProvider {
 | PR 5 | `plugins/code-hosting`（`./contract` `CodeHostingProvider` 与 `codeHostingProviderToken`、`./server` 内置 GitHub 适配器 + PR 上下文注入 + 查询 `vcsProviderToken` 的 oRPC router）、双轨鉴权（`gh` CLI + RFC 8628 Device Flow + PAT 存于 `ctx.storage.kv` 与 `ctx.secrets`）、GitHub REST/GraphQL 客户端与代码托管设置页 | 模拟 HTTP、数据库与令牌脱敏测试 + 真实 `gh`/OAuth 验证 |
 | PR 6 | `plugins/code-hosting` `ui/` `PR` 右侧边栏（CI 状态/日志 + Autofix、PR Review/Approve/回复/Resolve、Merge、经 `vcsProviderToken` 执行 Commit/Push/Pull、Resolve Conflict、Timeline、Create PR） | 渲染层契约测试 + Electron 实机 PR 全流程走查 |
 
+> **Phase 1 交付范围（`plugins/github`）**：首个垂直试点切片允许先以 `plugins/github`（`@cherrystudio/plugin-github`，基于本地 `gh` CLI 并通过 `@cherrystudio/plugin-vcs/contract` 协作，挂载相同的 `agentSessionHeaderSlot` / `agentSessionDetailsSlot` / `agentRightPanelSlot` 宿主槽位）落地 GitHub PR 工作流，再在后续阶段泛化为 `plugins/code-hosting`（`CodeHostingProvider`）并补齐内置 OAuth Device Flow 与 PAT 存储。
+
 ## Alternatives considered
 
 - **把 `VcsProvider` 与 `CodeHostingProvider` 留在 `packages/plugin-sdk` 并在宿主建 `VcsService` / `CodeHostingService`**：不采用，宿主本身不直接调用 VCS 或代码托管，把业务领域 SPI 放进平台 SDK 会让未来每个插件领域都污染 `packages/plugin-sdk`。迁入领域插件的 `./contract` 后，`packages/plugin-sdk` 保持纯宿主所有权。
