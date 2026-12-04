@@ -149,6 +149,30 @@ Reuse MiniApp package validation, guest identity, grants, storage, network polic
 
 Support standard MCP Apps separately from host-specific extensions. Map Antigravity entrypoints and host actions only where semantics are supported; report unsupported actions. CLI availability does not imply UI availability. View teardown cancels view-owned calls, not independently owned background work. Persistent drafts must not depend solely on a best-effort close notification.
 
+#### Unified portable package format (Agent Plugins v1.0.0) and MiniApp packaging alignment
+
+External installable plugin packages adopt the [Agent Plugins v1.0.0](https://agent-plugins.org/specification) directory format with a **single root `plugin.json`** manifest while retaining Cherry's internal runtime foundation (`packages/plugin-sdk`, `PluginRegistryService`, `PluginStorageService`, and `@cherrystudio/sandbox`):
+
+```text
+my-plugin/
+├── plugin.json
+├── skills/
+│   └── <skill-name>/
+│       └── SKILL.md
+├── mcp.json
+└── com.cherryai.studio/
+    ├── web/index.html
+    └── server/index.mjs
+```
+
+- **Single-file manifest (`plugin.json`) with `extensions["com.cherryai.studio"]`**: root `plugin.json` is the sole JSON manifest (no sibling root `manifest.json` and no second JSON manifest inside `com.cherryai.studio/`). Portable identity and metadata (`$schema`, `name`, `version`, `description`, `author`, `homepage`, `repository`, `license`, `keywords`) stay in standard top-level fields, while optional Cherry-specific metadata and runtime declarations live under `extensions["com.cherryai.studio"]` (`id` reverse-DNS for `<webview>` origin isolation, localized `displayName` and optional localized `description`, `logo`/`icon`, `category`, `defaultPrompt`, `privacyPolicyURL`, `termsOfServiceURL`, `releaseNotes`, `update`, `permissions`, `optionalPermissions`, `network`, `activationEvents`, `entry`, `views`, `contributes`, `requiresContracts`). `com.cherryai.studio/` holds only code, HTML, locale, and asset files referenced from `plugin.json`. When `update.url` is present, top-level `version` MUST be valid SemVer.
+- **Portable core projection and failure isolation**: `skills/` and MCP configurations project into Cherry's existing Skills and MCP runtimes tagged with `sourcePluginId` so enabling, disabling, clearing data, or uninstalling a plugin in `Settings > Plugins` reclaims its contributed Skills and MCP servers atomically. `${PLUGIN_DATA}` maps to `feature.plugins.data/<pluginId>` (distinct from disposable `feature.plugins.cache/<pluginId>` and never-auto-purged `feature.plugins.user_assets/<pluginId>`). Path containment is enforced against the package root, and individual skill or MCP failures degrade locally without invalidating sibling components.
+- **Multi-harness ingestion, rich metadata enrichment, and MCP normalization**:
+  - Primary manifest detection checks (1) root `plugin.json` (`agent-plugins.org` v1.0.0), falling back to (2) `.codex-plugin/plugin.json`, `.antigravity-plugin/plugin.json`, `.claude-plugin/plugin.json`, `.cursor-plugin/plugin.json`, or `.workbuddy-plugin/plugin.json`, and (3) legacy root `manifest.json` (when no `plugin.json` exists) for existing `.miniapp` packages.
+  - When a portable `plugin.json` omits UI presentation fields (`displayName`, `logo`, `category`, `defaultPrompt`, `privacyPolicyURL`, `termsOfServiceURL`), the loader enriches them from `extensions["com.cherryai.studio"]` first and then from sibling harness manifests already present in the package (such as `.codex-plugin/plugin.json`'s `interface`, `.antigravity-plugin/plugin.json`'s `displayName`/`logo`/`suggestedPrompts`, `.cursor-plugin/plugin.json`'s `logo`, or `.claude-plugin/plugin.json`'s `privacyPolicyUrl`), plus optional marketplace catalog metadata when installed from a registry. Unsupported client-private hooks/LSP are reported and skipped.
+  - MCP discovery takes the first matching file in priority order to prevent duplicate registrations: `mcp.json` (`streamable-http` / `stdio` / `sse`), `.mcp.json` (normalizing `"http"` to `streamableHttp` and inferring transport when omitted), and `mcp_config.json` (normalizing `serverUrl` to `streamableHttp`).
+- **Deferred MiniApp migration**: MiniApps remain frontend views running in isolated Electron `<webview>` partitions (they do not move into backend `@cherrystudio/sandbox` processes). Migrating `.miniapp` packaging from standalone root `manifest.json` into a single `plugin.json` (`extensions["com.cherryai.studio"].views`) is deferred; the legacy root `manifest.json` compatibility branch will continue preserving installed MiniApp identities, storage, and granted leaf permissions.
+
 ### 5. Execution, sandboxing and Electron IPC
 
 Trusted built-in implementations may execute in-process. Trust comes from host-controlled distribution policy, never a manifest boolean. Execution cost scales by policy tier (`O(k)` OS processes, typically `k = 1` for ordinary usage) instead of spawning one OS process per installed plugin (`O(n)`):
