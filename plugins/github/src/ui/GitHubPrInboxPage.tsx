@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowDownUp,
   ArrowLeft,
   Check,
@@ -22,6 +23,9 @@ import {
   Search,
   ShieldCheck,
   Terminal,
+  User,
+  UserCheck,
+  UserX,
   X,
   XCircle
 } from 'lucide-react'
@@ -71,6 +75,8 @@ import type {
   PrMergeMethod,
   PullRequestReviewThread
 } from '../server/rpcContract'
+import { GitHubLabelBadge, SmallAvatar } from './githubVisuals'
+import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { parseUnifiedDiff } from './parseUnifiedDiff'
 
 interface PrTabRef {
@@ -105,9 +111,9 @@ function PrStateGlyph({
   readonly isDraft: boolean
 }) {
   if (state === 'MERGED') return <GitMerge className="size-3.5 shrink-0 text-purple-600 dark:text-purple-400" />
-  if (state === 'CLOSED') return <GitPullRequestClosed className="size-3.5 shrink-0 text-destructive" />
+  if (state === 'CLOSED') return <GitPullRequestClosed className="size-3.5 shrink-0 text-error" />
   if (isDraft) return <GitPullRequest className="size-3.5 shrink-0 text-muted-foreground" />
-  return <GitPullRequest className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+  return <GitPullRequest className="size-3.5 shrink-0 text-success" />
 }
 
 function ChecksGlyph({
@@ -123,11 +129,11 @@ function ChecksGlyph({
   return (
     <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] tabular-nums text-muted-foreground">
       {state === 'SUCCESS' ? (
-        <CheckCircle2 className="size-3 text-emerald-600 dark:text-emerald-400" />
+        <CheckCircle2 className="size-3 text-success" />
       ) : state === 'FAILURE' ? (
-        <XCircle className="size-3 text-destructive" />
+        <XCircle className="size-3 text-error" />
       ) : (
-        <Clock className="size-3 text-amber-500" />
+        <Clock className="size-3 text-warning" />
       )}
       {total > 0 && (
         <span>
@@ -138,35 +144,11 @@ function ChecksGlyph({
   )
 }
 
-function SmallAvatar({
-  login,
-  avatarUrl,
-  size = 16
-}: {
-  readonly login: string
-  readonly avatarUrl: string | null
-  readonly size?: number
-}) {
-  if (avatarUrl) {
-    return (
-      <img
-        src={avatarUrl}
-        alt={login}
-        width={size}
-        height={size}
-        className="shrink-0 rounded-full object-cover"
-        style={{ width: size, height: size }}
-      />
-    )
-  }
-  return (
-    <span
-      aria-label={login}
-      className="inline-flex shrink-0 items-center justify-center rounded-full bg-muted text-[9px] font-semibold uppercase text-muted-foreground"
-      style={{ width: size, height: size }}>
-      {login.slice(0, 1)}
-    </span>
-  )
+function ReviewDecisionGlyph({ decision }: { readonly decision: AccountPullRequestItem['reviewDecision'] }) {
+  if (decision === 'APPROVED') return <UserCheck className="size-3 shrink-0 text-success" />
+  if (decision === 'CHANGES_REQUESTED') return <UserX className="size-3 shrink-0 text-error" />
+  if (decision === 'REVIEW_REQUIRED') return <User className="size-3 shrink-0 text-warning" />
+  return null
 }
 
 const CATEGORY_ORDER: readonly AccountPrCategory[] = ['review_requested', 'authored', 'assigned', 'mentioned']
@@ -583,8 +565,8 @@ export function GitHubPrInboxPage() {
         onClick={() => selectPr(item)}
         className={`flex w-full flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
           isSelected
-            ? 'border-border-selected bg-accent text-foreground'
-            : 'border-transparent hover:bg-accent/50 text-foreground'
+            ? 'border-border bg-accent/75 text-foreground shadow-2xs'
+            : 'border-transparent text-foreground hover:bg-accent/45'
         }`}>
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -592,30 +574,34 @@ export function GitHubPrInboxPage() {
             <span className="shrink-0 font-mono text-xs text-muted-foreground">#{item.number}</span>
             <span className="truncate text-xs font-medium text-foreground">{item.title}</span>
           </div>
-          <div className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums">
+          <div className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums">
             <ChecksGlyph state={item.checksState} passed={item.checksPassed} total={item.checksTotal} />
-            <span className="text-emerald-600 dark:text-emerald-400">+{item.additions}</span>
-            <span className="text-destructive">−{item.deletions}</span>
+            <ReviewDecisionGlyph decision={item.reviewDecision} />
+            <span className="text-success">+{item.additions}</span>
+            <span className="text-error">−{item.deletions}</span>
           </div>
         </div>
 
         <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
             <SmallAvatar login={item.author} avatarUrl={item.authorAvatarUrl} size={14} />
-            <span className="shrink-0">{item.author}</span>
+            <span className="shrink-0 truncate max-w-24">{item.author}</span>
             <span className="truncate">{item.nameWithOwner}</span>
             {readyToMerge && (
               <Badge
                 variant="outline"
-                className="h-4 border-emerald-500/40 bg-emerald-500/10 px-1.5 text-[10px] text-emerald-700 dark:text-emerald-300">
+                className="h-4 shrink-0 border-success-border bg-success-subtle px-1.5 text-[10px] text-success-subtle-foreground">
                 {t('inbox.badge.ready_to_merge')}
               </Badge>
             )}
             {item.isDraft && (
-              <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+              <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-[10px]">
                 {t('pr.state.draft')}
               </Badge>
             )}
+            {item.labels.slice(0, 2).map((label) => (
+              <GitHubLabelBadge key={label.name} name={label.name} color={label.color} size="xs" />
+            ))}
           </div>
           <span className="shrink-0">{formatRelativeTime(item.updatedAt, t)}</span>
         </div>
@@ -628,13 +614,13 @@ export function GitHubPrInboxPage() {
       <ResizablePanelGroup direction="horizontal" className="min-h-0 flex-1">
         <ResizablePanel
           id="github-pr-list"
-          defaultSize="440px"
-          minSize="300px"
+          defaultSize="460px"
+          minSize="320px"
           maxSize="65%"
           groupResizeBehavior="preserve-pixel-size"
           className="flex min-h-0 min-w-0 flex-col">
           {/* Left pane: Account PR list */}
-          <aside className="flex h-full min-h-0 flex-1 flex-col bg-background-subtle">
+          <aside className="flex h-full min-h-0 flex-1 flex-col bg-background">
             <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-2">
               <div className="flex items-center gap-2">
                 <h1 className="text-sm font-semibold text-foreground">{t('inbox.title')}</h1>
@@ -658,7 +644,7 @@ export function GitHubPrInboxPage() {
             </div>
 
             {/* Search + Sort + Filter + View + State */}
-            <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 pb-2.5">
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle px-3 pb-2.5">
               <div className="relative min-w-[120px] flex-1">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
@@ -785,19 +771,20 @@ export function GitHubPrInboxPage() {
           {/* Right pane: Multi-tab PR details */}
           <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
             {openTabs.length > 0 && (
-              <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border px-3">
+              <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-background-subtle/50 px-3">
                 {openTabs.map((tab) => {
                   const isCurrent = tab.key === activeKey
+                  const tabDetail = detailsByKey[tab.key]
                   return (
                     <div
                       key={tab.key}
-                      className={`flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors ${
+                      className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
                         isCurrent
-                          ? 'bg-accent font-medium text-foreground'
-                          : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
+                          ? 'border-border bg-background font-medium text-foreground shadow-2xs'
+                          : 'border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground'
                       }`}>
                       <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
-                        <GitPullRequest className="size-3 text-emerald-600 dark:text-emerald-400" />
+                        <PrStateGlyph state={tabDetail?.state ?? 'OPEN'} isDraft={tabDetail?.isDraft ?? false} />
                         <span className="font-mono">#{tab.number}</span>
                       </button>
                       <button
@@ -830,16 +817,24 @@ export function GitHubPrInboxPage() {
             ) : (
               <div className="flex min-h-0 flex-1 flex-col">
                 {/* PR Header */}
-                <div className="space-y-2.5 border-b border-border px-6 py-4">
+                <div className="space-y-2.5 border-b border-border-subtle px-6 py-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => openExternalUrl(activeDetail.url)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
-                      <span>
-                        {activeDetail.nameWithOwner} #{activeDetail.number}
+                      className="inline-flex items-center gap-1 text-xs font-medium hover:underline">
+                      <span className="text-muted-foreground">{activeDetail.nameWithOwner}</span>
+                      <span
+                        className={`inline-flex items-center gap-1 font-mono ${
+                          activeDetail.state === 'MERGED'
+                            ? 'text-purple-600 dark:text-purple-400'
+                            : activeDetail.state === 'CLOSED'
+                              ? 'text-error'
+                              : 'text-success'
+                        }`}>
+                        <span>#{activeDetail.number}</span>
+                        <ExternalLink className="size-3" />
                       </span>
-                      <ExternalLink className="size-3" />
                     </button>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -848,7 +843,7 @@ export function GitHubPrInboxPage() {
                           <Popover open={reviewPopoverOpen} onOpenChange={setReviewPopoverOpen}>
                             <PopoverTrigger asChild>
                               <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
-                                <ShieldCheck className="size-3.5" />
+                                <ShieldCheck className="size-3.5 text-info" />
                                 <span>{t('pr.review.button')}</span>
                               </Button>
                             </PopoverTrigger>
@@ -895,7 +890,7 @@ export function GitHubPrInboxPage() {
                                 size="sm"
                                 disabled={submitting || Boolean(mergeBlockReason)}
                                 title={mergeBlockReason ?? undefined}
-                                className="h-7 gap-1.5 text-xs">
+                                className="h-7 gap-1.5 bg-info text-xs text-primary-foreground hover:bg-info/90">
                                 <GitMerge className="size-3.5" />
                                 <span>{t('pr.merge.button')}</span>
                                 <ChevronDown className="size-3" />
@@ -975,7 +970,7 @@ export function GitHubPrInboxPage() {
                       onClick={() => void copyText(`gh pr checkout ${activeDetail.number}`)}
                       className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground">
                       <span>gh pr checkout {activeDetail.number}</span>
-                      {copiedCheckout ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
+                      {copiedCheckout ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
                     </button>
                   </div>
 
@@ -984,23 +979,20 @@ export function GitHubPrInboxPage() {
                       <Badge variant="outline" className="font-mono text-[11px]">
                         {activeDetail.baseRefName}
                       </Badge>
+                      {mergeBlockReason && <AlertTriangle className="size-3 text-warning" />}
                       <ArrowLeft className="size-3" />
                       <Badge variant="outline" className="font-mono text-[11px]">
                         {activeDetail.headRefName}
                       </Badge>
-                      {mergeBlockReason && (
-                        <span className="ml-2 text-[11px] text-amber-600 dark:text-amber-400">{mergeBlockReason}</span>
-                      )}
+                      {mergeBlockReason && <span className="ml-1 text-[11px] text-warning">{mergeBlockReason}</span>}
                     </div>
 
                     <div className="flex items-center gap-2 text-xs tabular-nums">
                       <span className="text-muted-foreground">
                         {t('pr.changed_files', { count: activeDetail.changedFiles })}
                       </span>
-                      <span className="font-mono text-emerald-600 dark:text-emerald-400">
-                        +{activeDetail.additions}
-                      </span>
-                      <span className="font-mono text-destructive">−{activeDetail.deletions}</span>
+                      <span className="font-mono text-success">+{activeDetail.additions}</span>
+                      <span className="font-mono text-error">−{activeDetail.deletions}</span>
                     </div>
                   </div>
                 </div>
@@ -1027,17 +1019,35 @@ export function GitHubPrInboxPage() {
                       </TabsTrigger>
                     </TabsList>
 
-                    {activeDetail.checks.length > 0 && (
-                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-                        <span>
-                          {t('inbox.checks_passed_summary', {
-                            passed: activeDetail.checks.filter((c) => c.normalizedState === 'SUCCESS').length,
-                            total: activeDetail.checks.length
-                          })}
-                        </span>
-                      </div>
-                    )}
+                    {activeDetail.checks.length > 0 &&
+                      (() => {
+                        const passedCount = activeDetail.checks.filter((c) => c.normalizedState === 'SUCCESS').length
+                        const hasFailure = activeDetail.checks.some((c) => c.normalizedState === 'FAILURE')
+                        const allPassed = passedCount === activeDetail.checks.length
+                        const pillCls = allPassed
+                          ? 'border-success-border bg-success-subtle text-success-subtle-foreground'
+                          : hasFailure
+                            ? 'border-error-border bg-error-subtle text-error-subtle-foreground'
+                            : 'border-warning-border bg-warning-subtle text-warning-subtle-foreground'
+                        return (
+                          <div
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${pillCls}`}>
+                            {allPassed ? (
+                              <CheckCircle2 className="size-3.5" />
+                            ) : hasFailure ? (
+                              <XCircle className="size-3.5" />
+                            ) : (
+                              <Clock className="size-3.5" />
+                            )}
+                            <span>
+                              {t('inbox.checks_passed_summary', {
+                                passed: passedCount,
+                                total: activeDetail.checks.length
+                              })}
+                            </span>
+                          </div>
+                        )
+                      })()}
                   </div>
 
                   <ScrollArea className="min-h-0 flex-1">
@@ -1052,15 +1062,27 @@ export function GitHubPrInboxPage() {
                             {activeDetail.reviewers.length === 0 ? (
                               <span className="text-muted-foreground">{t('inbox.none')}</span>
                             ) : (
-                              activeDetail.reviewers.map((rev) => (
-                                <span
-                                  key={rev.login}
-                                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs">
-                                  <SmallAvatar login={rev.login} avatarUrl={rev.avatarUrl} size={16} />
-                                  <span>{rev.login}</span>
-                                  {rev.state && <span className="text-[10px] text-muted-foreground">{rev.state}</span>}
-                                </span>
-                              ))
+                              activeDetail.reviewers.map((rev) => {
+                                const stateCls =
+                                  rev.state === 'APPROVED'
+                                    ? 'bg-success-subtle text-success-subtle-foreground'
+                                    : rev.state === 'CHANGES_REQUESTED'
+                                      ? 'bg-error-subtle text-error-subtle-foreground'
+                                      : 'bg-info-subtle text-info-subtle-foreground'
+                                return (
+                                  <span
+                                    key={rev.login}
+                                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs">
+                                    <SmallAvatar login={rev.login} avatarUrl={rev.avatarUrl} size={16} />
+                                    <span>{rev.login}</span>
+                                    {rev.state && (
+                                      <span className={`rounded px-1 py-0.5 text-[10px] font-medium ${stateCls}`}>
+                                        {rev.state}
+                                      </span>
+                                    )}
+                                  </span>
+                                )
+                              })
                             )}
                           </div>
 
@@ -1072,9 +1094,7 @@ export function GitHubPrInboxPage() {
                               <span className="text-muted-foreground">{t('inbox.none')}</span>
                             ) : (
                               activeDetail.labels.map((label) => (
-                                <Badge key={label.name} variant="secondary" className="text-[11px]">
-                                  {label.name}
-                                </Badge>
+                                <GitHubLabelBadge key={label.name} name={label.name} color={label.color} size="sm" />
                               ))
                             )}
                           </div>
@@ -1083,11 +1103,9 @@ export function GitHubPrInboxPage() {
                         <Separator />
 
                         {/* PR Description */}
-                        <div className="rounded-lg border border-border bg-card p-4">
+                        <div className="rounded-xl border border-border-subtle bg-card p-4 shadow-2xs">
                           {activeDetail.body.trim() ? (
-                            <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-xs leading-relaxed text-foreground">
-                              {activeDetail.body}
-                            </div>
+                            <IssueMarkdownBody content={activeDetail.body} onOpenUrl={openExternalUrl} />
                           ) : (
                             <div className="text-xs italic text-muted-foreground">{t('pr.overview.empty_body')}</div>
                           )}
@@ -1106,11 +1124,11 @@ export function GitHubPrInboxPage() {
                                   className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
                                   <div className="flex min-w-0 items-center gap-2">
                                     {check.normalizedState === 'SUCCESS' ? (
-                                      <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                      <CheckCircle2 className="size-3.5 shrink-0 text-success" />
                                     ) : check.normalizedState === 'FAILURE' ? (
-                                      <XCircle className="size-3.5 shrink-0 text-destructive" />
+                                      <XCircle className="size-3.5 shrink-0 text-error" />
                                     ) : check.normalizedState === 'PENDING' ? (
-                                      <Loader2 className="size-3.5 shrink-0 animate-spin text-amber-500" />
+                                      <Loader2 className="size-3.5 shrink-0 animate-spin text-warning" />
                                     ) : (
                                       <MinusCircle className="size-3.5 shrink-0 text-muted-foreground" />
                                     )}
@@ -1261,7 +1279,7 @@ export function GitHubPrInboxPage() {
                         ) : (
                           <>
                             {activeDiff?.truncated && (
-                              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                              <div className="rounded-md border border-warning-border bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
                                 {t('inbox.diff_truncated')}
                               </div>
                             )}
@@ -1274,8 +1292,8 @@ export function GitHubPrInboxPage() {
                                     className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
                                     <span className="truncate font-mono text-foreground">{file.path}</span>
                                     <span className="shrink-0 font-mono tabular-nums">
-                                      <span className="text-emerald-600 dark:text-emerald-400">+{file.additions}</span>{' '}
-                                      <span className="text-destructive">−{file.deletions}</span>
+                                      <span className="text-success">+{file.additions}</span>{' '}
+                                      <span className="text-error">−{file.deletions}</span>
                                     </span>
                                   </div>
                                 ))}
@@ -1296,11 +1314,11 @@ export function GitHubPrInboxPage() {
                                     {file.patch.split('\n').map((line, index) => {
                                       const cls =
                                         line.startsWith('+') && !line.startsWith('+++')
-                                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                          ? 'bg-success-subtle text-success-subtle-foreground'
                                           : line.startsWith('-') && !line.startsWith('---')
-                                            ? 'bg-destructive/10 text-destructive'
+                                            ? 'bg-error-subtle text-error-subtle-foreground'
                                             : line.startsWith('@@')
-                                              ? 'text-muted-foreground bg-muted/40'
+                                              ? 'bg-info-subtle/60 text-info-subtle-foreground'
                                               : 'text-foreground'
                                       return (
                                         <div key={index} className={`whitespace-pre px-1 ${cls}`}>
