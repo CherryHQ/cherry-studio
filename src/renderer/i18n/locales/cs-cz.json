@@ -1748,6 +1748,7 @@
   "error.diagnosis.provider_unavailable": "Poskytovatel {{provider}} už v této aplikaci neexistuje. V této konverzaci vyberte model od jiného poskytovatele.",
   "error.diagnosis.proxy": "Chyba proxy nebo certifikátu SSL, zkontrolujte nastavení proxy a sítě",
   "error.diagnosis.quota": "Kvóta účtu je vyčerpána, dobijte kredit nebo přepněte poskytovatele",
+  "error.diagnosis.quota_insufficient_credit_max_tokens": "Zbývající kredit pokryje pouze {{affordable}} výstupních tokenů, ale požadavek vyžaduje {{requested}}. Snižte Max Tokens a zkuste to znovu, případně dobijte kredit",
   "error.diagnosis.rate_limit": "Příliš mnoho požadavků za krátkou dobu. Počkejte chvíli a zkuste to znovu, nebo přepněte na model s vyšším limitem",
   "error.diagnosis.region": "Služba ve vašem regionu není dostupná. Nastavte proxy nebo přepněte na poskytovatele dostupného ve vaší oblasti",
   "error.diagnosis.server": "Chyba serveru, zkuste to prosím později",

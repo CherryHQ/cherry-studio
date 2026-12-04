@@ -1746,6 +1746,7 @@
   "error.diagnosis.provider_unavailable": "Provider {{provider}} no longer exists in this app. Choose a model from another provider in this conversation.",
   "error.diagnosis.proxy": "Proxy or SSL certificate error, check proxy and network settings",
   "error.diagnosis.quota": "Account quota exhausted, please recharge or switch provider",
+  "error.diagnosis.quota_insufficient_credit_max_tokens": "Remaining credit covers only {{affordable}} output tokens but the request asked for {{requested}}. Lower Max Tokens and retry, then top up if it persists",
   "error.diagnosis.rate_limit": "Too many requests in a short time. Wait a moment and retry, or switch to a model with a higher rate limit",
   "error.diagnosis.region": "Service unavailable in your region. Configure a proxy or switch to a provider available in your area",
   "error.diagnosis.server": "Server error, please retry later",
