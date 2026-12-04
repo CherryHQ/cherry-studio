@@ -127,6 +127,13 @@ export class MemoryStore {
     ) => void | Promise<void>
   ) {}
 
+  async shouldInitializeEntry(): Promise<boolean> {
+    const latest = await this.latestRecoverableBatch(false)
+    return !latest?.steps.some(
+      (step) => step.path === MEMORY_ENTRY && step.afterHash === null && step.outcome !== 'unchanged'
+    )
+  }
+
   /** Keep journal observations ordered with clear and recovery writes. */
   inspectHistory<T>(read: () => Promise<T>): Promise<T> {
     return this.lock.runExclusive(read)
@@ -896,6 +903,7 @@ export class MemoryStore {
     )
       return
     this.protectEntries(changes, scope, 'recovery')
+    return undefined
   }
 
   private recoveryPlanHash(

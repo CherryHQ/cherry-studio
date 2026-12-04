@@ -209,7 +209,7 @@ export function shouldSilenceFsyncDirError(
  * in oncall dashboards. The rename itself has already committed; the caller
  * doesn't need to fail just because the metadata flush couldn't be confirmed.
  */
-async function fsyncDirectoryOf(target: string): Promise<void> {
+export async function fsyncDirectoryOf(target: string): Promise<void> {
   try {
     const dirHandle = await fsOpen(path.dirname(target), 'r')
     try {
@@ -383,7 +383,7 @@ export interface PreparedAtomicWrite {
   readonly contentHash: ContentHash
   readonly state: PreparedAtomicWriteState
   /** Resolve async validation, then run its synchronous guard immediately before rename. */
-  commit(beforeCommit?: () => Promise<() => void>): Promise<PathVersion>
+  commit(beforeCommit?: (stagedPath: string) => Promise<() => void>): Promise<PathVersion>
   abort(): Promise<void>
 }
 
@@ -403,7 +403,7 @@ class PreparedAtomicWriteImpl implements PreparedAtomicWrite {
     return this.currentState
   }
 
-  async commit(beforeCommit?: () => Promise<() => void>): Promise<PathVersion> {
+  async commit(beforeCommit?: (stagedPath: string) => Promise<() => void>): Promise<PathVersion> {
     if (this.currentState === 'committed') {
       return this.committedVersion!
     }
@@ -430,12 +430,12 @@ class PreparedAtomicWriteImpl implements PreparedAtomicWrite {
     await this.settlement
   }
 
-  private async commitOnce(beforeCommit?: () => Promise<() => void>): Promise<PathVersion> {
+  private async commitOnce(beforeCommit?: (stagedPath: string) => Promise<() => void>): Promise<PathVersion> {
     let version: PathVersion
     try {
       const s = await fsStat(this.tmp)
       version = { mtime: Math.floor(s.mtimeMs), size: s.size }
-      const assertCurrent = await beforeCommit?.()
+      const assertCurrent = await beforeCommit?.(this.tmp)
       assertCurrent?.()
       await rename(this.tmp, this.target)
     } catch (err) {

@@ -67,6 +67,7 @@ export {
   exists,
   hash,
   hashWithSize,
+  fsyncDirectoryOf,
   isSameFile,
   lstat,
   mkdir,

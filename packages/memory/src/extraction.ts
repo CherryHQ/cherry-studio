@@ -6,6 +6,7 @@ import {
   memoryModelView,
   parseMemoryEntries,
   memoryItems,
+  memoryFactText,
   matchesMemoryQuote
 } from './entries'
 import { utf8Length } from './files'
@@ -75,14 +76,37 @@ export async function extractContextCandidates(
   existing: ExistingMemory,
   signal: AbortSignal,
   assertCurrent: () => void | Promise<void>,
-  resolved: MemoryModel
+  resolved: MemoryModel,
+  retryFiles: readonly { path: string; before: string | null }[] = []
 ) {
   const timeZone = source.timeZone
   const rawFiles = new Map(existing.map((file) => [file.path, file.content ?? '']))
   const retiredMemory = [...rawFiles.values()]
     .flatMap((text) => entriesIn(parseMemoryEntries(text)))
     .filter(isMemoryRevision)
-  existing = existing.map((file) => ({ ...file, content: memoryModelView(rawFiles, file.path, 'current') }))
+  const retryFacts = new Set(
+    retiredMemory
+      .filter((entry) =>
+        entry.retirement?.sources.some((ref) =>
+          source.messages.some(
+            (message) =>
+              message.role === 'user' && ref.messageId === message.id && ref.sourceVersion === message.version
+          )
+        )
+      )
+      .map((entry) => entry.text)
+  )
+  existing = existing.map((file) => {
+    const content = memoryModelView(rawFiles, file.path, 'current')
+    if (!retryFacts.size || !retryFiles.some((old) => old.path === file.path && old.before === file.hash))
+      return { ...file, content }
+    // An applied correction hides its unfinished copies from the current view. Resume only its verified inputs.
+    const pending = parseMemoryEntries(file.content ?? '')
+      .filter((part): part is string => typeof part === 'string')
+      .flatMap(memoryItems)
+      .filter((item) => retryFacts.has(memoryFactText(item)))
+    return { ...file, content: pending.length ? [content, ...pending].join('\n') : content }
+  })
   const startedAt = Date.now()
   let candidates: z.infer<typeof MemoryCandidateSchema>[] = []
   const batches: { outcome: 'candidates' | 'no_eligible' | 'insufficient'; reason: string }[] = []

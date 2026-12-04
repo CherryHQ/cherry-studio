@@ -44,12 +44,21 @@ export function nextDaily(at: number): number {
   return date.getTime()
 }
 
+export const EXTRACTION_TURNS = 8
+
+export function dueExtractionTurns<T extends { receivedAt: number }>(pending: readonly T[], now: number) {
+  if (!pending.length) return []
+  const cutoff = nextDaily(pending.reduce((first, turn) => Math.min(first, turn.receivedAt), Infinity))
+  if (now >= cutoff) return pending.filter((turn) => turn.receivedAt <= cutoff).slice(0, EXTRACTION_TURNS)
+  return pending.length >= EXTRACTION_TURNS ? pending.slice(0, EXTRACTION_TURNS) : []
+}
+
 /** Use the successful reply as the endpoint. Gaps consume positions and never pull older turns in. */
-export function automaticWindow(turns: readonly ({ user: ConversationMessage; reply: ConversationMessage } | null)[]) {
-  const window = turns.slice(-8)
-  const messages: ConversationMessage[] = []
+export function automaticWindow<T extends ConversationMessage>(turns: readonly ({ user: T; reply: T } | null)[]) {
+  const window = turns.slice(-EXTRACTION_TURNS)
+  const messages: T[] = []
   const contextGaps: { afterMessageId: string | null; beforeMessageId: string | null }[] = []
-  let leftContextIncomplete = turns.length > 8
+  let leftContextIncomplete = turns.length > EXTRACTION_TURNS
   let bytes = 0
   for (let i = window.length - 1; i >= 0; i--) {
     const turn = window[i]
@@ -126,11 +135,10 @@ export class ExtractionQueue {
   due(key: string) {
     return this.change(key, (s) => {
       if (!s.pending.length || this.now() < s.retryAt) return undefined
-      const cutoff = nextDaily(s.pending.reduce((first, t) => Math.min(first, t.receivedAt), Infinity))
       if (!s.end) {
-        if (s.pending.length < 8 && this.now() < cutoff) return undefined
-        const eligible = this.now() >= cutoff ? s.pending.filter((t) => t.receivedAt <= cutoff) : s.pending
-        s.members = eligible.slice(0, 8).map((t) => t.userId)
+        const eligible = dueExtractionTurns(s.pending, this.now())
+        if (!eligible.length) return undefined
+        s.members = eligible.map((turn) => turn.userId)
         s.end = s.members[s.members.length - 1]
       }
       s.members ??= s.pending.slice(0, s.pending.findIndex((t) => t.userId === s.end) + 1).map((t) => t.userId)
@@ -200,7 +208,7 @@ export class ExtractionQueue {
       const admitted = settled.filter((turn) => covered.includes(turn.userId) || skipped.includes(turn.userId))
       s.previewReceipts = [...(s.previewReceipts ?? s.recent ?? []), ...admitted].slice(-PREVIEW_RECEIPTS)
       s.pending = s.pending.filter((t) => !members.includes(t.userId))
-      s.recent = [...(s.recent ?? []), ...completed].slice(-8)
+      s.recent = [...(s.recent ?? []), ...completed].slice(-EXTRACTION_TURNS)
       const last = settled[settled.length - 1].createdAt
       s.settledIds = [
         ...(s.settledAt >= last ? s.settledIds : []),

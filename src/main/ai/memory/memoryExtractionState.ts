@@ -3,6 +3,7 @@ import { eq, like } from 'drizzle-orm'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { dueExtractionTurns, nextDaily as nextExtractionDaily } from '@cherrystudio/memory'
 import { appStateTable } from '@data/db/schemas/appState'
 
 import type { MemoryFileChange } from './memoryBackups'
@@ -13,7 +14,7 @@ const PREFIX = 'memory:extraction:'
 const INVALIDATION = 'memory:extraction-invalidation:'
 const BOUNDARY = 'memory:extraction-boundary'
 const PREVIEW_RECEIPTS = 64
-export const EXTRACTION_TURNS = 8
+export { EXTRACTION_TURNS, nextDaily as nextExtractionDaily } from '@cherrystudio/memory'
 
 const ticketSchema = z.object({
   input: z.discriminatedUnion('kind', [
@@ -143,7 +144,7 @@ export async function reconcileExtractionInvalidations(): Promise<void> {
     const files = z
       .array(z.object({ path: z.string(), beforeHash: z.string().nullable() }))
       .parse(Array.isArray(intent.value) ? intent.value : z.object({ files: z.unknown() }).parse(intent.value).files)
-    let changed = false
+    let changed = !files.length
     for (const file of files) {
       assertMemoryTarget(file.path)
       const bytes = await readMemoryBytes(application.getPath('feature.memory.data'), file.path)
@@ -190,13 +191,6 @@ export function readExtractionState(key: string): ExtractionState | undefined {
 
 export function writeExtractionState(key: string, state: ExtractionState): void {
   write(key, stateSchema.parse(state))
-}
-
-export function nextExtractionDaily(at: number): number {
-  const date = new Date(at)
-  date.setHours(21, 0, 0, 0)
-  if (date.getTime() <= at) date.setDate(date.getDate() + 1)
-  return date.getTime()
 }
 
 export function recordExtractionSubmission(
@@ -283,13 +277,9 @@ export function readyExtraction(): { key: string; state: ExtractionState } | und
     const { state } = entry
     if (!state.pending.length || state.retryAt > Date.now()) continue
     if (!state.batchEnd) {
-      const cutoff = nextExtractionDaily(state.pending[0].receivedAt)
-      const daily = Date.now() >= cutoff
-      if (state.pending.length < EXTRACTION_TURNS && !daily) continue
-      const count = daily
-        ? Math.min(EXTRACTION_TURNS, state.pending.filter((ticket) => ticket.receivedAt <= cutoff).length)
-        : EXTRACTION_TURNS
-      state.batchEnd = state.pending[count - 1].messageId
+      const due = dueExtractionTurns(state.pending, Date.now())
+      if (!due.length) continue
+      state.batchEnd = due[due.length - 1].messageId
     }
     if (state.attempts >= 3) state.attempts = 0
     writeExtractionState(entry.key, state)

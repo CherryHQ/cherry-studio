@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { fitDreamingInputs as fitMemoryInputs } from '@cherrystudio/memory'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { resolveModelTokenDialect } from '@main/ai/tokens/dialect'
@@ -38,32 +39,18 @@ export function fitDreamingInputs(
   candidates: readonly MemoryRead[],
   resolved: Awaited<ReturnType<typeof resolveDreamingModel>>
 ) {
-  const fit = (inputs: MemoryRead[]) => {
-    const prompt = JSON.stringify({ files: inputs.map(({ path, content }) => ({ path, content })) })
-    const contentTokens = inputs.reduce((total, file) => total + resolved.tokenizer.count(file.content ?? ''), 0)
-    const outputTokens = Math.max(2048, Math.ceil(contentTokens * 2 + 1024))
-    const inputTokens = Math.ceil(resolved.tokenizer.count(DREAMING_INSTRUCTIONS + prompt) * 1.25 + 512)
-    const bytes = inputs.reduce((total, file) => total + Buffer.byteLength(file.content ?? '', 'utf8'), 0)
-    if (
-      bytes <= 50_000 &&
-      inputs.length <= 10 &&
-      outputTokens <= (resolved.model.maxOutputTokens ?? 4096) &&
-      inputTokens <= (resolved.model.maxInputTokens ?? resolved.model.contextWindow!) &&
-      inputTokens + outputTokens <= resolved.model.contextWindow!
-    )
-      return { inputs, prompt, outputTokens }
-    return undefined
+  try {
+    return fitMemoryInputs(candidates, {
+      contextWindow: resolved.model.contextWindow!,
+      maxInputTokens: resolved.model.maxInputTokens ?? undefined,
+      maxOutputTokens: resolved.model.maxOutputTokens ?? undefined,
+      countTokens: (text) => resolved.tokenizer.count(text)
+    })
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Memory entry exceeds model budget')
+      throw new DreamingError('budget', candidates.slice(0, 1))
+    throw error
   }
-  const entry = candidates[0]
-  let batch = entry && fit([entry])
-  if (!batch) throw new DreamingError('budget', entry ? [entry] : [])
-  const unfit: MemoryRead[] = []
-  for (const candidate of candidates.slice(1)) {
-    const combined = fit([...batch.inputs, candidate])
-    if (combined) batch = combined
-    else if (!fit([entry, candidate])) unfit.push(candidate)
-  }
-  return { ...batch, unfit }
 }
 
 export async function generateDreamingPlan(

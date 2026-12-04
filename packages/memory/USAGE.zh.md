@@ -4,10 +4,10 @@
 
 ## 安装与接入
 
-把压缩包放到应用目录，从该目录运行：
+桌面主进程直接依赖工作区里的包。移动端把指定版本的压缩包放到应用目录，在移动端 PR 中升级版本和锁文件。安装命令如下：
 
 ```sh
-npm install ./cherrystudio-memory-0.1.0.tgz
+npm install ./cherrystudio-memory-0.1.1.tgz
 ```
 
 从 `@cherrystudio/memory` 导入公开接口。包提供 ESM、CommonJS 和 React Native 入口，以及 TypeScript 类型声明。
@@ -50,6 +50,8 @@ export async function appendPreference(
 `commit` 返回 `batchId`、逐文件结果 `files`，以及可选的 `error`。调用者需检查每个文件的 `outcome`。同一批次可能既有 `applied`，也有 `unchanged`、`conflict` 或 `pending`。发生冲突时重新读取并让用户确认新提案；中断后可预览恢复。读取或提交本身也可能抛错。
 
 ## 按场景调用
+
+0.1.1 能读取 v1 和 v2 恢复清单，新备份写为 v2。回退到只支持 v1 的版本后，旧程序无法打开新清单。清空并完整撤销后，如果重做会超过备份额度，包会在最旧可回收清单的位置原子写入新清单。请从清单正文读取批次 ID。宿主可用 `write` 或 `remove` 收到的旧批次 ID 回收对应写入凭证。
 
 | 场景 | 接口与行为 |
 | --- | --- |

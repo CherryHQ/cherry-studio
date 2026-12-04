@@ -39,6 +39,8 @@
       "@cherrystudio/ai-sdk-provider/*": ["./packages/ai-sdk-provider/src/*"],
       "@test-helpers/*": ["./tests/helpers/*"],
       "@test-mocks/*": ["./tests/__mocks__/*"],
+      "@cherrystudio/memory": ["./packages/memory/src/index.ts"],
+      "@cherrystudio/memory/types": ["./packages/memory/src/types.ts"],
       "@cherrystudio/web-search": ["./packages/web-search/src/index.ts"],
       "@cherrystudio/web-search/catalog": ["./packages/web-search/src/catalog.ts"],
       "@cherrystudio/web-search/providers/zhipu": ["./packages/web-search/src/providers/zhipu.ts"],

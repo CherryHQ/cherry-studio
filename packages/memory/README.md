@@ -2,10 +2,10 @@
 
 Portable shared and Agent-private memory for Cherry Studio. The package reads Markdown, validates model evidence, applies approved changes, organizes topics and recovers interrupted writes. Hosts own the physical files, chat history, models, permissions and wakeups.
 
-Install the tarball from the consuming application. See the [Chinese API and integration guide](./USAGE.zh.md) for host ports, a controlled edit, background processing, recovery and recall.
+Desktop consumes the workspace package. Mobile applications pin a tarball built from the same source and upgrade it in their own pull requests. See the [Chinese API and integration guide](./USAGE.zh.md) for host ports, a controlled edit, background processing, recovery and recall.
 
 ```sh
-npm install ./cherrystudio-memory-0.1.0.tgz
+npm install ./cherrystudio-memory-0.1.1.tgz
 ```
 
 ```ts
@@ -36,6 +36,8 @@ Keep one engine per backend in a long-lived application. Bind access to the auth
 - Install this version from its local tarball. The React Native, ESM and CJS exports use the same portable rules. Device-specific storage guarantees need verification when each native adapter is implemented.
 
 ## Source map
+
+Version 0.1.1 reads version 1 and version 2 backup manifests and writes version 2. A version 1 reader cannot open new manifests. If redoing a completed clear reaches the backup quota, the package can atomically replace the oldest eligible manifest at its existing filename. Read the logical batch ID from the manifest. Storage adapters that track publication receipts receive the displaced batch ID after rotation through the `write` or `remove` arguments.
 
 The extraction baseline is desktop commit `8231bf06993490cdc7c3e15f0b73d456beef8fc7` in the Cherry Studio repository.
 

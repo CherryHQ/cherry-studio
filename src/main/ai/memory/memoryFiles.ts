@@ -1,19 +1,34 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, mkdir, open, readdir, realpath, unlink } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, realpath, rename, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import { prepareAtomicWrite } from '@main/utils/file'
+import {
+  assertMemoryTarget,
+  MEMORY_ENTRY,
+  MEMORY_MAX_BYTES,
+  MEMORY_TOPICS,
+  MemoryError,
+  memoryEntryPreview
+} from '@cherrystudio/memory'
+import { fsyncDirectoryOf, prepareAtomicWrite } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
-export const MEMORY_ENTRY = 'MEMORY.md'
-export const MEMORY_TOPICS = '.memories'
-export const MEMORY_MAX_BYTES = 25_000
-export const MEMORY_MAX_LINES = 200
-export const MEMORY_WARNING_BYTES = 20_000
-export const MEMORY_WARNING_LINES = 160
+export {
+  assertMemoryContent,
+  assertMemoryTarget,
+  MEMORY_ENTRY,
+  MEMORY_MAX_BYTES,
+  MEMORY_MAX_LINES,
+  MEMORY_TOPICS,
+  MEMORY_WARNING_BYTES,
+  MEMORY_WARNING_LINES,
+  MemoryError,
+  memoryEntryPreview,
+  memoryLineCount
+} from '@cherrystudio/memory'
 const COMPLETE_READ_BYTES = 20 * 1024 * 1024
 
 export async function initializeMemoryFiles(root: string, options: { createEntry?: boolean } = {}): Promise<void> {
@@ -34,67 +49,11 @@ export async function initializeMemoryFiles(root: string, options: { createEntry
   await readMemoryEntry(root)
 }
 
-export class MemoryError extends Error {
-  constructor(
-    readonly code: 'invalid-path' | 'conflict' | 'limit' | 'invalid-receipt' | 'backup-capacity' | 'invalid-backup',
-    message: string
-  ) {
-    super(message)
-    this.name = 'MemoryError'
-  }
-}
-
 export function memoryHash(bytes: Uint8Array): string
 export function memoryHash(bytes: null): null
 export function memoryHash(bytes: Uint8Array | null): string | null
 export function memoryHash(bytes: Uint8Array | null): string | null {
   return bytes === null ? null : createHash('sha256').update(bytes).digest('hex')
-}
-
-export function assertMemoryTarget(relative: string): void {
-  if (relative === MEMORY_ENTRY) return
-  const parts = relative.split('/')
-  const name = parts[1]
-  if (
-    parts.length !== 2 ||
-    parts[0] !== MEMORY_TOPICS ||
-    !name ||
-    name.startsWith('.') ||
-    !name.endsWith('.md') ||
-    /[\\<>:"|?*]/.test(name) ||
-    Array.from(name).some((character) => character.charCodeAt(0) < 32) ||
-    /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name)
-  ) {
-    throw new MemoryError('invalid-path', 'The target is not a managed memory file')
-  }
-}
-
-export function memoryLineCount(content: string): number {
-  if (!content) return 0
-  const lines = content.split('\n').length
-  return content.endsWith('\n') ? lines - 1 : lines
-}
-
-export function assertMemoryContent(relative: string, content: string): void {
-  if (
-    Buffer.byteLength(content, 'utf8') > MEMORY_MAX_BYTES ||
-    (relative === MEMORY_ENTRY && memoryLineCount(content) > MEMORY_MAX_LINES)
-  ) {
-    throw new MemoryError('limit', 'Memory content exceeds the entry or topic limit')
-  }
-}
-
-export function memoryEntryPreview(content: string): { content: string; truncated: boolean } {
-  let bytes = 0
-  const completeLines: string[] = []
-  for (const line of content.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
-    const size = Buffer.byteLength(line, 'utf8')
-    if (completeLines.length === MEMORY_MAX_LINES || bytes + size > MEMORY_MAX_BYTES) break
-    completeLines.push(line)
-    bytes += size
-  }
-  const preview = completeLines.join('')
-  return { content: preview, truncated: preview !== content }
 }
 
 export async function statIfPresent(target: string) {
@@ -135,7 +94,11 @@ export async function assertMemoryPath(root: string, relative: string): Promise<
   return target
 }
 
-export async function readMemoryBytes(root: string, relative: string): Promise<Buffer | null> {
+export async function readMemoryBytes(
+  root: string,
+  relative: string,
+  maxBytes = COMPLETE_READ_BYTES
+): Promise<Buffer | null> {
   const target = await assertMemoryPath(root, relative)
   const stat = await statIfPresent(target)
   if (!stat) return null
@@ -145,7 +108,7 @@ export async function readMemoryBytes(root: string, relative: string): Promise<B
   try {
     const before = await handle.stat()
     if (!before.isFile()) throw new MemoryError('invalid-path', 'Memory target must be a regular file')
-    if (before.size > COMPLETE_READ_BYTES) {
+    if (before.size > Math.min(maxBytes, COMPLETE_READ_BYTES)) {
       throw new MemoryError(
         'limit',
         'Memory file exceeds the complete-read budget; preserve and reorganize the original'
@@ -205,16 +168,26 @@ export async function writeMemoryBytes(
   root: string,
   relative: string,
   bytes: Buffer | null,
-  assertCurrent: () => void = () => undefined
+  assertCurrent: () => void = () => undefined,
+  publication?: {
+    before(stagedPath: string): Promise<void>
+    deletedFile: string
+  }
 ): Promise<void> {
   const target = await assertMemoryPath(root, relative)
   if (bytes === null) {
+    if (publication) await publication.before(target)
     assertCurrent()
-    await unlink(target)
+    if (publication) {
+      await rename(target, publication.deletedFile)
+      await fsyncDirectoryOf(publication.deletedFile)
+      await fsyncDirectoryOf(target)
+    } else await unlink(target)
     return
   }
   const prepared = await prepareAtomicWrite(AbsoluteFilePathSchema.parse(target), bytes, { mode: 0o600 })
-  await prepared.commit(async () => {
+  await prepared.commit(async (staged) => {
+    if (publication) await publication.before(staged)
     await assertMemoryPath(root, relative)
     return assertCurrent
   })

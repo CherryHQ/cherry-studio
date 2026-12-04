@@ -2,6 +2,10 @@
 
 本模块实现文件提交、访问权限、入口加载、编辑、最近操作恢复、旧 FACT 迁移和 Dreaming。Pi 和 Claude Code 已接入受控读取、写入和编辑。本文描述当前实现；目标设计见[共享记忆 Spec](../../../../.agents/notes/proposed/feature/2026-10-29-shared-memory.md)。
 
+桌面从工作区依赖 `@cherrystudio/memory`。修改提炼证据、日期、条目、受控写入、恢复或整理计划规则时，改 `packages/memory/src`。桌面继续负责文件系统、SQLite 会话和任务调度。移动端从同一份源码构建的固定版本 tarball 升级。
+
+`desktopMemoryStorage.ts` 在首次接入时记录已有待定备份。旧记录继续用原始哈希结算。新记录用批次凭证核对实际发布的文件。删除文件时先将其移入备份目录，确认删除凭证后再回收。重做已完整撤销的清空操作时，若新旧清单同时保留会超过 20 MiB，共享包会原子替换最旧的可回收清单。
+
 - `MemoryStore.ts`：一个作用域由一个实例串行提交。调用方身份使用主进程创建并持有的 `MemoryAccess` 对象。
 - `MemoryService.ts`：生命周期服务。按作用域复用存储实例，绑定调用方凭据，提供暂停、排空和恢复失效入口。
 - `memoryAuthority.ts`：从主进程会话、实体配置和受管理窗口确定权限，每次操作重查数据库。
@@ -9,7 +13,7 @@
 - `memoryTarget.ts`：识别请求路径和真实目标中的受管理文件，阻止通过普通文件工具读取恢复备份。
 - `MemoryEditorService.ts`：把编辑会话和凭据绑定到主窗口，窗口关闭后释放会话。
 - `MemoryMigrationService.ts`：串行迁移私有 FACT，备份原文并核对目标后才启用。`legacyMemoryPlan.ts` 保留完整 Markdown 小节，不能安全拆分时停止迁移。含引用式链接或图片的 FACT 超出入口容量时保留原文件并停止迁移，避免引用与定义分离；能完整放入入口时仍按原文迁移。
-- `MemoryDreamingService.ts`：维护单个全局整理队列、代次、取消和空闲检查。`memoryDreamingState.ts` 独占永久复核元数据；模型调用与提案校验分别在 `memoryDreamingModel.ts`、`memoryDreamingPlan.ts`。
+- `MemoryDreamingService.ts`：维护单个全局整理队列、代次、取消和空闲检查。`memoryDreamingState.ts` 独占永久复核元数据；模型调用由 `memoryDreamingModel.ts` 接入，提案校验使用共享包。
 - `memoryRecall.ts`：通过 `memory_search` 按需回查同一助手或 Agent 的聊天原文，复用现有 FTS5 索引。
 - `memoryTime.ts`：按来源消息当地日期保存时间依据，保留模糊精度和目标条件。
 - `memoryRuntimeState.ts`：在 `app_state` 保存每个会话和作用域首次通过检查的保护状态指纹，不保存正文。旧会话不能用新指纹覆盖原记录。
