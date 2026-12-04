@@ -343,6 +343,34 @@ describe('AgentSessionMessageService', () => {
     ).toBeUndefined()
   })
 
+  it.each([
+    ['turn', 'agent_session_message_local_turn_usage_idx'],
+    ['session-cost', 'agent_session_message_local_session_cost_idx']
+  ] as const)('reads %s local usage through its date index instead of scanning every message', (scope, index) => {
+    const plan: string[] = []
+    const prepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+    const spy = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((source: string) => {
+      const statement = prepare(source)
+      if (!source.includes('WITH native AS')) return statement
+      const all = statement.all.bind(statement)
+      statement.all = (...params: unknown[]) => {
+        const rows = prepare('EXPLAIN QUERY PLAN ' + source).all(...params) as Array<{ detail: string }>
+        plan.push(...rows.map((row) => row.detail))
+        return all(...params)
+      }
+      return statement
+    })
+
+    try {
+      aiUsageRecordService.listLocalUsage({ from: 0, to: 100, scope, limit: 25 })
+    } finally {
+      spy.mockRestore()
+    }
+
+    expect(plan.some((detail) => detail.startsWith(`SEARCH m USING INDEX ${index} `))).toBe(true)
+    expect(plan).not.toContain('SCAN m')
+  })
+
   it('pins a snapshot avatar across message updates and releases it when the file is deleted', () => {
     dbh.db
       .insert(fileEntryTable)

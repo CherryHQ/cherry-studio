@@ -67,6 +67,14 @@ export const agentSessionMessageTable = sqliteTable(
       .on(t.sessionId)
       .where(sql`${t.role} = 'assistant' AND ${t.status} = 'pending'`),
     index('agent_session_message_status_idx').on(t.status),
+    // Back listLocalAgentUsage's date window, which must repeat these exact expressions with literal paths.
+    // `->>` instead of json_extract(): drizzle-kit splits an index expression at its commas.
+    index('agent_session_message_local_turn_usage_idx')
+      .on(sql`${t.data} ->> '$.localTurnUsage.reportedAt'`)
+      .where(sql`json_type(${t.data}, '$.localTurnUsage') = 'object'`),
+    index('agent_session_message_local_session_cost_idx')
+      .on(sql`${t.data} ->> '$.localSessionCost.reportedAt'`)
+      .where(sql`json_type(${t.data}, '$.localSessionCost') = 'object'`),
     // Backs the model_id FK's ON DELETE SET NULL — same rationale as message_model_id_idx.
     index('agent_session_message_model_id_idx').on(t.modelId),
     index('agent_session_message_delivery_status_idx').on(t.deliveryStatus),

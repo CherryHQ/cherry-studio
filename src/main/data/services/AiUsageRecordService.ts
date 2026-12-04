@@ -541,6 +541,8 @@ function aggregateOrder(metric: AiUsageRecordMetric, currency: Currency | undefi
 function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageResponse {
   const db = application.get('DbService').getDb()
   const field = query.scope === 'turn' ? 'localTurnUsage' : 'localSessionCost'
+  // Literal paths: SQLite matches the local-usage expression indexes only against constants, never bound params.
+  const path = (suffix = '') => sql.raw(`'$.${field}${suffix}'`)
   const cursor = decodeListCursor(query.cursor, asNumericKey, 'local-agent-usage')
   const ordering = keysetOrdering(sql`reportedAt`, sql`scope || ':' || id`, { major: 'desc', tie: 'desc' })
   const rows = db.all<{
@@ -555,18 +557,18 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
   }>(sql`
     WITH native AS (
       SELECT m.id, m.session_id AS sessionId, s.name AS sessionName, json_extract(m.message_snapshot, '$.name') AS agentName,
-        json_extract(m.data, ${`$.${field}.model`}) AS model,
-        json_extract(m.data, ${`$.${field}.reportedAt`}) AS reportedAt,
-        json_extract(m.data, ${`$.${field}`}) AS payload,
+        json_extract(m.data, ${path('.model')}) AS model,
+        m.data ->> ${path('.reportedAt')} AS reportedAt,
+        json_extract(m.data, ${path()}) AS payload,
         ${query.scope} AS scope,
         row_number() OVER (
-          PARTITION BY COALESCE(s.agent_id, s.id), json_extract(m.data, ${`$.${field}.nativeSessionId`}),
+          PARTITION BY COALESCE(s.agent_id, s.id), json_extract(m.data, ${path('.nativeSessionId')}),
             CASE WHEN ${query.scope} = 'turn' THEN m.id ELSE '' END
-          ORDER BY json_extract(m.data, ${`$.${field}.reportedAt`}) DESC, m.id DESC
+          ORDER BY m.data ->> ${path('.reportedAt')} DESC, m.id DESC
         ) AS rank
       FROM agent_session_message m JOIN agent_session s ON s.id = m.session_id
-      WHERE json_extract(m.data, ${`$.${field}.reportedAt`}) BETWEEN ${query.from} AND ${query.to}
-        AND (${query.scope} = 'session-cost' OR m.role = 'assistant') AND json_type(m.data, ${`$.${field}`}) = 'object'
+      WHERE m.data ->> ${path('.reportedAt')} BETWEEN ${query.from} AND ${query.to}
+        AND (${query.scope} = 'session-cost' OR m.role = 'assistant') AND json_type(m.data, ${path()}) = 'object'
     ), observations AS (
       SELECT id, sessionId, sessionName, agentName, model, reportedAt, payload, scope FROM native WHERE rank = 1
       UNION ALL
