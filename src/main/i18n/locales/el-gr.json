@@ -356,6 +356,7 @@
   "skill.import.directory_not_found": "Ο επιλεγμένος φάκελος δεν είναι διαθέσιμος. Επιλέξτε έναν υπαρκτό, προσβάσιμο φάκελο που περιέχει απευθείας το SKILL.md.",
   "skill.import.invalid_zip_file": "Επιλέξτε ένα αρχείο .zip. Ένα αρχείο ZIP δεξιότητας πρέπει να περιέχει το SKILL.md στη ρίζα του ή σε έναν υποφάκελο.",
   "skill.import.zip_missing_skill_md": "Δεν βρέθηκε δεξιότητα που μπορεί να εγκατασταθεί. Ένα αρχείο ZIP δεξιότητας πρέπει να περιέχει το SKILL.md στη ρίζα του ή σε έναν υποφάκελο.",
+  "startup.updating_database": "Ενημέρωση βάσης δεδομένων…",
   "tray.computer_use.active": "Σε έλεγχο",
   "tray.computer_use.all_apps": "Όλες οι εφαρμογές",
   "tray.computer_use.allow": "Νέα άδεια ελέγχου",

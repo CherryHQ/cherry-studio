@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 
+import type { BrowserWindow } from 'electron'
 import { vi } from 'vitest'
 
 import type { NotificationRecord, TaskResultNotificationInput } from '@shared/data/types/notification'
@@ -221,6 +222,7 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     ),
     registerAll: vi.fn(),
     initPathRegistry: vi.fn(),
+    takeStartupMainWindow: vi.fn<() => BrowserWindow | undefined>(),
     bootstrap: vi.fn().mockResolvedValue(undefined),
     isReady: vi.fn(() => true),
     shutdown: vi.fn().mockResolvedValue(undefined),

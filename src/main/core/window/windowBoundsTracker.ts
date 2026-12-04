@@ -84,7 +84,7 @@ export function peekSavedState(type: WindowType): WindowBoundsState | undefined 
 }
 
 /**
- * Inject saved geometry into the merged window options before construction.
+ * Apply saved geometry before construction and return the restored state.
  *
  * No saved bounds (or an invalid record) leaves `config` untouched, so the
  * window opens at its registry default. With valid bounds, the window is
@@ -93,9 +93,11 @@ export function peekSavedState(type: WindowType): WindowBoundsState | undefined 
  * clamped into that display's work area otherwise (so a removed/resized monitor
  * never leaves the window off-screen). Never falls back to the primary display.
  */
-export function injectSavedBounds(type: WindowType, config: WindowOptions): void {
-  const saved = peekSavedState(type)
-  if (!saved) return
+export function applySavedBounds(
+  config: WindowOptions,
+  saved: WindowBoundsState | undefined
+): WindowBoundsState | undefined {
+  if (!isValidBounds(saved)) return
 
   const target = screen.getDisplayMatching(saved.displayBounds)
   const rect: Rectangle = { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
@@ -105,6 +107,11 @@ export function injectSavedBounds(type: WindowType, config: WindowOptions): void
   config.y = placed.y
   config.width = placed.width
   config.height = placed.height
+  return saved
+}
+
+export function injectSavedBounds(type: WindowType, config: WindowOptions): void {
+  applySavedBounds(config, peekSavedState(type))
 }
 
 /**

@@ -1475,7 +1475,7 @@ describe('MainWindowService', () => {
     })
   })
 
-  describe('macOS second-instance activation', () => {
+  describe('macOS main window activation', () => {
     it.each([false, true])('brings the existing app forward when minimized=%s', (minimized) => {
       platformState.isMac = true
       win.isMinimized.mockReturnValue(minimized)
@@ -1484,11 +1484,7 @@ describe('MainWindowService', () => {
       vi.mocked(app.focus).mockImplementation((options) => {
         if (options?.steal) frontmost = true
       })
-      ;(svc as any).registerSecondInstanceHandler()
-      const registrations = vi.mocked(app.on).mock.calls as Array<[string, () => void]>
-      const listener = registrations.find(([event]) => event === 'second-instance')?.[1]
-      expect(listener).toBeDefined()
-      listener!()
+      svc.showMainWindow()
       expect(frontmost).toBe(true)
     })
   })

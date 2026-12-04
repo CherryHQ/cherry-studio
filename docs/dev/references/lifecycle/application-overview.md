@@ -3,6 +3,7 @@ description: How the Application orchestrator registers services, runs the three
 sources:
   - src/main/core/application
   - src/main/core/lifecycle
+  - src/main/services/databaseUpgradeWindow.ts
 ---
 
 # Application Overview
@@ -45,14 +46,15 @@ const dbService = application.get('DbService')
 ```
 setupSignalHandlers()                    ← SIGINT/SIGTERM → graceful shutdown
 setupQuitHandlers()                      ← before-quit (preventQuit gate) + will-quit (shutdown)
+setupWindowCloseHandler()                ← window-all-closed once runtime window management is active
     │
     ├── startPhase(Background)           ← fire-and-forget (non-blocking)
+    │
+    ├── prepareDatabaseUpgradeWindow()   ← foreground upgrade waits for first paint
     │
     ├── startPhase(BeforeReady)  ─┐
     │                             ├──── run in parallel
     └── app.whenReady()          ─┘
-            │
-            ├── setupElectronHandlers()  ← window-all-closed
             │
             ├── startPhase(WhenReady)    ← services requiring Electron API
             │
@@ -61,7 +63,9 @@ setupQuitHandlers()                      ← before-quit (preventQuit gate) + wi
             └── allReady()               ← notify all services the system is fully ready
 ```
 
-If a `fail-fast` service throws during bootstrap, a dialog is shown offering Exit or Restart.
+For a foreground database upgrade, bootstrap temporarily owns the native main window. It starts BeforeReady after the localized status has painted. Current and fresh profiles and tray launches proceed directly to BeforeReady. During WhenReady, the first `WindowManager.open(Main)` adopts that window and loads the application. A second launch during startup focuses the visible window or queues an activation for `onAllReady`.
+
+If a `fail-fast` service throws, bootstrap closes any window it still owns and shows the Exit or Restart dialog.
 
 ## Shutdown Flow
 

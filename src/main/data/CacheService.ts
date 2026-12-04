@@ -39,6 +39,8 @@ import type { CacheEntry, CacheSyncMessage } from '@shared/data/cache/cacheTypes
 import { isTemplateKey, templateToRegex } from '@shared/data/cache/templateKey'
 import { IpcChannel } from '@shared/IpcChannel'
 
+import { readPersistedCache } from './readPersistedCache'
+
 const logger = loggerService.withContext('CacheService')
 
 /**
@@ -687,26 +689,9 @@ export class CacheService extends BaseService {
    */
   private loadPersist(): void {
     this.persistCache.clear()
+    const record = readPersistedCache(this.persistFilePath)
     for (const key of Object.keys(DefaultMainPersistCache) as MainPersistCacheKey[]) {
-      this.persistCache.set(key, DefaultMainPersistCache[key])
-    }
-
-    try {
-      if (!fs.existsSync(this.persistFilePath)) return
-
-      const parsed = JSON.parse(fs.readFileSync(this.persistFilePath, 'utf-8'))
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        // Adopt known schema keys only — unknown/stale keys are pruned so the
-        // "fixed keys only" contract holds and renamed keys don't linger on disk.
-        const record = parsed as Record<string, unknown>
-        for (const key of Object.keys(DefaultMainPersistCache) as MainPersistCacheKey[]) {
-          if (key in record) {
-            this.persistCache.set(key, record[key])
-          }
-        }
-      }
-    } catch (error) {
-      logger.warn(`Failed to load persist cache from ${this.persistFilePath}, using defaults`, error as Error)
+      this.persistCache.set(key, key in record ? record[key] : DefaultMainPersistCache[key])
     }
   }
 

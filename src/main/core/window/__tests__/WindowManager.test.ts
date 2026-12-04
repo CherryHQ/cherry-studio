@@ -1,8 +1,8 @@
-import { shell } from 'electron'
+import { BrowserWindow, shell } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import type { WindowOptions } from '@main/core/window/types'
+import { type WindowOptions, WindowType } from '@main/core/window/types'
 
 import { BaseService } from '../../lifecycle/BaseService'
 import { type Disposable } from '../../lifecycle/event'
@@ -39,6 +39,7 @@ interface MockBrowserWindow {
   show: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   hide: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   focus: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  setClosable: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   close: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   destroy: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   minimize: ReturnType<typeof vi.fn<(...args: any[]) => any>>
@@ -85,6 +86,7 @@ function createMockBrowserWindow(): MockBrowserWindow {
     show: vi.fn(),
     hide: vi.fn(),
     focus: vi.fn(),
+    setClosable: vi.fn(),
     close: vi.fn(),
     destroy: vi.fn(),
     minimize: vi.fn(),
@@ -288,8 +290,8 @@ vi.mock('../windowRegistry', () => {
       htmlPath: 'windows/singletonHidden/index.html',
       windowOptions: {}
     },
-    gatedMain: {
-      type: 'gatedMain',
+    main: {
+      type: 'main',
       lifecycle: 'singleton',
       showMode: 'manual',
       gatesEagerWarmup: true,
@@ -408,6 +410,25 @@ describe('WindowManager', () => {
     // Flush pending microtasks/immediates so leaked callbacks run and bail.
     await new Promise<void>((resolve) => setImmediate(resolve))
     vi.clearAllMocks()
+  })
+
+  it('adopts the painted main window and loads the application entry after notifying its listeners', () => {
+    const window = new BrowserWindow()
+    vi.mocked(application.takeStartupMainWindow).mockReturnValueOnce(window)
+    const attached: BrowserWindow[] = []
+    wm.onWindowCreatedByType(WindowType.Main, (entry) => attached.push(entry.window))
+    let registeredAtLoad = false
+    vi.mocked(window.loadFile).mockImplementation(async () => {
+      registeredAtLoad = attached[0] === window && wm.getWindowsByType(WindowType.Main)[0] === window
+    })
+
+    const id = wm.open(WindowType.Main)
+    expect(wm.open(WindowType.Main)).toBe(id)
+    expect(wm.getWindow(id)).toBe(window)
+    expect(createdWindows).toEqual([window])
+    expect(attached).toEqual([window])
+    expect(registeredAtLoad).toBe(true)
+    expect(window.loadFile).toHaveBeenCalledWith(expect.stringMatching(/windows[/\\]main[/\\]index\.html$/))
   })
 
   // ─── Default lifecycle ─────────────────────────────────
@@ -2092,7 +2113,7 @@ describe('WindowManager', () => {
     })
 
     it('defers eager warmups until a pending gatesEagerWarmup window emits ready-to-show', async () => {
-      wm.open('gatedMain' as never)
+      wm.open(WindowType.Main)
       const mainWin = createdWindows[0]
       expect(createdWindows).toHaveLength(1)
 
@@ -2104,7 +2125,7 @@ describe('WindowManager', () => {
     })
 
     it('warms immediately in onAllReady if ready-to-show already fired while hidden (tray-on-launch)', async () => {
-      wm.open('gatedMain' as never)
+      wm.open(WindowType.Main)
       const mainWin = createdWindows[0]
       mainWin.isVisible.mockReturnValue(false)
       mainWin.emit('ready-to-show')
@@ -2114,7 +2135,7 @@ describe('WindowManager', () => {
     })
 
     it('does not create standby windows when the gating window closes during app quit', async () => {
-      wm.open('gatedMain' as never)
+      wm.open(WindowType.Main)
       const mainWin = createdWindows[0]
 
       await wm._doAllReady()
@@ -2128,7 +2149,7 @@ describe('WindowManager', () => {
 
     it('cancels deferred warmup on service stop', async () => {
       vi.useFakeTimers()
-      wm.open('gatedMain' as never)
+      wm.open(WindowType.Main)
 
       await wm._doAllReady()
       await wm._doStop()
@@ -2138,7 +2159,7 @@ describe('WindowManager', () => {
     })
 
     it('does not double-create standby windows when an open/close replenish is already in flight', async () => {
-      wm.open('gatedMain' as never)
+      wm.open(WindowType.Main)
       const mainWin = createdWindows[0]
 
       await wm._doAllReady()
@@ -2155,7 +2176,7 @@ describe('WindowManager', () => {
     })
 
     it('isolates synchronous errors during deferred warmup so native event callbacks do not throw', async () => {
-      wm.open('gatedMain' as never)
+      wm.open(WindowType.Main)
       const mainWin = createdWindows[0]
       await wm._doAllReady()
 

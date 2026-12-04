@@ -17,7 +17,10 @@ const {
   windowManagerMock
 } = vi.hoisted(() => {
   const protocolHandlers = new Map<string, { executable?: string; args?: string[] }>()
-  const profileMock = { root: undefined as string | undefined }
+  const profileMock = {
+    root: undefined as string | undefined,
+    startupWindow: undefined as { isMinimized(): boolean; restore(): void; focus(): void; show(): void } | undefined
+  }
   const appMock = {
     on: vi.fn(),
     removeListener: vi.fn(),
@@ -47,14 +50,14 @@ const {
   }
   const openSettingsInMainWindowMock = vi.fn()
   const platformMock = {
+    isMac: false,
     isLinux: false,
     isPortable: false,
     isWin: false
   }
   const windowManagerMock = {
     getWindowType: vi.fn(() => 'main'),
-    onWindowCreatedByType: vi.fn<(type: string, listener: unknown) => () => void>(() => vi.fn()),
-    onWindowDestroyedByType: vi.fn<(type: string, listener: unknown) => () => void>(() => vi.fn())
+    getWindow: vi.fn<() => { webContents: EventEmitter; once: EventEmitter['once'] }>()
   }
   return {
     appMock,
@@ -85,6 +88,9 @@ vi.mock('@data/services/McpServerService', () => ({
 
 vi.mock('@application', () => ({
   application: {
+    get startupMainWindow() {
+      return profileMock.startupWindow
+    },
     get: (name: string) => {
       if (name === 'IpcApiService') return ipcApiServiceMock
       if (name === 'MainWindowService') return mainWindowServiceMock
@@ -158,6 +164,9 @@ describe('ProtocolService', () => {
     originalDefaultApp = (process as NodeJS.Process & { defaultApp?: boolean }).defaultApp
     vi.clearAllMocks()
     profileMock.root = undefined
+    profileMock.startupWindow = undefined
+    const window = Object.assign(new EventEmitter(), { webContents: new EventEmitter() })
+    windowManagerMock.getWindow.mockReturnValue(window)
     protocolHandlers.clear()
     platformMock.isLinux = false
     platformMock.isPortable = false
@@ -354,17 +363,7 @@ describe('ProtocolService', () => {
 
     it('queues URLs again while the main renderer reloads or recovers from a crash', async () => {
       await (service as any).onInit()
-      const listeners = new EventEmitter()
-      const onWindowCreated = windowManagerMock.onWindowCreatedByType.mock.calls[0][1] as (managed: {
-        window: { webContents: { on: (event: string, listener: () => void) => void } }
-      }) => void
-      onWindowCreated({
-        window: {
-          webContents: {
-            on: (event: string, listener: () => void) => listeners.on(event, listener)
-          }
-        }
-      })
+      const listeners = windowManagerMock.getWindow().webContents
       await markProtocolHandlingReady()
 
       listeners.emit('did-start-loading')
@@ -464,8 +463,40 @@ describe('ProtocolService', () => {
       expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
     })
 
+    it('restores the upgrade window on relaunch while the services are starting', async () => {
+      await (service as any).onInit()
+      let minimized = true
+      let focused = false
+      profileMock.startupWindow = {
+        isMinimized: () => minimized,
+        restore: () => {
+          minimized = false
+        },
+        show: () => {},
+        focus: () => {
+          focused = true
+        }
+      }
+
+      getSecondInstanceHandler()({}, [])
+      expect(minimized).toBe(false)
+      expect(focused).toBe(true)
+      await (service as any).onAllReady()
+      expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+    })
+
+    it('queues a plain relaunch until the main window is ready on a hidden startup', async () => {
+      await (service as any).onInit()
+      getSecondInstanceHandler()({}, [])
+      getSecondInstanceHandler()({}, [])
+      expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+      await (service as any).onAllReady()
+      expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(1)
+    })
+
     it('surfaces the main window when argv has no protocol URL', async () => {
       await (service as any).onInit()
+      await (service as any).onAllReady()
       const handler = getSecondInstanceHandler()
 
       handler({}, ['/path/to/electron', '.'])

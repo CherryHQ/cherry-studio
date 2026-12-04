@@ -3,7 +3,7 @@ import path from 'path'
 
 import { optimizer } from '@electron-toolkit/utils'
 import type { BrowserWindow } from 'electron'
-import { app, dialog, nativeImage, nativeTheme, screen, session, shell } from 'electron'
+import { app, dialog, screen, session, shell } from 'electron'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -12,7 +12,7 @@ import { installDevtoolsExtensions } from '@main/core/devtools'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isLinux, isLinuxWayland, isMac, isWin } from '@main/core/platform'
 import { isAppRendererUrl } from '@main/core/security/validateSender'
-import { getTitleBarOverlay, syncTitleBarOverlayWithTheme } from '@main/core/window/titleBarOverlay'
+import { syncTitleBarOverlayWithTheme } from '@main/core/window/titleBarOverlay'
 import { WindowType } from '@main/core/window/types'
 import { isMiniAppPartition } from '@main/features/miniApp/runtime/partition'
 import { t } from '@main/i18n'
@@ -26,7 +26,7 @@ import {
   isAllowedAgentHtmlArtifactEntryUrl
 } from '@main/utils/agentWebviewRequest'
 import { isAllowedHtmlArtifactRequest } from '@main/utils/htmlArtifactRequest'
-import { getWindowsBackgroundMaterial, replaceDevtoolsFont } from '@main/utils/windowUtil'
+import { replaceDevtoolsFont } from '@main/utils/windowUtil'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { MainWindowInitData } from '@shared/types/mainWindow'
 import { normalizeBrowserEntryUrl, normalizeBrowserUrl } from '@shared/utils/browserUrl'
@@ -35,20 +35,15 @@ import { HTML_ARTIFACT_PREVIEW_DATA_URL_PREFIX, HTML_ARTIFACT_PREVIEW_PARTITION 
 import { getWebviewPartition, getWebviewSecurityProfile, WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from '@shared/utils/window'
 
-import iconPath from '../../../build/icon.png?asset'
 import { isSafeExternalUrl } from '../utils/externalUrlSafety'
 import { contextMenu } from './ContextMenu'
+import { getMainWindowOptions, usesTitleBarOverlay } from './mainWindowOptions'
 
 const logger = loggerService.withContext('MainWindowService')
 
-// Create nativeImage for Linux window icon (required for Wayland)
-const linuxIcon = isLinux ? nativeImage.createFromPath(iconPath) : undefined
-// Matches the renderer's main tab bar height (AppShellTabBar `h-11`).
-const MAIN_TITLE_BAR_HEIGHT = 44
-
 @Injectable('MainWindowService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['DesktopRegionService'])
+@DependsOn(['WindowManager', 'DesktopRegionService'])
 export class MainWindowService extends BaseService {
   private readonly _onMainWindowCreated: Emitter<BrowserWindow>
   public readonly onMainWindowCreated: Event<BrowserWindow>
@@ -105,19 +100,27 @@ export class MainWindowService extends BaseService {
 
     // Wire business listeners onto fresh main windows. Reuse paths (singleton reopen)
     // do not fire onWindowCreatedByType — by design, since listeners are already attached.
-    this.registerDisposable(
-      windowManager.onWindowCreatedByType(WindowType.Main, ({ window }) => {
-        this.mainWindow = window
-        this.setupMainWindow(window)
-        this._onMainWindowCreated.fire(window)
-        // Tab attach delivery is only valid while the renderer's listener is
-        // mounted; a reload or crash tears it down. Mirrors ProtocolService's
-        // readiness reset wiring.
-        window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-          if (isMainFrame && !isInPlace) resetMainRendererTabAttachDelivery()
-        })
-        window.webContents.on('render-process-gone', resetMainRendererTabAttachDelivery)
+    const startupWindowId = application.startupMainWindow?.id
+    const attachMainWindow = (window: BrowserWindow) => {
+      const alreadyShown = startupWindowId !== undefined && window.id === startupWindowId
+      if (alreadyShown) {
+        // The native creation events preceded our app-level shortcut and context-menu listeners.
+        optimizer.watchWindowShortcuts(window)
+        contextMenu.contextMenu(window.webContents)
+      }
+      this.mainWindow = window
+      this.setupMainWindow(window, alreadyShown)
+      this._onMainWindowCreated.fire(window)
+      // Tab attach delivery is only valid while the renderer's listener is
+      // mounted; a reload or crash tears it down. Mirrors ProtocolService's
+      // readiness reset wiring.
+      window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+        if (isMainFrame && !isInPlace) resetMainRendererTabAttachDelivery()
       })
+      window.webContents.on('render-process-gone', resetMainRendererTabAttachDelivery)
+    }
+    this.registerDisposable(
+      windowManager.onWindowCreatedByType(WindowType.Main, ({ window }) => attachMainWindow(window))
     )
     this.registerDisposable(
       windowManager.onWindowDestroyedByType(WindowType.Main, () => {
@@ -134,7 +137,6 @@ export class MainWindowService extends BaseService {
     this.registerContextMenu()
     this.registerIpcHandlers()
     this.registerActivateHandler()
-    this.registerSecondInstanceHandler()
   }
 
   private registerWindowShortcuts() {
@@ -199,15 +201,6 @@ export class MainWindowService extends BaseService {
     this.registerDisposable(() => app.removeListener('activate', handler))
   }
 
-  private registerSecondInstanceHandler() {
-    // Protocol URL dispatch is handled by ProtocolService on the same event.
-    // Multiple listeners on 'second-instance' are intentional: ProtocolService
-    // dispatches the URL, MainWindowService restores the window.
-    const handler = () => this.showMainWindow()
-    app.on('second-instance', handler)
-    this.registerDisposable(() => app.removeListener('second-instance', handler))
-  }
-
   private registerIpcHandlers() {
     this.ipcHandle(IpcChannel.App_QuoteToMain, (event, text: string) => {
       this.quoteToMainWindow(text, event.sender)
@@ -262,53 +255,27 @@ export class MainWindowService extends BaseService {
    * only carries static defaults. Position/size are restored by WindowManager
    * (rememberBounds), not injected here.
    */
-  private openMainWindow(initData?: MainWindowInitData): void {
-    const preferenceService = application.get('PreferenceService')
-    const windowManager = application.get('WindowManager')
-
-    const windowsBackgroundMaterial = getWindowsBackgroundMaterial()
-    let mainWindowBackgroundColor: string | undefined
-    if (!isMac && !windowsBackgroundMaterial) {
-      mainWindowBackgroundColor = nativeTheme.shouldUseDarkColors ? '#181818' : '#FFFFFF'
-    }
-
-    // onWindowCreatedByType fires synchronously during open() on fresh-create,
-    // and does nothing on singleton reuse (where this.mainWindow is already set).
-    windowManager.open(WindowType.Main, {
+  private openMainWindow(initData?: MainWindowInitData): string {
+    const preferences = application.get('PreferenceService')
+    return application.get('WindowManager').open(WindowType.Main, {
       initData,
       configureOptions: resolveMainWindowOptions,
-      options: {
-        darkTheme: nativeTheme.shouldUseDarkColors,
-        ...(isLinux && { icon: linuxIcon }),
-        ...(this.usesTitleBarOverlay() && {
-          titleBarStyle: 'hidden',
-          titleBarOverlay: getTitleBarOverlay(MAIN_TITLE_BAR_HEIGHT)
-        }),
-        ...(windowsBackgroundMaterial ? { backgroundMaterial: windowsBackgroundMaterial } : {}),
-        ...(mainWindowBackgroundColor ? { backgroundColor: mainWindowBackgroundColor } : {}),
-        webPreferences: {
-          zoomFactor: preferenceService.get('app.zoom_factor')
-        }
-      }
+      options: getMainWindowOptions(preferences.get('app.zoom_factor'), preferences.get('app.use_system_title_bar'))
     })
   }
 
-  /** Windows uses WCO; Linux can opt into the system title bar instead. */
-  private usesTitleBarOverlay(): boolean {
-    return isWin || (isLinux && !application.get('PreferenceService').get('app.use_system_title_bar'))
-  }
-
-  private setupMainWindow(mainWindow: BrowserWindow) {
-    // Position/size are restored declaratively by WindowManager (rememberBounds);
-    // re-apply the saved maximized state here, on our own show schedule (tray
-    // launch defers it to first show — see setupMaximize).
-    const saved = application.get('WindowManager').peekWindowBounds(WindowType.Main)
-    this.setupMaximize(mainWindow, saved?.isMaximized ?? false)
+  private setupMainWindow(mainWindow: BrowserWindow, alreadyShown: boolean) {
+    // The startup window already restored its maximized state on first paint.
+    if (!alreadyShown) {
+      const saved = application.get('WindowManager').peekWindowBounds(WindowType.Main)
+      this.setupMaximize(mainWindow, saved?.isMaximized ?? false)
+    }
     // Runs inside openMainWindow's open() call, so it sees the same preference value.
-    if (this.usesTitleBarOverlay()) syncTitleBarOverlayWithTheme(mainWindow)
+    if (usesTitleBarOverlay(application.get('PreferenceService').get('app.use_system_title_bar')))
+      syncTitleBarOverlayWithTheme(mainWindow)
 
     this.setupWebviewSecurityProfiles(mainWindow)
-    this.setupWindowEvents(mainWindow)
+    this.setupWindowEvents(mainWindow, alreadyShown)
     this.setupWebContentsHandlers(mainWindow)
     this.setupWindowLifecycleEvents(mainWindow)
     this.setupMainWindowMonitor(mainWindow)
@@ -552,24 +519,26 @@ export class MainWindowService extends BaseService {
     }
   }
 
-  private setupWindowEvents(mainWindow: BrowserWindow) {
-    mainWindow.once('show', () => {
+  private setupWindowEvents(mainWindow: BrowserWindow, alreadyShown: boolean) {
+    const checkArchitecture = () => {
       void this.showArchitectureWarning(mainWindow).catch((error) => {
         logger.error('Failed to show architecture warning or open download page', error)
       })
-    })
+    }
+    if (alreadyShown && mainWindow.isVisible()) checkArchitecture()
+    else mainWindow.once('show', checkArchitecture)
 
-    mainWindow.once('ready-to-show', () => {
-      const preferenceService = application.get('PreferenceService')
-      mainWindow.webContents.setZoomFactor(preferenceService.get('app.zoom_factor'))
+    if (!alreadyShown) {
+      mainWindow.once('ready-to-show', () => {
+        const preferenceService = application.get('PreferenceService')
+        mainWindow.webContents.setZoomFactor(preferenceService.get('app.zoom_factor'))
 
-      // showMode is 'manual' for the main window — first show is owned here.
-      // Launch-to-tray suppresses only the process's initial window (armed in
-      // onReady, consumed once); runtime rebuilds must always become visible.
-      const suppressShow = this.suppressInitialLaunchShow
-      this.suppressInitialLaunchShow = false
-      if (!suppressShow) mainWindow.show()
-    })
+        // Manual show mode lets launch-to-tray suppress just the first window.
+        const suppressShow = this.suppressInitialLaunchShow
+        this.suppressInitialLaunchShow = false
+        if (!suppressShow) mainWindow.show()
+      })
+    }
 
     // Workaround for electron#10572: zoom factor resets to the cached value when
     // the main window is resized after navigating to a new route. Re-apply the

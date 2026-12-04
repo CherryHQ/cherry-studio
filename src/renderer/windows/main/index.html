@@ -8,6 +8,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; connect-src blob: cherry-media: *; script-src 'self' 'unsafe-eval' 'unsafe-inline' *; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' *; font-src 'self' data: *; img-src 'self' cherry-media: data: file: * blob:; media-src 'self' cherry-media: file: http: https: blob:; frame-src * file:" />
     <title>Cherry Studio</title>
+    <link rel="stylesheet" href="../../assets/styles/font.css" />
 
     <style>
       html,
@@ -25,6 +26,19 @@
         display: flex;
       }
 
+      html:has(#database-upgrade-status:not([hidden])) {
+        color-scheme: light dark;
+        background: Canvas;
+      }
+
+      #database-upgrade-status {
+        position: absolute;
+        top: calc(50% + 64px);
+        margin: 0;
+        font: 14px/1.5 var(--font-family);
+        color: var(--muted-foreground, CanvasText);
+      }
+
       #spinner img {
         width: 100px;
         border-radius: 50px;
@@ -36,10 +50,28 @@
     <div id="root"></div>
     <div id="spinner">
       <img src="/assets/images/logo.png" />
+      <p id="database-upgrade-status" role="status" hidden></p>
     </div>
     <script>
       console.time('init')
+      const params = new URLSearchParams(location.search)
+      const message = params.get('databaseUpgrade')
+      if (message) {
+        document.documentElement.lang = params.get('language') || document.documentElement.lang
+        const platform = window.electron?.process?.platform
+        if (platform === 'win32' || platform === 'win64') document.body.setAttribute('os', 'windows')
+        const fontFamily = params.get('fontFamily')
+        if (fontFamily?.trim())
+          document.documentElement.style.setProperty('--app-user-font-family', JSON.stringify(fontFamily))
+        const status = document.getElementById('database-upgrade-status')
+        status.textContent = message
+        status.hidden = false
+      }
     </script>
-    <script type="module" src="/windows/main/entryPoint.tsx"></script>
+    <script type="module">
+      if (document.getElementById('database-upgrade-status').hidden) {
+        await import('./entryPoint.tsx')
+      }
+    </script>
   </body>
 </html>

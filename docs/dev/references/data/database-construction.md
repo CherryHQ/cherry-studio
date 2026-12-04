@@ -3,6 +3,9 @@ description: How the SQLite DB is built at boot - drizzle migrations, CUSTOM_SQL
 sources:
   - src/main/data/db/DbService.ts
   - src/main/data/db/applyMigrations.ts
+  - src/main/data/db/databaseUpgrade.ts
+  - src/main/data/db/databaseUpgradeWorker.ts
+  - src/main/data/db/runMigrations.ts
   - src/main/data/db/customSqls.ts
   - migrations/sqlite-drizzle
 ---
@@ -21,11 +24,15 @@ How the SQLite database is **built at boot and evolved over time**. Scope: drizz
 |---|---|---|
 | 1 | `ensureDatabaseIntegrity()` (constructor) | Deletes a 0-byte `.db` and orphaned `-wal`/`-shm` sidecars to avoid `SQLITE_IOERR_SHORT_READ`. Opening the DB can delete files. |
 | 2 | `configurePragmas()` | `journal_mode=WAL` via `db.run()` (persisted in the file, once); `synchronous=NORMAL` + `foreign_keys=ON` set once on the single persistent connection (see below). |
-| 3 | `applyMigrations()`: legacy tree repair and `migrate()` | Repairs legacy Agent Session parent edges before `0039`, then applies pending Drizzle migrations from `migrations/sqlite-drizzle/`. Migration `0043` restores invalid active nodes from their session trees. |
-| 4 | `applyMigrations()`: custom SQL replay | Replays `CUSTOM_SQL_STATEMENTS` (FTS vtables + triggers) — **every boot**, unconditionally. |
+| 3 | `runMigrations()`: legacy tree repair and `migrate()` | Repairs legacy Agent Session parent edges before `0039`, then applies pending Drizzle migrations from `migrations/sqlite-drizzle/`. Migration `0043` restores invalid active nodes from their session trees. |
+| 4 | `runMigrations()`: custom SQL replay | Replays `CUSTOM_SQL_STATEMENTS` (FTS vtables + triggers) — **every boot**, unconditionally. |
 | 5 | `SeedRunner.runAll(seeders)` | Runs on the just-migrated schema; a schema change a seeder relies on must land in the migration first. See [database-seeding-guide.md](./database-seeding-guide.md). |
 
-**Single persistent connection — PRAGMAs set once.** better-sqlite3 keeps **one connection** open for the whole process, so the per-connection PRAGMAs (`synchronous=NORMAL`, `foreign_keys=ON`) are applied a single time in `configurePragmas()` and stay in effect — there is no transaction-boundary reconnect that could reset them, and no per-statement replay machinery is needed. `WAL` is also set once and persisted in the file.
+Before starting these steps, bootstrap compares the bundled journal with the last applied timestamp on a short-lived, read-only connection. A foreground upgrade paints the main window before `DbService` starts. See [Application bootstrap](../lifecycle/application-overview.md#bootstrap-flow).
+
+`DbService` checks the journal on its own connection. For an existing database with pending migrations, a worker opens the same WAL database, enables foreign keys, registers the SQLite functions and runs steps 3–4. The worker closes its connection before seeding. Tray launches also use the worker. Fresh and current databases run steps 3–4 on the main connection.
+
+The main process keeps one persistent business connection. Its per-connection settings remain in effect for its lifetime.
 
 ## 2. Drizzle migrations
 

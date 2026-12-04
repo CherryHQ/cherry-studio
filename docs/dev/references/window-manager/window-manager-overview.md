@@ -144,18 +144,20 @@ Native Dock hiding waits until 1100 milliseconds after the latest show request. 
 The `createWindow()` method follows a strict 5-step execution order:
 
 ```
-1. new BrowserWindow(config)        ── native window exists
+1. Create or adopt BrowserWindow    ── native window exists
 2. setupWindowListeners()           ── close/closed/show/hide handlers attached
 3. windows.set() / windowsByType    ── window is queryable
 4. _onWindowCreated.fire()          ── domain services inject behavior (sync)
-5. loadWindowContent()              ── HTML loads, ready-to-show may fire
+5. loadWindowEntry()                ── registered application HTML loads
 ```
+
+For a foreground database upgrade, step 1 adopts the window already displaying the startup logo. Its first `ready-to-show` has fired. Registration and application entry loading follow the same steps as a fresh window.
 
 ### Why This Order Matters
 
 - **Step 2 before 4**: Internal lifecycle handlers (pool interception, Dock tracking) are in place before any domain code runs.
 - **Step 3 before 4**: Domain services can call `getWindow()`, `getWindowInfo()`, etc. inside the `onWindowCreated` callback.
-- **Step 4 before 5**: Domain services can attach `ready-to-show`, `did-finish-load`, and other content-dependent listeners with the guarantee that content has not started loading yet.
+- **Step 4 before 5**: Domain services can attach `ready-to-show`, `did-finish-load`, and other content-dependent listeners before the application entry starts loading.
 
 ### Guarantees
 

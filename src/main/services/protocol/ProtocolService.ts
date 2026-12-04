@@ -4,14 +4,14 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import { app } from 'electron'
+import { app, type BrowserWindow } from 'electron'
 
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { DEV_PROFILE_ROOT } from '@main/core/paths/constants'
-import { isLinux, isPortable, isWin } from '@main/core/platform'
+import { isLinux, isMac, isPortable, isWin } from '@main/core/platform'
 import { WindowType } from '@main/core/window/types'
 import { openSettingsInMainWindow } from '@main/services/mainWindowNavigation'
 import type { ProtocolMcpInstallRequest } from '@shared/data/types/mcpProtocolInstall'
@@ -29,13 +29,12 @@ const logger = loggerService.withContext('ProtocolService')
 
 @Injectable('ProtocolService')
 @ServicePhase(Phase.Background)
-// IMPORTANT: do NOT add @DependsOn(['MainWindowService']). MainWindowService is WhenReady,
-// and auto-adjust would bump this service to WhenReady, causing macOS cold-start
-// open-url events to fire before our listener attaches. MainWindowService is resolved
-// at call time inside listener callbacks — safe because OS events fire post-bootstrap.
+// Capture cold-start activations before the main window and its renderer are ready.
 export class ProtocolService extends BaseService {
   private pendingProtocolUrls: string[] = []
   private pendingMcpInstallRequests: ProtocolMcpInstallRequest[] = []
+  private pendingActivation = false
+  private observedMainWindow?: BrowserWindow
   private areServicesReady = false
   private isMainRendererReady = false
 
@@ -47,20 +46,6 @@ export class ProtocolService extends BaseService {
     // 1) Register OS-level protocol scheme
     this.registerProtocolScheme()
 
-    const windowManager = application.get('WindowManager')
-    const markMainRendererNotReady = () => {
-      this.isMainRendererReady = false
-    }
-    this.registerDisposable(
-      windowManager.onWindowCreatedByType(WindowType.Main, ({ window }) => {
-        window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-          if (isMainFrame && !isInPlace) markMainRendererNotReady()
-        })
-        window.webContents.on('render-process-gone', markMainRendererNotReady)
-      })
-    )
-    this.registerDisposable(windowManager.onWindowDestroyedByType(WindowType.Main, markMainRendererNotReady))
-
     // 2) macOS open-url listener (cold + hot start)
     const openUrlHandler = (event: Electron.Event, url: string) => {
       event.preventDefault()
@@ -69,19 +54,23 @@ export class ProtocolService extends BaseService {
     app.on('open-url', openUrlHandler)
     this.registerDisposable(() => app.removeListener('open-url', openUrlHandler))
 
-    // 3) Windows/Linux second-instance: sole owner.
-    //    - argv carries `cherrystudio://...` → dispatch to URL handler; each handler
-    //      self-routes focus (mcp / navigate raise Main, providers / oauth do not),
-    //      so we never raise Main behind their backs.
-    //    - argv carries no URL → plain re-launch (user double-clicked the icon while
-    //      the app is running); surface the main window. MainWindowService is
-    //      WhenReady, fully alive by the time any 'second-instance' can fire.
+    // Deep links decide whether to raise Main when dispatched. A plain relaunch raises the current surface.
     const secondInstanceHandler = (_event: Electron.Event, argv: string[]) => {
       const url = argv.find((arg) => arg.startsWith(`${CHERRY_STUDIO_PROTOCOL}://`))
       if (url) {
         this.handleProtocolUrl(url)
-      } else {
+      } else if (this.areServicesReady) {
         application.get('MainWindowService').showMainWindow()
+      } else {
+        const window = application.startupMainWindow
+        if (window) {
+          if (window.isMinimized()) window.restore()
+          window.show()
+          window.focus()
+          if (isMac) app.focus({ steal: true })
+        } else {
+          this.pendingActivation = true
+        }
       }
     }
     app.on('second-instance', secondInstanceHandler)
@@ -93,6 +82,10 @@ export class ProtocolService extends BaseService {
 
   protected async onAllReady() {
     this.areServicesReady = true
+    if (this.pendingActivation) {
+      this.pendingActivation = false
+      application.get('MainWindowService').showMainWindow()
+    }
     this.flushPendingProtocolUrls()
 
     // Runs after all bootstrap phases — application.getPath() is safe
@@ -100,10 +93,24 @@ export class ProtocolService extends BaseService {
   }
 
   public onMainRendererReady(windowId: string) {
-    if (application.get('WindowManager').getWindowType(windowId) !== WindowType.Main) {
-      return
+    const windowManager = application.get('WindowManager')
+    if (windowManager.getWindowType(windowId) !== WindowType.Main) return
+    const window = windowManager.getWindow(windowId)
+    if (!window) return
+    if (this.observedMainWindow !== window) {
+      this.observedMainWindow = window
+      const markNotReady = () => {
+        if (this.observedMainWindow === window) this.isMainRendererReady = false
+      }
+      window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+        if (isMainFrame && !isInPlace) markNotReady()
+      })
+      window.webContents.on('render-process-gone', markNotReady)
+      window.once('closed', () => {
+        markNotReady()
+        if (this.observedMainWindow === window) this.observedMainWindow = undefined
+      })
     }
-
     this.isMainRendererReady = true
     this.flushPendingProtocolUrls()
   }

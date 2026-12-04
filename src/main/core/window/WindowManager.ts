@@ -1,5 +1,3 @@
-import { join } from 'node:path'
-
 import { app, BrowserWindow, screen } from 'electron'
 import { v4 as uuidv4 } from 'uuid'
 
@@ -18,6 +16,7 @@ import {
 } from '@main/core/lifecycle'
 import { isDev, isMac } from '@main/core/platform'
 import { applyWindowBehavior, BehaviorController } from '@main/core/window/behavior'
+import { createNativeWindow, loadWindowEntry } from '@main/core/window/nativeWindow'
 import { applyWindowQuirks } from '@main/core/window/quirks'
 import {
   type ManagedWindow,
@@ -28,7 +27,7 @@ import {
   type WarmupStateInit,
   type WindowInfo,
   type WindowOptions,
-  type WindowType
+  WindowType
 } from '@main/core/window/types'
 import { clearSavedBounds, injectSavedBounds, peekSavedState, persistNow } from '@main/core/window/windowBoundsTracker'
 import { getWindowTypeMetadata, mergeWindowOptions, WINDOW_TYPE_REGISTRY } from '@main/core/window/windowRegistry'
@@ -89,8 +88,7 @@ function defaultWarmup(cfg: PoolConfig): 'eager' | 'lazy' {
  * elastic pool reuse, IPC handlers, queries, and inter-service events.
  *
  * Domain services inject window-specific behavior via the `onWindowCreated` event,
- * which fires synchronously BEFORE content is loaded — guaranteeing that all
- * event listeners are attached before `ready-to-show` can fire.
+ * which fires synchronously before the managed application entry is loaded.
  *
  * @see docs/dev/references/window-manager/README.md for architecture overview, usage guide, and API reference
  */
@@ -1431,11 +1429,11 @@ export class WindowManager extends BaseService {
    * Internal method to create a new window instance.
    *
    * CRITICAL TIMING CONTRACT:
-   * 1. new BrowserWindow(config)
+   * 1. Create the native window or adopt the painted startup main window
    * 2. setupWindowListeners() — close/closed/show/hide
    * 3. windows.set() — add to registry
    * 4. _onWindowCreated.fire() — domain services inject behavior
-   * 5. loadWindowContent() — load HTML (ready-to-show may fire after this)
+   * 5. Load the application entry after listeners are attached
    *
    * @param type - Window type to create
    * @param args - Optional `{ initData, options }`; initData is stored synchronously before returning
@@ -1448,62 +1446,14 @@ export class WindowManager extends BaseService {
     const windowId = uuidv4()
     const config = mergeWindowOptions(type, args?.options)
 
-    // Restore remembered geometry into the merged options before construction.
-    // Gated to singleton + rememberBounds (registry flag or runtime override);
-    // injectSavedBounds no-ops without a valid saved record, so the window opens
-    // at its registry default. Restore is fixed at this moment — a later runtime
-    // toggle only affects the next open.
-    if (this.shouldRememberBounds(type)) {
-      injectSavedBounds(type, config)
+    const startupWindow = type === WindowType.Main ? application.takeStartupMainWindow() : undefined
+    if (!startupWindow) {
+      if (this.shouldRememberBounds(type)) injectSavedBounds(type, config)
+      args?.configureOptions?.(config)
     }
-
-    args?.configureOptions?.(config)
-
+    const window = startupWindow ?? createNativeWindow(metadata, config)
+    if (startupWindow) window.setClosable(true)
     const showMode = metadata.showMode ?? 'auto'
-
-    // Resolve preload path. `metadata.preload` mirrors `htmlPath`'s three-state
-    // encoding: omitted → default file, non-empty string → that file, empty
-    // string → no preload (for nodeIntegration:true cases).
-    const preloadName = metadata.preload ?? 'preload.js'
-    const preloadPath = preloadName ? join(__dirname, '../preload/', preloadName) : undefined
-
-    // 1. Create BrowserWindow
-    const window = new BrowserWindow({
-      ...config,
-      show: showMode === 'immediate',
-      webPreferences: {
-        ...(preloadPath ? { preload: preloadPath } : {}),
-        ...(isMac ? { scrollBounce: true } : {}),
-        ...config.webPreferences
-      }
-    })
-
-    // Domain services may route denied popups after onWindowCreated.
-    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-
-    window.webContents.on('will-navigate', (event, url) => {
-      if (url.startsWith('http:') || url.startsWith('https:')) {
-        const currentURL = window.webContents.getURL()
-        if (currentURL && new URL(url).origin !== new URL(currentURL).origin) {
-          event.preventDefault()
-        }
-      } else {
-        // Non-web schemes (file:, custom protocols) have no legitimate in-window
-        // navigation path; deny like the window-open handler denies non-http(s) popups.
-        event.preventDefault()
-        logger.warn(`Blocked navigation to untrusted URL scheme: ${url}`)
-      }
-    })
-
-    // A script-less sandboxed subframe still follows <a href>: deny (fail-closed) unless the
-    // app's own main frame initiated it (by frameTreeNodeId — wrapper identity isn't stable).
-    window.webContents.on('will-frame-navigate', (event) => {
-      if (event.isMainFrame) return
-      const initiatorId = event.initiator?.frameTreeNodeId
-      if (initiatorId !== undefined && initiatorId === window.webContents.mainFrame.frameTreeNodeId) return
-      event.preventDefault()
-      logger.warn(`Blocked subframe navigation to: ${event.url}`)
-    })
 
     // 2. Setup event listeners
     this.setupWindowListeners(windowId, window)
@@ -1519,7 +1469,7 @@ export class WindowManager extends BaseService {
       })
     }
 
-    if (metadata.gatesEagerWarmup && showMode !== 'immediate') {
+    if (!startupWindow && metadata.gatesEagerWarmup && showMode !== 'immediate') {
       this.pendingWarmupGateWindows.add(windowId)
       const clearWarmupGate = () => {
         this.pendingWarmupGateWindows.delete(windowId)
@@ -1589,7 +1539,9 @@ export class WindowManager extends BaseService {
 
     // 6. Load content (skip if htmlPath is empty — domain service handles loading)
     if (metadata.htmlPath) {
-      this.loadWindowContent(windowId, window, metadata.htmlPath)
+      loadWindowEntry(window, metadata.htmlPath).catch((error) => {
+        logger.error('Failed to load window content', { windowId, htmlPath: metadata.htmlPath, error: String(error) })
+      })
     }
 
     // 7. Reconcile macOS Dock visibility. A fresh window added to `this.windows`
@@ -1602,9 +1554,11 @@ export class WindowManager extends BaseService {
     // Opt-in (CS_DIAGNOSTICS): synchronous construction cost + paint latency.
     if (DIAGNOSTICS_ENABLED) {
       logger.info(`[Diagnostics/window] ${type} sync-build ${(performance.now() - t0).toFixed(1)}ms`)
-      window.once('ready-to-show', () => {
-        logger.info(`[Diagnostics/window] ${type} ready-to-show +${(performance.now() - t0).toFixed(1)}ms`)
-      })
+      if (!startupWindow) {
+        window.once('ready-to-show', () => {
+          logger.info(`[Diagnostics/window] ${type} ready-to-show +${(performance.now() - t0).toFixed(1)}ms`)
+        })
+      }
     }
 
     logger.debug('Window created', { windowId, type })
@@ -1813,24 +1767,6 @@ export class WindowManager extends BaseService {
     // any future open() allocates a fresh windowId anyway, but guarding here
     // is cheap and keeps the map bounded.
     this.behavior.clearForWindow(windowId)
-  }
-
-  // ─── Content loading ──────────────────────────────────────────
-
-  private loadWindowContent(windowId: string, window: BrowserWindow, htmlPath: string): void {
-    if (isDev && process.env.ELECTRON_RENDERER_URL) {
-      const url = `${process.env.ELECTRON_RENDERER_URL}/${htmlPath}`
-      logger.debug('Loading dev server', { windowId, url })
-      window.loadURL(url).catch((err) => {
-        logger.error('Failed to load window content', { windowId, url, error: String(err) })
-      })
-    } else {
-      const filePath = join(__dirname, `../renderer/${htmlPath}`)
-      logger.debug('Loading production build', { windowId, filePath })
-      window.loadFile(filePath).catch((err) => {
-        logger.error('Failed to load window content', { windowId, filePath, error: String(err) })
-      })
-    }
   }
 
   // ─── macOS Dock visibility ────────────────────────────────────

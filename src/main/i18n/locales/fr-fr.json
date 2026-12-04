@@ -356,6 +356,7 @@
   "skill.import.directory_not_found": "Le dossier sélectionné est indisponible. Sélectionnez un dossier existant et accessible qui contient directement SKILL.md.",
   "skill.import.invalid_zip_file": "Sélectionnez un fichier .zip. Une archive ZIP de compétence doit contenir SKILL.md à sa racine ou dans un sous-dossier.",
   "skill.import.zip_missing_skill_md": "Aucune compétence installable n’a été trouvée. Une archive ZIP de compétence doit contenir SKILL.md à sa racine ou dans un sous-dossier.",
+  "startup.updating_database": "Mise à jour de la base de données…",
   "tray.computer_use.active": "Contrôle en cours",
   "tray.computer_use.all_apps": "Toutes les applications",
   "tray.computer_use.allow": "Autoriser à nouveau le contrôle",
