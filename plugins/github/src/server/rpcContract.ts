@@ -766,7 +766,23 @@ export const githubRpcContract = {
           comment: z.string().trim().min(1).optional()
         })
       )
-      .output(z.object({ ok: z.boolean() }))
+      .output(z.object({ ok: z.boolean() })),
+    matchLocalWorkspaces: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          workspacePaths: z.array(z.string().min(1)).max(200)
+        })
+      )
+      .output(
+        z.object({
+          matches: z.array(z.object({ path: z.string(), remoteName: z.string() }))
+        })
+      ),
+    cloneRepo: oc
+      .input(z.object({ owner: z.string().min(1), repo: z.string().min(1) }))
+      .output(z.object({ path: z.string(), reused: z.boolean() }))
   },
   issues: {
     list: oc
