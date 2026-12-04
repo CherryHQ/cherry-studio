@@ -10,7 +10,7 @@ import { StreamAdapterFactory } from './adapters'
 import { buildStreamErrorFrame, internalGatewayError } from './errors'
 import type { MessageConfig } from './gatewayRequest'
 import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
-import { isStartupCommitChunk, streamInterruptedError } from './streamLifecycle'
+import { isStartupCommitChunk, requiresSemanticFrames, streamInterruptedError } from './streamLifecycle'
 
 export type { MessageConfig } from './gatewayRequest'
 
@@ -18,7 +18,24 @@ const logger = loggerService.withContext('ProxyStreamService')
 
 type StartupState = 'pending' | 'committed' | 'abandoned' | 'failed'
 
-export async function processMessage(config: MessageConfig): Promise<Response> {
+export async function processMessage(config: MessageConfig, release?: () => void): Promise<Response> {
+  let released = false
+  const releaseOnce = release
+    ? () => {
+        if (released) return
+        released = true
+        release()
+      }
+    : undefined
+  try {
+    return await startMessage(config, releaseOnce)
+  } catch (error) {
+    releaseOnce?.()
+    throw error
+  }
+}
+
+async function startMessage(config: MessageConfig, release?: () => void): Promise<Response> {
   const request = await prepareGatewayMessage(config)
   const { messages, convertedMessages, adapterOptions, internal, outputFormat, logContext, isStreaming } = request
   const { onError, onComplete, signal } = config
@@ -76,17 +93,12 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
           if (closed) return
           closed = true
           signal?.removeEventListener('abort', onAbort)
+          release?.()
           try {
             controller.close()
           } catch {
             // already closed
           }
-        }
-        const complete = () => {
-          commit()
-          safeClose()
-          logger.info('Message completed', { ...logContext, streaming: true })
-          onComplete?.()
         }
         const write = (data: string) => {
           if (closed) return
@@ -108,11 +120,15 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
         }
 
         let callbackError: SerializedError | undefined
-        const sseListener = new SseListener(write, complete, () => !closed, {
+        const sseListener = new SseListener(write, safeClose, () => !closed, {
           id: `gateway:${streamId}`,
-          // Commit before transforming a semantic chunk: adapter output for `start`
-          // is protocol scaffolding, not proof that the provider has started.
+          // Keep commit-before-transform for existing startup chunks such as finish(error).
           formatChunk: (chunk) => {
+            if (startupState === 'pending' && requiresSemanticFrames(chunk)) {
+              const { opening, events } = adapter.transformChunkWithOpening(chunk)
+              if (events.length > 0) commit()
+              return [...opening, ...events].map((event) => formatter.formatEvent(event))
+            }
             if (isStartupCommitChunk(chunk)) commit()
             return adapter.transformChunk(chunk).map((event) => formatter.formatEvent(event))
           },
@@ -126,7 +142,9 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
               ...logContext,
               streamId
             })
-            return buildStreamErrorFrame(outputFormat, streamInterruptedError())
+            const interrupted = streamInterruptedError()
+            onError?.(interrupted)
+            return buildStreamErrorFrame(outputFormat, interrupted)
           },
           formatError: (error) => {
             onError?.(callbackError ?? error)
@@ -150,28 +168,50 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
               }
             }
           },
-          onDone: (result) => sseListener.onDone(result),
+          onDone: (result) => {
+            if (closed) return
+            commit()
+            sseListener.onDone(result)
+            logger.info('Message completed', { ...logContext, streaming: true })
+            onComplete?.()
+          },
           onPaused: (result) => {
+            if (closed) return
             if (startupState === 'pending') {
-              fail(streamInterruptedError())
-              complete()
+              const interrupted = streamInterruptedError()
+              fail(interrupted)
+              try {
+                onError?.(interrupted)
+              } finally {
+                safeClose()
+              }
               return
             }
-            return sseListener.onPaused(result)
+            try {
+              sseListener.onPaused(result)
+            } finally {
+              safeClose()
+            }
           },
           onError: (result, originalError) => {
+            if (closed) return
             logger.warn('Gateway stream failed', { ...logContext, streamId, error: result.error })
             const upstream = internal ? internalGatewayError(originalError, result.error) : result.error
             if (startupState !== 'pending') {
               callbackError = result.error
-              return sseListener.onError({ ...result, error: upstream })
+              try {
+                sseListener.onError({ ...result, error: upstream })
+              } finally {
+                safeClose()
+              }
+              return
             }
 
             fail(upstream)
             try {
               onError?.(result.error)
             } finally {
-              complete()
+              safeClose()
             }
           },
           isAlive: () => sseListener.isAlive()
@@ -281,8 +321,10 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
     // Flush the adapter's finalize step, then emit the accumulated response.
     adapter.finalizeEvents()
 
-    logger.info('Message completed', { ...logContext, streaming: false })
-    onComplete?.()
+    if (!aborted) {
+      logger.info('Message completed', { ...logContext, streaming: false })
+      onComplete?.()
+    }
 
     return new Response(JSON.stringify(adapter.buildNonStreamingResponse()), {
       headers: { 'Content-Type': 'application/json' }
@@ -293,5 +335,6 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
     throw error
   } finally {
     signal?.removeEventListener('abort', onAbort)
+    release?.()
   }
 }

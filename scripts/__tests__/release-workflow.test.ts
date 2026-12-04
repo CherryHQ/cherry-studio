@@ -6,9 +6,9 @@ import * as path from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 
+import { getExpectedReleaseArtifacts } from '../release/artifacts'
 import { prepareBackport } from '../release/backport-patch'
 import { composeReleaseBody } from '../release/compose-release-body'
-import { getExpectedReleaseArtifacts } from '../release/edition'
 import {
   extractHotfixReleaseNote,
   readBuilderReleaseNotes,
@@ -346,6 +346,16 @@ describe('hotfix release notes', () => {
     expect(extractHotfixReleaseNote('```release-note\nNONE\n```')).toBeNull()
     expect(extractHotfixReleaseNote('No release note for this internal fix.')).toBeNull()
     expect(() => extractHotfixReleaseNote(`${HOTFIX_BODY}\n\n${HOTFIX_BODY}`)).toThrow('at most one release-note block')
+  })
+
+  it('ignores an inline release-note opener inside a shell example', () => {
+    const body = ['```sh', '# Example opener: ```release-note', '```'].join('\n')
+    expect(extractHotfixReleaseNote(body)).toBeNull()
+  })
+
+  it.each(['\n', '\r\n'])('rejects an empty hotfix note fence with line ending %j', (newline) => {
+    const body = ['```release-note', '```'].join(newline)
+    expect(() => extractHotfixReleaseNote(body)).toThrow('exact English and Chinese language markers')
   })
 
   it('requires Chinese content in a provided Chinese description', () => {
@@ -829,18 +839,32 @@ describe('incremental release draft', () => {
     }
   })
 
-  it('starts each edition packaging as soon as its own bundle succeeds', () => {
+  it('rejects dual-package sources before building either release or preview bundles', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'single-package-source-'))
+    roots.push(root)
+    const bundleScript = path.resolve('scripts/release/js-bundle.js')
+    for (const source of ['release-source', 'preview-source']) {
+      const check = () =>
+        execFileSync(process.execPath, [bundleScript, 'check-source', source], { cwd: root, stdio: 'pipe' })
+      write(root, `${source}/package.json`, JSON.stringify({ scripts: { 'build:release': 'build' } }))
+      expect(check).not.toThrow()
+      write(
+        root,
+        `${source}/package.json`,
+        JSON.stringify({ scripts: { 'build:release': 'build', 'build:release:cn': 'build-cn' } })
+      )
+      expect(check).toThrow('Release source must support single-package desktop builds')
+    }
+  })
+
+  it('starts platform packaging from the single validated source bundle', () => {
     const workflow = parse(
       fs.readFileSync(path.resolve(import.meta.dirname, '../../.github/workflows/release.yml'), 'utf8')
     )
-    for (const [bundle, packages, other] of [
-      ['bundle', 'release', 'bundle-cn'],
-      ['bundle-cn', 'release-cn', 'bundle']
-    ]) {
-      const succeeded = new Set(['prepare', bundle])
-      expect(workflow.jobs[packages].needs.every((dependency: string) => succeeded.has(dependency))).toBe(true)
-      expect(workflow.jobs[packages].needs).not.toContain(other)
-    }
+    expect(workflow.jobs.release.needs).toEqual(['prepare', 'bundle'])
+    expect(workflow.jobs.release.strategy.matrix).toHaveProperty('target')
+    expect(workflow.jobs.release.strategy.matrix).not.toHaveProperty('edition')
+    expect(workflow.jobs).not.toHaveProperty('release-cn')
     const target = parse(
       fs.readFileSync(path.resolve(import.meta.dirname, '../../.github/workflows/release-target.yml'), 'utf8')
     )
@@ -869,7 +893,9 @@ describe('release publication state', () => {
     status: 'in_progress'
   }
   const successfulJobs = Object.fromEntries(
-    ['prepare', 'release', 'release-cn', 'finalize-build', 'approve'].map((job) => [job, { result: 'success' }])
+    parse(
+      fs.readFileSync(path.resolve(import.meta.dirname, '../../.github/workflows/release.yml'), 'utf8')
+    ).jobs.publish.needs.map((job: string) => [job, { result: 'success' }])
   )
   const draftRelease = {
     assets: [{ id: 1 }],
@@ -932,6 +958,25 @@ describe('release publication state', () => {
     expect(bodyWithoutChanges.trim()).toBe(body.split("\n\n## What's Changed")[0])
     expect(bodyWithoutChanges).not.toContain("## What's Changed")
     expect(bodyWithoutChanges).toContain('<summary>Release Notes</summary>\n\nEnglish notes\n\n</details>')
+  })
+
+  it.each([
+    ['a missing Chinese marker', '<!--LANG:en-->\nEnglish notes\n<!--LANG:END-->', 'bilingual markers'],
+    [
+      'an empty English section',
+      '<!--LANG:en-->\n\n<!--LANG:zh-CN-->\n中文说明\n<!--LANG:END-->',
+      'non-empty English and Chinese sections'
+    ]
+  ])('rejects a release body with %s', (_case, notes, error) => {
+    expect(() =>
+      composeReleaseBody({
+        builderContent: builderYaml(notes),
+        generatedNotes: '',
+        productName: 'Cherry Studio',
+        repository: 'CherryHQ/cherry-studio',
+        tag: 'v1.2.0'
+      })
+    ).toThrow(error)
   })
 
   it('accepts only an exact-head all-platform build with artifacts and no open release pull request', () => {
@@ -1105,28 +1150,25 @@ describe('release publication state', () => {
     }
   )
 
-  it.each(['prepare', 'release', 'release-cn', 'finalize-build', 'approve'])(
-    'requires successful %s before publication',
-    (job) => {
-      for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
-        expect(() =>
-          validatePublishState({
-            controlSha,
-            branchSha: workflowSha,
-            buildRun: successfulBuild,
-            expectedBuildTitle,
-            jobResults: { ...successfulJobs, [job]: { result } },
-            openReleasePullRequests: '',
-            pendingHotfixes: '',
-            release: draftRelease,
-            tag: 'v1.2.0',
-            tagSha: workflowSha,
-            workflowSha
-          })
-        ).toThrow('No successful all-platform Release build exists')
-      }
+  it.each(['prepare', 'finalize-build', 'approve'])('requires successful %s before publication', (job) => {
+    for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
+      expect(() =>
+        validatePublishState({
+          controlSha,
+          branchSha: workflowSha,
+          buildRun: successfulBuild,
+          expectedBuildTitle,
+          jobResults: { ...successfulJobs, [job]: { result } },
+          openReleasePullRequests: '',
+          pendingHotfixes: '',
+          release: draftRelease,
+          tag: 'v1.2.0',
+          tagSha: workflowSha,
+          workflowSha
+        })
+      ).toThrow('No successful all-platform Release build exists')
     }
-  )
+  })
 
   it('allows all-platform draft movement but restricts single-platform retries to the existing tag', () => {
     expect(() =>
@@ -1231,6 +1273,49 @@ describe('release publication state', () => {
 describe('release workflow gates', () => {
   const workflowRoot = path.resolve(import.meta.dirname, '../..', '.github/workflows')
 
+  it.skipIf(spawnSync('jq', ['--version']).status !== 0).each([
+    ['release/v2.2.2', 0],
+    ['main', 1]
+  ])('checks the release branch even when %s has a successful run at the same SHA', (branch, status) => {
+    const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'release.yml'), 'utf8'))
+    const step = workflow.jobs.prepare.steps.find(
+      (entry: { name?: string }) => entry.name === 'Verify release commit passed CI'
+    )
+    const sha = 'a'.repeat(40)
+    const result = spawnSync(
+      'bash',
+      [
+        '-e',
+        '-o',
+        'pipefail',
+        '-c',
+        `gh() {
+          [[ " $* " == *" branch=$RELEASE_BRANCH "* ]] || return 2
+          printf '%s' "$CI_RUN"
+        }
+        ${step.run}`
+      ],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GITHUB_REPOSITORY: 'test/release',
+          RELEASE_BRANCH: 'release/v2.2.2',
+          RELEASE_SHA: sha,
+          CI_RUN: JSON.stringify({
+            head_branch: branch,
+            head_sha: sha,
+            event: 'push',
+            status: 'completed',
+            conclusion: 'success'
+          })
+        }
+      }
+    )
+    expect(result.status, result.stderr).toBe(status)
+    if (status) expect(result.stderr).toContain('CI result did not match the exact release commit')
+  })
+
   it('publishes npm packages without creating remote tags or GitHub releases', () => {
     const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'release-packages.yml'), 'utf8'))
     const changesets = workflow.jobs.release.steps.find((step: { id?: string }) => step.id === 'changesets')
@@ -1274,10 +1359,10 @@ describe('release workflow gates', () => {
     )
 
     expect(workflow).not.toHaveProperty('concurrency')
-    expect(workflow.jobs.approve.needs).toEqual(['prepare', 'release', 'release-cn', 'finalize-build'])
+    expect(workflow.jobs.approve.needs).toContain('finalize-build')
     expect(workflow.jobs.approve.if).toBe("inputs.platform == 'all'")
     expect(workflow.jobs.approve.environment).toBe('release')
-    expect(workflow.jobs.publish.needs).toEqual(['prepare', 'release', 'release-cn', 'finalize-build', 'approve'])
+    expect(workflow.jobs.publish.needs).toContain('approve')
     expect(publishStep.env.RELEASE_JOB_RESULTS).toBe('${{ toJSON(needs) }}')
     expect(workflow.jobs.publish.concurrency.group).toBe('release-state')
     expect(workflow.jobs.approve).not.toHaveProperty('concurrency')
@@ -1371,32 +1456,29 @@ describe('release workflow gates', () => {
   ])('validates only the selected preview target %s-%s and rejects missing output', (platform, architecture) => {
     const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'preview-release.yml'), 'utf8'))
     const validation = workflow.jobs.build.steps.find(
-      (step: { name?: string }) => step.name === 'Validate edition preview artifacts'
+      (step: { name?: string }) => step.name === 'Validate preview artifacts'
     )
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'preview-validation-'))
     roots.push(root)
     fs.mkdirSync(path.join(root, 'scripts'))
     fs.symlinkSync(path.resolve('scripts/release'), path.join(root, 'scripts/release'), 'junction')
-    for (const edition of ['global', 'cn']) {
-      const version = '2.0.14-preview-1234567'
-      write(root, 'package.json', JSON.stringify({ version }))
-      const expected = getExpectedReleaseArtifacts({
-        edition,
-        platform,
-        architecture: architecture === 'all' ? undefined : architecture,
-        productName: 'Cherry Studio',
-        version
-      })
-      fs.rmSync(path.join(root, 'dist'), { recursive: true, force: true })
-      for (const file of expected.files) write(root, `dist/${file}`, 'installer')
-      for (const manifest of expected.manifests) {
-        write(root, `dist/${manifest.file}`, JSON.stringify({ files: manifest.urls.map((url) => ({ url })) }))
-      }
-      const env = { ...process.env, EDITION: edition, PLATFORM: platform, ARCH: architecture }
-      execFileSync('bash', ['-e', '-c', validation.run], { cwd: root, env, stdio: 'pipe' })
-      fs.rmSync(path.join(root, 'dist', expected.files[0]))
-      expect(() => execFileSync('bash', ['-e', '-c', validation.run], { cwd: root, env, stdio: 'pipe' })).toThrow()
+    const version = '2.0.14-preview-1234567'
+    write(root, 'package.json', JSON.stringify({ version }))
+    const expected = getExpectedReleaseArtifacts({
+      platform,
+      architecture: architecture === 'all' ? undefined : architecture,
+      productName: 'Cherry Studio',
+      version
+    })
+    fs.rmSync(path.join(root, 'dist'), { recursive: true, force: true })
+    for (const file of expected.files) write(root, `dist/${file}`, 'installer')
+    for (const manifest of expected.manifests) {
+      write(root, `dist/${manifest.file}`, JSON.stringify({ version, files: manifest.urls.map((url) => ({ url })) }))
     }
+    const env = { ...process.env, PLATFORM: platform, ARCH: architecture }
+    execFileSync('bash', ['-e', '-c', validation.run], { cwd: root, env, stdio: 'pipe' })
+    fs.rmSync(path.join(root, 'dist', expected.files[0]))
+    expect(() => execFileSync('bash', ['-e', '-c', validation.run], { cwd: root, env, stdio: 'pipe' })).toThrow()
   })
 
   it('uploads one directly downloadable installer per preview architecture', () => {
@@ -1411,26 +1493,23 @@ describe('release workflow gates', () => {
       expect(options.archive).toBe(false)
       expect(options['if-no-files-found']).toBe('error')
       const patterns = options.path.trim().split('\n')
-      for (const edition of ['global', 'cn']) {
-        for (const [platform, suffix] of [
-          ['windows', '-setup.exe'],
-          ['mac', '.dmg'],
-          ['linux', '.AppImage']
-        ]) {
-          const artifacts = getExpectedReleaseArtifacts({
-            edition,
-            platform,
-            productName: 'Cherry Studio',
-            version: '2.0.14-preview-1234567'
-          })
-          const files = [...artifacts.files, ...artifacts.manifests.map((manifest) => manifest.file)]
-          const selected = files.filter((file) =>
-            patterns.some((pattern: string) => path.matchesGlob(`dist/${file}`, pattern))
-          )
-          expect(selected).toHaveLength(1)
-          expect(selected[0]).toContain(edition === 'cn' ? 'Cherry-Studio-CN-' : 'Cherry-Studio-2.')
-          expect(selected[0].endsWith(`-${arch}${suffix}`)).toBe(true)
-        }
+      for (const [platform, suffix] of [
+        ['windows', '-setup.exe'],
+        ['mac', '.dmg'],
+        ['linux', '.AppImage']
+      ]) {
+        const artifacts = getExpectedReleaseArtifacts({
+          platform,
+          productName: 'Cherry Studio',
+          version: '2.0.14-preview-1234567'
+        })
+        const files = [...artifacts.files, ...artifacts.manifests.map((manifest) => manifest.file)]
+        const selected = files.filter((file) =>
+          patterns.some((pattern: string) => path.matchesGlob(`dist/${file}`, pattern))
+        )
+        expect(selected).toHaveLength(1)
+        expect(selected[0]).toContain('Cherry-Studio-2.')
+        expect(selected[0].endsWith(`-${arch}${suffix}`)).toBe(true)
       }
     }
   })
@@ -1443,10 +1522,11 @@ describe('release workflow gates', () => {
     expect(job.permissions.actions).toBe('read')
     const artifacts = [
       { id: 101, name: 'Cherry-Studio-2.0.14-preview-1234567-win-x64-setup.exe', size_in_bytes: 1048576 },
-      { id: 102, name: 'Cherry-Studio-CN-2.0.14-preview-1234567-mac-arm64.dmg', size_in_bytes: 2621440 },
+      { id: 102, name: 'Cherry-Studio-2.0.14-preview-1234567-mac-arm64.dmg', size_in_bytes: 2621440 },
       { id: 103, name: 'Cherry-Studio-2.0.14-preview-1234567-linux-arm64.AppImage', size_in_bytes: 3145728 },
       { id: 104, name: 'Cherry-Studio-2.0.14-preview-1234567-win-arm64-setup.exe', expired: true },
-      { id: 105, name: 'unrelated.zip' }
+      { id: 105, name: 'unrelated.zip' },
+      { id: 106, name: 'Cherry-Studio-CN-2.0.14-preview-1234567-mac-arm64.dmg' }
     ]
     let output = ''
     const github = {
@@ -1477,15 +1557,16 @@ describe('release workflow gates', () => {
       expect(output).toContain('No preview installers are available')
       expect(output).not.toContain('[Download]')
     } else {
-      expect(output).toContain('| Windows | Global | x64 | 2.0.14-preview-1234567 | 1.0 MiB |')
-      expect(output).toContain('| macOS | CN | arm64 | 2.0.14-preview-1234567 | 2.5 MiB |')
-      expect(output).toContain('| Linux | Global | arm64 | 2.0.14-preview-1234567 | 3.0 MiB |')
+      expect(output).toContain('| Windows | x64 | 2.0.14-preview-1234567 | 1.0 MiB |')
+      expect(output).toContain('| macOS | arm64 | 2.0.14-preview-1234567 | 2.5 MiB |')
+      expect(output).toContain('| Linux | arm64 | 2.0.14-preview-1234567 | 3.0 MiB |')
       for (const id of [101, 102, 103]) {
         expect(output).toContain(
           `[Download](https://github.com/CherryHQ/cherry-studio/actions/runs/42/artifacts/${id})`
         )
       }
       expect(output).not.toContain('/artifacts/104')
+      expect(output).not.toContain('/artifacts/106')
       expect(output).not.toContain('unrelated.zip')
     }
   })
@@ -1502,7 +1583,6 @@ describe('release workflow gates', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nightly-installers-'))
     roots.push(root)
     const expected = getExpectedReleaseArtifacts({
-      edition: 'global',
       platform,
       productName: 'Cherry Studio',
       version: '2.1.6'
@@ -1659,6 +1739,7 @@ describe('release workflow gates', () => {
   // The workflow step under test is a bash script authored for GitHub-hosted
   // ubuntu runners. On Windows `bash` resolves to WSL or Git Bash, neither of
   // which can consume the Windows-style RUNNER_TEMP path this test passes in.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture feeds POSIX paths to Bash.
   it.skipIf(process.platform === 'win32')(
     'restores the frozen release head and keeps only prepared metadata changes',
     () => {

@@ -13,9 +13,16 @@ import { application } from '@application'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
+import { Emitter } from '@main/core/lifecycle'
 import { defaultAppHeaders, mergeHeaders } from '@main/utils/http'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import type { CreateMcpServerDto, ListMcpServersQuery, UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
+import type {
+  CreateMcpServerDto,
+  InstallMcpServerPresetDto,
+  ListMcpServersQuery,
+  UpdateMcpServerDto
+} from '@shared/data/api/schemas/mcpServers'
+import { FEATURED_MCP_PRESETS, PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
@@ -37,6 +44,9 @@ function rowToMcpServer(row: typeof mcpServerTable.$inferSelect): McpServer {
 }
 
 export class McpServerService {
+  private readonly _onChanged = new Emitter<string>()
+  readonly onChanged = this._onChanged.event
+
   private get db() {
     return application.get('DbService').getDb()
   }
@@ -149,6 +159,39 @@ export class McpServerService {
     return rowToMcpServer(row)
   }
 
+  installPreset({ name, activate }: InstallMcpServerPresetDto): McpServer {
+    const preset = PRESET_MCP_SERVERS.find((item) => item.name === name)
+    if (!preset) throw DataApiErrorFactory.notFound('McpServerPreset', name)
+    if (activate && !FEATURED_MCP_PRESETS.includes(preset)) {
+      throw DataApiErrorFactory.invalidOperation('Install MCP server preset', 'The preset requires manual setup')
+    }
+
+    const row = application.get('DbService').withWriteTx((tx) => {
+      const existing = tx
+        .select()
+        .from(mcpServerTable)
+        .where(and(eq(mcpServerTable.name, preset.name), eq(mcpServerTable.installSource, 'builtin')))
+        .orderBy(asc(mcpServerTable.createdAt), asc(mcpServerTable.id))
+        .get()
+      if (existing) {
+        if (!activate || existing.isActive) return existing
+        return tx
+          .update(mcpServerTable)
+          .set({ isActive: true })
+          .where(eq(mcpServerTable.id, existing.id))
+          .returning()
+          .all()[0]
+      }
+
+      return tx
+        .insert(mcpServerTable)
+        .values({ ...preset, isActive: activate || preset.isActive })
+        .returning()
+        .all()[0]
+    })
+    return rowToMcpServer(row)
+  }
+
   createMany(dtos: CreateMcpServerDto[]): McpServer[] {
     const created = application.get('DbService').withWriteTx((tx) => {
       const names = new Set<string>()
@@ -207,22 +250,24 @@ export class McpServerService {
       return rowToMcpServer(row)
     })
 
+    this._onChanged.fire(id)
     logger.info('Updated MCP server', { id, changes: Object.keys(dto) })
 
     return result
   }
 
   /**
-   * Find an MCP server by ID or name. Returns undefined if not found.
+   * Find an MCP server by ID or name. Returns undefined if not found, or if the
+   * name is shared by several servers (names are display labels, not unique).
    */
   findByIdOrName(idOrName: string): McpServer | undefined {
     const [row] = this.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, idOrName)).limit(1).all()
 
     if (row) return rowToMcpServer(row)
 
-    const [byName] = this.db.select().from(mcpServerTable).where(eq(mcpServerTable.name, idOrName)).limit(1).all()
+    const byName = this.db.select().from(mcpServerTable).where(eq(mcpServerTable.name, idOrName)).limit(2).all()
 
-    return byName ? rowToMcpServer(byName) : undefined
+    return byName.length === 1 ? rowToMcpServer(byName[0]) : undefined
   }
 
   /**
@@ -253,6 +298,7 @@ export class McpServerService {
       })
     }
 
+    this._onChanged.fire(id)
     logger.info('Deleted MCP server', { id })
   }
 

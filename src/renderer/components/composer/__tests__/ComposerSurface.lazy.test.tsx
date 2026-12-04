@@ -146,6 +146,7 @@ function Harness(overrides: Partial<ComposerSurfaceProps> = {}) {
 
 describe('deferred ComposerSurface', () => {
   beforeEach(() => {
+    vi.stubGlobal('__APP_EDITION__', 'global')
     vi.stubGlobal('DataTransfer', FakeDataTransfer)
     mocks.runtimeIntent = undefined
     mocks.runtimeTokens = []
@@ -170,7 +171,6 @@ describe('deferred ComposerSurface', () => {
   })
 
   it('shows the AI-generated content disclaimer only in the CN edition', () => {
-    vi.stubGlobal('__APP_EDITION__', 'global')
     const view = render(<Harness showAiDisclaimer />)
 
     expect(screen.queryByText('内容由 AI 生成，仅供参考')).not.toBeInTheDocument()

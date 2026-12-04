@@ -23,7 +23,6 @@ function bundle() {
     directory,
     manifestPath: path.join(root, 'manifest.json'),
     sourceSha: 'a'.repeat(40),
-    edition: 'cn',
     version: '2.2.1'
   }
   writeBundle(options)
@@ -38,7 +37,7 @@ describe('release JS bundle integrity', () => {
     expect(() => verifyBundle({ ...options, directory: copied })).not.toThrow()
   })
 
-  it.each(['sourceSha', 'edition', 'version'])('rejects a different %s', (field) => {
+  it.each(['sourceSha', 'version'])('rejects a different %s', (field) => {
     const options = bundle()
     expect(() => verifyBundle({ ...options, [field]: 'different' })).toThrow('mismatch')
   })

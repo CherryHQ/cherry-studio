@@ -3,6 +3,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import type { LanguageModelV3FunctionTool } from '@ai-sdk/provider'
 import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 import { APICallError, asSchema, type ToolSet, type UIMessageChunk } from 'ai'
+import { Semaphore } from 'async-mutex'
 import { status } from 'elysia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -99,6 +100,10 @@ vi.mock('../adapters', () => ({
         if (chunk.type === 'tool-input-error') throw new Error(chunk.errorText)
         return [chunk]
       },
+      transformChunkWithOpening: (chunk: UIMessageChunk) => {
+        if (chunk.type === 'tool-input-error') throw new Error(chunk.errorText)
+        return { opening: [], events: [chunk] }
+      },
       finalizeEvents: () => [],
       buildNonStreamingResponse: () => ({ done: true })
     })),
@@ -187,13 +192,16 @@ async function readAll(stream: ReadableStream<Uint8Array> | null): Promise<strin
   return out
 }
 
-async function startStreaming(signal?: AbortSignal) {
-  const response = processMessage({
-    params: { model: 'openai:gpt-4', stream: true, messages: [] },
-    inputFormat: 'openai',
-    outputFormat: 'openai',
-    signal
-  })
+async function startStreaming(signal?: AbortSignal, release?: () => void) {
+  const response = processMessage(
+    {
+      params: { model: 'openai:gpt-4', stream: true, messages: [] },
+      inputFormat: 'openai',
+      outputFormat: 'openai',
+      signal
+    },
+    release
+  )
   await vi.waitFor(() => expect(captured.listener).toBeDefined())
   return { response, listener: captured.listener! }
 }
@@ -838,6 +846,25 @@ describe('processMessage (streaming)', () => {
     await expect(readAll(res.body)).resolves.toBe('')
   })
 
+  it.each(['completion', 'disconnect'] as const)(
+    'holds request capacity until %s after SSE commitment',
+    async (end) => {
+      const budget = new Semaphore(1)
+      const [, release] = await budget.acquire()
+      const controller = new AbortController()
+      const { response, listener } = await startStreaming(controller.signal, release)
+      commit(listener)
+      const pendingResponse = await response
+      expect(budget.getValue()).toBe(0)
+
+      if (end === 'completion') await listener.onDone({} as any)
+      else controller.abort()
+
+      await readAll(pendingResponse.body)
+      expect(budget.getValue()).toBe(1)
+    }
+  )
+
   it('marks streaming requests as caller-owned', async () => {
     const { response, listener } = await startStreaming()
     commit(listener)
@@ -1332,4 +1359,476 @@ describe('processMessage (terminal finish reasons)', () => {
       }
     }
   }
+})
+
+describe('processMessage (tool-input-error & file startup commitment)', () => {
+  beforeEach(() => {
+    vi.mocked(StreamAdapterFactory.createAdapter).mockImplementation(
+      RealStreamAdapterFactory.createAdapter.bind(RealStreamAdapterFactory)
+    )
+    vi.mocked(StreamAdapterFactory.getFormatter).mockImplementation(
+      RealStreamAdapterFactory.getFormatter.bind(RealStreamAdapterFactory)
+    )
+  })
+
+  afterEach(() => {
+    vi.mocked(StreamAdapterFactory.createAdapter).mockReset()
+    vi.mocked(StreamAdapterFactory.getFormatter).mockReset()
+  })
+
+  const waitStartup = async <T>(pending: Promise<T>): Promise<T> =>
+    Promise.race([
+      pending,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Startup content timed out')), 500))
+    ])
+
+  async function readUntil(stream: ReadableStream<Uint8Array>, ...expected: string[]): Promise<string> {
+    const reader = stream.getReader()
+    const decoder = new TextDecoder()
+    let body = ''
+    try {
+      while (expected.some((value) => !body.includes(value))) {
+        const { done, value } = await reader.read()
+        if (done) break
+        body += decoder.decode(value, { stream: true })
+      }
+      return body
+    } finally {
+      reader.releaseLock()
+    }
+  }
+
+  it.each([
+    { format: 'anthropic', deltaKey: 'partial_json', done: 'content_block_stop' },
+    { format: 'openai', deltaKey: 'arguments', done: '"finish_reason":"tool_calls"' },
+    { format: 'openai-responses', deltaKey: 'delta', done: 'response.function_call_arguments.done' }
+  ] as const)(
+    '$format exposes a tool-first partial argument while upstream is still running',
+    async ({ format, deltaKey, done }) => {
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat: format
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+      const toolCallId = 'call-1'
+      const toolName = 'Write'
+      listener.onChunk({ type: 'tool-input-start', toolCallId, toolName })
+      const response = await waitStartup(pending)
+      listener.onChunk({ type: 'tool-input-delta', toolCallId, inputTextDelta: '{"content":"第一段' })
+      const partial = await waitStartup(readUntil(response.body!, toolName, deltaKey, '第一段'))
+      expect(partial).toContain('第一段')
+      expect(partial).not.toContain(done)
+
+      listener.onChunk({ type: 'tool-input-delta', toolCallId, inputTextDelta: '第二段"}' })
+      listener.onChunk({ type: 'tool-input-available', toolCallId, toolName, input: { content: '第一段第二段' } })
+      listener.onChunk({ type: 'finish', finishReason: 'tool-calls' })
+      await listener.onDone({ status: 'success' } as never)
+      const rest = await waitStartup(readUntil(response.body!, done))
+      expect(rest).toContain('第二段')
+      expect(rest).toContain(done)
+    }
+  )
+
+  it.each([
+    { format: 'openai', argsKey: 'arguments' },
+    { format: 'anthropic', argsKey: 'partial_json' },
+    { format: 'openai-responses', argsKey: 'arguments' },
+    { format: 'gemini', argsKey: 'args' }
+  ] as const)(
+    '$format commits startup immediately on valid object tool-input-error without waiting for finish/onDone',
+    async ({ format, argsKey }) => {
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat: format
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      listener.onChunk({
+        type: 'tool-input-error',
+        toolCallId: 'call-1',
+        toolName: 'unknown_tool',
+        input: { path: { nested: true } },
+        errorText: 'Schema mismatch'
+      })
+
+      const res = await waitStartup(pending)
+      expect(res.status).toBe(200)
+      expect(res.headers.get('Content-Type')).toBe('text/event-stream')
+
+      const args = '{"path":{"nested":true}}'
+      const expectedName = '"name":"unknown_tool"'
+      const expectedArgs = `"${argsKey}":${format === 'gemini' ? args : JSON.stringify(args)}`
+      const beforeDone = await waitStartup(readUntil(res.body!, expectedName, expectedArgs))
+      expect(beforeDone).toContain(expectedName)
+      expect(beforeDone).toContain(expectedArgs)
+      if (format === 'openai') {
+        expect(beforeDone.indexOf('"role":"assistant"')).toBeGreaterThanOrEqual(0)
+        expect(beforeDone.indexOf('"role":"assistant"')).toBeLessThan(beforeDone.indexOf(expectedName))
+      } else if (format === 'anthropic') {
+        expect(beforeDone.indexOf('event: message_start')).toBeGreaterThanOrEqual(0)
+        expect(beforeDone.indexOf('event: message_start')).toBeLessThan(beforeDone.indexOf(expectedName))
+      } else if (format === 'openai-responses') {
+        expect(beforeDone.indexOf('event: response.created')).toBeGreaterThanOrEqual(0)
+        expect(beforeDone.indexOf('event: response.in_progress')).toBeGreaterThan(
+          beforeDone.indexOf('event: response.created')
+        )
+        expect(beforeDone.indexOf('event: response.in_progress')).toBeLessThan(beforeDone.indexOf(expectedName))
+      }
+
+      await listener.onDone({} as any)
+      const body = beforeDone + (await readAll(res.body))
+      expect(body).toContain('"unknown_tool"')
+      expect(body).not.toContain('"error"')
+    }
+  )
+
+  it('gemini commits startup immediately on valid base64 data-URL file chunk without waiting for finish/onDone', async () => {
+    const pending = processMessage({
+      params: { model: 'openai:gpt-4', stream: true, messages: [] },
+      inputFormat: 'openai',
+      outputFormat: 'gemini'
+    })
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const listener = captured.listener!
+
+    listener.onChunk({
+      type: 'file',
+      mediaType: 'image/png',
+      url: 'data:image/png;base64,AAAA'
+    })
+
+    const res = await waitStartup(pending)
+    expect(res.status).toBe(200)
+
+    const inlineData = '"inlineData":{"mimeType":"image/png","data":"AAAA"}'
+    const beforeDone = await waitStartup(readUntil(res.body!, inlineData))
+    expect(beforeDone).toContain(inlineData)
+
+    await listener.onDone({} as any)
+    const body = beforeDone + (await readAll(res.body))
+    expect(body).toContain('"inlineData":{"mimeType":"image/png","data":"AAAA"}')
+    expect(body).not.toContain('"error"')
+  })
+
+  it.each(['openai', 'anthropic', 'openai-responses'] as const)(
+    '%s preserves a startup rejection after an ignored file chunk',
+    async (outputFormat) => {
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat
+      })
+      const error = serializeError(new Error('Upstream failed'))
+      const rejected = expect(pending).rejects.toEqual(error)
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      listener.onChunk({ type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,AAAA' })
+      await listener.onError({ status: 'error', error })
+
+      await rejected
+    }
+  )
+
+  it.each([
+    { outputFormat: 'openai', openingMarker: '"role":"assistant"' },
+    { outputFormat: 'anthropic', openingMarker: 'event: message_start' },
+    { outputFormat: 'openai-responses', openingMarker: 'event: response.created' }
+  ] as const)(
+    '$outputFormat emits ordered single opening scaffolding when an ignored file chunk precedes text-delta or onDone',
+    async ({ outputFormat, openingMarker }) => {
+      const pendingWithText = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listenerWithText = captured.listener!
+      let settledWithText = false
+      void pendingWithText.then(() => {
+        settledWithText = true
+      })
+
+      listenerWithText.onChunk({ type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,AAAA' })
+      await Promise.resolve()
+      expect(settledWithText).toBe(false)
+
+      listenerWithText.onChunk({ type: 'text-delta', id: 't1', delta: 'after ignored file' })
+      const resWithText = await waitStartup(pendingWithText)
+      await listenerWithText.onDone({} as any)
+      const bodyWithText = await readAll(resWithText.body)
+      expect(bodyWithText.split(openingMarker).length - 1).toBe(1)
+      expect(bodyWithText.indexOf(openingMarker)).toBeLessThan(bodyWithText.indexOf('after ignored file'))
+
+      captured.listener = undefined
+      const pendingDone = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listenerDone = captured.listener!
+      listenerDone.onChunk({ type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,AAAA' })
+      await listenerDone.onDone({} as any)
+      const resDone = await waitStartup(pendingDone)
+      const bodyDone = await readAll(resDone.body)
+      expect(bodyDone.split(openingMarker).length - 1).toBe(1)
+    }
+  )
+
+  it.each([null, [], 'invalid-json', undefined])(
+    'rejects malformed tool-input-error before startup commitment when input is %j',
+    async (badInput) => {
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat: 'openai'
+      })
+      const settled = pending.then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error })
+      )
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      listener.onChunk({
+        type: 'tool-input-error',
+        toolCallId: 'bad-call',
+        toolName: 'read_file',
+        input: badInput,
+        errorText: 'Invalid tool arguments'
+      })
+
+      const result = await settled
+      expect('error' in result).toBe(true)
+      expect((result as { error: Error }).error).toMatchObject({ message: 'Invalid tool arguments' })
+      expect(listener.isAlive?.()).toBe(false)
+    }
+  )
+
+  it('rejects non-base64 Gemini file chunk before startup commitment', async () => {
+    const pending = processMessage({
+      params: { model: 'openai:gpt-4', stream: true, messages: [] },
+      inputFormat: 'openai',
+      outputFormat: 'gemini'
+    })
+    const settled = pending.then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error })
+    )
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const listener = captured.listener!
+
+    listener.onChunk({
+      type: 'file',
+      mediaType: 'image/png',
+      url: 'https://example.com/image.png'
+    })
+
+    const result = await settled
+    expect('error' in result).toBe(true)
+    expect((result as { error: Error }).error).toMatchObject({
+      message: 'Generated Gemini file must contain base64 data'
+    })
+    expect(listener.isAlive?.()).toBe(false)
+  })
+
+  it('emits terminal SSE error frame when malformed tool-input-error or non-base64 file arrives after commitment', async () => {
+    for (const badChunk of [
+      {
+        type: 'tool-input-error' as const,
+        toolCallId: 'bad-call',
+        toolName: 'read_file',
+        input: null,
+        errorText: 'Invalid tool arguments'
+      },
+      {
+        type: 'file' as const,
+        mediaType: 'image/png',
+        url: 'https://example.com/image.png'
+      }
+    ]) {
+      captured.listener = undefined
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat: 'gemini'
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      commit(listener)
+      const res = await pending
+      listener.onChunk(badChunk)
+
+      const body = await readAll(res.body)
+      expect(body).toContain('"error"')
+      expect(body).not.toContain('data: [DONE]')
+      expect(listener.isAlive?.()).toBe(false)
+    }
+  })
+})
+
+describe('processMessage (release and terminal callback invariants)', () => {
+  it.each(['pre-commit-error', 'pre-commit-pause', 'pre-commit-adapter-error', 'non-streaming-error'] as const)(
+    'invokes release exactly once without inflating semaphore capacity (%s)',
+    async (scenario) => {
+      const budget = new Semaphore(1)
+      const [, semaphoreRelease] = await budget.acquire()
+      const release = vi.fn(() => semaphoreRelease())
+      const streaming = scenario !== 'non-streaming-error'
+
+      const pending = processMessage(
+        {
+          params: { model: 'openai:gpt-4', stream: streaming, messages: [] },
+          inputFormat: 'openai',
+          outputFormat: 'openai'
+        },
+        release
+      )
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      if (scenario === 'pre-commit-error' || scenario === 'non-streaming-error') {
+        void listener.onError({
+          status: 'error',
+          error: { name: 'AI_APICallError', message: 'boom', stack: null, statusCode: 500 }
+        } as any)
+      } else if (scenario === 'pre-commit-pause') {
+        await listener.onPaused({ status: 'paused' } as any)
+      } else {
+        listener.onChunk({
+          type: 'tool-input-error',
+          toolCallId: 'bad',
+          toolName: 'read',
+          input: null,
+          errorText: 'Invalid tool arguments'
+        })
+      }
+
+      await expect(pending).rejects.toBeDefined()
+      expect(release).toHaveBeenCalledTimes(1)
+      expect(budget.getValue()).toBe(1)
+    }
+  )
+
+  it.each(['before-commit', 'after-commit'] as const)(
+    'invokes onError and never onComplete on streaming failure (%s)',
+    async (stage) => {
+      const onError = vi.fn()
+      const onComplete = vi.fn()
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat: 'openai',
+        onError,
+        onComplete
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+      const error = { name: 'AI_APICallError', message: 'Upstream failed', stack: null, statusCode: 502 }
+
+      if (stage === 'after-commit') {
+        commit(listener)
+        const res = await pending
+        await listener.onError({ status: 'error', error } as any)
+        const body = await readAll(res.body)
+        expect(body).toContain('"error"')
+      } else {
+        await listener.onError({ status: 'error', error } as any)
+        await expect(pending).rejects.toBe(error)
+      }
+
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(onComplete).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['before-commit', 'after-commit'] as const)(
+    'invokes onError and never onComplete on streaming idle-timeout pause (%s)',
+    async (stage) => {
+      const onError = vi.fn()
+      const onComplete = vi.fn()
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat: 'openai',
+        onError,
+        onComplete
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      if (stage === 'after-commit') {
+        commit(listener)
+        const res = await pending
+        await listener.onPaused({ status: 'paused' } as any)
+        const body = await readAll(res.body)
+        expect(body).toContain('"error"')
+      } else {
+        await listener.onPaused({ status: 'paused' } as any)
+        await expect(pending).rejects.toMatchObject({ status: 504 })
+      }
+
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(onError).toHaveBeenCalledWith(expect.objectContaining({ status: 504 }))
+      expect(onComplete).not.toHaveBeenCalled()
+    }
+  )
+
+  it('invokes onComplete once on clean streaming completion even without prior semantic chunks', async () => {
+    const onError = vi.fn()
+    const onComplete = vi.fn()
+    const release = vi.fn()
+    const pending = processMessage(
+      {
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat: 'openai',
+        onError,
+        onComplete
+      },
+      release
+    )
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const listener = captured.listener!
+
+    listener.onChunk({ type: 'start' } as any)
+    await listener.onDone({} as any)
+
+    const res = await pending
+    const body = await readAll(res.body)
+    expect(body).toContain('[DONE]')
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    expect(onError).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not invoke onComplete when a non-streaming request is aborted by client disconnect', async () => {
+    const controller = new AbortController()
+    const onComplete = vi.fn()
+    const release = vi.fn()
+    const pending = processMessage(
+      {
+        params: { model: 'openai:gpt-4', messages: [] },
+        inputFormat: 'openai',
+        outputFormat: 'openai',
+        signal: controller.signal,
+        onComplete
+      },
+      release
+    )
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+
+    controller.abort()
+    await captured.listener!.onPaused({ status: 'paused' } as any)
+
+    await pending
+    expect(onComplete).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalledTimes(1)
+  })
 })
