@@ -1046,7 +1046,7 @@ describe('DeviceConnectionsSettings', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
   })
 
-  it('removes an expired QR and lets the user request a fresh one', async () => {
+  it.each([false, true])('renews an expired QR on the same page (pending claim: %s)', async (hasPendingClaim) => {
     let resolveInvitation!: (invitation: OutputFor<'api_gateway.remote.create_invitation'>) => void
     invitationMock.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -1062,6 +1062,14 @@ describe('DeviceConnectionsSettings', () => {
     expect(screen.getByRole('img', { name: enUS['deviceConnections.pairing.title'] })).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
+    if (hasPendingClaim) {
+      requestMock.mockResolvedValueOnce([{ ...claim, expiresAt: new Date(Date.now() + 60_000).toISOString() }])
+      await act(async () => {
+        useIpcOnMock.mock.calls.find(([event]) => event === 'api_gateway.remote.pairing_changed')![1]()
+      })
+      expect(screen.getByRole('group', { name: 'Pairing request' })).toBeVisible()
+    }
+
     await act(async () => vi.advanceTimersByTime(60_000))
 
     expect(screen.queryByRole('img', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
@@ -1070,7 +1078,8 @@ describe('DeviceConnectionsSettings', () => {
     vi.useRealTimers()
     invitationMock.mockResolvedValueOnce(createInvitation('fresh'))
     await userEvent.setup().click(screen.getByRole('button', { name: enUS['deviceConnections.pairing.refresh'] }))
-    expect(await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })).toBeVisible()
+    const freshQr = await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
+    expect(JSON.parse(freshQr.getAttribute('data-value') ?? '').invitationId).toBe('fresh')
   })
 
   it.each([true, false])('revokes the selected device and reports success=%s', async (success) => {

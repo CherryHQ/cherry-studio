@@ -197,6 +197,13 @@ const DeviceConnectionsSettings: FC = () => {
   }, [refreshClaims])
 
   useEffect(() => {
+    if (!claims.length) return
+    const expiresAt = Math.min(...claims.map((claim) => Date.parse(claim.expiresAt)))
+    const timer = setTimeout(() => void refreshClaims(), Math.max(0, expiresAt - Date.now()))
+    return () => clearTimeout(timer)
+  }, [claims, refreshClaims])
+
+  useEffect(() => {
     clearInvitation()
     void showPairingQr()
     return () => {
