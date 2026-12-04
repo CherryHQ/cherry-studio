@@ -177,15 +177,24 @@ describe('LocalAgentAuthService', () => {
     }
   )
 
-  it('restores a cleared Command Code connection only when explicitly confirmed with a signed-in CLI', async () => {
+  it('confirms Command Code CLI sign-in without an account ID on a new connection', async () => {
     const config: LocalAgentConfiguration = { presetId: 'command-code', enabled: true, args: [], env: {} }
     const agent = agentService.createAgentWithId('terminal-login', {
       name: 'Command Code',
       type: 'local',
       model: null,
-      localRuntime: { ...config, encryptedEnv: null }
+      localRuntime: { ...config, account: { methodId: 'terminal', accountId: 'previous' }, encryptedEnv: null }
     })
     const providerId = agent.localRuntime!.providerId
+    const other = agentService.createAgentWithId('sharing-terminal-login', {
+      name: 'Shared Command Code',
+      type: 'local',
+      model: null,
+      localRuntime: { providerId }
+    })
+    const otherBinding = agentProviderService.getBinding(other.id)!
+    const revokedAuthorization = database.db.select().from(agentProviderAuthorizationTable).get()
+    expect(revokedAuthorization).toMatchObject({ providerId, encryptedEnv: null })
     const helper = path.join(tmpDir, 'status.cjs')
     const shim = path.join(tmpDir, process.platform === 'win32' ? 'status.cmd' : 'status.sh')
     await fs.writeFile(
@@ -209,8 +218,11 @@ describe('LocalAgentAuthService', () => {
     } finally {
       storage.mockRestore()
     }
-    expect(agentProviderService.getBinding(agent.id)?.providerId).toBe(providerId)
-    expect(database.db.select().from(agentProviderAuthorizationTable).all()).toEqual([])
+    const confirmed = agentProviderService.getBinding(agent.id)!
+    expect(confirmed.providerId).not.toBe(providerId)
+    expect(confirmed.encryptedEnv).toBeUndefined()
+    expect(agentProviderService.getBinding(other.id)).toEqual(otherBinding)
+    expect(database.db.select().from(agentProviderAuthorizationTable).all()).toEqual([revokedAuthorization])
   })
 
   it('rejects a pending login if another binding rotates authorization for the same provider', async () => {

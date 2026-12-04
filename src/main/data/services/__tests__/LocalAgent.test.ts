@@ -330,6 +330,42 @@ describe('local agents on migrated SQLite', () => {
     expect(edited?.localRuntime?.account).toEqual({ methodId: 'cursor_api_key' })
   })
 
+  it.each([
+    { identity: 'missing', account: { methodId: 'codex_login' }, reuse: false },
+    { identity: 'different', account: { methodId: 'codex_login', accountId: 'account-b' }, reuse: false },
+    { identity: 'omitted', account: undefined, reuse: true },
+    { identity: 'equal', account: { methodId: 'codex_login', accountId: 'account-a' }, reuse: true }
+  ])('saves unchanged launch settings with a $identity account identity', async ({ account, reuse }) => {
+    vi.spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(true)
+    vi.spyOn(safeStorage, 'getSelectedStorageBackend').mockReturnValue('gnome_libsecret')
+    vi.spyOn(safeStorage, 'encryptString').mockImplementation((value) => Buffer.from(value).reverse())
+    vi.spyOn(safeStorage, 'decryptString').mockImplementation((value) => Buffer.from(value).reverse().toString())
+    const storedAccount = { methodId: 'codex_login', accountId: 'account-a' }
+    const agent = await createAgent({
+      ...request(),
+      localRuntime: { ...config, account: storedAccount, env: { OPENAI_API_KEY: 'test-old-key' } }
+    })
+    const providerId = agent.localRuntime!.providerId
+
+    await createAgent({
+      ...request(),
+      localRuntime: { ...config, account, env: { OTHER_TOKEN: 'test-new-token' } }
+    })
+
+    const binding = agentProviderService.getBinding(agent.id)!
+    expect(binding.account).toEqual(account ?? storedAccount)
+    if (reuse) {
+      expect(binding.providerId).toBe(providerId)
+      expect(resolveLocalAgentCredentials(binding).env).toEqual({
+        OPENAI_API_KEY: 'test-old-key',
+        OTHER_TOKEN: 'test-new-token'
+      })
+    } else {
+      expect(binding.providerId).not.toBe(providerId)
+      expect(resolveLocalAgentCredentials(binding).env).toEqual({ OTHER_TOKEN: 'test-new-token' })
+    }
+  })
+
   it('keeps protected keys out of settings and isolates a new launch from the old secrets', async () => {
     vi.spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(true)
     vi.spyOn(safeStorage, 'getSelectedStorageBackend').mockReturnValue('gnome_libsecret')

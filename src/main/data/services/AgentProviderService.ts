@@ -68,9 +68,11 @@ export function localAgentAccountMatches(
   current: LocalAgentAccount | null | undefined,
   next: LocalAgentAccount | null | undefined
 ): boolean {
+  if (next === undefined) return true
   return (
-    (next?.profileRef === undefined || next.profileRef === current?.profileRef) &&
-    (!current?.accountId || !next?.accountId || current.accountId === next.accountId)
+    !!current?.accountId &&
+    current.accountId === next?.accountId &&
+    (next?.profileRef === undefined || next.profileRef === current.profileRef)
   )
 }
 
