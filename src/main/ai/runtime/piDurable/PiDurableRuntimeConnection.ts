@@ -587,7 +587,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   private observationIdentity(): { backendId?: string; nativeThreadId?: string } {
     return {
-      backendId: this.context?.backendId,
+      backendId: this.context?.durableStoreId ?? undefined,
       nativeThreadId: this.context?.nativeThreadId ?? this.handle?.thread.id ?? undefined
     }
   }
