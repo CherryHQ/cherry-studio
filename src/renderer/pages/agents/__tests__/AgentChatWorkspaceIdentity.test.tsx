@@ -218,4 +218,43 @@ describe('AgentChat top-bar workspace identity', () => {
 
     expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
   })
+
+  it('opens the bound workspace environment directory instead of the parent workspace in the top bar', async () => {
+    const user = userEvent.setup()
+    const envBootstrap: AgentConversationBootstrap = {
+      ...bootstrap,
+      session: {
+        ...bootstrap.session!,
+        environmentId: 'env-1',
+        environment: {
+          id: 'env-1',
+          workspaceId: workspace.id,
+          pluginId: 'builtin.vcs',
+          provisionerId: 'worktree',
+          name: 'My workspace (pr/42)',
+          path: '/worktrees/pr-42',
+          releasedAt: null,
+          createdAt: timestamp,
+          updatedAt: timestamp
+        }
+      }
+    }
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <AgentChat conversationBootstrap={envBootstrap} showResourceListControls={false} />
+      </SWRConfig>
+    )
+
+    const topBar = within(screen.getByRole('banner'))
+    const openEnv = topBar.getByRole('button', { name: 'My workspace (pr/42)' })
+    await waitFor(() => expect(openEnv).toBeEnabled())
+    await user.click(openEnv)
+
+    expect(window.api.ipcApi.request).toHaveBeenCalledWith('external_app.target.open', {
+      targetPath: '/worktrees/pr-42',
+      pathKind: 'directory',
+      targetId: 'file_manager'
+    })
+  })
 })

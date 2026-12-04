@@ -567,7 +567,15 @@ const AgentChat = ({
                 localSessionId={sessionSnapshot.id}
                 localView={localView}
                 model={activeModel}
-                workspace={sessionSnapshot.workspace}
+                workspace={
+                  sessionSnapshot.workspace && sessionSnapshot.environment
+                    ? {
+                        ...sessionSnapshot.workspace,
+                        name: sessionSnapshot.environment.name,
+                        path: sessionSnapshot.environment.path
+                      }
+                    : sessionSnapshot.workspace
+                }
                 workspaceId={sessionSnapshot.workspace?.type === 'system' ? null : sessionSnapshot.workspaceId}
                 workspaceChanging={replacingSessionWorkspace}
                 workspaceWarning={workspaceWarning}
