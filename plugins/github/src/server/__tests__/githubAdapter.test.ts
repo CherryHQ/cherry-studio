@@ -1186,4 +1186,52 @@ describe('createGhCliGitHubAdapter', () => {
       code: 'INVALID_ARGUMENT'
     })
   })
+
+  it('caches PR inbox reads with TTL, bypasses cache when force is true, and invalidates on draft/state mutations', async () => {
+    const { provider } = createMockVcs()
+    let graphqlCalls = 0
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === 'api' && args[1] === 'graphql') {
+        graphqlCalls += 1
+        return {
+          stdout: JSON.stringify({
+            data: {
+              viewer: { login: '1lck', avatarUrl: null },
+              search: { issueCount: 0, nodes: [] }
+            }
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    await adapter.listAccountPullRequests({ filter: 'authored', state: 'OPEN', sort: 'updated' })
+    expect(graphqlCalls).toBe(1)
+
+    // Repeat identical read hits main-process TTL cache without invoking gh again.
+    await adapter.listAccountPullRequests({ filter: 'authored', state: 'OPEN', sort: 'updated' })
+    expect(graphqlCalls).toBe(1)
+
+    // Force refresh bypasses the cache.
+    await adapter.listAccountPullRequests({ filter: 'authored', state: 'OPEN', sort: 'updated', force: true })
+    expect(graphqlCalls).toBe(2)
+
+    // Draft and state mutations invoke expected gh commands and clear cached inbox reads.
+    await adapter.setRepoPullRequestDraft('CherryHQ', 'cherry-studio', 26097, true)
+    expect(calls).toContainEqual(['pr', 'ready', '--undo', '26097', '-R', 'CherryHQ/cherry-studio'])
+
+    await adapter.listAccountPullRequests({ filter: 'authored', state: 'OPEN', sort: 'updated' })
+    expect(graphqlCalls).toBe(3)
+
+    await adapter.setRepoPullRequestDraft('CherryHQ', 'cherry-studio', 26097, false)
+    expect(calls).toContainEqual(['pr', 'ready', '26097', '-R', 'CherryHQ/cherry-studio'])
+
+    await adapter.setRepoPullRequestState('CherryHQ', 'cherry-studio', 26097, 'CLOSED')
+    expect(calls).toContainEqual(['pr', 'close', '26097', '-R', 'CherryHQ/cherry-studio'])
+
+    await adapter.setRepoPullRequestState('CherryHQ', 'cherry-studio', 26097, 'OPEN')
+    expect(calls).toContainEqual(['pr', 'reopen', '26097', '-R', 'CherryHQ/cherry-studio'])
+  })
 })

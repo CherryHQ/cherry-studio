@@ -127,3 +127,16 @@ export function SmallAvatar({
     </span>
   )
 }
+
+export function formatRelativeTime(iso: string, t: (key: string, vars?: Record<string, unknown>) => string): string {
+  const ts = Date.parse(iso)
+  if (!Number.isFinite(ts)) return iso
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000))
+  if (diffSec < 60) return t('inbox.time.just_now')
+  const mins = Math.floor(diffSec / 60)
+  if (mins < 60) return t('inbox.time.minutes_ago', { count: mins })
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return t('inbox.time.hours_ago', { count: hours })
+  const days = Math.floor(hours / 24)
+  return t('inbox.time.days_ago', { count: days })
+}
