@@ -92,6 +92,27 @@ describe('local history atomic import', () => {
     )
     return { ...result, scan }
   }
+  it('leaves an incomplete Claude transcript available for retry when its last record is completed', async () => {
+    const file = await source()
+    const complete = await readFile(file, 'utf8')
+    await writeFile(file, complete.slice(0, -1))
+    const partial = await preview()
+    expect(partial.items[0].diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'invalid_json', severity: 'error', line: 2 })
+    )
+    expect((await service.commit('window', partial.previewId, [partial.items[0].ref]))[0].status).toBe('failed')
+    expect(counts()).toEqual([0, 0, 0, 0])
+
+    await writeFile(file, complete)
+    const repaired = await preview()
+    const [result] = await service.commit('window', repaired.previewId, [repaired.items[0].ref])
+    expect(result.status).toBe('imported')
+    expect(readStoredAgentSessionPath(dbh.db, result.sessionId!).map((m) => m.data.parts?.[0])).toEqual([
+      { type: 'text', text: 'Message 0' },
+      { type: 'text', text: 'Message 1' }
+    ])
+  })
+
   it('rejects conflicting Claude copies before importing any version', async () => {
     const file = await source()
     await writeFile(

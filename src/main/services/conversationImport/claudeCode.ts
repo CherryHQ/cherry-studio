@@ -153,7 +153,7 @@ export const claudeCodeAdapter: HistorySourceAdapter = {
           unreadableRecords++
         }
       } catch {
-        diagnose('invalid_json', line)
+        diagnose('invalid_json', line, line === input.unterminatedLine ? 'error' : 'warning')
         unreadableRecords++
       }
     }
