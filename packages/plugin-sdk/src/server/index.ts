@@ -300,7 +300,7 @@ export interface PluginSecretsHandle {
 }
 
 export interface PluginEntityWriteIntent {
-  readonly target: 'created-session' | 'created-workspace'
+  readonly target: 'created-session' | 'created-workspace' | 'created-environment'
   readonly namespace: string
   readonly key: string
   readonly value: unknown

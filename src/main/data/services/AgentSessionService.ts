@@ -14,12 +14,20 @@ import {
 } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { type AgentWorkspaceRow, agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import {
+  type AgentWorkspaceEnvironmentRow,
+  agentWorkspaceEnvironmentTable
+} from '@data/db/schemas/agentWorkspaceEnvironment'
 import { artifactTable } from '@data/db/schemas/artifact'
 import { pinTable } from '@data/db/schemas/pin'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentProviderService } from '@data/services/AgentProviderService'
+import {
+  agentWorkspaceEnvironmentService,
+  rowToAgentWorkspaceEnvironment
+} from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService, rowToAgentWorkspace } from '@data/services/AgentWorkspaceService'
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { modelService } from '@data/services/ModelService'
@@ -106,6 +114,7 @@ type JoinedSessionRow = {
   session: SessionRow
   importMetadata?: AgentSessionImportMetadata | null
   workspace: AgentWorkspaceRow
+  environment?: AgentWorkspaceEnvironmentRow | null
 }
 
 /**
@@ -141,6 +150,8 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     description: clean.description,
     workspaceId: clean.workspaceId,
     workspace: rowToAgentWorkspace(row.workspace),
+    ...(row.session.environmentId != null ? { environmentId: row.session.environmentId } : {}),
+    ...(row.environment ? { environment: rowToAgentWorkspaceEnvironment(row.environment) } : {}),
     traceId: clean.traceId,
     ...(row.importMetadata ? { importMetadata: row.importMetadata } : {}),
     orderKey: clean.orderKey,
@@ -211,6 +222,7 @@ export class AgentSessionService {
       type: 'background',
       name,
       workspaceId: owner.workspaceId,
+      environmentId: owner.environmentId,
       agentId: owner.agentId,
       createdAt: Date.now(),
       updatedAt: Date.now()
@@ -237,8 +249,8 @@ export class AgentSessionService {
     this.sessionUpdated.fire({ sessionId })
   }
 
-  notifyWorkspaceUpdated(sessionId: string): void {
-    this.notifyReadModelChange([sessionId], 'membership')
+  notifyEnvironmentUpdated(sessionId: string): void {
+    this.notifyReadModelChange([sessionId], 'projection')
     this.sessionUpdated.fire({ sessionId })
   }
 
@@ -395,7 +407,8 @@ export class AgentSessionService {
     dto: CreateAgentSessionDto,
     type: AgentSessionType = 'conversation',
     createdAt = Date.now(),
-    taskId: string | null = null
+    taskId: string | null = null,
+    environmentId: string | null = null
   ): void {
     this.assertAgentExistsTx(tx, dto.agentId)
     if (dto.model !== undefined && dto.model !== null && !isUniqueModelId(dto.model)) {
@@ -408,7 +421,14 @@ export class AgentSessionService {
     let workspaceId: string
     switch (dto.workspace.type) {
       case AGENT_WORKSPACE_TYPE.USER: {
-        workspaceId = agentWorkspaceService.getSessionTargetTx(tx, dto.workspace.workspaceId, 'create session').id
+        const workspace = agentWorkspaceService.getByIdTx(tx, dto.workspace.workspaceId, { includeSystem: true })
+        if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
+          throw DataApiErrorFactory.invalidOperation(
+            'create session',
+            'workspace source must reference a user workspace'
+          )
+        }
+        workspaceId = workspace.id
         break
       }
       case AGENT_WORKSPACE_TYPE.SYSTEM: {
@@ -424,6 +444,19 @@ export class AgentSessionService {
       }
     }
 
+    if (environmentId != null) {
+      const environment = agentWorkspaceEnvironmentService.getByIdTx(tx, environmentId)
+      if (environment.releasedAt !== null) {
+        throw DataApiErrorFactory.invalidOperation('create session', 'workspace environment has already been released')
+      }
+      if (environment.workspaceId !== workspaceId) {
+        throw DataApiErrorFactory.invalidOperation(
+          'create session',
+          'workspace environment does not belong to target workspace'
+        )
+      }
+    }
+
     this.insertTx(tx, {
       id,
       type,
@@ -433,6 +466,7 @@ export class AgentSessionService {
       model: dto.model,
       taskId,
       workspaceId,
+      environmentId,
       createdAt,
       updatedAt: createdAt
     })
@@ -529,10 +563,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .where(and(eq(sessionsTable.id, id), scope, isNull(sessionsTable.deletedAt)))
       .limit(1)
       .all()
@@ -564,10 +600,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .innerJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
       .where(
         and(
@@ -744,10 +782,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .leftJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
       .where(and(conversationFilter, ordinaryConversationFilter, isNull(sessionsTable.deletedAt), ownerFilter))
       .orderBy(desc(sessionsTable.lastActivityAt), asc(sessionsTable.id))
@@ -769,12 +809,18 @@ export class AgentSessionService {
               return eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM)
             }
 
-            const workspace = agentWorkspaceService.getSessionTargetTx(
-              tx,
-              dto.workspace.workspaceId,
-              'reuse or create session'
+            const workspace = agentWorkspaceService.getByIdTx(tx, dto.workspace.workspaceId, { includeSystem: true })
+            if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
+              throw DataApiErrorFactory.invalidOperation(
+                'reuse or create session',
+                'workspace source must reference a user workspace'
+              )
+            }
+            return and(
+              eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.USER),
+              eq(sessionsTable.workspaceId, workspace.id),
+              isNull(sessionsTable.environmentId)
             )
-            return eq(sessionsTable.workspaceId, workspace.id)
           })()
 
           const reusableRows = tx
@@ -813,10 +859,15 @@ export class AgentSessionService {
               .select({
                 session: sessionsTable,
                 importMetadata: importedMetadataSql(sessionsTable.id),
-                workspace: agentWorkspaceTable
+                workspace: agentWorkspaceTable,
+                environment: agentWorkspaceEnvironmentTable
               })
               .from(sessionsTable)
               .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+              .leftJoin(
+                agentWorkspaceEnvironmentTable,
+                eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id)
+              )
               .where(eq(sessionsTable.id, reusable.session.id))
               .limit(1)
               .all()
@@ -843,10 +894,15 @@ export class AgentSessionService {
             .select({
               session: sessionsTable,
               importMetadata: importedMetadataSql(sessionsTable.id),
-              workspace: agentWorkspaceTable
+              workspace: agentWorkspaceTable,
+              environment: agentWorkspaceEnvironmentTable
             })
             .from(sessionsTable)
             .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+            .leftJoin(
+              agentWorkspaceEnvironmentTable,
+              eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id)
+            )
             .where(eq(sessionsTable.id, reservedId))
             .limit(1)
             .all()
@@ -951,10 +1007,12 @@ export class AgentSessionService {
           session: sessionsTable,
           importMetadata: importedMetadataSql(sessionsTable.id),
           workspace: agentWorkspaceTable,
+          environment: agentWorkspaceEnvironmentTable,
           pinOrderKey: pinTable.orderKey
         })
         .from(sessionsTable)
         .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+        .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
         .leftJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
         .innerJoin(pinTable, and(eq(pinTable.entityType, 'session'), eq(pinTable.entityId, sessionsTable.id)))
         .where(
@@ -1034,10 +1092,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .leftJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
       .where(
         and(
@@ -1221,12 +1281,6 @@ export class AgentSessionService {
    * permanent. Lives on `PUT /agent-sessions/:id/workspace` rather than the
    * generic PATCH because it creates/deletes the backing system workspace row.
    */
-  assertEmptySession(id: string): void {
-    const db = application.get('DbService').getDb()
-    this.getJoinedSessionRowTx(db, id)
-    this.assertSessionHasNoMessagesTx(db, id)
-  }
-
   setWorkspace(id: string, source: AgentSessionWorkspaceSource): AgentSessionEntity {
     withSqliteErrors(
       () => application.get('DbService').withWriteTx((tx) => this.setWorkspaceTx(tx, id, source)),
@@ -1246,10 +1300,13 @@ export class AgentSessionService {
     this.assertSessionHasNoMessagesTx(tx, id)
 
     if (source.type === AGENT_WORKSPACE_TYPE.USER) {
-      const workspace = agentWorkspaceService.getSessionTargetTx(tx, source.workspaceId, 'set session workspace')
+      const workspace = agentWorkspaceService.getRowByIdTx(tx, source.workspaceId)
       if (workspace.id === current.session.workspaceId) return
       // Repoint first, then drop the old system workspace so the session FK never dangles.
-      tx.update(sessionsTable).set({ workspaceId: workspace.id }).where(eq(sessionsTable.id, id)).run()
+      tx.update(sessionsTable)
+        .set({ workspaceId: workspace.id, environmentId: null })
+        .where(eq(sessionsTable.id, id))
+        .run()
       if (current.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
         agentWorkspaceService.deleteByIdTx(tx, current.session.workspaceId)
       }
@@ -1262,7 +1319,56 @@ export class AgentSessionService {
       sessionId: id,
       createdAt: current.session.createdAt
     })
-    tx.update(sessionsTable).set({ workspaceId: workspace.id }).where(eq(sessionsTable.id, id)).run()
+    tx.update(sessionsTable)
+      .set({ workspaceId: workspace.id, environmentId: null })
+      .where(eq(sessionsTable.id, id))
+      .run()
+  }
+
+  assertEmptySession(id: string): void {
+    const db = application.get('DbService').getDb()
+    this.getJoinedSessionRowTx(db, id)
+    this.assertSessionHasNoMessagesTx(db, id)
+  }
+
+  setEnvironment(id: string, environmentId: string | null): AgentSessionEntity {
+    withSqliteErrors(
+      () => application.get('DbService').withWriteTx((tx) => this.setEnvironmentTx(tx, id, environmentId)),
+      defaultHandlersFor('Session', id)
+    )
+    this.notifyEnvironmentUpdated(id)
+    return this.getById(id)
+  }
+
+  setEnvironmentTx(tx: DbOrTx, id: string, environmentId: string | null): void {
+    const current = this.getJoinedSessionRowTx(tx, id)
+    this.assertSessionHasNoMessagesTx(tx, id)
+    if (environmentId === null) {
+      if (current.session.environmentId === null) return
+      tx.update(sessionsTable).set({ environmentId: null }).where(eq(sessionsTable.id, id)).run()
+      return
+    }
+    if (current.workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
+      throw DataApiErrorFactory.invalidOperation(
+        'update session environment',
+        'workspace environment requires a user workspace'
+      )
+    }
+    const environment = agentWorkspaceEnvironmentService.getByIdTx(tx, environmentId)
+    if (environment.releasedAt !== null) {
+      throw DataApiErrorFactory.invalidOperation(
+        'update session environment',
+        'workspace environment has already been released'
+      )
+    }
+    if (environment.workspaceId !== current.session.workspaceId) {
+      throw DataApiErrorFactory.invalidOperation(
+        'update session environment',
+        'workspace environment does not belong to session workspace'
+      )
+    }
+    if (current.session.environmentId === environment.id) return
+    tx.update(sessionsTable).set({ environmentId: environment.id }).where(eq(sessionsTable.id, id)).run()
   }
 
   private getJoinedSessionRowTx(tx: DbOrTx, id: string): JoinedSessionRow {
@@ -1270,10 +1376,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .limit(1)
       .all()
@@ -1308,6 +1416,7 @@ export class AgentSessionService {
       description?: string
       model?: UniqueModelId | null
       workspaceId: string
+      environmentId?: string | null
       createdAt: number
       updatedAt: number
     }

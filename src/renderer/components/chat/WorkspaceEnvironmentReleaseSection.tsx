@@ -6,38 +6,44 @@ import { Checkbox, Label } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
+import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 
-const logger = loggerService.withContext('DerivedWorkspaceRelease')
+const logger = loggerService.withContext('WorkspaceEnvironmentReleaseSection')
+
+function inspect(environmentId: string, excludeSessionId?: string) {
+  return ipcApi.request('agent.workspace.environment.inspect_release', {
+    environmentId,
+    ...(excludeSessionId ? { excludeSessionId } : {})
+  })
+}
 
 type Inspection = Awaited<ReturnType<typeof inspect>>
 
-function inspect(workspaceId: string, excludeSessionId?: string) {
-  return ipcApi.request('agent.workspace.derived.inspect_release', { workspaceId, excludeSessionId })
-}
-
-/** The workspace to offer for release: an unreleased derived workspace, else `null`. */
-export function getReleasableDerivedWorkspaceId(
-  workspace: Partial<Pick<AgentWorkspaceEntity, 'id' | 'derived'>> | undefined
+/** Environment id when `environment` is an unreleased workspace environment, else `null`. */
+export function getReleasableWorkspaceEnvironmentId(
+  environment: Pick<AgentWorkspaceEnvironmentEntity, 'id' | 'releasedAt'> | null | undefined
 ): string | null {
-  return workspace?.id && workspace.derived?.releasedAt === null ? workspace.id : null
+  return environment && environment.releasedAt === null ? environment.id : null
 }
 
 /**
- * Lets the user remove or keep a session's derived workspace (for example an
- * isolated Git worktree) when the session is permanently deleted. Call
- * `release` after the deletion succeeds.
+ * Lets the user remove or keep a session's isolated workspace environment
+ * when the session is permanently deleted. Call `release` after deletion succeeds.
  */
-export function useDerivedWorkspaceRelease(workspaceId: string | null, sessionId: string | undefined, open: boolean) {
+export function useWorkspaceEnvironmentRelease(
+  environmentId: string | null,
+  sessionId: string | undefined,
+  open: boolean
+) {
   const { t } = useTranslation()
   const [inspection, setInspection] = useState<Inspection | null>(null)
   const [remove, setRemove] = useState(false)
   const [optionValues, setOptionValues] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
-    if (!open || !workspaceId) return
+    if (!open || !environmentId) return
     let cancelled = false
-    inspect(workspaceId, sessionId)
+    inspect(environmentId, sessionId)
       .then((result) => {
         if (cancelled) return
         setInspection(result)
@@ -45,33 +51,33 @@ export function useDerivedWorkspaceRelease(workspaceId: string | null, sessionId
         setOptionValues(Object.fromEntries(result.options.map((option) => [option.id, option.defaultChecked])))
       })
       .catch((error: unknown) => {
-        logger.warn('Failed to inspect derived workspace release', error as Error)
+        logger.warn('Failed to inspect workspace environment release', error as Error)
         if (!cancelled) setInspection({ available: false, inUse: true, pluginId: '', risks: [], options: [] })
       })
     return () => {
       cancelled = true
       setInspection(null)
     }
-  }, [open, sessionId, workspaceId])
+  }, [open, sessionId, environmentId])
 
   const release = useCallback(async () => {
-    if (!workspaceId || !inspection || inspection.inUse) return
+    if (!environmentId || !inspection || inspection.inUse) return
     try {
-      await ipcApi.request('agent.workspace.derived.release', {
-        workspaceId,
+      await ipcApi.request('agent.workspace.environment.release', {
+        environmentId,
         keepFiles: !remove,
         force: remove && inspection.risks.length > 0,
         options: remove ? optionValues : {}
       })
     } catch (error) {
-      logger.error('Failed to release derived workspace', error as Error)
+      logger.error('Failed to release workspace environment', error as Error)
       toast.error({ title: t('conversation.delete_permanently.derived_workspace.release_failed') })
     }
-  }, [inspection, optionValues, remove, t, workspaceId])
+  }, [environmentId, inspection, optionValues, remove, t])
 
   return {
-    applies: workspaceId !== null,
-    loading: workspaceId !== null && open && inspection === null,
+    applies: environmentId !== null,
+    loading: environmentId !== null && open && inspection === null,
     inspection,
     remove,
     setRemove,
@@ -81,13 +87,13 @@ export function useDerivedWorkspaceRelease(workspaceId: string | null, sessionId
   }
 }
 
-export function DerivedWorkspaceReleaseSection({
+export function WorkspaceEnvironmentReleaseSection({
   path,
   state,
   disabled
 }: {
   readonly path: string
-  readonly state: ReturnType<typeof useDerivedWorkspaceRelease>
+  readonly state: ReturnType<typeof useWorkspaceEnvironmentRelease>
   readonly disabled: boolean
 }) {
   const { t } = useTranslation()

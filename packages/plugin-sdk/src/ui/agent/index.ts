@@ -60,12 +60,13 @@ export interface AgentWorkspaceProvisionerOptionsContribution extends SlotContri
 
 export interface AgentWorkspaceInlineStatusProps {
   readonly workspacePath: string
-  readonly workspaceType: 'user' | 'derived'
+  readonly isIsolated: boolean
 }
 
 /**
  * Compact inline status indicator rendered beside the empty-session workspace
- * mode selector when the session points at a working copy or derived workspace.
+ * mode selector when the session runs on the current working copy or an
+ * isolated workspace environment.
  */
 export interface AgentWorkspaceInlineStatusContribution extends SlotContributionBase {
   readonly component: ComponentType<AgentWorkspaceInlineStatusProps>

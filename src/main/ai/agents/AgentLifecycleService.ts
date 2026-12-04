@@ -28,8 +28,8 @@ import {
 } from './agentArchiveWorkspaceJobHandler'
 import { enqueueScopedAutoGc, reclaimPurgedRuntimeSessions, sweepAgentOrphans } from './agentOrphanSweep'
 import { agentWorkspaceStorageService } from './AgentWorkspaceStorageService'
-import { derivedWorkspaceService } from './DerivedWorkspaceService'
 import { reclaimHeartbeatWorkspacesTx } from './heartbeatSchedule'
+import { workspaceEnvironmentService } from './WorkspaceEnvironmentService'
 
 const logger = loggerService.withContext('AgentLifecycleService')
 const RETRY_AGENT_SESSION_ARCHIVE = Symbol('retry-agent-session-archive')
@@ -489,7 +489,7 @@ export class AgentLifecycleService extends BaseService {
           workspaces.filter(({ id }) => purgedIds.includes(id))
         )
         await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(purgedIds, tokensBySession))
-        if (purgedIds.length > 0) void derivedWorkspaceService.releaseUnreferenced()
+        if (purgedIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced()
         return { purgedIds, hasMore: sessionIds.length === limit, deferredWorkspacePaths }
       } finally {
         for (const release of releases.reverse()) release()
@@ -526,9 +526,9 @@ export class AgentLifecycleService extends BaseService {
         )
         if (permanent) {
           await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(result.deletedIds, tokensBySession))
-          // Direct permanent deletion asks the user about the derived workspace instead.
+          // Direct permanent deletion asks the user about the workspace environment instead.
           if (targetState === 'trashed' && result.deletedIds.length > 0)
-            void derivedWorkspaceService.releaseUnreferenced()
+            void workspaceEnvironmentService.releaseUnreferenced()
         }
         return { deletedIds: result.deletedIds }
       } finally {
@@ -616,7 +616,7 @@ export class AgentLifecycleService extends BaseService {
             resumeTokensForDeletedSessions(result.deletedSessionIds ?? [], tokensBySession)
           )
         }
-        if (permanent && deleteSessions) void derivedWorkspaceService.releaseUnreferenced()
+        if (permanent && deleteSessions) void workspaceEnvironmentService.releaseUnreferenced()
         return {
           deleted: result.deleted,
           ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})

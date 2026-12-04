@@ -9,6 +9,7 @@ import { application } from '@application'
 import { applyMigrations } from '@data/db/applyMigrations'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 
 import { agentSessionContextService as contexts } from '../AgentSessionContextService'
 import { agentSessionMessageService as messages } from '../AgentSessionMessageService'
@@ -33,11 +34,10 @@ describe('child archive migration', () => {
   // Catches a schema upgrade losing existing message trees or inferring native ownership from old display content.
   it('migrates populated parent history without inventing child bindings', () => {
     const workspaceId = uuid()
-    dbh.sqlite
-      .prepare(
-        "INSERT INTO agent_workspace (id, name, type, path, order_key, created_at, updated_at) VALUES (?, 'Work', 'user', '/test', 'a0', 1, 1)"
-      )
-      .run(workspaceId)
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: workspaceId, name: 'Work', type: 'user', path: '/test', orderKey: 'a0' })
+      .run()
     const root = uuid()
     const contextId = uuid()
     const backendId = uuid()
@@ -76,11 +76,10 @@ describe('child archive ownership', () => {
   // Catches child identity collisions, accidental writable-root admission and orphan archives after deletion.
   it('keeps parent-scoped child archives independent and cascades their ownership through trash and delete', () => {
     const workspaceId = uuid()
-    dbh.sqlite
-      .prepare(
-        "INSERT INTO agent_workspace (id, name, type, path, order_key, created_at, updated_at) VALUES (?, 'Work', 'user', '/test', 'a0', 1, 1)"
-      )
-      .run(workspaceId)
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: workspaceId, name: 'Work', type: 'user', path: '/test', orderKey: 'a0' })
+      .run()
     const root = uuid()
     dbh.db.insert(agentSessionTable).values({ id: root, workspaceId, name: 'Root', orderKey: 'a0' }).run()
     const parent = prepareContext(root)

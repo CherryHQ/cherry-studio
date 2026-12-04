@@ -7,8 +7,8 @@ import * as z from 'zod'
 import type { ServerPluginLogger } from '@cherrystudio/plugin-sdk/server'
 import type {
   AgentWorkspaceProvisioner,
-  DerivedWorkspaceReleaseOption,
-  DerivedWorkspaceReleaseRisk
+  WorkspaceEnvironmentReleaseOption,
+  WorkspaceEnvironmentReleaseRisk
 } from '@cherrystudio/plugin-sdk/server/agent'
 
 import { type Git, GitCommandError } from './git'
@@ -121,7 +121,7 @@ export function createWorktreeProvisioner(deps: {
     },
 
     async inspectRelease({ path: worktreePath, state }, { signal }) {
-      const risks: DerivedWorkspaceReleaseRisk[] = []
+      const risks: WorkspaceEnvironmentReleaseRisk[] = []
       let branchIsSafe = false
       const settings = await loadSettings()
       if (await isDirectory(worktreePath)) {
@@ -143,7 +143,7 @@ export function createWorktreeProvisioner(deps: {
           : settings.worktreeDeleteBranchDefault === 'never'
             ? false
             : branchIsSafe
-      const options: DerivedWorkspaceReleaseOption[] = state.branchCreatedByCherry
+      const options: WorkspaceEnvironmentReleaseOption[] = state.branchCreatedByCherry
         ? [{ id: DELETE_BRANCH_OPTION, labelKey: 'worktree.release.delete_branch', defaultChecked }]
         : []
       return { risks, options }

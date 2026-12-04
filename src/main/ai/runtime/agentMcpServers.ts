@@ -21,7 +21,7 @@ import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
@@ -64,17 +64,20 @@ export function buildAgentMcpServers(
   mountedServers: ReadonlySet<string>,
   mcpServerSnapshots?: McpServerSnapshotMap,
   linkedChannelSnapshot?: LinkedChannelSnapshot,
-  agentDataPath = session.workspace.path,
+  agentDataPath = getSessionWorkingDirectory(session),
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot),
   effectiveModelId?: UniqueModelId | null
 ): Record<string, AgentMcpServer> {
+  const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
   const interactionContext = {
     sessionId: session.id,
     topicId: buildAgentSessionTopicId(session.id),
     model: modelId,
-    roots: [{ uri: pathToFileURL(session.workspace.path).toString(), name: session.workspace.name }]
+    roots: [
+      { uri: pathToFileURL(workingDirectory).toString(), name: session.environment?.name ?? session.workspace.name }
+    ]
   }
   const servers: Record<string, AgentMcpServer> = {}
   const channelLinked =
@@ -123,7 +126,7 @@ export function buildAgentMcpServers(
         agentDataPath,
         sessionId: session.id,
         workspaceSource,
-        workspacePath: session.workspace.path,
+        workspacePath: workingDirectory,
         trustedNotifyChannels: notificationContext.channels,
         allowAnyOwnedNotifyChannel: notificationContext.allowAnyOwnedChannel,
         resourceCreateEnabled,
@@ -169,7 +172,7 @@ export function buildAgentMcpServers(
       connect: serveAgentMcpServer(() =>
         createAssistantFileToolsServer({
           sessionId: session.id,
-          workspacePath: session.workspace.path,
+          workspacePath: workingDirectory,
           workspaceType: session.workspace.type
         })
       )
@@ -188,7 +191,6 @@ export function buildAgentMcpServers(
 function toWorkspaceSource(session: AgentSessionEntity): AgentSessionWorkspaceSource {
   switch (session.workspace.type) {
     case AGENT_WORKSPACE_TYPE.USER:
-    case AGENT_WORKSPACE_TYPE.DERIVED:
       return { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: session.workspaceId }
     case AGENT_WORKSPACE_TYPE.SYSTEM:
       return { type: AGENT_WORKSPACE_TYPE.SYSTEM }

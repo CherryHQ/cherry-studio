@@ -14,7 +14,7 @@ import {
   ensureAgentStorageDirectory
 } from '@main/ai/agents/agentDataDirectory'
 import { withAgentMemoryFileLock } from '@main/ai/agents/agentMemoryFileLock'
-import { derivedWorkspaceService } from '@main/ai/agents/DerivedWorkspaceService'
+import { workspaceEnvironmentService } from '@main/ai/agents/WorkspaceEnvironmentService'
 import { previewAgentSystemPrompt, resolveAgentPromptInstructions } from '@main/ai/runtime/agentPromptPreview'
 import { logFailure } from '@main/core/logger/logFailure'
 import { agentAvatarService } from '@main/services/AgentAvatarService'
@@ -251,15 +251,18 @@ export const agentHandlers: IpcHandlersFor<typeof agentRequestSchemas> = {
   },
   'agent.system_prompt.preview': (draft) => previewAgentSystemPrompt(draft),
   'agent.system_prompt.resolve_instructions': (draft) => resolveAgentPromptInstructions(draft),
-  'agent.workspace.derived.list_provisioners': ({ parentWorkspaceId }) =>
-    derivedWorkspaceService.listProvisioners(parentWorkspaceId),
-  'agent.workspace.derived.list_by_parent': async ({ parentWorkspaceId }) =>
-    derivedWorkspaceService.listByParent(parentWorkspaceId),
-  'agent.workspace.derived.create_session': (input) => derivedWorkspaceService.createSession(input),
-  'agent.workspace.derived.cancel': async ({ operationId }) => ({
-    cancelled: derivedWorkspaceService.cancel(operationId)
+  'agent.workspace.environment.list_provisioners': ({ workspaceId }) =>
+    workspaceEnvironmentService.listProvisioners(workspaceId),
+  'agent.workspace.environment.list_by_workspace': async ({ workspaceId }) =>
+    workspaceEnvironmentService.listByWorkspace(workspaceId),
+  'agent.workspace.environment.set_session_environment': async ({ sessionId, environmentId }) =>
+    workspaceEnvironmentService.setSessionEnvironment(sessionId, environmentId),
+  'agent.workspace.environment.create_session': (input) => workspaceEnvironmentService.createSession(input),
+  'agent.workspace.environment.cancel': async ({ operationId }) => ({
+    cancelled: workspaceEnvironmentService.cancel(operationId)
   }),
-  'agent.workspace.derived.inspect_release': ({ workspaceId, excludeSessionId }) =>
-    derivedWorkspaceService.inspectRelease(workspaceId, excludeSessionId),
-  'agent.workspace.derived.release': ({ workspaceId, ...input }) => derivedWorkspaceService.release(workspaceId, input)
+  'agent.workspace.environment.inspect_release': ({ environmentId, excludeSessionId }) =>
+    workspaceEnvironmentService.inspectRelease(environmentId, excludeSessionId),
+  'agent.workspace.environment.release': ({ environmentId, ...input }) =>
+    workspaceEnvironmentService.release(environmentId, input)
 }

@@ -40,6 +40,7 @@ import {
   type InsertAgentSessionMessageRow as InsertSessionMessageRow
 } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -1621,6 +1622,7 @@ export class AgentSessionMessageService {
     return {
       session: snapshot.session,
       workspace: snapshot.workspace,
+      environment: snapshot.environment,
       user: snapshot.user,
       version: snapshot.version,
       plan: { ...snapshot.plan, [editVersion]: snapshot.version },
@@ -1633,9 +1635,14 @@ export class AgentSessionMessageService {
   private readEditVersionTx(tx: DbOrTx, sessionId: string, messageId: string) {
     this.assertActiveSession(tx, sessionId)
     const source = tx
-      .select({ session: sessionTable, workspace: agentWorkspaceTable })
+      .select({
+        session: sessionTable,
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable
+      })
       .from(sessionTable)
       .innerJoin(agentWorkspaceTable, eq(sessionTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .where(eq(sessionTable.id, sessionId))
       .get()!
     const resolution = this.readRunHistoryTx(tx, sessionId).edit(messageId)

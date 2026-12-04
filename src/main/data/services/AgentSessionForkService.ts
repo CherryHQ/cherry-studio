@@ -6,6 +6,7 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable, type AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import type { DbOrTx } from '@data/db/types'
 import type { UniqueModelId } from '@shared/data/types/model'
 
@@ -74,9 +75,15 @@ export class AgentSessionForkService {
 
   private readTx(tx: DbOrTx, sourceSessionId: string, messageId: string, excludedIds: readonly string[]) {
     const source = tx
-      .select({ session: agentSessionTable, workspace: agentWorkspaceTable, agent: agentTable })
+      .select({
+        session: agentSessionTable,
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable,
+        agent: agentTable
+      })
       .from(agentSessionTable)
       .innerJoin(agentWorkspaceTable, eq(agentWorkspaceTable.id, agentSessionTable.workspaceId))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(agentWorkspaceEnvironmentTable.id, agentSessionTable.environmentId))
       .innerJoin(agentTable, eq(agentTable.id, agentSessionTable.agentId))
       .where(eq(agentSessionTable.id, sourceSessionId))
       .get()
@@ -132,6 +139,9 @@ export class AgentSessionForkService {
       current.agent.id !== source.agent.id ||
       current.workspace.id !== source.workspace.id ||
       current.workspace.path !== source.workspace.path ||
+      current.environment?.id !== source.environment?.id ||
+      current.environment?.path !== source.environment?.path ||
+      current.environment?.releasedAt !== source.environment?.releasedAt ||
       current.session.model !== source.session.model ||
       JSON.stringify(current.messages) !== JSON.stringify(source.messages) ||
       JSON.stringify(current.contexts) !== JSON.stringify(source.contexts)
@@ -170,7 +180,9 @@ export class AgentSessionForkService {
           source.workspace.type === 'system' ? { type: 'system' } : { type: 'user', workspaceId: source.workspace.id }
       },
       'conversation',
-      input.createdAt
+      input.createdAt,
+      null,
+      source.environment?.id ?? null
     )
     agentSessionMessageService.insertForkMessagesTx(
       tx,

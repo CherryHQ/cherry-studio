@@ -507,10 +507,10 @@ const AgentPage = () => {
     [closeConversationTabs, invalidateCache, resolveCreateWorkspaceSource, reuseOrCreateSession, visibleSession]
   )
 
-  const activateDerivedSession = useCallback(
+  const activateEnvironmentSession = useCallback(
     (session: AgentSessionEntity) => {
-      void invalidateCache(['/agent-sessions', '/agent-workspaces', `/agent-sessions/${session.id}`]).catch((err) => {
-        logger.warn('Failed to refresh sessions after creating a derived workspace session', err as Error)
+      void invalidateCache(['/agent-sessions', `/agent-sessions/${session.id}`]).catch((err) => {
+        logger.warn('Failed to refresh sessions after updating workspace environment', err as Error)
       })
       if (session.id === visibleSession?.id) {
         setActiveSession(session)
@@ -991,8 +991,8 @@ const AgentPage = () => {
       if (!current) return
 
       if (workspaceId === null && isSystemWorkspaceSession(current)) return
-      if (workspaceId && workspaceId === current.workspaceId) {
-        if (isUserWorkspaceSession(current)) setLastUsedWorkspaceId(workspaceId)
+      if (workspaceId && isUserWorkspaceSession(current) && workspaceId === current.workspaceId) {
+        setLastUsedWorkspaceId(workspaceId)
         return
       }
       if (replacingSessionWorkspace) return
@@ -1005,7 +1005,7 @@ const AgentPage = () => {
         const updated = await setSessionWorkspace(current.id, workspaceSource)
         if (!updated) return
 
-        if (workspaceId && isUserWorkspaceSession(updated)) {
+        if (workspaceId) {
           setLastUsedWorkspaceId(workspaceId)
         }
         setActiveSession(updated)
@@ -1198,7 +1198,7 @@ const AgentPage = () => {
             onCreateEmptySession={createAndActivateEmptySession}
             onMissingAgentSelectionAgentChange={handleMissingAgentSelectionAgentChange}
             onSessionWorkspaceChange={replaceSessionWorkspace}
-            onDerivedSessionCreated={activateDerivedSession}
+            onEnvironmentSessionUpdated={activateEnvironmentSession}
             onVisibleAgentChange={setLastUsedAgentId}
             onVisibleWorkspaceChange={setLastUsedWorkspaceId}
             locateMessageId={locateMessageId}

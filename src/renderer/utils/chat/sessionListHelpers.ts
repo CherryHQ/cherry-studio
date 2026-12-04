@@ -155,12 +155,6 @@ function getKnownSessionWorkspaceGroupId(
   groupIdByWorkspaceId: ReadonlyMap<string, string>,
   groupIdByPath: ReadonlyMap<string, string>
 ) {
-  // A derived workspace (e.g. an isolated copy) belongs to its parent project.
-  const parentId = session.workspace?.derived?.parentId
-  if (parentId) {
-    const groupId = groupIdByWorkspaceId.get(parentId)
-    if (groupId) return groupId
-  }
   if (session.workspaceId) {
     const groupId = groupIdByWorkspaceId.get(session.workspaceId)
     if (groupId) return groupId

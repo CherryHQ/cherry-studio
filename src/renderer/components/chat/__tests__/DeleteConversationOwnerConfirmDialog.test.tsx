@@ -599,17 +599,20 @@ describe('permanent deletion confirmation', () => {
     expect(screen.getByText(/\/Users\/jd\/project/)).toBeInTheDocument()
   })
 
-  describe('session in a derived workspace', () => {
+  describe('session with an unreleased workspace environment', () => {
     const workspace = {
-      id: 'derived-ws',
-      type: 'derived' as const,
+      type: 'user' as const,
+      path: '/Users/jd/project'
+    }
+    const environment = {
+      id: 'env-1',
       path: '/worktrees/feature',
-      derived: { parentId: 'ws-1', origin: 'vcs:worktree', releasedAt: null }
+      releasedAt: null
     }
 
     function inspectWith(result: { inUse?: boolean; risks?: Array<{ messageKey: string }> }) {
       ipcRequest.mockImplementation(async (route: string) =>
-        route === 'agent.workspace.derived.inspect_release'
+        route === 'agent.workspace.environment.inspect_release'
           ? {
               available: true,
               inUse: result.inUse ?? false,
@@ -626,6 +629,7 @@ describe('permanent deletion confirmation', () => {
         <PermanentConversationDeleteDialog
           target="session"
           workspace={workspace}
+          environment={environment}
           sessionId="session-1"
           name="Deploy"
           open
@@ -638,12 +642,12 @@ describe('permanent deletion confirmation', () => {
 
     beforeEach(() => ipcRequest.mockReset())
 
-    it('removes a clean copy with the provisioner options after deleting the session', async () => {
+    it('removes a clean environment with the provisioner options after deleting the session', async () => {
       const user = userEvent.setup()
       const order: string[] = []
       ipcRequest.mockImplementation(async (route: string) => {
         order.push(route)
-        return route === 'agent.workspace.derived.inspect_release'
+        return route === 'agent.workspace.environment.inspect_release'
           ? {
               available: true,
               inUse: false,
@@ -659,17 +663,21 @@ describe('permanent deletion confirmation', () => {
       await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
 
       await waitFor(() =>
-        expect(ipcRequest).toHaveBeenCalledWith('agent.workspace.derived.release', {
-          workspaceId: 'derived-ws',
+        expect(ipcRequest).toHaveBeenCalledWith('agent.workspace.environment.release', {
+          environmentId: 'env-1',
           keepFiles: false,
           force: false,
           options: { deleteBranch: true }
         })
       )
-      expect(order).toEqual(['agent.workspace.derived.inspect_release', 'delete', 'agent.workspace.derived.release'])
+      expect(order).toEqual([
+        'agent.workspace.environment.inspect_release',
+        'delete',
+        'agent.workspace.environment.release'
+      ])
     })
 
-    it('keeps a copy with risks unless the user opts in, and forces removal only then', async () => {
+    it('keeps an environment with risks unless the user opts in, and forces removal only then', async () => {
       const user = userEvent.setup()
       inspectWith({ risks: [{ messageKey: 'Unpushed commits' }] })
       renderDialog(() => {})
@@ -678,8 +686,8 @@ describe('permanent deletion confirmation', () => {
       expect(remove).not.toBeChecked()
       await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
       await waitFor(() =>
-        expect(ipcRequest).toHaveBeenCalledWith('agent.workspace.derived.release', {
-          workspaceId: 'derived-ws',
+        expect(ipcRequest).toHaveBeenCalledWith('agent.workspace.environment.release', {
+          environmentId: 'env-1',
           keepFiles: true,
           force: false,
           options: {}
@@ -694,13 +702,13 @@ describe('permanent deletion confirmation', () => {
       await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
       await waitFor(() =>
         expect(ipcRequest).toHaveBeenCalledWith(
-          'agent.workspace.derived.release',
-          expect.objectContaining({ keepFiles: false, force: true })
+          'agent.workspace.environment.release',
+          expect.objectContaining({ environmentId: 'env-1', keepFiles: false, force: true })
         )
       )
     })
 
-    it('leaves a copy that other conversations still use alone', async () => {
+    it('leaves an environment that other conversations still use alone', async () => {
       const user = userEvent.setup()
       const onConfirm = vi.fn()
       inspectWith({ inUse: true })
@@ -710,7 +718,7 @@ describe('permanent deletion confirmation', () => {
       await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
 
       await waitFor(() => expect(onConfirm).toHaveBeenCalled())
-      expect(ipcRequest).not.toHaveBeenCalledWith('agent.workspace.derived.release', expect.anything())
+      expect(ipcRequest).not.toHaveBeenCalledWith('agent.workspace.environment.release', expect.anything())
     })
   })
 

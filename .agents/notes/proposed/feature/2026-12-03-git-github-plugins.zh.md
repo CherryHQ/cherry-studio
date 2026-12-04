@@ -87,8 +87,8 @@ plugins/
 ### 4. 业务逻辑：Git Worktree 与 Target Branch
 
 1. **新建会话与真工作区绑定**：
-   - Git 仓库工作区中的会话默认运行在 **当前目录**；`plugins/vcs` 注册一个 `worktree` provisioner（[派生工作区](../architecture/2026-12-03-plugin-derived-workspaces.md)），宿主将其作为 **新建 Git Worktree** 提供，分支选项通过 `agentWorkspaceProvisionerOptionsSlot` 收集。
-   - 选择 **新建 Git Worktree** 时，provisioner 按 `origin/HEAD` -> `main`/`master` -> 当前分支顺序推导默认 `targetBranch`，生成新分支建议名（冲突时明确提示或加后缀），并在 `application.getPath('feature.vcs.worktrees')/<repoHash>/<slug>`（或用户自定义目录）创建 worktree。宿主把该目录注册为仓库工作区下的 `derived` `agent_workspace`，并在同一个 SQLite 事务内提交它、会话以及 provisioner 的 `worktree` 绑定 `PluginEntityWriteIntent`；提交失败或用户取消时调用 provisioner 的 `rollback`。
+   - Git 仓库工作区中的会话默认运行在 **当前目录**；`plugins/vcs` 注册一个 `worktree` provisioner（[工作区环境](../architecture/2026-12-03-plugin-derived-workspaces.md)），宿主将其作为 **新建 Git Worktree** 提供，分支选项通过 `agentWorkspaceProvisionerOptionsSlot` 收集。
+   - 选择 **新建 Git Worktree** 时，provisioner 按 `origin/HEAD` -> `main`/`master` -> 当前分支顺序推导默认 `targetBranch`，生成新分支建议名（冲突时明确提示或加后缀），并在 `ctx.paths.data/worktrees/<repoHash>/<slug>`（或用户自定义目录）创建 worktree。宿主把该目录注册为仓库工作区下的 `agent_workspace_environment` 记录，并在同一个 SQLite 事务内提交它、会话（`workspace_id` 指向仓库工作区且 `environment_id` 指向该环境）以及 provisioner 状态 `PluginEntityWriteIntent`；提交失败或用户取消时调用 provisioner 的 `rollback`。
    - 所有智能体运行时（Pi Durable、Claude Code、Codex、ACP）、文件树、`Changes` 与 `PR` 面板统一作用于该 worktree 目录。
 2. **Target Branch 管理**：
    - 在会话顶栏（`agent.session.header`）、`Changes` 与 `PR` 面板展示可切换的 `targetBranch` 胶囊（如 `feat/auth -> main`）。
@@ -96,7 +96,7 @@ plugins/
 3. **健康检查、上下文注入与安全清理**：
    - 会话激活与回合前通过 `git rev-parse --git-common-dir` 与 `--show-toplevel` 复检仓库身份；显式支持 detached HEAD，不将其误判为分支错误。
    - 通过 `agent.context.provide` 在每回合注入精简的分支、`targetBranch`、worktree 路径与冲突状态；若 worktree 被外部删除或损坏，状态标为 `missing`/`invalid` 并注入不可用警告，禁止静默回退到主仓库目录继续写入。
-   - 会话移入回收站时**绝不**删除 worktree。在永久删除对话框中释放派生工作区（且无其他未永久删除会话引用该 worktree）时，必须经用户显式确认才执行 `git worktree remove`（仅无风险时预勾选，仅明确强制确认时传 `--force`）。作为显式确认的唯一例外，后台批量清理仅可自动释放无引用且严格**零风险**的 worktree，绝不自动删除脏工作区或未推送提交。
+   - 会话移入回收站时**绝不**删除 worktree。释放工作区环境（永久删除对话框，或批量清理时对无风险 worktree 的扫描）经由 provisioner 的 `release`，它把脏工作区与未推送提交（`ahead > 0`）报告为风险，经用户明确确认后才执行 `git worktree remove`（仅在明确强制确认时传 `--force`）。
 
 ### 5. 业务逻辑：Per-Turn 快照与 `Changes` 右侧边栏
 
@@ -234,8 +234,6 @@ export interface CodeHostingProvider {
 | PR 4 | `plugins/vcs` `ui/` `Changes` 右侧边栏（unstaged / staged / working / vs target / commit / per-turn 筛选、树形/平铺切换、持久 `Cache` 指纹失效 Reviewed 快捷按钮、stage/discard/commit、`@pierre/diffs`） | 渲染层契约测试 + Electron 实机 diff/已审走查 |
 | PR 5 | `plugins/code-hosting`（`./contract` `CodeHostingProvider` 与 `codeHostingProviderToken`、`./server` 内置 GitHub 适配器 + PR 上下文注入 + 查询 `vcsProviderToken` 的 oRPC router）、双轨鉴权（`gh` CLI + RFC 8628 Device Flow + PAT 存于 `ctx.storage.kv` 与 `ctx.secrets`）、GitHub REST/GraphQL 客户端与代码托管设置页 | 模拟 HTTP、数据库与令牌脱敏测试 + 真实 `gh`/OAuth 验证 |
 | PR 6 | `plugins/code-hosting` `ui/` `PR` 右侧边栏（CI 状态/日志 + Autofix、PR Review/Approve/回复/Resolve、Merge、经 `vcsProviderToken` 执行 Commit/Push/Pull、Resolve Conflict、Timeline、Create PR） | 渲染层契约测试 + Electron 实机 PR 全流程走查 |
-
-> **Phase 1 交付范围（`plugins/github`）**：首个垂直试点切片允许先以 `plugins/github`（`@cherrystudio/plugin-github`，基于本地 `gh` CLI 并通过 `@cherrystudio/plugin-vcs/contract` 协作，挂载相同的 `agentSessionHeaderSlot` / `agentSessionDetailsSlot` / `agentRightPanelSlot` 宿主槽位）落地 GitHub PR 工作流，再在后续阶段泛化为 `plugins/code-hosting`（`CodeHostingProvider`）并补齐内置 OAuth Device Flow 与 PAT 存储。
 
 ## Alternatives considered
 

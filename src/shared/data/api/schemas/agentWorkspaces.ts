@@ -4,24 +4,14 @@ import type { OrderEndpoints } from './_endpointHelpers'
 
 export const AgentWorkspaceNameSchema = z.string().trim().min(1)
 export const AgentWorkspacePathSchema = z.string().min(1)
-/**
- * `derived` workspaces are provisioned from a user workspace by a plugin (for
- * example an isolated copy). They are hidden from workspace selectors and their
- * sessions group under the parent workspace.
- */
-export const AGENT_WORKSPACE_TYPES = ['user', 'system', 'derived'] as const
+export const AGENT_WORKSPACE_TYPES = ['user', 'system'] as const
 export type AgentWorkspaceType = (typeof AGENT_WORKSPACE_TYPES)[number]
 export const AGENT_WORKSPACE_TYPE = {
   USER: 'user',
-  SYSTEM: 'system',
-  DERIVED: 'derived'
+  SYSTEM: 'system'
 } as const satisfies Record<string, AgentWorkspaceType>
 export const AgentWorkspaceTypeSchema = z.enum(AGENT_WORKSPACE_TYPES)
 
-/**
- * `user` points a session at an existing registered workspace: a user workspace,
- * or a derived workspace whose directory has not been released.
- */
 export const AgentSessionWorkspaceSourceSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('user'),
@@ -33,23 +23,11 @@ export const AgentSessionWorkspaceSourceSchema = z.discriminatedUnion('type', [
 ])
 export type AgentSessionWorkspaceSource = z.infer<typeof AgentSessionWorkspaceSourceSchema>
 
-export const AgentDerivedWorkspaceInfoSchema = z.strictObject({
-  /** Null once the parent workspace row is deleted. */
-  parentId: z.string().nullable(),
-  /** `<pluginId>:<provisionerId>` that provisioned the directory and owns its release. */
-  origin: z.string(),
-  /** Set once the directory has been released; sessions keep the row read-only. */
-  releasedAt: z.string().nullable()
-})
-export type AgentDerivedWorkspaceInfo = z.infer<typeof AgentDerivedWorkspaceInfoSchema>
-
 export const AgentWorkspaceEntitySchema = z.strictObject({
   id: z.string(),
   name: AgentWorkspaceNameSchema,
   path: AgentWorkspacePathSchema,
   type: AgentWorkspaceTypeSchema,
-  /** Present only when `type` is `derived`. */
-  derived: AgentDerivedWorkspaceInfoSchema.optional(),
   orderKey: z.string(),
   createdAt: z.string(),
   updatedAt: z.string()

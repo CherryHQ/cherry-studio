@@ -64,7 +64,8 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   const { session } = useSession(sessionId)
   const { agent, isLoading: agentLoading } = useAgent(session?.agentId ?? null)
   const { model, isLoading: modelLoading } = useModelById(session?.model ?? agent?.model)
-  const workspacePath = session?.workspace?.type === 'user' ? session.workspace.path : undefined
+  const workspacePath =
+    session?.workspace?.type === 'user' ? (session.environment?.path ?? session.workspace.path) : undefined
   const workspaceWarning = useAgentWorkspaceWarning(workspacePath)
   const runtime = useAgentChatRuntimeState({
     sessionId,

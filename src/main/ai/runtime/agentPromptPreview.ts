@@ -14,6 +14,7 @@ import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { AGENT_INSTRUCTIONS_SLOT } from '@shared/ai/agentPromptSections'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type {
   AgentPromptBlockPreview,
   AgentPromptInstructionsDraft,
@@ -56,9 +57,10 @@ export function resolveAgentPromptInstructions({
 }
 
 async function resolvePreviewWorkspace(agentId: string | undefined, sessionId: string | undefined): Promise<string> {
-  if (sessionId) return getPreviewSession(agentId, sessionId).workspace.path
+  if (sessionId) return getSessionWorkingDirectory(getPreviewSession(agentId, sessionId))
 
-  const latest = agentId ? agentSessionService.getLatestActive({ agentId })?.workspace.path : undefined
+  const latestSession = agentId ? agentSessionService.getLatestActive({ agentId }) : null
+  const latest = latestSession ? getSessionWorkingDirectory(latestSession) : undefined
   if (latest && (await stat(latest).catch(() => undefined))?.isDirectory()) return latest
   const root = application.getPath('feature.agents.system_workspaces')
   await mkdir(root, { recursive: true })

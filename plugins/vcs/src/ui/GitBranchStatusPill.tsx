@@ -27,7 +27,7 @@ interface PendingDirtySwitch {
  * Shows the active Git branch in the inline empty-session workspace bar and lets the
  * user switch branches safely (prompting when the working tree has uncommitted edits).
  */
-export function GitBranchStatusPill({ workspacePath, workspaceType }: AgentWorkspaceInlineStatusProps) {
+export function GitBranchStatusPill({ workspacePath, isIsolated }: AgentWorkspaceInlineStatusProps) {
   const { t } = usePluginTranslation()
   const { notify } = useHostActions()
   const rpc = usePluginRpcClient<VcsRpcContract>()
@@ -118,7 +118,7 @@ export function GitBranchStatusPill({ workspacePath, workspaceType }: AgentWorks
 
   if (!branch) return null
 
-  if (workspaceType === 'derived') {
+  if (isIsolated) {
     return (
       <span
         data-testid="git-branch-readonly-pill"
