@@ -1,9 +1,25 @@
 import { createHash } from 'node:crypto'
 
 import { CHERRY_MCP_SERVER, toCherryBuiltinRuntimeName } from '@main/ai/toolApproval/builtinToolPolicy'
+import { t } from '@main/i18n'
 import { KB_LIST_TOOL_NAME, KB_READ_TOOL_NAME, KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
+import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
 import { buildFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
+
+export function resolvePiDisabledTools(
+  disabledTools: readonly string[],
+  catalog: ReadonlyMap<string, { serverName: string; name: string; serverId?: string }>
+): Set<string> {
+  const disabled = new Set(disabledTools.map(normalizePiDisabledToolId))
+  for (const marker of disabledTools.filter((name) => name.startsWith(LEGACY_DSH_TOOL_PREFIX))) {
+    const restriction = new Set([marker])
+    const matches = [...catalog].filter(([name, tool]) => isPiToolDisabled(restriction, name, tool))
+    if (matches.length !== 1) throw new Error(t('agent.session.pi.legacy_tool_policy_unresolved'))
+    disabled.add(matches[0][0])
+  }
+  return disabled
+}
 
 /** Match Pi's native MCP identifiers for policy and stored disabled-tool lookups. */
 export function buildPiMcpToolName(serverName: string, toolName: string, collides = false): string {

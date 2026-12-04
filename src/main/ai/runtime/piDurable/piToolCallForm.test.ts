@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildPiMcpToolName, isPiToolDisabled } from './piMcpExtension'
+import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { resolvePiToolCallForm } from './piToolCallForm'
 
 const call = (disabled: string[], toolSearchLoadsMcp: boolean) => {
@@ -68,6 +68,21 @@ describe('resolvePiToolCallForm', () => {
     expect(isPiToolDisabled(new Set(['legacy-dsh:mcp__my-server__run_query']), runtimeName, tool)).toBe(true)
     expect(isPiToolDisabled(new Set([`legacy-dsh:${runtimeName}`]), runtimeName, tool)).toBe(true)
     expect(isPiToolDisabled(new Set(['legacy-dsh:mcp__other__run_query']), runtimeName, tool)).toBe(false)
+  })
+
+  it('resolves a migrated exclusion by stable server ID after its display name changes', () => {
+    const tool = { serverName: 'Renamed server', serverId: 'srv-1', name: 'run_query' }
+    const runtimeName = buildPiMcpToolName(tool.serverId, tool.name)
+    const disabled = resolvePiDisabledTools(['legacy-dsh:mcp__srv-1__run_query'], new Map([[runtimeName, tool]]))
+    expect(disabled.has(runtimeName)).toBe(true)
+  })
+
+  it('requires reconfiguration when a legacy alias matches multiple live tools', () => {
+    const catalog = new Map([
+      ['mcp__srv_1__run_query', { serverName: 'Shared alias', serverId: 'srv-1', name: 'run_query' }],
+      ['mcp__srv_2__run_query', { serverName: 'Shared alias', serverId: 'srv-2', name: 'run_query' }]
+    ])
+    expect(() => resolvePiDisabledTools(['legacy-dsh:mcp__Shared alias__run_query'], catalog)).toThrow()
   })
 
   it.each([

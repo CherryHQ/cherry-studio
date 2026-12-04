@@ -24,6 +24,7 @@ sources:
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
   - src/main/ai/messages/readConversation.ts
   - src/main/ai/mcp/servers/cherryAutonomyTools.ts
+  - migrations/sqlite-drizzle/0048_remove_legacy_pi_runtime_kind.sql
 ---
 
 # Agent Session Runtime
@@ -1413,7 +1414,7 @@ pending tasks, approvals or historical native Fork/Edit checkpoints are imported
 
 ## Retired Agent runtime migration
 
-Existing `dsh` and legacy `pi` agents are normalized to `pi-durable` by `RetiredAgentRuntimeSeeder` (version `2`), including archived agents. IDs, models, workspaces, message content, and resource links are preserved. For `dsh` agents, `plan` permissions become `default`, equivalent disabled file/shell tools keep their restrictions, and legacy `mcp__*` exclusions are tagged with `legacy-dsh:` and enforced by `isPiToolDisabled` in `piMcpExtension.ts`. CodeMate's separately installed DeepSeek Harness tool and external Pi ACP CLI (`CodeCli.PI`) are unchanged.
+Existing `dsh` and legacy `pi` agents are normalized to `pi-durable` by `RetiredAgentRuntimeSeeder` (version `2`), including archived agents. IDs, models, workspaces, message content, and resource links are preserved. For `dsh` agents, `plan` permissions become `default`, equivalent disabled file/shell tools keep their restrictions, and legacy `mcp__*` exclusions are tagged with `legacy-dsh:` and enforced by `isPiToolDisabled` in `piMcpExtension.ts`. At setup and reconciliation, these markers must resolve uniquely against the connected MCP catalog; otherwise the session requires tool-access reconfiguration before it can run. CodeMate's separately installed DeepSeek Harness tool and external Pi ACP CLI (`CodeCli.PI`) are unchanged.
 
 Migration [`0048_remove_legacy_pi_runtime_kind.sql`](../../../../migrations/sqlite-drizzle/0048_remove_legacy_pi_runtime_kind.sql) detaches `agent_session_message.context_id` / `input_context_id` references from retired `pi` contexts, deletes those retired contexts and checkpoints, and narrows `agent_session_context.runtime_kind` to `('pi-durable', 'claude-code', 'local')`. Historical product messages and managed attachments remain intact and are handed off as reference history when a fresh `pi-durable` context starts on the next turn. Obsolete `agent-runtime-migration:*` keys in `app_state` are removed by the seeder.
 

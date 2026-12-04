@@ -50,6 +50,7 @@
   "agent.session.claude.runtime_unavailable": "Claude Agent ist noch nicht bereit. Warten Sie auf den Abschluss des Downloads oder versuchen Sie es erneut.",
   "agent.session.fork.execution_not_inherited": "Die Ausführung wurde nicht in diesen Sitzungszweig übernommen.",
   "agent.session.new": "Neue Aufgabe",
+  "agent.session.pi.legacy_tool_policy_unresolved": "Einige deaktivierte Werkzeuge der vorherigen Laufzeit konnten nicht zugeordnet werden. Konfigurieren Sie den Werkzeugzugriff dieses Agenten vor dem Start neu.",
   "agent.session.run_status.busy": "Die Agent-Sitzung ist beschäftigt. Bitte versuchen Sie es in Kürze erneut.",
   "agent.session.run_status.unavailable": "Die Agent-Sitzung ist nicht mehr verfügbar.",
   "agent.session.workspace_status.inaccessible": "Arbeitsbereichspfad ist nicht zugänglich: {{path}}",

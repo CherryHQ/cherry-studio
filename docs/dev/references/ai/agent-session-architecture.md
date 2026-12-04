@@ -27,6 +27,7 @@ sources:
   - src/main/data/services/retiredAgentRuntimeMigration.ts
   - src/main/data/db/seeding/seeders/RetiredAgentRuntimeSeeder.ts
   - migrations/sqlite-drizzle/0047_agent_thread_harness_ownership.sql
+  - migrations/sqlite-drizzle/0048_remove_legacy_pi_runtime_kind.sql
   - scripts/lint/__tests__/thread-ownership-boundary.test.ts
 ---
 
