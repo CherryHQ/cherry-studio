@@ -771,7 +771,7 @@
     {
       "availableInEditions": ["global"],
       "defaultChatEndpoint": "openai-chat-completions",
-      "description": "AMD Token Lab - AI model provider",
+      "description": "AMD GPU Cloud (Global) - AI model provider",
       "endpointConfigs": {
         "openai-chat-completions": {
           "adapterFamily": "openai-compatible",
@@ -787,7 +787,7 @@
           "official": "https://notebooks.amd.com/tokenlab"
         }
       },
-      "name": "AMD Token Lab"
+      "name": "AMD GPU Cloud (Global)"
     },
     {
       "availableInEditions": ["global", "cn"],
@@ -3022,5 +3022,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "b8afb30e975dd8e2"
+  "version": "31a752d543d2f0bd"
 }

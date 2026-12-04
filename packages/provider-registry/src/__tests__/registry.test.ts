@@ -22,12 +22,12 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
-  it('ships AMD Token Lab next to AMD GPU Cloud as a separate OpenAI-compatible provider', () => {
+  it('ships AMD GPU Cloud (Global) (AMD Token Lab) next to AMD GPU Cloud as a separate OpenAI-compatible provider', () => {
     const registry = createRegistry(bundledCatalog)
     const provider = registry.findProvider('amd-tokenlab')
 
     expect(provider).toMatchObject({
-      name: 'AMD Token Lab',
+      name: 'AMD GPU Cloud (Global)',
       availableInEditions: ['global'],
       defaultChatEndpoint: 'openai-chat-completions',
       endpointConfigs: {
