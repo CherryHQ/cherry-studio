@@ -397,6 +397,17 @@ export const PRESET_MCP_SERVERS = freezePresets([
     provider: 'SupaBird',
     installSource: 'builtin',
     isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.dejaVu,
+    reference: 'https://github.com/vshulcz/deja-vu',
+    type: 'stdio',
+    command: 'deja',
+    args: ['mcp'],
+    isActive: false,
+    provider: 'deja-vu',
+    installSource: 'builtin',
+    isTrusted: true
   }
 ])
 
