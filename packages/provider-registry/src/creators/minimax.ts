@@ -64,7 +64,7 @@ export default defineCreator({
             supports: {
               numImages: { default: 1, max: 10, min: 1, type: 'range' },
               size: {
-                default: '1024x1024',
+                default: '4096x4096',
                 options: ['auto', '1024x1024', '2048x2048', '4096x4096'],
                 render: 'chips',
                 type: 'enum'
@@ -75,7 +75,7 @@ export default defineCreator({
             supports: {
               numImages: { default: 1, max: 10, min: 1, type: 'range' },
               size: {
-                default: '1024x1024',
+                default: '4096x4096',
                 options: ['auto', '1024x1024', '2048x2048', '4096x4096'],
                 render: 'chips',
                 type: 'enum'

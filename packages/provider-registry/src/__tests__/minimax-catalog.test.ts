@@ -114,7 +114,13 @@ describe('MiniMax M3.1 Flash catalog', () => {
       name: 'MiniMax-H3-Image',
       capabilities: expect.arrayContaining(['image-generation']),
       inputModalities: ['text', 'image'],
-      outputModalities: ['image']
+      outputModalities: ['image'],
+      imageGeneration: {
+        modes: {
+          generate: { supports: { size: { default: '4096x4096' } } },
+          edit: { supports: { size: { default: '4096x4096' } } }
+        }
+      }
     })
   })
 })

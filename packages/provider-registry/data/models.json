@@ -13721,7 +13721,7 @@
                 "type": "range"
               },
               "size": {
-                "default": "1024x1024",
+                "default": "4096x4096",
                 "options": ["auto", "1024x1024", "2048x2048", "4096x4096"],
                 "render": "chips",
                 "type": "enum"
@@ -13737,7 +13737,7 @@
                 "type": "range"
               },
               "size": {
-                "default": "1024x1024",
+                "default": "4096x4096",
                 "options": ["auto", "1024x1024", "2048x2048", "4096x4096"],
                 "render": "chips",
                 "type": "enum"
@@ -25219,5 +25219,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "1497d48c24306b60"
+  "version": "1121b27f7dcbe7d2"
 }
