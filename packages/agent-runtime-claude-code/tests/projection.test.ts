@@ -431,7 +431,11 @@ it.each(['before-stop', 'after-stop'] as const)('does not duplicate a complete t
     index: 0,
     content_block: { type: 'thinking', thinking: '', signature: '' }
   })
-  await partial({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Plan' } })
+  await partial({
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'thinking_delta', thinking: 'Plan', estimated_tokens: null }
+  })
   if (order === 'before-stop') projection.publish(projection.message(message, { live: true }))
   await partial({ type: 'content_block_stop', index: 0 })
   if (order === 'after-stop') projection.publish(projection.message(message, { live: true }))
