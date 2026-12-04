@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-chat-output-token-limit.md
+2026-12-04-chat-output-token-limit.md: f29fffb8cfab6aa0e9ae2bb456056542cda17d28
+2026-12-04-chat-output-token-limit.zh.md: 5431bf08434de451aac5c9726df2c33906892d84

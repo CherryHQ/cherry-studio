@@ -198,6 +198,10 @@ interface StreamListener {
 
 For prompt streams, `onError` may also receive the original in-process exception.
 Persistent chat listeners receive only the serialized error.
+For Cherry-managed chunk streams, a `length` finish reason persists the partial
+reply with the output-token-limit error after earlier terminal failures and
+cancellation have been considered. Caller-owned gateway streams retain the
+provider finish reason as part of their normal protocol completion.
 
 All three terminal shapes share the same `finalMessage?` field — the
 current `CherryUIMessage` from the execution's selected source. Chunk sources use

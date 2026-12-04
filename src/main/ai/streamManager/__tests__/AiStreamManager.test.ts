@@ -4214,9 +4214,13 @@ describe('AiStreamManager', () => {
       expect(mockMainLoggerService.error).not.toHaveBeenCalled()
     })
 
-    it.each(['', 'Provider unavailable'])(
-      'retains partial text and correlated diagnostics for a chunk-only failure (%j)',
-      async (errorText) => {
+    it.each([
+      { errorText: '', finishReason: undefined },
+      { errorText: 'Provider unavailable', finishReason: undefined },
+      { errorText: 'Provider unavailable', finishReason: 'length' as const }
+    ])(
+      'retains partial text and the upstream error ($errorText) with finishReason=$finishReason',
+      async ({ errorText, finishReason }) => {
         vi.useRealTimers()
         const controlled = controlledStream()
         mockStreamText.mockResolvedValueOnce(controlled.stream)
@@ -4251,6 +4255,7 @@ describe('AiStreamManager', () => {
         controlled.enqueue({ type: 'text-start', id: 't1' })
         controlled.enqueue({ type: 'text-delta', id: 't1', delta: 'Partial answer' })
         controlled.enqueue({ type: 'error', errorText })
+        if (finishReason) controlled.enqueue({ type: 'finish', finishReason })
         controlled.close()
 
         await vi.waitFor(() => expect(view?.kind === 'topic' && view.executions[0].status).toBe('error'))
