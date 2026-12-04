@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import {
+  appSidebarPageSlot,
   defineUiPlugin,
   getPluginContextKey,
   getPluginI18nNamespace,
@@ -33,6 +34,7 @@ import { attachPluginI18nBridge } from '@renderer/services/plugins/uiPluginRegis
 import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
 import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
+import { PluginAppPage } from '../PluginAppPage'
 import { usePluginRightPanelCapabilities } from '../usePluginRightPanelCapabilities'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -548,6 +550,67 @@ describe('Renderer plugin host bridges', () => {
     )
 
     expect(screen.queryByTestId('details-scope-workspace')).not.toBeInTheDocument()
+    spy.mockRestore()
+  })
+
+  it('renders PluginAppPage inside PluginScopeProvider, isolates errors, and unmounts on disable', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const registry = new UiPluginRegistry()
+    const DummyIcon = () => null
+
+    function InboxPage() {
+      return <div data-testid="plugin-sidebar-page-body">Account Inbox</div>
+    }
+
+    function CrashingPage(): ReactNode {
+      throw new Error('sidebar page crash')
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.page-ok',
+        setup(ctx) {
+          ctx.slots.register(appSidebarPageSlot, {
+            id: 'inbox',
+            titleKey: 'page.title',
+            icon: DummyIcon,
+            component: InboxPage
+          })
+        }
+      })
+    )
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.page-crash',
+        setup(ctx) {
+          ctx.slots.register(appSidebarPageSlot, {
+            id: 'broken',
+            titleKey: 'page.title',
+            icon: DummyIcon,
+            component: CrashingPage
+          })
+        }
+      })
+    )
+
+    render(
+      <CherryPluginUiHostProvider>
+        <PluginAppPage pluginId="fixture.page-ok" pageId="inbox" registry={registry} />
+      </CherryPluginUiHostProvider>
+    )
+    expect(screen.getByTestId('plugin-sidebar-page-body')).toHaveTextContent('Account Inbox')
+
+    act(() => {
+      registry.disablePlugin('fixture.page-ok')
+    })
+    expect(screen.queryByTestId('plugin-sidebar-page-body')).not.toBeInTheDocument()
+
+    render(
+      <CherryPluginUiHostProvider>
+        <PluginAppPage pluginId="fixture.page-crash" pageId="broken" registry={registry} />
+      </CherryPluginUiHostProvider>
+    )
+    expect(screen.queryByText('sidebar page crash')).not.toBeInTheDocument()
     spy.mockRestore()
   })
 })
