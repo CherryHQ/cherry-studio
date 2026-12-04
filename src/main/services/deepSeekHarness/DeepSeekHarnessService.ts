@@ -21,6 +21,7 @@ import {
 } from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
+import { CODE_CLI_TOOL_PRESET_MAP } from '@shared/data/presets/codeCliTools'
 import { parseUniqueModelId, type Model, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { BinaryAvailability } from '@shared/types/binary'
 import {
@@ -59,6 +60,17 @@ const GRACEFUL_STOP_TIMEOUT_MS = 3000
 const FORCE_STOP_TIMEOUT_MS = 1000
 const OUTPUT_CAPTURE_LIMIT = 32 * 1024
 const DIAGNOSTIC_LIMIT = 2000
+
+/**
+ * Package identifiers for the localized incomplete-install diagnostic. The
+ * peer names come from the DSH preset's requiredPeer so the message names the
+ * failed package from data instead of hardcoding identifiers into prose
+ * (#19313). The preset always declares them; the literals only guard the
+ * message shape if the preset ever stops doing so.
+ */
+const DSH_REQUIRED_PEER =
+  CODE_CLI_TOOL_PRESET_MAP[CodeCli.DEEPSEEK_HARNESS]?.requiredPeer ??
+  ({ host: '@deepseek-ai/dsh-agent-loop', peer: '@deepseek-ai/dsh-scope' } as const)
 const NO_KEY_PLACEHOLDER = 'no-key-required'
 const CONFIGS_KEY = 'feature.code_cli.configs'
 const LAUNCH_GATEWAY_CREDENTIAL_REF = 'CHERRY_DSH_GATEWAY_API_KEY'
@@ -473,25 +485,19 @@ export class DeepSeekHarnessService extends BaseService {
     if (availability.source === 'none') {
       if (appStatus === 'broken') {
         if (await this.isManagedPeerMissing()) {
-          throw new Error(
-            `Managed DeepSeek Harness installation is incomplete: missing '@deepseek-ai/dsh-scope' required by '@deepseek-ai/dsh-agent-loop'. Reinstall from Code → DeepSeek Harness → Install, then launch again.`
-          )
+          throw new Error(t('deepseek_harness.managed_peer_missing', { ...DSH_REQUIRED_PEER }))
         }
-        throw new Error(
-          'Managed DeepSeek Harness installation is not runnable. Reinstall from Code → DeepSeek Harness → Install, then launch again.'
-        )
+        throw new Error(t('deepseek_harness.managed_not_runnable'))
       }
       if (appStatus === 'unknown') {
         const reason =
           snapshot.application?.status === 'unknown' ? (snapshot.application as { reason?: string }).reason : undefined
         throw new Error(
-          `Cannot determine DeepSeek Harness state${reason ? ` (${reason})` : ''}. Retry detection from Code → DeepSeek Harness, then launch again.`
+          reason ? t('deepseek_harness.state_unknown_with_reason', { reason }) : t('deepseek_harness.state_unknown')
         )
       }
       if (appStatus === 'conflict') {
-        throw new Error(
-          'DeepSeek Harness resolves to a conflicting installation. Remove the conflict from Code → DeepSeek Harness, then launch again.'
-        )
+        throw new Error(t('deepseek_harness.conflicting_installation'))
       }
       return null
     }
@@ -507,25 +513,19 @@ export class DeepSeekHarnessService extends BaseService {
     // BinaryManager verifies the peer is actually gone.
     if (appStatus === 'broken') {
       if (await this.isManagedPeerMissing()) {
-        throw new Error(
-          `Managed DeepSeek Harness installation is incomplete: missing '@deepseek-ai/dsh-scope' required by '@deepseek-ai/dsh-agent-loop'. Reinstall from Code → DeepSeek Harness → Install, then launch again.`
-        )
+        throw new Error(t('deepseek_harness.managed_peer_missing', { ...DSH_REQUIRED_PEER }))
       }
-      throw new Error(
-        'Managed DeepSeek Harness installation is not runnable. Reinstall from Code → DeepSeek Harness → Install, then launch again.'
-      )
+      throw new Error(t('deepseek_harness.managed_not_runnable'))
     }
     if (appStatus === 'unknown') {
       const reason =
         snapshot.application?.status === 'unknown' ? (snapshot.application as { reason?: string }).reason : undefined
       throw new Error(
-        `Cannot determine DeepSeek Harness state${reason ? ` (${reason})` : ''}. Retry detection from Code → DeepSeek Harness, then launch again.`
+        reason ? t('deepseek_harness.state_unknown_with_reason', { reason }) : t('deepseek_harness.state_unknown')
       )
     }
     if (appStatus === 'conflict') {
-      throw new Error(
-        'DeepSeek Harness resolves to a conflicting installation. Remove the conflict from Code → DeepSeek Harness, then launch again.'
-      )
+      throw new Error(t('deepseek_harness.conflicting_installation'))
     }
     return availability
   }

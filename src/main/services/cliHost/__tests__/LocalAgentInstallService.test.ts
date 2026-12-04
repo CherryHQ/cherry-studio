@@ -1325,6 +1325,71 @@ else process.exit(1);
     await expect(installing).resolves.toMatchObject({ ok: false, reason: 'stopping' })
   })
 
+  it('returns typed stopping when abort lands during the DSH preflight snapshot (#19313)', async () => {
+    // Quitting while the broken-managed-DSH snapshot is still pending must
+    // settle Code Install as `{ ok: false, reason: 'stopping' }` instead of
+    // rejecting the install promise outside the delegated handler.
+    const binaryManager = application.get('BinaryManager') as any
+    let releaseSnapshot!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseSnapshot = resolve
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        await gate
+        return {
+          ...base,
+          dsh: { name: 'dsh', availability: { source: 'none' }, application: { status: 'broken' } }
+        }
+      }
+      return base
+    })
+    const installByName = vi.fn(async () => {
+      throw new Error('managed repair must not run after preflight abort')
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const service = new LocalAgentInstallService()
+    ;(service as any).onInit()
+    const installing = service.install('deepseek-harness')
+    // Hold the preflight pending, then quit as onStop does.
+    await vi.waitFor(() => expect(getToolSnapshots).toHaveBeenCalled())
+    const stopping = (service as any).onStop()
+    releaseSnapshot()
+    await expect(
+      Promise.race([stopping, new Promise((_, reject) => setTimeout(() => reject(new Error('stop timed out')), 2000))])
+    ).resolves.toBeUndefined()
+    await expect(installing).resolves.toMatchObject({ ok: false, reason: 'stopping' })
+    expect(installByName).not.toHaveBeenCalled()
+  })
+
+  it('gives the regional mirror the same extended budget for DSH installs (#19313)', async () => {
+    // With automatic China-region detection, the mirror attempt previously
+    // timed out after 3 minutes while only the official-registry attempt had
+    // the 30-minute DSH budget. A slow mirror install could still truncate
+    // the same ~455-package graph, so both attempts now carry the DSH budget.
+    state.name = 'dsh'
+    state.china = true
+    state.env = { FAIL_MIRROR: '1' }
+    const binaryManager = application.get('BinaryManager') as any
+    MockApplicationUtils.setService('BinaryManager', {
+      ...binaryManager,
+      installByName: vi.fn(async () => {
+        throw new Error('managed repair unavailable for system-only')
+      })
+    })
+    const service = new LocalAgentInstallService()
+    const installTimeouts: (number | undefined)[] = []
+    const run = (service as any).run.bind(service)
+    vi.spyOn(service as any, 'run').mockImplementation(async (...args: any[]) => {
+      if (args[1]?.[0] === 'install') installTimeouts.push(args[3])
+      return run(...args)
+    })
+    const result = await service.install('deepseek-harness', undefined, true)
+    expect(result).toMatchObject({ ok: true, reused: false })
+    expect(installTimeouts).toEqual([30 * 60_000, 30 * 60_000])
+  })
+
   it('uses the extended system budget with deterministic peer resolution for DSH fallback (#19313)', async () => {
     // System-only DSH fallback (or BinaryManager-unavailable) still carries the
     // 30-min budget and legacy-peer-deps opt-out so it does not truncate the
