@@ -676,6 +676,25 @@ required service tier.`
     }
   )
 
+  it('shows the media size diagnosis and provider limits for a vLLM request rejection', () => {
+    const rejection = 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES=715827880 (717357620 bytes).'
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'Error',
+          message: `400: ${JSON.stringify({ error: { message: rejection, code: 'bad_request' } })}`,
+          stack: null,
+          streamStage: 'response-stream'
+        }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText('error.diagnosis.payload')).toBeVisible()
+    expect(screen.getByText(rejection)).toBeVisible()
+  })
+
   it('keeps response body size failures eligible for diagnosis without request-size guidance', () => {
     mocks.actions = { diagnoseMessageError: vi.fn() }
     render(
