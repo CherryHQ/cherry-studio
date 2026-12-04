@@ -136,6 +136,21 @@ describe('getExtraHeaders', () => {
     expect(getExtraHeaders(provider)).toEqual({ 'X-Source': 'cherry-studio' })
   })
 
+  it('adds the Cherry source to the AMD Token Lab preset', () => {
+    const provider = makeProvider({
+      id: 'amd-tokenlab',
+      settings: { extraHeaders: { 'X-Custom': 'keep' } }
+    })
+
+    expect(getExtraHeaders(provider)).toEqual({ 'X-Custom': 'keep', 'X-Source': 'cherry-studio' })
+  })
+
+  it('adds the Cherry source to providers copied from the AMD Token Lab preset', () => {
+    const provider = makeProvider({ id: 'custom-tokenlab', presetProviderId: 'amd-tokenlab' })
+
+    expect(getExtraHeaders(provider)).toEqual({ 'X-Source': 'cherry-studio' })
+  })
+
   it('replaces case-insensitive user X-Source overrides with the stable source', () => {
     const provider = makeProvider({
       id: 'radeon-cloud',
