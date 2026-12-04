@@ -2891,6 +2891,8 @@
   "local_agents.modes.orchestrator_description": "將複雜任務平行分派給專門的智慧體進行協調。",
   "local_agents.modes.plan": "計畫",
   "local_agents.modes.plan_description": "僅允許編輯計畫檔案，禁止對檔案系統進行其他修改。",
+  "local_agents.modes.workspace_manual_approval_description": "保留工作區沙箱，需要審批的請求由你確認。",
+  "local_agents.modes.workspace_native_approval_description": "保留工作區沙箱，審批方式沿用 Codex 設定。",
   "local_agents.name_required": "請輸入智慧體名稱。",
   "local_agents.no_resume": "此 CLI 不支援對話恢復，關閉或停止後需要建立新對話。",
   "local_agents.not_installed": "未安裝",

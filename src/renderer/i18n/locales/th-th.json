@@ -2891,6 +2891,8 @@
   "local_agents.modes.orchestrator_description": "ประสานงานที่ซับซ้อนโดยมอบหมายให้เอเจนต์เฉพาะทางทำงานพร้อมกัน",
   "local_agents.modes.plan": "วางแผน",
   "local_agents.modes.plan_description": "แก้ไขได้เฉพาะไฟล์แผน การเปลี่ยนแปลงระบบไฟล์อื่นจะถูกปฏิเสธ",
+  "local_agents.modes.workspace_manual_approval_description": "ใช้แซนด์บ็อกซ์ของพื้นที่ทำงาน และขอให้คุณตรวจสอบคำขอที่ต้องได้รับการอนุมัติ",
+  "local_agents.modes.workspace_native_approval_description": "ใช้แซนด์บ็อกซ์ของพื้นที่ทำงาน และใช้การตั้งค่าการอนุมัติของคุณใน Codex",
   "local_agents.name_required": "ป้อนชื่อเอเจนต์",
   "local_agents.no_resume": "CLI นี้กู้คืนเซสชันไม่ได้ หลังปิดหรือหยุดต้องเริ่มการสนทนาใหม่",
   "local_agents.not_installed": "ยังไม่ได้ติดตั้ง",

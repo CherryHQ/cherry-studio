@@ -2891,6 +2891,8 @@
   "local_agents.modes.orchestrator_description": "Coordonne les tâches complexes en les déléguant en parallèle à des agents spécialisés.",
   "local_agents.modes.plan": "Planifier",
   "local_agents.modes.plan_description": "Seuls les fichiers de planification peuvent être modifiés ; toute autre modification du système de fichiers est refusée.",
+  "local_agents.modes.workspace_manual_approval_description": "Utilise le bac à sable de l’espace de travail et vous demande d’examiner les requêtes qui nécessitent une approbation.",
+  "local_agents.modes.workspace_native_approval_description": "Utilise le bac à sable de l’espace de travail et suit vos paramètres d’approbation dans Codex.",
   "local_agents.name_required": "Saisissez un nom d’agent.",
   "local_agents.no_resume": "Ce CLI ne restaure pas les sessions. Après sa fermeture ou son arrêt, créez une nouvelle conversation.",
   "local_agents.not_installed": "Non installé",

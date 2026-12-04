@@ -2919,6 +2919,8 @@
   "local_agents.modes.orchestrator_description": "Координирует сложные задачи, параллельно делегируя их специализированным агентам.",
   "local_agents.modes.plan": "Планирование",
   "local_agents.modes.plan_description": "Разрешено редактировать только файлы планов; другие изменения файловой системы запрещены.",
+  "local_agents.modes.workspace_manual_approval_description": "Использует песочницу рабочей области и просит вас проверить запросы, требующие одобрения.",
+  "local_agents.modes.workspace_native_approval_description": "Использует песочницу рабочей области и применяет ваши настройки одобрения в Codex.",
   "local_agents.name_required": "Введите имя агента.",
   "local_agents.no_resume": "Этот CLI не восстанавливает сеансы. После закрытия или остановки начните новый разговор.",
   "local_agents.not_installed": "Не установлен",

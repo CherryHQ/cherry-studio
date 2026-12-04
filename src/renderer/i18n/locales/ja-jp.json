@@ -2891,6 +2891,8 @@
   "local_agents.modes.orchestrator_description": "専門のエージェントに並行して作業を委任し、複雑なタスクを調整します。",
   "local_agents.modes.plan": "計画",
   "local_agents.modes.plan_description": "計画ファイルのみ編集できます。それ以外のファイルシステムの変更は禁止されます。",
+  "local_agents.modes.workspace_manual_approval_description": "ワークスペースのサンドボックスを使用し、承認が必要なリクエストはユーザーに確認を求めます。",
+  "local_agents.modes.workspace_native_approval_description": "ワークスペースのサンドボックスを使用し、Codex の承認設定に従います。",
   "local_agents.name_required": "エージェント名を入力してください。",
   "local_agents.no_resume": "この CLI はセッションを復元できません。終了または停止後は新しい会話が必要です。",
   "local_agents.not_installed": "未インストール",

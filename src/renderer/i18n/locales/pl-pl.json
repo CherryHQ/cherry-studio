@@ -2919,6 +2919,8 @@
   "local_agents.modes.orchestrator_description": "Koordynuje złożone zadania, delegując je równolegle do wyspecjalizowanych agentów.",
   "local_agents.modes.plan": "Plan",
   "local_agents.modes.plan_description": "Edytować można tylko pliki planu; pozostałe zmiany w systemie plików są odrzucane.",
+  "local_agents.modes.workspace_manual_approval_description": "Używa piaskownicy obszaru roboczego i prosi Cię o sprawdzenie żądań wymagających zatwierdzenia.",
+  "local_agents.modes.workspace_native_approval_description": "Używa piaskownicy obszaru roboczego i stosuje ustawienia zatwierdzania z Codexa.",
   "local_agents.name_required": "Wpisz nazwę agenta.",
   "local_agents.no_resume": "To CLI nie potrafi przywracać sesji. Zamknięcie lub zatrzymanie wymaga rozpoczęcia nowej rozmowy.",
   "local_agents.not_installed": "Niezainstalowano",

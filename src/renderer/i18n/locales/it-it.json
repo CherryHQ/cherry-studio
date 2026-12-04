@@ -2891,6 +2891,8 @@
   "local_agents.modes.orchestrator_description": "Coordina attività complesse delegando in parallelo ad agenti specializzati.",
   "local_agents.modes.plan": "Pianifica",
   "local_agents.modes.plan_description": "Consente di modificare solo i file di pianificazione; le altre modifiche al filesystem sono negate.",
+  "local_agents.modes.workspace_manual_approval_description": "Usa la sandbox dell’area di lavoro e ti chiede di esaminare le richieste che richiedono un’approvazione.",
+  "local_agents.modes.workspace_native_approval_description": "Usa la sandbox dell’area di lavoro e segue le tue impostazioni di approvazione di Codex.",
   "local_agents.name_required": "Inserisci un nome per l’agente.",
   "local_agents.no_resume": "Questa CLI non può ripristinare le sessioni. Dopo averla chiusa o arrestata è necessaria una nuova conversazione.",
   "local_agents.not_installed": "Non installato",

@@ -2894,6 +2894,8 @@
   "local_agents.modes.orchestrator_description": "Koordinuje složité úlohy paralelním delegováním na specializované agenty.",
   "local_agents.modes.plan": "Plán",
   "local_agents.modes.plan_description": "Upravovat lze pouze soubory plánu; ostatní změny souborového systému jsou zamítnuty.",
+  "local_agents.modes.workspace_manual_approval_description": "Používá izolované prostředí pracovního prostoru a požádá vás o posouzení požadavků, které vyžadují schválení.",
+  "local_agents.modes.workspace_native_approval_description": "Používá izolované prostředí pracovního prostoru a řídí se nastavením schvalování v Codexu.",
   "local_agents.name_required": "Zadejte název agenta.",
   "local_agents.no_resume": "Toto CLI neumí obnovovat relace. Po zavření nebo zastavení je nutné zahájit novou konverzaci.",
   "local_agents.not_installed": "Nenainstalováno",

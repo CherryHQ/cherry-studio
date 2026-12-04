@@ -2891,6 +2891,8 @@
   "local_agents.modes.orchestrator_description": "Điều phối các tác vụ phức tạp bằng cách giao việc song song cho các tác nhân chuyên biệt.",
   "local_agents.modes.plan": "Lập kế hoạch",
   "local_agents.modes.plan_description": "Chỉ được chỉnh sửa tệp kế hoạch; các thay đổi khác đối với hệ thống tệp bị từ chối.",
+  "local_agents.modes.workspace_manual_approval_description": "Sử dụng hộp cát của không gian làm việc và yêu cầu bạn xem xét các yêu cầu cần phê duyệt.",
+  "local_agents.modes.workspace_native_approval_description": "Sử dụng hộp cát của không gian làm việc và áp dụng cài đặt phê duyệt của bạn trong Codex.",
   "local_agents.name_required": "Nhập tên tác nhân.",
   "local_agents.no_resume": "CLI này không khôi phục phiên. Sau khi đóng hoặc dừng, cần tạo cuộc trò chuyện mới.",
   "local_agents.not_installed": "Chưa cài đặt",

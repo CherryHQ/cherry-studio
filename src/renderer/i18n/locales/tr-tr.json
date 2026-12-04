@@ -2891,6 +2891,8 @@
   "local_agents.modes.orchestrator_description": "Karmaşık görevleri uzman ajanlara paralel olarak devrederek koordine eder.",
   "local_agents.modes.plan": "Planlama",
   "local_agents.modes.plan_description": "Yalnızca plan dosyaları düzenlenebilir; diğer dosya sistemi değişikliklerine izin verilmez.",
+  "local_agents.modes.workspace_manual_approval_description": "Çalışma alanı korumalı alanını kullanır ve onay gerektiren istekleri incelemenizi ister.",
+  "local_agents.modes.workspace_native_approval_description": "Çalışma alanı korumalı alanını kullanır ve Codex onay ayarlarınızı uygular.",
   "local_agents.name_required": "Bir ajan adı girin.",
   "local_agents.no_resume": "Bu CLI oturumları geri yükleyemez. Kapatma veya durdurma sonrasında yeni bir konuşma başlatın.",
   "local_agents.not_installed": "Yüklü değil",

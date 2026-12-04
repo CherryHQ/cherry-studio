@@ -2894,6 +2894,8 @@
   "local_agents.modes.orchestrator_description": "Coordonează sarcini complexe delegându-le în paralel agenților specializați.",
   "local_agents.modes.plan": "Planificare",
   "local_agents.modes.plan_description": "Pot fi editate doar fișierele de planificare; alte modificări ale sistemului de fișiere sunt interzise.",
+  "local_agents.modes.workspace_manual_approval_description": "Folosește mediul izolat al spațiului de lucru și îți cere să verifici solicitările care necesită aprobare.",
+  "local_agents.modes.workspace_native_approval_description": "Folosește mediul izolat al spațiului de lucru și respectă setările tale de aprobare din Codex.",
   "local_agents.name_required": "Introduceți numele agentului.",
   "local_agents.no_resume": "Acest CLI nu poate restaura sesiunile. După închidere sau oprire, începeți o conversație nouă.",
   "local_agents.not_installed": "Neinstalat",

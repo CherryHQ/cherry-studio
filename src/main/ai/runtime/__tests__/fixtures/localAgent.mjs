@@ -790,7 +790,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           : scenario === 'codex-readonly'
             ? { approvalPolicy: 'on-request', sandbox: { type: 'readOnly', networkAccess: false } }
             : {}
-    reply(id, { thread: { id: 'native-session' }, model: message.params.model ?? 'fixture-model', ...threadMode })
+    reply(id, {
+      thread: { id: 'native-session' },
+      model: message.params.model ?? 'fixture-model',
+      approvalsReviewer: 'user',
+      ...threadMode
+    })
   } else if (method === 'thread/name/set' || method === 'thread/fork') {
     if (scenario === 'no-rollout' && turn === 0) {
       return emit({ id, error: { code: -32600, message: `no rollout found for thread id ${message.params.threadId}` } })
