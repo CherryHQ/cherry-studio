@@ -676,7 +676,6 @@ function renderStatusTasks(tasks: StatusTaskFixture[], { openPanel = true }: { o
 
   if (openPanel) {
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
   }
 }
 
@@ -706,6 +705,18 @@ async function previewSameAttachmentAgain(user: ReturnType<typeof userEvent.setu
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
+}
+
+function openOverview() {
+  const toggle = screen.getByRole('button', { name: 'agent.right_pane.tabs.details' })
+  if (toggle.getAttribute('aria-expanded') !== 'true') {
+    fireEvent.click(toggle)
+  }
+}
+
+function clickOverviewPanel(name: string) {
+  openOverview()
+  fireEvent.click(screen.getByRole('button', { name }))
 }
 
 function createDeferredPromise<T>() {
@@ -1016,19 +1027,24 @@ describe('AgentRightPane', () => {
 
   it('hides the browser entry when conversation or global browser control is disabled', () => {
     const pane = (browserEnabled: boolean) => (
-      <TestAgentRightPane sessionId="session-a" messages={[]} partsByMessageId={{}}>
-        <AgentRightPane.Shortcuts browserEnabled={browserEnabled} />
+      <TestAgentRightPane sessionId="session-a" browserEnabled={browserEnabled} messages={[]} partsByMessageId={{}}>
+        <AgentRightPane.Shortcuts />
       </TestAgentRightPane>
     )
     const view = render(pane(true))
+    expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.browser' })).not.toBeInTheDocument()
+    openOverview()
     expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' })).toBeVisible()
     view.rerender(pane(false))
+    openOverview()
     expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.browser' })).not.toBeInTheDocument()
     view.rerender(pane(true))
+    openOverview()
     expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' })).toBeVisible()
     MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', false)
     view.unmount()
     render(pane(true))
+    openOverview()
     expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.browser' })).not.toBeInTheDocument()
   })
 
@@ -1167,7 +1183,9 @@ describe('AgentRightPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
-    expect(screen.queryByText('Collect context')).toBeNull()
+    expect(
+      within(screen.getByRole('region', { name: 'agent.right_pane.info.plan' })).getByText('Collect context')
+    ).toBeVisible()
   })
 
   it('infers the first pending task as active only while the assistant turn is running', () => {
@@ -1207,8 +1225,11 @@ describe('AgentRightPane', () => {
     fireEvent.click(toggle)
     expect(screen.getByRole('dialog', { name: 'agent.right_pane.tabs.details' })).toBeInTheDocument()
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    fireEvent.click(toggle)
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: 'agent.right_pane.tabs.details' })).getByRole('button', {
+        name: 'agent.right_pane.tabs.files'
+      })
+    )
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
     expect(screen.getByTestId('artifact-pane')).toBeInTheDocument()
   })
@@ -1259,7 +1280,7 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
 
     expect(screen.getByTestId('webview-browser')).not.toHaveAttribute('data-url')
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-security-profile', 'agent-browser')
@@ -1278,7 +1299,7 @@ describe('AgentRightPane', () => {
           <AgentRightPane.Viewport />
         </TestAgentRightPane>
       )
-      fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+      clickOverviewPanel('agent.right_pane.tabs.browser')
       const onAnnotationSaved = webviewBrowserMock.mock.calls.at(-1)?.[0]?.onAnnotationSaved as
         | ((payload: WebviewAnnotationSavedPayload) => void)
         | undefined
@@ -1788,14 +1809,14 @@ describe('AgentRightPane', () => {
 
     rerender(renderPane('session-baseline-b', sessionBMessage, sessionBPart))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
     await waitFor(() =>
       expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6975/')
     )
 
     rerender(renderPane('session-baseline-a', sessionAMessage, sessionAPart))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
     await waitFor(() =>
       expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6950/')
     )
@@ -1827,7 +1848,7 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
 
     const browser = screen.getByTestId('webview-browser')
     expect(browser).toHaveAttribute('data-url', 'http://localhost:5173/')
@@ -1860,6 +1881,7 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
+    openOverview()
     expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' })).toBeInTheDocument()
     expect(screen.getByTestId('webview-browser')).toBe(browser)
   })
@@ -1892,7 +1914,7 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
 
     await waitFor(() =>
       expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...deferredToolResult, purpose: 'preview' })
@@ -1923,7 +1945,7 @@ describe('AgentRightPane', () => {
 
     expect(ipcRequestMock).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
     await waitFor(() =>
       expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...deferredToolResult, purpose: 'preview' })
     )
@@ -1957,7 +1979,7 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
 
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6150/')
     expect(ipcRequestMock).not.toHaveBeenCalledWith('ai.tool.get_result', { ...deferredToolResult, purpose: 'preview' })
@@ -1986,7 +2008,7 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
 
     expect(screen.getByTestId('webview-browser')).not.toHaveAttribute('data-url')
 
@@ -2023,7 +2045,7 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
 
     await waitFor(() =>
       expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...newerRef, purpose: 'preview' })
@@ -2053,14 +2075,14 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
     const { rerender } = render(renderPane('session-a', 'm-a', partA))
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
     await waitFor(() =>
       expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...refA, purpose: 'preview' })
     )
 
     rerender(renderPane('session-b', 'm-b', partB))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
     await waitFor(() =>
       expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...refB, purpose: 'preview' })
     )
@@ -2101,7 +2123,7 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
     const { rerender } = render(renderPane([olderMessage], { [olderMessage.id]: [olderPart] }))
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6600/')
 
     fireEvent.click(screen.getByRole('button', { name: 'open artifact' }))
@@ -2247,7 +2269,7 @@ describe('AgentRightPane', () => {
     )
     const { rerender } = render(renderPane([olderMessage], { [olderMessage.id]: [olderPart] }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', previewUrl)
 
     fireEvent.click(screen.getByRole('button', { name: 'open artifact' }))
@@ -2466,6 +2488,7 @@ describe('AgentRightPane', () => {
     )
 
     expect(screen.getByTestId('can-open-artifact-file')).toHaveTextContent('false')
+    openOverview()
     expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeNull()
 
     rerender(
@@ -2481,6 +2504,7 @@ describe('AgentRightPane', () => {
     )
 
     expect(screen.getByTestId('can-open-artifact-file')).toHaveTextContent('true')
+    openOverview()
     expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeInTheDocument()
   })
 
@@ -2838,7 +2862,6 @@ describe('AgentRightPane', () => {
     )
     const view = render(content('session-a'))
     await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
-    await user.click(screen.getByRole('button', { name: /agent.right_pane.info.desktop_control.title/ }))
     expect(screen.getByText('First app')).toBeVisible()
     expect(screen.queryByText('Second app')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'agent.right_pane.info.desktop_control.stop' }))
@@ -2864,7 +2887,6 @@ describe('AgentRightPane', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
     const taskButton = screen.getByRole('button', { name: /Inspect task state/ })
     fireEvent.click(taskButton)
 
@@ -2990,7 +3012,6 @@ describe('AgentRightPane', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.workflows/ }))
     expect(screen.getByText('review-pr')).toBeInTheDocument()
     expect(screen.getByText('Reviewing renderer files')).toBeInTheDocument()
     expect(screen.getByText('Checking citation rendering')).toBeInTheDocument()
@@ -3030,7 +3051,6 @@ describe('AgentRightPane', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.artifacts/ }))
     expect(screen.getByText('index.html')).toBeInTheDocument()
   })
 
@@ -3306,7 +3326,7 @@ describe('AgentRightPane', () => {
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
     expect(screen.queryByTestId('artifact-file-preview-overlay')).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
+    clickOverviewPanel('agent.right_pane.tabs.files')
     await user.click(screen.getByRole('button', { name: 'select README.md' }))
     expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('README.md')
     expect(fileSessionDiscardMock).not.toHaveBeenCalled()
@@ -3795,7 +3815,7 @@ describe('AgentRightPane', () => {
     expect(await screen.findByTestId('artifact-file-preview-overlay')).toHaveTextContent('notes.md')
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
 
-    await user.click(document.querySelector('[data-shell-tab-shortcut="files"]') as HTMLElement)
+    clickOverviewPanel('agent.right_pane.tabs.files')
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
 
     await previewSameAttachmentAgain(user)
@@ -3819,9 +3839,8 @@ describe('AgentRightPane', () => {
     if (autoOpen) expect(screen.getByTestId('webview-browser')).toBeVisible()
   })
 
-  it.each([true, false])('ignores another session without changing the URL (auto-open=%s)', async (autoOpen) => {
+  it.each([true, false])('ignores another session without changing the URL (auto-open=%s)', (autoOpen) => {
     MockUsePreferenceUtils.mockPreferenceReturn('app.browser.auto_open_panel', autoOpen)
-    const user = userEvent.setup()
     render(
       <TestAgentRightPane sessionId="session-a" messages={[]} partsByMessageId={{}} defaultOpen={false}>
         <AgentRightPane.Shortcuts />
@@ -3830,13 +3849,12 @@ describe('AgentRightPane', () => {
     )
     act(() => browserOpenListener({ sessionId: 'session-b', url: 'https://other.example/' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
     expect(screen.getByTestId('webview-browser')).not.toHaveAttribute('data-url')
   })
 
-  it('records a matching URL without opening the panel when auto-open is off', async () => {
+  it('records a matching URL without opening the panel when auto-open is off', () => {
     MockUsePreferenceUtils.mockPreferenceReturn('app.browser.auto_open_panel', false)
-    const user = userEvent.setup()
     render(
       <TestAgentRightPane sessionId="session-a" messages={[]} partsByMessageId={{}} defaultOpen={false}>
         <AgentRightPane.Shortcuts />
@@ -3845,28 +3863,27 @@ describe('AgentRightPane', () => {
     )
     act(() => browserOpenListener({ sessionId: 'session-a', url: 'https://example.com/browsed' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'https://example.com/browsed')
   })
 
-  it('preserves the selected files pane while auto-open is off', async () => {
+  it('preserves the selected files pane while auto-open is off', () => {
     MockUsePreferenceUtils.mockPreferenceReturn('app.browser.auto_open_panel', false)
-    const user = userEvent.setup()
     render(
       <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
         <AgentRightPane.Shortcuts />
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
+    clickOverviewPanel('agent.right_pane.tabs.files')
     act(() => browserOpenListener({ sessionId: 'session-a' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
+    openOverview()
     expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('artifact-pane')).toBeVisible()
   })
 
-  it('uses committed preference changes through the original IPC listener', async () => {
-    const user = userEvent.setup()
+  it('uses committed preference changes through the original IPC listener', () => {
     const pane = () => (
       <TestAgentRightPane sessionId="session-a" messages={[]} partsByMessageId={{}} defaultOpen={false}>
         <AgentRightPane.Shortcuts />
@@ -3880,7 +3897,7 @@ describe('AgentRightPane', () => {
     MockUsePreferenceUtils.mockPreferenceReturn('app.browser.auto_open_panel', false)
     view.rerender(pane())
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    clickOverviewPanel('agent.right_pane.tabs.browser')
     act(() => listener({ sessionId: 'session-a' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
     MockUsePreferenceUtils.mockPreferenceReturn('app.browser.auto_open_panel', true)

@@ -9,6 +9,18 @@ import type { OutputFor } from '@shared/ipc/types'
 
 type SubscriptionUsage = OutputFor<'ai.local_agents.subscription_usage'>
 
+function getRemainingColorClass(remaining: number): string {
+  if (remaining <= 0.1) return 'text-error'
+  if (remaining <= 0.25) return 'text-warning'
+  return 'text-foreground'
+}
+
+function getProgressBarClass(remaining: number): string {
+  if (remaining <= 0.1) return '[&::-webkit-progress-value]:bg-error [&::-moz-progress-bar]:bg-error'
+  if (remaining <= 0.25) return '[&::-webkit-progress-value]:bg-warning [&::-moz-progress-bar]:bg-warning'
+  return ''
+}
+
 export function AgentSubscriptionUsage({ agentId, sessionId }: { agentId: string; sessionId?: string }) {
   const { t, i18n } = useTranslation()
   const titleId = useId()
@@ -31,7 +43,7 @@ export function AgentSubscriptionUsage({ agentId, sessionId }: { agentId: string
   }, [agentId, sessionId, refresh])
   if (!usage || usage.status === 'unsupported') return null
 
-  const percent = new Intl.NumberFormat(i18n.resolvedLanguage, { maximumFractionDigits: 1 })
+  const percent = new Intl.NumberFormat(i18n.resolvedLanguage, { maximumFractionDigits: 0 })
   const hours = new Intl.NumberFormat(i18n.resolvedLanguage, { style: 'unit', unit: 'hour', unitDisplay: 'long' })
   const minutes = new Intl.NumberFormat(i18n.resolvedLanguage, { style: 'unit', unit: 'minute', unitDisplay: 'long' })
   const resetTime = new Intl.DateTimeFormat(i18n.resolvedLanguage, {
@@ -42,18 +54,39 @@ export function AgentSubscriptionUsage({ agentId, sessionId }: { agentId: string
   })
   const refreshLabel = t('common.refresh')
 
+  const groups =
+    usage.status === 'available' ? Array.from(Map.groupBy(usage.windows, (window) => window.groupLabel)) : []
+  const count = usage.status === 'available' ? groups.length : undefined
+
+  const formatCompactPeriod = (durationMinutes: number | undefined, label: string) => {
+    if (durationMinutes === 7 * 24 * 60) return t('agent.right_pane.overview.quota_weekly')
+    if (durationMinutes && durationMinutes % 60 === 0) return `${durationMinutes / 60}h`
+    if (durationMinutes) return `${durationMinutes}m`
+    return label
+  }
+
+  const formatFullPeriod = (durationMinutes: number | undefined, label: string) => {
+    if (durationMinutes === 7 * 24 * 60) return t('settings.subscription.limit_weekly')
+    if (durationMinutes && durationMinutes % 60 === 0) return hours.format(durationMinutes / 60)
+    if (durationMinutes) return minutes.format(durationMinutes)
+    return label
+  }
+
   return (
-    <section aria-labelledby={titleId} className="border-t border-border-subtle px-3 py-3">
-      <div className="mb-2 flex min-h-6 items-center justify-between gap-2">
+    <section aria-labelledby={titleId} className="border-t border-border-subtle px-3 py-2.5">
+      <div className="mb-1.5 flex min-h-6 items-center gap-1.5">
         <h3 id={titleId} className="text-xs font-medium text-muted-foreground">
           {t('agent.right_pane.info.subscription_quota')}
         </h3>
+        {count !== undefined && count > 0 && (
+          <span className="text-xs text-foreground-tertiary tabular-nums">{count}</span>
+        )}
         <Tooltip content={refreshLabel}>
           <Button
             size="icon-sm"
             variant="ghost"
             aria-label={refreshLabel}
-            className="text-muted-foreground"
+            className="ms-auto size-6 text-muted-foreground"
             disabled={snapshot?.refresh !== refresh}
             onClick={() => setRefresh((value) => value + 1)}>
             <RefreshCw className="size-3.5" strokeWidth={1.5} />
@@ -61,59 +94,101 @@ export function AgentSubscriptionUsage({ agentId, sessionId }: { agentId: string
         </Tooltip>
       </div>
       {usage.status === 'available' ? (
-        <div className="space-y-3.5">
-          {Array.from(
-            Map.groupBy(usage.windows, (window) => window.groupLabel),
-            ([group, windows]) => (
-              <div key={group ?? ''}>
-                {group && <h4 className="mb-1.5 text-xs font-medium wrap-break-word">{group}</h4>}
-                <ul
-                  className={cn(
-                    'grid gap-x-2.5 gap-y-2 text-xs',
-                    group ? 'grid-cols-[minmax(0,auto)_minmax(2rem,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto]'
-                  )}>
+        <div className="space-y-2">
+          {groups.map(([group, windows]) => {
+            if (!group) {
+              return (
+                <ul key="" className="space-y-1.5">
                   {windows.map(({ id, label, usedRatio, resetsAt, durationMinutes }) => {
                     const remaining = Math.max(0, 1 - usedRatio)
+                    const remainingPct = `${percent.format(100 * remaining)}%`
                     const remainingLabel = t('settings.subscription.remaining', {
                       percent: percent.format(100 * remaining)
                     })
-                    const period =
-                      group && durationMinutes
-                        ? durationMinutes === 7 * 24 * 60
-                          ? t('settings.subscription.limit_weekly')
-                          : durationMinutes % 60 === 0
-                            ? hours.format(durationMinutes / 60)
-                            : minutes.format(durationMinutes)
-                        : label
+                    const tooltipText = [
+                      formatFullPeriod(durationMinutes, label),
+                      remainingLabel,
+                      resetsAt !== undefined
+                        ? t('settings.subscription.next_recovery', { time: resetTime.format(resetsAt) })
+                        : null
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
                     return (
-                      <li key={id} className="col-span-full grid grid-cols-subgrid items-center gap-y-1">
-                        <span className={cn('wrap-break-word', group ? 'text-muted-foreground' : 'font-medium')}>
-                          {period}
-                        </span>
-                        <span className="col-end-[-1] row-start-1 text-end whitespace-nowrap text-muted-foreground tabular-nums">
-                          {remainingLabel}
-                        </span>
-                        <Progress
-                          aria-label={group ? group + ' · ' + period : label}
-                          aria-valuetext={remainingLabel}
-                          className={group ? 'col-start-2 row-start-1 h-1' : 'col-span-full'}
-                          max={1}
-                          value={remaining}
-                        />
-                        {resetsAt !== undefined && (
-                          <p className="col-span-full text-end text-muted-foreground tabular-nums">
-                            {t('settings.subscription.next_recovery', { time: resetTime.format(resetsAt) })}
-                          </p>
-                        )}
-                      </li>
+                      <Tooltip key={id} asChild content={tooltipText}>
+                        <li className="flex items-center justify-between gap-2 text-xs">
+                          <span className="min-w-0 truncate font-medium text-foreground">{label}</span>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <Progress
+                              aria-label={label}
+                              aria-valuetext={remainingLabel}
+                              className={cn('h-1 w-14', getProgressBarClass(remaining))}
+                              max={1}
+                              value={remaining}
+                            />
+                            <span
+                              className={cn(
+                                'w-8 text-end font-medium tabular-nums',
+                                getRemainingColorClass(remaining)
+                              )}>
+                              {remainingPct}
+                            </span>
+                          </div>
+                        </li>
+                      </Tooltip>
                     )
                   })}
                 </ul>
+              )
+            }
+
+            return (
+              <div key={group} className="flex items-center justify-between gap-2 py-0.5">
+                <span className="min-w-0 truncate text-xs font-medium text-foreground">{group}</span>
+                <div className="flex shrink-0 items-center gap-2.5">
+                  {windows.map(({ id, label, usedRatio, resetsAt, durationMinutes }) => {
+                    const remaining = Math.max(0, 1 - usedRatio)
+                    const remainingPct = `${percent.format(100 * remaining)}%`
+                    const remainingLabel = t('settings.subscription.remaining', {
+                      percent: percent.format(100 * remaining)
+                    })
+                    const compactPeriod = formatCompactPeriod(durationMinutes, label)
+                    const fullPeriod = formatFullPeriod(durationMinutes, label)
+                    const tooltipText = [
+                      `${group} · ${fullPeriod}`,
+                      remainingLabel,
+                      resetsAt !== undefined
+                        ? t('settings.subscription.next_recovery', { time: resetTime.format(resetsAt) })
+                        : null
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                    return (
+                      <Tooltip key={id} asChild content={tooltipText}>
+                        <div className="w-12 space-y-1">
+                          <div className="flex items-baseline justify-between gap-1 text-[11px] leading-none">
+                            <span className="truncate text-muted-foreground">{compactPeriod}</span>
+                            <span className={cn('font-medium tabular-nums', getRemainingColorClass(remaining))}>
+                              {remainingPct}
+                            </span>
+                          </div>
+                          <Progress
+                            aria-label={`${group} · ${fullPeriod}`}
+                            aria-valuetext={remainingLabel}
+                            className={cn('h-1 w-full', getProgressBarClass(remaining))}
+                            max={1}
+                            value={remaining}
+                          />
+                        </div>
+                      </Tooltip>
+                    )
+                  })}
+                </div>
               </div>
             )
-          )}
+          })}
           {!!usage.balances?.length && (
-            <ul className="space-y-2">
+            <ul className="space-y-1.5 pt-0.5">
               {usage.balances.map(({ id, label, amount, currency }) => (
                 <li key={id} className="flex items-baseline justify-between gap-2 text-xs">
                   <span className="min-w-0 font-medium wrap-break-word">{label}</span>

@@ -1,5 +1,4 @@
-import { ArrowLeft, Bot, FolderOpen, GitBranch, Waypoints } from 'lucide-react'
-import { Globe } from 'lucide-react'
+import { ArrowLeft, Bot, GitBranch, Waypoints } from 'lucide-react'
 import type { ReactNode } from 'react'
 import {
   createContext,
@@ -17,10 +16,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { type RegisteredSlotEntry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
 import {
-  agentRightPanelSlot,
-  type AgentRightPanelSlotContribution,
   type AgentSessionActions,
   AgentSessionPluginProvider,
   type AgentSessionScope
@@ -81,6 +77,7 @@ import { EmptyState } from '@renderer/components/chat/primitives'
 import type { ResourceListRevealRequest } from '@renderer/components/chat/resourceList/base'
 import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloatingCapsule'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
+import { AgentSessionHeaderSlots } from '@renderer/components/plugins/AgentSessionHeaderSlots'
 import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import { usePreference } from '@renderer/data/hooks/usePreference'
@@ -102,7 +99,6 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { agentBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
-import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import type { FileLocation } from '@renderer/types/fileLocation'
@@ -129,6 +125,7 @@ import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { AgentBrowserView } from './AgentBrowserView'
+import { AgentOverviewQuickNav } from './AgentOverviewQuickNav'
 import {
   type AgentPreviewUrlCandidate,
   type AgentPreviewUrlFrontier,
@@ -236,6 +233,7 @@ interface AgentRightPaneMeta {
   workspacePath?: string
   workspaceName?: string
   workspaceType?: AgentWorkspaceType
+  browserEnabled?: boolean
   /** Active model — supplies the context-usage denominator and guards against stale readings. */
   model?: Model
   /** Switches the session's model, asking first when the session already has messages. */
@@ -674,6 +672,7 @@ function AgentRightPaneStateProvider({
   workspacePath,
   workspaceName,
   workspaceType,
+  browserEnabled = true,
   messages,
   partsByMessageId,
   sessionId,
@@ -1053,6 +1052,7 @@ function AgentRightPaneStateProvider({
       workspacePath,
       workspaceName,
       workspaceType,
+      browserEnabled,
       model,
       onModelChange
     }),
@@ -1062,6 +1062,7 @@ function AgentRightPaneStateProvider({
       subscriptionUsageRevision,
       agentId,
       agentName,
+      browserEnabled,
       conversationState,
       model,
       onModelChange,
@@ -1899,6 +1900,8 @@ function AgentDetailsContent() {
         workspacePath={meta.workspacePath}
         workspaceName={meta.workspaceName}
         workspaceType={meta.workspaceType}
+        quickNav={<AgentOverviewQuickNav browserEnabled={meta.browserEnabled ?? true} />}
+        headerActions={<AgentSessionHeaderSlots />}
         onOpenFlow={
           actions.canOpenAgentToolFlow
             ? (input) => {
@@ -2029,48 +2032,11 @@ const AgentRightPaneViewport = memo(function AgentRightPaneViewport() {
   return <RightPanelViewport />
 })
 
-const PluginRightPanelShortcut = memo(function PluginRightPanelShortcut({
-  entry
-}: {
-  readonly entry: RegisteredSlotEntry<AgentRightPanelSlotContribution>
-}) {
-  const { t } = usePluginNamespaceTranslation(entry.pluginId)
-  const Icon = entry.contribution.icon
-  if (!Icon) return null
-  const label = entry.contribution.titleKey ? t(entry.contribution.titleKey) : entry.contribution.id
-  return <RightPanelShortcut tab={entry.contribution.id} label={label} icon={<Icon className="size-3.5" />} />
-})
-
-const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
-  browserEnabled = true
-}: {
-  browserEnabled?: boolean
-}) {
+const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts() {
   const { t } = useTranslation()
-  const [browserControlEnabled] = usePreference('app.browser.agent_control.enabled')
-  const pluginSnapshot = useUiPluginRegistrySnapshot(uiPluginRegistry)
-  const pluginShortcuts = useMemo(() => {
-    void pluginSnapshot.version
-    return uiPluginRegistry.getSlotEntries(agentRightPanelSlot).filter((entry) => Boolean(entry.contribution.icon))
-  }, [pluginSnapshot.version])
 
   return (
     <>
-      <RightPanelShortcut
-        tab={FILES_PANE_ID}
-        label={t('agent.right_pane.tabs.files')}
-        icon={<FolderOpen className="size-3.5" />}
-      />
-      {browserEnabled && browserControlEnabled && (
-        <RightPanelShortcut
-          tab={BROWSER_PANE_ID}
-          label={t('agent.right_pane.tabs.browser')}
-          icon={<Globe className="size-3.5" />}
-        />
-      )}
-      {pluginShortcuts.map((entry) => (
-        <PluginRightPanelShortcut key={`${entry.pluginId}:${entry.contribution.id}`} entry={entry} />
-      ))}
       <AgentSessionDetailsToggle>
         <AgentDetailsContent />
       </AgentSessionDetailsToggle>

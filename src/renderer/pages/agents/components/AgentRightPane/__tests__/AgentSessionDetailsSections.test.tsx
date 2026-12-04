@@ -35,14 +35,11 @@ it('keeps unknown tasks visible and separates workflows and shell tasks from sub
       ])}
     />
   )
-  for (const group of ['subagents', 'workflows', 'shell_tasks', 'other_tasks']) {
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(`agent.right_pane.info.${group}`) }))
-  }
   for (const title of ['Inspect source', 'Workflow task', 'Shell task', 'Unknown task']) {
     expect(screen.getAllByText(title)).toHaveLength(1)
   }
-  expect(screen.queryByText('agent.right_pane.info.plan')).toBeNull()
-  expect(screen.queryByText('agent.right_pane.info.artifacts')).toBeNull()
+  expect(screen.queryByRole('region', { name: 'agent.right_pane.info.plan' })).toBeNull()
+  expect(screen.queryByRole('region', { name: 'agent.right_pane.info.artifacts' })).toBeNull()
 })
 
 // Catches completed work burying live or failing tasks and losing finished-task navigation.
@@ -58,7 +55,6 @@ it('orders running, failed and pending tasks first and keeps finished tasks behi
       ])}
     />
   )
-  fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
   const tasks = screen.getAllByRole('button', { name: /review/ })
   expect(tasks.map((task) => task.textContent)).toEqual([
     'Running reviewsubagent',
@@ -76,21 +72,19 @@ describe('runtime-owned task settlement', () => {
     vi.spyOn(ipcApi, 'request').mockResolvedValue(true)
     const task: AgentRunTask = { id: 'r', title: 'Review', status: 'in_progress', taskType: 'subagent' }
     const view = render(<AgentSessionDetailsSections sessionId="session" status={status([task])} />)
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
     const stop = screen.getByRole('button', { name: 'agent.right_pane.status.stop_run_task' })
     fireEvent.click(stop)
     expect(stop).toBeDisabled()
     expect(screen.getByRole('img', { name: 'message.tools.status.running' })).toBeInTheDocument()
     view.rerender(<AgentSessionDetailsSections sessionId="session" status={status([{ ...task, status: 'stopped' }])} />)
     expect(screen.queryByRole('button', { name: 'agent.right_pane.status.stop_run_task' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
     expect(screen.getByText('Review')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'message.tools.cancelled' })).toBeInTheDocument()
   })
 })
 
-// Catches disclosure or presentation unmounts permitting a duplicate outstanding Stop request.
-it('keeps Stop pending across disclosure and content remounts, and allows retry after failure', async () => {
+// Catches presentation unmounts permitting a duplicate outstanding Stop request.
+it('keeps Stop pending across content remounts, and allows retry after failure', async () => {
   let settle!: (accepted: boolean) => void
   const request = vi.spyOn(ipcApi, 'request').mockImplementation(
     () =>
@@ -101,21 +95,14 @@ it('keeps Stop pending across disclosure and content remounts, and allows retry 
   const task: AgentRunTask = { id: 'r', title: 'Review', status: 'in_progress', taskType: 'subagent' }
   const content = (sessionId = 'a') => <AgentSessionDetailsSections sessionId={sessionId} status={status([task])} />
   const view = render(content())
-  const expand = () => fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
   const stop = () => screen.getByRole('button', { name: 'agent.right_pane.status.stop_run_task' })
-  expand()
   fireEvent.click(stop())
-  expand()
-  expect(screen.queryByRole('button', { name: 'agent.right_pane.status.stop_run_task' })).toBeNull()
-  expand()
   expect(stop()).toBeDisabled()
   view.rerender(<></>)
   view.rerender(content('b'))
-  expand()
   expect(stop()).toBeEnabled()
   view.rerender(<></>)
   view.rerender(content())
-  expand()
   expect(stop()).toBeDisabled()
   fireEvent.click(stop())
   expect(request).toHaveBeenCalledTimes(1)
@@ -139,7 +126,6 @@ it('shows controlled applications and their stop action', () => {
   render(
     <AgentSessionDetailsSections status={status([])} desktopControls={[row]} stopDesktopControl={async () => {}} />
   )
-  fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.desktop_control.title/ }))
   expect(screen.getByText('Browser')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'agent.right_pane.info.desktop_control.stop' })).toBeInTheDocument()
 })
@@ -155,7 +141,6 @@ it('shows statuses and only allows stopping opening or active applications', asy
     status: state
   }))
   render(<AgentSessionDetailsSections status={status([])} desktopControls={rows} stopDesktopControl={stop} />)
-  await user.click(screen.getByRole('button', { name: /agent.right_pane.info.desktop_control.title/ }))
   for (const row of rows) expect(screen.getByText(`agent.right_pane.info.desktop_control.${row.status}`)).toBeVisible()
   const buttons = screen.getAllByRole('button', { name: 'agent.right_pane.info.desktop_control.stop' })
   expect(buttons).toHaveLength(2)
@@ -211,7 +196,6 @@ it('shares native app icons between session details and the tool card', async ()
         <ComputerUseAppIcons cell="12345678-1234-4234-8234-123456789abc" />
       </SWRConfig>
     )
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.desktop_control.title/ }))
     await waitFor(() => {
       const icons = screen.getAllByRole('img', { name: 'Finder' })
       expect(icons).toHaveLength(2)
@@ -221,4 +205,45 @@ it('shares native app icons between session details and the tool card', async ()
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('renders the plan progress card with preview truncation and show-all toggle', () => {
+  const tasks = [1, 2, 3, 4, 5].map((n) => ({
+    id: String(n),
+    title: `Step ${n}`,
+    status: n <= 2 ? ('completed' as const) : n === 3 ? ('in_progress' as const) : ('pending' as const)
+  }))
+  render(
+    <AgentSessionDetailsSections
+      status={{
+        tasks,
+        completedTaskCount: 2,
+        totalTaskCount: 5,
+        isTaskPlanActive: true,
+        runTasks: [],
+        artifacts: []
+      }}
+    />
+  )
+  expect(screen.getByText('agent.right_pane.overview.in_progress')).toBeInTheDocument()
+  expect(screen.getByText('Step 4')).toBeInTheDocument()
+  expect(screen.queryByText('Step 5')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.overview.show_all' }))
+  expect(screen.getByText('Step 5')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.overview.show_less' }))
+  expect(screen.queryByText('Step 5')).toBeNull()
+})
+
+it('shows finished tasks inline with show-all toggle when no tasks are active', () => {
+  const finishedTasks: AgentRunTask[] = [1, 2, 3, 4, 5].map((n) => ({
+    id: `shell-${n}`,
+    title: `Command ${n}`,
+    status: 'completed',
+    taskType: 'background_shell'
+  }))
+  render(<AgentSessionDetailsSections status={status(finishedTasks)} />)
+  expect(screen.getByText('Command 4')).toBeInTheDocument()
+  expect(screen.queryByText('Command 5')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.overview.show_all' }))
+  expect(screen.getByText('Command 5')).toBeInTheDocument()
 })
