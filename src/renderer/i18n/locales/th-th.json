@@ -910,6 +910,7 @@
   "chat.input.prefill.replace": "แทนที่",
   "chat.input.prefill.replace_content": "ข้อความที่คุณพิมพ์ไว้จะถูกแทนที่",
   "chat.input.prefill.replace_title": "แทนที่ข้อความร่างหรือไม่",
+  "chat.input.quota_notice.free_daily_limit": "โมเดลฟรีนี้มีขีดจำกัดการใช้งานรายวัน โปรดลองอีกครั้งพรุ่งนี้ หรือเปลี่ยนไปใช้โมเดลแบบสมัครสมาชิก",
   "chat.input.quota_notice.model_delisted": "โมเดลนี้ไม่มีให้ใช้งานแล้ว โปรดเปลี่ยนโมเดล",
   "chat.input.quota_notice.not_in_plan": "แพ็กเกจของคุณไม่รวมโมเดลนี้",
   "chat.input.quota_notice.provider_quota": "โควตาบัญชีไม่เพียงพอ โปรดเติมเงินหรือเปลี่ยนผู้ให้บริการ หรือสมัครแพ็กเกจ Cherry AI เพื่อใช้งานต่อ",

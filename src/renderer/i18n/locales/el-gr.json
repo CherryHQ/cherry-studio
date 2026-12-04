@@ -910,6 +910,7 @@
   "chat.input.prefill.replace": "Αντικατάσταση",
   "chat.input.prefill.replace_content": "Το κείμενο που έχετε πληκτρολογήσει θα αντικατασταθεί.",
   "chat.input.prefill.replace_title": "Αντικατάσταση του προσχεδίου;",
+  "chat.input.quota_notice.free_daily_limit": "Αυτό το δωρεάν μοντέλο έχει ημερήσιο όριο χρήσης. Δοκιμάστε ξανά αύριο ή μεταβείτε σε μοντέλο συνδρομής.",
   "chat.input.quota_notice.model_delisted": "Αυτό το μοντέλο δεν είναι πλέον διαθέσιμο. Επιλέξτε άλλο μοντέλο",
   "chat.input.quota_notice.not_in_plan": "Το πρόγραμμά σας δεν περιλαμβάνει αυτό το μοντέλο",
   "chat.input.quota_notice.provider_quota": "Ανεπαρκές όριο λογαριασμού. Φορτίστε υπόλοιπο ή αλλάξτε πάροχο, ή εγγραφείτε στο Cherry AI για να συνεχίσετε",

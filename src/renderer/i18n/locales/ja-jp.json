@@ -910,6 +910,7 @@
   "chat.input.prefill.replace": "置き換える",
   "chat.input.prefill.replace_content": "入力中のテキストは置き換えられます。",
   "chat.input.prefill.replace_title": "下書きを置き換えますか？",
+  "chat.input.quota_notice.free_daily_limit": "これは無料モデルのため、1日の利用回数に上限があります。明日もう一度お試しいただくか、サブスクリプションモデルに切り替えてください。",
   "chat.input.quota_notice.model_delisted": "このモデルは提供終了しました。別のモデルに切り替えてください",
   "chat.input.quota_notice.not_in_plan": "現在のプランにはこのモデルが含まれていません",
   "chat.input.quota_notice.provider_quota": "アカウントの利用枠が不足しています。チャージするかプロバイダーを切り替えるか、CherryAI のプランに登録してご利用ください",

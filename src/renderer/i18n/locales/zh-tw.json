@@ -910,6 +910,7 @@
   "chat.input.prefill.replace": "取代",
   "chat.input.prefill.replace_content": "輸入框中已輸入的內容將被取代。",
   "chat.input.prefill.replace_title": "取代輸入框中的內容？",
+  "chat.input.quota_notice.free_daily_limit": "這是免費模型，每天有使用次數限制，請明天再試或切換訂閱模型",
   "chat.input.quota_notice.model_delisted": "該模型已下架，請切換模型",
   "chat.input.quota_notice.not_in_plan": "目前方案不包含此模型",
   "chat.input.quota_notice.provider_quota": "帳戶額度不足，請儲值、更換服務商，或者訂閱 CherryAI 繼續使用",
