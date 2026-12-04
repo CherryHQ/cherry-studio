@@ -5,7 +5,7 @@ import path from 'node:path'
 
 import { SessionManager } from '@earendil-works/pi-coding-agent'
 import { setupTestDatabase } from '@test-helpers/db'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -71,9 +71,9 @@ beforeEach(async () => {
     }
   })
   oldNative = SessionManager.create(directory, sessions)
-  preparePiBranch(sessionId, undefined, oldNative.getSessionId())
+  const oldCtx = preparePiBranch(sessionId, undefined, oldNative.getSessionId())
   const initial = input('OLD_CONTEXT_ONLY', oldNative)
-  messages.setEditRuntimeTx(dbh.db, sessionId, initial.id, oldNative.getSessionId())
+  messages.stampMessageContextTx(dbh.db, sessionId, [initial.id], oldCtx.id)
   answer('First answer', oldNative)
   input('Old second question', oldNative)
   answer('Old second answer', oldNative)
@@ -121,7 +121,6 @@ function answer(text: string, native: SessionManager, target = sessionId) {
   })
   return messages.saveMessage({
     sessionId: target,
-    runtimeResumeToken: native.getSessionId(),
     nativeContextId: preparePiBranch(target, messages.captureHead(target) ?? undefined, native.getSessionId()).id,
     runtimeAnchor: {
       checkpoint: { runtime: 'pi', runtimeSessionId: native.getSessionId(), leafId: native.getLeafId() }
@@ -132,7 +131,7 @@ function answer(text: string, native: SessionManager, target = sessionId) {
 
 function checkpoint(target: string, messageId: string) {
   const row = messages.readForkPrefixTx(dbh.db, target, messageId)!.at(-1)!
-  return PiForkCheckpointSchema.parse(RuntimeForkAnchorSchema.parse(row.data.runtimeAnchor).checkpoint)
+  return PiForkCheckpointSchema.parse(RuntimeForkAnchorSchema.parse(row.forkAnchor).checkpoint)
 }
 
 it('keeps both histories independent after source removal and can fork either copied segment', async () => {
@@ -159,15 +158,15 @@ it('keeps both histories independent after source removal and can fork either co
   expect(new Set(bindings.map((row) => row.nativeThreadId))).toEqual(
     new Set([old.runtimeSessionId, current.runtimeSessionId])
   )
-  expect(bindings.every((row) => row.bindingState === 'bound')).toBe(true)
+  expect(bindings.every((row) => row.status === 'active')).toBe(true)
   expect(messages.getNativeSessionId(child)).toBe(current.runtimeSessionId)
   expect(
-    agentSessionContextService.branchTx(
+    agentSessionContextService.resolveBranchContextTx(
       dbh.db,
       child,
       rows.find((row) => row.data.parts?.some((part) => part.type === 'text' && part.text === 'CURRENT_CONTEXT_ONLY'))!
         .id
-    )?.nativeThreadId
+    ).branchContext?.row?.nativeThreadId
   ).toBe(current.runtimeSessionId)
   const native = SessionManager.open(resolveResumeTokenSessionFile(current.runtimeSessionId, sessions)!, sessions)
   expect(JSON.stringify(native.getBranch())).toContain('CURRENT_CONTEXT_ONLY')
@@ -210,8 +209,8 @@ it('edits the later context without sending earlier checkpoints to its adapter o
         sessionId: child,
         messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Edited question' }] } }]
       })
-      reservePiBranchTx(tx, child, saved.id, nativeId)
-      messages.setEditRuntimeTx(tx, child, saved.id, nativeId)
+      const reserved = reservePiBranchTx(tx, child, saved.id, nativeId)
+      messages.stampMessageContextTx(tx, child, [saved.id], reserved.id)
       return saved.id
     }
   )
@@ -242,7 +241,7 @@ it.each(['preparation', 'bindings changed', 'publication'] as const)(
       if (failure === 'publication') return
       dbh.db
         .update(agentSessionContextTable)
-        .set({ checkpointMapping: { fork: {} } })
+        .set({ nativeThreadId: sql`${agentSessionContextTable.nativeThreadId} || '-changed'` })
         .where(eq(agentSessionContextTable.sessionId, sessionId))
         .run()
     }
@@ -286,8 +285,8 @@ it('edits an earlier copied segment after the original native files have been re
           { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Old segment replacement' }] } }
         ]
       })
-      reservePiBranchTx(tx, child, saved.id, nativeId)
-      messages.setEditRuntimeTx(tx, child, saved.id, nativeId)
+      const reserved = reservePiBranchTx(tx, child, saved.id, nativeId)
+      messages.stampMessageContextTx(tx, child, [saved.id], reserved.id)
     }
   )
   const id = messages.getNativeSessionId(child)!

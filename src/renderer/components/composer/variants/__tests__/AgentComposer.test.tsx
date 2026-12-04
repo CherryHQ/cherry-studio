@@ -84,9 +84,6 @@ const mocks = vi.hoisted(() => ({
   createInternalEntry: vi.fn(),
   getPhysicalPath: vi.fn(),
   ipcApiRequest: vi.fn(),
-  timeoutCallbacks: new Map<string, () => void>(),
-  setTimeoutTimer: vi.fn(),
-  clearTimeoutTimer: vi.fn(),
   updateAgent: vi.fn(),
   updateModel: vi.fn(),
   updateSession: vi.fn(),
@@ -746,13 +743,6 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
   }
 }))
 
-vi.mock('@renderer/hooks/useTimer', () => ({
-  useTimer: () => ({
-    setTimeoutTimer: mocks.setTimeoutTimer,
-    clearTimeoutTimer: mocks.clearTimeoutTimer
-  })
-}))
-
 vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactI18nextModule>()
   // Real i18next returns a referentially stable `t`; keep it stable here so memoized
@@ -939,16 +929,6 @@ describe('AgentComposer', () => {
         )
       }
     )
-    mocks.timeoutCallbacks.clear()
-    mocks.setTimeoutTimer.mockReset()
-    mocks.setTimeoutTimer.mockImplementation((key: string, callback: () => void) => {
-      mocks.timeoutCallbacks.set(key, callback)
-      return () => mocks.clearTimeoutTimer(key)
-    })
-    mocks.clearTimeoutTimer.mockReset()
-    mocks.clearTimeoutTimer.mockImplementation((key: string) => {
-      mocks.timeoutCallbacks.delete(key)
-    })
     window.api = {
       ...window.api,
       file: {
@@ -2860,6 +2840,64 @@ describe('AgentComposer', () => {
     }
   )
 
+  it('sends a completed Antigravity Skill as one user message and recalls the original input', async () => {
+    seedInputHistory(['previous message'])
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('session-1'), [
+      {
+        name: 'poteto-mode',
+        description: 'Apply the workspace skill',
+        argumentHint: '',
+        skill: true
+      }
+    ])
+    mocks.ipcApiRequest.mockResolvedValue({ accepted: false, submitAsMessage: true })
+    mocks.sendMessage.mockResolvedValue(undefined)
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        resolvedAgent={{
+          ...createControlledAgent(),
+          type: 'local',
+          localRuntime: { presetId: 'antigravity-acp', enabled: true, args: [], env: {}, providerId: 'antigravity-acp' }
+        }}
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+
+    const text = '/poteto-mode  review changes'
+    const token = {
+      id: 'skill:/poteto-mode',
+      kind: 'skill' as const,
+      label: 'poteto-mode',
+      promptText: '/poteto-mode',
+      index: 0,
+      textOffset: 0
+    }
+    act(() => {
+      mocks.surfaceProps?.onTextChange(text)
+      mocks.surfaceProps?.onTokensChange([token])
+    })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text, tokens: [token] })
+    })
+
+    expect(mocks.sendMessage).toHaveBeenCalledExactlyOnceWith(
+      { text },
+      expect.objectContaining({
+        body: expect.objectContaining({
+          userMessageParts: [
+            { type: 'text', text, providerMetadata: { cherry: { composer: { version: 1, tokens: [token] } } } }
+          ]
+        })
+      })
+    )
+    expect(MockUseCacheUtils.getPersistCacheValue('ui.composer.input_history')).toEqual([text, 'previous message'])
+    expect(mocks.surfaceProps?.text).toBe('')
+  })
+
   it('configures command completion at composer mount before the first agent catalog resolves', () => {
     const props = {
       agentId: 'agent-1',
@@ -3344,41 +3382,6 @@ describe('AgentComposer', () => {
 
       await waitFor(() => expect(mocks.surfaceProps?.text).toBe(`Already here\n${handedOver.text}`))
     })
-  })
-
-  it('preserves a recalled draft after pending post-send tasks run', async () => {
-    seedInputHistory(['history entry'])
-    mocks.getDraft.mockImplementation(() => ({
-      text: mocks.surfaceProps?.text ?? '',
-      tokens: []
-    }))
-    mocks.sendMessage.mockResolvedValue(undefined)
-
-    render(
-      <AgentComposer
-        agentId="agent-1"
-        sessionId="session-1"
-        sendMessage={mocks.sendMessage}
-        stop={mocks.stop}
-        isStreaming={false}
-      />
-    )
-
-    act(() => mocks.surfaceProps?.onTextChange('agent says hi'))
-    await act(async () => {
-      await mocks.surfaceProps?.onSendDraft({ text: 'agent says hi', tokens: [] })
-    })
-
-    act(() => {
-      expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true)
-    })
-    // The successful send is now the newest history entry, so ArrowUp recalls it first.
-    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('agent says hi'))
-
-    await act(async () => {
-      for (const callback of [...mocks.timeoutCallbacks.values()]) callback()
-    })
-    expect(mocks.surfaceProps?.text).toBe('agent says hi')
   })
 
   it('clears agent files while previewing plain-text history and restores the entry draft files', async () => {
@@ -6214,6 +6217,7 @@ describe('AgentComposer', () => {
     MockUseCacheUtils.setSharedCacheValue('agent.session.runtime_controls.session-1', {
       generation: 'generation-1',
       compact: false,
+      compactionSummary: 'available',
       durableFollowUp: true
     })
     render(
@@ -6493,7 +6497,6 @@ describe('AgentComposer', () => {
       },
       86400000
     )
-    expect(mocks.timeoutCallbacks.has('agentComposerSendMessage')).toBe(false)
     expect(toast.errorFromException).not.toHaveBeenCalled()
   })
 

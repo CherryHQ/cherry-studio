@@ -254,15 +254,12 @@ function saveSteerInputs(...messages: ReturnType<typeof userMessage>[]): string 
     .insert(agentSessionTable)
     .values({ id: 'session-1', workspaceId: 'workspace-1', name: 'Session', orderKey: 'a0' })
     .run()
-  const backend = contexts.ensureBackendTx(
-    dbh.db,
-    { version: 1, kind: 'claude-code', configDir: '/test/claude' },
-    'bound'
-  )
   const context = contexts.reserveBranchTx(dbh.db, {
     sessionId: 'session-1',
-    backendId: backend.id,
-    anchorMessageId: 'root'
+    runtimeKind: 'claude-code',
+    runtimeMeta: { configDir: '/test/claude' },
+    nativeThreadId: 'native-session',
+    status: 'active'
   })
   for (const { id, data } of messages)
     realMessages.saveMessage({ sessionId: 'session-1', message: { id, data, role: 'user', status: 'success' } })
@@ -3358,15 +3355,12 @@ describe('AgentSessionRuntimeService', () => {
           .insert(agentSessionTable)
           .values({ id: 'session-1', workspaceId: 'workspace-1', name: 'Session', orderKey: 'a0' })
           .run()
-        const backend = contexts.ensureBackendTx(
-          dbh.db,
-          { version: 1, kind: 'claude-code', configDir: '/test/claude' },
-          'bound'
-        )
         const context = contexts.reserveBranchTx(dbh.db, {
           sessionId: 'session-1',
-          backendId: backend.id,
-          anchorMessageId: 'root'
+          runtimeKind: 'claude-code',
+          runtimeMeta: { configDir: '/test/claude' },
+          nativeThreadId: 'native-session',
+          status: 'active'
         })
         const messageId = realMessages.saveMessage({
           sessionId: 'session-1',
@@ -3475,8 +3469,8 @@ describe('AgentSessionRuntimeService', () => {
         if (ambiguous) {
           const otherContext = contexts.reserveBranchTx(dbh.db, {
             sessionId: 'session-1',
-            backendId: backend.id,
-            anchorMessageId: 'other-root'
+            runtimeKind: 'claude-code',
+            runtimeMeta: { configDir: '/test/claude' }
           })
           const otherMessageId = realMessages.saveMessage({
             sessionId: 'session-1',
@@ -4760,7 +4754,7 @@ describe('AgentSessionRuntimeService', () => {
       expect.objectContaining({
         runtimeAnchor: undefined,
         sessionId: 'session-1',
-        runtimeResumeToken: 'resume-1',
+        nativeThreadId: 'resume-1',
         partBody: expect.any(MessagePartBody),
         message: expect.objectContaining({
           id: 'assistant-1',
@@ -4823,7 +4817,7 @@ describe('AgentSessionRuntimeService', () => {
       expect.objectContaining({
         runtimeAnchor: undefined,
         sessionId: 'session-1',
-        runtimeResumeToken: 'resume-1',
+        nativeThreadId: 'resume-1',
         partBody: expect.any(MessagePartBody),
         message: expect.objectContaining({
           id: 'assistant-1',
@@ -7687,7 +7681,7 @@ describe('AgentSessionRuntimeService', () => {
       expect.objectContaining({
         runtimeAnchor: undefined,
         sessionId: 'session-1',
-        runtimeResumeToken: 'resume-init',
+        nativeThreadId: 'resume-init',
         partBody: expect.any(MessagePartBody),
         message: expect.objectContaining({
           id: 'assistant-1',

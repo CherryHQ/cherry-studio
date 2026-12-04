@@ -6,6 +6,7 @@ import {
   type AcpJsonModelProfile,
   type AcpLaunch
 } from '@cherrystudio/agent-runtime-acp/profile'
+import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { zcodeCli } from './cli'
 
@@ -86,6 +87,11 @@ export const zcodePreset = {
   id: zcodeCli.id,
   profile: zcodeProfile,
   catalogId: zcodeModelId,
+  protocol: {
+    bind: () => ({
+      describeCommand: ({ name }) => (/^\$\S+$/.test(name) ? { skill: true, aliases: [name.slice(1)] } : undefined)
+    })
+  } satisfies AcpHarnessAdapter,
   hostBinary: zcodeHostBinary,
   prepareLoginCommand: prepareZCodeLoginCommand
 } as const
