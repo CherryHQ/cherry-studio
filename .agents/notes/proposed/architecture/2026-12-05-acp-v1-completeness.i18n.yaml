@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-05-acp-v1-completeness.md
+2026-12-05-acp-v1-completeness.md: 2e7f824d89b41eb9794753d4de6d5568df66873a
+2026-12-05-acp-v1-completeness.zh.md: c301299f877c1d942228c671aa0798c40175d08e
