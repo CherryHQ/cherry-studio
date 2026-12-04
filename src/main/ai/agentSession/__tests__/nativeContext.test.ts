@@ -5,7 +5,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
@@ -38,6 +37,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { allocateDurableBackendTx, prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
+import { serializeError } from '@main/ai/utils/serializeError'
 
 import {
   reconcileDurableBackend,
@@ -201,18 +201,43 @@ describe('native context storage and reconciliation', () => {
     }
   )
 
+  it('reports the store path when opening a missing work session database', async () => {
+    const intent = prepareDurableBranch(sessionId)
+    const prepared = await prepareDurableRoot(intent.id)
+    if ('status' in prepared) throw new Error(prepared.reason)
+    await prepared.storage.close(BACKGROUND_CONTEXT)
+
+    const backend = contexts.durableStore(intent.durableStoreId!)
+    const path = application.getPath('feature.agents.durable.stores', backend.fileName)
+    rmSync(path)
+
+    const failure = await openDurableStorage(backend).catch((error: unknown) => error)
+    expect(serializeError(failure)).toMatchObject({
+      message: `Could not open the work session database at "${path}"`,
+      cause: expect.stringContaining('unable to open database file'),
+      i18nKey: 'durable_storage_failed'
+    })
+    expect(existsSync(path)).toBe(false)
+  })
+
   it.each(['schema', 'identity'] as const)(
     'retries a Durable %s initialization failure on the same branch',
     async (stage) => {
       const intent = prepareDurableBranch(sessionId)
       const backend = contexts.durableStore(intent.durableStoreId!)
+      const path = application.getPath('feature.agents.durable.stores', backend.fileName)
       const failure = new Error('native initialization failed')
       const fault =
         stage === 'schema'
           ? vi.spyOn(NodeSqliteDatabase.prototype, 'exec').mockRejectedValueOnce(failure)
           : vi.spyOn(SqliteStorage.prototype, 'commit').mockRejectedValueOnce(failure)
 
-      await expect(prepareDurableRoot(intent.id)).rejects.toThrow(failure)
+      const caught = await prepareDurableRoot(intent.id).catch((error: unknown) => error)
+      expect(serializeError(caught)).toMatchObject({
+        message: `Could not initialize the work session database at "${path}"`,
+        cause: expect.stringContaining('native initialization failed'),
+        i18nKey: 'durable_storage_failed'
+      })
       fault.mockRestore()
       expect(contexts.durableStore(backend.id).state).toBe('creating')
       expect(prepareDurableBranch(sessionId).id).toBe(intent.id)
@@ -231,7 +256,7 @@ describe('native context storage and reconciliation', () => {
   )
 
   it.each(['empty', 'unmarked', 'foreign'] as const)(
-    'does not replace a %s store during Durable creation retry',
+    'replaces unusable %s residue during Durable creation retry',
     async (kind) => {
       const intent = prepareDurableBranch(sessionId)
       const backend = contexts.durableStore(intent.durableStoreId!)
@@ -245,11 +270,16 @@ describe('native context storage and reconciliation', () => {
         const other = await createDurableBackend()
         copyFileSync(application.getPath('feature.agents.durable.stores', other.fileName), path)
       }
-      const before = readFileSync(path)
-      await expect(prepareDurableRoot(intent.id)).rejects.toThrow()
-      expect(readFileSync(path)).toEqual(before)
-      expect(contexts.durableStore(backend.id).state).toBe('creating')
-      expect(contexts.context(intent.id).status).toBe('pending')
+      const root = await prepareDurableRoot(intent.id)
+      if ('status' in root) throw new Error(root.reason)
+      try {
+        expect(contexts.durableStore(backend.id).state).toBe('bound')
+        expect((await root.storage.scanConversations({}, 10, undefined, BACKGROUND_CONTEXT)).items).toEqual([])
+      } finally {
+        await root.storage.close(BACKGROUND_CONTEXT)
+      }
+      const reopened = await openDurableStorage(contexts.durableStore(backend.id))
+      await reopened.close(BACKGROUND_CONTEXT)
     }
   )
 
@@ -316,34 +346,57 @@ describe('native context storage and reconciliation', () => {
     expect(draft).toEqual({ inputId: id, text: 'wrapped edited' })
   })
 
-  it('recovers a reserved directory without losing its contents or durable turn history', async () => {
+  it('leaves an occupying directory untouched and rebuilds on a fresh branch without losing durable turn history', async () => {
     const intent = prepareDurableBranch(sessionId)
     const reserved = contexts.durableStore(intent.durableStoreId!)
     const target = application.getPath('feature.agents.durable.stores', reserved.fileName)
     mkdirSync(target, { recursive: true })
     writeFileSync(join(target, 'sentinel'), 'preserved data')
-    const { backend, runtime, faux, options, create } = await durable()
-    expect(backend).toMatchObject({ id: reserved.id, fileName: reserved.fileName, state: 'bound' })
-    expect(lstatSync(target).isFile()).toBe(true)
-    const parent = application.getPath('feature.agents.durable.stores')
-    const quarantines = readdirSync(parent).filter((name) => name.startsWith(`.quarantine-${backend.id}-`))
-    expect(quarantines).toHaveLength(1)
-    expect(readFileSync(join(parent, quarantines[0], 'occupant', 'sentinel'), 'utf8')).toBe('preserved data')
+
+    await expect(prepareDurableRoot(intent.id)).resolves.toMatchObject({
+      status: 'native-context-unavailable',
+      reason: 'Durable store path is not a regular file'
+    })
+    expect(lstatSync(target).isDirectory()).toBe(true)
+    expect(readFileSync(join(target, 'sentinel'), 'utf8')).toBe('preserved data')
+
+    const replacement = prepareDurableBranch(sessionId, undefined, intent.id)
+    expect(replacement.id).not.toBe(intent.id)
+    const root = await prepareDurableRoot(replacement.id)
+    if ('status' in root) throw new Error(root.reason)
+    const faux = fauxProvider({ tokensPerSecond: 10000 })
+    const models = createModels()
+    models.setProvider(faux.provider)
+    const options = { models, registry: createRegistry() }
+    const runtime = confirmed(
+      await createPiDurableRuntime({
+        backendId: runtimeId(replacement.durableStoreId!),
+        openStorage: async () => root.storage,
+        harness: options
+      })
+    )
+    cleanup.push(() => runtime.shutdown())
+    const backend = contexts.durableStore(replacement.durableStoreId!)
+    expect(backend.state).toBe('bound')
     const storage = await openDurableStorage(backend)
     await storage.close(BACKGROUND_CONTEXT)
-    const created = await create({
+
+    const createdResult = await runtime.create({
       ownership: { kind: 'ownerless' },
-      agent: { model: { provider: 'faux', modelId: 'faux-1' } }
+      agent: { model: { provider: 'faux', modelId: 'faux-1' } },
+      init: root.init
     })
-    const handle = confirmed(created.result)
+    const handle = confirmed(createdResult)
+    const activated = contexts.activateContext(replacement.id, handle.thread.id, { supersedeSession: false }).activated
     const observer = await observeInputs(handle)
     cleanup.push(() => observer.stop())
     faux.setResponses([fauxAssistantMessage('recovered durable answer')])
     const id = message()
-    expect((await submitInput(handle, id, created.context.id)).status).toBe('acknowledged')
+    expect((await submitInput(handle, id, activated.id)).status).toBe('acknowledged')
     await expect.poll(() => observer.inputs.get(id)?.outcome).toBe('completed')
     await observer.stop()
     await runtime.shutdown()
+
     const reopened = confirmed(await openDurableBackend(backend.id, options))
     cleanup.push(() => reopened.shutdown())
     const restored = confirmed(await reopened.open(handle.thread))
@@ -362,9 +415,9 @@ describe('native context storage and reconciliation', () => {
     expect(inputs.inputs.get(id)?.outcome).toBe('completed')
     faux.setResponses([fauxAssistantMessage('second durable answer')])
     const second = message('second question')
-    expect((await submitInput(restored, second, created.context.id)).status).toBe('acknowledged')
+    expect((await submitInput(restored, second, activated.id)).status).toBe('acknowledged')
     await expect.poll(() => inputs.inputs.get(second)?.outcome).toBe('completed')
-    expect(contexts.durableStore(backend.id).fileName).toEqual(reserved.fileName)
+    expect(readFileSync(join(target, 'sentinel'), 'utf8')).toBe('preserved data')
   })
 
   it('restores Durable inputs by their original message key without scheduling work on reopen', async () => {

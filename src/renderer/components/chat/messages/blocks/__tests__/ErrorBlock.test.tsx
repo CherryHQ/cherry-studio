@@ -355,6 +355,35 @@ required service tier.`
     expect(diagnoseMessageError).not.toHaveBeenCalled()
   })
 
+  it.each([enUS, zhCN])(
+    'renders durable_storage_failed as the heading on a model-attributed message without unknown fallback',
+    (catalog) => {
+      const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
+      mocks.actions = { diagnoseMessageError }
+      mocks.translations = new Map(Object.entries(catalog))
+      mocks.i18nKeys.add('error.durable_storage_failed')
+
+      render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={{
+            name: 'Error',
+            message: 'Could not open the work session database at "/tmp/store.sqlite"',
+            cause: 'Error: unable to open database file',
+            stack: null,
+            i18nKey: 'durable_storage_failed'
+          }}
+          message={message}
+        />
+      )
+
+      expect(screen.getAllByText(catalog['error.durable_storage_failed'])).toHaveLength(1)
+      expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+      expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
+      expect(diagnoseMessageError).not.toHaveBeenCalled()
+    }
+  )
+
   it('renders actionable Claude Code session-bus guidance without AI diagnosis', () => {
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
     mocks.actions = { diagnoseMessageError }
