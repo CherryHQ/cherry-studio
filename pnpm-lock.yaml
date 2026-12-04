@@ -3270,6 +3270,9 @@ importers:
       '@cherrystudio/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@pierre/diffs':
+        specifier: ^1.6.1
+        version: 1.6.1(patch_hash=102caba717d9b1897e0e29c02cdee4693f8b427ef9323281a8514b2ec5307b5b)(@shikijs/themes@4.5.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       lucide-react:
         specifier: ^0.545.0
         version: 0.545.0(react@19.3.1)
@@ -4107,7 +4110,7 @@ packages:
         optional: true
 
   '@cherrystudio/relay-client@0.1.0':
-    resolution: {integrity: sha512-5itRQ9Pza1ADhjwT/T1QGOAPrlrytYhLh6TsC0ZWCV0EaAxSjy0n6vnpsAyW0a/N4+9gL1wg7zCuvnRL2RAVIQ==, tarball: https://registry.npmjs.org/@cherrystudio/relay-client/-/relay-client-0.1.0.tgz}
+    resolution: {integrity: sha512-5itRQ9Pza1ADhjwT/T1QGOAPrlrytYhLh6TsC0ZWCV0EaAxSjy0n6vnpsAyW0a/N4+9gL1wg7zCuvnRL2RAVIQ==}
 
   '@cherrystudio/relay-protocol@0.1.0':
     resolution: {integrity: sha512-u1hdLAdPbqf23HA2lEru69vLIqcv1XbNsUIk9vq66b+9Ww2uMBSxYIsqjQo8MKQGURrjg6Pl1VWCX9P41VMtwA==}
