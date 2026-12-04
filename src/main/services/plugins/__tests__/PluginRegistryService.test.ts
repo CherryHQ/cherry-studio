@@ -1,5 +1,9 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
@@ -19,6 +23,7 @@ import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import { PluginRegistryService } from '../PluginRegistryService'
+import * as registerBuiltinPlugins from '../registerBuiltinPlugins'
 
 interface FixtureDemoProvider {
   readonly id: string
@@ -39,12 +44,14 @@ describe('PluginRegistryService', () => {
   let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
   let disabledPluginIds: string[]
   let broadcastSpy: ReturnType<typeof vi.fn>
+  let tempRoot: string
 
   beforeEach(() => {
     BaseService.resetInstances()
     persistStore = {}
     disabledPluginIds = []
     broadcastSpy = vi.fn()
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-registry-test-'))
     const container = application.getContainer()
     vi.spyOn(application, 'get').mockImplementation((name: string) => {
       if (name === 'CacheService') {
@@ -58,9 +65,9 @@ describe('PluginRegistryService', () => {
       if (name === 'PreferenceService') {
         return {
           get: (key: string) => (key === 'feature.plugins.disabled_ids' ? disabledPluginIds : undefined),
-          set: vi.fn(async (key: string, val: string[]) => {
-            if (key === 'feature.plugins.disabled_ids') disabledPluginIds = [...val]
-          })
+          set: (key: string, val: string[]) => {
+            if (key === 'feature.plugins.disabled_ids') disabledPluginIds = val
+          }
         } as any
       }
       if (name === 'IpcApiService') {
@@ -68,7 +75,22 @@ describe('PluginRegistryService', () => {
       }
       return container.get(name)
     })
+    vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base =
+        key === 'feature.plugins.cache'
+          ? path.join(tempRoot, 'cache')
+          : key === 'feature.plugins.data'
+            ? path.join(tempRoot, 'data')
+            : key === 'feature.plugins.user_assets'
+              ? path.join(tempRoot, 'user-assets')
+              : path.join(tempRoot, key)
+      return filename ? path.join(base, filename) : base
+    })
     service = new PluginRegistryService()
+  })
+
+  afterEach(() => {
+    fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
   it('activates, routes oRPC + hooks + providers, disables with generation fencing, preserves persist cache on disable, and clears cache explicitly', async () => {
@@ -185,9 +207,13 @@ describe('PluginRegistryService', () => {
     })
 
     // Stale generation handle cannot write cache or emit zombie events after disable.
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.state_changed', disabled)
+    expect(disabledPluginIds).toEqual(['fixture.alpha'])
+    broadcastSpy.mockClear()
+
     capturedCtx.persistCache.set('zombie', true)
     capturedCtx.events.emit('status', { dirty: true }, { resourceId: 'r1' })
-    expect(broadcastSpy).not.toHaveBeenCalledWith('plugin.event', expect.anything())
+    expect(broadcastSpy).not.toHaveBeenCalled()
     expect(persistStore['fixture.alpha']?.['zombie']).toBeUndefined()
     expect(persistStore['fixture.alpha']?.['entry:1']?.value).toEqual({ value: 'saved' })
 
@@ -199,53 +225,90 @@ describe('PluginRegistryService', () => {
     })
   })
 
-  it('persists disabled plugin IDs across service restarts, broadcasts state changes, and preserves state on preference failure', async () => {
-    const mod = defineServerPlugin({ id: 'fixture.toggle', setup() {} })
-    await service.registerPlugin(mod, { builtin: true })
+  it('persists disabled plugin IDs across service restarts and broadcasts state changes', async () => {
+    const builtinFixture = defineServerPlugin({ id: 'fixture.builtin', setup() {} })
+    const builtinSpy = vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([builtinFixture])
+    try {
+      await (service as unknown as { onReady(): Promise<void> }).onReady()
+      const [firstBuiltin] = service.listPlugins()
+      expect(firstBuiltin).toBeDefined()
+      expect(firstBuiltin.installState).toBe('installed-enabled')
+      expect(disabledPluginIds).toEqual([])
 
-    await service.disablePlugin('fixture.toggle')
-    expect(disabledPluginIds).toEqual(['fixture.toggle'])
-    expect(broadcastSpy).toHaveBeenCalledWith(
-      'plugin.state_changed',
-      expect.objectContaining({ id: 'fixture.toggle', installState: 'installed-disabled', runtimeState: 'disposed' })
+      const disabled = await service.disablePlugin(firstBuiltin.id)
+      expect(disabledPluginIds).toEqual([firstBuiltin.id])
+      expect(broadcastSpy).toHaveBeenCalledWith('plugin.state_changed', disabled)
+
+      // Simulated restart: tear down first instance and boot a fresh service reading persisted disabled IDs.
+      await (service as unknown as { onDestroy(): Promise<void> }).onDestroy()
+      BaseService.resetInstances()
+      const restarted = new PluginRegistryService()
+      await (restarted as unknown as { onReady(): Promise<void> }).onReady()
+      const afterRestart = restarted.listPlugins().find((item) => item.id === firstBuiltin.id)
+      expect(afterRestart).toMatchObject({
+        id: firstBuiltin.id,
+        installState: 'installed-disabled',
+        runtimeState: 'dormant'
+      })
+
+      const enabled = await restarted.enablePlugin(firstBuiltin.id)
+      expect(disabledPluginIds).toEqual([])
+      expect(enabled.installState).toBe('installed-enabled')
+      expect(enabled.runtimeState).toBe('active')
+      expect(broadcastSpy).toHaveBeenCalledWith('plugin.state_changed', enabled)
+
+      await (restarted as unknown as { onDestroy(): Promise<void> }).onDestroy()
+    } finally {
+      builtinSpy.mockRestore()
+    }
+  })
+
+  it('separates cache, private data, and userAssets directories during clearPluginCache and clearPluginData', async () => {
+    let ctxA!: ServerPluginContext
+    let ctxB!: ServerPluginContext
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.paths.a',
+        setup(ctx) {
+          ctxA = ctx
+        }
+      })
+    )
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.paths.b',
+        setup(ctx) {
+          ctxB = ctx
+        }
+      })
     )
 
-    // Simulated restart: reading persisted disabled IDs keeps the plugin disabled
-    BaseService.resetInstances()
-    const restarted = new PluginRegistryService()
-    const restoredSummary = await restarted.registerPlugin(mod, {
-      builtin: true,
-      enabled: !disabledPluginIds.includes(mod.id)
+    for (const dir of [ctxA.paths.cache, ctxA.paths.data, ctxA.paths.userAssets, ctxB.paths.cache, ctxB.paths.data]) {
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, 'marker.txt'), 'ok')
+    }
+
+    // Clear cache removes only plugin A's cache dir, keeping data, userAssets, and plugin B intact.
+    service.clearPluginCache('fixture.paths.a')
+    expect(fs.existsSync(ctxA.paths.cache)).toBe(false)
+    expect(fs.existsSync(path.join(ctxA.paths.data, 'marker.txt'))).toBe(true)
+    expect(fs.existsSync(path.join(ctxA.paths.userAssets, 'marker.txt'))).toBe(true)
+    expect(fs.existsSync(path.join(ctxB.paths.cache, 'marker.txt'))).toBe(true)
+
+    // Re-create cache file, then Clear Data removes cache + data but preserves userAssets and plugin B.
+    fs.mkdirSync(ctxA.paths.cache, { recursive: true })
+    fs.writeFileSync(path.join(ctxA.paths.cache, 'marker.txt'), 'ok')
+    broadcastSpy.mockClear()
+
+    await service.clearPluginData('fixture.paths.a')
+    expect(fs.existsSync(ctxA.paths.cache)).toBe(false)
+    expect(fs.existsSync(ctxA.paths.data)).toBe(false)
+    expect(fs.existsSync(path.join(ctxA.paths.userAssets, 'marker.txt'))).toBe(true)
+    expect(fs.existsSync(path.join(ctxB.paths.data, 'marker.txt'))).toBe(true)
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
+      pluginId: 'fixture.paths.a',
+      scope: 'data'
     })
-    expect(restoredSummary.installState).toBe('installed-disabled')
-    expect(restoredSummary.runtimeState).toBe('dormant')
-
-    // Re-enable clears persisted disabled ID
-    await restarted.enablePlugin('fixture.toggle')
-    expect(disabledPluginIds).toEqual([])
-    expect(broadcastSpy).toHaveBeenCalledWith(
-      'plugin.state_changed',
-      expect.objectContaining({ id: 'fixture.toggle', installState: 'installed-enabled', runtimeState: 'active' })
-    )
-
-    // Preference write failure must leave installState and runtime untouched
-    const baseGet = vi.mocked(application.get).getMockImplementation()!
-    vi.spyOn(application, 'get').mockImplementation((name) => {
-      if (name === 'PreferenceService') {
-        return {
-          get: () => [],
-          set: vi.fn(async () => {
-            throw new Error('disk full')
-          })
-        } as any
-      }
-      return baseGet(name)
-    })
-
-    await expect(restarted.disablePlugin('fixture.toggle')).rejects.toThrow('disk full')
-    const afterFailure = restarted.listPlugins().find((item) => item.id === 'fixture.toggle')
-    expect(afterFailure?.installState).toBe('installed-enabled')
-    expect(afterFailure?.runtimeState).toBe('active')
   })
 
   it('rolls back partial registrations and transitions to faulted if setup throws', async () => {
@@ -375,6 +438,124 @@ describe('PluginRegistryService', () => {
         'mode.default': 'strict',
         'mode.flag': true
       })
+    })
+
+    it('preserves registered protected data paths while purging all plugin storage during clearPluginData', async () => {
+      const pluginId = 'fixture.env.owner'
+      let capturedCtx!: ServerPluginContext
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: pluginId,
+          setup(ctx) {
+            capturedCtx = ctx
+          }
+        })
+      )
+
+      const activeDir = path.join(capturedCtx.paths.data, 'envs', 'bucket-a', 'env-1')
+      const scratchPath = path.join(capturedCtx.paths.data, 'scratch.json')
+      const staleDir = path.join(capturedCtx.paths.data, 'envs', 'bucket-a', 'stale-env')
+      fs.mkdirSync(activeDir, { recursive: true })
+      fs.mkdirSync(staleDir, { recursive: true })
+      fs.writeFileSync(path.join(activeDir, 'uncommitted.txt'), 'keep me')
+      fs.writeFileSync(scratchPath, '{}')
+      fs.writeFileSync(path.join(staleDir, 'old.txt'), 'remove me')
+
+      const guard = service.registerProtectedDataPathsProvider((id) => (id === pluginId ? [activeDir] : []))
+
+      await capturedCtx.storage.entity.set('session', 'sess-1', 'binding', 'primary', { ok: true })
+      await capturedCtx.storage.kv.set('temp', 'gone')
+
+      await service.clearPluginData(pluginId)
+
+      // Protected subtree survives while sibling scratch/stale entries and all plugin storage are purged
+      expect(fs.readFileSync(path.join(activeDir, 'uncommitted.txt'), 'utf-8')).toBe('keep me')
+      expect(fs.existsSync(scratchPath)).toBe(false)
+      expect(fs.existsSync(staleDir)).toBe(false)
+      expect(pluginStorageService.getKv(pluginId, 'temp')).toBeUndefined()
+      expect(pluginStorageService.getEntity(pluginId, 'session', 'sess-1', 'binding', 'primary')).toBeUndefined()
+
+      // Once the provider is disposed, the path is no longer protected on a subsequent clear
+      guard.dispose()
+      await service.clearPluginData(pluginId)
+      expect(fs.existsSync(activeDir)).toBe(false)
+    })
+
+    it('surfaces filesystem purge failure, emits no storage_cleared event, and restores enabled plugin runtime', async () => {
+      const pluginId = 'fixture.rm.fail'
+      let capturedCtx!: ServerPluginContext
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: pluginId,
+          setup(ctx) {
+            capturedCtx = ctx
+          }
+        })
+      )
+      fs.mkdirSync(capturedCtx.paths.data, { recursive: true })
+      fs.writeFileSync(path.join(capturedCtx.paths.data, 'locked.dat'), 'busy')
+
+      broadcastSpy.mockClear()
+      fs.chmodSync(capturedCtx.paths.data, 0o500)
+
+      try {
+        await expect(service.clearPluginData(pluginId)).rejects.toThrow(/Failed to clear plugin directory/i)
+      } finally {
+        fs.chmodSync(capturedCtx.paths.data, 0o700)
+      }
+
+      expect(broadcastSpy).not.toHaveBeenCalledWith('plugin.storage_cleared', expect.anything())
+      const summary = service.listPlugins().find((item) => item.id === pluginId)
+      expect(summary?.installState).toBe('installed-enabled')
+      expect(summary?.runtimeState).toBe('active')
+    })
+
+    it('preserves previous installState and runtime when preference persistence fails on toggle', async () => {
+      const pluginId = 'fixture.pref.fail'
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: pluginId,
+          setup(ctx) {
+            ctx.registerProvider(fixtureDemoProviderToken, { id: 'p1', label: 'Demo' })
+          }
+        })
+      )
+
+      const baseGet = vi.mocked(application.get).getMockImplementation()!
+      let rejectPref = true
+      vi.spyOn(application, 'get').mockImplementation((name) => {
+        if (name === 'PreferenceService') {
+          return {
+            get: (key: string) => (key === 'feature.plugins.disabled_ids' ? disabledPluginIds : undefined),
+            set: async (key: string, val: string[]) => {
+              if (rejectPref) throw new Error('disk full')
+              if (key === 'feature.plugins.disabled_ids') disabledPluginIds = val
+            }
+          } as any
+        }
+        return baseGet(name)
+      })
+
+      // Failed disable keeps plugin enabled, active, and providers registered
+      await expect(service.disablePlugin(pluginId)).rejects.toThrow(/disk full/)
+      expect(service.listPlugins().find((p) => p.id === pluginId)).toMatchObject({
+        installState: 'installed-enabled',
+        runtimeState: 'active'
+      })
+      expect(service.getProvider(fixtureDemoProviderToken, 'p1')).toBeDefined()
+
+      // Allow disable to succeed, then fail re-enable
+      rejectPref = false
+      await service.disablePlugin(pluginId)
+      expect(service.getProvider(fixtureDemoProviderToken, 'p1')).toBeUndefined()
+
+      rejectPref = true
+      await expect(service.enablePlugin(pluginId)).rejects.toThrow(/disk full/)
+      expect(service.listPlugins().find((p) => p.id === pluginId)).toMatchObject({
+        installState: 'installed-disabled',
+        runtimeState: 'disposed'
+      })
+      expect(service.getProvider(fixtureDemoProviderToken, 'p1')).toBeUndefined()
     })
   })
 })
