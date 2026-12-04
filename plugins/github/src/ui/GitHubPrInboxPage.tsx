@@ -1691,7 +1691,7 @@ export function GitHubPrInboxPage() {
                     )}
                   </Tabs>
 
-                  {agentHost && (
+                  {agentHost && !agentDrawerOpen && (
                     <div className="pointer-events-none absolute right-5 bottom-5 z-20 flex justify-end">
                       <Button
                         type="button"
