@@ -181,6 +181,7 @@ export const mainResolveAlias = {
   '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
   '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
   '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
+  '@cherrystudio/plugin-sdk/server/agent': resolve('packages/plugin-sdk/src/server/agent/index.ts'),
   '@cherrystudio/plugin-sdk/server': resolve('packages/plugin-sdk/src/server/index.ts'),
   '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
   '@test-mocks': resolve('tests/__mocks__'),

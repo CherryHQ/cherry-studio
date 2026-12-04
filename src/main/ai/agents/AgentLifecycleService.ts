@@ -6,6 +6,7 @@ import { agentSessionContextService } from '@data/services/AgentSessionContextSe
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -29,6 +30,7 @@ import {
 import { enqueueScopedAutoGc, reclaimPurgedRuntimeSessions, sweepAgentOrphans } from './agentOrphanSweep'
 import { agentWorkspaceStorageService } from './AgentWorkspaceStorageService'
 import { reclaimHeartbeatWorkspacesTx } from './heartbeatSchedule'
+import { workspaceEnvironmentService } from './WorkspaceEnvironmentService'
 
 const logger = loggerService.withContext('AgentLifecycleService')
 const RETRY_AGENT_SESSION_ARCHIVE = Symbol('retry-agent-session-archive')
@@ -56,7 +58,8 @@ export class AgentSessionArchiveBusyError extends Error {
   'AgentDelegationService',
   'AgentSessionRuntimeService',
   'AiStreamManager',
-  'ChannelManager'
+  'ChannelManager',
+  'PluginRegistryService'
 ])
 export class AgentLifecycleService extends BaseService {
   private readonly agentLocks = new KeyedMutex()
@@ -67,6 +70,13 @@ export class AgentLifecycleService extends BaseService {
 
   protected override onInit(): void {
     this.isShuttingDown = false
+    this.registerDisposable(
+      application
+        .get('PluginRegistryService')
+        .registerProtectedDataPathsProvider((pluginId) =>
+          agentWorkspaceEnvironmentService.listActiveByPlugin(pluginId).map((env) => env.path)
+        )
+    )
   }
 
   protected override onReady(): void {
@@ -488,6 +498,7 @@ export class AgentLifecycleService extends BaseService {
           workspaces.filter(({ id }) => purgedIds.includes(id))
         )
         await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(purgedIds, tokensBySession))
+        if (purgedIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced()
         return { purgedIds, hasMore: sessionIds.length === limit, deferredWorkspacePaths }
       } finally {
         for (const release of releases.reverse()) release()
@@ -524,6 +535,9 @@ export class AgentLifecycleService extends BaseService {
         )
         if (permanent) {
           await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(result.deletedIds, tokensBySession))
+          // Direct permanent deletion asks the user about the workspace environment instead.
+          if (targetState === 'trashed' && result.deletedIds.length > 0)
+            void workspaceEnvironmentService.releaseUnreferenced()
         }
         return { deletedIds: result.deletedIds }
       } finally {
@@ -611,6 +625,7 @@ export class AgentLifecycleService extends BaseService {
             resumeTokensForDeletedSessions(result.deletedSessionIds ?? [], tokensBySession)
           )
         }
+        if (permanent && deleteSessions) void workspaceEnvironmentService.releaseUnreferenced()
         return {
           deleted: result.deleted,
           ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
