@@ -63,6 +63,7 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
+import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
@@ -290,6 +291,79 @@ describe('desktop Pi Durable connection', () => {
     for (const connection of connections.splice(0)) await connection.close()
     vi.restoreAllMocks()
   })
+
+  function useDoctorAgent() {
+    vi.mocked(application.getPath).mockReturnValueOnce(join('resources', 'builtin-agents'))
+    const defaults = loadBuiltinAgentDefaults('doctor', 'en-US')
+    snapshot.agent = { ...snapshot.agent, ...defaults, disabledTools: [...(defaults.disabledTools ?? [])] }
+    dbh.db.update(agentSessionTable).set({ type: 'background' }).where(eq(agentSessionTable.id, input.sessionId)).run()
+    input.headless = true
+    mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+  }
+
+  it('runs a headless Doctor turn with a real report tool and no native file or execution tools', async () => {
+    useDoctorAgent()
+    const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
+    mocks.mcpServers.mockImplementation(buildAgentMcpServers)
+    MockApplicationUtils.setService('DoctorAgentService', {
+      reportBindingForSession: (sessionId: string) => {
+        if (sessionId !== input.sessionId) throw new Error('Wrong Doctor session')
+        return { scope: 'global', reportRunId: 'doctor-report' }
+      },
+      reportForSession: () => ({ checks: ['diagnostic-marker'] })
+    })
+    onTestFinished(() => MockApplicationUtils.resetServices())
+    setScript([
+      assistantReply([toolCallPart('search', 'tool_search', { query: 'mcp__doctor__report', limit: 1 })], 'toolUse'),
+      assistantReply([toolCallPart('report', 'mcp__doctor__report', {})], 'toolUse'),
+      assistantReply('Diagnosis complete')
+    ])
+
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Analyze this report') })
+    await done(events, 5000)
+
+    const offeredTools = script.calls[0].tools.map(({ name }) => name)
+    expect(offeredTools).toContain('tool_search')
+    for (const name of ['read', 'write', 'edit', 'bash', 'powershell', 'codemode']) {
+      expect(offeredTools).not.toContain(name)
+    }
+    expect(script.calls[1].tools.map(({ name }) => name)).toContain('mcp__doctor__report')
+    expect(script.calls[2].messages).toContainEqual(
+      expect.objectContaining({
+        role: 'toolResult',
+        toolName: 'mcp__doctor__report',
+        isError: false,
+        content: [expect.objectContaining({ text: expect.stringContaining('diagnostic-marker') })]
+      })
+    )
+    expect(text(events)).toContain('Diagnosis complete')
+    const completion = events.find((event) => event.type === 'turn-complete')
+    expect(completion).toBeDefined()
+    expect(completion?.status).toBeUndefined()
+  })
+
+  it('stops a recovered Doctor analysis before repeating the model request', async () => {
+    useDoctorAgent()
+    holdResponse('Diagnosis in progress')
+    const { connection, events } = await connect()
+    const user = message('Analyze this report')
+    await connection.send({ message: user })
+    await expect.poll(() => text(events), APPROVAL_WAIT).toContain('Diagnosis in progress')
+    const contextId = connection.contextId!
+    await connection.close()
+
+    setScript([assistantReply('Restarted analysis')])
+    const restarted = new PiDurableRuntimeDriver((_root, recovered) => {
+      connections.push(recovered)
+    })
+    await restarted.recoverWork()
+    await expect
+      .poll(() => lookupNativeInput(input.sessionId, contextId, user.id), APPROVAL_WAIT)
+      .toMatchObject({ status: 'confirmed', value: { found: true, input: { outcome: 'aborted' } } })
+    expect(script.calls).toHaveLength(0)
+  })
+
   it.each([10, 90])('honors Stop while the task context reading is pending (%i%% used)', async (used) => {
     snapshot.model.contextWindow = 100
     snapshot.compactionPercent = 60

@@ -12,6 +12,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
+import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
 import { asDurableStoreId } from '@main/ai/agentSession/threadOwnership'
 import { mintVerifiedStorageReclaim, unlinkVerifiedStorage } from '@main/ai/runtime/verifiedStorageUnlink'
@@ -311,6 +312,9 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
           : []
       )
       if ('status' in opened) await connection.close()
+      else if (recovery && resolveAgentCapabilities(host.desktop.snapshot.agent).resumeInterruptedTurns === false) {
+        await opened.interrupt()
+      }
       return opened
     }
     try {
