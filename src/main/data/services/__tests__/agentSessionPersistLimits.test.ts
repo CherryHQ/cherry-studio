@@ -193,6 +193,18 @@ describe('agentSessionPersistLimits', () => {
       expect(Array.isArray(bounded.entries)).toBe(true)
     }
   })
+
+  it('retains a bounded single plan entry instead of dropping the plan', () => {
+    // A valid plan with one 600 KiB entry: truncation must reserve wrapper
+    // space so save-and-reopen keeps one bounded entry, not `{ entries: [] }`.
+    const entries = [{ content: 'x'.repeat(600 * 1024), priority: 'medium' as const, status: 'pending' as const }]
+    const parts = capAgentMessagePartsForPersist([{ type: 'data-agent-plan', data: { entries } }] as never)
+    expect(parts).toHaveLength(1)
+    const data = (parts[0] as unknown as { data: unknown }).data as { entries?: unknown[] }
+    expect(Array.isArray(data.entries)).toBe(true)
+    expect(data.entries!.length).toBe(1)
+    expect(utf8ByteLength(JSON.stringify(parts[0]))).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+  })
 })
 
 describe('agentSession task-ownership migration guard (#24453)', () => {
@@ -259,6 +271,26 @@ describe('agentSession task-ownership migration guard (#24453)', () => {
     )
     expect(canonical).toBeDefined()
     expect(recorded?.hash).toBe(canonical?.hash)
+  })
+
+  it('does not vouch for 0035 when an earlier journal row is missing', async () => {
+    const { repairAgentSessionTaskOwnership } = await import('@data/db/repairAgentSessionTaskOwnership')
+    // A gapped chain (canonical 0034 present but an earlier row missing) is
+    // rejected by restore's exact prefix check, so the repair must not append
+    // 0035 — the database should fail loudly in `migrate()` instead.
+    const bundled = readMigrationFiles({ migrationsFolder: resolveMigrationsPath() })
+    const before0035 = bundled
+      .filter((migration) => migration.folderMillis < 1794176949635)
+      .sort((a, b) => a.folderMillis - b.folderMillis)
+    expect(before0035.length).toBeGreaterThan(1)
+    const gapWhen = before0035[0].folderMillis
+    dbh.sqlite.prepare('DELETE FROM __drizzle_migrations WHERE created_at = ?').run(1794176949635)
+    dbh.sqlite.prepare('DELETE FROM __drizzle_migrations WHERE created_at = ?').run(gapWhen)
+    repairAgentSessionTaskOwnership(dbh.db, resolveMigrationsPath())
+    const recorded = dbh.sqlite
+      .prepare('SELECT hash FROM __drizzle_migrations WHERE created_at = ?')
+      .get(1794176949635) as { hash: string } | undefined
+    expect(recorded).toBeUndefined()
   })
 
   it('leaves the journal alone when the migration folder stops before 0035', async () => {
@@ -444,6 +476,66 @@ describe('agentSessionPersistLimits integration (#24453)', () => {
     const range = agentSessionMessageService.getSessionToolOutputRange(SESSION_ID, saved.id, 'call-archived', 0)
     expect(range).not.toBeNull()
     expect(range).not.toBeUndefined()
+  })
+
+  it('settles streaming text over retained tool sidecars within the per-message limit', async () => {
+    // Five ~960 KiB tool outputs already saved + ~384 KiB streaming text.
+    // Settlement must budget new part rows together with retained sidecars.
+    const pending = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    const messageId = pending.id
+    const order: string[] = []
+    for (let index = 0; index < 5; index += 1) {
+      const partId = `settle-tool-${index}`
+      order.push(partId)
+      const persisted = agentSessionMessageService.saveCompletedMessageParts(SESSION_ID, messageId, {
+        order: [...order],
+        parts: new Map([
+          [
+            partId,
+            {
+              type: 'dynamic-tool' as const,
+              toolName: 'Read',
+              toolCallId: `call-settle-${index}`,
+              state: 'output-available' as const,
+              input: { path: `f${index}.pdf` },
+              output: { content: 'o'.repeat(960 * 1024) }
+            }
+          ]
+        ])
+      })
+      expect(persisted).toEqual([partId])
+    }
+    const stored = agentSessionMessageService.getStoredMessageParts(SESSION_ID, messageId)
+    const storedPayloads = stored.map((entry) => entry.payload)
+    const textPart = { type: 'text' as const, text: 't'.repeat(384 * 1024) }
+    const settled = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      partIds: [...stored.map((entry) => entry.partId), 'settle-text'],
+      message: {
+        id: messageId,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [...storedPayloads, textPart] }
+      }
+    })
+    expect(settled.id).toBe(messageId)
+    const storedParts = dbh.db
+      .select({ payload: agentSessionMessagePartTable.payload })
+      .from(agentSessionMessagePartTable)
+      .where(eq(agentSessionMessagePartTable.messageId, messageId))
+      .all()
+      .map((row) => row.payload)
+    const sidecarRows = dbh.db.select().from(agentSessionToolOutputTable).all()
+    const total =
+      storedParts.reduce((sum, payload) => sum + Buffer.byteLength(JSON.stringify(payload), 'utf8'), 0) +
+      sidecarRows.reduce((sum, row) => {
+        const serialized = typeof row.output === 'string' ? row.output : JSON.stringify(row.output)
+        return sum + Buffer.byteLength(serialized, 'utf8')
+      }, 0)
+    expect(total).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
   })
 
   it('saves a message that crosses the fallback threshold with retained part identities', async () => {

@@ -3335,12 +3335,71 @@ export class AgentSessionMessageService {
       if (existingRow.data.nativePlaced) data.nativePlaced = true
       if (existingRow.data.locallyHandled) data.locallyHandled = true
       if (existingRow.data.stagedFollowup) data.stagedFollowup = true
-      const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
+      const extractedFinal = this.extractMessageToolOutputs(
         sessionId,
         messageId,
         incomingBody,
         params.unchangedToolCallIds
       )
+      let storedBody = extractedFinal.storedBody
+      let offloaded = extractedFinal.offloaded
+      const retainedArchiveKeys = extractedFinal.retainedArchiveKeys
+      const hasDeferredInput = extractedFinal.hasDeferredInput
+      // #24453: budget the final part rows together with retained + new
+      // sidecars in the same write transaction. `extract` only counts the new
+      // parts/offloads; already-persisted sidecars preserved via
+      // `retainedArchiveKeys` would otherwise push the stored total over the
+      // 5 MiB cap (e.g. five ~960 KiB tool results + streaming text).
+      try {
+        const existingToolRows = db
+          .select({
+            toolCallId: sessionToolOutputsTable.toolCallId,
+            partId: sessionToolOutputsTable.partId,
+            output: sessionToolOutputsTable.output
+          })
+          .from(sessionToolOutputsTable)
+          .where(eq(sessionToolOutputsTable.messageId, messageId))
+          .all()
+        const offloadedKeys = new Set(offloaded.map((item) => archiveKey(item.toolCallId, item.partId)))
+        let retainedOldBytes = 0
+        for (const row of existingToolRows) {
+          const key = archiveKey(row.toolCallId, row.partId)
+          if (offloadedKeys.has(key)) continue
+          if (!retainedArchiveKeys.has(key)) continue
+          try {
+            const serialized = typeof row.output === 'string' ? row.output : JSON.stringify(row.output)
+            retainedOldBytes += Buffer.byteLength(serialized ?? '', 'utf8')
+          } catch {
+            retainedOldBytes += 1024
+          }
+        }
+        if (retainedOldBytes > 0) {
+          const partsBytes = [...storedBody.parts()].reduce((sum, part) => {
+            try {
+              return sum + Buffer.byteLength(JSON.stringify(part) ?? '', 'utf8')
+            } catch {
+              return sum + 1024
+            }
+          }, 0)
+          const offloadedBytes = offloaded.reduce((sum, item) => sum + Buffer.byteLength(item.serialized, 'utf8'), 0)
+          if (partsBytes + offloadedBytes + retainedOldBytes > MAX_PERSISTED_MESSAGE_BYTES) {
+            const remaining = MAX_PERSISTED_MESSAGE_BYTES - retainedOldBytes
+            const budget = remaining > 0 ? remaining : 64 * 1024
+            const partsArray = [...storedBody.parts()]
+            const rebased = enforceAgentMessagePersistBudget(partsArray, offloaded, budget, {
+              minItemBytes: 64
+            })
+            if (rebased.parts !== partsArray || rebased.offloaded !== offloaded) {
+              const rebuilt = rebuildBudgetedBody(storedBody, rebased, sessionId, messageId)
+              storedBody = rebuilt.body
+              offloaded = rebuilt.offloaded
+              pruneArchiveKeysToKeptParts(retainedArchiveKeys, rebuilt.keptIds)
+            }
+          }
+        }
+      } catch {
+        // Best-effort sizing only; per-part caps in `extract` still apply.
+      }
       const storedParts = [...storedBody.parts()]
       if (
         existingRow.inputContextId &&
@@ -4573,7 +4632,9 @@ export class AgentSessionMessageService {
   /**
    * Saves parts that completed while their reply is still pending. An admission position can
    * insert one completed part without rebuilding the reply order in the runtime.
-   * Returns false when the reply no longer accepts part saves (deleted or already settled).
+   * Returns false when the reply no longer accepts part saves (deleted or already settled);
+   * otherwise returns the IDs actually persisted so the runtime releases only
+   * those live payloads and final settlement can still budget the rest.
    */
   saveCompletedMessageParts(
     sessionId: string,
@@ -4583,7 +4644,7 @@ export class AgentSessionMessageService {
       parts: ReadonlyMap<string, CherryMessagePart>
       positions?: ReadonlyMap<string, number>
     }
-  ): boolean {
+  ): string[] | false {
     return application.get('DbService').withWriteTx((tx) => {
       const row = tx
         .select({ status: sessionMessagesTable.status })
@@ -4655,17 +4716,18 @@ export class AgentSessionMessageService {
         if (existingBytes + incomingBytes > MAX_PERSISTED_MESSAGE_BYTES) {
           // Squeeze the incoming batch into the remaining budget with no
           // floor: even a 300-byte completion must shrink when only 100 bytes
-          // remain. When nothing fits, shed the batch instead of breaching the
-          // cap — the live turn continues, crash recovery just loses the tail.
+          // remain. When nothing fits, shed the batch (returning no persisted
+          // IDs so the runtime keeps the live payload for final settlement)
+          // instead of breaching the cap or dropping persisted history.
           const remaining = MAX_PERSISTED_MESSAGE_BYTES - existingBytes
-          const shedIncoming = (reason: string): boolean => {
+          const shedIncoming = (reason: string): string[] => {
             logger.warn(`Shed agent reply completion under persist cap: ${reason}`, {
               sessionId,
               messageId,
               existingBytes,
               incomingBytes
             })
-            return true
+            return []
           }
           if (remaining <= 0) return shedIncoming('message already at cap')
           const rebased = enforceAgentMessagePersistBudget(incomingParts, offloaded, remaining, { minItemBytes: 64 })
@@ -4747,7 +4809,7 @@ export class AgentSessionMessageService {
       }
       if (body.parts().some((part) => part.type === 'file'))
         replaceAgentSessionMessageFileRefsTx(tx, messageId, this.findExistingMessageRow(tx, sessionId, messageId)!.data)
-      return true
+      return [...storedBody.partIds()]
     })
   }
 

@@ -161,8 +161,11 @@ function capDataPayloadForPersist(data: unknown, maxBytes: number): unknown {
 function capAgentPlanDataForPersist(data: unknown, maxBytes: number): unknown {
   if (!isRecord(data) || !Array.isArray(data.entries)) return capDataPayloadForPersist(data, maxBytes)
   const entries = data.entries as unknown[]
-  // Truncate each entry's content to a per-entry share of the budget.
-  const perEntry = Math.max(64, Math.floor(maxBytes / Math.max(1, entries.length)))
+  // Reserve wrapper space so a single entry still fits: the serialized
+  // `{ entries: [...] }` envelope plus per-entry JSON overhead would otherwise
+  // push an exactly-at-budget content over the cap and drop the plan on reopen.
+  const WRAPPER_RESERVE_BYTES = 4096
+  const perEntry = Math.max(64, Math.floor((maxBytes - WRAPPER_RESERVE_BYTES) / Math.max(1, entries.length)))
   const bounded = entries.map((entry) => {
     if (!isRecord(entry) || typeof entry.content !== 'string') return entry
     if (utf8ByteLength(entry.content) <= perEntry) return entry
@@ -173,7 +176,31 @@ function capAgentPlanDataForPersist(data: unknown, maxBytes: number): unknown {
   for (let index = bounded.length - 1; index >= 0; index -= 1) {
     const candidate = [bounded[index], ...kept]
     try {
-      if (utf8ByteLength(JSON.stringify({ entries: candidate }) ?? '') > maxBytes) continue
+      if (utf8ByteLength(JSON.stringify({ entries: candidate }) ?? '') > maxBytes) {
+        // The newest entry alone must survive in bounded form: shrink its
+        // content to the remaining budget instead of dropping the plan.
+        if (kept.length === 0 && index === bounded.length - 1 && isRecord(bounded[index])) {
+          const single = bounded[index] as Record<string, unknown>
+          if (typeof single.content === 'string') {
+            let allowance = Math.max(64, maxBytes - WRAPPER_RESERVE_BYTES)
+            for (let attempt = 0; attempt < 12; attempt += 1) {
+              const shrunk = { ...single, content: truncateTextForPersist(single.content, allowance) }
+              try {
+                if (utf8ByteLength(JSON.stringify({ entries: [shrunk] }) ?? '') <= maxBytes) {
+                  kept.unshift(shrunk)
+                  break
+                }
+              } catch {
+                break
+              }
+              if (allowance <= 64) break
+              allowance = Math.max(64, Math.floor(allowance / 2))
+            }
+            if (kept.length > 0) continue
+          }
+        }
+        continue
+      }
     } catch {
       continue
     }

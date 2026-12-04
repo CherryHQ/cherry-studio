@@ -143,6 +143,23 @@ function markTaskOwnershipApplied(db: DbType, migrationsFolder: string | undefin
   const rows = db.all<{ hash: string; created_at: number | string }>(
     sql`SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at`
   )
+  // The restore gate item-wise prefix-compares the journal chain against the
+  // bundled sequence: a gapped chain (missing earlier row) is rejected as a
+  // newer-version backup even when every present row matches. Only vouch for
+  // 0035 when the complete ordered prefix through 0034 is present.
+  const expectedPrefix = bundled
+    .filter((migration) => migration.folderMillis < when0035)
+    .sort((a, b) => a.folderMillis - b.folderMillis)
+  const prefixRows = rows
+    .filter((row) => Number(row.created_at) < when0035)
+    .sort((a, b) => Number(a.created_at) - Number(b.created_at))
+  if (prefixRows.length !== expectedPrefix.length) return
+  for (let index = 0; index < expectedPrefix.length; index += 1) {
+    if (Number(prefixRows[index].created_at) !== expectedPrefix[index].folderMillis) return
+    if (prefixRows[index].hash !== expectedPrefix[index].hash) return
+  }
+  // Also reject unexpected extra rows before 0035 (covered by length check
+  // above) and keep the original per-row guard for defense in depth.
   for (const row of rows) {
     const when = Number(row.created_at)
     if (when >= when0035) continue
