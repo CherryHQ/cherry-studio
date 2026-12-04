@@ -20,10 +20,10 @@ Copying a fix to another repository relies on maintainers finding every copy. Pu
 
 ## Acceptance criteria
 
-- AC1 — Desktop and an installed tarball interpret entries, corrections and relative dates through the same code (verification: desktop unit tests and packaged artifact).
-- AC2 — Desktop controlled reads, commits, clear and recovery use the shared rules with the existing on-disk files, authorizations and backup history (verification: desktop store, editor and migration tests).
-- AC3 — Desktop preview, background extraction, organization and recall use the shared decisions with the existing conversation, model and job services (verification: desktop maintenance and recall tests).
-- AC4 — A standalone consumer installs a fixed-version tarball built from the workspace and runs the memory workflow using the React Native export (verification: packaged artifact).
+- AC1 — Desktop and an installed tarball interpret entries, corrections and relative dates through the same code (verification: desktop unit tests and packaged artifact)
+- AC2 — Desktop controlled reads, commits, clear and recovery use the shared rules with the existing on-disk files, authorizations and backup history (verification: desktop store, editor and migration tests)
+- AC3 — Desktop preview, background extraction, organization and recall use the shared decisions with the existing conversation, model and job services (verification: desktop maintenance and recall tests)
+- AC4 — A standalone consumer installs a fixed-version tarball built from the workspace and runs the memory workflow using the React Native export (verification: packaged artifact)
 
 ## Risks
 
