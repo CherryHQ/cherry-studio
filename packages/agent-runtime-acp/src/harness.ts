@@ -70,6 +70,7 @@ export interface AcpHarnessSession {
 export interface AcpHarnessAdapter {
   readonly preferredRestore?: 'load'
   readonly hostMutations?: 'disabled'
+  isMissingSessionError?(error: { readonly code?: unknown; readonly message: string }, sessionId: string): boolean
   permissionQuestion?(request: AcpPermissionRequest): AcpPermissionQuestion | undefined
   describePermissionOption?(option: AcpPermissionOption): AcpPermissionOptionDetails
   registerRequests?(
