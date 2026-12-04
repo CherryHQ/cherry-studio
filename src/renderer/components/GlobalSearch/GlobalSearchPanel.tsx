@@ -1002,7 +1002,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     )
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 px-5 pt-4 pb-2">
         <div className="relative">
           <Search className="-translate-y-1/2 pointer-events-none absolute top-1/2 left-4 size-5 text-muted-foreground" />
@@ -1184,7 +1184,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       </div>
 
       {showSearchControls && (
-        <div className="flex h-10 shrink-0 items-center gap-4 border-border-subtle border-t bg-background/95 px-5 text-muted-foreground text-xs">
+        <div className="flex h-10 shrink-0 items-center gap-4 border-border-subtle border-t px-5 text-muted-foreground text-xs">
           <KbdGroup>
             <Kbd className="bg-muted text-muted-foreground shadow-none">↑↓</Kbd>
             <span>{t('globalSearch.keyboard.select')}</span>

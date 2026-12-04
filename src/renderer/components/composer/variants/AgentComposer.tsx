@@ -599,8 +599,7 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
         {t('chat.compaction.compacting')}
       </Badge>
     )
-  // Keep the adjacent controls in place while the runtime provides its first reading.
-  if (percentage === null || !usage) return <span aria-hidden="true" className="size-5 shrink-0" />
+  if (percentage === null || !usage) return null
 
   const label = t('agent.right_pane.info.context_usage')
 
