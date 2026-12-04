@@ -232,6 +232,14 @@ export default defineConfig({
           include: ['packages/web-search/src/**/__tests__/**/*.test.ts']
         }
       },
+      {
+        extends: true,
+        test: {
+          name: 'plugins',
+          environment: 'node',
+          include: ['plugins/*/src/server/**/__tests__/**/*.test.ts', 'plugins/*/src/ui/**/__tests__/**/*.test.ts']
+        }
+      },
       ...[
         ['agent-behavior', 'tests'],
         ['agent-runtime', 'tests'],

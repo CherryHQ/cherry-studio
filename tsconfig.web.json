@@ -35,6 +35,7 @@
       "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
       "@cherrystudio/plugin-sdk/ui": ["./packages/plugin-sdk/src/ui/index.ts"],
       "@cherrystudio/plugin-sdk/ui/agent": ["./packages/plugin-sdk/src/ui/agent/index.ts"],
+      "@cherrystudio/plugin-vcs/ui": ["./plugins/vcs/src/ui/index.ts"],
       "@cherrystudio/ui": ["./packages/ui/src/index.ts"],
       "@cherrystudio/ui/*": ["./packages/ui/src/*"],
       "@cherrystudio/ui/icons": ["./packages/ui/src/components/icons/index.ts"],
@@ -88,6 +89,7 @@
     "packages/web-search/src/**/*",
     "packages/protocol/src/**/*",
     "packages/plugin-sdk/src/shared/**/*",
-    "packages/plugin-sdk/src/ui/**/*"
+    "packages/plugin-sdk/src/ui/**/*",
+    "plugins/*/src/ui/**/*"
   ]
 }

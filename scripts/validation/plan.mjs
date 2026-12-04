@@ -53,7 +53,8 @@ export const testProjects = [
   'system-speech',
   'sandbox',
   'protocol',
-  'plugin-sdk'
+  'plugin-sdk',
+  'plugins'
 ]
 
 export const checkTasks = {
@@ -144,8 +145,9 @@ const consumers = {
   'gen-ui-protocol': ['gen-ui-protocol', 'ui', 'file-preview', 'renderer'],
   'system-speech': ['system-speech', 'main', 'preload'],
   sandbox: ['sandbox', 'main', 'preload'],
-  protocol: ['protocol', 'plugin-sdk', 'main', 'renderer'],
-  'plugin-sdk': ['plugin-sdk', 'main', 'renderer'],
+  protocol: ['protocol', 'plugin-sdk', 'plugins', 'main', 'renderer'],
+  'plugin-sdk': ['plugin-sdk', 'plugins', 'main', 'renderer'],
+  plugins: ['plugins'],
   scripts: ['scripts']
 }
 
@@ -187,6 +189,7 @@ function scopeFor(file) {
     return 'renderer'
   if (file.startsWith('scripts/validation/') || file.startsWith('.github/')) return 'all'
   if (file.startsWith('scripts/')) return 'scripts'
+  if (file.startsWith('plugins/')) return 'plugins'
   const process = /^src\/(main|renderer|shared)\//.exec(file)?.[1]
   if (process) return process
   if (file.startsWith('native/system-speech/')) return 'system-speech'
@@ -256,6 +259,10 @@ export function createPlan(files, fullReason) {
     if (affected.includes('file-preview')) add('types-file-preview', file)
     if (affected.includes('protocol')) add('types-protocol', file)
     if (affected.includes('plugin-sdk')) add('types-plugin-sdk', file)
+    if (affected.includes('plugins')) {
+      add('types-node', file)
+      add('types-web', file)
+    }
     if (scope === 'main' || scope === 'shared') add('migrations', file)
     const inTestDirectory = file.split('/').includes('__tests__')
     const testFile = inTestDirectory || /\.(?:test|spec)\.tsx?$/.test(file)
