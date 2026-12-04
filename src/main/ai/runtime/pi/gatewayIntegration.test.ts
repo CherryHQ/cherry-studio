@@ -4,14 +4,22 @@ import { resolve } from 'node:path'
 
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import { normalizeContext, type AssistantMessage } from '@earendil-works/pi-ai'
+import {
+  normalizeContext,
+  type AssistantMessage,
+  type ToolResultMessage,
+  type UserMessage
+} from '@earendil-works/pi-ai'
 import { defineTool } from '@earendil-works/pi-coding-agent'
 import {
+  CompactionEntry,
   createRegistry,
   defineExtension,
   defineTool as defineDurableTool,
   Harness,
-  MemoryStorage
+  MemoryStorage,
+  ToolResultEntry,
+  UserEntry
 } from '@earendil-works/pi-durable'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { obj } from '@earendil-works/pi-schema'
@@ -67,6 +75,7 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 import { createTestBehavior, tempDir } from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
 import { createPiBehaviorHost } from './piBehaviorHost'
+import { preparePiReplay } from './replayHistory'
 
 const mocks = vi.hoisted(() => ({
   messageId: 'original-answer',
@@ -176,7 +185,7 @@ describe('native Pi through the production gateway', () => {
   const dispatchKeys: Array<string | undefined> = []
   let call: (body: Record<string, unknown>) => { content?: string; tool_calls?: unknown[] }
   let rejectUpstream:
-    | (() =>
+    | ((body: Record<string, unknown>) =>
         | {
             message: string
             code: string
@@ -184,6 +193,8 @@ describe('native Pi through the production gateway', () => {
             type?: string
             param?: string
             retryAfter?: string
+            plainText?: boolean
+            issues?: unknown[]
             stream?: 'before-content' | 'after-content'
           }
         | undefined)
@@ -254,15 +265,20 @@ describe('native Pi through the production gateway', () => {
       const body = JSON.parse(raw)
       requests.push(body)
       dispatchKeys.push(req.headers.authorization)
-      const rejection = rejectUpstream?.()
+      const rejection = rejectUpstream?.(body)
       if (rejection && !rejection.stream) {
-        const { status = 400, retryAfter, ...error } = rejection
-        res.writeHead(status, { 'content-type': 'application/json', ...(retryAfter && { 'retry-after': retryAfter }) })
+        const { status = 400, retryAfter, plainText, ...error } = rejection
+        res.writeHead(status, {
+          'content-type': plainText ? 'text/plain' : 'application/json',
+          ...(retryAfter && { 'retry-after': retryAfter })
+        })
         res.end(
-          JSON.stringify({
-            error: { ...error, type: error.type ?? 'invalid_request_error' },
-            request_id: 'upstream-id'
-          })
+          plainText
+            ? error.message
+            : JSON.stringify({
+                error: { ...error, type: error.type ?? 'invalid_request_error' },
+                request_id: 'upstream-id'
+              })
         )
         return
       }
@@ -661,6 +677,122 @@ describe('native Pi through the production gateway', () => {
     expect(requests).toEqual([expect.objectContaining({ max_tokens: 500000 }), { ...requests[0], max_tokens: 393216 }])
   })
 
+  it.each([
+    { adapterFamily: 'openai-compatible', plainText: false, rejectsStreamOptions: true },
+    { adapterFamily: 'openai', plainText: true, rejectsStreamOptions: true },
+    { adapterFamily: 'openai', plainText: false, rejectsStreamOptions: false }
+  ])(
+    'handles Chat stream usage with $adapterFamily (plain text: $plainText, matching 400: $rejectsStreamOptions)',
+    async ({ adapterFamily, plainText, rejectsStreamOptions }) => {
+      const endpoint = providerService.getByProviderId('port').endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      dbh.db
+        .update(userProviderTable)
+        .set({
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: endpoint!.baseUrl, adapterFamily }
+          }
+        })
+        .where(eq(userProviderTable.providerId, 'port'))
+        .run()
+      MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.enabled', false)
+      rejectUpstream = () =>
+        requests.length === 1
+          ? {
+              message: rejectsStreamOptions
+                ? "Unknown parameter: 'stream_options.include_usage'."
+                : "Unknown parameter: 'temperature'. The request also carries stream_options.",
+              code: 'unknown_parameter',
+              plainText
+            }
+          : undefined
+      const readChat = async () => {
+        const result = await mocks.ai!.streamText({
+          conversation: { id: 'chat', topicId: 'chat' },
+          trigger: 'submit-message',
+          uniqueModelId: 'port::wire-model',
+          messages: [{ id: 'user', role: 'user', parts: [{ type: 'text', text: 'Hello' }] }],
+          requestOptions: { signal: new AbortController().signal }
+        })
+        if (result.kind !== 'chunks') throw new Error('Expected text stream')
+        const chunks: UIMessageChunk[] = []
+        for await (const chunk of result.stream) chunks.push(chunk)
+        return chunks
+      }
+      if (rejectsStreamOptions) {
+        await expect(readChat()).resolves.toContainEqual(
+          expect.objectContaining({ type: 'text-delta', delta: 'Model answer' })
+        )
+      } else {
+        await expect(readChat()).rejects.toThrow("Unknown parameter: 'temperature'")
+      }
+      const { stream_options, ...body } = requests[0]
+      expect(stream_options).toEqual({ include_usage: true })
+      expect(requests.slice(1)).toEqual(rejectsStreamOptions ? [body] : [])
+    }
+  )
+
+  it.each([true, false])(
+    'repairs Pi stream usage once within a model call (rejected again: %s)',
+    async (rejectedAgain) => {
+      rejectUpstream = () =>
+        requests.length === 1 || rejectedAgain
+          ? { message: "Unknown parameter: 'stream_options.include_usage'.", code: 'unknown_parameter' }
+          : undefined
+      const binding = await createPiGatewayModelBinding(
+        { sessionId: 'session' },
+        providerService.getByProviderId('port'),
+        modelService.getByKey('port', 'wire-model')
+      )
+      const prompt = normalizeContext({ messages: [{ role: 'user', content: 'Hello', timestamp: 1 }] })
+      const answer = await binding.modelRuntime.completeSimple(binding.model, prompt)
+      expect(answer.stopReason).toBe(rejectedAgain ? 'error' : 'stop')
+      const { stream_options, ...body } = requests[0]
+      expect(stream_options).toEqual({ include_usage: true })
+      expect(requests.slice(1)).toEqual([body])
+
+      rejectUpstream = undefined
+      await binding.modelRuntime.completeSimple(binding.model, prompt)
+      expect(requests[2]).toEqual(requests[0])
+    }
+  )
+
+  it.each([true, false])('honors the public Gateway stream usage dialect (%s)', async (streamOptions) => {
+    const endpoint = providerService.getByProviderId('port').endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: endpoint!.baseUrl,
+            adapterFamily: 'openai',
+            dialect: { streamOptions }
+          }
+        }
+      })
+      .where(eq(userProviderTable.providerId, 'port'))
+      .run()
+    const message = "Unknown parameter: 'stream_options.include_usage'."
+    rejectUpstream = () => ('stream_options' in requests.at(-1)! ? { message, code: 'unknown_parameter' } : undefined)
+    const stream = processMessage({
+      params: {
+        model: 'port:wire-model',
+        stream: true,
+        messages: [{ role: 'user', content: 'Hello' }]
+      },
+      inputFormat: 'openai',
+      outputFormat: 'openai',
+      requestHeaders: new Headers()
+    })
+    if (streamOptions) {
+      await expect(stream).rejects.toMatchObject({ statusCode: 400, message })
+      expect(requests[0].stream_options).toEqual({ include_usage: true })
+    } else {
+      expect(await (await stream).text()).toContain('Model answer')
+      expect(requests[0]).not.toHaveProperty('stream_options')
+    }
+    expect(requests).toHaveLength(1)
+  })
+
   it('lowers a rejected Pi output budget on the same Work request', async () => {
     rejectUpstream = () =>
       requests.length === 1
@@ -681,6 +813,41 @@ describe('native Pi through the production gateway', () => {
     expect(answer.stopReason).toBe('stop')
     expect(requests).toEqual([expect.objectContaining({ max_tokens: 1024 }), { ...requests[0], max_tokens: 512 }])
   })
+
+  it.each([false, true])(
+    'retries an explicit Chat token field rejection once (repeated rejection: %s)',
+    async (repeated) => {
+      rejectUpstream = () => {
+        if (requests.length === 1 || repeated) {
+          return {
+            message:
+              "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+            code: 'unsupported_parameter'
+          }
+        }
+        if (requests.length === 2) {
+          return { message: 'Try again', code: 'busy', status: 503, retryAfter: '0.01' }
+        }
+        return undefined
+      }
+      const binding = await createPiGatewayModelBinding(
+        { sessionId: 'session' },
+        providerService.getByProviderId('port'),
+        modelService.getByKey('port', 'wire-model')
+      )
+      const prompt = normalizeContext({ messages: [{ role: 'user', content: 'Hello', timestamp: 1 }] })
+      const answer = await binding.modelRuntime.completeSimple(binding.model, prompt)
+      expect(answer.stopReason).toBe(repeated ? 'error' : 'stop')
+      const { max_tokens, ...body } = requests[0]
+      expect(max_tokens).toBe(1024)
+      const corrected = { ...body, max_completion_tokens: 1024 }
+      expect(requests.slice(1)).toEqual(repeated ? [corrected] : [corrected, corrected])
+
+      rejectUpstream = undefined
+      await binding.modelRuntime.completeSimple(binding.model, prompt)
+      expect(requests.at(-1)).toEqual(requests[0])
+    }
+  )
 
   it.each([true, false])(
     'recovers an Anthropic gateway request only for a trusted desktop session (%s)',
@@ -2113,21 +2280,22 @@ describe('native Pi through the production gateway', () => {
     )
   }
 
-  it.each([{ speechConfig: { languageCode: 'en-US' } }, { automaticFunctionCalling: { disable: false } }])(
-    'rejects unsupported Gemini config as a local capability failure without an HTTP envelope: %j',
-    async (config) => {
-      const transports = mocks.gatewayService!.createAgentObjectTransports({ sessionId: 'session' })
-      const error = await transports['google-generative-ai'](
-        { model: 'port:wire-model', contents: 'hello', config },
-        {}
-      ).catch((error: unknown) => error)
-      expect(UnsupportedFunctionalityError.isInstance(error)).toBe(true)
-      expect(error).toHaveProperty('message', expect.stringContaining('Unsupported Gemini config'))
-      expect(error).not.toHaveProperty('status')
-      expect(error).not.toHaveProperty('error')
-      expect(requests).toHaveLength(0)
-    }
-  )
+  it.each([
+    { speechConfig: { languageCode: 'en-US' } },
+    { automaticFunctionCalling: { disable: false } },
+    { automaticContinuation: true }
+  ])('rejects unsupported Gemini config as a local capability failure without an HTTP envelope: %j', async (config) => {
+    const transports = mocks.gatewayService!.createAgentObjectTransports({ sessionId: 'session' })
+    const error = await transports['google-generative-ai'](
+      { model: 'port:wire-model', contents: 'hello', config },
+      {}
+    ).catch((error: unknown) => error)
+    expect(UnsupportedFunctionalityError.isInstance(error)).toBe(true)
+    expect(error).toHaveProperty('message', expect.stringContaining('Unsupported Gemini config'))
+    expect(error).not.toHaveProperty('status')
+    expect(error).not.toHaveProperty('error')
+    expect(requests).toHaveLength(0)
+  })
 
   it('keeps local Gemini capability failures out of the native provider HTTP error display', async () => {
     dbh.db
@@ -2310,6 +2478,265 @@ describe('native Pi through the production gateway', () => {
       }
     }
   )
+
+  function containsNullByte(value: unknown): boolean {
+    if (typeof value === 'string') return value.includes('\0')
+    return value !== null && typeof value === 'object' && Object.values(value).some(containsNullByte)
+  }
+
+  function rejectNullBytes(body: Record<string, unknown>) {
+    if (!containsNullByte(body.messages)) return undefined
+    return {
+      status: 400,
+      message: 'Bad Request',
+      code: 'bad_request',
+      type: 'invalid_request_error',
+      issues: [{ code: 'custom', message: 'String must not contain null bytes', path: ['messages', 1, 'content'] }]
+    }
+  }
+
+  it('sanitizes null bytes from user and tool history before Durable threshold compaction', async () => {
+    const modelRecord = modelService.getByKey('port', 'wire-model')
+    const binding = await createPiGatewayModelBinding(
+      { sessionId: 'session' },
+      providerService.getByProviderId('port'),
+      modelRecord
+    )
+    const userText = 'USER_MARKER_A\u0000_AFTER_USER\nkeep\tcol \x1b[31mred\x1b[0m "\\u0000" \'\\0\' 🎉'
+    const toolText = 'TOOL_MARKER_B\u0000_AFTER_TOOL\nH\u0000e\u0000l\u0000l\u0000o\u0000'
+    const registry = createRegistry()
+    registry.install(
+      defineExtension({
+        name: 'read-dirty-file',
+        tools: [
+          defineDurableTool({
+            name: 'read_dirty_file',
+            description: 'Read a file containing null bytes.',
+            parameters: obj({}),
+            async execute() {
+              return { output: [{ type: 'text', text: toolText }] }
+            }
+          })
+        ]
+      })
+    )
+    call = (body) => {
+      const messages = body.messages as Array<{ role: string; content: unknown }>
+      if (messages.some((message) => message.role === 'tool')) return { content: 'Turn 1 done' }
+      return {
+        tool_calls: [
+          {
+            index: 0,
+            id: 'call_dirty_file',
+            type: 'function',
+            function: { name: 'read_dirty_file', arguments: '{}' }
+          }
+        ]
+      }
+    }
+
+    const ctx = BACKGROUND_CONTEXT
+    const harness = await Harness.open(
+      new MemoryStorage(),
+      {
+        models: binding.modelRuntime,
+        registry,
+        settings: {
+          retry: { enabled: false },
+          compaction: { enabled: true, reserveTokens: 31_800, keepRecentTokens: 1, backgroundTokens: 0 }
+        }
+      },
+      ctx
+    )
+    try {
+      const root = await harness.createConversation(
+        {
+          ownership: { kind: 'ownerless' },
+          agent: { model: { provider: binding.model.provider, modelId: binding.model.id } }
+        },
+        ctx
+      )
+      const submission1 = await root.submit({ type: 'input', content: userText, whenBusy: 'reject' }, ctx)
+      harness.resume()
+      expect((await submission1.wait(ctx)).status).toBe('done')
+
+      rejectUpstream = rejectNullBytes
+      call = (body) => {
+        const message = (body.messages as Array<{ role: string; content: unknown }>)[1]
+        if (
+          message?.role === 'user' &&
+          typeof message.content === 'string' &&
+          message.content.includes('<conversation>')
+        )
+          return { content: '## Goal\nSummarized cleanly.' }
+        return { content: 'Final answer after compaction' }
+      }
+      const submission2 = await root.submit(
+        { type: 'input', content: 'Continue after compaction. ' + 'context '.repeat(60), whenBusy: 'reject' },
+        ctx
+      )
+      expect(await submission2.wait(ctx)).toMatchObject({ status: 'done' })
+
+      const summaryText = requests
+        .map((body) => (body.messages as Array<{ role: string; content: unknown }>)[1])
+        .find(
+          (message) =>
+            message?.role === 'user' &&
+            typeof message.content === 'string' &&
+            message.content.includes('<conversation>') &&
+            message.content.includes('USER_MARKER_A') &&
+            message.content.includes('TOOL_MARKER_B')
+        )?.content
+      expect(summaryText).toEqual(expect.any(String))
+      expect(summaryText).not.toContain('\0')
+      for (const text of [
+        'USER_MARKER_A_AFTER_USER',
+        'TOOL_MARKER_B_AFTER_TOOL',
+        'Hello',
+        '\nkeep\tcol ',
+        '\x1b[31mred\x1b[0m',
+        '"\\u0000"',
+        "'\\0'",
+        '🎉'
+      ]) {
+        expect(summaryText).toContain(text)
+      }
+
+      const entries = await root.entries({ order: 'ascending' }, 100, undefined, ctx)
+      expect(entries.items.some((entry) => CompactionEntry.is(entry))).toBe(true)
+      expect(entries.items.find((entry) => UserEntry.is(entry))?.model).toEqual([
+        expect.objectContaining({ role: 'user', content: userText })
+      ])
+      expect(entries.items.find((entry) => ToolResultEntry.is(entry))?.model).toEqual([
+        expect.objectContaining({
+          role: 'toolResult',
+          content: expect.arrayContaining([expect.objectContaining({ type: 'text', text: toolText })])
+        })
+      ])
+    } finally {
+      await harness.close(ctx)
+    }
+  })
+
+  it('preserves non-empty printable escape for pure-NUL input and leaves image and signed blocks intact on Pi requests', async () => {
+    dbh.db
+      .update(userModelTable)
+      .set({ capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION] })
+      .where(eq(userModelTable.id, 'port::wire-model'))
+      .run()
+    const modelRecord = modelService.getByKey('port', 'wire-model')
+    const binding = await createPiGatewayModelBinding(
+      { sessionId: 'session' },
+      providerService.getByProviderId('port'),
+      modelRecord
+    )
+    // Both 16×16 fixtures clear the gateway's minimum attachment edge without padding.
+    const USER_IMAGE_BASE64 =
+      'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII='
+    const TOOL_IMAGE_BASE64 =
+      'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFUlEQVR4nGNg+M9AGhrVMKph+GoAAJHq/wEkpOWMAAAAAElFTkSuQmCC'
+    rejectUpstream = rejectNullBytes
+
+    const user: UserMessage = {
+      role: 'user',
+      content: [
+        { type: 'text', text: '\u0000\u0000\u0000' },
+        { type: 'image', mimeType: 'image/png', data: USER_IMAGE_BASE64 }
+      ],
+      timestamp: 1
+    }
+    const assistant: AssistantMessage = {
+      role: 'assistant',
+      content: [
+        { type: 'text', text: 'Reading an image.', textSignature: 'sig-1' },
+        { type: 'toolCall', id: 'call_img_1', name: 'read_image', arguments: {} }
+      ],
+      provider: binding.model.provider,
+      api: binding.model.api,
+      model: binding.model.id,
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
+      },
+      stopReason: 'toolUse',
+      timestamp: 2
+    }
+    const toolResult: ToolResultMessage = {
+      role: 'toolResult',
+      toolCallId: 'call_img_1',
+      toolName: 'read_image',
+      content: [
+        { type: 'text', text: 'before\u0000after' },
+        { type: 'image', mimeType: 'image/png', data: TOOL_IMAGE_BASE64 }
+      ],
+      isError: false,
+      timestamp: 3
+    }
+    const followup: UserMessage = { role: 'user', content: 'follow\u0000up', timestamp: 4 }
+    const context = normalizeContext({ messages: [user, assistant, toolResult, followup] })
+    const stream = binding.modelRuntime.streamSimple(binding.model, context, { signal: new AbortController().signal })
+    for await (const event of stream) {
+      if (event.type === 'error') throw new Error(event.error.errorMessage)
+      if (event.type === 'done') break
+    }
+    expect((await stream.result()).stopReason).toBe('stop')
+
+    const messages = requests.at(-1)?.messages as Array<{ role: string; content: unknown }>
+    expect(containsNullByte(messages)).toBe(false)
+    const userMessages = messages.filter((message) => message.role === 'user')
+    expect(userMessages[0]?.content).toEqual(
+      expect.arrayContaining([
+        { type: 'text', text: '\\u0000' },
+        expect.objectContaining({
+          type: 'image_url',
+          image_url: expect.objectContaining({ url: 'data:image/png;base64,' + USER_IMAGE_BASE64 })
+        })
+      ])
+    )
+    expect(messages.find((message) => message.role === 'tool')?.content).toBe('beforeafter')
+    const laterUserParts = userMessages
+      .slice(1)
+      .flatMap(({ content }) => (Array.isArray(content) ? content : [{ type: 'text', text: content }]))
+    expect(laterUserParts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'image_url',
+          image_url: expect.objectContaining({ url: 'data:image/png;base64,' + TOOL_IMAGE_BASE64 })
+        }),
+        expect.objectContaining({ type: 'text', text: expect.stringContaining('followup') })
+      ])
+    )
+    expect(user.content[0]).toMatchObject({ type: 'text', text: '\u0000\u0000\u0000' })
+    expect(toolResult.content[0]).toMatchObject({ type: 'text', text: 'before\u0000after' })
+    expect(followup.content).toBe('follow\u0000up')
+
+    const signed = preparePiReplay(
+      normalizeContext({
+        messages: [
+          { ...user, content: [{ type: 'text', text: 'signed\u0000empty', textSignature: '' }] },
+          { ...toolResult, content: [{ type: 'text', text: 'tool\u0000signed', textSignature: '' }] }
+        ]
+      }),
+      binding.model,
+      'fixture-route'
+    )
+    expect(signed.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: 'user',
+          content: [{ type: 'text', text: 'signed\u0000empty', textSignature: '' }]
+        }),
+        expect.objectContaining({
+          role: 'toolResult',
+          content: [{ type: 'text', text: 'tool\u0000signed', textSignature: '' }]
+        })
+      ])
+    )
+  })
 
   it.each(['resume', 'cancel'] as const)(
     'can %s a persisted offline run beyond its bounded retry budget',

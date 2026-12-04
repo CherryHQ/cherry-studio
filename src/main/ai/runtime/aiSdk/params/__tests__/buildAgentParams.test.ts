@@ -899,8 +899,9 @@ describe('buildAgentParams provider resolution', () => {
     }
   )
 
-  it('preserves assistant custom parameters unchanged in the final provider request body', async () => {
+  it('preserves assistant custom parameters while keeping one Chat output budget on the wire', async () => {
     const firstCustomParameters = [
+      { name: 'max_completion_tokens', type: 'json' as const, value: '8192' },
       { name: 'reasoning_effort', type: 'json' as const, value: '"high"' },
       { name: 'tool_choice', type: 'json' as const, value: '"auto"' },
       { name: 'enable_search', type: 'json' as const, value: 'true' },
@@ -971,12 +972,13 @@ describe('buildAgentParams provider resolution', () => {
         signal: undefined,
         provider,
         model,
-        assistant: makeAssistant({ settings: { customParameters } })
+        assistant: makeAssistant({ settings: { customParameters, enableMaxTokens: true, maxTokens: 4096 } })
       })
       requestFetches.push(result.sdkConfig.providerSettings.fetch as typeof globalThis.fetch)
       await aiCoreGenerateText<AppProviderSettingsMap>(result.sdkConfig.providerId, result.sdkConfig.providerSettings, {
         model: result.sdkConfig.modelId,
         prompt: 'hello',
+        maxOutputTokens: result.options.maxOutputTokens,
         providerOptions: result.options.providerOptions
       })
     }
@@ -984,11 +986,100 @@ describe('buildAgentParams provider resolution', () => {
     const receivedCustomParameterSets = expectedCustomParameterSets.map((expectedCustomParameters, index) =>
       Object.fromEntries(Object.keys(expectedCustomParameters).map((name) => [name, receivedBodies[index]?.[name]]))
     )
+    expect(receivedBodies[0]).not.toHaveProperty('max_tokens')
+    expect(receivedBodies[1]).toHaveProperty('max_tokens', 4096)
+    expect(receivedBodies[1]).not.toHaveProperty('max_completion_tokens')
     expect(receivedCustomParameterSets).toEqual(expectedCustomParameterSets)
   })
 })
 
 describe('buildAgentParams standard model parameters', () => {
+  it('keeps OpenAI store out of native Gemini requests while preserving custom Gemini fields', async () => {
+    const baseURL = 'https://generativelanguage.googleapis.com/v1beta'
+    const requests: { url: string; body: unknown }[] = []
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return Response.json({
+        candidates: [{ content: { role: 'model', parts: [{ text: 'Gemini answer' }] }, finishReason: 'STOP' }]
+      })
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'google', providerSettings: { baseURL, apiKey: 'test-key', fetch } },
+      credentialReceipt: { attribution: 'auth', method: 'api-key' }
+    })
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION, contextOwner: 'caller' },
+      signal: undefined,
+      provider: makeProvider({
+        id: 'gemini',
+        defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        endpointConfigs: { [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { adapterFamily: 'google' } }
+      }),
+      model: makeModel({ id: 'gemini::gemini-3.6-flash', providerId: 'gemini', apiModelId: 'gemini-3.6-flash' }),
+      assistant: makeAssistant({
+        settings: {
+          customParameters: [
+            { name: 'store', type: 'boolean', value: false },
+            {
+              name: 'safetySettings',
+              type: 'json',
+              value: [{ category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' }]
+            }
+          ]
+        }
+      })
+    })
+    const model = createGoogleGenerativeAI({
+      baseURL,
+      apiKey: 'test-key',
+      fetch: result.sdkConfig.providerSettings.fetch
+    })('gemini-3.6-flash')
+    const response = await model.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+      providerOptions: result.options.providerOptions
+    })
+    expect(response.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'Gemini answer' }))
+    expect(requests).toHaveLength(1)
+    expect(new URL(requests[0].url).pathname).toBe('/v1beta/models/gemini-3.6-flash:generateContent')
+    expect(requests[0].body).toMatchObject({
+      safetySettings: [{ category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' }]
+    })
+    expect(requests[0].body).not.toHaveProperty('store')
+  })
+
+  it('keeps disabled stream usage off when a saved custom parameter supplies stream_options', async () => {
+    const bodies: unknown[] = []
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ error: { message: 'fixture rejection' } }, { status: 400 })
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'openai-chat', providerSettings: { apiKey: 'test-key', fetch } },
+      credentialReceipt: { attribution: 'auth', method: 'api-key' }
+    })
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider: makeProvider({
+        id: 'openai',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai', dialect: { streamOptions: false } }
+        }
+      }),
+      model: makeModel({ id: 'openai::gpt-4o', providerId: 'openai', apiModelId: 'gpt-4o' }),
+      assistant: makeAssistant({
+        settings: { customParameters: [{ name: 'stream_options', type: 'json', value: '{"include_usage":true}' }] }
+      })
+    })
+    const model = createOpenAI({ apiKey: 'test-key', fetch: result.sdkConfig.providerSettings.fetch }).chat('gpt-4o')
+    await expect(model.doStream({ prompt: [], providerOptions: result.options.providerOptions })).rejects.toThrow(
+      'fixture rejection'
+    )
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).not.toHaveProperty('stream_options')
+  })
+
   function makeSetup(endpointType: EndpointType, maxOutputTokens?: number) {
     const providerId = endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? 'anthropic' : 'openai-compatible'
     resolveProviderAiSdkConfigMock.mockResolvedValue({
@@ -2123,6 +2214,52 @@ describe('buildAgentParams assistant-less reasoning', () => {
     expect(providerOptions).not.toHaveProperty('reasoning')
     expect(providerOptions).not.toHaveProperty('reasoningEffort')
     expect(providerOptions).not.toHaveProperty('reasoning_effort')
+  })
+
+  it('omits thinking disable and converges stored effort for zhipu glm-5.4 even on stale toggle rows (#26415)', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'zhipu', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const endpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const provider = makeProvider({
+      id: 'zhipu',
+      defaultChatEndpoint: endpointType,
+      endpointConfigs: { [endpointType]: { adapterFamily: 'openai-compatible' } }
+    })
+    const staleCustomModel = makeModel({
+      id: 'zhipu::glm-5.4',
+      providerId: 'zhipu',
+      apiModelId: 'glm-5.4',
+      presetModelId: null,
+      endpointTypes: [endpointType],
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'toggle' }],
+        selectableEfforts: ['none', 'auto']
+      }
+    })
+
+    const noneResult = await buildAgentParams({
+      request: { conversation: CONVERSATION, reasoningEffort: 'none' },
+      signal: undefined,
+      provider,
+      model: staleCustomModel
+    })
+    const noneOptions = noneResult.options.providerOptions?.[noneResult.sdkConfig.providerOptionsKey] ?? {}
+    expect(noneOptions).not.toHaveProperty('thinking')
+    expect(noneOptions).not.toHaveProperty('reasoningEffort')
+
+    const mediumResult = await buildAgentParams({
+      request: { conversation: CONVERSATION, reasoningEffort: 'medium' },
+      signal: undefined,
+      provider,
+      model: staleCustomModel
+    })
+    expect(mediumResult.options.providerOptions?.[mediumResult.sdkConfig.providerOptionsKey]).toMatchObject({
+      thinking: { type: 'enabled' },
+      reasoningEffort: 'high'
+    })
   })
 
   it('carries the AiHubMix Gemini provider-options namespace from endpoint resolution into translation', async () => {

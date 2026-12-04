@@ -238,7 +238,7 @@ function projectReasoningEfforts(model: Model): false | Record<string, string | 
   const efforts: Record<string, string | null> = {}
   for (const effort of selectable) {
     if (effort === 'none') efforts.off = null
-    else if (effort !== 'auto') efforts[effort] = effort
+    else if (effort !== 'auto' && effort !== 'ultra') efforts[effort] = effort
   }
   const thinkingLevels = Object.keys(efforts).filter((effort) => effort !== 'off')
   if (thinkingLevels.length > 0) return efforts
@@ -248,7 +248,7 @@ function projectReasoningEfforts(model: Model): false | Record<string, string | 
 
 function updateManagedModel(
   document: Document,
-  projection: DeepSeekHarnessProjection,
+  projection: Pick<DeepSeekHarnessProjection, 'model' | 'modelId' | 'route'>,
   modelsPath: (string | number)[]
 ): void {
   if (!document.hasIn(modelsPath)) document.setIn(modelsPath, document.createNode([]))
@@ -264,10 +264,12 @@ function updateManagedModel(
 
   model.set('id', projection.modelId)
   model.set('name', projection.model.name || projection.modelId)
-  if (projection.model.contextWindow === undefined) model.delete('contextWindow')
-  else model.set('contextWindow', projection.model.contextWindow)
-  if (projection.model.maxOutputTokens === undefined) model.delete('maxTokens')
-  else model.set('maxTokens', projection.model.maxOutputTokens)
+  const { contextWindow, maxOutputTokens } = projection.model
+  if (contextWindow && contextWindow > 0 && Number.isInteger(contextWindow)) model.set('contextWindow', contextWindow)
+  else model.delete('contextWindow')
+  if (maxOutputTokens && maxOutputTokens > 0 && Number.isInteger(maxOutputTokens))
+    model.set('maxTokens', maxOutputTokens)
+  else model.delete('maxTokens')
   model.set('input', projectModelInput(projection.model))
   const reasoningEfforts = projectReasoningEfforts(projection.model)
   if (reasoningEfforts === undefined) model.delete('reasoningEfforts')
@@ -383,7 +385,8 @@ function renderGatewayPatch(
   sources: readonly (readonly [id: string, file: FileSnapshot & { written: string }])[],
   route: string,
   baseUrl: string,
-  credentialRef: string
+  credentialRef: string,
+  catalog?: readonly { apiModel: { id: string }; model: Model }[]
 ): string {
   const patch = new Document([])
   // Cordis replaces plugin configs wholesale; carry forward each effective config.
@@ -396,6 +399,9 @@ function renderGatewayPatch(
   const provider = [sources.length - 1, 'config', 'providers', route]
   patch.setIn([...provider, 'baseURL'], baseUrl)
   patch.setIn([...provider, 'apiKeyEnv'], credentialRef)
+  for (const { apiModel, model } of catalog ?? []) {
+    updateManagedModel(patch, { route, modelId: apiModel.id, model }, [...provider, 'models'])
+  }
   return patch.toString()
 }
 
@@ -407,7 +413,8 @@ export async function renderDeepSeekHarnessGatewayPatch(
   configDir: AbsoluteFilePath,
   projection: DeepSeekHarnessProjection,
   plugin: 'acp' | 'agent-default-model',
-  credentialRef: string
+  credentialRef: string,
+  catalog?: readonly { apiModel: { id: string }; model: Model }[]
 ): Promise<string> {
   const files = configFiles(configDir)
   const [settings, profile, acp] = await Promise.all([
@@ -424,7 +431,8 @@ export async function renderDeepSeekHarnessGatewayPatch(
     ],
     projection.route,
     projection.baseUrl,
-    credentialRef
+    credentialRef,
+    catalog?.filter(({ apiModel }) => apiModel.id !== projection.modelId)
   )
 }
 

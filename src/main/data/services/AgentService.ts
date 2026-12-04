@@ -19,7 +19,7 @@ import {
   type LocalAgentBindingPatch,
   type LocalAgentProviderPrecondition
 } from '@data/services/AgentProviderService'
-import { agentSessionService } from '@data/services/AgentSessionService'
+import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService, HEARTBEAT_PROMPT_SENTINEL } from '@data/services/AgentTaskService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import type { BuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
@@ -1071,6 +1071,16 @@ export class AgentService {
             this.assertKnowledgeBasesExistTx(tx, newKnowledgeBaseIds)
           }
           this.updateAgentTx(tx, id, updateData)
+          if (updates.modelSessionId) {
+            if (!updates.model) {
+              throw DataApiErrorFactory.invalidOperation('update agent', 'A conversation model is required')
+            }
+            const session = agentSessionService.getConversationById(updates.modelSessionId)
+            if (session.agentId !== id) {
+              throw DataApiErrorFactory.invalidOperation('update agent', 'Conversation belongs to another agent')
+            }
+            agentSessionService.updateTx(tx, session.id, { model: updates.model })
+          }
           // Replace MCP associations if provided
           if (newMcps !== undefined) {
             tx.delete(agentMcpServerTable).where(eq(agentMcpServerTable.agentId, id)).run()
@@ -1101,6 +1111,7 @@ export class AgentService {
       defaultHandlersFor('Agent', id)
     )
 
+    if (updates.modelSessionId) agentSessionService.notifyModelUpdated(updates.modelSessionId)
     const updated = this.getAgent(id)
     if (updated) {
       this.notifyReadModelChange([id], 'projection')
@@ -1131,7 +1142,12 @@ export class AgentService {
   deleteAgentStateTx(
     tx: DbOrTx,
     id: string,
-    options: { deleteSessions?: boolean; permanent?: boolean; targetState?: 'active' | 'trashed' } = {}
+    options: {
+      deleteSessions?: boolean
+      permanent?: boolean
+      targetState?: 'active' | 'trashed'
+      onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
+    } = {}
   ) {
     const permanent = options.permanent === true
     const deleteSessions = options.deleteSessions === true && (!permanent || options.targetState === 'active')
@@ -1175,7 +1191,8 @@ export class AgentService {
         options.deleteSessions === true
           ? agentSessionService.trashByAgentIdTx(tx, id, {
               validateAgent: false,
-              deletedAt: trashedAt
+              deletedAt: trashedAt,
+              onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
             })
           : {
               trashedIds: [],
@@ -1241,6 +1258,7 @@ export class AgentService {
     pinService.purgeForEntityTx(tx, 'agent', id)
     promptService.purgeForTargetTx(tx, 'agent', id)
     const result = tx.delete(agentsTable).where(eq(agentsTable.id, id)).run()
+    if (result.changes) agentProviderService.pruneUnreferencedTx(tx)
     return { rowsAffected: result.changes }
   }
 

@@ -10,7 +10,7 @@ CherryAI subscription models could be routed internally, but a separate public m
 
 ## Decision
 
-Public model eligibility uses the existing gateway routing predicate. Enabled subscription chat models appear in the model list and Code Mate picker and accept external requests. The existing Cherry Cloud provider checks current model entitlements and sends requests with the signed-in account; the server enforces subscription quota. Gateway authentication remains required.
+The public model list and the Claude Code, OpenClaw, and DeepSeek Harness settings apply the gateway routing predicate and the current Cherry Cloud model entitlements. A model removed from the catalog or from the account's entitlements drops out of the available choices. Saved selections keep their model identity and are marked unavailable. The Cherry Cloud provider checks current entitlements before sending requests with the signed-in account, and the server enforces subscription quota. Gateway authentication remains required.
 
 ## Alternatives considered
 
