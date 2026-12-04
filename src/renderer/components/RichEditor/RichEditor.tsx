@@ -177,6 +177,7 @@ const RichEditor = ({
   ariaLabel,
   imageBaseDir,
   enableImageInsertion = true,
+  trackImagePastesForRelocation = false,
   disabledCommands
   // toolbarItems: _toolbarItems // TODO: Implement custom toolbar items
 }: RichEditorProps & { ref?: React.Ref<RichEditorRef> }) => {
@@ -194,6 +195,7 @@ const RichEditor = ({
     ariaLabel,
     imageBaseDir,
     enableImageInsertion,
+    trackImagePastesForRelocation,
     disabledCommands,
     scrollParent: () => scrollContainerRef.current,
     onShowTableActionMenu: ({ position, actions }) => {

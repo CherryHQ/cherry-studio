@@ -9,6 +9,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { loggerService } from '@logger'
 import type { FormattingState } from '@renderer/components/RichEditor/types'
+import {
+  areNotesEditsLockedForRelocation,
+  hasPendingNotesImagePastes,
+  trackPendingNotesImagePaste
+} from '@renderer/hooks/notesFileEditFlush'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { toFileUrl } from '@shared/utils/file'
 
@@ -53,6 +58,8 @@ export interface UseRichEditorOptions {
   imageBaseDir?: string
   /** Whether users can insert images */
   enableImageInsertion?: boolean
+  /** Coordinate in-flight image pastes with notes directory relocation */
+  trackImagePastesForRelocation?: boolean
   /** Slash-menu commands hidden for this editor instance */
   disabledCommands?: readonly string[]
   /** Show table action menu (row/column) with concrete actions and position */
@@ -111,6 +118,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
     ariaLabel,
     imageBaseDir,
     enableImageInsertion = true,
+    trackImagePastesForRelocation = false,
     disabledCommands,
     onShowTableActionMenu,
     scrollParent
@@ -323,10 +331,17 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
         const htmlHasImage = htmlDoc?.querySelector('img') != null
 
         if (imageItem && enableImageInsertion) {
+          if (trackImagePastesForRelocation && areNotesEditsLockedForRelocation()) {
+            return true
+          }
           const file = imageItem.getAsFile()
           if (file) {
-            // Handle image paste by saving to local storage
-            void handleImagePaste(file)
+            const paste = handleImagePaste(file)
+            if (trackImagePastesForRelocation) {
+              void trackPendingNotesImagePaste(paste)
+            } else {
+              void paste
+            }
             return true
           }
         }
@@ -405,8 +420,14 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
     onUpdate: ({ editor, transaction }) => {
       // Ignore non-user updates (initialization/mode toggles/programmatic transactions)
       // to avoid re-serializing markdown while switching view modes.
-      if (!editable || !transaction.docChanged) return
-      if (!editor.isFocused && !isUserCommandTransaction(transaction)) return
+      const drainInFlightImagePaste =
+        trackImagePastesForRelocation &&
+        areNotesEditsLockedForRelocation() &&
+        hasPendingNotesImagePastes() &&
+        transaction.getMeta('notesRelocationImagePaste') === true
+      if (!transaction.docChanged) return
+      if (!drainInFlightImagePaste && (!editable || (!editor.isFocused && !isUserCommandTransaction(transaction))))
+        return
 
       const content = editor.getText()
       try {
@@ -495,7 +516,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
           // The editor writes image destinations inside Markdown parentheses.
           const imageUrl = toFileUrl(physicalPath).replaceAll('(', '%28').replaceAll(')', '%29')
           const alt = `${entry.name}${entry.ext ? `.${entry.ext}` : ''}`
-          editor.chain().focus().setImage({ src: imageUrl, alt }).run()
+          editor.chain().focus().setMeta('notesRelocationImagePaste', true).setImage({ src: imageUrl, alt }).run()
         }
 
         logger.info('Image pasted and saved:', { id: entry.id })

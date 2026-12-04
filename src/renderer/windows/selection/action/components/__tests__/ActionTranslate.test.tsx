@@ -63,7 +63,10 @@ vi.mock('@renderer/ipc', async (importOriginal) => ({
 }))
 
 vi.mock('@renderer/services/voice', () => ({ readTextAloud: state.readAloud }))
-vi.mock('@renderer/services/NotesService', () => ({ addNote: state.addNote }))
+vi.mock('@renderer/services/NotesService', () => ({
+  addNote: state.addNote,
+  resolveNotesPath: async (path: string) => ({ path, isFallback: false })
+}))
 
 const i18nMock = vi.hoisted(() => ({
   t: vi.fn((key: string, fallback?: string) => fallback ?? key)
