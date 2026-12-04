@@ -15,6 +15,7 @@ import '@main/data/bootConfig'
 import { app, protocol } from 'electron'
 
 import { application } from '@application'
+import { applyStagedDatabaseCompaction } from '@data/db/compaction/databaseCompaction'
 import { loggerService } from '@logger'
 import { MCP_APP_SCHEME_DECLARATION } from '@main/ai/mcp/mcpAppResource'
 import { serviceList } from '@main/core/application/serviceRegistry'
@@ -57,6 +58,8 @@ protocol.registerSchemesAsPrivileged([
 const logger = loggerService.withContext('MainEntry')
 
 const startApp = async () => {
+  applyStagedDatabaseCompaction()
+
   // Reset before backup, migration, or services open user data.
   runDataReset()
 

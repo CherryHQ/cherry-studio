@@ -101,6 +101,8 @@ export function buildPathRegistry() {
     'app.userdata': appUserData, // Electron per-app data dir (Cherry-owned)
     'app.userdata.data': appUserDataData,
     'app.database.file': path.join(appUserDataData, 'cherrystudio.sqlite'),
+    'app.database.compaction': path.join(appUserDataRuntime, 'DatabaseCompaction'),
+    'app.database.compaction_worker_file': path.join(app.getAppPath(), 'out', 'main', 'database-compaction.js'),
     // Dev: relative to __dirname; packaged: shipped via extraResources
     'app.database.migrations': app.isPackaged
       ? path.join(appExtraResources, 'migrations/sqlite-drizzle')
@@ -547,6 +549,8 @@ const NO_ENSURE = [
   'app.session.webview',
   'feature.backup.restore.session',
   'app.database.migrations',
+  'app.database.compaction',
+  'app.database.compaction_worker_file',
   'feature.provider_registry.data',
   'feature.computer_use.runtime',
   'feature.pdfjs.cmaps',
