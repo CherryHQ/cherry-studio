@@ -287,6 +287,9 @@ installed with the filtered body parameters; capturing them earlier would let
 body passthrough bypass the final capability check. Service tier values override
 custom body values, and SDK-produced fields override both.
 
+Native Gemini GenerateContent requests omit the flat assistant custom parameter
+`store`. Other custom body fields use the usual passthrough rules.
+
 On Responses requests, a flat assistant custom parameter named
 `reasoning_effort` uses the SDK reasoning option. The SDK serializes it as
 `reasoning.effort`. Chat Completions retains its top-level request field.

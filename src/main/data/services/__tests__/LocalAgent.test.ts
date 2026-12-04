@@ -91,6 +91,35 @@ describe('local agents on migrated SQLite', () => {
     expect(database.db.select().from(userModelTable).all()).toHaveLength(0)
   })
 
+  it('changes the catalog fingerprint for credential and account changes in the same millisecond', async () => {
+    const agent = await createAgent(request())
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const save = (encryptedEnv: string | null, accountId = 'account-one') =>
+        agentProviderService.setBindingTx(database.db, agent.id, {
+          encryptedEnv,
+          account: { methodId: 'native', accountId }
+        })
+      const first = save('sealed-first')
+      expect(save('sealed-first').providerCatalogFingerprint).toBe(first.providerCatalogFingerprint)
+      const rotated = save('sealed-second')
+      const signedIn = save('sealed-second', 'account-two')
+      const cleared = save(null, 'account-two')
+      const projections = [first, rotated, signedIn, cleared]
+      for (const projection of projections) expect(projection.providerId).toBe(first.providerId)
+      expect(new Set(projections.map((projection) => projection.providerCatalogFingerprint)).size).toBe(
+        projections.length
+      )
+      expect(agentProviderService.getProjection(agent.id)).toEqual(cleared)
+
+      const [provider] = database.db.select().from(agentProviderTable).all()
+      expect(provider.updatedAt).toBe(now)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('merges editor fields with the latest model and enable state inside the write transaction', async () => {
     const agent = await createAgent(request())
     agentService.updateAgent(agent.id, {
@@ -164,6 +193,33 @@ describe('local agents on migrated SQLite', () => {
     })
     expect(agentProviderService.getProviderConfiguration(originalProviderId)?.executableOverride).toBeUndefined()
     expect(agentProviderService.getBinding(second.id)?.providerId).toBe(originalProviderId)
+    expect(database.sqlite.pragma('foreign_key_check')).toEqual([])
+  })
+
+  it('drops a replaced connection and its protected environment once nothing references it', async () => {
+    const agent = await createAgent({ ...request(), localRuntime: { ...config, env: { PROFILE: 'a' } } })
+    const first = agent.localRuntime!.providerId
+    agentService.updateAgent(agent.id, { localRuntime: { env: { PROFILE: 'b' } } })
+    const second = agentProviderService.getBinding(agent.id)!.providerId
+    expect(second).not.toBe(first)
+    expect(agentProviderService.getProviderConfiguration(first)).toBeUndefined()
+
+    const session = agentSessionService.create({ name: 'Resumable', agentId: agent.id, workspace: { type: 'system' } })
+    agentSessionContextService.reserveBranchTx(database.db, {
+      sessionId: session.id,
+      runtimeKind: 'local',
+      localProviderId: second,
+      nativeThreadId: 'thread-1',
+      status: 'active'
+    })
+    agentService.updateAgent(agent.id, { localRuntime: { env: { PROFILE: 'c' } } })
+    const third = agentProviderService.getBinding(agent.id)!.providerId
+    expect(agentProviderService.getProviderConfiguration(second)?.env).toEqual({ PROFILE: 'b' })
+
+    agentService.deleteAgent(agent.id)
+    agentService.deleteAgent(agent.id, { permanent: true })
+    expect(agentProviderService.getProviderConfiguration(third)).toBeUndefined()
+    expect(agentProviderService.getProviderConfiguration(second)?.env).toEqual({ PROFILE: 'b' })
     expect(database.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 

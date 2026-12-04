@@ -70,7 +70,7 @@ describe('AgentSessionMessageBackend', () => {
   it('persists an unknown runtime checkpoint intact without exposing it in public messages', async () => {
     const context = agentSessionContextService.reserveBranchTx(dbh.db, {
       sessionId,
-      runtimeKind: 'pi',
+      runtimeKind: 'claude-code',
       nativeThreadId: 'native-1',
       status: 'active'
     })
@@ -100,7 +100,7 @@ describe('AgentSessionMessageBackend', () => {
     async (scenario) => {
       const context = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId,
-        runtimeKind: 'pi',
+        runtimeKind: 'claude-code',
         nativeThreadId: 'native-1',
         status: 'active'
       })

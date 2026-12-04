@@ -518,7 +518,8 @@ export class ClaudeProjection {
 
   async close(): Promise<void> {
     this.stream = undefined
-    this.feed.publish([], [], this.legacy, this.invocations.close())
+    this.control.flushPendingResults()
+    this.feed.publish([], [], this.legacy, this.invocations.close(), this.pendingControls.splice(0))
   }
 
   publishCompactionUsage(message: SDKMessage): void {

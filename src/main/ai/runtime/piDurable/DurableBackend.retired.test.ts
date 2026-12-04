@@ -17,6 +17,16 @@ import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
+import {
+  assistantReply,
+  createTestBinding,
+  MODEL,
+  respondingModel,
+  scriptedModel,
+  subagentCall,
+  tempDir,
+  toolCallPart
+} from '@test-helpers/piTestSupport'
 import { v7 as uuid } from 'uuid'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
@@ -40,22 +50,13 @@ import { getShellEnv } from '@main/utils/shellEnv'
 import { ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 
-import {
-  assistantReply,
-  createTestBinding,
-  MODEL,
-  respondingModel,
-  scriptedModel,
-  tempDir
-} from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
-import { subagentCall, toolCallPart } from '../../../../../packages/agent-runtime-pi/tests/subagentSupport'
 import type * as AgentMcpServers from '../agentMcpServers'
-import type { PiConnectionSnapshot } from '../pi/piConnectionSignature'
 import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import type { DurableBackend } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
 import * as durableDesktopModule from './durableDesktop'
+import type { PiConnectionSnapshot } from './piConnectionSignature'
 import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 
@@ -97,12 +98,12 @@ vi.mock('@application', async () => {
   return mockApplicationFactory(overrides)
 })
 
-vi.mock('../pi/piConnectionSignature', () => ({
+vi.mock('./piConnectionSignature', () => ({
   capturePiConnectionSnapshot: mocks.capture,
   PiInvalidConnectionSnapshotError: class extends Error {}
 }))
 
-vi.mock('../pi/gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
+vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', () => ({
   warmAgentMcpToolCatalogs: async () => {},

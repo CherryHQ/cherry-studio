@@ -26,11 +26,12 @@ import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { RemoteRelayState } from '@shared/data/cache/cacheSchemas'
+import { isOfficialRelayOrigin } from '@shared/utils/officialRelay'
 
 import { RemoteAgentHub } from './agentJournal'
 import { loadDesktopIdentity } from './deviceIdentity'
 import { answerP2p } from './p2pConnection'
-import { type OfficialRelayRoute, type RelayAdmissionFailure, officialRelayOrigins } from './relayAdmission'
+import { type OfficialRelayRoute, type RelayAdmissionFailure } from './relayAdmission'
 import { maintainRelayConnection } from './relayConnection'
 import { deriveRelayHostKey } from './relayHostKey'
 import { RemoteAdvertisement } from './RemoteAdvertisement'
@@ -208,7 +209,7 @@ export class RemoteAccessService extends BaseService {
     const custom = mode === 'custom' || (mode === 'auto' && !!rawOrigin)
     const parsed = relayOriginSchema.safeParse(rawOrigin)
     const enteredOrigin = custom && parsed.success ? parsed.data : null
-    const official = !custom || Object.values<string>(officialRelayOrigins).includes(enteredOrigin ?? '')
+    const official = !custom || isOfficialRelayOrigin(enteredOrigin ?? '')
     return { enabled: preferences.get('feature.remote_access.relay_enabled'), custom, enteredOrigin, official }
   }
 

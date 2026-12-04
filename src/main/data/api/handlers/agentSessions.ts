@@ -59,8 +59,7 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
       const parsed = UpdateAgentSessionSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
       if (parsed.data.agentId !== undefined && application.isReady()) {
-        const lifecycle = application.getOptional('AgentLifecycleService')
-        if (lifecycle) return lifecycle.reassignSession(params.sessionId, parsed.data)
+        return application.get('AgentLifecycleService').reassignSession(params.sessionId, parsed.data)
       }
       return agentSessionService.update(params.sessionId, parsed.data)
     }

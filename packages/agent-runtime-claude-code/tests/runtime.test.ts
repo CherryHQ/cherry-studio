@@ -535,6 +535,9 @@ it('attributes background spawn and continuation until the parent has answered e
       if (task.type !== 'system' || task.subtype !== 'task_started') throw new Error('Missing child task')
       taskId = task.task_id
     }
+    expect(
+      controls().filter((event) => event.type === 'background-results' && event.result.status !== 'confirmed')
+    ).toEqual([])
   } finally {
     await test.close()
   }

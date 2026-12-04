@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
+import * as fsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { setupTestDatabase } from '@test-helpers/db'
@@ -25,6 +26,11 @@ import {
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>()
   return { ...actual, linkSync: vi.fn(actual.linkSync), renameSync: vi.fn(actual.renameSync) }
+})
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof fsPromises>()
+  return { ...actual, rm: vi.fn(actual.rm) }
 })
 
 // Each failure must preserve real entries and either recover a marked store or retain native storage diagnostics.
@@ -84,6 +90,8 @@ describe('durable publication filesystem failures', () => {
     const actual = await real()
     vi.mocked(fs.linkSync).mockReset().mockImplementation(actual.linkSync)
     vi.mocked(fs.renameSync).mockReset().mockImplementation(actual.renameSync)
+    const { rm } = await vi.importActual<typeof fsPromises>('node:fs/promises')
+    vi.mocked(fsPromises.rm).mockReset().mockImplementation(rm)
     logger.error.mockClear()
     const workspaceId = uuid()
     const sessionId = uuid()
@@ -99,7 +107,9 @@ describe('durable publication filesystem failures', () => {
   })
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.mocked(fsPromises.rm).mockReset()
     fs.rmSync(directory, { recursive: true, force: true })
+    expect(vi.mocked(fsPromises.rm).getMockImplementation()).toBe(fs.promises.rm)
   })
 
   it.each(['EEXIST', 'EISDIR'])('repairs a real directory after initial %s', async (code) => {
@@ -200,5 +210,56 @@ describe('durable publication filesystem failures', () => {
     await assertTerminal(error, 'link')
     expect(fs.readFileSync(join(target, 'sentinel'), 'utf8')).toBe('keep me')
     expect(quarantines()).toEqual([])
+  })
+
+  it('returns a bound, usable store when staging removal fails after publish', async () => {
+    const actual = await real()
+    let stagingPath: string | undefined
+    let cleanupError: NodeJS.ErrnoException | undefined
+    vi.mocked(fs.linkSync).mockImplementationOnce((source, destination) => {
+      actual.linkSync(source, destination)
+      stagingPath = dirname(String(source))
+    })
+
+    // Use the real ENOTEMPTY from rmdir as the terminal error of recursive removal.
+    const failRemoval = (path: fs.PathLike) => {
+      try {
+        actual.rmdirSync(path)
+      } catch (error) {
+        cleanupError = error as NodeJS.ErrnoException
+        throw error
+      }
+    }
+    vi.spyOn(fs, 'rmSync').mockImplementation((path, options) =>
+      path === stagingPath ? failRemoval(path) : actual.rmSync(path, options)
+    )
+    const { rm } = await vi.importActual<typeof fsPromises>('node:fs/promises')
+    vi.mocked(fsPromises.rm).mockImplementation(async (path, options) => {
+      if (path === stagingPath) return failRemoval(path)
+      await rm(path, options)
+    })
+
+    const prepared = prepareDurableRoot(contextId)
+    await expect(prepared).resolves.toHaveProperty('storage')
+    const root = await prepared
+    if ('status' in root) throw new Error(root.reason)
+    try {
+      await root.storage.scanConversations({}, 1, undefined, BACKGROUND_CONTEXT)
+      expect(contexts.durableStore(backend.id).state).toBe('bound')
+      expect(cleanupError).toMatchObject({ code: 'ENOTEMPTY', errno: expect.any(Number), syscall: 'rmdir' })
+      expect(logger.warn.mock.calls).toContainEqual([
+        'Failed to clean up durable store staging',
+        expect.objectContaining({
+          backendId: backend.id,
+          operation: 'cleanup',
+          code: cleanupError!.code,
+          errno: cleanupError!.errno,
+          syscall: cleanupError!.syscall,
+          stagingPath
+        })
+      ])
+    } finally {
+      await root.storage.close(BACKGROUND_CONTEXT)
+    }
   })
 })

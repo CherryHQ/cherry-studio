@@ -393,6 +393,26 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ) {
       return emit({ id, error: { code: -32603, message: 'Native session was not found' } })
     }
+    if (
+      method === 'session/resume' &&
+      scenario === 'resume-resource-not-found' &&
+      message.params.sessionId === 'lost-thread'
+    ) {
+      return emit({ id, error: { code: -32002, message: 'Resource not found' } })
+    }
+    if (method === 'session/resume' && scenario === 'resume-missing-id' && message.params.sessionId === 'lost-thread') {
+      return emit({ id, error: { code: -32603, message: 'Session lost-thread does not exist' } })
+    }
+    if (
+      method === 'session/resume' &&
+      scenario.startsWith('resume-expired-alias') &&
+      message.params.sessionId === 'lost-thread'
+    ) {
+      const details = scenario.endsWith('-zh')
+        ? '⚠ 会话 lost-thread 的占位别名已丢失或过期，无法恢复该线程——请新建会话；如需继续历史对话，可用 /resume 接续'
+        : '⚠ placeholder alias for lost-thread was lost or expired — start a new thread, or /resume a listed session'
+      return emit({ id, error: { code: -32603, message: 'Internal error', data: { details } } })
+    }
     cwd = message.params.cwd
     if (scenario === 'pi-startup-early') text(piBanner)
     if (method === 'session/load') {
@@ -790,7 +810,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           : scenario === 'codex-readonly'
             ? { approvalPolicy: 'on-request', sandbox: { type: 'readOnly', networkAccess: false } }
             : {}
-    reply(id, { thread: { id: 'native-session' }, model: message.params.model ?? 'fixture-model', ...threadMode })
+    reply(id, {
+      thread: { id: 'native-session' },
+      model: message.params.model ?? 'fixture-model',
+      approvalsReviewer: 'user',
+      ...threadMode
+    })
   } else if (method === 'thread/name/set' || method === 'thread/fork') {
     if (scenario === 'no-rollout' && turn === 0) {
       return emit({ id, error: { code: -32600, message: `no rollout found for thread id ${message.params.threadId}` } })
@@ -925,6 +950,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           data: { details: 'No model selected; API_KEY=private-fixture-secret' }
         }
       })
+    if (scenario === 'fs-read-limits') {
+      void (async () => {
+        const sessionId = 'native-session'
+        const responses = [
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/big.txt` }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/big.txt`, line: 2, limit: 1 }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/huge.txt`, line: 1, limit: 1 })
+        ]
+        text(JSON.stringify(responses.map((response) => response.error ?? response.result)))
+        finish()
+      })()
+      return
+    }
     if (scenario.startsWith('request-cancel:')) {
       void (async () => {
         const kind = scenario.split(':')[1]
@@ -1105,6 +1143,22 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           ]
         })
         text(JSON.stringify(perm.result))
+        finish()
+      })().catch((error) => emit({ id: promptId, error: { code: -32603, message: String(error) } }))
+      return
+    }
+    if (scenario === 'acp-policy-relative-paths') {
+      void (async () => {
+        const write = await requestClient('fs/write_text_file', {
+          sessionId: 'native-session',
+          path: 'acp-relative-write.txt',
+          content: 'relative ok'
+        })
+        const read = await requestClient('fs/read_text_file', {
+          sessionId: 'native-session',
+          path: 'acp-relative-seed.txt'
+        })
+        text(JSON.stringify({ wrote: !write.error, read: read.result?.content ?? null }))
         finish()
       })().catch((error) => emit({ id: promptId, error: { code: -32603, message: String(error) } }))
       return
