@@ -22,7 +22,7 @@ export const PullRequestStateSchema = z.enum(['OPEN', 'CLOSED', 'MERGED'])
 export const ReviewDecisionSchema = z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullable()
 export const CheckConclusionSchema = z.enum(['SUCCESS', 'FAILURE', 'PENDING', 'SKIPPED', 'CANCELLED', 'NEUTRAL'])
 
-export const AccountPrCategorySchema = z.enum(['authored', 'review_requested', 'assigned', 'mentioned'])
+export const AccountPrCategorySchema = z.enum(['authored', 'review_requested', 'assigned', 'mentioned', 'other'])
 export type AccountPrCategory = z.infer<typeof AccountPrCategorySchema>
 export const AccountPrFilterSchema = z.enum(['all', 'authored', 'review_requested', 'assigned', 'mentioned'])
 export type AccountPrFilter = z.infer<typeof AccountPrFilterSchema>
@@ -30,6 +30,9 @@ export const AccountPrStateFilterSchema = z.enum(['OPEN', 'MERGED', 'CLOSED', 'A
 export type AccountPrStateFilter = z.infer<typeof AccountPrStateFilterSchema>
 export const AccountPrSortSchema = z.enum(['updated', 'created', 'comments'])
 export type AccountPrSort = z.infer<typeof AccountPrSortSchema>
+export const AccountPrDraftFilterSchema = z.enum(['all', 'only', 'hide'])
+export const AccountPrReviewFilterSchema = z.enum(['all', 'APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED', 'NONE'])
+export const AccountPrChecksFilterSchema = z.enum(['all', 'SUCCESS', 'FAILURE', 'PENDING'])
 
 export const PrLabelSchema = z.object({
   name: z.string(),
@@ -199,6 +202,7 @@ export type AccountPullRequestItem = z.infer<typeof AccountPullRequestItemSchema
 export const AccountPullRequestInboxSchema = z.object({
   viewerLogin: z.string().nullable(),
   viewerAvatarUrl: z.string().nullable(),
+  repositories: z.array(z.string()).default([]),
   items: z.array(AccountPullRequestItemSchema),
   counts: z.object({
     authored: z.number().int().nonnegative(),
@@ -436,6 +440,12 @@ export const githubRpcContract = {
           filter: AccountPrFilterSchema.optional(),
           state: AccountPrStateFilterSchema.optional(),
           sort: AccountPrSortSchema.optional(),
+          repo: z.string().optional(),
+          author: z.string().optional(),
+          labels: z.array(z.string()).max(10).optional(),
+          draft: AccountPrDraftFilterSchema.optional(),
+          review: AccountPrReviewFilterSchema.optional(),
+          checks: AccountPrChecksFilterSchema.optional(),
           limit: z.number().int().min(1).max(50).optional(),
           force: z.boolean().optional()
         })
