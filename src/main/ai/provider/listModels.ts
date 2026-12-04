@@ -110,8 +110,8 @@ type ModelFetcher = {
 }
 
 /** A listing in which the provider held nothing back — what most fetchers return. */
-function listing(models: Partial<Model>[]): ListedModels {
-  return { models }
+function listing(models: Partial<Model>[], options?: { isPartial?: boolean }): ListedModels {
+  return options?.isPartial ? { models, isPartial: true } : { models }
 }
 
 function getErrorType(error: unknown) {
@@ -141,11 +141,12 @@ function recoverOptionalModelListFailure<T>(error: unknown, context: Record<stri
 function warnSkippedOpenAIModelEntries(
   providerId: string,
   ...responses: Array<{ data: unknown[]; skippedModelCount?: number }>
-): void {
+): number {
   const skippedModelCount = responses.reduce((total, response) => total + (response.skippedModelCount ?? 0), 0)
   if (skippedModelCount > 0) {
     logger.warn('Skipped malformed OpenAI-compatible model entries', { providerId, skippedModelCount })
   }
+  return skippedModelCount
 }
 
 // ── API Layer ──
@@ -751,7 +752,7 @@ const openRouterFetcher: ModelFetcher = {
         })
       )
     ])
-    warnSkippedOpenAIModelEntries(
+    const skippedModelCount = warnSkippedOpenAIModelEntries(
       provider.id,
       modelsResponse,
       embedModelsResponse,
@@ -783,7 +784,8 @@ const openRouterFetcher: ModelFetcher = {
           model.capabilities = Array.from(new Set([...(model.capabilities ?? []), MODEL_CAPABILITY.RERANK]))
         }
         return model
-      })
+      }),
+      { isPartial: skippedModelCount > 0 }
     )
   }
 }
@@ -823,7 +825,7 @@ const ppioFetcher: ModelFetcher = {
         })
       )
     ])
-    warnSkippedOpenAIModelEntries(provider.id, chat, embed, reranker)
+    const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, chat, embed, reranker)
     const modelsById = new Map<string, Partial<Model>>()
     const mergeModel = (model: OpenAIModelResponseItem, capability?: (typeof MODEL_CAPABILITY.RERANK)[]) => {
       const id = model.id?.trim()
@@ -844,7 +846,7 @@ const ppioFetcher: ModelFetcher = {
     for (const model of embed.data) mergeModel(model)
     for (const model of reranker.data) mergeModel(model, [MODEL_CAPABILITY.RERANK])
 
-    return listing(Array.from(modelsById.values()))
+    return listing(Array.from(modelsById.values()), { isPartial: skippedModelCount > 0 })
   }
 }
 
@@ -942,12 +944,13 @@ const jinaFetcher: ModelFetcher = {
       responseSchema: OpenAIModelsResponseSchema,
       abortSignal: signal
     })
-    warnSkippedOpenAIModelEntries(provider.id, response)
+    const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id).map((m) => {
         const apiModelId = m.id.replace(/^jina-ai\//, '')
         return toModel(apiModelId, provider, { name: m.name || apiModelId, ownedBy: m.owned_by })
-      })
+      }),
+      { isPartial: skippedModelCount > 0 }
     )
   }
 }
@@ -968,14 +971,15 @@ const huggingFaceFetcher: ModelFetcher = {
       responseSchema: OpenAIModelsResponseSchema,
       abortSignal: signal
     })
-    warnSkippedOpenAIModelEntries(provider.id, response)
+    const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id).map((m) =>
         toModel(m.id, provider, {
           ownedBy: m.owned_by,
           endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
         })
-      )
+      ),
+      { isPartial: skippedModelCount > 0 }
     )
   }
 }
@@ -990,11 +994,12 @@ const openAIFetcher: ModelFetcher = {
       responseSchema: OpenAIModelsResponseSchema,
       abortSignal: signal
     })
-    warnSkippedOpenAIModelEntries(provider.id, response)
+    const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id)
         .filter((m) => isSupportedOpenAIModel(m.id))
-        .map((m) => toModel(m.id, provider, { ownedBy: m.owned_by }))
+        .map((m) => toModel(m.id, provider, { ownedBy: m.owned_by })),
+      { isPartial: skippedModelCount > 0 }
     )
   }
 }
@@ -1010,14 +1015,15 @@ async function listOpenAICompatibleModels(
     responseSchema: OpenAIModelsResponseSchema,
     abortSignal: signal
   })
-  warnSkippedOpenAIModelEntries(provider.id, response)
+  const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, response)
   return listing(
     dedup(response.data, (m) => m.id).map((m) =>
       toModel(m.id, provider, {
         name: m.name || m.id,
         ownedBy: m.owned_by
       })
-    )
+    ),
+    { isPartial: skippedModelCount > 0 }
   )
 }
 
@@ -1114,8 +1120,34 @@ const UNCENSORED_LABS_SUPPORTED_ENDPOINTS: readonly EndpointType[] = [
   ENDPOINT_TYPE.ANTHROPIC_MESSAGES
 ]
 
+const UNCENSORED_LABS_ENDPOINT_SUFFIX_RE = /\/(?:chat\/completions|responses|messages)$/i
+
 function isPositiveInteger(value: number | undefined): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0
+}
+
+function stripUncensoredLabsEndpointSuffix(rawBaseUrl: string): string {
+  try {
+    const url = new URL(rawBaseUrl)
+    url.pathname = url.pathname.replace(/\/+$/, '').replace(UNCENSORED_LABS_ENDPOINT_SUFFIX_RE, '')
+    return url.toString().replace(/\/+$/, '')
+  } catch {
+    return rawBaseUrl.replace(/\/+$/, '').replace(UNCENSORED_LABS_ENDPOINT_SUFFIX_RE, '').replace(/\/+$/, '')
+  }
+}
+
+function normalizeUncensoredLabsBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return ''
+
+  const hasTrailingSharp = trimmed.endsWith('#')
+  const withoutSharp = (hasTrailingSharp ? trimmed.slice(0, -1) : trimmed).replace(/\/+$/, '')
+  if (!withoutSharp) return ''
+
+  const catalogRoot = stripUncensoredLabsEndpointSuffix(withoutSharp)
+  if (!catalogRoot) return ''
+
+  return formatApiHost(catalogRoot, !hasTrailingSharp)
 }
 
 function resolveUncensoredLabsTarget(provider: Provider): {
@@ -1123,7 +1155,7 @@ function resolveUncensoredLabsTarget(provider: Provider): {
   usesRegistryHost: boolean
   effectiveBaseUrl: string
 } {
-  const effectiveBaseUrl = formatApiHost(getBaseUrl(provider))
+  const effectiveBaseUrl = normalizeUncensoredLabsBaseUrl(getBaseUrl(provider))
   const presetEndpointConfigs = providerRegistryService.getProviderPreset(
     provider.id,
     ['endpointConfigs'],
@@ -1133,7 +1165,7 @@ function resolveUncensoredLabsTarget(provider: Provider): {
     (provider.defaultChatEndpoint ? presetEndpointConfigs?.[provider.defaultChatEndpoint]?.baseUrl : undefined) ??
     presetEndpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl
   const usesRegistryHost = Boolean(
-    registryBaseUrl && effectiveBaseUrl && effectiveBaseUrl === formatApiHost(registryBaseUrl)
+    registryBaseUrl && effectiveBaseUrl && effectiveBaseUrl === normalizeUncensoredLabsBaseUrl(registryBaseUrl)
   )
 
   if (usesRegistryHost) {
@@ -1155,7 +1187,7 @@ function resolveUncensoredLabsEndpointTypes(
     ? UNCENSORED_LABS_SUPPORTED_ENDPOINTS
     : UNCENSORED_LABS_SUPPORTED_ENDPOINTS.filter((ep) => {
         const epBaseUrl = provider.endpointConfigs?.[ep]?.baseUrl
-        return Boolean(epBaseUrl && formatApiHost(epBaseUrl) === effectiveBaseUrl)
+        return Boolean(epBaseUrl && normalizeUncensoredLabsBaseUrl(epBaseUrl) === effectiveBaseUrl)
       })
 
   const defaultEndpoint = provider.defaultChatEndpoint
@@ -1164,7 +1196,8 @@ function resolveUncensoredLabsEndpointTypes(
     (supported.includes(defaultEndpoint) ||
       Boolean(
         provider.endpointConfigs?.[defaultEndpoint]?.baseUrl &&
-        (usesRegistryHost || formatApiHost(provider.endpointConfigs[defaultEndpoint].baseUrl) === effectiveBaseUrl)
+        (usesRegistryHost ||
+          normalizeUncensoredLabsBaseUrl(provider.endpointConfigs[defaultEndpoint].baseUrl) === effectiveBaseUrl)
       ))
 
   const ordered = [...new Set([...(hasConfiguredDefault ? [defaultEndpoint] : []), ...supported])]
@@ -1181,7 +1214,7 @@ const uncensoredLabsFetcher: ModelFetcher = {
       responseSchema: UncensoredLabsModelsResponseSchema,
       abortSignal: signal
     })
-    warnSkippedOpenAIModelEntries(provider.id, response)
+    const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, response)
     const endpointTypes = resolveUncensoredLabsEndpointTypes(provider, usesRegistryHost, effectiveBaseUrl)
     return listing(
       dedup(
@@ -1196,7 +1229,8 @@ const uncensoredLabsFetcher: ModelFetcher = {
           ...(isPositiveInteger(m.max_output_tokens) ? { maxOutputTokens: m.max_output_tokens } : {}),
           ...(endpointTypes ? { endpointTypes } : {})
         })
-      )
+      ),
+      { isPartial: skippedModelCount > 0 }
     )
   }
 }
@@ -1210,7 +1244,7 @@ const poeFetcher: ModelFetcher = {
       responseSchema: PoeModelsResponseSchema,
       abortSignal: signal
     })
-    warnSkippedOpenAIModelEntries(provider.id, response)
+    const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id).map((m) => {
         const { registryOverride } = providerRegistryService.resolveModel(provider, m.id)
@@ -1219,7 +1253,8 @@ const poeFetcher: ModelFetcher = {
           ownedBy: m.owned_by,
           endpointTypes: resolvePoeChatEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
         })
-      })
+      }),
+      { isPartial: skippedModelCount > 0 }
     )
   }
 }
