@@ -1,5 +1,5 @@
 import { CircleAlert } from 'lucide-react'
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState, Skeleton } from '@cherrystudio/ui'
@@ -72,7 +72,7 @@ function makeUniqueNames(labels: string[]): string[] {
   })
 }
 
-export function UsageDistributionChart({
+export const UsageDistributionChart = memo(function UsageDistributionChart({
   range,
   timelineBuckets,
   exploreTimelineRows,
@@ -359,4 +359,4 @@ export function UsageDistributionChart({
       </Suspense>
     </div>
   )
-}
+})
