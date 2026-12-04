@@ -1857,8 +1857,8 @@ importers:
   packages/agent-runtime-acp:
     dependencies:
       '@agentclientprotocol/sdk':
-        specifier: 2.4.0
-        version: 2.4.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)
+        specifier: 2.12.1
+        version: 2.12.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)
       '@cherrystudio/agent-runtime':
         specifier: workspace:*
         version: link:../agent-runtime
@@ -2346,8 +2346,8 @@ importers:
   packages/agent-runtime-pi-acp:
     dependencies:
       '@agentclientprotocol/sdk':
-        specifier: 2.4.0
-        version: 2.4.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)
+        specifier: 2.12.1
+        version: 2.12.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)
       '@cherrystudio/agent-runtime':
         specifier: workspace:*
         version: link:../agent-runtime
@@ -3171,8 +3171,8 @@ packages:
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
 
-  '@agentclientprotocol/sdk@2.4.0':
-    resolution: {integrity: sha512-7qJ8nnyj7WesC5ve185ioTpB2/svQoeGV4HA4nLEhgDUrcmBe54/08VcXc/oL4p14tDbxxECZzdYmUYQ+4l+Wg==}
+  '@agentclientprotocol/sdk@2.12.1':
+    resolution: {integrity: sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg==}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.4.0
       zod: ^3.25.76 || ^4.0.0
@@ -17213,7 +17213,7 @@ snapshots:
     dependencies:
       zod: 3.25.76
 
-  '@agentclientprotocol/sdk@2.4.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)':
+  '@agentclientprotocol/sdk@2.12.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)':
     dependencies:
       zod: 4.6.6
     optionalDependencies:
