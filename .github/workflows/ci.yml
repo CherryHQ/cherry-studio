@@ -284,6 +284,8 @@ jobs:
             sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
           fi
       - run: pnpm check --group main --shard=${{ matrix.shard }}/2
+        env:
+          AGENT_SANDBOX_LINUX_TESTS: "1"
 
   package-test:
     runs-on: ubuntu-latest

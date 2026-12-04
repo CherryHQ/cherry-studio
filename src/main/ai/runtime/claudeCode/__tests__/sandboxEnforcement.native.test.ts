@@ -81,8 +81,8 @@ describe.runIf(isLinux)('Claude Code shell sandbox availability on Linux', () =>
     }
   })
 
-  // The CI job installs bubblewrap and socat; without this the enforcement suite would skip silently.
-  it.runIf(process.env.CI === 'true')('has a working sandbox on the CI runner', () => {
+  // Jobs that install bubblewrap and socat set this; without it the enforcement suite would skip silently.
+  it.runIf(process.env.AGENT_SANDBOX_LINUX_TESTS === '1')('has a working sandbox on the CI runner', () => {
     expect(availability).toEqual({ available: true })
   })
 })
