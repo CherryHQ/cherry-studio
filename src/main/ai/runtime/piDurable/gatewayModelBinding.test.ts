@@ -44,6 +44,7 @@ function registerGatewayModels(provider: Provider, models: Model[], authConfig?:
         name: model.name,
         capabilities: model.capabilities,
         endpointTypes: model.endpointTypes,
+        maxOutputTokens: model.maxOutputTokens,
         supportsStreaming: model.supportsStreaming,
         isEnabled: true,
         orderKey: `a${index}`
@@ -127,8 +128,10 @@ afterEach(() => {
 })
 
 it.each([
-  ['anthropic-messages', 'anthropic', '/v1/messages'],
-  ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions'],
+  ['anthropic-messages', 'anthropic', '/v1/messages', { expected: 8192 }],
+  ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { expected: undefined }],
+  ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { model: 32768, expected: 32768 }],
+  ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { call: 4096, expected: 4096 }],
   ['openai-responses', 'openai', '/v1/responses'],
   ['google-generate-content', 'google', '/v1beta/'],
   ['openai-chat-completions', 'azure', '/v1/chat/completions'],
@@ -137,7 +140,7 @@ it.each([
   ['google-generate-content', 'google-vertex', '/v1/chat/completions'],
   ['anthropic-messages', 'google-vertex-anthropic', '/v1/chat/completions'],
   ['ollama-chat', 'ollama', '/v1/chat/completions']
-] as const)('routes %s / %s through protocol objects', async (endpointType, adapterFamily, path) => {
+] as const)('routes %s / %s through %s (%j)', async (endpointType, adapterFamily, path, budget?) => {
   const provider = ProviderSchema.parse({
     isEnabled: true,
     apiKeys: [],
@@ -157,6 +160,7 @@ it.each([
     providerId: provider.id,
     name: 'Route fixture',
     apiModelId: 'wire-model',
+    maxOutputTokens: budget && 'model' in budget ? budget.model : undefined,
     capabilities: []
   })
   registerGatewayModels(
@@ -169,7 +173,8 @@ it.each([
   const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
   const reply = await binding.modelRuntime.completeSimple(
     binding.model,
-    normalizeContext({ messages: [{ role: 'user', content: 'fixture', timestamp: 1 }] })
+    normalizeContext({ messages: [{ role: 'user', content: 'fixture', timestamp: 1 }] }),
+    { maxTokens: budget && 'call' in budget ? budget.call : undefined }
   )
   expect(gateway.requests, reply.errorMessage).toHaveLength(1)
   expect(gateway.requests[0].api).toBe(
@@ -182,6 +187,15 @@ it.each([
           : 'openai-completions'
   )
   expect(gateway.requests[0].body).toMatchObject({ model: 'route-fixture:wire-model' })
+  if (budget) {
+    const body = JSON.parse(JSON.stringify(gateway.requests[0].body))
+    if (budget.expected === undefined) {
+      expect(body).not.toHaveProperty('max_tokens')
+      expect(body).not.toHaveProperty('max_completion_tokens')
+    } else {
+      expect(body.max_tokens ?? body.max_completion_tokens).toBe(budget.expected)
+    }
+  }
 })
 
 it.each(['grok-cli', 'openai-codex'])('registers %s OAuth models with internal credentials', async (providerId) => {
