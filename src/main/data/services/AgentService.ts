@@ -1293,8 +1293,8 @@ export class AgentService {
     const restoreData: Partial<AgentRow> = { deletedAt: null }
     if (launchSettings) {
       const runtime = agentProviderService.getProjectionsTx(tx, [id]).get(id)
-      if (target.type !== 'local' || !runtime || runtime.presetId !== undefined) {
-        throw DataApiErrorFactory.invalidOperation('restore agent', 'Only custom ACP launch settings can be changed')
+      if (target.type !== 'local' || !runtime) {
+        throw DataApiErrorFactory.invalidOperation('restore agent', 'Only local agent launch settings can be changed')
       }
       agentProviderService.setBindingTx(tx, id, { ...launchSettings, enabled: true })
       restoreData.updatedAt = Math.max(Date.now(), target.updatedAt + 1)

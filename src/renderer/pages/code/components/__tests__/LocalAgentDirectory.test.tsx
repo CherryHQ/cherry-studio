@@ -1024,6 +1024,56 @@ describe('local agent settings navigation', () => {
     expect(await screen.findByRole('button', { name: '卸载' })).toBeEnabled()
   })
 
+  it('restores an archived preset agent with edited launch settings via Enable', async () => {
+    let agent: AgentEntity = {
+      ...localAgent('Claude Code', {
+        presetId: 'claude',
+        nativeModel: 'saved-model',
+        executableOverride: '/test/saved-cli',
+        args: ['saved-arg'],
+        env: { SAVED: 'yes' }
+      }),
+      deletedAt: new Date().toISOString()
+    }
+    publishAgent(agent)
+    const restores: unknown[] = []
+    vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', path: '/test/cli' }] as never
+      if (route === 'ai.local_agents.check') return { ok: true, status: 'ready' } as never
+      if (route === 'ai.agent.restore') {
+        restores.push(input)
+        agent = {
+          ...agent,
+          deletedAt: undefined,
+          localRuntime: {
+            ...agent.localRuntime!,
+            enabled: true,
+            executableOverride: '/test/edited-cli',
+            args: ['edited-arg'],
+            env: { EDITED: '1' }
+          }
+        }
+        publishAgent(agent)
+        return agent
+      }
+      return { models: [] } as never
+    })
+    const user = userEvent.setup()
+    render(<LocalAgentDirectory />)
+    await user.click(await screen.findByRole('button', { name: '高级设置' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialog.getByRole('textbox', { name: /可执行程序/ }), { target: { value: '/test/edited-cli' } })
+    fireEvent.change(dialog.getByLabelText('启动参数（JSON 数组）'), { target: { value: '["edited-arg"]' } })
+    fireEvent.change(dialog.getByLabelText('环境变量（JSON 对象）'), { target: { value: '{"EDITED":"1"}' } })
+    await user.click(dialog.getByRole('button', { name: '启用此智能体' }))
+    await waitFor(() => expect(restores).toHaveLength(1))
+    expect(restores[0]).toEqual({
+      agentId: 'test-local',
+      launchSettings: { executableOverride: '/test/edited-cli', args: ['edited-arg'], env: { EDITED: '1' } }
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
   it.each([
     ['custom ACP', localAgent('My ACP', { executableOverride: '/test/custom-acp' }, 'my-acp')],
     [
