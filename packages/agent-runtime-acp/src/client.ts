@@ -146,12 +146,14 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
   async function sendPrompt(sessionId: string, prompt: PromptRequest['prompt'], metadata?: PromptRequest['_meta']) {
     const usage = beginPromptUsage?.(sessionId)
     try {
+      const promptMeta = usage?.metadata ? { ...metadata, ...usage.metadata } : metadata
       const response = await agent.request(methods.agent.session.prompt, {
         sessionId,
         prompt,
-        _meta: usage ? { ...metadata, ...usage.metadata } : metadata
+        ...(promptMeta !== undefined && { _meta: promptMeta })
       })
-      return { response, usage: readPromptUsage(response) ?? usage?.read(response) }
+      const observedUsage = usage?.read(response)
+      return { response, usage: readPromptUsage(response) ?? observedUsage }
     } finally {
       usage?.release()
     }
