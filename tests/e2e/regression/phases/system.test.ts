@@ -108,7 +108,10 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await menu(tab('Knowledge Base'), 'Open in New Window')
     child = await app.window('/windows/subWindow/', knowledgeId!)
     const detachedKnowledge = child.locator('[data-ui~="knowledge.view"]:visible')
-    await expect(detachedKnowledge.getByRole('button', { name: 'New Knowledge Base', exact: true })).toBeVisible()
+    // The detached knowledge window either shows the base navigator ("New Knowledge Base")
+    // or, on a profile without bases, the empty-state create button ("Create Knowledge Base").
+    await expect(detachedKnowledge).toBeVisible()
+    await expect(detachedKnowledge.getByRole('button', { name: /(New|Create) Knowledge Base$/ })).toBeVisible()
     await expect(child.getByRole('button', { name: 'Back to Main Window', exact: true })).toBeVisible()
     await expect(tab('Knowledge Base')).toHaveCount(0)
     await expect(tabs).toHaveCount(1)
@@ -265,7 +268,8 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
         .locator('svg')
         .filter({ has: page.locator('title', { hasText: /^Pair a phone$/ }) })
     await expect(qr()).toBeVisible()
-    await expect(settings().getByText('No devices have been paired yet.', { exact: true })).toBeVisible()
+    // The devices group is hidden while the paired-device list is empty (#26278).
+    await expect(settings().getByText('Paired devices', { exact: true })).toHaveCount(0)
 
     const createdAt = Date.now()
     await expect(settings().getByText('QR code expired', { exact: true })).toBeVisible({ timeout: 130_000 })
@@ -320,7 +324,7 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     await expect(settings().getByText('Network access is off', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Allow network access', exact: true })).toBeVisible()
     await expect(settings().getByText('Allow network access to pair devices.', { exact: true })).toBeVisible()
-    await expect(settings().getByText('No devices have been paired yet.', { exact: true })).toBeVisible()
+    await expect(settings().getByText('Paired devices', { exact: true })).toHaveCount(0)
     expect(await devices()).toEqual([])
     expect(await page.evaluate(() => window.api.preference.get('feature.api_gateway.host'))).toBe(savedHost)
     await expect(qr()).toHaveCount(0)
