@@ -15,7 +15,6 @@ import { unavailableNativeContext } from '@main/ai/runtime/types'
 
 const PRODUCT_CONTEXT_KIND = 'cherry.product-context'
 const DURABLE_STORAGE_ERROR_I18N_KEY = 'durable_storage_failed'
-const DEFAULT_WAL_AUTO_CHECKPOINT_PAGES = 1_000
 const DEFAULT_BUSY_TIMEOUT_MS = 5_000
 const REQUIRED_DURABLE_TABLES = [
   'durable_schema',
@@ -89,7 +88,9 @@ function hasDurableTargetOrSidecar(path: string): boolean {
 }
 
 function durableStorageError(message: string, cause: unknown): Error {
-  return Object.assign(new Error(message, { cause }), { i18nKey: DURABLE_STORAGE_ERROR_I18N_KEY })
+  const detail = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : ''
+  const fullMessage = detail && !message.includes(detail) ? `${message}: ${detail}` : message
+  return Object.assign(new Error(fullMessage, { cause }), { i18nKey: DURABLE_STORAGE_ERROR_I18N_KEY })
 }
 
 function matchesStoreDefect(candidate: unknown): boolean {
@@ -168,10 +169,6 @@ export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro'
         ? await openNodeSqliteDatabase(path, { mode: 'read-only' })
         : new NodeSqliteDatabase(new DatabaseSync(uri, { timeout: DEFAULT_BUSY_TIMEOUT_MS }))
     try {
-      if (mode === 'rw') {
-        await db.exec('PRAGMA synchronous = NORMAL')
-        await db.exec(`PRAGMA wal_autocheckpoint = ${DEFAULT_WAL_AUTO_CHECKPOINT_PAGES}`)
-      }
       const tables = new Set(
         (await db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name)
       )

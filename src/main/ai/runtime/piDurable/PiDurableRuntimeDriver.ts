@@ -246,6 +246,11 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       reason: opened.reason
     })
     const replacement = prepareDurableBranch(input.sessionId, input.branchHead, context.id)
+    if (replacement.id !== context.id && contexts.context(context.id).status === 'reclaimable') {
+      for (const { contextId, messageId } of messages.stagedFollowups(input.sessionId)) {
+        if (contextId === context.id) messages.markUserMessageUnsent(input.sessionId, messageId, context.id)
+      }
+    }
     const rebuilt = await this.connectBranch(input, replacement)
     if ('status' in rebuilt) throw new Error(rebuilt.reason)
     return rebuilt

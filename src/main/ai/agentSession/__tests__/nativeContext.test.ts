@@ -213,7 +213,9 @@ describe('native context storage and reconciliation', () => {
 
     const failure = await openDurableStorage(backend).catch((error: unknown) => error)
     expect(serializeError(failure)).toMatchObject({
-      message: `Could not open the work session database at "${path}"`,
+      message: expect.stringContaining(
+        `Could not open the work session database at "${path}": unable to open database file`
+      ),
       cause: expect.stringContaining('unable to open database file'),
       i18nKey: 'durable_storage_failed'
     })
@@ -234,7 +236,7 @@ describe('native context storage and reconciliation', () => {
 
       const caught = await prepareDurableRoot(intent.id).catch((error: unknown) => error)
       expect(serializeError(caught)).toMatchObject({
-        message: `Could not initialize the work session database at "${path}"`,
+        message: `Could not initialize the work session database at "${path}": native initialization failed`,
         cause: expect.stringContaining('native initialization failed'),
         i18nKey: 'durable_storage_failed'
       })

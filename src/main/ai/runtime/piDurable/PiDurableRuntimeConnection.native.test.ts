@@ -639,6 +639,10 @@ describe('desktop Pi Durable connection', () => {
     setScript([assistantReply('Recovered after missing submissions')])
     const recovered = await connect()
     expect(recovered.connection.contextId).not.toBe(first.connection.contextId)
+    expect(messages.stagedFollowups(input.sessionId)).toEqual([])
+    expect(messages.listSessionMessages(input.sessionId).items).toContainEqual(
+      expect.objectContaining({ id: staged.id, status: 'paused' })
+    )
     await recovered.connection.close()
   })
 

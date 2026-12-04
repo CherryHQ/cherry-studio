@@ -89,7 +89,7 @@ describe('durable publication and recovery filesystem handling', () => {
 
       const caught = await prepareDurableRoot(contextId).catch((err: unknown) => err)
       expect(serializeError(caught)).toMatchObject({
-        message: `Could not initialize the work session database at "${target}"`,
+        message: `Could not initialize the work session database at "${target}": ${error.message}`,
         cause: expect.stringContaining(code),
         i18nKey: 'durable_storage_failed'
       })
@@ -118,7 +118,7 @@ describe('durable publication and recovery filesystem handling', () => {
 
     const caught = await prepareDurableRoot(contextId).catch((err: unknown) => err)
     expect(serializeError(caught)).toMatchObject({
-      message: `Could not initialize the work session database at "${target}"`,
+      message: `Could not initialize the work session database at "${target}": ${initError.message}`,
       cause: expect.stringContaining('ENOSPC'),
       i18nKey: 'durable_storage_failed'
     })
@@ -141,7 +141,7 @@ describe('durable publication and recovery filesystem handling', () => {
     expect(fs.readFileSync(join(target, 'sentinel'), 'utf8')).toBe('keep me')
 
     await expect(openDurableStorage(backend)).rejects.toMatchObject({
-      message: `Could not open the work session database at "${target}"`,
+      message: expect.stringContaining(`Could not open the work session database at "${target}": `),
       i18nKey: 'durable_storage_failed'
     })
 
@@ -164,7 +164,7 @@ describe('durable publication and recovery filesystem handling', () => {
       reason: 'Durable store path is not a regular file'
     })
     await expect(openDurableStorage(backend)).rejects.toMatchObject({
-      message: `Could not open the work session database at "${target}"`,
+      message: expect.stringContaining(`Could not open the work session database at "${target}": `),
       i18nKey: 'durable_storage_failed'
     })
     expect(fs.lstatSync(target).isSymbolicLink()).toBe(true)
@@ -261,7 +261,7 @@ describe('durable publication and recovery filesystem handling', () => {
 
     const caught = await prepareDurableRoot(contextId).catch((err: unknown) => err)
     expect(serializeError(caught)).toMatchObject({
-      message: `Could not access the work session database at "${target}"`,
+      message: `Could not access the work session database at "${target}": ${error.message}`,
       cause: expect.stringContaining('EACCES'),
       i18nKey: 'durable_storage_failed'
     })
@@ -295,7 +295,7 @@ describe('durable publication and recovery filesystem handling', () => {
 
     const directFailure = await createDurableBackend(backend.id).catch((err: unknown) => err)
     expect(serializeError(directFailure)).toMatchObject({
-      message: `Could not initialize the work session database at "${target}"`,
+      message: `Could not initialize the work session database at "${target}": EEXIST: durable store path or sidecar already exists at "${target}"`,
       cause: expect.stringContaining('EEXIST'),
       i18nKey: 'durable_storage_failed'
     })
