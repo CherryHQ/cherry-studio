@@ -3026,8 +3026,10 @@
           "official": "https://router.phase.xyz/?utm_source=cherry-studio&utm_medium=catalog&utm_campaign=distribution"
         }
       },
-      "name": "Phase Router"
+      "name": "Phase Router",
+      "reportedCostCurrency": "USD",
+      "reportsActualCost": true
     }
   ],
-  "version": "f7d897ad370f6ef6"
+  "version": "46d5236850d25700"
 }

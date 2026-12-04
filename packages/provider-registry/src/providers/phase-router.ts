@@ -1,9 +1,14 @@
+import { CURRENCY } from '../schemas/enums'
 import { defineProvider } from './types'
 
 export default defineProvider({
   id: 'phase-router',
   name: 'Phase Router',
   availableInEditions: ['global'],
+  // Chat Completions usage (non-streaming, and the final streaming chunk) carries usage.cost: the USD amount
+  // charged for the call. Messages usage has no cost field, so those calls keep the locally computed price.
+  reportsActualCost: true,
+  reportedCostCurrency: CURRENCY.USD,
   defaultChatEndpoint: 'openai-chat-completions',
   endpointConfigs: {
     'anthropic-messages': {
