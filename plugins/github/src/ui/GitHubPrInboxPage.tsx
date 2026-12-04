@@ -46,6 +46,9 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
   ScrollArea,
   Separator,
   Tabs,
@@ -622,672 +625,704 @@ export function GitHubPrInboxPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-1 bg-background" data-testid="github-pr-inbox-page">
-      {/* Left pane: Account PR list */}
-      <aside className="flex w-[390px] shrink-0 flex-col border-r border-border bg-background-subtle">
-        <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-2">
-          <div className="flex items-center gap-2">
-            <h1 className="text-sm font-semibold text-foreground">{t('inbox.title')}</h1>
-            {inbox?.viewerLogin && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground">
-                <SmallAvatar login={inbox.viewerLogin} avatarUrl={inbox.viewerAvatarUrl} size={14} />
-                <span>@{inbox.viewerLogin}</span>
-              </span>
-            )}
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-7"
-            disabled={loadingList}
-            aria-label={t('common.refresh')}
-            onClick={() => void loadInbox()}>
-            <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
-          </Button>
-        </div>
-
-        {/* Search + Sort + Filter + View + State */}
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 pb-2.5">
-          <div className="relative min-w-[120px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder={t('inbox.search_placeholder')}
-              className="h-7 pl-7 text-xs"
-            />
-          </div>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
-                <ArrowDownUp className="size-3" />
-                <span>{t(SORT_LABEL_KEYS[sort])}</span>
+      <ResizablePanelGroup direction="horizontal" className="min-h-0 flex-1">
+        <ResizablePanel
+          id="github-pr-list"
+          defaultSize="440px"
+          minSize="300px"
+          maxSize="65%"
+          groupResizeBehavior="preserve-pixel-size"
+          className="flex min-h-0 min-w-0 flex-col">
+          {/* Left pane: Account PR list */}
+          <aside className="flex h-full min-h-0 flex-1 flex-col bg-background-subtle">
+            <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-2">
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm font-semibold text-foreground">{t('inbox.title')}</h1>
+                {inbox?.viewerLogin && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground">
+                    <SmallAvatar login={inbox.viewerLogin} avatarUrl={inbox.viewerAvatarUrl} size={14} />
+                    <span>@{inbox.viewerLogin}</span>
+                  </span>
+                )}
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-7"
+                disabled={loadingList}
+                aria-label={t('common.refresh')}
+                onClick={() => void loadInbox()}>
+                <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={() => setSort('updated')}>{t('inbox.sort.updated')}</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setSort('created')}>{t('inbox.sort.created')}</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setSort('comments')}>{t('inbox.sort.comments')}</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+            </div>
 
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
-                <Filter className="size-3" />
-                <span>{t(FILTER_LABEL_KEYS[filter])}</span>
+            {/* Search + Sort + Filter + View + State */}
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 pb-2.5">
+              <div className="relative min-w-[120px] flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder={t('inbox.search_placeholder')}
+                  className="h-7 pl-7 text-xs"
+                />
+              </div>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+                    <ArrowDownUp className="size-3" />
+                    <span>{t(SORT_LABEL_KEYS[sort])}</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem onSelect={() => setSort('updated')}>{t('inbox.sort.updated')}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setSort('created')}>{t('inbox.sort.created')}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setSort('comments')}>{t('inbox.sort.comments')}</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+                    <Filter className="size-3" />
+                    <span>{t(FILTER_LABEL_KEYS[filter])}</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem onSelect={() => setFilter('all')}>{t('inbox.filter.all')}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setFilter('review_requested')}>
+                    {t('inbox.category.review_requested')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setFilter('authored')}>
+                    {t('inbox.category.authored')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setFilter('assigned')}>
+                    {t('inbox.category.assigned')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setFilter('mentioned')}>
+                    {t('inbox.category.mentioned')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+                    <span>{t(STATE_FILTER_LABEL_KEYS[stateFilter])}</span>
+                    <ChevronDown className="size-3" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => setStateFilter('OPEN')}>
+                    {t('inbox.state_filter.OPEN')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setStateFilter('MERGED')}>
+                    {t('inbox.state_filter.MERGED')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setStateFilter('CLOSED')}>
+                    {t('inbox.state_filter.CLOSED')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setStateFilter('ALL')}>
+                    {t('inbox.state_filter.ALL')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs"
+                onClick={() => setViewMode((v) => (v === 'grouped' ? 'flat' : 'grouped'))}>
+                <LayoutList className="size-3" />
+                <span>{t(VIEW_LABEL_KEYS[viewMode])}</span>
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={() => setFilter('all')}>{t('inbox.filter.all')}</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setFilter('review_requested')}>
-                {t('inbox.category.review_requested')}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setFilter('authored')}>{t('inbox.category.authored')}</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setFilter('assigned')}>{t('inbox.category.assigned')}</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setFilter('mentioned')}>
-                {t('inbox.category.mentioned')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+            </div>
 
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
-                <span>{t(STATE_FILTER_LABEL_KEYS[stateFilter])}</span>
-                <ChevronDown className="size-3" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setStateFilter('OPEN')}>
-                {t('inbox.state_filter.OPEN')}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setStateFilter('MERGED')}>
-                {t('inbox.state_filter.MERGED')}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setStateFilter('CLOSED')}>
-                {t('inbox.state_filter.CLOSED')}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setStateFilter('ALL')}>{t('inbox.state_filter.ALL')}</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+            <ScrollArea className="min-h-0 flex-1">
+              <div className="space-y-2 p-2">
+                {listError && (
+                  <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+                    {listError}
+                  </div>
+                )}
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1 px-2 text-xs"
-            onClick={() => setViewMode((v) => (v === 'grouped' ? 'flat' : 'grouped'))}>
-            <LayoutList className="size-3" />
-            <span>{t(VIEW_LABEL_KEYS[viewMode])}</span>
-          </Button>
-        </div>
-
-        <ScrollArea className="min-h-0 flex-1">
-          <div className="space-y-2 p-2">
-            {listError && (
-              <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-                {listError}
+                {loadingList && !inbox ? (
+                  <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
+                    <Loader2 className="size-4 animate-spin" />
+                    <span>{t('common.loading')}</span>
+                  </div>
+                ) : (inbox?.items.length ?? 0) === 0 ? (
+                  <div className="py-12 text-center text-xs text-muted-foreground">{t('inbox.empty')}</div>
+                ) : viewMode === 'grouped' ? (
+                  groupedSections.map((section) => {
+                    const collapsed = Boolean(collapsedGroups[section.category])
+                    return (
+                      <div key={section.category} className="space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => setCollapsedGroups((prev) => ({ ...prev, [section.category]: !collapsed }))}
+                          className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs font-medium text-muted-foreground hover:text-foreground">
+                          {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                          <span>{t(CATEGORY_LABEL_KEYS[section.category])}</span>
+                          <span className="tabular-nums text-[11px]">{section.items.length}</span>
+                        </button>
+                        {!collapsed && <div className="space-y-0.5">{section.items.map(renderPrCard)}</div>}
+                      </div>
+                    )
+                  })
+                ) : (
+                  <div className="space-y-0.5">{inbox?.items.map(renderPrCard)}</div>
+                )}
+              </div>
+            </ScrollArea>
+          </aside>
+        </ResizablePanel>
+        <ResizableHandle className="cursor-col-resize" />
+        <ResizablePanel id="github-pr-detail" minSize="360px" className="flex min-h-0 min-w-0 flex-col">
+          {/* Right pane: Multi-tab PR details */}
+          <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+            {openTabs.length > 0 && (
+              <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border px-3">
+                {openTabs.map((tab) => {
+                  const isCurrent = tab.key === activeKey
+                  return (
+                    <div
+                      key={tab.key}
+                      className={`flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors ${
+                        isCurrent
+                          ? 'bg-accent font-medium text-foreground'
+                          : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
+                      }`}>
+                      <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
+                        <GitPullRequest className="size-3 text-emerald-600 dark:text-emerald-400" />
+                        <span className="font-mono">#{tab.number}</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t('common.cancel')}
+                        onClick={() => closePrTab(tab.key)}
+                        className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+                        <X className="size-3" />
+                      </button>
+                    </div>
+                  )
+                })}
               </div>
             )}
 
-            {loadingList && !inbox ? (
-              <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
+            {!activeTab ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
+                <GitPullRequest className="size-8 text-muted-foreground/50" />
+                <p>{t('inbox.select_pr_hint')}</p>
+              </div>
+            ) : !activeDetail && loadingDetailKey === activeTab.key ? (
+              <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" />
                 <span>{t('common.loading')}</span>
               </div>
-            ) : (inbox?.items.length ?? 0) === 0 ? (
-              <div className="py-12 text-center text-xs text-muted-foreground">{t('inbox.empty')}</div>
-            ) : viewMode === 'grouped' ? (
-              groupedSections.map((section) => {
-                const collapsed = Boolean(collapsedGroups[section.category])
-                return (
-                  <div key={section.category} className="space-y-1">
+            ) : !activeDetail ? (
+              <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
+                {t('inbox.detail_unavailable')}
+              </div>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col">
+                {/* PR Header */}
+                <div className="space-y-2.5 border-b border-border px-6 py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => setCollapsedGroups((prev) => ({ ...prev, [section.category]: !collapsed }))}
-                      className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs font-medium text-muted-foreground hover:text-foreground">
-                      {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-                      <span>{t(CATEGORY_LABEL_KEYS[section.category])}</span>
-                      <span className="tabular-nums text-[11px]">{section.items.length}</span>
+                      onClick={() => openExternalUrl(activeDetail.url)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
+                      <span>
+                        {activeDetail.nameWithOwner} #{activeDetail.number}
+                      </span>
+                      <ExternalLink className="size-3" />
                     </button>
-                    {!collapsed && <div className="space-y-0.5">{section.items.map(renderPrCard)}</div>}
-                  </div>
-                )
-              })
-            ) : (
-              <div className="space-y-0.5">{inbox?.items.map(renderPrCard)}</div>
-            )}
-          </div>
-        </ScrollArea>
-      </aside>
 
-      {/* Right pane: Multi-tab PR details */}
-      <main className="flex min-w-0 flex-1 flex-col bg-background">
-        {openTabs.length > 0 && (
-          <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border px-3">
-            {openTabs.map((tab) => {
-              const isCurrent = tab.key === activeKey
-              return (
-                <div
-                  key={tab.key}
-                  className={`flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors ${
-                    isCurrent
-                      ? 'bg-accent font-medium text-foreground'
-                      : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
-                  }`}>
-                  <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
-                    <GitPullRequest className="size-3 text-emerald-600 dark:text-emerald-400" />
-                    <span className="font-mono">#{tab.number}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={t('common.cancel')}
-                    onClick={() => closePrTab(tab.key)}
-                    className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-                    <X className="size-3" />
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-        )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {activeDetail.state === 'OPEN' && (
+                        <>
+                          <Popover open={reviewPopoverOpen} onOpenChange={setReviewPopoverOpen}>
+                            <PopoverTrigger asChild>
+                              <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
+                                <ShieldCheck className="size-3.5" />
+                                <span>{t('pr.review.button')}</span>
+                              </Button>
+                            </PopoverTrigger>
+                            <PopoverContent align="end" className="w-80 space-y-2.5 p-3">
+                              <div className="text-xs font-medium text-foreground">{t('pr.review.title')}</div>
+                              <Textarea.Input
+                                rows={3}
+                                value={reviewBody}
+                                onChange={(e) => setReviewBody(e.target.value)}
+                                placeholder={t('pr.review.placeholder')}
+                              />
+                              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={submitting || !reviewBody.trim()}
+                                  onClick={() => void handleSubmitReview('COMMENT')}>
+                                  {t('pr.review.comment')}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="destructive"
+                                  disabled={submitting || !reviewBody.trim()}
+                                  onClick={() => void handleSubmitReview('REQUEST_CHANGES')}>
+                                  {t('pr.review.request_changes')}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={submitting}
+                                  onClick={() => void handleSubmitReview('APPROVE')}>
+                                  {t('pr.review.approve')}
+                                </Button>
+                              </div>
+                            </PopoverContent>
+                          </Popover>
 
-        {!activeTab ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
-            <GitPullRequest className="size-8 text-muted-foreground/50" />
-            <p>{t('inbox.select_pr_hint')}</p>
-          </div>
-        ) : !activeDetail && loadingDetailKey === activeTab.key ? (
-          <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />
-            <span>{t('common.loading')}</span>
-          </div>
-        ) : !activeDetail ? (
-          <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
-            {t('inbox.detail_unavailable')}
-          </div>
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col">
-            {/* PR Header */}
-            <div className="space-y-2.5 border-b border-border px-6 py-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => openExternalUrl(activeDetail.url)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
-                  <span>
-                    {activeDetail.nameWithOwner} #{activeDetail.number}
-                  </span>
-                  <ExternalLink className="size-3" />
-                </button>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {activeDetail.state === 'OPEN' && (
-                    <>
-                      <Popover open={reviewPopoverOpen} onOpenChange={setReviewPopoverOpen}>
-                        <PopoverTrigger asChild>
-                          <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
-                            <ShieldCheck className="size-3.5" />
-                            <span>{t('pr.review.button')}</span>
-                          </Button>
-                        </PopoverTrigger>
-                        <PopoverContent align="end" className="w-80 space-y-2.5 p-3">
-                          <div className="text-xs font-medium text-foreground">{t('pr.review.title')}</div>
-                          <Textarea.Input
-                            rows={3}
-                            value={reviewBody}
-                            onChange={(e) => setReviewBody(e.target.value)}
-                            placeholder={t('pr.review.placeholder')}
-                          />
-                          <div className="flex flex-wrap items-center justify-end gap-1.5">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={submitting || !reviewBody.trim()}
-                              onClick={() => void handleSubmitReview('COMMENT')}>
-                              {t('pr.review.comment')}
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="destructive"
-                              disabled={submitting || !reviewBody.trim()}
-                              onClick={() => void handleSubmitReview('REQUEST_CHANGES')}>
-                              {t('pr.review.request_changes')}
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={submitting}
-                              onClick={() => void handleSubmitReview('APPROVE')}>
-                              {t('pr.review.approve')}
-                            </Button>
-                          </div>
-                        </PopoverContent>
-                      </Popover>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={submitting || Boolean(mergeBlockReason)}
+                                title={mergeBlockReason ?? undefined}
+                                className="h-7 gap-1.5 text-xs">
+                                <GitMerge className="size-3.5" />
+                                <span>{t('pr.merge.button')}</span>
+                                <ChevronDown className="size-3" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-56">
+                              <div className="px-2 py-1.5">
+                                <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                                  <Checkbox
+                                    checked={deleteBranchOnMerge}
+                                    onCheckedChange={(checked) => setDeleteBranchOnMerge(Boolean(checked))}
+                                  />
+                                  <span>{t('pr.merge.delete_branch')}</span>
+                                </label>
+                              </div>
+                              <Separator />
+                              <DropdownMenuItem onSelect={() => setPendingMergeMethod('squash')}>
+                                {t('pr.merge.squash')}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => setPendingMergeMethod('merge')}>
+                                {t('pr.merge.merge')}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => setPendingMergeMethod('rebase')}>
+                                {t('pr.merge.rebase')}
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </>
+                      )}
 
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={submitting || Boolean(mergeBlockReason)}
-                            title={mergeBlockReason ?? undefined}
-                            className="h-7 gap-1.5 text-xs">
-                            <GitMerge className="size-3.5" />
-                            <span>{t('pr.merge.button')}</span>
+                          <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
+                            <GitBranch className="size-3.5" />
+                            <span>{t('inbox.checkout')}</span>
                             <ChevronDown className="size-3" />
                           </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-56">
-                          <div className="px-2 py-1.5">
-                            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                              <Checkbox
-                                checked={deleteBranchOnMerge}
-                                onCheckedChange={(checked) => setDeleteBranchOnMerge(Boolean(checked))}
-                              />
-                              <span>{t('pr.merge.delete_branch')}</span>
-                            </label>
-                          </div>
-                          <Separator />
-                          <DropdownMenuItem onSelect={() => setPendingMergeMethod('squash')}>
-                            {t('pr.merge.squash')}
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem onSelect={() => void copyText(`gh pr checkout ${activeDetail.number}`)}>
+                            {t('inbox.copy_checkout_cmd')}
                           </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => setPendingMergeMethod('merge')}>
-                            {t('pr.merge.merge')}
+                          <DropdownMenuItem onSelect={() => void copyText(activeDetail.url)}>
+                            {t('inbox.copy_pr_url')}
                           </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => setPendingMergeMethod('rebase')}>
-                            {t('pr.merge.rebase')}
+                          <DropdownMenuItem onSelect={() => openExternalUrl(activeDetail.url)}>
+                            {t('pr.open_in_browser')}
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
-                    </>
-                  )}
 
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
-                        <GitBranch className="size-3.5" />
-                        <span>{t('inbox.checkout')}</span>
-                        <ChevronDown className="size-3" />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-7"
+                        aria-label={t('common.refresh')}
+                        onClick={() => void loadDetail(activeTab, true)}>
+                        <RefreshCw
+                          className={loadingDetailKey === activeTab.key ? 'size-3.5 animate-spin' : 'size-3.5'}
+                        />
                       </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => void copyText(`gh pr checkout ${activeDetail.number}`)}>
-                        {t('inbox.copy_checkout_cmd')}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => void copyText(activeDetail.url)}>
-                        {t('inbox.copy_pr_url')}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => openExternalUrl(activeDetail.url)}>
-                        {t('pr.open_in_browser')}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="size-7"
-                    aria-label={t('common.refresh')}
-                    onClick={() => void loadDetail(activeTab, true)}>
-                    <RefreshCw className={loadingDetailKey === activeTab.key ? 'size-3.5 animate-spin' : 'size-3.5'} />
-                  </Button>
-                </div>
-              </div>
-
-              <h2 className="text-base font-semibold leading-snug text-foreground">{activeDetail.title}</h2>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                <div className="flex items-center gap-2">
-                  <SmallAvatar login={activeDetail.author} avatarUrl={activeDetail.authorAvatarUrl} size={18} />
-                  <span className="font-medium text-foreground">{activeDetail.author}</span>
-                  <span>{t('inbox.updated_at', { time: formatRelativeTime(activeDetail.updatedAt, t) })}</span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => void copyText(`gh pr checkout ${activeDetail.number}`)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground">
-                  <span>gh pr checkout {activeDetail.number}</span>
-                  {copiedCheckout ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-1.5 text-muted-foreground">
-                  <Badge variant="outline" className="font-mono text-[11px]">
-                    {activeDetail.baseRefName}
-                  </Badge>
-                  <ArrowLeft className="size-3" />
-                  <Badge variant="outline" className="font-mono text-[11px]">
-                    {activeDetail.headRefName}
-                  </Badge>
-                  {mergeBlockReason && (
-                    <span className="ml-2 text-[11px] text-amber-600 dark:text-amber-400">{mergeBlockReason}</span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 text-xs tabular-nums">
-                  <span className="text-muted-foreground">
-                    {t('pr.changed_files', { count: activeDetail.changedFiles })}
-                  </span>
-                  <span className="font-mono text-emerald-600 dark:text-emerald-400">+{activeDetail.additions}</span>
-                  <span className="font-mono text-destructive">−{activeDetail.deletions}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* 3 Tabs: Overview / Activity / Code */}
-            <Tabs
-              value={detailTab}
-              onValueChange={(v) => setDetailTab(v as 'overview' | 'activity' | 'code')}
-              className="flex min-h-0 flex-1 flex-col">
-              <div className="flex items-center justify-between border-b border-border px-6 py-2">
-                <TabsList className="grid w-fit grid-cols-3">
-                  <TabsTrigger value="overview" className="px-3 text-xs">
-                    {t('pr.tabs.overview')}
-                  </TabsTrigger>
-                  <TabsTrigger value="activity" className="gap-1 px-3 text-xs">
-                    <span>{t('inbox.tabs.activity')}</span>
-                    <span className="text-[10px] text-muted-foreground">
-                      ({activeDetail.comments.length + activeDetail.reviewThreads.length})
-                    </span>
-                  </TabsTrigger>
-                  <TabsTrigger value="code" className="gap-1 px-3 text-xs">
-                    <span>{t('inbox.tabs.code')}</span>
-                    <span className="text-[10px] text-muted-foreground">({activeDetail.changedFiles})</span>
-                  </TabsTrigger>
-                </TabsList>
-
-                {activeDetail.checks.length > 0 && (
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-                    <span>
-                      {t('inbox.checks_passed_summary', {
-                        passed: activeDetail.checks.filter((c) => c.normalizedState === 'SUCCESS').length,
-                        total: activeDetail.checks.length
-                      })}
-                    </span>
+                    </div>
                   </div>
-                )}
-              </div>
 
-              <ScrollArea className="min-h-0 flex-1">
-                <div className="p-6">
-                  <TabsContent value="overview" className="m-0 space-y-5">
-                    {/* Metadata grid */}
-                    <div className="grid grid-cols-[96px_1fr] items-center gap-y-2.5 text-xs">
-                      <span className="text-muted-foreground">{t('pr.overview.reviews_heading')}</span>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {activeDetail.reviewers.length === 0 ? (
-                          <span className="text-muted-foreground">{t('inbox.none')}</span>
-                        ) : (
-                          activeDetail.reviewers.map((rev) => (
-                            <span
-                              key={rev.login}
-                              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs">
-                              <SmallAvatar login={rev.login} avatarUrl={rev.avatarUrl} size={16} />
-                              <span>{rev.login}</span>
-                              {rev.state && <span className="text-[10px] text-muted-foreground">{rev.state}</span>}
-                            </span>
-                          ))
-                        )}
-                      </div>
+                  <h2 className="text-base font-semibold leading-snug text-foreground">{activeDetail.title}</h2>
 
-                      <span className="text-muted-foreground">{t('inbox.labels')}</span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {activeDetail.labels.length === 0 ? (
-                          <span className="text-muted-foreground">{t('inbox.none')}</span>
-                        ) : (
-                          activeDetail.labels.map((label) => (
-                            <Badge key={label.name} variant="secondary" className="text-[11px]">
-                              {label.name}
-                            </Badge>
-                          ))
-                        )}
-                      </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <div className="flex items-center gap-2">
+                      <SmallAvatar login={activeDetail.author} avatarUrl={activeDetail.authorAvatarUrl} size={18} />
+                      <span className="font-medium text-foreground">{activeDetail.author}</span>
+                      <span>{t('inbox.updated_at', { time: formatRelativeTime(activeDetail.updatedAt, t) })}</span>
                     </div>
 
-                    <Separator />
+                    <button
+                      type="button"
+                      onClick={() => void copyText(`gh pr checkout ${activeDetail.number}`)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground">
+                      <span>gh pr checkout {activeDetail.number}</span>
+                      {copiedCheckout ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
+                    </button>
+                  </div>
 
-                    {/* PR Description */}
-                    <div className="rounded-lg border border-border bg-card p-4">
-                      {activeDetail.body.trim() ? (
-                        <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-xs leading-relaxed text-foreground">
-                          {activeDetail.body}
-                        </div>
-                      ) : (
-                        <div className="text-xs italic text-muted-foreground">{t('pr.overview.empty_body')}</div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                      <Badge variant="outline" className="font-mono text-[11px]">
+                        {activeDetail.baseRefName}
+                      </Badge>
+                      <ArrowLeft className="size-3" />
+                      <Badge variant="outline" className="font-mono text-[11px]">
+                        {activeDetail.headRefName}
+                      </Badge>
+                      {mergeBlockReason && (
+                        <span className="ml-2 text-[11px] text-amber-600 dark:text-amber-400">{mergeBlockReason}</span>
                       )}
                     </div>
 
-                    {/* Checks Summary */}
+                    <div className="flex items-center gap-2 text-xs tabular-nums">
+                      <span className="text-muted-foreground">
+                        {t('pr.changed_files', { count: activeDetail.changedFiles })}
+                      </span>
+                      <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                        +{activeDetail.additions}
+                      </span>
+                      <span className="font-mono text-destructive">−{activeDetail.deletions}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3 Tabs: Overview / Activity / Code */}
+                <Tabs
+                  value={detailTab}
+                  onValueChange={(v) => setDetailTab(v as 'overview' | 'activity' | 'code')}
+                  className="flex min-h-0 flex-1 flex-col">
+                  <div className="flex items-center justify-between border-b border-border px-6 py-2">
+                    <TabsList className="grid w-fit grid-cols-3">
+                      <TabsTrigger value="overview" className="px-3 text-xs">
+                        {t('pr.tabs.overview')}
+                      </TabsTrigger>
+                      <TabsTrigger value="activity" className="gap-1 px-3 text-xs">
+                        <span>{t('inbox.tabs.activity')}</span>
+                        <span className="text-[10px] text-muted-foreground">
+                          ({activeDetail.comments.length + activeDetail.reviewThreads.length})
+                        </span>
+                      </TabsTrigger>
+                      <TabsTrigger value="code" className="gap-1 px-3 text-xs">
+                        <span>{t('inbox.tabs.code')}</span>
+                        <span className="text-[10px] text-muted-foreground">({activeDetail.changedFiles})</span>
+                      </TabsTrigger>
+                    </TabsList>
+
                     {activeDetail.checks.length > 0 && (
-                      <div className="space-y-2">
-                        <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                          {t('pr.tabs.checks')} ({activeDetail.checks.length})
-                        </h3>
-                        <div className="divide-y divide-border rounded-lg border border-border bg-card">
-                          {activeDetail.checks.map((check) => (
-                            <div key={check.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
-                              <div className="flex min-w-0 items-center gap-2">
-                                {check.normalizedState === 'SUCCESS' ? (
-                                  <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                                ) : check.normalizedState === 'FAILURE' ? (
-                                  <XCircle className="size-3.5 shrink-0 text-destructive" />
-                                ) : check.normalizedState === 'PENDING' ? (
-                                  <Loader2 className="size-3.5 shrink-0 animate-spin text-amber-500" />
-                                ) : (
-                                  <MinusCircle className="size-3.5 shrink-0 text-muted-foreground" />
-                                )}
-                                <span className="truncate font-medium text-foreground">{check.name}</span>
-                              </div>
-                              {check.detailsUrl && (
-                                <button
-                                  type="button"
-                                  onClick={() => openExternalUrl(check.detailsUrl!)}
-                                  className="shrink-0 text-muted-foreground hover:text-foreground">
-                                  <ExternalLink className="size-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
+                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span>
+                          {t('inbox.checks_passed_summary', {
+                            passed: activeDetail.checks.filter((c) => c.normalizedState === 'SUCCESS').length,
+                            total: activeDetail.checks.length
+                          })}
+                        </span>
                       </div>
                     )}
-                  </TabsContent>
+                  </div>
 
-                  <TabsContent value="activity" className="m-0 space-y-5">
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                          {t('pr.overview.reviews_heading')} ({activeDetail.reviewThreads.length})
-                        </h3>
-                        <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-                          <Checkbox
-                            checked={showResolvedThreads}
-                            onCheckedChange={(checked) => setShowResolvedThreads(Boolean(checked))}
-                          />
-                          <span>{t('pr.reviews.show_resolved')}</span>
-                        </label>
-                      </div>
+                  <ScrollArea className="min-h-0 flex-1">
+                    <div className="p-6">
+                      <TabsContent value="overview" className="m-0 space-y-5">
+                        {/* Metadata grid */}
+                        <div className="grid grid-cols-[96px_1fr] items-start gap-x-2 gap-y-2.5 text-xs">
+                          <span className="inline-flex min-h-6 items-center text-muted-foreground">
+                            {t('pr.overview.reviews_heading')}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {activeDetail.reviewers.length === 0 ? (
+                              <span className="text-muted-foreground">{t('inbox.none')}</span>
+                            ) : (
+                              activeDetail.reviewers.map((rev) => (
+                                <span
+                                  key={rev.login}
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs">
+                                  <SmallAvatar login={rev.login} avatarUrl={rev.avatarUrl} size={16} />
+                                  <span>{rev.login}</span>
+                                  {rev.state && <span className="text-[10px] text-muted-foreground">{rev.state}</span>}
+                                </span>
+                              ))
+                            )}
+                          </div>
 
-                      {visibleThreads.length === 0 ? (
-                        <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                          {t('pr.reviews.empty')}
+                          <span className="inline-flex min-h-6 items-center text-muted-foreground">
+                            {t('inbox.labels')}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {activeDetail.labels.length === 0 ? (
+                              <span className="text-muted-foreground">{t('inbox.none')}</span>
+                            ) : (
+                              activeDetail.labels.map((label) => (
+                                <Badge key={label.name} variant="secondary" className="text-[11px]">
+                                  {label.name}
+                                </Badge>
+                              ))
+                            )}
+                          </div>
                         </div>
-                      ) : (
-                        visibleThreads.map((thread) => (
-                          <div
-                            key={thread.id}
-                            className="space-y-2.5 rounded-lg border border-border bg-card p-3.5 text-xs">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 font-mono text-foreground">
-                                <FileCode2 className="size-3.5 text-muted-foreground" />
-                                <span>{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
-                              </span>
+
+                        <Separator />
+
+                        {/* PR Description */}
+                        <div className="rounded-lg border border-border bg-card p-4">
+                          {activeDetail.body.trim() ? (
+                            <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-xs leading-relaxed text-foreground">
+                              {activeDetail.body}
+                            </div>
+                          ) : (
+                            <div className="text-xs italic text-muted-foreground">{t('pr.overview.empty_body')}</div>
+                          )}
+                        </div>
+
+                        {/* Checks Summary */}
+                        {activeDetail.checks.length > 0 && (
+                          <div className="space-y-2">
+                            <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                              {t('pr.tabs.checks')} ({activeDetail.checks.length})
+                            </h3>
+                            <div className="divide-y divide-border rounded-lg border border-border bg-card">
+                              {activeDetail.checks.map((check) => (
+                                <div
+                                  key={check.id}
+                                  className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    {check.normalizedState === 'SUCCESS' ? (
+                                      <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                    ) : check.normalizedState === 'FAILURE' ? (
+                                      <XCircle className="size-3.5 shrink-0 text-destructive" />
+                                    ) : check.normalizedState === 'PENDING' ? (
+                                      <Loader2 className="size-3.5 shrink-0 animate-spin text-amber-500" />
+                                    ) : (
+                                      <MinusCircle className="size-3.5 shrink-0 text-muted-foreground" />
+                                    )}
+                                    <span className="truncate font-medium text-foreground">{check.name}</span>
+                                  </div>
+                                  {check.detailsUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openExternalUrl(check.detailsUrl!)}
+                                      className="shrink-0 text-muted-foreground hover:text-foreground">
+                                      <ExternalLink className="size-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </TabsContent>
+
+                      <TabsContent value="activity" className="m-0 space-y-5">
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                              {t('pr.overview.reviews_heading')} ({activeDetail.reviewThreads.length})
+                            </h3>
+                            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                              <Checkbox
+                                checked={showResolvedThreads}
+                                onCheckedChange={(checked) => setShowResolvedThreads(Boolean(checked))}
+                              />
+                              <span>{t('pr.reviews.show_resolved')}</span>
+                            </label>
+                          </div>
+
+                          {visibleThreads.length === 0 ? (
+                            <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                              {t('pr.reviews.empty')}
+                            </div>
+                          ) : (
+                            visibleThreads.map((thread) => (
+                              <div
+                                key={thread.id}
+                                className="space-y-2.5 rounded-lg border border-border bg-card p-3.5 text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 font-mono text-foreground">
+                                    <FileCode2 className="size-3.5 text-muted-foreground" />
+                                    <span>{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
+                                  </span>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={submitting}
+                                    className="h-6 px-2 text-[11px]"
+                                    onClick={() => void handleResolveThread(thread)}>
+                                    {thread.isResolved ? t('pr.reviews.unresolve') : t('pr.reviews.resolve')}
+                                  </Button>
+                                </div>
+
+                                {thread.comments[0]?.diffHunk && (
+                                  <pre className="max-h-36 overflow-auto rounded bg-muted/60 p-2 font-mono text-[11px] text-muted-foreground">
+                                    {thread.comments[0].diffHunk}
+                                  </pre>
+                                )}
+
+                                {thread.comments.map((comment) => (
+                                  <div key={comment.id} className="rounded bg-muted/40 px-2.5 py-2">
+                                    <div className="font-medium text-foreground">@{comment.author}</div>
+                                    <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">
+                                      {comment.body}
+                                    </p>
+                                  </div>
+                                ))}
+
+                                <div className="flex items-center gap-1.5 pt-1">
+                                  <Input
+                                    className="h-7 text-xs"
+                                    value={replyDrafts[thread.id] ?? ''}
+                                    onChange={(e) =>
+                                      setReplyDrafts((prev) => ({ ...prev, [thread.id]: e.target.value }))
+                                    }
+                                    placeholder={t('pr.reviews.reply_placeholder')}
+                                  />
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 shrink-0"
+                                    disabled={submitting || !replyDrafts[thread.id]?.trim()}
+                                    onClick={() => void handleReplyThread(thread.id)}>
+                                    {t('pr.reviews.reply')}
+                                  </Button>
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+
+                        <Separator />
+
+                        <div className="space-y-3">
+                          <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                            {t('pr.overview.comments_heading')} ({activeDetail.comments.length})
+                          </h3>
+
+                          {activeDetail.comments.length === 0 ? (
+                            <div className="text-xs text-muted-foreground">{t('pr.overview.no_comments')}</div>
+                          ) : (
+                            activeDetail.comments.map((c) => (
+                              <div key={c.id} className="rounded-lg border border-border bg-card p-3 text-xs">
+                                <div className="mb-1 flex items-center justify-between text-muted-foreground">
+                                  <span className="font-medium text-foreground">@{c.author}</span>
+                                  <span className="text-[11px]">{formatRelativeTime(c.createdAt, t)}</span>
+                                </div>
+                                <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">{c.body}</p>
+                              </div>
+                            ))
+                          )}
+
+                          <div className="space-y-2 pt-2">
+                            <Textarea.Input
+                              rows={3}
+                              value={newComment}
+                              onChange={(e) => setNewComment(e.target.value)}
+                              placeholder={t('pr.overview.add_comment_placeholder')}
+                            />
+                            <div className="flex justify-end">
                               <Button
                                 type="button"
-                                variant="ghost"
                                 size="sm"
-                                disabled={submitting}
-                                className="h-6 px-2 text-[11px]"
-                                onClick={() => void handleResolveThread(thread)}>
-                                {thread.isResolved ? t('pr.reviews.unresolve') : t('pr.reviews.resolve')}
+                                disabled={submitting || !newComment.trim()}
+                                onClick={() => void handleAddComment()}>
+                                <MessageSquare className="size-3.5" />
+                                <span>{t('pr.overview.post_comment')}</span>
                               </Button>
                             </div>
+                          </div>
+                        </div>
+                      </TabsContent>
 
-                            {thread.comments[0]?.diffHunk && (
-                              <pre className="max-h-36 overflow-auto rounded bg-muted/60 p-2 font-mono text-[11px] text-muted-foreground">
-                                {thread.comments[0].diffHunk}
-                              </pre>
+                      <TabsContent value="code" className="m-0 space-y-4">
+                        {loadingDiffKey === activeTab.key ? (
+                          <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
+                            <Loader2 className="size-4 animate-spin" />
+                            <span>{t('common.loading')}</span>
+                          </div>
+                        ) : (
+                          <>
+                            {activeDiff?.truncated && (
+                              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                                {t('inbox.diff_truncated')}
+                              </div>
                             )}
 
-                            {thread.comments.map((comment) => (
-                              <div key={comment.id} className="rounded bg-muted/40 px-2.5 py-2">
-                                <div className="font-medium text-foreground">@{comment.author}</div>
-                                <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">
-                                  {comment.body}
-                                </p>
+                            {activeDetail.files.length > 0 && (
+                              <div className="divide-y divide-border rounded-lg border border-border bg-card">
+                                {activeDetail.files.map((file) => (
+                                  <div
+                                    key={file.path}
+                                    className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
+                                    <span className="truncate font-mono text-foreground">{file.path}</span>
+                                    <span className="shrink-0 font-mono tabular-nums">
+                                      <span className="text-emerald-600 dark:text-emerald-400">+{file.additions}</span>{' '}
+                                      <span className="text-destructive">−{file.deletions}</span>
+                                    </span>
+                                  </div>
+                                ))}
                               </div>
-                            ))}
+                            )}
 
-                            <div className="flex items-center gap-1.5 pt-1">
-                              <Input
-                                className="h-7 text-xs"
-                                value={replyDrafts[thread.id] ?? ''}
-                                onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [thread.id]: e.target.value }))}
-                                placeholder={t('pr.reviews.reply_placeholder')}
-                              />
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="h-7 shrink-0"
-                                disabled={submitting || !replyDrafts[thread.id]?.trim()}
-                                onClick={() => void handleReplyThread(thread.id)}>
-                                {t('pr.reviews.reply')}
-                              </Button>
-                            </div>
-                          </div>
-                        ))
-                      )}
+                            {parsedDiffFiles.length === 0 ? (
+                              <div className="text-center text-xs text-muted-foreground">{t('inbox.no_diff')}</div>
+                            ) : (
+                              parsedDiffFiles.map((file) => (
+                                <div
+                                  key={file.path}
+                                  className="overflow-hidden rounded-lg border border-border bg-card">
+                                  <div className="border-b border-border bg-muted/50 px-3 py-2 font-mono text-xs font-medium text-foreground">
+                                    {file.path}
+                                  </div>
+                                  <pre className="overflow-x-auto p-3 font-mono text-[11px] leading-relaxed">
+                                    {file.patch.split('\n').map((line, index) => {
+                                      const cls =
+                                        line.startsWith('+') && !line.startsWith('+++')
+                                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                          : line.startsWith('-') && !line.startsWith('---')
+                                            ? 'bg-destructive/10 text-destructive'
+                                            : line.startsWith('@@')
+                                              ? 'text-muted-foreground bg-muted/40'
+                                              : 'text-foreground'
+                                      return (
+                                        <div key={index} className={`whitespace-pre px-1 ${cls}`}>
+                                          {line || ' '}
+                                        </div>
+                                      )
+                                    })}
+                                  </pre>
+                                </div>
+                              ))
+                            )}
+                          </>
+                        )}
+                      </TabsContent>
                     </div>
-
-                    <Separator />
-
-                    <div className="space-y-3">
-                      <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                        {t('pr.overview.comments_heading')} ({activeDetail.comments.length})
-                      </h3>
-
-                      {activeDetail.comments.length === 0 ? (
-                        <div className="text-xs text-muted-foreground">{t('pr.overview.no_comments')}</div>
-                      ) : (
-                        activeDetail.comments.map((c) => (
-                          <div key={c.id} className="rounded-lg border border-border bg-card p-3 text-xs">
-                            <div className="mb-1 flex items-center justify-between text-muted-foreground">
-                              <span className="font-medium text-foreground">@{c.author}</span>
-                              <span className="text-[11px]">{formatRelativeTime(c.createdAt, t)}</span>
-                            </div>
-                            <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">{c.body}</p>
-                          </div>
-                        ))
-                      )}
-
-                      <div className="space-y-2 pt-2">
-                        <Textarea.Input
-                          rows={3}
-                          value={newComment}
-                          onChange={(e) => setNewComment(e.target.value)}
-                          placeholder={t('pr.overview.add_comment_placeholder')}
-                        />
-                        <div className="flex justify-end">
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={submitting || !newComment.trim()}
-                            onClick={() => void handleAddComment()}>
-                            <MessageSquare className="size-3.5" />
-                            <span>{t('pr.overview.post_comment')}</span>
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  </TabsContent>
-
-                  <TabsContent value="code" className="m-0 space-y-4">
-                    {loadingDiffKey === activeTab.key ? (
-                      <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
-                        <Loader2 className="size-4 animate-spin" />
-                        <span>{t('common.loading')}</span>
-                      </div>
-                    ) : (
-                      <>
-                        {activeDiff?.truncated && (
-                          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-                            {t('inbox.diff_truncated')}
-                          </div>
-                        )}
-
-                        {activeDetail.files.length > 0 && (
-                          <div className="divide-y divide-border rounded-lg border border-border bg-card">
-                            {activeDetail.files.map((file) => (
-                              <div
-                                key={file.path}
-                                className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
-                                <span className="truncate font-mono text-foreground">{file.path}</span>
-                                <span className="shrink-0 font-mono tabular-nums">
-                                  <span className="text-emerald-600 dark:text-emerald-400">+{file.additions}</span>{' '}
-                                  <span className="text-destructive">−{file.deletions}</span>
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        {parsedDiffFiles.length === 0 ? (
-                          <div className="text-center text-xs text-muted-foreground">{t('inbox.no_diff')}</div>
-                        ) : (
-                          parsedDiffFiles.map((file) => (
-                            <div key={file.path} className="overflow-hidden rounded-lg border border-border bg-card">
-                              <div className="border-b border-border bg-muted/50 px-3 py-2 font-mono text-xs font-medium text-foreground">
-                                {file.path}
-                              </div>
-                              <pre className="overflow-x-auto p-3 font-mono text-[11px] leading-relaxed">
-                                {file.patch.split('\n').map((line, index) => {
-                                  const cls =
-                                    line.startsWith('+') && !line.startsWith('+++')
-                                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                                      : line.startsWith('-') && !line.startsWith('---')
-                                        ? 'bg-destructive/10 text-destructive'
-                                        : line.startsWith('@@')
-                                          ? 'text-muted-foreground bg-muted/40'
-                                          : 'text-foreground'
-                                  return (
-                                    <div key={index} className={`whitespace-pre px-1 ${cls}`}>
-                                      {line || ' '}
-                                    </div>
-                                  )
-                                })}
-                              </pre>
-                            </div>
-                          ))
-                        )}
-                      </>
-                    )}
-                  </TabsContent>
-                </div>
-              </ScrollArea>
-            </Tabs>
-          </div>
-        )}
-      </main>
+                  </ScrollArea>
+                </Tabs>
+              </div>
+            )}
+          </main>
+        </ResizablePanel>
+      </ResizablePanelGroup>
 
       <Dialog
         open={pendingMergeMethod !== null}
