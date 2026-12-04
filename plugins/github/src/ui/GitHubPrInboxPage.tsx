@@ -165,7 +165,7 @@ function ReviewDecisionGlyph({ decision }: { readonly decision: AccountPullReque
   return null
 }
 
-const CATEGORY_ORDER: readonly AccountPrCategory[] = ['review_requested', 'authored', 'assigned', 'mentioned']
+const CATEGORY_ORDER: readonly AccountPrCategory[] = ['review_requested', 'authored', 'assigned', 'mentioned', 'other']
 
 const SORT_LABEL_KEYS: Record<AccountPrSort, string> = {
   updated: 'inbox.sort.updated',
@@ -177,7 +177,20 @@ const CATEGORY_LABEL_KEYS: Record<AccountPrCategory, string> = {
   review_requested: 'inbox.category.review_requested',
   authored: 'inbox.category.authored',
   assigned: 'inbox.category.assigned',
-  mentioned: 'inbox.category.mentioned'
+  mentioned: 'inbox.category.mentioned',
+  other: 'inbox.category.other'
+}
+
+function mergeKnownRepos(prev: readonly string[], data: AccountPullRequestInbox): readonly string[] {
+  const nextSet = new Set(prev)
+  let changed = false
+  for (const repo of [...(data.repositories ?? []), ...data.items.map((item) => item.nameWithOwner)]) {
+    if (repo && !nextSet.has(repo)) {
+      nextSet.add(repo)
+      changed = true
+    }
+  }
+  return changed ? [...nextSet] : prev
 }
 
 const VIEW_LABEL_KEYS: Record<'grouped' | 'flat', string> = {
@@ -208,6 +221,7 @@ export function GitHubPrInboxPage() {
   const [stateFilter, setStateFilter] = useState<AccountPrStateFilter>('OPEN')
   const [sort, setSort] = useState<AccountPrSort>('updated')
   const [clientFilters, setClientFilters] = useState<PrClientFilters>(DEFAULT_PR_CLIENT_FILTERS)
+  const [knownRepos, setKnownRepos] = useState<readonly string[]>([])
   const [viewMode, setViewMode] = useState<'grouped' | 'flat'>('grouped')
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
 
@@ -256,6 +270,12 @@ export function GitHubPrInboxPage() {
         filter,
         state: stateFilter,
         sort,
+        repo: clientFilters.repo,
+        author: clientFilters.author,
+        labels: clientFilters.labels,
+        draft: clientFilters.draft,
+        review: clientFilters.review,
+        checks: clientFilters.checks,
         limit: 30
       })
       const cached = force ? null : prInboxCache.get(cacheKey)
@@ -263,6 +283,7 @@ export function GitHubPrInboxPage() {
 
       if (cached) {
         setInbox(cached.value)
+        setKnownRepos((prev) => mergeKnownRepos(prev, cached.value))
         if (!auth && !authCached) {
           setAuth({
             installed: true,
@@ -306,12 +327,19 @@ export function GitHubPrInboxPage() {
               filter,
               state: stateFilter,
               sort,
+              repo: clientFilters.repo,
+              author: clientFilters.author,
+              labels: clientFilters.labels.length > 0 ? [...clientFilters.labels] : undefined,
+              draft: clientFilters.draft,
+              review: clientFilters.review,
+              checks: clientFilters.checks,
               limit: 30,
               force
             }),
           { force, persist: !debouncedQuery }
         )
         setInbox(nextInbox)
+        setKnownRepos((prev) => mergeKnownRepos(prev, nextInbox))
         setOpenTabs((prevTabs) => {
           if (prevTabs.length > 0 || nextInbox.items.length === 0) return prevTabs
           const first = nextInbox.items[0]
@@ -325,7 +353,20 @@ export function GitHubPrInboxPage() {
         setLoadingList(false)
       }
     },
-    [auth, client, debouncedQuery, filter, sort, stateFilter]
+    [
+      auth,
+      client,
+      clientFilters.author,
+      clientFilters.checks,
+      clientFilters.draft,
+      clientFilters.labels,
+      clientFilters.repo,
+      clientFilters.review,
+      debouncedQuery,
+      filter,
+      sort,
+      stateFilter
+    ]
   )
 
   useEffect(() => {
@@ -658,7 +699,7 @@ export function GitHubPrInboxPage() {
     }
   }
 
-  const filterFacets = useMemo(() => extractPrFilterFacets(inbox?.items ?? []), [inbox?.items])
+  const filterFacets = useMemo(() => extractPrFilterFacets(inbox?.items ?? [], knownRepos), [inbox?.items, knownRepos])
   const filteredItems = useMemo(() => filterPrItems(inbox?.items ?? [], clientFilters), [clientFilters, inbox?.items])
 
   const groupedSections = useMemo(() => {

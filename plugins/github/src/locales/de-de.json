@@ -46,6 +46,7 @@
   "inbox.category.assigned": "Assigned to me",
   "inbox.category.authored": "Created by me",
   "inbox.category.mentioned": "Mentioned me",
+  "inbox.category.other": "Andere",
   "inbox.category.review_requested": "Review requested",
   "inbox.checkout": "Checkout",
   "inbox.checks_passed_summary": "{{passed}} of {{total}} passed",

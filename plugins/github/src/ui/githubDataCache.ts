@@ -250,9 +250,27 @@ export function prInboxCacheKey(params: {
   readonly filter: string
   readonly state: string
   readonly sort: string
+  readonly repo?: string
+  readonly author?: string
+  readonly labels?: readonly string[]
+  readonly draft?: string
+  readonly review?: string
+  readonly checks?: string
   readonly limit: number
 }): string {
-  return JSON.stringify([params.filter, params.state, params.sort, params.limit, params.query])
+  return JSON.stringify([
+    params.filter,
+    params.state,
+    params.sort,
+    params.repo ?? '',
+    params.author ?? '',
+    [...(params.labels ?? [])].sort(),
+    params.draft ?? 'all',
+    params.review ?? 'all',
+    params.checks ?? 'all',
+    params.limit,
+    params.query
+  ])
 }
 
 export function prDetailCacheKey(owner: string, repo: string, number: number): string {

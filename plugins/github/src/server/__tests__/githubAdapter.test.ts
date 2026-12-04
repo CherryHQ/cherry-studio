@@ -1234,4 +1234,104 @@ describe('createGhCliGitHubAdapter', () => {
     await adapter.setRepoPullRequestState('CherryHQ', 'cherry-studio', 26097, 'OPEN')
     expect(calls).toContainEqual(['pr', 'reopen', '26097', '-R', 'CherryHQ/cherry-studio'])
   })
+
+  it('pushes repo and facet filters to GitHub search and groups non-involved repo PRs under other', async () => {
+    const { provider } = createMockVcs()
+    const prAuthored = {
+      id: 'PR_10',
+      number: 10,
+      title: 'My authored PR',
+      url: 'https://github.com/CherryHQ/cherry-studio/pull/10',
+      state: 'OPEN',
+      isDraft: false,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-03T11:00:00Z',
+      baseRefName: 'main',
+      headRefName: 'feat/mine',
+      additions: 10,
+      deletions: 1,
+      changedFiles: 1,
+      reviewDecision: null,
+      mergeable: 'MERGEABLE',
+      repository: { nameWithOwner: 'CherryHQ/cherry-studio', name: 'cherry-studio', owner: { login: 'CherryHQ' } },
+      author: { login: '1lck', avatarUrl: null },
+      labels: { nodes: [] },
+      reviewRequests: { nodes: [] },
+      commits: { nodes: [] }
+    }
+    const prOther = {
+      ...prAuthored,
+      id: 'PR_20',
+      number: 20,
+      title: 'Teammate PR in repo',
+      url: 'https://github.com/CherryHQ/cherry-studio/pull/20',
+      updatedAt: '2026-12-03T10:00:00Z',
+      headRefName: 'feat/teammate',
+      author: { login: 'WhiteZeek', avatarUrl: null }
+    }
+
+    const { runner, calls } = createMockGh((args) => {
+      const qArg = args.find((a) => a.startsWith('q=')) ?? ''
+      if (qArg.includes('author:@me')) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              viewer: {
+                login: '1lck',
+                avatarUrl: null,
+                repositories: { nodes: [{ nameWithOwner: 'CherryHQ/cherry-studio' }, { nameWithOwner: '1lck/viff' }] }
+              },
+              search: { issueCount: 1, nodes: [prAuthored] }
+            }
+          })
+        }
+      }
+      if (!qArg.includes('@me')) {
+        // The 'other' repo-wide bucket
+        return {
+          stdout: JSON.stringify({
+            data: {
+              viewer: { login: '1lck', avatarUrl: null },
+              search: { issueCount: 2, nodes: [prAuthored, prOther] }
+            }
+          })
+        }
+      }
+      return {
+        stdout: JSON.stringify({
+          data: {
+            viewer: { login: '1lck', avatarUrl: null },
+            search: { issueCount: 0, nodes: [] }
+          }
+        })
+      }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    const inbox = await adapter.listAccountPullRequests({
+      filter: 'all',
+      state: 'OPEN',
+      sort: 'updated',
+      repo: 'CherryHQ/cherry-studio',
+      draft: 'hide',
+      review: 'APPROVED',
+      checks: 'SUCCESS'
+    })
+
+    expect(inbox.repositories).toContain('CherryHQ/cherry-studio')
+    expect(inbox.repositories).toContain('1lck/viff')
+    expect(inbox.items).toHaveLength(2)
+    expect(inbox.items[0]).toMatchObject({ number: 10, categories: ['authored'] })
+    expect(inbox.items[1]).toMatchObject({ number: 20, categories: ['other'] })
+
+    const otherCall = calls.find((args) => {
+      const q = args.find((a) => a.startsWith('q=')) ?? ''
+      return q.includes('repo:CherryHQ/cherry-studio') && !q.includes('@me')
+    })
+    expect(otherCall).toBeDefined()
+    const otherQuery = otherCall?.find((a) => a.startsWith('q=')) ?? ''
+    expect(otherQuery).toContain('draft:false')
+    expect(otherQuery).toContain('review:approved')
+    expect(otherQuery).toContain('status:success')
+  })
 })
