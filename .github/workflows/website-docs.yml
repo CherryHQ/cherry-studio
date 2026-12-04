@@ -39,7 +39,7 @@ jobs:
       - name: Build candidate documentation with the pinned website renderer
         env:
           COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
-        run: corepack pnpm website-docs:build
+        run: node scripts/websiteDocs/render.mjs build
 
   plan:
     name: Website docs plan
