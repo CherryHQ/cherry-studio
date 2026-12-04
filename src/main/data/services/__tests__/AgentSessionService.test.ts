@@ -1399,7 +1399,7 @@ describe('AgentSessionService', () => {
     expect(updated.model).toBeNull()
   })
 
-  it.each(['pi', 'pi-durable'] as const)(
+  it.each(['pi-durable'] as const)(
     'clears an orphan session override that the new %s agent cannot serve',
     async (runtimeType) => {
       // The previous agent was permanently deleted: SQLite nulled the session's
@@ -1441,7 +1441,7 @@ describe('AgentSessionService', () => {
     }
   )
 
-  it.each(['pi', 'pi-durable'] as const)(
+  it.each(['pi-durable'] as const)(
     'keeps an orphan session override that the new %s agent can serve',
     async (runtimeType) => {
       // Same orphan recovery, but the inherited override is an ordinary
@@ -2025,7 +2025,7 @@ describe('AgentSessionService', () => {
       const lastTaskSessionId = ids[SESSION_COUNT - 1]
       const context = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: lastTaskSessionId,
-        runtimeKind: 'pi',
+        runtimeKind: 'claude-code',
         nativeThreadId: 'native-last-run',
         status: 'active'
       })

@@ -1,7 +1,7 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { act, render as renderReact, screen, within } from '@testing-library/react'
+import { act, render as renderReact, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren, ReactElement } from 'react'
 import { type Cache, SWRConfig } from 'swr'
@@ -154,24 +154,24 @@ describe('DeviceConnectionsSettings', () => {
     await user.type(address, origin)
     expect(invitationMock).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: enUS['common.save'] }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(origin)
     )
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.relay.connect'] }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(true)
     )
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(origin)
 
     await user.click(await screen.findByRole('combobox', { name: enUS['deviceConnections.relay.method'] }))
     await user.click(screen.getByRole('option', { name: enUS['deviceConnections.relay.title'] }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_mode')).toBe('official')
     )
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(origin)
 
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(screen.queryByRole('textbox', { name: enUS['deviceConnections.relay.address'] })).not.toBeInTheDocument()
     )
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)

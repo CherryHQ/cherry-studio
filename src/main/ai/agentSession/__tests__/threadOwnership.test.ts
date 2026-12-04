@@ -49,8 +49,8 @@ describe('agent thread ownership contracts', () => {
     const active = toHarnessContext(makeContextRow())
     expect(active.status).toBe('active')
 
-    const retiredPi = toHarnessContext(makeContextRow({ runtimeKind: 'pi', durableStoreId: null, status: 'active' }))
-    expect(retiredPi.status).toBe('reclaimable')
+    const reclaimable = toHarnessContext(makeContextRow({ status: 'reclaimable' }))
+    expect(reclaimable.status).toBe('reclaimable')
 
     expect(() =>
       toHarnessContext(
@@ -107,12 +107,12 @@ describe('agent thread ownership contracts', () => {
       })
     ).toMatchObject({ kind: 'create_fresh', handoffCutoffMessageId: head, supersedesPriorSessionContexts: false })
 
-    // Retired pi context
-    const piRow = makeContextRow({ runtimeKind: 'pi', durableStoreId: null, status: 'reclaimable' })
+    // Reclaimable context
+    const reclaimableRow = makeContextRow({ runtimeKind: 'claude-code', durableStoreId: null, status: 'reclaimable' })
     expect(
       resolveExecutionTransition({
         target: targetDurable,
-        branchContext: { context: toHarnessContext(piRow), row: piRow },
+        branchContext: { context: toHarnessContext(reclaimableRow), row: reclaimableRow },
         branchHead: head,
         hasVisibleHistory: true
       })
@@ -226,7 +226,7 @@ describe('agent thread ownership contracts', () => {
       durableStoreId: null,
       localProviderId: null,
       configDir: null,
-      kind: 'pi',
+      kind: 'claude-code',
       status: 'reclaimable',
       nativeThreadId: nativeId
     }
