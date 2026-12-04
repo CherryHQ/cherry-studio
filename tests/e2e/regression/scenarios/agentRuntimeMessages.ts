@@ -42,7 +42,8 @@ export async function agentRuntimeMessages(app: RegressionApp, page: Page, testI
   }
   const name = app.resourceName('Runtime messages')
   const view = page.locator('[data-ui~="agent.view"]:visible').first()
-  const composer = view.locator('[data-ui~="chat.composer"] [contenteditable="true"]').first()
+  const composerSlot = view.locator('[data-ui~="chat.composer"]').filter({ visible: true })
+  const composer = composerSlot.locator('[data-ui~="part:composer-input"] [contenteditable="true"]').first()
   const messages = view.locator('[data-ui~="chat.message"]')
   const completed = view.getByTestId('completed-process-trigger')
   const history = async () => {
@@ -169,23 +170,27 @@ export async function agentRuntimeMessages(app: RegressionApp, page: Page, testI
     await send(second)
     await expect(queue).toHaveText('Queued (2)')
     if ((await queue.getAttribute('aria-expanded')) === 'false') await queue.click()
-    const row = (text: string) => view.getByText(text, { exact: true }).locator('..').locator('..')
+    const row = (text: string) => view.getByText(text, { exact: true }).filter({ visible: true }).locator('..').locator('..')
     await row(first).hover()
     await row(first).getByRole('button', { name: 'Edit', exact: true }).click()
     await expect(composer).toHaveText(first)
+    await composerSlot.getByRole('button', { name: 'Cancel editing', exact: true }).click()
+    await expect(composer).toHaveText('')
+    await expect(row(first).getByText('Editing', { exact: true })).toHaveCount(0)
+    await expect(queue).toHaveText('Queued (2)')
     await row(second).hover()
     await row(second).getByRole('button', { name: 'Edit', exact: true }).click()
     await expect(composer).toHaveText(second)
     await send(edited)
     await expect
-      .soft(queue, 'Switching edit target must preserve queued message A')
+      .soft(queue, 'Cancelling A and saving B must preserve both queued messages')
       .toHaveText('Queued (2)', { timeout: 1_000 })
     await expect
       .soft(view.getByText(first, { exact: true }), 'Original queued content must not disappear')
       .toBeVisible({ timeout: 1_000 })
     await expect(view.getByText(edited, { exact: true })).toBeVisible()
     await expect(view.getByText(second, { exact: true })).toHaveCount(0)
-    await screenshot('MP-144 queued edit target switched and saved')
+    await screenshot('MP-144 queued edit cancelled then next target saved')
     await expect(messages.filter({ hasText: 'MP144_STEER_ACK' }).filter({ hasNotText: steer }).last()).toBeVisible({
       timeout: 120_000
     })
