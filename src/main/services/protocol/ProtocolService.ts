@@ -11,7 +11,8 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { DEV_PROFILE_ROOT } from '@main/core/paths/constants'
-import { isLinux, isMac, isPortable, isWin } from '@main/core/platform'
+import { isLinux, isPortable, isWin } from '@main/core/platform'
+import { focusNativeWindow } from '@main/core/window/nativeWindow'
 import { WindowType } from '@main/core/window/types'
 import { openSettingsInMainWindow } from '@main/services/mainWindowNavigation'
 import type { ProtocolMcpInstallRequest } from '@shared/data/types/mcpProtocolInstall'
@@ -39,16 +40,10 @@ export class ProtocolService extends BaseService {
   private isMainRendererReady = false
 
   private readonly handleActivation = () => {
-    const window = application.startupPanel
-    if (!window) {
-      if (this.areServicesReady) application.get('MainWindowService').showMainWindow()
-      else this.pendingActivation = true
-      return
-    }
-    if (window.isMinimized()) window.restore()
-    window.show()
-    window.focus()
-    if (isMac) app.focus({ steal: true })
+    const panel = application.startupPanel
+    if (panel) focusNativeWindow(panel)
+    else if (this.areServicesReady) application.get('MainWindowService').showMainWindow()
+    else this.pendingActivation = true
   }
 
   protected async onInit() {
@@ -174,7 +169,11 @@ export class ProtocolService extends BaseService {
   private handleProtocolUrl(url: string) {
     if (!url) return
 
-    if (!this.areServicesReady || !this.isMainRendererReady) {
+    // A live Main needs its listener first. With no Main, navigation can create it with init data.
+    if (
+      !this.areServicesReady ||
+      (!this.isMainRendererReady && application.get('WindowManager').getWindowsByType(WindowType.Main).length > 0)
+    ) {
       this.pendingProtocolUrls.push(url)
       return
     }
@@ -183,13 +182,9 @@ export class ProtocolService extends BaseService {
   }
 
   private flushPendingProtocolUrls() {
-    if (!this.areServicesReady || !this.isMainRendererReady) {
-      return
-    }
-
     const pendingUrls = this.pendingProtocolUrls.splice(0)
     for (const url of pendingUrls) {
-      this.dispatchProtocolUrl(url)
+      this.handleProtocolUrl(url)
     }
   }
 
@@ -235,6 +230,10 @@ export class ProtocolService extends BaseService {
       // PR #14631 review #4282327822 (Important #5). When adding such a host,
       // either route it through a dedicated case or add a parameter allowlist /
       // sensitive-name strip to this default broadcast.
+      if (!this.isMainRendererReady) {
+        this.pendingProtocolUrls.push(url)
+        return
+      }
       application.get('IpcApiService').broadcast('navigation.protocol_data', {
         url,
         params: Object.fromEntries(params.entries())

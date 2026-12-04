@@ -356,6 +356,8 @@
   "skill.import.directory_not_found": "Vybraná složka není k dispozici. Vyberte existující, přístupnou složku, která přímo obsahuje soubor SKILL.md.",
   "skill.import.invalid_zip_file": "Vyberte soubor .zip. Archiv ZIP se skillem musí obsahovat soubor SKILL.md v kořenovém adresáři nebo v podadresáři.",
   "skill.import.zip_missing_skill_md": "Nebyl nalezen žádný skill, který by bylo možné nainstalovat. Archiv ZIP se skillem musí obsahovat soubor SKILL.md v kořenovém adresáři nebo v podadresáři.",
+  "startup.main_load_failed": "Cherry Studio nemohlo načíst hlavní okno.",
+  "startup.restart": "Restartovat",
   "startup.updating_database": "Aktualizace databáze…",
   "tray.computer_use.active": "Ovládání probíhá",
   "tray.computer_use.all_apps": "Všechny aplikace",

@@ -67,7 +67,7 @@ BeforeReady starts immediately. A pending database upgrade holds application qui
 
 During WhenReady, WindowManager creates Main with its saved geometry and native controls. MainWindowService presents its first committed screen as soon as the native window can paint. After one second from bootstrap, a slow first screen can show the main window’s Logo. A visible upgrade panel stays in the Dock and hands off directly to the first screen. A tray launch waits for explicit activation.
 
-`ProtocolService` listens for a plain second launch and a macOS Finder or Dock reopen from Background. Either request focuses the painted upgrade window if available. Otherwise, a request received during startup opens Main at `onAllReady`.
+`ProtocolService` listens for a plain second launch and a macOS Finder or Dock reopen from Background. These requests focus the visible upgrade panel or ask MainWindowService to present Main once services are ready. A tray request follows the same first-screen timing. A navigation deep link received after Main has closed creates a new Main with the destination in its init data. Links targeting a live renderer wait until its navigation listener is ready.
 
 If a `fail-fast` service throws, bootstrap closes any window it still owns and shows the Exit or Restart dialog.
 

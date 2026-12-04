@@ -8,6 +8,17 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; connect-src blob: cherry-media: *; script-src 'self' 'unsafe-eval' 'unsafe-inline' *; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' *; font-src 'self' data: *; img-src 'self' cherry-media: data: file: * blob:; media-src 'self' cherry-media: file: http: https: blob:; frame-src * file:" />
     <title>Cherry Studio</title>
+    <script>
+      document.addEventListener(
+        'error',
+        (event) => {
+          if (event.target instanceof HTMLScriptElement && event.target.type === 'module') {
+            window.api?.ipcApi.request('window.main.report_startup_state', 'failed')
+          }
+        },
+        true
+      )
+    </script>
 
     <style>
       html,

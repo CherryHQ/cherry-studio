@@ -53,8 +53,8 @@ export const windowHandlers: IpcHandlersFor<typeof windowRequestSchemas> = {
   'window.main.reset_minimum_size': async () => {
     application.get('MainWindowService').resetMainWindowMinimumSize()
   },
-  'window.main.content_ready': async (phase, { senderId }) => {
-    if (senderId) application.get('MainWindowService').onMainContentReady(senderId, phase)
+  'window.main.report_startup_state': async (phase, { senderId }) => {
+    if (senderId) application.get('MainWindowService').reportStartupState(senderId, phase)
   },
   'window.main.reload': async () => {
     application.get('MainWindowService').reloadMainWindow()

@@ -52,8 +52,13 @@ vi.mock('@renderer/components/ThemeProvider', () => ({
 
 import MainApp, { MainWindowContent } from '../MainApp'
 
-function appendBootSpinner() {
+beforeEach(() => {
   vi.spyOn(ipcApi, 'request').mockResolvedValue(undefined)
+})
+
+afterEach(() => vi.restoreAllMocks())
+
+function appendBootSpinner() {
   const spinner = document.createElement('div')
   spinner.id = 'spinner'
   document.body.appendChild(spinner)
@@ -95,14 +100,23 @@ describe('MainWindowContent', () => {
     render(<MainWindowContent />)
 
     expect(document.getElementById('spinner')).toBeInTheDocument()
-    expect(ipcApi.request).not.toHaveBeenCalledWith('window.main.content_ready', 'mounted')
+    expect(ipcApi.request).not.toHaveBeenCalledWith('window.main.report_startup_state', 'mounted')
     expect(await screen.findByTestId('onboarding-page')).toBeInTheDocument()
-    expect(ipcApi.request).toHaveBeenCalledWith('window.main.content_ready', 'mounted')
-    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('window.main.content_ready', 'painted'))
+    expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'mounted')
+    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'painted'))
     expect(onboardingModule.evaluations).toBe(1)
     expect(screen.queryByTestId('app-shell')).not.toBeInTheDocument()
     expect(screen.queryByTestId('privacy-policy-gate')).not.toBeInTheDocument()
     expect(document.getElementById('spinner')).toBeNull()
+  })
+
+  it('presents the first application screen even when the HTML Logo is absent', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('app.onboarding.provider_setup.status', 'completed')
+    render(<MainWindowContent />)
+
+    expect(screen.getByTestId('app-shell')).toBeInTheDocument()
+    expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'mounted')
+    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'painted'))
   })
 
   it('passes the first visible sidebar app as the startup landing tab', () => {
@@ -124,8 +138,8 @@ describe('MainApp top-level error boundary', () => {
     render(<MainApp />)
 
     expect(screen.getByRole('alert')).toHaveTextContent('theme provider boom')
-    expect(ipcApi.request).toHaveBeenCalledWith('window.main.content_ready', 'mounted')
-    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('window.main.content_ready', 'painted'))
+    expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'mounted')
+    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'painted'))
     expect(document.getElementById('spinner')).toBeNull()
     consoleError.mockRestore()
   })

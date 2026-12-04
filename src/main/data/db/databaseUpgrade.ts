@@ -7,6 +7,7 @@ import { pick } from 'es-toolkit'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
+import type { PreferenceDefaultScopeType, PreferenceKeyType } from '@shared/data/preference/preferenceTypes'
 
 import { reportMigrationResult } from './applyMigrations'
 // oxlint-disable-next-line import/default -- Electron Vite exposes ?nodeWorker imports as default worker factories.
@@ -14,16 +15,15 @@ import createDatabaseUpgradeWorker from './databaseUpgradeWorker?nodeWorker'
 import type { runMigrations } from './runMigrations'
 
 const logger = loggerService.withContext('databaseUpgrade')
-const windowPreferenceKeys = [
-  'app.language',
-  'app.tray.on_launch',
-  'app.zoom_factor',
-  'ui.theme_mode',
-  'ui.theme_user.color_primary',
-  'ui.theme_user.font_family'
-] as const
-type WindowPreferences = Pick<typeof DefaultPreferences.default, (typeof windowPreferenceKeys)[number]>
-const upgradeStarted = new Emitter<{ sqlite: Database.Database; completion: Promise<void> }>()
+
+export interface DatabaseUpgrade {
+  completion: Promise<void>
+  readSnapshot<K extends PreferenceKeyType>(
+    keys: readonly K[]
+  ): Pick<PreferenceDefaultScopeType, K> & { usedDatabaseBytes: number }
+}
+
+const upgradeStarted = new Emitter<DatabaseUpgrade>()
 export const onDatabaseUpgradeStarted = upgradeStarted.event
 
 export function hasPendingDatabaseUpgrade(sqlite: Database.Database, migrationsFolder: string): boolean {
@@ -37,32 +37,29 @@ export function hasPendingDatabaseUpgrade(sqlite: Database.Database, migrationsF
   return journal.entries.some((entry) => entry.when > applied)
 }
 
-export function readDatabaseUpgradeSettings(
-  sqlite: Database.Database
-): WindowPreferences & { usedDatabaseBytes: number } {
+export function readDatabaseUpgradeSnapshot<K extends PreferenceKeyType>(
+  sqlite: Database.Database,
+  keys: readonly K[]
+) {
   const { usedDatabaseBytes } = sqlite
     .prepare<[], { usedDatabaseBytes: number }>(
       `SELECT (page_count - freelist_count) * page_size AS usedDatabaseBytes
        FROM pragma_page_count, pragma_freelist_count, pragma_page_size`
     )
     .get()!
-  return { ...readWindowPreferences(sqlite), usedDatabaseBytes }
-}
-
-function readWindowPreferences(sqlite: Database.Database): WindowPreferences {
-  const settings = pick(DefaultPreferences.default, windowPreferenceKeys)
+  const settings = pick(DefaultPreferences.default, keys)
   try {
-    const placeholders = windowPreferenceKeys.map(() => '?').join(', ')
+    const placeholders = keys.map(() => '?').join(', ')
     const rows = sqlite
       .prepare(
         `SELECT key, value FROM preference WHERE scope = 'default' AND key IN (${placeholders}) AND json_valid(value)`
       )
-      .all(...windowPreferenceKeys) as { key: keyof WindowPreferences; value: string }[]
+      .all(...keys) as { key: K; value: string }[]
     for (const { key, value } of rows) Object.assign(settings, { [key]: JSON.parse(value) ?? settings[key] })
   } catch (error) {
     logger.warn('Could not read startup preferences from the previous schema', error as Error)
   }
-  return settings
+  return { ...settings, usedDatabaseBytes }
 }
 
 export function runDatabaseUpgrade(sqlite: Database.Database, migrationsFolder: string): Promise<void> {
@@ -82,6 +79,6 @@ export function runDatabaseUpgrade(sqlite: Database.Database, migrationsFolder: 
       resolve()
     })
   })
-  upgradeStarted.fire({ sqlite, completion })
+  upgradeStarted.fire({ completion, readSnapshot: (keys) => readDatabaseUpgradeSnapshot(sqlite, keys) })
   return completion
 }

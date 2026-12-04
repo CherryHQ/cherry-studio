@@ -100,6 +100,7 @@ const {
     dismissStartupPanel: vi.fn(),
     isQuitting: false,
     quit: vi.fn(),
+    relaunch: vi.fn(),
     forceExit: vi.fn(),
     get: vi.fn((name: string) => {
       if (name === 'DesktopRegionService') {
@@ -1605,7 +1606,7 @@ describe('MainWindowService', () => {
       created({ window: initial })
       initial.emit('ready-to-show')
       windowManagerMock.getWindow.mockReturnValue(initial)
-      svc.onMainContentReady('main', 'painted')
+      svc.reportStartupState('main', 'painted')
       await Promise.resolve()
       expect(initial.show).not.toHaveBeenCalled()
       expect(dockShowMock).not.toHaveBeenCalled()
@@ -1619,12 +1620,11 @@ describe('MainWindowService', () => {
       expect(dockShowMock).not.toHaveBeenCalled()
     })
 
-    it('keeps the upgrade panel until the main renderer mounts and then shows Main once', async ({
-      onTestFinished
-    }) => {
+    it('keeps the upgrade panel focused on activation until the main screen paints', async ({ onTestFinished }) => {
+      const startupPanel = createMockWindow()
       const panel = vi
         .spyOn(applicationMock, 'startupPanel', 'get')
-        .mockReturnValue(createMockWindow() as unknown as Electron.BrowserWindow)
+        .mockReturnValue(startupPanel as unknown as Electron.BrowserWindow)
       onTestFinished(() => panel.mockRestore())
       const { created } = await bootWith(false)
       const main = createMockWindow()
@@ -1639,14 +1639,66 @@ describe('MainWindowService', () => {
         vi.useRealTimers()
       })
       await vi.advanceTimersByTimeAsync(2000)
-      svc.onMainContentReady('secondary', 'painted')
+      svc.showMainWindow()
+      expect(startupPanel.focus).toHaveBeenCalled()
+      svc.reportStartupState('secondary', 'painted')
       expect(main.show).not.toHaveBeenCalled()
       expect(applicationMock.dismissStartupPanel).not.toHaveBeenCalled()
-      svc.onMainContentReady('main', 'painted')
-      svc.onMainContentReady('main', 'painted')
+      svc.reportStartupState('main', 'painted')
+      svc.reportStartupState('main', 'painted')
       await Promise.resolve()
       expect(main.show).toHaveBeenCalledOnce()
       expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+    })
+
+    it('offers restart after a main-frame load failure and keeps duplicate activations on the error dialog', async ({
+      onTestFinished
+    }) => {
+      const panel = vi
+        .spyOn(applicationMock, 'startupPanel', 'get')
+        .mockReturnValue(createMockWindow() as unknown as Electron.BrowserWindow)
+      onTestFinished(() => panel.mockRestore())
+      const decision = Promise.withResolvers<Electron.MessageBoxReturnValue>()
+      vi.mocked(dialog.showMessageBox).mockReturnValue(decision.promise)
+      const { created } = await bootWith(false)
+      created({ window: win })
+      windowManagerMock.getWindow.mockReturnValue(win)
+      const loadError = win.webContents.on.mock.calls.find(([event]) => event === 'did-fail-load')![1]
+      loadError({}, -3, 'ERR_ABORTED', 'file:///index.html', true)
+      loadError({}, -6, 'ERR_FILE_NOT_FOUND', 'file:///frame.html', false)
+      expect(dialog.showMessageBox).not.toHaveBeenCalled()
+
+      loadError({}, -6, 'ERR_FILE_NOT_FOUND', 'file:///index.html', true)
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+      svc.showMainWindow()
+      svc.reportStartupState('main', 'painted')
+      win.emit('ready-to-show')
+      expect(win.show).not.toHaveBeenCalled()
+      expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          type: 'error',
+          defaultId: 0,
+          cancelId: 1
+        })
+      )
+      decision.resolve({ response: 0, checkboxChecked: false })
+      await decision.promise
+      expect(applicationMock.relaunch).toHaveBeenCalledOnce()
+    })
+
+    it('defers a failed tray launch until an explicit activation and honors Quit', async () => {
+      vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 1, checkboxChecked: false })
+      const { created } = await bootWith(true)
+      created({ window: win })
+      windowManagerMock.getWindow.mockReturnValue(win)
+      svc.reportStartupState('main', 'failed')
+      win.emit('ready-to-show')
+      expect(dialog.showMessageBox).not.toHaveBeenCalled()
+      svc.showMainWindow()
+      await Promise.resolve()
+      expect(dialog.showMessageBox).toHaveBeenCalledOnce()
+      expect(applicationMock.quit).toHaveBeenCalledOnce()
+      expect(win.show).not.toHaveBeenCalled()
     })
 
     it.each(['content-first', 'paint-first'] as const)(
@@ -1659,12 +1711,12 @@ describe('MainWindowService', () => {
         })
         windowManagerMock.getWindow.mockReturnValue(main)
         created({ window: main })
-        if (order === 'content-first') svc.onMainContentReady('main', 'painted')
+        if (order === 'content-first') svc.reportStartupState('main', 'painted')
         else main.emit('ready-to-show')
         await Promise.resolve()
         expect(main.show).not.toHaveBeenCalled()
         if (order === 'content-first') main.emit('ready-to-show')
-        else svc.onMainContentReady('main', 'painted')
+        else svc.reportStartupState('main', 'painted')
         await Promise.resolve()
         expect(main.show).toHaveBeenCalledOnce()
       }
@@ -1683,10 +1735,10 @@ describe('MainWindowService', () => {
       created({ window: main })
       main.emit('ready-to-show')
       await vi.advanceTimersByTimeAsync(249)
-      svc.onMainContentReady('main', 'mounted')
+      svc.reportStartupState('main', 'mounted')
       await vi.advanceTimersByTimeAsync(100)
       expect(main.show).not.toHaveBeenCalled()
-      svc.onMainContentReady('main', 'painted')
+      svc.reportStartupState('main', 'painted')
       await Promise.resolve()
       expect(main.show).toHaveBeenCalledOnce()
     })

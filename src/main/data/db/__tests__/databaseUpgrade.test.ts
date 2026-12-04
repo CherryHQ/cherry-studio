@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
-import { hasPendingDatabaseUpgrade, readDatabaseUpgradeSettings, runDatabaseUpgrade } from '../databaseUpgrade'
+import { hasPendingDatabaseUpgrade, readDatabaseUpgradeSnapshot, runDatabaseUpgrade } from '../databaseUpgrade'
 
 describe('database upgrade at startup', () => {
   const dbh = setupTestDatabase({ wal: true })
@@ -16,7 +16,7 @@ describe('database upgrade at startup', () => {
   it('bases upgrade size on occupied pages, including WAL writes and excluding deleted data', () => {
     const { sqlite } = dbh
     sqlite.pragma('wal_autocheckpoint = 0')
-    const readSize = () => readDatabaseUpgradeSettings(sqlite).usedDatabaseBytes
+    const readSize = () => readDatabaseUpgradeSnapshot(sqlite, []).usedDatabaseBytes
     const initial = readSize()
     sqlite
       .prepare("INSERT INTO preference (scope, key, value, created_at, updated_at) VALUES ('default', ?, ?, 1, 1)")
@@ -43,7 +43,7 @@ describe('database upgrade at startup', () => {
       const setLanguage =
         "INSERT INTO preference (scope, key, value, created_at, updated_at) VALUES ('default', 'app.language', '\"zh-CN\"', 1, 1)"
       sqlite.exec(setLanguage)
-      expect(readDatabaseUpgradeSettings(sqlite)['ui.theme_user.font_family']).toBe('')
+      expect(readDatabaseUpgradeSnapshot(sqlite, ['ui.theme_user.font_family'])['ui.theme_user.font_family']).toBe('')
       sqlite
         .prepare("INSERT INTO preference (scope, key, value, created_at, updated_at) VALUES ('default', ?, ?, 1, 1)")
         .run('ui.theme_user.font_family', JSON.stringify('Songti SC'))
@@ -51,13 +51,16 @@ describe('database upgrade at startup', () => {
         join(folder, tag + '.sql'),
         "UPDATE preference SET value = 'null' WHERE key = 'app.language';--> statement-breakpoint\n" + setLanguage
       )
-      expect(readDatabaseUpgradeSettings(sqlite)).toMatchObject({
+      expect(readDatabaseUpgradeSnapshot(sqlite, ['app.language', 'ui.theme_user.font_family'])).toMatchObject({
         'app.language': 'zh-CN',
         'ui.theme_user.font_family': 'Songti SC'
       })
       const failure = await runDatabaseUpgrade(sqlite, folder).catch(classifyDatabaseFailure)
       expect(failure).toMatchObject({ reason: 'sqlite_constraint_primarykey' })
-      expect(readDatabaseUpgradeSettings(sqlite)['app.language']).toBe('zh-CN')
+      expect(readDatabaseUpgradeSnapshot(sqlite, ['app.language'])).toEqual({
+        'app.language': 'zh-CN',
+        usedDatabaseBytes: expect.any(Number)
+      })
       sqlite.exec("DELETE FROM preference WHERE key = 'app.language'")
       await runDatabaseUpgrade(sqlite, folder)
       expect(hasPendingDatabaseUpgrade(sqlite, folder)).toBe(false)

@@ -12,6 +12,7 @@ import { installDevtoolsExtensions } from '@main/core/devtools'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isLinux, isLinuxWayland, isMac, isWin } from '@main/core/platform'
 import { isAppRendererUrl } from '@main/core/security/validateSender'
+import { focusNativeWindow } from '@main/core/window/nativeWindow'
 import { getTitleBarOverlay, syncTitleBarOverlayWithTheme } from '@main/core/window/titleBarOverlay'
 import { WindowType } from '@main/core/window/types'
 import { isMiniAppPartition } from '@main/features/miniApp/runtime/partition'
@@ -47,7 +48,7 @@ const linuxIcon = isLinux ? nativeImage.createFromPath(iconPath) : undefined
 // Matches the renderer's main tab bar height (AppShellTabBar `h-11`).
 const MAIN_TITLE_BAR_HEIGHT = 44
 
-type MainContentPhase = InputFor<'window.main.content_ready'>
+type MainStartupState = InputFor<'window.main.report_startup_state'>
 
 @Injectable('MainWindowService')
 @ServicePhase(Phase.WhenReady)
@@ -67,7 +68,11 @@ export class MainWindowService extends BaseService {
   private readonly agentDevPreviewRequestPolicy = new AgentDevPreviewRequestPolicy()
   private readonly agentHtmlArtifactRequestPolicy = new AgentHtmlArtifactRequestPolicy()
   private initialLaunch?: 'foreground' | 'tray'
-  private pendingMainContent?: { window: BrowserWindow; ready: (phase: MainContentPhase) => void }
+  private pendingMainContent?: {
+    window: BrowserWindow
+    report: (phase: MainStartupState) => void
+    requestShow: () => boolean
+  }
   private architectureWarningShown = false
 
   constructor() {
@@ -522,9 +527,9 @@ export class MainWindowService extends BaseService {
     }
   }
 
-  public onMainContentReady(windowId: string, phase: MainContentPhase): void {
+  public reportStartupState(windowId: string, phase: MainStartupState): void {
     const pending = this.pendingMainContent
-    if (pending && application.get('WindowManager').getWindow(windowId) === pending.window) pending.ready(phase)
+    if (pending && application.get('WindowManager').getWindow(windowId) === pending.window) pending.report(phase)
   }
 
   private setupWindowPresentation(main: BrowserWindow): void {
@@ -533,41 +538,94 @@ export class MainWindowService extends BaseService {
     main.once('ready-to-show', () => {
       main.webContents.setZoomFactor(application.get('PreferenceService').get('app.zoom_factor'))
     })
-    if (launch === 'tray') return
     if (!launch) {
       main.once('ready-to-show', () => main.show())
       return
     }
 
-    const panel = application.startupPanel
-    const content = Promise.withResolvers<void>()
-    let timer: NodeJS.Timeout | undefined
-    let mounted = false
-    this.pendingMainContent = {
-      window: main,
-      ready: (phase) => {
-        mounted = true
-        clearTimeout(timer)
-        if (phase === 'painted') content.resolve()
+    let requested = launch === 'foreground'
+    let drawable = false
+    let presentation: 'hidden' | 'main' | 'error' = 'hidden'
+    let content: MainStartupState | undefined
+    let logoTimer: NodeJS.Timeout | undefined
+
+    const stop = () => {
+      clearTimeout(logoTimer)
+      main.webContents.removeListener('did-fail-load', onLoadError)
+      main.webContents.removeListener('preload-error', onPreloadError)
+      this.pendingMainContent = undefined
+      main.off('closed', onClosed)
+    }
+    const onClosed = () => {
+      stop()
+      application.dismissStartupPanel()
+    }
+    const show = () => {
+      if (presentation !== 'hidden') return
+      presentation = 'main'
+      main.show()
+    }
+    const update = () => {
+      if (!requested || presentation === 'error') return
+      if (content === 'failed') {
+        presentation = 'error'
+        application.dismissStartupPanel()
+        void this.showMainLoadError()
+      } else if (drawable && content === 'painted') {
+        show()
+        stop()
+      } else if (drawable && !application.startupPanel && !content && !logoTimer) {
+        logoTimer = setTimeout(show, application.remainingStartupFeedbackMs)
       }
     }
-    const finish = () => {
-      clearTimeout(timer)
-      this.pendingMainContent = undefined
-      content.resolve()
-      if (panel) application.dismissStartupPanel()
-      main.off('show', finish)
-      main.off('closed', finish)
+    const report = (phase: MainStartupState) => {
+      if (content === 'failed') return
+      content = phase
+      clearTimeout(logoTimer)
+      update()
     }
-    main.once('show', finish)
-    main.once('closed', finish)
+    const onLoadError = (
+      _event: Electron.Event,
+      code: number,
+      _description: string,
+      _url: string,
+      isMainFrame: boolean
+    ) => {
+      if (isMainFrame && code !== -3) report('failed') // ERR_ABORTED is an interrupted navigation.
+    }
+    const onPreloadError = () => report('failed')
+    this.pendingMainContent = {
+      window: main,
+      report,
+      requestShow: () => {
+        if (presentation !== 'hidden') return presentation === 'error'
+        requested = true
+        const panel = application.startupPanel
+        if (panel) focusNativeWindow(panel)
+        update()
+        return true
+      }
+    }
+    main.webContents.on('did-fail-load', onLoadError)
+    main.webContents.on('preload-error', onPreloadError)
+    main.once('closed', onClosed)
+    if (application.startupPanel) main.once('show', () => application.dismissStartupPanel())
     main.once('ready-to-show', () => {
-      if (this.pendingMainContent?.window !== main) return
-      if (!panel && !mounted) timer = setTimeout(content.resolve, application.remainingStartupFeedbackMs)
-      void content.promise.then(() => {
-        if (this.pendingMainContent?.window === main) main.show()
-      })
+      drawable = true
+      if (this.pendingMainContent?.window === main) update()
     })
+  }
+
+  private async showMainLoadError(): Promise<void> {
+    const { response } = await dialog.showMessageBox({
+      type: 'error',
+      message: t('startup.main_load_failed'),
+      buttons: [t('startup.restart'), t('appMenu.quit')],
+      defaultId: 0,
+      cancelId: 1
+    })
+    if (response === 0) application.relaunch()
+    else application.quit()
   }
 
   private setupWindowEvents(mainWindow: BrowserWindow) {
@@ -820,6 +878,10 @@ export class MainWindowService extends BaseService {
 
     const mainWindow = this.mainWindow
     if (mainWindow && !mainWindow.isDestroyed()) {
+      if (this.pendingMainContent?.requestShow()) {
+        this.pushMainWindowInitData(initData)
+        return
+      }
       // Repair tray appearance before exposing the window; listeners cover out-of-band restores.
       if (isWin) {
         mainWindow.setOpacity(1)

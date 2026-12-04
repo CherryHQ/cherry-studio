@@ -356,6 +356,8 @@
   "skill.import.directory_not_found": "Seçilen klasör kullanılamıyor. Mevcut, erişilebilir ve doğrudan SKILL.md içeren bir klasör seçin.",
   "skill.import.invalid_zip_file": "Bir .zip dosyası seçin. Bir beceri ZIP arşivi, kök dizininde veya bir alt dizinde SKILL.md içermelidir.",
   "skill.import.zip_missing_skill_md": "Yüklenebilir bir beceri bulunamadı. Bir beceri ZIP arşivi, kök dizininde veya bir alt dizinde SKILL.md içermelidir.",
+  "startup.main_load_failed": "Cherry Studio ana pencereyi yükleyemedi.",
+  "startup.restart": "Yeniden başlat",
   "startup.updating_database": "Veritabanı güncelleniyor…",
   "tray.computer_use.active": "Kontrol ediliyor",
   "tray.computer_use.all_apps": "Tüm uygulamalar",

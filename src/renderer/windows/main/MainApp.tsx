@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo } from 'react'
 
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
@@ -26,9 +26,9 @@ import { WindowFatalFallback } from '@renderer/components/WindowFatalFallback'
 import { useMainWindowNavigation } from '@renderer/hooks/tab'
 import { useAutoReadPreferenceSync } from '@renderer/hooks/useAutoReadPreferenceSync'
 import { useIsPrivacyUpdateRequired } from '@renderer/hooks/useIsPrivacyUpdateRequired'
-import { useMainWindowContentReady } from '@renderer/hooks/useMainWindowContentReady'
 import { useStorageMonitorNotification } from '@renderer/hooks/useStorageMonitorNotification'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
+import { ipcApi } from '@renderer/ipc'
 import { registerImageModeChooser } from '@renderer/services/imageExportModeChooser'
 import { getSidebarDefaultLandingUrl } from '@renderer/utils/sidebar'
 import { WindowFileEditRecovery } from '@renderer/windows/WindowFileEditRecovery'
@@ -44,8 +44,30 @@ const logger = loggerService.withContext('MainApp')
 const OnboardingPage = lazy(() => import('./onboarding/OnboardingPage'))
 
 function MainContentReady(): null {
-  useMainWindowContentReady()
+  useLayoutEffect(() => {
+    const logo = document.getElementById('spinner')
+    if (logo) {
+      logo.remove()
+      // eslint-disable-next-line no-restricted-syntax -- Paired with the startup timer in index.html.
+      console.timeEnd('init')
+    }
+    void ipcApi.request('window.main.report_startup_state', 'mounted')
+    // Let Chromium paint the committed screen before revealing the native window.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => void ipcApi.request('window.main.report_startup_state', 'painted'))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
   return null
+}
+
+function MainWindowFatalFallback(props: React.ComponentProps<typeof WindowFatalFallback>) {
+  return (
+    <>
+      <WindowFatalFallback {...props} />
+      <MainContentReady />
+    </>
+  )
 }
 
 function BootFallback(): React.ReactElement {
@@ -149,7 +171,7 @@ function MainApp(): React.ReactElement {
   return (
     // The boundary must stay the ANCESTOR of every provider so a provider throwing
     // during render (e.g. reading preferences) falls back instead of white-screening.
-    <ErrorBoundary fallbackComponent={WindowFatalFallback}>
+    <ErrorBoundary fallbackComponent={MainWindowFatalFallback}>
       <ThemeProvider>
         <CodeStyleProvider>
           <FileEditSessionProvider>

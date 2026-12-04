@@ -1,6 +1,5 @@
 import { once } from 'node:events'
 
-import type Database from 'better-sqlite3'
 import { app, nativeTheme } from 'electron'
 
 import { application, STARTUP_FEEDBACK_DELAY_MS } from '@application'
@@ -9,7 +8,7 @@ import { type Disposable, toDisposable } from '@main/core/lifecycle'
 import { createNativeWindow, loadWindowEntry } from '@main/core/window/nativeWindow'
 import { WindowType } from '@main/core/window/types'
 import { getWindowTypeMetadata, mergeWindowOptions } from '@main/core/window/windowRegistry'
-import { onDatabaseUpgradeStarted, readDatabaseUpgradeSettings } from '@main/data/db/databaseUpgrade'
+import { type DatabaseUpgrade, onDatabaseUpgradeStarted } from '@main/data/db/databaseUpgrade'
 import { resolveSystemLanguage, t } from '@main/i18n'
 import { DATABASE_UPGRADE_COMPLETED_CHANNEL } from '@shared/types/databaseUpgrade'
 
@@ -17,9 +16,9 @@ const logger = loggerService.withContext('DatabaseUpgradeWindow')
 
 export function watchDatabaseUpgradeWindow(): Disposable {
   const pending = new AbortController()
-  const subscription = onDatabaseUpgradeStarted(({ sqlite, completion }) => {
+  const subscription = onDatabaseUpgradeStarted(({ readSnapshot, completion }) => {
     const timer = setTimeout(() => {
-      void showDatabaseUpgradeWindow(sqlite, pending.signal).catch((error) => {
+      void showDatabaseUpgradeWindow(readSnapshot, pending.signal).catch((error) => {
         if (!pending.signal.aborted) logger.warn('Could not show the database upgrade window', error)
       })
     }, STARTUP_FEEDBACK_DELAY_MS)
@@ -38,10 +37,20 @@ export function watchDatabaseUpgradeWindow(): Disposable {
   })
 }
 
-async function showDatabaseUpgradeWindow(sqlite: Database.Database, signal: AbortSignal): Promise<void> {
+async function showDatabaseUpgradeWindow(
+  readSnapshot: DatabaseUpgrade['readSnapshot'],
+  signal: AbortSignal
+): Promise<void> {
   await app.whenReady()
   if (signal.aborted) return
-  const settings = readDatabaseUpgradeSettings(sqlite)
+  const settings = readSnapshot([
+    'app.language',
+    'app.tray.on_launch',
+    'app.zoom_factor',
+    'ui.theme_mode',
+    'ui.theme_user.color_primary',
+    'ui.theme_user.font_family'
+  ])
   if (settings['app.tray.on_launch']) return
 
   const theme = settings['ui.theme_mode']

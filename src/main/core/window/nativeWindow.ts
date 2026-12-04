@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 
-import { BrowserWindow } from 'electron'
+import { app, BrowserWindow } from 'electron'
 
 import { loggerService } from '@logger'
 import { isDev, isMac } from '@main/core/platform'
@@ -8,6 +8,13 @@ import { isDev, isMac } from '@main/core/platform'
 import type { WindowOptions, WindowTypeMetadata } from './types'
 
 const logger = loggerService.withContext('WindowManager')
+
+export function focusNativeWindow(window: BrowserWindow): void {
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+  if (isMac) app.focus({ steal: true })
+}
 
 export function createNativeWindow(metadata: WindowTypeMetadata, config: WindowOptions): BrowserWindow {
   // An empty preload explicitly opts out of the registry default.

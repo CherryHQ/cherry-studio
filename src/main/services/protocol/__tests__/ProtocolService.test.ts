@@ -57,7 +57,8 @@ const {
   }
   const windowManagerMock = {
     getWindowType: vi.fn(() => 'main'),
-    getWindow: vi.fn<() => { webContents: EventEmitter; once: EventEmitter['once'] }>()
+    getWindowsByType: vi.fn<() => unknown[]>(),
+    getWindow: vi.fn<() => EventEmitter & { webContents: EventEmitter }>()
   }
   return {
     appMock,
@@ -167,6 +168,7 @@ describe('ProtocolService', () => {
     profileMock.startupWindow = undefined
     const window = Object.assign(new EventEmitter(), { webContents: new EventEmitter() })
     windowManagerMock.getWindow.mockReturnValue(window)
+    windowManagerMock.getWindowsByType.mockReturnValue([window])
     protocolHandlers.clear()
     platformMock.isLinux = false
     platformMock.isPortable = false
@@ -439,6 +441,25 @@ describe('ProtocolService', () => {
       if (!call) throw new Error('second-instance listener not registered')
       return call[1] as (event: unknown, argv: string[]) => void
     }
+
+    it('dispatches navigation to create a missing Main while renderer broadcasts wait for its listener', async () => {
+      await (service as any).onInit()
+      await markProtocolHandlingReady()
+      windowManagerMock.getWindow().emit('closed')
+      windowManagerMock.getWindowsByType.mockReturnValue([])
+      const secondInstance = getSecondInstanceHandler()
+      secondInstance({}, ['cherrystudio://custom/notify'])
+      secondInstance({}, ['cherrystudio://navigate/agents'])
+
+      expect(handlersMock.handleNavigateProtocolUrl).toHaveBeenCalledWith(new URL('cherrystudio://navigate/agents'))
+      expect(ipcApiServiceMock.broadcast).not.toHaveBeenCalled()
+      service.onMainRendererReady('main-2')
+      expect(ipcApiServiceMock.broadcast).toHaveBeenCalledWith('navigation.protocol_data', {
+        url: 'cherrystudio://custom/notify',
+        params: {}
+      })
+      expect(handlersMock.handleNavigateProtocolUrl).toHaveBeenCalledTimes(1)
+    })
 
     it('dispatches the URL when argv carries a cherrystudio:// deep link', async () => {
       await (service as any).onInit()

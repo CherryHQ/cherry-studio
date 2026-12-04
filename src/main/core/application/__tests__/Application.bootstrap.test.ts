@@ -14,6 +14,7 @@ import { buildPathRegistry } from '@main/core/paths/pathRegistry'
 import * as nativeWindow from '@main/core/window/nativeWindow'
 import { onDatabaseUpgradeStarted } from '@main/data/db/databaseUpgrade'
 import { DbService } from '@main/data/db/DbService'
+import type { DbType } from '@main/data/db/types'
 import { watchDatabaseUpgradeWindow } from '@main/services/databaseUpgradeWindow'
 import { DATABASE_UPGRADE_COMPLETED_CHANNEL } from '@shared/types/databaseUpgrade'
 
@@ -65,15 +66,12 @@ it.for(['quick', 'loading', 'painted'] as const)(
     const create = vi.spyOn(nativeWindow, 'createNativeWindow').mockReturnValue(panel as unknown as BrowserWindow)
     vi.spyOn(nativeWindow, 'loadWindowEntry').mockResolvedValue(undefined)
     const started = Promise.withResolvers<void>()
-    let connection: Database.Database | undefined
-    const subscription = onDatabaseUpgradeStarted(({ sqlite }) => {
-      connection = sqlite
-      started.resolve()
-    })
+    const subscription = onDatabaseUpgradeStarted(() => started.resolve())
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     onTestFinished(() => {
       writer.close()
-      connection?.close()
+      const db = application.get('DbService').getDb() as DbType & { $client: Database.Database }
+      db.$client.close()
       subscription.dispose()
       for (const [event, handler] of signals.mock.calls) {
         if (event === 'SIGINT' || event === 'SIGTERM') process.off(event, handler)

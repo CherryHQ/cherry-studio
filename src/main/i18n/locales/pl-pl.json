@@ -356,6 +356,8 @@
   "skill.import.directory_not_found": "Wybrany folder jest niedostępny. Wybierz istniejący, dostępny folder, który bezpośrednio zawiera plik SKILL.md.",
   "skill.import.invalid_zip_file": "Wybierz plik .zip. Archiwum ZIP z umiejętnością musi zawierać plik SKILL.md w katalogu głównym lub w podkatalogu.",
   "skill.import.zip_missing_skill_md": "Nie znaleziono instalowalnej umiejętności. Archiwum ZIP z umiejętnością musi zawierać plik SKILL.md w katalogu głównym lub w podkatalogu.",
+  "startup.main_load_failed": "Nie udało się wczytać głównego okna Cherry Studio.",
+  "startup.restart": "Uruchom ponownie",
   "startup.updating_database": "Aktualizowanie bazy danych…",
   "tray.computer_use.active": "Sterowanie aktywne",
   "tray.computer_use.all_apps": "Wszystkie aplikacje",
