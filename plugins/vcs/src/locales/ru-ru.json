@@ -47,6 +47,7 @@
   "worktree.options.select_base": "Выбрать базовую ссылку",
   "worktree.options.showing_refs": "Показано {{shown}} из {{total}} ссылок",
   "worktree.progress.creating": "Создание worktree…",
+  "worktree.progress.fetching": "Получение удалённой ветки…",
   "worktree.ref.current": "Текущая",
   "worktree.ref.default": "По умолчанию",
   "worktree.ref.local": "Локальные",

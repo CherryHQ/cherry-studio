@@ -47,6 +47,7 @@
   "worktree.options.select_base": "Επιλογή βασικής αναφοράς",
   "worktree.options.showing_refs": "Εμφάνιση {{shown}} από {{total}} αναφορές",
   "worktree.progress.creating": "Δημιουργία worktree…",
+  "worktree.progress.fetching": "Ανάκτηση απομακρυσμένου κλάδου…",
   "worktree.ref.current": "Τρέχον",
   "worktree.ref.default": "Προεπιλογή",
   "worktree.ref.local": "Τοπικά",

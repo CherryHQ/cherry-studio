@@ -47,6 +47,7 @@
   "worktree.options.select_base": "选择基准引用",
   "worktree.options.showing_refs": "显示 {{total}} 个引用中的 {{shown}} 个",
   "worktree.progress.creating": "正在创建 worktree…",
+  "worktree.progress.fetching": "正在拉取远端分支…",
   "worktree.ref.current": "当前",
   "worktree.ref.default": "默认",
   "worktree.ref.local": "本地",
