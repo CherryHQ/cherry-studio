@@ -195,6 +195,22 @@ export class PluginRegistryService extends BaseService {
     return bucket?.get(id)?.provider as TProvider | undefined
   }
 
+  /** Providers with the plugin that registered them, for host domains that must route calls back by plugin. */
+  getProviderEntries<TProvider>(
+    token: ProviderToken<TProvider>
+  ): ReadonlyArray<{ readonly pluginId: string; readonly provider: TProvider }> {
+    const bucket = this.providers.get(token.id)
+    if (!bucket) return []
+    return [...bucket.values()].map((entry) => ({ pluginId: entry.pluginId, provider: entry.provider as TProvider }))
+  }
+
+  /** Call context for a host-initiated call into a plugin's current generation. */
+  makeCallContext(pluginId: string, signal?: AbortSignal): CallContext {
+    const record = this.plugins.get(pluginId)
+    if (!record) throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
+    return this.makeHookContext(pluginId, record.generation, signal)
+  }
+
   getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[] {
     const bucket = this.providers.get(token.id)
     if (!bucket) return []

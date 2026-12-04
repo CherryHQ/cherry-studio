@@ -165,7 +165,7 @@ export class AgentSessionForkOperations {
             resources!.nativePreparations = [{ backendId: groupBackendId, contextId }]
             await writeForkResources(resources!)
           },
-          targetCwd: source.workspace.path,
+          targetCwd: source.environment?.path ?? source.workspace.path,
           artifactDirectory: resources.artifactDirectory,
           signal
         })
@@ -312,7 +312,7 @@ export class AgentSessionForkOperations {
       artifactDirectory: path.join(application.getPath('feature.agents.forks'), operationId),
       published: []
     }
-    let targetCwd = source.workspace.path
+    let targetCwd = source.environment?.path ?? source.workspace.path
     try {
       await this.prepareResources(resources)
       if (source.workspace.type === 'system') {

@@ -18,7 +18,8 @@ const SQLITE_INARRAY_CHUNK = 500
 
 const WRITE_INTENT_ENTITY_TYPE: Record<PluginEntityWriteIntent['target'], EntityType> = {
   'created-session': 'session',
-  'created-workspace': 'workspace'
+  'created-workspace': 'workspace',
+  'created-environment': 'workspace_environment'
 }
 
 export interface VerifiedPluginEntityWriteIntent {
@@ -29,6 +30,7 @@ export interface VerifiedPluginEntityWriteIntent {
 export interface CreatedEntityTargets {
   readonly 'created-session'?: string
   readonly 'created-workspace'?: string
+  readonly 'created-environment'?: string
 }
 
 function assertBoundedIdentifier(label: string, value: string): void {

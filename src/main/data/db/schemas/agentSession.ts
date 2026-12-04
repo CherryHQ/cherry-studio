@@ -4,6 +4,7 @@ import { type AnySQLiteColumn, check, index, integer, sqliteTable, text, uniqueI
 import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
 import { agentTable } from './agent'
 import { agentWorkspaceTable } from './agentWorkspace'
+import { agentWorkspaceEnvironmentTable } from './agentWorkspaceEnvironment'
 import { jobScheduleTable } from './job'
 import { userModelTable } from './userModel'
 
@@ -25,6 +26,7 @@ export const agentSessionTable = sqliteTable(
     workspaceId: text()
       .notNull()
       .references(() => agentWorkspaceTable.id, { onDelete: 'cascade' }),
+    environmentId: text().references(() => agentWorkspaceEnvironmentTable.id, { onDelete: 'set null' }),
     // Task ownership survives reuse changes and execution-log collection.
     taskId: text().references(() => jobScheduleTable.id, { onDelete: 'set null' }),
     isTaskReuseTarget: integer({ mode: 'boolean' }).notNull().default(false),
@@ -45,6 +47,7 @@ export const agentSessionTable = sqliteTable(
       .where(sql`${t.isTaskReuseTarget} = 1`),
     check('agent_session_task_reuse_owner_check', sql`${t.isTaskReuseTarget} = 0 OR ${t.taskId} IS NOT NULL`),
     index('agent_session_owner_idx').on(t.ownerSessionId),
+    index('agent_session_environment_idx').on(t.environmentId),
     index('agent_session_last_activity_at_idx').on(t.lastActivityAt),
     index('agent_session_updated_at_idx').on(t.updatedAt)
   ]

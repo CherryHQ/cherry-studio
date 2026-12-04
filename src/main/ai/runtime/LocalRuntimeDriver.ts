@@ -13,7 +13,7 @@ import {
   type LocalAgentRuntime
 } from '@shared/ai/localAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
 import { resolveLocalLaunch, type LocalLaunchTarget } from '../agentSession/localContext'
 import { prepareAgentSessionWorkspaceDirectory } from './agentSessionWorkspace'
@@ -94,7 +94,7 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
           nativeSessionId: saved?.nativeThreadId ?? undefined
         },
         config,
-        session.workspace.path
+        getSessionWorkingDirectory(session)
       )
     }
     try {

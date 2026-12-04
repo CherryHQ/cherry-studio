@@ -12,6 +12,9 @@ sources:
   - src/main/ai/agents/agentWorkspaceStorage.ts
   - src/main/ai/agents/AgentWorkspaceStorageService.ts
   - src/main/data/services/AgentWorkspaceService.ts
+  - src/main/data/services/AgentWorkspaceEnvironmentService.ts
+  - src/main/ai/agents/WorkspaceEnvironmentService.ts
+  - packages/plugin-sdk/src/server/agent/index.ts
   - src/main/utils/file/pathIdentity.ts
   - src/main/services/LegacyBackupManager.ts
 ---
@@ -233,6 +236,48 @@ shutdown before removal. Orphan sweep reclaims each workspace's artifacts as one
 group, preserves the group if any member is fresh or claimed by a user workspace,
 and removes the operation record last. Runtime transcripts and Durable stores remain owned by the
 driver orphan sweep, post-cutover scoped autoGC, and active context/runtime token claims.
+
+## Workspace environments
+
+A workspace environment (`agent_workspace_environment`) is an isolated execution
+directory a plugin provisioned from a user workspace (such as a Git worktree for
+a Session). The row records `workspaceId`, `name`, `path`, `pluginId`,
+`provisionerId`, and `releasedAt`, keeping `agent_workspace` strictly for logical
+user and system workspaces. The provisioner's own state lives in
+`plugin_entity_state` on entity type `workspace_environment` (namespace
+`agent.workspace.provisioner`, key = `provisionerId`, validated with its
+`stateSchema`). Plugins contribute an `AgentWorkspaceProvisioner` through
+`agentWorkspaceProvisionerToken` (`@cherrystudio/plugin-sdk/server/agent`); the
+host never interprets the directory.
+
+`WorkspaceEnvironmentService` owns creation, binding, and release behind the
+`agent.workspace.environment.*` IPC routes:
+
+- **Create** validates the provisioner options, runs `provision` outside any
+  transaction (progress goes out as `agent.workspace.environment.progress`), then
+  inserts the `agent_workspace_environment` row, creates or binds the Session
+  (`workspaceId` stays on the logical workspace while `environmentId` points to
+  the environment), and applies the provisioner state (`created-environment`)
+  plus its `entityWrites` through `applyEntityWriteIntentsTx` in one
+  `withWriteTx`. Cancellation or a failed commit calls `rollback`.
+- **Session binding & working directory** keep `agent_session.workspace_id` on
+  the logical workspace so grouping and selectors need no filtering, while
+  `getSessionWorkingDirectory(session)` resolves `session.environment?.path ??
+  session.workspace.path` for runtimes, MCP servers, prompts, and file views.
+  Changing an empty Session's workspace clears `environment_id`. A released
+  environment rejects new bindings.
+- **Release** requires zero remaining non-permanently-deleted Session bindings
+  (including trashed/archived restorable Sessions), and sets `releasedAt` while
+  deleting the provisioner state in the same transaction.
+  With `keepFiles` the host only stops tracking the directory and leaves it to
+  the user, which also works while the provisioning plugin is inactive. Otherwise
+  the provisioner's `release` removes it; without `force` the host refuses while
+  `inspectRelease` reports risks.
+- **Bulk purge** paths (`purgeSessions`, retention purge, permanent Agent
+  deletion with its Sessions) then sweep environments left without Sessions and
+  release those whose provisioner reports no risks. Risky ones stay unreleased on
+  disk. Permanently deleting an active Session skips the sweep: its confirmation
+  dialog asks the user to remove or keep the directory.
 
 ## Backup and shutdown
 
