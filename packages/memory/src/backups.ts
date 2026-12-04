@@ -17,8 +17,12 @@ const stepSchema = z.strictObject({
   outcome: z.enum(['pending', 'applied', 'unchanged', 'conflict'])
 })
 const batchSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.union([z.literal(1), z.literal(2)]),
   id: z.uuid(),
+  storageName: z
+    .string()
+    .regex(/^\d+-[0-9a-f-]{36}\.json$/)
+    .optional(),
   createdAt: z.number().int().nonnegative(),
   source: z.enum(['controlled', 'dreaming', 'recovery', 'clear', 'migration', 'extraction']),
   status: z.enum(['pending', 'completed', 'partial']),
@@ -122,7 +126,8 @@ async function storedBatches(root: MemoryBackupStorage): Promise<StoredBatch[]> 
 }
 
 export function controlledSaveTime(batch: MemoryBatch, step: MemoryBatch['steps'][number]): number | undefined {
-  if (batch.source === 'controlled') return batch.createdAt
+  if (batch.source === 'controlled' || (batch.source === 'dreaming' && step.outcome === 'applied'))
+    return batch.createdAt
   return batch.source === 'recovery' && batch.recoveryOf ? step.controlledSaveAt : undefined
 }
 
@@ -136,7 +141,7 @@ function inheritControlledSaveTimes(parent: MemoryBatch, reverse: MemoryBatch): 
       step.beforeHash === original.afterHash &&
       step.afterHash === original.beforeHash
     )
-      step.controlledSaveAt = controlledSaveTime(parent, original)
+      step.controlledSaveAt = parent.source === 'extraction' ? parent.createdAt : controlledSaveTime(parent, original)
   }
 }
 
@@ -164,7 +169,7 @@ export function hasOrderedRecovery(batch: MemoryBatch): boolean {
 }
 
 function batchFilename(batch: MemoryBatch): string {
-  return `${batch.createdAt}-${batch.id}.json`
+  return batch.storageName ?? `${batch.createdAt}-${batch.id}.json`
 }
 
 function needsRecoveryPredecessor(parent: MemoryBatch, reverse: MemoryBatch): boolean {
@@ -240,7 +245,7 @@ export async function createMemoryBackup(
     if (candidate.steps.some((step) => step.outcome === 'applied')) break
   }
   const batch: MemoryBatch = reverse?.batch ?? {
-    version: 1,
+    version: 2,
     id: memoryId(root),
     createdAt: Math.max(root.now(), (existing.at(-1)?.batch.createdAt ?? 0) + 1),
     source,
@@ -311,8 +316,16 @@ export async function createMemoryBackup(
     (item) => item.batch.steps.every((step) => step.outcome !== 'pending') && !protectedIds.has(item.batch.id)
   )
   const prune: StoredBatch[] = []
+  let replaced: StoredBatch | undefined
   for (const item of removable) {
     if (count <= MEMORY_BACKUP_BATCHES && bytes <= MEMORY_BACKUP_BYTES) break
+    if (!reverse && item.batch.id === parent?.recoveryOf) {
+      // Reuse the predecessor's physical slot. Atomic replacement leaves one complete original on disk.
+      const previousSize = reservedBatchBytes(batch)
+      batch.storageName = item.filename
+      bytes += reservedBatchBytes(batch) - previousSize
+      replaced = item
+    }
     prune.push(item)
     count--
     bytes -= item.reservedBytes
@@ -324,20 +337,22 @@ export async function createMemoryBackup(
     )
   }
   if (
+    !replaced &&
     parent?.recoveryOf &&
     prune.some((item) => item.batch.id === parent.recoveryOf) &&
     bytes + prune.reduce((total, item) => total + item.reservedBytes, 0) > MEMORY_BACKUP_BYTES
   )
     throw new MemoryError('backup-capacity', 'Insufficient space for safe recovery handoff')
   if (options.preview) return batch
-  const handoff = prune.filter((item) => item.batch.id === parent?.recoveryOf)
-  for (const item of prune) if (!handoff.includes(item)) await root.remove(item.filename)
-  await saveMemoryBackup(root, batch)
-  if (handoff.length) {
+  const handoff = prune.filter((item) => item !== replaced && item.batch.id === parent?.recoveryOf)
+  for (const item of prune)
+    if (item !== replaced && !handoff.includes(item)) await root.remove(item.filename, item.batch.id)
+  await root.write(batchFilename(batch), encodeBatch(batch), replaced?.batch.id)
+  if (replaced || handoff.length) {
     const saved = await root.read(batchFilename(batch))
     if (!saved || digest(root, saved) !== digest(root, encodeBatch(batch)))
       throw new MemoryError('invalid-backup', 'Replacement backup was not persisted')
-    for (const item of handoff) await root.remove(item.filename)
+    for (const item of handoff) await root.remove(item.filename, item.batch.id)
   }
   return batch
 }

@@ -178,6 +178,8 @@ export const mainResolveAlias = {
   '@cherrystudio/web-search/tools/config': resolve('packages/web-search/src/tools/config.ts'),
   '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),
   '@cherrystudio/web-search/tools/content': resolve('packages/web-search/src/tools/content.ts'),
+  '@cherrystudio/memory/types': resolve('packages/memory/src/types.ts'),
+  '@cherrystudio/memory': resolve('packages/memory/src/index.ts'),
   '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
   '@test-mocks': resolve('tests/__mocks__'),
   '@test-helpers': resolve('tests/helpers')
@@ -251,6 +253,7 @@ export default defineConfig({
     resolve: {
       alias: {
         '@shared': resolve('src/shared'),
+        '@cherrystudio/memory/types': resolve('packages/memory/src/types.ts'),
         '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
         '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
       }
@@ -312,6 +315,7 @@ export default defineConfig({
         '@cherrystudio/provider-registry/data': resolve('packages/provider-registry/src/bundled-catalog'),
         '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
         '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
+        '@cherrystudio/memory/types': resolve('packages/memory/src/types.ts'),
         '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
         '@cherrystudio/web-search/providers/zhipu': resolve('packages/web-search/src/providers/zhipu.ts'),
         '@cherrystudio/web-search/providers/tavily': resolve('packages/web-search/src/providers/tavily.ts'),

@@ -3,7 +3,7 @@ import * as z from 'zod'
 
 import type { MemoryModel } from './extraction'
 import { assertMemoryContent, assertMemoryTarget, MEMORY_ENTRY, MEMORY_TOPICS } from './files'
-import { utf8Length } from './files'
+import { utf8Length, MEMORY_WARNING_BYTES, MEMORY_WARNING_LINES, memoryLineCount } from './files'
 import type { MemoryMutation, MemoryRead } from './store'
 
 const topicPathSchema = z
@@ -128,7 +128,10 @@ export async function prepareDreamingPlan(
   return { mutations, reads, outputs, deleted }
 }
 
-export function fitDreamingInputs(candidates: readonly MemoryRead[], resolved: MemoryModel) {
+export function fitDreamingInputs(
+  candidates: readonly MemoryRead[],
+  resolved: Pick<MemoryModel, 'countTokens' | 'contextWindow' | 'maxInputTokens' | 'maxOutputTokens'>
+) {
   const fit = (inputs: MemoryRead[]) => {
     const prompt = JSON.stringify({ files: inputs.map(({ path, content }) => ({ path, content })) })
     const contentTokens = inputs.reduce((total, file) => total + resolved.countTokens(file.content ?? ''), 0)
@@ -155,4 +158,24 @@ export function fitDreamingInputs(candidates: readonly MemoryRead[], resolved: M
     else if (!fit([entry, candidate])) unfit.push(candidate)
   }
   return { ...batch, unfit }
+}
+
+export function memoryCapacityWarning(path: string, content: string | null) {
+  return (
+    content !== null &&
+    (utf8Length(content) >= MEMORY_WARNING_BYTES ||
+      (path === MEMORY_ENTRY && memoryLineCount(content) >= MEMORY_WARNING_LINES))
+  )
+}
+
+export function organizationDue(changes: number, pendingSince: number, now: number, warning: boolean) {
+  return changes >= 10 || now - pendingSince >= 7 * 86400000 || warning
+}
+
+export function organizationPaths(paths: readonly string[], cursor: string, due: (path: string) => boolean) {
+  const topics = [...new Set(paths)].filter((path) => path !== MEMORY_ENTRY).sort()
+  const pivot = topics.findIndex((path) => path > cursor)
+  const rotated = pivot < 0 ? topics : [...topics.slice(pivot), ...topics.slice(0, pivot)]
+  rotated.sort((left, right) => Number(due(right)) - Number(due(left)))
+  return [MEMORY_ENTRY, ...rotated.slice(0, 9)]
 }

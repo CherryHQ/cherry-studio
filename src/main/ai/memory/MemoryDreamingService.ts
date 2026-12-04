@@ -1,6 +1,7 @@
 import { Mutex } from 'async-mutex'
 
 import { application } from '@application'
+import { anchorExtractionCandidates, planExtractionWrites, organizationPaths } from '@cherrystudio/memory'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { assistantDataService } from '@data/services/AssistantService'
@@ -27,7 +28,6 @@ import {
   writeDreamingState,
   type DreamingState
 } from './memoryDreamingState'
-import type { MemoryRevision } from './memoryEntries'
 import {
   extractContextCandidates,
   extractionBranch,
@@ -55,8 +55,7 @@ import {
 } from './memoryExtractionState'
 import { MEMORY_ENTRY, MemoryError, memoryHash } from './memoryFiles'
 import type { MemorySession } from './MemoryService'
-import type { MemoryCommitResult, MemoryRead, MemoryMutation } from './MemoryStore'
-import { anchorMemoryTime } from './memoryTime'
+import type { MemoryCommitResult, MemoryRead } from './MemoryStore'
 
 const logger = loggerService.withContext('MemoryDreamingService')
 const AUTO_KEY = 'feature.memory.dreaming.enabled'
@@ -726,69 +725,28 @@ export class MemoryDreamingService extends BaseService {
         }
       }
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-      const proposal = await extractContextCandidates(source, files, controller.signal, async () => {
-        await session!.validateModelReads()
-        return assertCurrent()
-      })
-      proposal.candidates = proposal.candidates.map((candidate) => ({
-        ...candidate,
-        text: anchorMemoryTime(candidate, source.messages, timeZone)
-      }))
-      const additions = [
-        ...new Set(
-          proposal.candidates
-            .filter((candidate) => candidate.action === 'add' && candidate.scope === 'personal')
-            .map((candidate) => candidate.text)
-        )
-      ].filter(
-        (text) => !files.some((file) => file.content?.includes(text) || file.content?.includes(JSON.stringify(text)))
+      const proposal = await extractContextCandidates(
+        source,
+        files,
+        controller.signal,
+        async () => {
+          await session!.validateModelReads()
+          return assertCurrent()
+        },
+        appliedFiles.length ? prepared?.files?.filter((file) => unfinished.has(file.path)) : undefined
       )
-      const original = entry.content ?? ''
-      const content = additions.length
-        ? `${original}${original.endsWith('\n') || !original ? '' : '\n'}${additions.map((text) => `- ${JSON.stringify(text)}`).join('\n')}\n`
-        : original
-      const corrections = proposal.candidates.filter(
-        (candidate) => candidate.action === 'correct' && candidate.scope === 'personal'
+      anchorExtractionCandidates(proposal, files, { messages: source.messages, timeZone })
+      const { planned, saved } = await planExtractionWrites(
+        proposal,
+        files,
+        entry,
+        {
+          messages: source.messages,
+          kind: ticket.input.kind === 'assistant' ? 'chat' : 'agent',
+          conversationId: ticket.input.kind === 'assistant' ? ticket.input.topicId : ticket.input.sessionId
+        },
+        session.prepareRevisions
       )
-      const planned: Array<{ file: MemoryRead; mutation: MemoryMutation & { content: string } }> = []
-      for (const file of files) {
-        const revisions = new Map<string, MemoryRevision>()
-        for (const candidate of corrections) {
-          for (const reference of candidate.existing.filter((reference) => reference.path === file.path)) {
-            const previous = revisions.get(reference.quote)
-            if (previous && previous.text !== candidate.text) throw new DreamingError('output')
-            revisions.set(reference.quote, {
-              quote: reference.quote,
-              text: candidate.text,
-              reason: candidate.correction!,
-              recordedAt: new Date(
-                Math.max(
-                  ...candidate.evidence.map(
-                    (evidence) => source.messages.find((message) => message.id === evidence.messageId)!.createdAt
-                  )
-                )
-              ).toISOString(),
-              sources: candidate.evidence.map((evidence) => ({
-                kind: ticket.input.kind === 'assistant' ? 'chat' : 'agent',
-                conversationId: ticket.input.kind === 'assistant' ? ticket.input.topicId : ticket.input.sessionId,
-                messageId: evidence.messageId,
-                sourceVersion: evidence.version
-              }))
-            })
-          }
-        }
-        if (revisions.size)
-          planned.push({
-            file,
-            mutation: await session.prepareRevisions(
-              file.receipt,
-              [...revisions.values()],
-              file.path === MEMORY_ENTRY ? additions : []
-            )
-          })
-        else if (file.path === MEMORY_ENTRY && content !== original)
-          planned.push({ file, mutation: { kind: 'write', receipt: file.receipt, content } })
-      }
       if (
         appliedFiles.length &&
         (planned.length !== unfinished.size || planned.some(({ file }) => !unfinished.has(file.path)))
@@ -807,7 +765,7 @@ export class MemoryDreamingService extends BaseService {
         sourceHash: source.hash,
         before: entry.hash,
         after: memoryHash(
-          Buffer.from(planned.find(({ file }) => file.path === MEMORY_ENTRY)?.mutation.content ?? original)
+          Buffer.from(planned.find(({ file }) => file.path === MEMORY_ENTRY)?.mutation.content ?? entry.content ?? '')
         ),
         files: [...appliedFiles, ...fileVersions],
         through: prepared?.through
@@ -872,7 +830,7 @@ export class MemoryDreamingService extends BaseService {
       }
       return {
         extracted: result.files.filter((file) => file.outcome === 'applied').length,
-        saved: additions.length + corrections.length,
+        saved,
         ...(result.error ? { warning: result.error } : {}),
         skippedBudget: batch.skippedBudget,
         outcomes: proposal.candidates.map(({ action }) => action),
@@ -962,16 +920,9 @@ export class MemoryDreamingService extends BaseService {
       const paths = await session.list()
       readingFiles = false
       const state = readDreamingState(scope)
-      const topics = [...new Set([...paths, ...Object.keys(state.files)])]
-        .filter((target) => target !== MEMORY_ENTRY)
-        .sort()
-      const pivot = topics.findIndex((target) => target > state.cursor)
-      const rotated = pivot < 0 ? topics : [...topics.slice(pivot), ...topics.slice(0, pivot)]
-      rotated.sort(
-        (left, right) =>
-          Number(needsDreaming(state.files[right], Date.now())) - Number(needsDreaming(state.files[left], Date.now()))
+      const selected = organizationPaths([...paths, ...Object.keys(state.files)], state.cursor, (path) =>
+        needsDreaming(state.files[path], Date.now())
       )
-      const selected = [MEMORY_ENTRY, ...rotated.slice(0, 9)]
       for (const target of selected) {
         readingFiles = true
         const read = await session.read(target)

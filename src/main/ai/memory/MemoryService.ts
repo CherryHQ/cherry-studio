@@ -27,6 +27,7 @@ export interface MemorySession extends Disposable {
   readonly scope: MemoryScope
   list(): ReturnType<MemoryStore['list']>
   entry(): ReturnType<MemoryStore['entry']>
+  inspectHistory<T>(read: () => Promise<T>): Promise<T>
   validateModelReads(): Promise<void>
   assertRuntimeSafe(assertHistory?: (protection: string | null) => void): Promise<void>
   read(target: string, purpose?: MemoryUse): ReturnType<MemoryStore['read']>
@@ -94,8 +95,14 @@ export class MemoryService extends BaseService {
       })
     }
     const snapshot = await pending
-    await session.assertRuntimeSafe(assertHistory)
-    return snapshot
+    return session.inspectHistory(async () => {
+      await session.assertRuntimeSafe(assertHistory)
+      if (memoryHash(Buffer.from(JSON.stringify(await session.revisions()))) !== revision) {
+        this.entrySnapshots.delete(key)
+        throw new Error('Conversation memory changed')
+      }
+      return snapshot
+    })
   }
 
   /** Authority objects are created only by main-process runtime/editor owners. */
@@ -145,7 +152,7 @@ export class MemoryService extends BaseService {
         })()
       )
     const notify = (source: MemoryMutationSource, result: MemoryCommitResult) => {
-      if (scope.kind === 'shared' && (source === 'clear' || source === 'recovery')) {
+      if (scope.kind === 'shared' && result.batchId && (source === 'clear' || source === 'recovery')) {
         const changed =
           (source === 'clear' && !result.error) ||
           result.files.some((file) => file.outcome === 'applied' || file.outcome === 'pending')
@@ -191,6 +198,7 @@ export class MemoryService extends BaseService {
           if (source !== 'extraction') throw new Error('Only extraction may prepare evidence-bound corrections')
           return store.prepareRevisions(access, receipt, revisions, additions)
         }),
+      inspectHistory: (read) => run((store) => store.inspectHistory(read), 'inspect'),
       validateModelReads,
       assertRuntimeSafe: (assertHistory) => run((store) => store.assertRuntimeSafe(access, assertHistory), 'inspect'),
       commit: (mutations, approve, readReceipts, legacy, managedTargets, onWriteStart) =>
@@ -279,7 +287,12 @@ export class MemoryService extends BaseService {
         path.join(backups, key),
         path.dirname(backups),
         () => this.invalidated.fire(scope),
-        scope.kind === 'shared' ? stageExtractionInvalidation : undefined
+        scope.kind === 'shared'
+          ? (id, changes) => {
+              stageExtractionInvalidation(id, changes)
+              if (!changes.length) finishExtractionInvalidation(id, true)
+            }
+          : undefined
       )
       pending = store.initialize().then(() => store)
       this.stores.set(key, pending)

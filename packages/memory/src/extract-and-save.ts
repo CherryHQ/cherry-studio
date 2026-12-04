@@ -19,9 +19,9 @@ export async function prepareExtraction(
   model: MemoryModel,
   signal: AbortSignal,
   validate: () => Promise<void>,
-  applied: readonly { path: string; after: string | null }[] = []
+  applied: readonly { path: string; after: string | null }[] = [],
+  retryFiles: readonly { path: string; before: string | null }[] = []
 ) {
-  const timeZone = source.timeZone
   const existingPaths = await store.list(access)
   const paths = existingPaths.includes(MEMORY_ENTRY) ? existingPaths : [MEMORY_ENTRY, ...existingPaths]
   if (paths.length > 40) throw new Error('Memory input exceeds the file limit')
@@ -47,12 +47,8 @@ export async function prepareExtraction(
     await validate()
     for (const file of files) await file.validate()
   }
-  const proposal = await extractContextCandidates(source, files, signal, current, model)
-  const retired = retiredMemoryFacts(files.flatMap((file) => entriesIn(parseMemoryEntries(file.content ?? ''))))
-  for (const candidate of proposal.candidates) {
-    candidate.text = anchorMemoryTime(candidate, source.messages, timeZone)
-    if (candidate.action === 'add' && retired.has(candidate.text)) candidate.action = 'insufficient'
-  }
+  const proposal = await extractContextCandidates(source, files, signal, current, model, retryFiles)
+  anchorExtractionCandidates(proposal, files, source)
   return { proposal, files, entry, existingPaths, current }
 }
 
@@ -64,7 +60,8 @@ export async function extractAndSave(
   signal: AbortSignal,
   validate: () => Promise<void>,
   approve: MemoryApproval,
-  applied: readonly { path: string; after: string | null }[] = []
+  applied: readonly { path: string; after: string | null }[] = [],
+  retryFiles: readonly { path: string; before: string | null }[] = []
 ) {
   const { proposal, files, entry, existingPaths, current } = await prepareExtraction(
     store,
@@ -73,8 +70,55 @@ export async function extractAndSave(
     model,
     signal,
     validate,
-    applied
+    applied,
+    retryFiles
   )
+  const { planned } = await planExtractionWrites(proposal, files, entry, source, (receipt, revisions, additions) =>
+    store.prepareRevisions(access, receipt, revisions, additions)
+  )
+  await current()
+  if (!planned.length) return { proposal, result: undefined }
+  const result = await store.commit(
+    access,
+    planned.map((item) => item.mutation),
+    'extraction',
+    async (changes) => {
+      await current()
+      const approved = await approve(changes)
+      await current()
+      return () => {
+        signal.throwIfAborted()
+        return approved()
+      }
+    },
+    { readReceipts: files.map((file) => file.receipt), clearTargets: existingPaths }
+  )
+  return { proposal, result }
+}
+
+export function anchorExtractionCandidates(
+  proposal: Awaited<ReturnType<typeof extractContextCandidates>>,
+  files: readonly MemoryRead[],
+  source: Pick<ConversationWindow, 'messages' | 'timeZone'>
+) {
+  const retired = retiredMemoryFacts(files.flatMap((file) => entriesIn(parseMemoryEntries(file.content ?? ''))))
+  for (const candidate of proposal.candidates) {
+    candidate.text = anchorMemoryTime(candidate, source.messages, source.timeZone)
+    if (candidate.action === 'add' && retired.has(candidate.text)) candidate.action = 'insufficient'
+  }
+}
+
+export async function planExtractionWrites(
+  proposal: Awaited<ReturnType<typeof extractContextCandidates>>,
+  files: readonly MemoryRead[],
+  entry: MemoryRead,
+  source: Pick<ConversationWindow, 'messages'> & { kind: 'chat' | 'agent'; conversationId: string },
+  prepareRevisions: (
+    receipt: string,
+    revisions: MemoryRevision[],
+    additions: string[]
+  ) => ReturnType<MemoryStore['prepareRevisions']>
+) {
   const rawFiles = new Map(files.map((file) => [file.path, file.content ?? '']))
   const currentFacts = new Set(
     files.flatMap((file) => memoryItems(memoryModelView(rawFiles, file.path, 'current') ?? '').map(memoryFactText))
@@ -123,8 +167,7 @@ export async function extractAndSave(
     if (revisions.size)
       planned.push({
         file,
-        mutation: await store.prepareRevisions(
-          access,
+        mutation: await prepareRevisions(
           file.receipt,
           [...revisions.values()],
           file.path === MEMORY_ENTRY ? additions : []
@@ -134,22 +177,5 @@ export async function extractAndSave(
       planned.push({ file, mutation: { kind: 'write', receipt: file.receipt, content } })
   }
 
-  await current()
-  if (!planned.length) return { proposal, result: undefined }
-  const result = await store.commit(
-    access,
-    planned.map((item) => item.mutation),
-    'extraction',
-    async (changes) => {
-      await current()
-      const approved = await approve(changes)
-      await current()
-      return () => {
-        signal.throwIfAborted()
-        return approved()
-      }
-    },
-    { readReceipts: files.map((file) => file.receipt), clearTargets: existingPaths }
-  )
-  return { proposal, result }
+  return { planned, saved: additions.length + corrections.length }
 }
