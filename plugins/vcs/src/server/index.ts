@@ -28,6 +28,7 @@ export const vcsServerPlugin = defineServerPlugin({
       createWorktreeProvisioner({
         git,
         worktreesRoot: path.join(ctx.paths.userAssets, 'worktrees'),
+        legacyWorktreesRoots: [path.join(ctx.paths.data, 'worktrees')],
         logger: ctx.logger,
         getSettings
       })

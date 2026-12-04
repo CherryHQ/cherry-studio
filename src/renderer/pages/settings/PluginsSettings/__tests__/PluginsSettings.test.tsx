@@ -229,4 +229,75 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       'plugin:fixture.other:filter': 'closed'
     })
   })
+
+  it('keeps inert UI plugins inactive when plugin.list rejects or reports disabled, and activates only enabled plugins', async () => {
+    const disabledSetup = vi.fn()
+    const enabledSetup = vi.fn()
+    const unregisterDisabled = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.inert.disabled',
+        setup: disabledSetup
+      }),
+      { enabled: false }
+    )
+    const unregisterEnabled = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.inert.enabled',
+        setup: enabledSetup
+      }),
+      { enabled: false }
+    )
+
+    try {
+      // Rejected plugin.list leaves both inert
+      vi.mocked(ipcApi.request).mockRejectedValueOnce(new Error('IPC unavailable'))
+      const first = render(
+        <CherryPluginUiHostProvider>
+          <div>host</div>
+        </CherryPluginUiHostProvider>
+      )
+      await waitFor(() => {
+        expect(ipcApi.request).toHaveBeenCalledWith('plugin.list')
+      })
+      expect(disabledSetup).not.toHaveBeenCalled()
+      expect(enabledSetup).not.toHaveBeenCalled()
+      first.unmount()
+
+      // Authoritative plugin.list activates only the enabled plugin
+      vi.mocked(ipcApi.request).mockResolvedValueOnce([
+        {
+          id: 'fixture.inert.disabled',
+          version: '1.0.0',
+          builtin: true,
+          installState: 'installed-disabled',
+          runtimeState: 'dormant',
+          generation: 0
+        },
+        {
+          id: 'fixture.inert.enabled',
+          version: '1.0.0',
+          builtin: true,
+          installState: 'installed-enabled',
+          runtimeState: 'active',
+          generation: 1
+        }
+      ] satisfies PluginDescriptorSummary[])
+
+      const second = render(
+        <CherryPluginUiHostProvider>
+          <div>host</div>
+        </CherryPluginUiHostProvider>
+      )
+      await waitFor(() => {
+        expect(enabledSetup).toHaveBeenCalledTimes(1)
+      })
+      expect(disabledSetup).not.toHaveBeenCalled()
+      expect(uiPluginRegistry.isEnabled('fixture.inert.enabled')).toBe(true)
+      expect(uiPluginRegistry.isEnabled('fixture.inert.disabled')).toBe(false)
+      second.unmount()
+    } finally {
+      unregisterDisabled.dispose()
+      unregisterEnabled.dispose()
+    }
+  })
 })

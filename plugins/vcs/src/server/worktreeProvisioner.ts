@@ -41,10 +41,11 @@ const DELETE_BRANCH_OPTION = 'deleteBranch'
 export function createWorktreeProvisioner(deps: {
   readonly git: Git
   readonly worktreesRoot: string
+  readonly legacyWorktreesRoots?: readonly string[]
   readonly logger: ServerPluginLogger
   readonly getSettings?: () => Promise<VcsPluginSettings>
 }): AgentWorkspaceProvisioner<WorktreeOptions, WorktreeState> {
-  const { git, worktreesRoot, logger, getSettings } = deps
+  const { git, worktreesRoot, legacyWorktreesRoots = [], logger, getSettings } = deps
   const loadSettings = () => (getSettings ? getSettings() : Promise.resolve(DEFAULT_VCS_SETTINGS))
 
   return {
@@ -167,9 +168,11 @@ export function createWorktreeProvisioner(deps: {
   async function assertInsideManagedRoot(worktreePath: string): Promise<void> {
     const settings = await loadSettings()
     const activeWorktreesRoot = resolveWorktreesRoot(worktreesRoot, settings.worktreeRootDir)
-    if (!(await isInside(activeWorktreesRoot, worktreePath)) && !(await isInside(worktreesRoot, worktreePath))) {
-      throw new Error(`Refusing to remove a worktree outside ${activeWorktreesRoot}: ${worktreePath}`)
+    const allowedRoots = [activeWorktreesRoot, worktreesRoot, ...legacyWorktreesRoots]
+    for (const allowedRoot of allowedRoots) {
+      if (await isInside(allowedRoot, worktreePath)) return
     }
+    throw new Error(`Refusing to remove a worktree outside ${activeWorktreesRoot}: ${worktreePath}`)
   }
 
   /** Runs in the main checkout, or against the shared `.git` directory once that checkout is gone. */

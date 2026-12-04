@@ -124,7 +124,9 @@ export function CherryPluginUiHostProvider({ children }: { readonly children: Re
       .then((list) => {
         if (!active || !Array.isArray(list)) return
         for (const item of list) {
-          if (item.installState === 'installed-disabled') {
+          if (item.installState === 'installed-enabled') {
+            uiPluginRegistry.enablePlugin(item.id)
+          } else if (item.installState === 'installed-disabled') {
             uiPluginRegistry.disablePlugin(item.id)
           }
         }

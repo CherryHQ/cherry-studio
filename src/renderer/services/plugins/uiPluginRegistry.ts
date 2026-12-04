@@ -149,7 +149,7 @@ export function bootstrapBuiltinUiPlugins(): void {
   attachPluginI18nBridge(uiPluginRegistry, i18n)
 
   for (const mod of getBuiltinUiPlugins()) {
-    uiPluginRegistry.registerPlugin(mod, { enabled: true })
+    uiPluginRegistry.registerPlugin(mod, { enabled: false })
   }
 }
 

@@ -133,6 +133,21 @@ export class AgentWorkspaceEnvironmentService {
       .map(rowToAgentWorkspaceEnvironment)
   }
 
+  /** Unreleased environments provisioned by `pluginId`. */
+  listActiveByPlugin(pluginId: string): AgentWorkspaceEnvironmentEntity[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select()
+      .from(agentWorkspaceEnvironmentTable)
+      .where(
+        and(eq(agentWorkspaceEnvironmentTable.pluginId, pluginId), isNull(agentWorkspaceEnvironmentTable.releasedAt))
+      )
+      .orderBy(asc(agentWorkspaceEnvironmentTable.createdAt), asc(agentWorkspaceEnvironmentTable.id))
+      .all()
+      .map(rowToAgentWorkspaceEnvironment)
+  }
+
   /** Unreleased environments with no bound session rows (neither active nor trashed). */
   listUnreferenced(): AgentWorkspaceEnvironmentEntity[] {
     const db = application.get('DbService').getDb()

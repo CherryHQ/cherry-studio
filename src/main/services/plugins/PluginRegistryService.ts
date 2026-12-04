@@ -26,6 +26,7 @@ import {
   type ServerPluginContext,
   type ServerPluginModule
 } from '@cherrystudio/plugin-sdk/server'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -140,8 +141,8 @@ export class PluginRegistryService extends BaseService {
     if (!record) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
-    record.installState = 'installed-enabled'
     await this.persistDisabledState(pluginId, false)
+    record.installState = 'installed-enabled'
     if (record.runtimeState !== 'active') {
       await this.activatePlugin(pluginId)
     }
@@ -155,8 +156,8 @@ export class PluginRegistryService extends BaseService {
     if (!record) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
-    record.installState = 'installed-disabled'
     await this.persistDisabledState(pluginId, true)
+    record.installState = 'installed-disabled'
     await this.deactivatePlugin(pluginId, 'disposed')
     const summary = this.toSummary(record)
     this.broadcastStateChanged(summary)
@@ -177,8 +178,10 @@ export class PluginRegistryService extends BaseService {
   /**
    * Purge caches, private plugin files, and durable SQLite storage (`plugin_kv`,
    * `plugin_entity_state`) for `pluginId`. Preserves `plugin_secret` unless
-   * `includeSecrets: true` is set, and never touches `feature.plugins.user_assets`.
-   * Quiesces active plugins first so no in-flight generation can resurrect cleared rows.
+   * `includeSecrets: true` is set, preserves host-owned `workspace_environment`
+   * entity state and active environment directories, and never touches
+   * `feature.plugins.user_assets`. Quiesces active plugins first so no in-flight
+   * generation can resurrect cleared rows, and always restores enabled plugins.
    */
   async clearPluginData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
     const record = this.plugins.get(pluginId)
@@ -192,15 +195,22 @@ export class PluginRegistryService extends BaseService {
       // Bump generation synchronously before purging so stale handles cannot write back.
       record.generation += 1
     }
-    record.memoryCache.clear()
-    this.clearPersistedPluginCache(pluginId)
-    pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
-    this.purgePluginDirectory('feature.plugins.cache', pluginId)
-    this.purgePluginDirectory('feature.plugins.data', pluginId)
-    this.broadcastStorageCleared(pluginId, 'data')
-    if (wasEnabled && record.installState === 'installed-enabled') {
-      await this.activatePlugin(pluginId)
-      this.broadcastStateChanged(this.toSummary(record))
+    try {
+      const protectedEnvPaths = this.getProtectedEnvironmentPaths(pluginId)
+      record.memoryCache.clear()
+      this.clearPersistedPluginCache(pluginId)
+      pluginStorageService.purgeForPlugin(pluginId, {
+        includeSecrets: options?.includeSecrets === true,
+        preserveEntityTypes: ['workspace_environment']
+      })
+      this.purgePluginDirectory('feature.plugins.cache', pluginId)
+      this.purgePluginDirectory('feature.plugins.data', pluginId, protectedEnvPaths)
+      this.broadcastStorageCleared(pluginId, 'data')
+    } finally {
+      if (wasEnabled && record.installState === 'installed-enabled') {
+        await this.activatePlugin(pluginId)
+        this.broadcastStateChanged(this.toSummary(record))
+      }
     }
   }
 
@@ -620,15 +630,67 @@ export class PluginRegistryService extends BaseService {
     application.get('IpcApiService').broadcast('plugin.storage_cleared', { pluginId, scope })
   }
 
-  private purgePluginDirectory(pathKey: 'feature.plugins.cache' | 'feature.plugins.data', pluginId: string): void {
+  private getProtectedEnvironmentPaths(pluginId: string): string[] {
+    try {
+      return agentWorkspaceEnvironmentService.listActiveByPlugin(pluginId).map((env) => env.path)
+    } catch {
+      return []
+    }
+  }
+
+  private resolveMaybeRealpath(targetPath: string): string {
+    try {
+      return fs.realpathSync(targetPath)
+    } catch {
+      return path.resolve(targetPath)
+    }
+  }
+
+  private purgePluginDirectory(
+    pathKey: 'feature.plugins.cache' | 'feature.plugins.data',
+    pluginId: string,
+    protectedPaths: readonly string[] = []
+  ): void {
     if (!pluginId || pluginId.includes('..') || pluginId.includes('/') || pluginId.includes('\\')) return
     const root = path.resolve(application.getPath(pathKey))
     const target = path.resolve(application.getPath(pathKey, pluginId))
     if (target === root || !target.startsWith(`${root}${path.sep}`)) return
+    if (!fs.existsSync(target)) return
+
+    const resolvedTarget = this.resolveMaybeRealpath(target)
+    const relevantProtected = protectedPaths
+      .map((item) => this.resolveMaybeRealpath(item))
+      .filter((item) => item === resolvedTarget || item.startsWith(`${resolvedTarget}${path.sep}`))
+
+    const pruneDirectory = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const entryPath = path.join(dir, entry.name)
+        const resolvedEntry = this.resolveMaybeRealpath(entryPath)
+        const isProtectedOrInside = relevantProtected.some(
+          (protectedPath) => resolvedEntry === protectedPath || resolvedEntry.startsWith(`${protectedPath}${path.sep}`)
+        )
+        if (isProtectedOrInside) continue
+        const isAncestorOfProtected = relevantProtected.some((protectedPath) =>
+          protectedPath.startsWith(`${resolvedEntry}${path.sep}`)
+        )
+        if (isAncestorOfProtected && entry.isDirectory()) {
+          pruneDirectory(entryPath)
+          continue
+        }
+        fs.rmSync(entryPath, { recursive: true, force: true })
+      }
+    }
+
     try {
-      fs.rmSync(target, { recursive: true, force: true })
+      if (relevantProtected.length > 0) {
+        pruneDirectory(target)
+      } else {
+        fs.rmSync(target, { recursive: true, force: true })
+      }
     } catch (err) {
-      logger.warn(`Failed to purge plugin directory "${target}" for "${pluginId}"`, toLogError(err))
+      const error = toLogError(err)
+      logger.warn(`Failed to purge plugin directory "${target}" for "${pluginId}"`, error)
+      throw new IpcError(IpcErrorCode.INTERNAL, `Failed to clear plugin directory "${target}": ${error.message}`)
     }
   }
 

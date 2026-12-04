@@ -17,6 +17,8 @@ import {
   oc,
   type ServerPluginContext
 } from '@cherrystudio/plugin-sdk/server'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
@@ -431,6 +433,138 @@ describe('PluginRegistryService', () => {
         'mode.default': 'strict',
         'mode.flag': true
       })
+    })
+
+    it('preserves active workspace environment directories and workspace_environment entity state during clearPluginData', async () => {
+      const pluginId = 'fixture.env.owner'
+      let capturedCtx!: ServerPluginContext
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: pluginId,
+          setup(ctx) {
+            capturedCtx = ctx
+          }
+        })
+      )
+
+      // Create an active host-owned workspace environment whose checkout lives under ctx.paths.data
+      const parentWorkspace = agentWorkspaceService.findOrCreateByPath(path.join(tempRoot, 'user-repo'), {
+        name: 'User Repo'
+      })
+      const activeEnvPath = path.join(capturedCtx.paths.data, 'envs', 'bucket-a', 'env-1')
+      const scratchPath = path.join(capturedCtx.paths.data, 'scratch.json')
+      const staleEnvPath = path.join(capturedCtx.paths.data, 'envs', 'bucket-a', 'stale-env')
+      fs.mkdirSync(activeEnvPath, { recursive: true })
+      fs.mkdirSync(staleEnvPath, { recursive: true })
+      fs.writeFileSync(path.join(activeEnvPath, 'uncommitted.txt'), 'keep me')
+      fs.writeFileSync(scratchPath, '{}')
+      fs.writeFileSync(path.join(staleEnvPath, 'old.txt'), 'remove me')
+
+      const env = application.get('DbService').withWriteTx((tx) =>
+        agentWorkspaceEnvironmentService.createTx(tx, {
+          workspaceId: parentWorkspace.id,
+          path: activeEnvPath,
+          pluginId,
+          provisionerId: 'env-prov'
+        })
+      )
+
+      await capturedCtx.storage.entity.set('workspace_environment', env.id, 'provisioner', 'env-prov', {
+        root: parentWorkspace.path
+      })
+      await capturedCtx.storage.entity.set('session', 'sess-1', 'binding', 'primary', { ok: true })
+      await capturedCtx.storage.kv.set('temp', 'gone')
+
+      await service.clearPluginData(pluginId)
+
+      // Active environment files and its workspace_environment state survive Clear Data
+      expect(fs.readFileSync(path.join(activeEnvPath, 'uncommitted.txt'), 'utf-8')).toBe('keep me')
+      expect(
+        pluginStorageService.getEntity(pluginId, 'workspace_environment', env.id, 'provisioner', 'env-prov')?.value
+      ).toEqual({ root: parentWorkspace.path })
+
+      // Private scratch data, stale directories, KV, and non-environment entity state are purged
+      expect(fs.existsSync(scratchPath)).toBe(false)
+      expect(fs.existsSync(staleEnvPath)).toBe(false)
+      expect(pluginStorageService.getKv(pluginId, 'temp')).toBeUndefined()
+      expect(pluginStorageService.getEntity(pluginId, 'session', 'sess-1', 'binding', 'primary')).toBeUndefined()
+    })
+
+    it('surfaces filesystem purge failure, emits no storage_cleared event, and restores enabled plugin runtime', async () => {
+      const pluginId = 'fixture.rm.fail'
+      let capturedCtx!: ServerPluginContext
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: pluginId,
+          setup(ctx) {
+            capturedCtx = ctx
+          }
+        })
+      )
+      fs.mkdirSync(capturedCtx.paths.data, { recursive: true })
+      fs.writeFileSync(path.join(capturedCtx.paths.data, 'locked.dat'), 'busy')
+
+      broadcastSpy.mockClear()
+      fs.chmodSync(capturedCtx.paths.data, 0o500)
+
+      try {
+        await expect(service.clearPluginData(pluginId)).rejects.toThrow(/Failed to clear plugin directory/i)
+      } finally {
+        fs.chmodSync(capturedCtx.paths.data, 0o700)
+      }
+
+      expect(broadcastSpy).not.toHaveBeenCalledWith('plugin.storage_cleared', expect.anything())
+      const summary = service.listPlugins().find((item) => item.id === pluginId)
+      expect(summary?.installState).toBe('installed-enabled')
+      expect(summary?.runtimeState).toBe('active')
+    })
+
+    it('preserves previous installState and runtime when preference persistence fails on toggle', async () => {
+      const pluginId = 'fixture.pref.fail'
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: pluginId,
+          setup(ctx) {
+            ctx.registerProvider(fixtureDemoProviderToken, { id: 'p1', label: 'Demo' })
+          }
+        })
+      )
+
+      const baseGet = vi.mocked(application.get).getMockImplementation()!
+      let rejectPref = true
+      vi.spyOn(application, 'get').mockImplementation((name) => {
+        if (name === 'PreferenceService') {
+          return {
+            get: (key: string) => (key === 'feature.plugins.disabled_ids' ? disabledPluginIds : undefined),
+            set: async (key: string, val: string[]) => {
+              if (rejectPref) throw new Error('disk full')
+              if (key === 'feature.plugins.disabled_ids') disabledPluginIds = val
+            }
+          } as any
+        }
+        return baseGet(name)
+      })
+
+      // Failed disable keeps plugin enabled, active, and providers registered
+      await expect(service.disablePlugin(pluginId)).rejects.toThrow(/disk full/)
+      expect(service.listPlugins().find((p) => p.id === pluginId)).toMatchObject({
+        installState: 'installed-enabled',
+        runtimeState: 'active'
+      })
+      expect(service.getProvider(fixtureDemoProviderToken, 'p1')).toBeDefined()
+
+      // Allow disable to succeed, then fail re-enable
+      rejectPref = false
+      await service.disablePlugin(pluginId)
+      expect(service.getProvider(fixtureDemoProviderToken, 'p1')).toBeUndefined()
+
+      rejectPref = true
+      await expect(service.enablePlugin(pluginId)).rejects.toThrow(/disk full/)
+      expect(service.listPlugins().find((p) => p.id === pluginId)).toMatchObject({
+        installState: 'installed-disabled',
+        runtimeState: 'disposed'
+      })
+      expect(service.getProvider(fixtureDemoProviderToken, 'p1')).toBeUndefined()
     })
   })
 })
