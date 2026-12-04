@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
 import { and, eq, inArray, notExists } from 'drizzle-orm'
@@ -48,7 +49,10 @@ function bindingConfiguration(binding: BindingRow, provider: ProviderRow): Local
     ...localAgentModelConfig(LocalAgentModelSelectionSchema.parse(binding.model)),
     enabled: binding.enabled,
     browserControl: binding.browserControl ?? undefined,
-    providerId: binding.providerId
+    providerId: binding.providerId,
+    providerCatalogFingerprint: createHash('sha256')
+      .update(JSON.stringify([provider.id, provider.encryptedEnv, provider.account]))
+      .digest('base64url')
   }
 }
 
