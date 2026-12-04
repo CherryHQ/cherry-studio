@@ -72,4 +72,24 @@ describe('DropdownMenuContent', () => {
       '[-webkit-app-region:no-drag]'
     )
   })
+
+  it('uses the z-[80] overlay layer so menus triggered inside popovers and dialogs stack above them', () => {
+    render(
+      <DropdownMenu open>
+        <DropdownMenuTrigger>Open</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem>Item</DropdownMenuItem>
+          <DropdownMenuSub open>
+            <DropdownMenuSubTrigger>More</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuItem>Sub item</DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    )
+
+    expect(screen.getByText('Item').closest('[data-slot="dropdown-menu-content"]')).toHaveClass('z-[80]')
+    expect(screen.getByText('Sub item').closest('[data-slot="dropdown-menu-sub-content"]')).toHaveClass('z-[80]')
+  })
 })
