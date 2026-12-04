@@ -291,6 +291,14 @@ export interface ServerPluginContext {
   readonly persistCache: PluginCacheHandle
   readonly storage: PluginStorageHandle
   readonly secrets: PluginSecretsHandle
+  readonly paths: {
+    /** Plugin-private disposable cache/scratch directory; purged by Clear Cache and Clear Data. */
+    readonly cache: string
+    /** Plugin-private durable data directory; purged by Clear Data and Uninstall. */
+    readonly data: string
+    /** Directory for user-owned files/checkouts managed via explicit domain release flows; never auto-purged. */
+    readonly userAssets: string
+  }
   readonly events: {
     emit<TPayload>(event: string, payload: TPayload, scope?: Readonly<Record<string, string>>): void
   }

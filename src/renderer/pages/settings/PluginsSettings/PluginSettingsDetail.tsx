@@ -11,7 +11,17 @@ import {
   type UiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@cherrystudio/plugin-sdk/ui'
-import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '@cherrystudio/ui'
+import {
+  Button,
+  ConfirmDialog,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch
+} from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
   SettingDescription,
@@ -151,7 +161,9 @@ export function PluginSettingsDetail({
   const navigate = useNavigate()
   const snapshot = useUiPluginRegistrySnapshot(registry)
   void snapshot.version
-  const [clearing, setClearing] = useState(false)
+  const [clearingCache, setClearingCache] = useState(false)
+  const [clearingData, setClearingData] = useState(false)
+  const [confirmClearDataOpen, setConfirmClearDataOpen] = useState(false)
   const [serverPlugin, setServerPlugin] = useState<PluginDescriptorSummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [settingsValues, setSettingsValues] = useState<Record<string, unknown>>({})
@@ -206,6 +218,15 @@ export function PluginSettingsDetail({
   const notFound = !loading && !serverPlugin && !entry
   const hasSchema = Boolean(entry?.contribution.schema && entry.contribution.schema.length > 0)
 
+  const reloadSettings = useCallback(async () => {
+    try {
+      const loaded = await ipcApi.request('plugin.settings.get', { pluginId })
+      setSettingsValues(loaded ?? {})
+    } catch {
+      // Preserve current values on transient read failure.
+    }
+  }, [pluginId])
+
   useEffect(() => {
     let active = true
     setSettingsValues({})
@@ -219,6 +240,12 @@ export function PluginSettingsDetail({
       active = false
     }
   }, [pluginId])
+
+  useIpcOn('plugin.storage_cleared', ({ pluginId: clearedPluginId, scope }) => {
+    if (clearedPluginId === pluginId && scope === 'data') {
+      void reloadSettings()
+    }
+  })
 
   const handleSettingChange = useCallback(
     async (key: string, nextValue: unknown) => {
@@ -243,7 +270,7 @@ export function PluginSettingsDetail({
   )
 
   const handleClearCache = async () => {
-    setClearing(true)
+    setClearingCache(true)
     try {
       await ipcApi.request('plugin.clear_cache', { pluginId })
       clearPluginUiPersistCache(pluginId)
@@ -251,7 +278,22 @@ export function PluginSettingsDetail({
     } catch {
       toast.error({ title: t('settings.plugins.clearCacheFailed', { name: title }) })
     } finally {
-      setClearing(false)
+      setClearingCache(false)
+    }
+  }
+
+  const handleConfirmClearData = async () => {
+    setClearingData(true)
+    try {
+      await ipcApi.request('plugin.clear_data', { pluginId })
+      clearPluginUiPersistCache(pluginId)
+      await reloadSettings()
+      setConfirmClearDataOpen(false)
+      toast.success({ title: t('settings.plugins.clearDataSuccess', { name: title }) })
+    } catch {
+      toast.error({ title: t('settings.plugins.clearDataFailed', { name: title }) })
+    } finally {
+      setClearingData(false)
     }
   }
 
@@ -264,9 +306,16 @@ export function PluginSettingsDetail({
             <Button
               variant="outline"
               size="sm"
-              disabled={clearing || (!serverPlugin && !entry)}
+              disabled={clearingCache || clearingData || (!serverPlugin && !entry)}
               onClick={() => void handleClearCache()}>
               {t('settings.plugins.clearCache')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={clearingCache || clearingData || (!serverPlugin && !entry)}
+              onClick={() => setConfirmClearDataOpen(true)}>
+              {t('settings.plugins.clearData')}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => void navigate({ to: '/settings/plugins' })}>
               <ArrowLeft className="size-4" />
@@ -311,6 +360,19 @@ export function PluginSettingsDetail({
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={confirmClearDataOpen}
+        onOpenChange={(open) => {
+          if (!open && !clearingData) setConfirmClearDataOpen(false)
+        }}
+        destructive
+        title={t('settings.plugins.clearDataConfirmTitle', { name: title })}
+        description={t('settings.plugins.clearDataConfirmDescription', { name: title })}
+        confirmText={t('settings.plugins.clearData')}
+        cancelText={t('common.cancel')}
+        confirmLoading={clearingData}
+        onConfirm={() => void handleConfirmClearData()}
+      />
     </SettingsContentColumn>
   )
 }

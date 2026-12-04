@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 
 import { application } from '@application'
 import {
@@ -81,6 +83,7 @@ export class PluginRegistryService extends BaseService {
   private readonly rpcRouters = new PluginRpcRouterRegistry()
   private readonly providers = new Map<string, Map<string, { pluginId: string; provider: unknown }>>()
   private readonly activeCalls = new Map<string, ActiveRpcCall>()
+  private readonly protectedDataPathProviders = new Set<(pluginId: string) => readonly string[]>()
 
   protected async onReady(): Promise<void> {
     const disabledIds = this.readDisabledPluginIds()
@@ -173,13 +176,37 @@ export class PluginRegistryService extends BaseService {
     }
     record.memoryCache.clear()
     this.clearPersistedPluginCache(pluginId)
+    this.purgePluginDirectory('feature.plugins.cache', pluginId)
     this.broadcastStorageCleared(pluginId, 'cache')
   }
 
   /**
-   * Purge caches plus durable SQLite storage (`plugin_kv`, `plugin_entity_state`)
-   * for `pluginId`. Preserves `plugin_secret` unless `includeSecrets: true` is set.
-   * Quiesces active plugins first so no in-flight generation can resurrect cleared rows.
+   * Allows host domains to declare live filesystem paths inside a plugin's data
+   * directory that must not be removed during Clear Data (inversion of control so
+   * the plugin runtime stays decoupled from concrete host domains).
+   */
+  registerProtectedDataPathsProvider(provider: (pluginId: string) => readonly string[]): Disposable {
+    this.protectedDataPathProviders.add(provider)
+    return toDisposable(() => {
+      this.protectedDataPathProviders.delete(provider)
+    })
+  }
+
+  getProtectedDataPaths(pluginId: string): string[] {
+    const protectedPaths: string[] = []
+    for (const provider of this.protectedDataPathProviders) {
+      protectedPaths.push(...provider(pluginId))
+    }
+    return protectedPaths
+  }
+
+  /**
+   * Purge caches, private plugin files, and durable SQLite storage (`plugin_kv`,
+   * `plugin_entity_state`) for `pluginId`. Preserves `plugin_secret` unless
+   * `includeSecrets: true` is set, respects any host-registered protected paths,
+   * and never touches `feature.plugins.user_assets`. Quiesces active plugins first
+   * so no in-flight generation can resurrect cleared rows, and always restores
+   * enabled plugins.
    */
   async clearPluginData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
     const record = this.plugins.get(pluginId)
@@ -198,11 +225,18 @@ export class PluginRegistryService extends BaseService {
       // Bump generation synchronously before purging so stale handles cannot write back.
       record.generation += 1
     }
-    record.memoryCache.clear()
-    this.clearPersistedPluginCache(pluginId)
-    pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
-    if (wasEnabled && record.installState === 'installed-enabled') {
-      await this.activatePlugin(pluginId)
+    try {
+      const protectedDataPaths = this.getProtectedDataPaths(pluginId)
+      record.memoryCache.clear()
+      this.clearPersistedPluginCache(pluginId)
+      pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
+      this.purgePluginDirectory('feature.plugins.cache', pluginId)
+      this.purgePluginDirectory('feature.plugins.data', pluginId, protectedDataPaths)
+      this.broadcastStorageCleared(pluginId, 'data')
+    } finally {
+      if (wasEnabled && record.installState === 'installed-enabled') {
+        await this.activatePlugin(pluginId)
+      }
     }
   }
 
@@ -388,6 +422,11 @@ export class PluginRegistryService extends BaseService {
       persistCache: this.createPersistCacheHandle(pluginId, isStale),
       storage: this.createStorageHandle(pluginId, isStale),
       secrets: this.createSecretsHandle(pluginId, isStale),
+      paths: {
+        cache: application.getPath('feature.plugins.cache', pluginId),
+        data: application.getPath('feature.plugins.data', pluginId),
+        userAssets: application.getPath('feature.plugins.user_assets', pluginId)
+      },
       events: {
         emit: (event, payload, scope) => {
           if (isStale()) return
@@ -623,6 +662,62 @@ export class PluginRegistryService extends BaseService {
 
   private broadcastStorageCleared(pluginId: string, scope: 'cache' | 'data'): void {
     application.get('IpcApiService').broadcast('plugin.storage_cleared', { pluginId, scope })
+  }
+
+  private resolveMaybeRealpath(targetPath: string): string {
+    try {
+      return fs.realpathSync(targetPath)
+    } catch {
+      return path.resolve(targetPath)
+    }
+  }
+
+  private purgePluginDirectory(
+    pathKey: 'feature.plugins.cache' | 'feature.plugins.data',
+    pluginId: string,
+    protectedPaths: readonly string[] = []
+  ): void {
+    if (!pluginId || pluginId.includes('..') || pluginId.includes('/') || pluginId.includes('\\')) return
+    const root = path.resolve(application.getPath(pathKey))
+    const target = path.resolve(application.getPath(pathKey, pluginId))
+    if (target === root || !target.startsWith(`${root}${path.sep}`)) return
+    if (!fs.existsSync(target)) return
+
+    const resolvedTarget = this.resolveMaybeRealpath(target)
+    const relevantProtected = protectedPaths
+      .map((item) => this.resolveMaybeRealpath(item))
+      .filter((item) => item === resolvedTarget || item.startsWith(`${resolvedTarget}${path.sep}`))
+
+    const pruneDirectory = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const entryPath = path.join(dir, entry.name)
+        const resolvedEntry = this.resolveMaybeRealpath(entryPath)
+        const isProtectedOrInside = relevantProtected.some(
+          (protectedPath) => resolvedEntry === protectedPath || resolvedEntry.startsWith(`${protectedPath}${path.sep}`)
+        )
+        if (isProtectedOrInside) continue
+        const isAncestorOfProtected = relevantProtected.some((protectedPath) =>
+          protectedPath.startsWith(`${resolvedEntry}${path.sep}`)
+        )
+        if (isAncestorOfProtected && entry.isDirectory()) {
+          pruneDirectory(entryPath)
+          continue
+        }
+        fs.rmSync(entryPath, { recursive: true, force: true })
+      }
+    }
+
+    try {
+      if (relevantProtected.length > 0) {
+        pruneDirectory(target)
+      } else {
+        fs.rmSync(target, { recursive: true, force: true })
+      }
+    } catch (err) {
+      const error = toLogError(err)
+      logger.warn(`Failed to purge plugin directory "${target}" for "${pluginId}"`, error)
+      throw new IpcError(IpcErrorCode.INTERNAL, `Failed to clear plugin directory "${target}": ${error.message}`)
+    }
   }
 
   private clearPersistedPluginCache(pluginId: string): void {
