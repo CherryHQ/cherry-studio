@@ -13,7 +13,8 @@ import { expect, test } from './fixtures/electron.fixture'
 import { uiLocator } from './utils/uiLocator'
 
 for (const variant of ['Chat', 'Work Agent'] as const) {
-  test(`${variant} preserves the edited queued draft when switching Edit targets`, async ({
+  const editingContract = variant === 'Chat' ? 'switching Edit targets' : 'editing one native queue item at a time'
+  test(`${variant} preserves the edited queued draft when ${editingContract}`, async ({
     mainWindow: page,
     electronApp
   }, testInfo) => {
@@ -224,14 +225,18 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
         await expect(header).toHaveAttribute('aria-expanded', 'true')
         const id = await header.getAttribute('aria-controls')
         expect(id, 'The dock header must identify its controlled list').toBeTruthy()
-        const list = view.locator(`[id=${JSON.stringify(id)}]`)
+        const list = view.locator(`[id=${JSON.stringify(id)}]`).filter({ visible: true })
         await expect(list).toHaveAttribute('aria-hidden', 'false')
         await expect(list).not.toHaveAttribute('inert', '')
         return list
       }
       const rowFor = (list: Locator, text: string) => {
-        // Dock rows have no role; the unique preview anchors the nearest div containing Edit.
-        return list.getByText(text, { exact: true }).locator('xpath=ancestor::div[.//button[@aria-label="Edit"]][1]')
+        // Keep the row inside the visible dock; ancestor traversal can escape into the composer.
+        return list
+          .locator('div')
+          .filter({ has: page.getByText(text, { exact: true }) })
+          .filter({ has: page.getByRole('button', { name: 'Edit', exact: true }) })
+          .last()
       }
       const editRow = async (list: Locator, text: string) => {
         const row = rowFor(list, text)
@@ -244,21 +249,48 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
       await expect(editor).toHaveText(oldA)
       const remaining = await listFor(2)
       await expect(remaining.getByText(oldA, { exact: true })).toBeVisible()
+      await expect(rowFor(remaining, oldA).getByText('Editing', { exact: true })).toHaveCount(1)
       await expect(rowFor(remaining, oldA).getByText('Editing', { exact: true })).toBeVisible()
       await expect(remaining.getByText(b, { exact: true })).toBeVisible()
       await expect(rowFor(remaining, b).getByText('Editing', { exact: true })).toHaveCount(0)
       await editor.fill(editedA)
       await expect(editor).toHaveText(editedA)
       await editRow(remaining, b)
-      await screenshot('queued-edit-switch.png')
+      if (variant === 'Work Agent') {
+        await expect(editor, 'Native Edit B must leave the A draft unchanged').toHaveText(editedA)
+        await expect(rowFor(remaining, oldA).getByText('Editing', { exact: true })).toHaveCount(1)
+        await expect(rowFor(remaining, oldA).getByText('Editing', { exact: true })).toBeVisible()
+        await expect(rowFor(remaining, b).getByText('Editing', { exact: true })).toHaveCount(0)
+        await composer.getByRole('button', { name: 'Save', exact: true }).click()
+        await expect(editor).toHaveText('')
+        const saved = await listFor(2)
+        await expect(saved.getByText(editedA, { exact: true })).toBeVisible()
+        await expect(saved.getByText(oldA, { exact: true })).toHaveCount(0)
+        await expect(saved.getByText('Editing', { exact: true })).toHaveCount(0)
+        await editRow(saved, editedA)
+        await expect(editor).toHaveText(editedA)
+        const reopened = await listFor(2)
+        await expect(rowFor(reopened, editedA).getByText('Editing', { exact: true })).toHaveCount(1)
+        await expect(rowFor(reopened, editedA).getByText('Editing', { exact: true })).toBeVisible()
+        await expect(rowFor(reopened, b).getByText('Editing', { exact: true })).toHaveCount(0)
+        await composer.getByRole('button', { name: 'Cancel editing', exact: true }).click()
+        await expect(editor).toHaveText('')
+        const cancelled = await listFor(2)
+        await expect(cancelled.getByText(editedA, { exact: true })).toBeVisible()
+        await expect(cancelled.getByText(oldA, { exact: true })).toHaveCount(0)
+        await expect(cancelled.getByText('Editing', { exact: true })).toHaveCount(0)
+        await editRow(cancelled, b)
+      }
+      await screenshot('queued-edit-next-target.png')
       const returned = await listFor(2)
       await expect(
         returned.getByText(editedA, { exact: true }),
-        'Switching Edit must return the latest A draft to the dock'
+        'Moving to Edit B must preserve the latest saved A draft in the dock'
       ).toBeVisible()
       await expect(rowFor(returned, editedA).getByText('Editing', { exact: true })).toHaveCount(0)
       await expect(returned.getByText(oldA, { exact: true })).toHaveCount(0)
       await expect(returned.getByText(b, { exact: true })).toBeVisible()
+      await expect(rowFor(returned, b).getByText('Editing', { exact: true })).toHaveCount(1)
       await expect(rowFor(returned, b).getByText('Editing', { exact: true })).toBeVisible()
       await expect(editor, 'B must be the new edited document').toHaveText(b)
       expect(heldClosed, 'The initial turn must remain held through both edits').toBe(false)
@@ -275,6 +307,7 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
       await expect(afterDrain.getByText(editedA, { exact: true })).toHaveCount(0)
       await expect(afterDrain.getByText(oldA, { exact: true })).toHaveCount(0)
       await expect(afterDrain.getByText(b, { exact: true })).toBeVisible()
+      await expect(rowFor(afterDrain, b).getByText('Editing', { exact: true })).toHaveCount(1)
       await expect(rowFor(afterDrain, b).getByText('Editing', { exact: true })).toBeVisible()
       await expect(editor, 'Draining A must leave B editable').toHaveText(b)
       const extraDeadline = Date.now() + 500
