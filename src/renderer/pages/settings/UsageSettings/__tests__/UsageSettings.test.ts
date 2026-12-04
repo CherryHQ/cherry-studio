@@ -133,6 +133,22 @@ describe('buildChartSeries', () => {
     ])
   })
 
+  it('keeps provider-model groups separate when their IDs contain the grouping separator', () => {
+    const series = buildChartSeries(
+      [
+        bucket('2026-03-01', 30, { providerId: 'local', modelId: 'custom---::-chat' }),
+        bucket('2026-03-02', 10, { providerId: 'local---::-custom', modelId: 'chat' })
+      ],
+      periods,
+      options
+    )
+
+    expect(series).toMatchObject([
+      { identity: { providerId: 'local', modelId: 'custom---::-chat' }, values: [30, 0, 0], total: 30 },
+      { identity: { providerId: 'local---::-custom', modelId: 'chat' }, values: [0, 10, 0], total: 10 }
+    ])
+  })
+
   it('merges the currency splits of one group and drops buckets outside the axis', () => {
     const series = buildChartSeries(
       [

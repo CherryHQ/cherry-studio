@@ -52,6 +52,7 @@ interface UsageDistributionChartProps {
   chartType: UsageChartType
   topCount: number
   costCurrency?: Currency
+  exploreTimelineError?: Error
   exploreTimelineLoading: boolean
   dateFormatter: Intl.DateTimeFormat
   monthFormatter: Intl.DateTimeFormat
@@ -62,12 +63,21 @@ interface UsageDistributionChartProps {
 function makeUniqueNames(labels: string[]): string[] {
   const counts = new Map<string, number>()
   const occurrences = new Map<string, number>()
+  const usedNames = new Set(labels)
   for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1)
 
   return labels.map((label) => {
-    const occurrence = (occurrences.get(label) ?? 0) + 1
+    if (counts.get(label) === 1) return label
+
+    let occurrence = (occurrences.get(label) ?? 0) + 1
+    let name = `${label} (${occurrence})`
+    while (usedNames.has(name)) {
+      occurrence++
+      name = `${label} (${occurrence})`
+    }
     occurrences.set(label, occurrence)
-    return counts.get(label) === 1 ? label : `${label} (${occurrence})`
+    usedNames.add(name)
+    return name
   })
 }
 
@@ -85,6 +95,7 @@ export function UsageDistributionChart({
   chartType,
   topCount,
   costCurrency,
+  exploreTimelineError,
   exploreTimelineLoading,
   dateFormatter,
   monthFormatter,
@@ -212,7 +223,8 @@ export function UsageDistributionChart({
   )
   const chartClickHandler = onSelectPoint ? handlePointClick : undefined
 
-  if (rollup === 'total' && exploreStatsError) {
+  const error = rollup === 'total' ? exploreStatsError : exploreTimelineError
+  if (error) {
     return (
       <div role="alert">
         <EmptyState compact icon={CircleAlert} title={t('common.error')} />

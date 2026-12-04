@@ -159,8 +159,15 @@ export function getCacheUsageMetrics(
 
 export function getBucketKey(bucket: AiUsageRecordGroupIdentity & { isOther?: true }): string {
   if (bucket.isOther) return 'other'
-  const apiKeyIdentity = [bucket.apiKeyId ?? '', bucket.apiKeyAttribution ?? '', bucket.authMethod ?? ''].join(':')
-  return `${bucket.providerId ?? ''}-${bucket.sourceType ?? ''}-${bucket.sourceId ?? ''}-${apiKeyIdentity}-${bucket.modelId ?? ''}`
+  return JSON.stringify([
+    bucket.providerId,
+    bucket.sourceType,
+    bucket.sourceId,
+    bucket.apiKeyId,
+    bucket.apiKeyAttribution,
+    bucket.authMethod,
+    bucket.modelId
+  ])
 }
 
 export function getMetricValue(
