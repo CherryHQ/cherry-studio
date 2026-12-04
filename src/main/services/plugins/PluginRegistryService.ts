@@ -391,7 +391,8 @@ export class PluginRegistryService extends BaseService {
       paths: {
         cache: application.getPath('feature.plugins.cache', pluginId),
         data: application.getPath('feature.plugins.data', pluginId),
-        userAssets: application.getPath('feature.plugins.user_assets', pluginId)
+        userAssets: application.getPath('feature.plugins.user_assets', pluginId),
+        home: application.getPath('cherry.home')
       },
       system: {
         shellEnv: async (signal) => {

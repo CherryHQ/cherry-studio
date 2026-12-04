@@ -1798,4 +1798,30 @@ describe('review workflow mutations', () => {
       await rm(tmpDataDir, { recursive: true, force: true })
     }
   })
+
+  it('clones into reposDir when provided instead of dataDir/repos', async () => {
+    const { provider } = createMockVcs()
+    vi.mocked(provider.detectRepository).mockResolvedValue(null)
+    const { runner, calls } = createMockGh(() => ({ stdout: '' }))
+    const tmpDataDir = await mkdtemp(path.join(tmpdir(), 'gh-clone-data-'))
+    const tmpReposDir = await mkdtemp(path.join(tmpdir(), 'gh-clone-repos-'))
+    try {
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        dataDir: tmpDataDir,
+        reposDir: tmpReposDir
+      })
+      const cloned = await adapter.cloneRepo('CherryHQ', 'cherry-studio')
+      expect(cloned).toEqual({ path: path.join(tmpReposDir, 'CherryHQ', 'cherry-studio'), reused: false })
+      expect(calls).toContainEqual([
+        'repo',
+        'clone',
+        'CherryHQ/cherry-studio',
+        path.join(tmpReposDir, 'CherryHQ', 'cherry-studio')
+      ])
+    } finally {
+      await rm(tmpDataDir, { recursive: true, force: true })
+      await rm(tmpReposDir, { recursive: true, force: true })
+    }
+  })
 })

@@ -38,16 +38,17 @@ const DELETE_BRANCH_OPTION = 'deleteBranch'
 
 /**
  * Isolated Git worktree for one Agent Session: a new (or existing, not
- * checked-out) branch under the plugin's data directory, removed through
- * `git worktree remove` once the host releases it.
+ * checked-out) branch under the configured worktree storage root, removed
+ * through `git worktree remove` once the host releases it.
  */
 export function createWorktreeProvisioner(deps: {
   readonly git: Git
   readonly worktreesRoot: string
+  readonly legacyWorktreesRoot?: string
   readonly logger: ServerPluginLogger
   readonly getSettings?: () => Promise<VcsPluginSettings>
 }): AgentWorkspaceProvisioner<WorktreeOptions, WorktreeState> {
-  const { git, worktreesRoot, logger, getSettings } = deps
+  const { git, worktreesRoot, legacyWorktreesRoot, logger, getSettings } = deps
   const loadSettings = () => (getSettings ? getSettings() : Promise.resolve(DEFAULT_VCS_SETTINGS))
 
   return {
@@ -183,14 +184,17 @@ export function createWorktreeProvisioner(deps: {
   async function assertInsideManagedRoot(worktreePath: string): Promise<void> {
     const settings = await loadSettings()
     const activeWorktreesRoot = resolveWorktreesRoot(worktreesRoot, settings.worktreeRootDir)
-    if (!(await isInside(activeWorktreesRoot, worktreePath)) && !(await isInside(worktreesRoot, worktreePath))) {
-      throw new Error(`Refusing to remove a worktree outside ${activeWorktreesRoot}: ${worktreePath}`)
+    const allowedRoots = [activeWorktreesRoot, worktreesRoot, ...(legacyWorktreesRoot ? [legacyWorktreesRoot] : [])]
+    for (const root of allowedRoots) {
+      if (await isInside(root, worktreePath)) return
     }
+    throw new Error(`Refusing to remove a worktree outside ${activeWorktreesRoot}: ${worktreePath}`)
   }
 
   /** Runs in the main checkout, or against the shared `.git` directory once that checkout is gone. */
   async function runInRepo(state: WorktreeState, args: readonly string[]): Promise<string> {
     if (await isDirectory(state.repoRoot)) return git.run(args, { cwd: state.repoRoot, timeoutMs: 120_000 })
+    await mkdir(worktreesRoot, { recursive: true })
     return git.run([`--git-dir=${state.commonDir}`, ...args], { cwd: worktreesRoot, timeoutMs: 120_000 })
   }
 }
