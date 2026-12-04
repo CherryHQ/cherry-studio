@@ -18,7 +18,7 @@ import { serveMcpTestServer } from '@test-helpers/mcp/client'
 import { expect, it } from 'vitest'
 import * as z from 'zod'
 
-import { createScriptedHost } from '@cherrystudio/agent-behavior'
+import { createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import { runtimeId, type ObservationPayload, type OperationResult } from '@cherrystudio/agent-runtime'
 import { createPiRuntime } from '@cherrystudio/agent-runtime-pi'
 
@@ -211,9 +211,9 @@ it.each(['cherry-tools', 'my-server', 'my_server'])(
       })
     )
     try {
-      expect(
-        await handle.input.submit({ inputId: runtimeId('tools'), text: 'Run the native tools', whenBusy: 'reject' })
-      ).toMatchObject({ status: 'acknowledged' })
+      expect(await handle.input.submit!({ inputId: runtimeId('tools'), text: 'Run the native tools' })).toMatchObject({
+        status: 'acknowledged'
+      })
       await handle.pi.settled()
       await observation.drain()
       expect(events.filter((event) => event.type === 'input.changed').at(-1)?.input.outcome).toBe('completed')

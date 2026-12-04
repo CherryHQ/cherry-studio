@@ -125,7 +125,14 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
       send: async (input) => {
         sent.push(input.message.id)
       },
-      redirect: () => opts.redirect === true,
+      ...(opts.redirect && {
+        threadInput: {
+          steer: {
+            whenIdle: 'reject',
+            submit: async ({ inputId }) => ({ status: 'acknowledged', inputId, facts: ['accepted', 'queued'] })
+          }
+        }
+      }),
       refreshTraceContext: async () => {
         if (blockTrace) {
           traceEntered.resolve()
@@ -155,7 +162,7 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
         headless: opts.headless,
         messageSnapshot: snapshot
       })
-  await service['commandConnection']('root')
+  await service['ensureSessionConnection']('root')
   await emit({ type: 'supported-commands', commands: [] })
   onTestFinished(async () => {
     suspended.resolve()
@@ -745,7 +752,7 @@ it('waits for final observations before close persists a failed reply, and retri
   const a = replies.find((row) => row.id !== f.replyB.id)
   expect(a?.data.parts).toEqual([{ type: 'text', text: 'FINAL_A_ONLY', state: 'done' }])
   expect(JSON.stringify(replies.find((row) => row.id === f.replyB.id)?.data.parts)).not.toContain('FINAL_A_ONLY')
-  expect(contexts.context(f.context.id).checkpointMapping?.root?.sources['native-A']?.messageId).toBe(a?.id)
+  expect(contexts.context(f.context.id).projectionState?.root?.sources['native-A']?.messageId).toBe(a?.id)
 })
 
 // A same-execution steer must not need a new assistant insert or reattach to deliver approval.
@@ -788,7 +795,7 @@ it('keeps steer output, early approval and usage on the original run without pre
   expect(saved.messageSnapshot).toEqual(snapshot)
   expect(saved.data.parts).toContainEqual(expect.objectContaining({ type: 'text', text: 'AFTER_STEER' }))
   expect(saved.data.parts).toContainEqual(expect.objectContaining({ toolCallId: 's-tool' }))
-  expect(contexts.context(f.context.id).checkpointMapping?.root?.sources['native-S']?.messageId).toBe(f.replyB.id)
+  expect(contexts.context(f.context.id).projectionState?.root?.sources['native-S']?.messageId).toBe(f.replyB.id)
   expect(
     dbh.db.select().from(aiUsageRecordTable).where(eq(aiUsageRecordTable.requestId, 'response-S')).get()
   ).toMatchObject({ messageId: f.replyB.id, totalTokens: 120 })
@@ -964,7 +971,7 @@ it('waits for both final native observations and blocked stream persistence befo
   expect(messages.getSessionMessage('root', f.replyB.id).data.parts).toEqual([
     { type: 'text', text: 'FINAL_OBSERVED_BODY', state: 'done' }
   ])
-  expect(contexts.context(f.context.id).checkpointMapping?.root?.sources['native-final']?.messageId).toBe(f.replyB.id)
+  expect(contexts.context(f.context.id).projectionState?.root?.sources['native-final']?.messageId).toBe(f.replyB.id)
   expect(f.service.hasBusySessions()).toBe(false)
   hold.dispose()
 })
@@ -1127,16 +1134,10 @@ it('opens a distinct Run for an accepted input placed after native completion wi
   const nextDone = f.open(f.starts[0])
   const anchor = { checkpoint: { runtime: 'pi', runtimeSessionId: 'original', leafId: 'answer-A' } }
   await f.emit({ type: 'run-checkpoint', contextId: 'another-context', inputId: f.user.id, forkAnchor: anchor })
-  expect(
-    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, f.replyB.id)).get()!.data
-  ).not.toHaveProperty('runtimeAnchor')
+  expect(contexts.readCheckpointTx(dbh.db, f.context.id, f.replyB.id)).toBeUndefined()
   await f.emit({ type: 'run-checkpoint', contextId: f.context.id, inputId: f.user.id, forkAnchor: anchor })
-  expect(
-    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, f.replyB.id)).get()!.data
-  ).toMatchObject({ runtimeAnchor: anchor })
-  expect(
-    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, nextRunId)).get()!.data
-  ).not.toHaveProperty('runtimeAnchor')
+  expect(contexts.readCheckpointTx(dbh.db, f.context.id, f.replyB.id)).toEqual(anchor)
+  expect(contexts.readCheckpointTx(dbh.db, f.context.id, nextRunId)).toBeUndefined()
   await f.project('next-answer', 'Next answer')
   await f.emit({ type: 'turn-complete' })
   await nextDone()
@@ -1145,9 +1146,7 @@ it('opens a distinct Run for an accepted input placed after native completion wi
     status: 'success',
     data: { parts: [{ type: 'text', text: 'Next answer', state: 'done' }] }
   })
-  expect(
-    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, nextRunId)).get()!.data
-  ).toMatchObject({ runtimeAnchor: nextAnchor })
+  expect(contexts.readCheckpointTx(dbh.db, f.context.id, nextRunId)).toEqual(nextAnchor)
   expect(f.sent).toEqual([f.user.id])
 })
 
@@ -1168,5 +1167,5 @@ it('saves an active Run checkpoint without terminating its stream or replacing i
   await finish()
   const row = dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, f.replyB.id)).get()!
   expect(row.status).toBe('success')
-  expect(row.data).toMatchObject({ runtimeAnchor: anchor })
+  expect(contexts.readCheckpointTx(dbh.db, f.context.id, f.replyB.id)).toEqual(anchor)
 })

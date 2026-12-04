@@ -69,6 +69,7 @@ describe('isAppRendererUrl', () => {
   })
 
   // Windows compares paths case-insensitively, matching default NTFS where the variant is the same directory.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture exercises the POSIX path boundary.
   it.skipIf(process.platform === 'win32')('rejects a page under a sibling whose name differs only in case', () => {
     const caseVariantRoot = join(dirname(APP_ROOT), basename(APP_ROOT).toUpperCase())
     expect(isAppRendererUrl(pathToFileURL(join(caseVariantRoot, 'index.html')).href, null, APP_ROOT)).toBe(false)

@@ -25,12 +25,14 @@ describe('selection settings header', () => {
     MockUsePreferenceUtils.setPreferenceValue('feature.selection.action_window_opacity', 100)
   })
 
-  it('keeps the grouped header while removing the empty preview area after enabling', async () => {
+  it('keeps the page header outside cards and removes the preview area after enabling', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<SelectionAssistantSettings />)
+    const heading = screen.getByRole('heading', { name: 'selection.name' })
     const toggle = screen.getByRole('switch', { name: 'selection.settings.enable.title' })
     const group = toggle.closest<HTMLElement>('[data-ui="ui.setting-group"]')!
 
+    expect(heading.closest('[data-ui="ui.setting-group"]')).toBeNull()
     expect(within(group).getByTestId('selection-preview')).toBeInTheDocument()
     expect(within(group).getByRole('separator')).toBeInTheDocument()
 
