@@ -49,14 +49,16 @@ export function EmbeddedAgentChat({ sessionId, toolbar, className }: EmbeddedAge
 
   return (
     <div className={cn('flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background', className)}>
-      <AgentChat
-        conversationToolbar={toolbar ?? <div className="hidden" />}
-        conversationBootstrap={conversationBootstrap}
-        showResourceListControls={false}
-        paneOpen={false}
-        sessionPaneOpen={false}
-        hideRightPane
-      />
+      {toolbar && <div className="shrink-0">{toolbar}</div>}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <AgentChat
+          conversationBootstrap={conversationBootstrap}
+          showResourceListControls={false}
+          paneOpen={false}
+          sessionPaneOpen={false}
+          hideRightPane
+        />
+      </div>
     </div>
   )
 }
