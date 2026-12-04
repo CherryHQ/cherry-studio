@@ -139,26 +139,34 @@ describe('mini_app tool core', () => {
     }
   })
 
-  it('passes preview to the service and maps its refusals', async () => {
-    const summary = {
-      previewId: 'p1',
-      runtimeId: 'preview-p1',
-      sessionId: 'topic-1',
+  it('returns a consent request for preview and never opens anything', async () => {
+    const pkg = await writePackage(workspace)
+    const validated = await validateMiniAppPackage(pkg, ctxFor(workspace))
+    const token = (validated as { artifactToken: string }).artifactToken
+
+    const out = await previewValidatedMiniApp(token, ctxFor(workspace))
+
+    expect(out).toMatchObject({
+      status: 'consent-required',
       appId: 'com.example.toolfixture',
       version: '2.0.0',
-      packageSha256: 'sha256:x',
-      openedAt: 1
-    }
-    previewServiceStub.openPreview.mockResolvedValueOnce(summary)
+      sha256: (validated as { sha256: string }).sha256
+    })
+    // Consent is the user's click on the card, so the tool never opens a preview.
+    expect(previewServiceStub.openPreview).not.toHaveBeenCalled()
 
-    const ok = await previewValidatedMiniApp('art_good', ctxFor(workspace))
-    expect(ok).toEqual(summary)
-    expect(previewServiceStub.openPreview).toHaveBeenCalledWith({ sessionId: 'topic-1', artifactToken: 'art_good' })
+    // Unknown and foreign tokens are refused before any archive read.
+    expect(await previewValidatedMiniApp('art_bogus', ctxFor(workspace))).toMatchObject({ code: 'unknown-token' })
+    expect(await previewValidatedMiniApp(token, ctxFor(workspace, 'topic-2'))).toMatchObject({
+      code: 'session-mismatch'
+    })
 
-    const { MiniAppPreviewError } = await import('@main/features/miniApp/preview/MiniAppPreviewService')
-    previewServiceStub.openPreview.mockRejectedValueOnce(new MiniAppPreviewError('package-changed', 'changed'))
-    const refused = await previewValidatedMiniApp('art_stale', ctxFor(workspace))
-    expect(refused).toMatchObject({ code: 'package-changed' })
+    // A package whose bytes moved since validation is refused, not previewed.
+    const moved = new JSZip()
+    moved.file('manifest.json', JSON.stringify(MANIFEST))
+    moved.file('index.html', '<h1>changed</h1>')
+    fs.writeFileSync(pkg, await moved.generateAsync({ type: 'nodebuffer', platform: 'UNIX' }))
+    expect(await previewValidatedMiniApp(token, ctxFor(workspace))).toMatchObject({ code: 'package-changed' })
   })
 
   it('keeps another session’s previews out of status', async () => {
