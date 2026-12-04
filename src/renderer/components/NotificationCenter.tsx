@@ -1,8 +1,29 @@
 import { Bell, CalendarClock, Check, ChevronRight } from 'lucide-react'
-import { createContext, lazy, Suspense, use, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  lazy,
+  Suspense,
+  use,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Drawer, DrawerContent, DrawerTitle, ScrollArea } from '@cherrystudio/ui'
+import {
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  Drawer,
+  DrawerContent,
+  DrawerTitle,
+  Label,
+  ScrollArea,
+  Switch
+} from '@cherrystudio/ui'
 import { useDataChange, useInfiniteFlatItems, useInfiniteQuery, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { useOptionalTabsContext } from '@renderer/hooks/tab'
@@ -33,11 +54,19 @@ const visibleTrigger = () =>
 function NotificationItem({
   record,
   initiallyExpanded = false,
+  selected,
+  selectionDisabled = false,
+  onToggleSelect,
+  onReadExpansionChange,
   onNavigate,
   onDismiss
 }: {
   record: NotificationRecord
   initiallyExpanded?: boolean
+  selected: boolean
+  selectionDisabled?: boolean
+  onToggleSelect: (id: string, selected: boolean) => void
+  onReadExpansionChange: (id: string, open: boolean) => void
   onNavigate: () => void
   onDismiss: () => void
 }) {
@@ -86,16 +115,20 @@ function NotificationItem({
   const canUpdate = release && appUpdateState.available && appUpdateState.info?.version === release.version
 
   const activate = async () => {
+    const openingUnread = expandable && !expanded && record.readAt === null
     setActivating(true)
+    if (openingUnread) onReadExpansionChange(record.id, true)
     try {
       if (expandable) {
         if (record.readAt === null) await markRead({ params: { id: record.id }, body: { read: true } })
         setExpanded(!expanded)
+        if (expanded) onReadExpansionChange(record.id, false)
       } else {
         await ipcApi.request('notification.activate', { id: record.id })
         onNavigate()
       }
     } catch (error) {
+      if (openingUnread) onReadExpansionChange(record.id, false)
       logger.error('Failed to activate notification', error as Error)
       toast.error(t('notification.center.activation_failed'))
     } finally {
@@ -103,81 +136,97 @@ function NotificationItem({
     }
   }
 
+  const selectLabel = t('notification.center.select_item', {
+    title: record.title.trim() || t('notification.center.title')
+  })
+
   return (
-    <li data-requested={initiallyExpanded} className="group border-b border-border-subtle last:border-0">
-      <div className="relative py-2">
-        <Button
-          variant="ghost"
-          aria-label={task ? undefined : record.title}
-          aria-describedby={record.readAt === null ? unreadDescriptionId : undefined}
-          aria-expanded={expandable ? expanded : undefined}
-          className="block h-auto w-full min-w-0 whitespace-normal px-2 py-2 text-left group-hover:bg-accent group-focus-within:bg-accent"
-          disabled={activating}
-          onClick={() => void activate()}>
-          <span
-            className={`mb-1 flex min-h-5 min-w-0 items-center gap-2 pr-8 ${record.readAt === null ? 'font-semibold text-foreground' : 'font-normal text-muted-foreground'}`}>
-            {task ? (
-              <NotificationTaskIdentity record={record} />
-            ) : (
-              <span className="min-w-0 flex-1 truncate">
-                <NotificationTitle record={record} />
-              </span>
-            )}
-            {record.readAt === null && (
-              <span id={unreadDescriptionId} aria-hidden="true" className="sr-only">
-                {t('notification.center.unread')}
-              </span>
-            )}
-          </span>
-          <span className="block">
-            {task ? (
-              <span
-                className={
-                  resultStatus === 'failed' || resultStatus === 'interrupted'
-                    ? 'block text-sm text-error'
-                    : 'block max-h-[2lh] overflow-hidden break-words text-sm text-muted-foreground'
-                }>
-                {showReplyPreview ? notificationPreview(replyPreview) : resultLabels[resultStatus]}
-              </span>
-            ) : announcement ? (
-              <NotificationAnnouncement id={record.id} announcement={announcement} expanded={expanded} />
-            ) : (
-              <span className="block max-h-[2lh] overflow-hidden break-words text-sm text-muted-foreground">
-                {notificationPreview(record.message)}
-              </span>
-            )}
-            <span className="mt-1 flex min-h-4 items-center justify-between gap-2 text-foreground-tertiary">
-              <time
-                dateTime={created.toISOString()}
-                aria-label={created.toLocaleString(i18n.language, { dateStyle: 'full', timeStyle: 'long' })}
-                className="text-xs text-muted-foreground">
-                {timeLabel}
-              </time>
-              {(!task || record.target?.kind === 'scheduled-task') && (
-                <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+    <li
+      data-requested={initiallyExpanded}
+      className={`group border-b border-border-subtle last:border-0 ${selected ? 'rounded-md bg-accent/40' : ''}`}>
+      <div className="flex items-start gap-2 py-2 pl-2">
+        <Checkbox
+          size="sm"
+          className="mt-2.5 shrink-0"
+          checked={selected}
+          disabled={selectionDisabled}
+          aria-label={selectLabel}
+          onCheckedChange={(checked) => onToggleSelect(record.id, checked === true)}
+        />
+        <div className="relative min-w-0 flex-1">
+          <Button
+            variant="ghost"
+            aria-label={task ? undefined : record.title}
+            aria-describedby={record.readAt === null ? unreadDescriptionId : undefined}
+            aria-expanded={expandable ? expanded : undefined}
+            className="block h-auto w-full min-w-0 whitespace-normal px-2 py-2 text-left group-hover:bg-accent group-focus-within:bg-accent"
+            disabled={activating}
+            onClick={() => void activate()}>
+            <span
+              className={`mb-1 flex min-h-5 min-w-0 items-center gap-2 pr-8 ${record.readAt === null ? 'font-semibold text-foreground' : 'font-normal text-muted-foreground'}`}>
+              {task ? (
+                <NotificationTaskIdentity record={record} />
+              ) : (
+                <span className="min-w-0 flex-1 truncate">
+                  <NotificationTitle record={record} />
+                </span>
+              )}
+              {record.readAt === null && (
+                <span id={unreadDescriptionId} aria-hidden="true" className="sr-only">
+                  {t('notification.center.unread')}
+                </span>
               )}
             </span>
-          </span>
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="absolute right-1 top-3 text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-          aria-label={t('notification.center.dismiss')}
-          disabled={dismissing}
-          onClick={() =>
-            void dismiss()
-              .then(onDismiss)
-              .catch((error) => {
-                logger.error('Failed to dismiss notification', error as Error)
-                toast.error(t('notification.center.error'))
-              })
-          }>
-          <Check className="lucide-custom size-4 text-foreground-tertiary" />
-        </Button>
+            <span className="block">
+              {task ? (
+                <span
+                  className={
+                    resultStatus === 'failed' || resultStatus === 'interrupted'
+                      ? 'block text-sm text-error'
+                      : 'block max-h-[2lh] overflow-hidden break-words text-sm text-muted-foreground'
+                  }>
+                  {showReplyPreview ? notificationPreview(replyPreview) : resultLabels[resultStatus]}
+                </span>
+              ) : announcement ? (
+                <NotificationAnnouncement id={record.id} announcement={announcement} expanded={expanded} />
+              ) : (
+                <span className="block max-h-[2lh] overflow-hidden break-words text-sm text-muted-foreground">
+                  {notificationPreview(record.message)}
+                </span>
+              )}
+              <span className="mt-1 flex min-h-4 items-center justify-between gap-2 text-foreground-tertiary">
+                <time
+                  dateTime={created.toISOString()}
+                  aria-label={created.toLocaleString(i18n.language, { dateStyle: 'full', timeStyle: 'long' })}
+                  className="text-xs text-muted-foreground">
+                  {timeLabel}
+                </time>
+                {(!task || record.target?.kind === 'scheduled-task') && (
+                  <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                )}
+              </span>
+            </span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="absolute right-1 top-1 text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+            aria-label={t('notification.center.dismiss')}
+            disabled={dismissing || selectionDisabled}
+            onClick={() =>
+              void dismiss()
+                .then(onDismiss)
+                .catch((error) => {
+                  logger.error('Failed to dismiss notification', error as Error)
+                  toast.error(t('notification.center.error'))
+                })
+            }>
+            <Check className="lucide-custom size-4 text-foreground-tertiary" />
+          </Button>
+        </div>
       </div>
       {expanded && (release || announcementUrl) && (
-        <div className="space-y-3 px-2 pb-4">
+        <div className="space-y-3 pb-4 pl-8 pr-2">
           {release && (
             <Suspense fallback={<p className="text-sm text-muted-foreground">{t('common.loading')}</p>}>
               <ReleaseNotes content={release.releaseNotes} />
@@ -218,14 +267,36 @@ function NotificationItem({
 
 function NotificationList({
   requestedId,
+  drawerTitleRef,
   onNavigate,
-  onDismissRequested
+  onDismissRequested,
+  onConfirmDialogOpenChange
 }: {
   requestedId: string | null
+  drawerTitleRef: RefObject<HTMLHeadingElement | null>
   onNavigate: () => void
   onDismissRequested: () => void
+  onConfirmDialogOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation()
+  const selectAllId = useId()
+  const unreadOnlyId = useId()
+  const clearButtonRef = useRef<HTMLButtonElement>(null)
+  const [unreadOnly, setUnreadOnly] = useState(false)
+  const [expandedUnreadIds, setExpandedUnreadIds] = useState<Set<string>>(() => new Set())
+  const [prevRequestedId, setPrevRequestedId] = useState(requestedId)
+  if (requestedId !== prevRequestedId) {
+    setPrevRequestedId(requestedId)
+    if (requestedId && unreadOnly) setUnreadOnly(false)
+  }
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false)
+  const updateConfirmClearOpen = (next: boolean) => {
+    setConfirmClearOpen(next)
+    onConfirmDialogOpenChange(next)
+  }
+  useEffect(() => () => onConfirmDialogOpenChange(false), [onConfirmDialogOpenChange])
+
   const { pages, hasNext, loadNext, isLoading, isRefreshing, error, refresh } = useInfiniteQuery('/notifications', {
     limit: 50
   })
@@ -239,16 +310,119 @@ function NotificationList({
     enabled: !!requestedId,
     swrOptions: { shouldRetryOnError: false }
   })
+  const { trigger: markBatchRead, isLoading: markingSelectedRead } = useMutation('POST', '/notifications/read-batch', {
+    refresh: ['/notifications', '/notifications/unread-count']
+  })
+  const { trigger: dismissBatch, isLoading: clearingSelected } = useMutation('POST', '/notifications/dismiss-batch', {
+    refresh: ['/notifications', '/notifications/unread-count']
+  })
+  const bulkBusy = markingSelectedRead || clearingSelected
+
   useDataChange('/notifications', () => {
     void refresh()
     if (requestedId) void refetchRequested()
   })
   const requestedRecord = !requestedError && requestedId && requested?.id === requestedId ? requested : undefined
-  const visibleItems = requestedRecord
+  const allItems = requestedRecord
     ? [...items.filter((item) => item.id !== requestedId), requestedRecord].sort(
         (a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id)
       )
     : items
+  if (expandedUnreadIds.size > 0) {
+    // Rows whose requested status changes remount with their initial expansion.
+    const loadedExpandedIds = new Set(
+      allItems
+        .filter(({ id }) => expandedUnreadIds.has(id) && (id === requestedId) === (id === prevRequestedId))
+        .map(({ id }) => id)
+    )
+    if (loadedExpandedIds.size < expandedUnreadIds.size) setExpandedUnreadIds(loadedExpandedIds)
+  }
+  const visibleItems = unreadOnly
+    ? allItems.filter((item) => item.readAt === null || expandedUnreadIds.has(item.id))
+    : allItems
+  const selectedVisibleIds = visibleItems.filter((item) => selectedIds.has(item.id)).map((item) => item.id)
+  if (unreadOnly && selectedIds.size > 0) {
+    const nextSelectedIds = new Set(selectedVisibleIds)
+    if (nextSelectedIds.size < selectedIds.size) setSelectedIds(nextSelectedIds)
+  }
+  const selectedUnreadIds = visibleItems
+    .filter((item) => selectedIds.has(item.id) && item.readAt === null)
+    .map((item) => item.id)
+  const selectAllChecked =
+    visibleItems.length > 0 && selectedVisibleIds.length === visibleItems.length
+      ? true
+      : selectedVisibleIds.length > 0
+        ? 'indeterminate'
+        : false
+
+  const handleToggleSelectAll = (checked: boolean) => {
+    setSelectedIds(checked ? new Set(visibleItems.map((item) => item.id)) : new Set())
+  }
+
+  const handleToggleItem = (id: string, checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (checked) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  const handleReadExpansionChange = (id: string, open: boolean) => {
+    if (open && !unreadOnly) return
+    setExpandedUnreadIds((prev) => {
+      if (prev.has(id) === open) return prev
+      const next = new Set(prev)
+      if (open) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  const handleDismissItem = (id: string) => {
+    setSelectedIds((prev) => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
+    if (id === requestedId) onDismissRequested()
+  }
+
+  const handleMarkSelectedRead = async () => {
+    if (selectedUnreadIds.length === 0) return
+    try {
+      await markBatchRead({ body: { ids: selectedUnreadIds } })
+      const readSet = new Set(selectedUnreadIds)
+      setSelectedIds((prev) => {
+        const next = new Set([...prev].filter((id) => !readSet.has(id)))
+        return next.size === prev.size ? prev : next
+      })
+    } catch (error) {
+      logger.error('Failed to mark selected notifications read', error as Error)
+      toast.error(t('notification.center.error'))
+    }
+  }
+
+  const handleConfirmClear = async (): Promise<boolean> => {
+    const idsToClear = selectedVisibleIds
+    if (idsToClear.length === 0) return true
+    try {
+      await dismissBatch({ body: { ids: idsToClear } })
+      const clearedSet = new Set(idsToClear)
+      setSelectedIds((prev) => {
+        const next = new Set([...prev].filter((id) => !clearedSet.has(id)))
+        return next.size === prev.size ? prev : next
+      })
+      if (requestedId && clearedSet.has(requestedId)) onDismissRequested()
+      return true
+    } catch (error) {
+      logger.error('Failed to clear selected notifications', error as Error)
+      toast.error(t('notification.center.error'))
+      return false
+    }
+  }
+
   const listRef = useRef<HTMLUListElement>(null)
   useEffect(() => {
     if (requestedRecord) listRef.current?.querySelector('[data-requested="true"]')?.scrollIntoView({ block: 'nearest' })
@@ -256,43 +430,126 @@ function NotificationList({
 
   return (
     <>
-      {requestedError && (
-        <p role="status" className="p-3 text-sm text-muted-foreground">
-          {t('notification.center.unavailable')}
-        </p>
-      )}
-      {isLoading && (
-        <p role="status" className="p-6 text-center text-sm text-muted-foreground">
-          {t('common.loading')}
-        </p>
-      )}
-      {error && (
-        <div role="alert" className="space-y-2 p-4 text-sm text-muted-foreground">
-          <p>{t('notification.center.error')}</p>
-          <Button variant="outline" onClick={() => void refresh()}>
-            {t('common.retry')}
-          </Button>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-6 py-2">
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id={selectAllId}
+            size="sm"
+            checked={selectAllChecked}
+            disabled={visibleItems.length === 0 || bulkBusy}
+            aria-label={t('notification.center.select_all')}
+            onCheckedChange={(checked) => handleToggleSelectAll(checked === true)}
+          />
+          <Label htmlFor={selectAllId} className="cursor-pointer text-xs font-normal text-muted-foreground select-none">
+            {t('notification.center.select_all')}
+          </Label>
+        </div>
+        <div className="flex items-center gap-2">
+          <Label
+            htmlFor={unreadOnlyId}
+            className="cursor-pointer text-xs font-normal text-muted-foreground select-none">
+            {t('notification.center.unread_only')}
+          </Label>
+          <Switch
+            id={unreadOnlyId}
+            size="xs"
+            checked={unreadOnly}
+            disabled={bulkBusy}
+            onCheckedChange={setUnreadOnly}
+          />
+        </div>
+      </div>
+      {selectedVisibleIds.length > 0 && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-6 py-1.5">
+          <span className="text-xs text-muted-foreground">
+            {t('notification.center.selected_count', { count: selectedVisibleIds.length })}
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={selectedUnreadIds.length === 0 || bulkBusy}
+              loading={markingSelectedRead}
+              onClick={() => void handleMarkSelectedRead()}>
+              {t('notification.center.mark_selected_read')}
+            </Button>
+            <Button
+              ref={clearButtonRef}
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={bulkBusy}
+              loading={clearingSelected}
+              onClick={() => updateConfirmClearOpen(true)}>
+              {t('notification.center.clear_selected')}
+            </Button>
+          </div>
         </div>
       )}
-      {!isLoading && !error && visibleItems.length === 0 && (
-        <p className="p-8 text-center text-sm text-muted-foreground">{t('notification.center.empty')}</p>
-      )}
-      <ul ref={listRef} aria-label={t('notification.center.title')}>
-        {visibleItems.map((record) => (
-          <NotificationItem
-            key={`${record.id}:${requestedId === record.id}`}
-            record={record}
-            initiallyExpanded={requestedId === record.id}
-            onNavigate={onNavigate}
-            onDismiss={record.id === requestedId ? onDismissRequested : () => {}}
-          />
-        ))}
-      </ul>
-      {hasNext && (
-        <Button variant="ghost" className="my-2 w-full" loading={isRefreshing} onClick={loadNext}>
-          {t('notification.center.load_more')}
-        </Button>
-      )}
+      <ScrollArea contentProps={{ className: 'px-4' }} className="min-h-0 flex-1">
+        {requestedError && (
+          <p role="status" className="p-3 text-sm text-muted-foreground">
+            {t('notification.center.unavailable')}
+          </p>
+        )}
+        {isLoading && (
+          <p role="status" className="p-6 text-center text-sm text-muted-foreground">
+            {t('common.loading')}
+          </p>
+        )}
+        {error && (
+          <div role="alert" className="space-y-2 p-4 text-sm text-muted-foreground">
+            <p>{t('notification.center.error')}</p>
+            <Button variant="outline" onClick={() => void refresh()}>
+              {t('common.retry')}
+            </Button>
+          </div>
+        )}
+        {!isLoading && !error && visibleItems.length === 0 && (
+          <p className="p-8 text-center text-sm text-muted-foreground">
+            {unreadOnly ? t('notification.center.empty_unread') : t('notification.center.empty')}
+          </p>
+        )}
+        <ul ref={listRef} aria-label={t('notification.center.title')}>
+          {visibleItems.map((record) => (
+            <NotificationItem
+              key={`${record.id}:${requestedId === record.id}`}
+              record={record}
+              initiallyExpanded={requestedId === record.id}
+              selected={selectedIds.has(record.id)}
+              selectionDisabled={bulkBusy}
+              onToggleSelect={handleToggleItem}
+              onReadExpansionChange={handleReadExpansionChange}
+              onNavigate={onNavigate}
+              onDismiss={() => handleDismissItem(record.id)}
+            />
+          ))}
+        </ul>
+        {hasNext && (
+          <Button variant="ghost" className="my-2 w-full" loading={isRefreshing} onClick={loadNext}>
+            {t('notification.center.load_more')}
+          </Button>
+        )}
+      </ScrollArea>
+      <ConfirmDialog
+        open={confirmClearOpen}
+        onOpenChange={updateConfirmClearOpen}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          const target = clearButtonRef.current ?? drawerTitleRef.current
+          target?.focus()
+        }}
+        title={t('notification.center.clear_confirm_title')}
+        description={t('notification.center.clear_confirm_description', { count: selectedVisibleIds.length })}
+        confirmText={t('notification.center.clear_selected')}
+        cancelText={t('common.cancel')}
+        destructive
+        confirmLoading={clearingSelected}
+        confirmDisabled={selectedVisibleIds.length === 0 || clearingSelected}
+        cancelDisabled={clearingSelected}
+        onConfirm={handleConfirmClear}
+      />
     </>
   )
 }
@@ -348,7 +605,9 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
   const [open, setOpen] = useState(false)
   const [side, setSide] = useState<DrawerSide>('left')
   const [requestedId, setRequestedId] = useState<string | null>(null)
+  const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const returnFocus = useRef(false)
+  const drawerTitleRef = useRef<HTMLHeadingElement>(null)
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null)
   const { data: unread, refetch } = useQuery('/notifications/unread-count')
   const { trigger: markAllRead, isLoading: markingAllRead } = useMutation('POST', '/notifications/read-all', {
@@ -368,7 +627,10 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
   })
   const changeOpen = (value: boolean) => {
     setOpen(value)
-    if (!value) setRequestedId(null)
+    if (!value) {
+      setRequestedId(null)
+      setConfirmDialogOpen(false)
+    }
   }
   const tabs = useOptionalTabsContext()
   const page = `${tabs?.activeTabId}:${tabs?.tabs.find((tab) => tab.id === tabs.activeTabId)?.url}`
@@ -413,12 +675,28 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
             maxWidth: 'none'
           }}
           className="pointer-events-auto absolute overflow-hidden rounded-[12px] border-[0.5px] border-border bg-popover text-popover-foreground shadow-lg motion-reduce:transition-none motion-reduce:animate-none"
-          onEscapeKeyDown={() => {
+          onEscapeKeyDown={(event) => {
+            if (confirmDialogOpen) {
+              event.preventDefault()
+              return
+            }
             returnFocus.current = true
           }}
           onPointerDownOutside={(event) => {
-            if (event.target instanceof Element && event.target.closest('[data-notification-trigger]'))
+            if (
+              confirmDialogOpen ||
+              (event.target instanceof Element &&
+                event.target.closest(
+                  '[data-notification-trigger], [data-slot="dialog-content"], [data-slot="dialog-overlay"]'
+                ))
+            )
               event.preventDefault()
+          }}
+          onInteractOutside={(event) => {
+            if (confirmDialogOpen) event.preventDefault()
+          }}
+          onFocusOutside={(event) => {
+            if (confirmDialogOpen || event.target === document.body) event.preventDefault()
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
@@ -428,7 +706,9 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
             }
           }}>
           <div className="flex shrink-0 items-center gap-2 px-6 pt-3 pb-1">
-            <DrawerTitle className="mr-auto text-sm font-medium">{t('notification.center.title')}</DrawerTitle>
+            <DrawerTitle ref={drawerTitleRef} tabIndex={-1} className="mr-auto text-sm font-medium">
+              {t('notification.center.title')}
+            </DrawerTitle>
             <Button
               variant="ghost"
               size="sm"
@@ -444,13 +724,13 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
               {t('notification.center.mark_all_read')}
             </Button>
           </div>
-          <ScrollArea contentProps={{ className: 'px-4' }} className="min-h-0 flex-1">
-            <NotificationList
-              requestedId={requestedId}
-              onNavigate={() => changeOpen(false)}
-              onDismissRequested={() => setRequestedId(null)}
-            />
-          </ScrollArea>
+          <NotificationList
+            requestedId={requestedId}
+            drawerTitleRef={drawerTitleRef}
+            onNavigate={() => changeOpen(false)}
+            onDismissRequested={() => setRequestedId(null)}
+            onConfirmDialogOpenChange={setConfirmDialogOpen}
+          />
         </DrawerContent>
       </Drawer>
     </NotificationCenterContext>

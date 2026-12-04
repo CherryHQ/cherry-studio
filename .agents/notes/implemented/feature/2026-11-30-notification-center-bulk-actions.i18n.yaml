@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-30-notification-center-bulk-actions.md
+2026-11-30-notification-center-bulk-actions.md: 256891e22cb02611e05a3a0d4bc439efabf17da0
+2026-11-30-notification-center-bulk-actions.zh.md: 69f383b95cbb46657e6f2009f6a4baf3b66161d1

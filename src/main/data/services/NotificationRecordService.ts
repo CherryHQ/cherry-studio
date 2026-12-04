@@ -1,4 +1,4 @@
-import { and, count, eq, gt, isNull, lte, ne, or, sql } from 'drizzle-orm'
+import { and, count, eq, gt, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -21,6 +21,7 @@ export type CreateNotificationRecordInput = Pick<
 > & { target?: NotificationTarget | null; readAt?: number | null }
 
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+const BATCH_CHUNK_SIZE = 500
 const visible = () => and(isNull(table.dismissedAt), gt(table.createdAt, Date.now() - RETENTION_MS))
 const notifyChanged = () =>
   notifyDataApiDataChange([
@@ -132,6 +133,18 @@ class NotificationRecordService {
     if (changes) notifyChanged()
   }
 
+  markManyRead(ids: readonly string[]): void {
+    this.updateManyByIds(
+      ids,
+      (tx, chunk, now) =>
+        tx
+          .update(table)
+          .set({ readAt: now })
+          .where(and(inArray(table.id, chunk), visible(), isNull(table.readAt)))
+          .run().changes
+    )
+  }
+
   markConversationRead({ conversationType, conversationId }: ConversationNavigationTarget): void {
     const { changes } = this.db
       .update(table)
@@ -155,6 +168,35 @@ class NotificationRecordService {
       .set({ dismissedAt: Date.now() })
       .where(and(eq(table.id, id), visible()))
       .run()
+    if (changes) notifyChanged()
+  }
+
+  dismissMany(ids: readonly string[]): void {
+    this.updateManyByIds(
+      ids,
+      (tx, chunk, now) =>
+        tx
+          .update(table)
+          .set({ dismissedAt: now })
+          .where(and(inArray(table.id, chunk), visible()))
+          .run().changes
+    )
+  }
+
+  private updateManyByIds(
+    ids: readonly string[],
+    updateChunk: (tx: DbOrTx, chunk: string[], now: number) => number
+  ): void {
+    const uniqueIds = [...new Set(ids)]
+    if (uniqueIds.length === 0) return
+    const now = Date.now()
+    const changes = application.get('DbService').withWriteTx((tx) => {
+      let total = 0
+      for (let i = 0; i < uniqueIds.length; i += BATCH_CHUNK_SIZE) {
+        total += updateChunk(tx, uniqueIds.slice(i, i + BATCH_CHUNK_SIZE), now)
+      }
+      return total
+    })
     if (changes) notifyChanged()
   }
 

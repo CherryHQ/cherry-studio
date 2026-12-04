@@ -320,3 +320,351 @@ describe('NotificationCenter reading', () => {
     }
   })
 })
+
+describe('NotificationCenter bulk actions and unread-only filter', () => {
+  const makeRecord = (id: string, title: string, overrides: Partial<NotificationRecord> = {}): NotificationRecord => ({
+    id,
+    eventKey: `event:${id}`,
+    category: 'system',
+    kind: 'announcement',
+    title,
+    message: `${title} message`,
+    createdAt: Date.now(),
+    readAt: null,
+    dismissedAt: null,
+    target: null,
+    ...overrides
+  })
+
+  function setupNotificationStore(initialRecords: NotificationRecord[]) {
+    const records = initialRecords.map((record) => ({ ...record }))
+    mockDataApiService.get.mockImplementation(async (path) => {
+      if (path === '/notifications') {
+        return { items: records.filter((record) => record.dismissedAt === null).map((record) => ({ ...record })) }
+      }
+      if (path === '/notifications/unread-count') {
+        return { count: records.filter((record) => record.dismissedAt === null && record.readAt === null).length }
+      }
+      return { items: [] }
+    })
+    mockDataApiService.post.mockImplementation(async (path, options) => {
+      const now = Date.now()
+      if (path === '/notifications/read-all') {
+        for (const record of records) {
+          if (record.dismissedAt === null && record.readAt === null) record.readAt = now
+        }
+        return undefined
+      }
+      if (path === '/notifications/read-batch') {
+        const ids = new Set((options?.body as { ids?: string[] } | undefined)?.ids ?? [])
+        for (const record of records) {
+          if (ids.has(record.id) && record.dismissedAt === null && record.readAt === null) record.readAt = now
+        }
+        return undefined
+      }
+      if (path === '/notifications/dismiss-batch') {
+        const ids = new Set((options?.body as { ids?: string[] } | undefined)?.ids ?? [])
+        for (const record of records) {
+          if (ids.has(record.id) && record.dismissedAt === null) record.dismissedAt = now
+        }
+        return undefined
+      }
+      return undefined
+    })
+    mockDataApiService.patch.mockImplementation(async (path) => {
+      const id = path.replace('/notifications/', '')
+      const target = records.find((record) => record.id === id)
+      if (target && target.dismissedAt === null && target.readAt === null) target.readAt = Date.now()
+      return undefined
+    })
+    mockDataApiService.delete.mockImplementation(async (path) => {
+      const id = path.replace('/notifications/', '')
+      const target = records.find((record) => record.id === id)
+      if (target && target.dismissedAt === null) target.dismissedAt = Date.now()
+      return undefined
+    })
+    return records
+  }
+
+  beforeEach(async () => {
+    MockDataApiUtils.resetMocks()
+    vi.clearAllMocks()
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({ ok: true, data: undefined })
+    await getI18n().changeLanguage('en-us')
+  })
+
+  it('supports partial multi-select, mark-selected-read, and bulk clear with cancel and confirm', async () => {
+    const firstId = '11111111-1111-4111-8111-111111111111'
+    const secondId = '22222222-2222-4222-8222-222222222222'
+    const thirdId = '33333333-3333-4333-8333-333333333333'
+    setupNotificationStore([
+      makeRecord(firstId, 'First notice', { createdAt: 300 }),
+      makeRecord(secondId, 'Second notice', { createdAt: 200 }),
+      makeRecord(thirdId, 'Third notice', { createdAt: 100, readAt: 50 })
+    ])
+
+    const user = userEvent.setup()
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <NotificationCenterProvider>
+          <NotificationCenterButton />
+        </NotificationCenterProvider>
+      </SWRConfig>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Notifications' }))
+    const firstRowBtn = await screen.findByRole('button', { name: 'First notice' })
+    const secondRowBtn = screen.getByRole('button', { name: 'Second notice' })
+    const selectAll = screen.getByRole('checkbox', { name: 'Select all' })
+
+    // Select first unread row only -> select-all becomes indeterminate.
+    await user.click(screen.getByRole('checkbox', { name: 'Select First notice' }))
+    expect(selectAll).toHaveAttribute('data-state', 'indeterminate')
+    expect(screen.getByText('1 selected')).toBeVisible()
+
+    // Cancel bulk clear -> confirm dialog closes, drawer and records remain intact.
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    const cancelConfirm = await screen.findByRole('dialog', { name: 'Clear selected notifications' })
+    await user.click(within(cancelConfirm).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Clear selected notifications' })).not.toBeInTheDocument()
+    )
+    expect(mockDataApiService.post).not.toHaveBeenCalledWith('/notifications/dismiss-batch', expect.anything())
+    expect(screen.getByRole('button', { name: 'First notice' })).toBeVisible()
+
+    // Mark selected read applies only to selected item and keeps it in the full list.
+    await user.click(screen.getByRole('button', { name: 'Mark as read' }))
+    await waitFor(() => expect(firstRowBtn).not.toHaveAttribute('aria-describedby'))
+    expect(mockDataApiService.post).toHaveBeenCalledWith('/notifications/read-batch', {
+      body: { ids: [firstId] },
+      query: undefined
+    })
+    expect(secondRowBtn).toHaveAccessibleDescription('Unread')
+    expect(screen.getByRole('button', { name: 'First notice' })).toBeVisible()
+
+    // Select second row and confirm clear -> removes only the selected row.
+    await user.click(screen.getByRole('checkbox', { name: 'Select Second notice' }))
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    const deleteConfirm = await screen.findByRole('dialog', { name: 'Clear selected notifications' })
+    await user.click(within(deleteConfirm).getByRole('button', { name: 'Clear' }))
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Second notice' })).not.toBeInTheDocument())
+    expect(mockDataApiService.post).toHaveBeenCalledWith('/notifications/dismiss-batch', {
+      body: { ids: [secondId] },
+      query: undefined
+    })
+    expect(screen.getByRole('button', { name: 'First notice' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Third notice' })).toBeVisible()
+
+    // Select all visible items and confirm clear -> empties the list.
+    await user.click(screen.getByRole('checkbox', { name: 'Select all' }))
+    expect(selectAll).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    const clearAllConfirm = await screen.findByRole('dialog', { name: 'Clear selected notifications' })
+    await user.click(within(clearAllConfirm).getByRole('button', { name: 'Clear' }))
+
+    expect(await screen.findByText('No notifications')).toBeVisible()
+    expect(mockDataApiService.post).toHaveBeenCalledWith('/notifications/dismiss-batch', {
+      body: { ids: [firstId, thirdId] },
+      query: undefined
+    })
+  })
+
+  it('keeps keyboard focus in the drawer after cancelling or confirming bulk clear', async () => {
+    setupNotificationStore([makeRecord('11111111-1111-4111-8111-111111111111', 'First notice')])
+
+    const user = userEvent.setup()
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <NotificationCenterProvider>
+          <NotificationCenterButton />
+        </NotificationCenterProvider>
+      </SWRConfig>
+    )
+
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Notifications' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    const drawer = await screen.findByRole('dialog', { name: 'Notification center' })
+    const selectNotice = await within(drawer).findByRole('checkbox', { name: 'Select First notice' })
+    selectNotice.focus()
+    await user.keyboard(' ')
+    const clearButton = within(drawer).getByRole('button', { name: 'Clear' })
+    await user.tab({ shift: true })
+    expect(clearButton).toHaveFocus()
+
+    const confirmationName = 'Clear selected notifications'
+    await user.keyboard('{Enter}')
+    await screen.findByRole('dialog', { name: confirmationName })
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(clearButton).toHaveFocus())
+
+    await user.keyboard('{Enter}')
+    const cancelDialog = await screen.findByRole('dialog', { name: confirmationName })
+    expect(within(cancelDialog).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(clearButton).toHaveFocus())
+
+    await user.keyboard('{Enter}')
+    const confirmDialog = await screen.findByRole('dialog', { name: confirmationName })
+    await user.tab()
+    expect(within(confirmDialog).getByRole('button', { name: 'Clear' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+
+    expect(await within(drawer).findByText('No notifications')).toBeVisible()
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: confirmationName })).not.toBeInTheDocument()
+      expect(clearButton).not.toBeInTheDocument()
+      expect(drawer.contains(document.activeElement)).toBe(true)
+    })
+    await user.tab()
+    expect(drawer).toBeVisible()
+    expect(drawer.contains(document.activeElement)).toBe(true)
+  })
+
+  it('persists mark-all-as-read state across drawer reopen without removing notifications', async () => {
+    setupNotificationStore([
+      makeRecord('11111111-1111-4111-8111-111111111111', 'Alpha notice', { createdAt: 200 }),
+      makeRecord('22222222-2222-4222-8222-222222222222', 'Beta notice', { createdAt: 100 })
+    ])
+
+    const user = userEvent.setup()
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <NotificationCenterProvider>
+          <NotificationCenterButton />
+        </NotificationCenterProvider>
+      </SWRConfig>
+    )
+
+    const trigger = await screen.findByRole('button', { name: 'Notifications' })
+    await waitFor(() => expect(trigger).toHaveAccessibleDescription('Unread'))
+    await user.click(trigger)
+    await screen.findByRole('button', { name: 'Alpha notice' })
+
+    await user.click(screen.getByRole('button', { name: 'Mark all as read' }))
+    await waitFor(() => expect(trigger).not.toHaveAttribute('aria-describedby'))
+    expect(screen.getByRole('button', { name: 'Alpha notice' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Beta notice' })).toBeVisible()
+
+    // Close and reopen drawer -> read state and items remain intact.
+    await user.click(trigger)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await user.click(trigger)
+    const reopenedAlpha = await screen.findByRole('button', { name: 'Alpha notice' })
+    expect(reopenedAlpha).not.toHaveAttribute('aria-describedby')
+    expect(screen.getByRole('button', { name: 'Beta notice' })).not.toHaveAttribute('aria-describedby')
+    expect(trigger).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('filters unread-only client-side, scopes select-all to visible unread items, and restores full list on toggle off', async () => {
+    const unreadId = '11111111-1111-4111-8111-111111111111'
+    const readId = '22222222-2222-4222-8222-222222222222'
+    setupNotificationStore([
+      makeRecord(unreadId, 'Unread item', { createdAt: 200 }),
+      makeRecord(readId, 'Read item', { createdAt: 100, readAt: 50 })
+    ])
+
+    const user = userEvent.setup()
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <NotificationCenterProvider>
+          <NotificationCenterButton />
+        </NotificationCenterProvider>
+      </SWRConfig>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Notifications' }))
+    expect(await screen.findByRole('button', { name: 'Unread item' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Read item' })).toBeVisible()
+
+    // Pre-select read item, then enable Unread only -> read item hides and is pruned from selection.
+    await user.click(screen.getByRole('checkbox', { name: 'Select Read item' }))
+    const unreadOnlySwitch = screen.getByRole('switch', { name: 'Unread only' })
+    await user.click(unreadOnlySwitch)
+
+    expect(screen.queryByRole('button', { name: 'Read item' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Unread item' })).toBeVisible()
+    expect(screen.queryByText(/selected/)).not.toBeInTheDocument()
+    expect(mockDataApiService.get).toHaveBeenCalledWith('/notifications', { query: { limit: 50 } })
+
+    // Select all under Unread only -> selects and clears only unread items.
+    await user.click(screen.getByRole('checkbox', { name: 'Select all' }))
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Clear selected notifications' })
+    await user.click(within(confirm).getByRole('button', { name: 'Clear' }))
+
+    expect(await screen.findByText('No unread notifications')).toBeVisible()
+    expect(mockDataApiService.post).toHaveBeenCalledWith('/notifications/dismiss-batch', {
+      body: { ids: [unreadId] },
+      query: undefined
+    })
+
+    // Toggling Unread only off shows the untouched read item again.
+    await user.click(unreadOnlySwitch)
+    expect(await screen.findByRole('button', { name: 'Read item' })).toBeVisible()
+  })
+
+  it('returns the row unchecked after mark-all-read hides it under Unread only', async () => {
+    setupNotificationStore([makeRecord('11111111-1111-4111-8111-111111111111', 'Unread item')])
+
+    const user = userEvent.setup()
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <NotificationCenterProvider>
+          <NotificationCenterButton />
+        </NotificationCenterProvider>
+      </SWRConfig>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Notifications' }))
+    const unreadOnlySwitch = screen.getByRole('switch', { name: 'Unread only' })
+    await user.click(unreadOnlySwitch)
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Unread item' }))
+    expect(screen.getByText('1 selected')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Mark all as read' }))
+    expect(await screen.findByText('No unread notifications')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Unread item' })).not.toBeInTheDocument()
+
+    await user.click(unreadOnlySwitch)
+    expect(await screen.findByRole('button', { name: 'Unread item' })).toBeVisible()
+    expect(screen.getByRole('checkbox', { name: 'Select Unread item' })).not.toBeChecked()
+    expect(screen.queryByText(/\d+ selected/)).not.toBeInTheDocument()
+  })
+
+  it('keeps release details visible after marking the row read until it is collapsed', async () => {
+    const releaseNotes = 'Full release details'
+    setupNotificationStore([
+      makeRecord('11111111-1111-4111-8111-111111111111', 'Release notification', {
+        kind: 'release',
+        target: { kind: 'release', version: '2.0.0', releaseNotes }
+      })
+    ])
+
+    const user = userEvent.setup()
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <NotificationCenterProvider>
+          <NotificationCenterButton />
+        </NotificationCenterProvider>
+      </SWRConfig>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Notifications' }))
+    await user.click(screen.getByRole('switch', { name: 'Unread only' }))
+    const releaseRow = await screen.findByRole('button', { name: 'Release notification', expanded: false })
+    expect(releaseRow).toHaveAccessibleDescription('Unread')
+    await user.click(releaseRow)
+
+    const expandedRow = await screen.findByRole('button', { name: 'Release notification', expanded: true })
+    await waitFor(() => expect(expandedRow).not.toHaveAttribute('aria-describedby'))
+    expect(expandedRow).toBeVisible()
+    expect(await screen.findByText(releaseNotes)).toBeVisible()
+
+    await user.click(expandedRow)
+    expect(await screen.findByText('No unread notifications')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Release notification' })).not.toBeInTheDocument()
+    expect(screen.queryByText(releaseNotes)).not.toBeInTheDocument()
+  })
+})
