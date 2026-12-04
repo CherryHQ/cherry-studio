@@ -333,7 +333,7 @@ export default defineCreator({
           generate: {
             maxInputImages: 10,
             supports: {
-              addWatermark: { default: true, type: 'switch' },
+              addWatermark: { default: false, type: 'switch' },
               background: { default: 'auto', options: ['auto', 'transparent', 'opaque'], type: 'enum' },
               customSize: { type: 'size', pairedEnumKey: 'imageResolution', minSide: 240, maxSide: 8601 },
               imageResolution: { type: 'enum', options: ['1K', '1.5K', '2K'], default: '1K', render: 'chips' },
@@ -343,7 +343,7 @@ export default defineCreator({
           edit: {
             maxInputImages: 10,
             supports: {
-              addWatermark: { default: true, type: 'switch' },
+              addWatermark: { default: false, type: 'switch' },
               background: { default: 'auto', options: ['auto', 'transparent', 'opaque'], type: 'enum' },
               customSize: { type: 'size', pairedEnumKey: 'imageResolution', minSide: 240, maxSide: 8601 },
               imageResolution: { type: 'enum', options: ['1K', '1.5K', '2K'], default: '1K', render: 'chips' },

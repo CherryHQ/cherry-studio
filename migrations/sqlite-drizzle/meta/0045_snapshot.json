@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "3f06dcb0-0b32-4bce-979b-9c5de086dec2",
+  "id": "23d5cb59-be21-4b24-a42e-76acd6496b13",
   "prevId": "f60834a2-ff4a-49c4-9be0-c2647b1da2f7",
   "tables": {
     "agent": {
@@ -1836,6 +1836,14 @@
           "notNull": true,
           "autoincrement": false
         },
+        "part_id": {
+          "name": "part_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
         "session_id": {
           "name": "session_id",
           "type": "text",
@@ -1903,12 +1911,13 @@
         }
       },
       "compositePrimaryKeys": {
-        "agent_session_tool_output_message_id_tool_call_id_pk": {
+        "agent_session_tool_output_message_id_tool_call_id_part_id_pk": {
           "columns": [
             "message_id",
-            "tool_call_id"
+            "tool_call_id",
+            "part_id"
           ],
-          "name": "agent_session_tool_output_message_id_tool_call_id_pk"
+          "name": "agent_session_tool_output_message_id_tool_call_id_part_id_pk"
         }
       },
       "uniqueConstraints": {},
@@ -7363,13 +7372,6 @@
         },
         "notes": {
           "name": "notes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "api_key_id": {
-          "name": "api_key_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

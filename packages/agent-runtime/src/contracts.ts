@@ -87,6 +87,7 @@ export interface Subagent {
 }
 export interface Activity {
   readonly state: 'active' | 'idle' | 'unknown'
+  readonly modelRetry?: { readonly modelId: string; readonly attempt: number; readonly reason: string }
 }
 export type ContextCategoryKey =
   | 'messages'
@@ -230,7 +231,9 @@ export interface ThreadInput<D extends { readonly inputId: InputId } = InputDraf
   readonly steer?: { readonly whenIdle: 'reject' | 'may-start'; readonly submit: SubmitInput<D> }
   readonly followUp?: { readonly persistence: 'durable' | 'volatile' | 'unknown'; readonly submit: SubmitInput<D> }
 }
-export type CompactThread = (instructions?: string) => Promise<OperationResult<void>>
+export type CompactThread = (
+  instructions?: string
+) => Promise<OperationResult<void | { compacted?: boolean; summary?: string }>>
 
 export interface ThreadHandle {
   readonly thread: Thread

@@ -15,7 +15,7 @@ import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecyc
 import { isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { atomicWriteFile, remove, removeDir } from '@main/utils/file'
-import { crossPlatformSpawn, removeEnvProxy, terminateProcessTree } from '@main/utils/processRunner'
+import { createOutputTail, crossPlatformSpawn, removeEnvProxy, terminateProcessTree } from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import type { EndpointType, Model as DataModel, UniqueModelId } from '@shared/data/types/model'
 import {
@@ -50,6 +50,7 @@ const openclawLegacyConfigPath = () => path.join(openclawConfigDir(), 'openclaw.
 const DEFAULT_GATEWAY_PORT = 18790
 const GATEWAY_PROBE_INTERVAL_MS = 5000
 const GATEWAY_STARTUP_TIMEOUT_MS = 60_000
+const GATEWAY_OUTPUT_TAIL_LIMIT = 4096
 const OPENCLAW_COMMAND_TIMEOUT_MS = 10000
 const OPENCLAW_SCHEMA_TIMEOUT_MS = 30000
 const OPENCLAW_VERSION_TIMEOUT_MS = 5000
@@ -115,6 +116,14 @@ interface OpenClawValidationReport {
   path?: string
   issues: OpenClawValidationIssue[]
   warnings: OpenClawValidationIssue[]
+}
+
+type OwnedGateway = {
+  child: ChildProcess
+  port: number
+  launch?: GatewayLaunch
+  retained?: boolean
+  stopping?: boolean
 }
 
 function sanitizeOpenClawDiagnostic(diagnostic: string): string {
@@ -477,7 +486,7 @@ export class OpenClawService extends BaseService {
   private gatewayPort: number = DEFAULT_GATEWAY_PORT
   private gatewayAuthToken: string = ''
   /** `launch` is the private config and credential of a gateway model; absent when it runs on the user's config. */
-  private gatewayProcess?: { child: ChildProcess; port: number; launch?: GatewayLaunch }
+  private gatewayProcess?: OwnedGateway
   /** The last selection synced this session; undefined falls back to the saved preference. */
   private gatewaySelection: UniqueModelId | null | undefined
   /** Serializes config writes with the gateway lifecycle so neither observes a half-written file. */
@@ -485,7 +494,7 @@ export class OpenClawService extends BaseService {
   /** Serializes gateway lease acquisition, release, and shutdown transitions. */
   private readonly gatewayLifecycleMutex = new Mutex()
   private startingGateway = false
-  /** Sessions holding the gateway open; the web UI and an idle release leave it running. */
+  /** Sessions holding the gateway open. */
   private readonly gatewayLeases = new Set<symbol>()
   // Bumped by every setGatewayStatus; probes discard results from an older generation.
   private gatewayTransitionId = 0
@@ -527,6 +536,7 @@ export class OpenClawService extends BaseService {
   protected async onStop(): Promise<void> {
     const owned = this.gatewayProcess
     if (owned && owned.child.exitCode === null && owned.child.signalCode === null) {
+      owned.stopping = true
       await terminateProcessTree(owned.child, true, 'OpenClaw gateway')
     }
   }
@@ -1062,7 +1072,7 @@ export class OpenClawService extends BaseService {
     signal.throwIfAborted()
     return this.gatewayLifecycleMutex.runExclusive(async () => {
       signal.throwIfAborted()
-      if (this.gatewayLeases.size === 0) {
+      if (this.gatewayLeases.size === 0 && !this.gatewayProcess?.retained) {
         const state = application.get('PreferenceService').get('feature.code_cli.configs')?.[CodeCli.OPENCLAW]
         const modelId = state?.current ? state.providers[state.current]?.modelId : undefined
         if (modelId) {
@@ -1073,12 +1083,12 @@ export class OpenClawService extends BaseService {
           )
           if (!synced.success) throw new Error(synced.message)
         }
-        const started = await this.startGateway()
+        const started = await this.startGateway(undefined, { retain: false })
         if (!started.success) throw new Error(started.message)
         try {
           signal.throwIfAborted()
         } catch (error) {
-          await this.stopGateway()
+          if (!this.gatewayProcess?.retained) await this.stopGateway()
           throw error
         }
       }
@@ -1090,7 +1100,7 @@ export class OpenClawService extends BaseService {
         token: this.gatewayAuthToken,
         dispose: async () => {
           await this.gatewayLifecycleMutex.runExclusive(async () => {
-            if (!this.gatewayLeases.delete(lease) || this.gatewayLeases.size) return
+            if (!this.gatewayLeases.delete(lease) || this.gatewayLeases.size || this.gatewayProcess?.retained) return
             const stopped = await this.stopGateway()
             if (!stopped.success) throw new Error(stopped.message)
           })
@@ -1102,7 +1112,7 @@ export class OpenClawService extends BaseService {
   /**
    * Start the OpenClaw Gateway
    */
-  public async startGateway(port?: number): Promise<OperationResult> {
+  public async startGateway(port?: number, { retain = true } = {}): Promise<OperationResult> {
     // Guard before touching the port so a concurrent-start rejection cannot repoint
     // it, and an omitted port keeps the preference-synced value instead of the default.
     if (this.startingGateway || this.gatewayStatus === 'starting') {
@@ -1131,6 +1141,7 @@ export class OpenClawService extends BaseService {
       if (isPortOpen) {
         const { status } = await this.checkGatewayHealth()
         if (status === 'healthy') {
+          if (retain && this.gatewayProcess?.port === this.gatewayPort) this.gatewayProcess.retained = true
           this.setGatewayStatus('running')
           return { success: true }
         }
@@ -1144,6 +1155,7 @@ export class OpenClawService extends BaseService {
 
       const launch = selection ? await this.prepareGatewayLaunch(runtime, selection) : undefined
       await this.startAndWaitForGateway(runtime.path, runtime.env, launch)
+      if (retain && this.gatewayProcess?.port === this.gatewayPort) this.gatewayProcess.retained = true
       this.setGatewayStatus('running')
       logger.info(`Gateway started on port ${this.gatewayPort}`)
       return { success: true }
@@ -1277,22 +1289,30 @@ export class OpenClawService extends BaseService {
     }
     // The scoped credential and private config live exactly as long as the process.
     if (launch) proc.once('exit', () => void launch.dispose())
-    this.gatewayProcess = { child: proc, port: this.gatewayPort, launch }
+    const owned: OwnedGateway = { child: proc, port: this.gatewayPort, launch }
+    this.gatewayProcess = owned
     application.get('CacheService').setShared('feature.openclaw.gateway_owned', true)
     proc.unref()
 
     // Collect early exit errors (e.g. binary crash on startup)
     let earlyExitError = ''
-    let stdoutOutput = ''
-    let stderrOutput = ''
-    proc.stdout?.on('data', (data) => {
-      stdoutOutput += data.toString()
-    })
-    proc.stderr?.on('data', (data) => {
-      stderrOutput += data.toString()
-    })
+    let ready = false
+    const stdoutTail = createOutputTail(GATEWAY_OUTPUT_TAIL_LIMIT)
+    const stderrTail = createOutputTail(GATEWAY_OUTPUT_TAIL_LIMIT)
+    proc.stdout?.on('data', (data) => stdoutTail.append(data))
+    proc.stderr?.on('data', (data) => stderrTail.append(data))
     proc.on('error', (err) => {
       earlyExitError = err.message
+    })
+    // 'close' (not 'exit') waits for stdio to drain, so the tail holds the crash's last lines.
+    proc.on('close', (code, signal) => {
+      if (!ready || owned.stopping) return
+      logger.warn('OpenClaw gateway exited unexpectedly', {
+        code,
+        signal,
+        stderr: redactSecretText(stderrTail.read()),
+        stdout: redactSecretText(stdoutTail.read())
+      })
     })
     proc.on('exit', (code) => {
       if (this.gatewayProcess?.child === proc) {
@@ -1300,7 +1320,7 @@ export class OpenClawService extends BaseService {
         application.get('CacheService').setShared('feature.openclaw.gateway_owned', false)
       }
       // Capture output from both streams for diagnostics
-      const combinedOutput = [stderrOutput.trim(), stdoutOutput.trim()].filter(Boolean).join('\n')
+      const combinedOutput = [stderrTail.read().trim(), stdoutTail.read().trim()].filter(Boolean).join('\n')
       const detail = combinedOutput.split('\n').filter(Boolean).slice(0, 5).join('\n')
       if (code !== 0) {
         earlyExitError = detail || `gateway exited with code ${code}`
@@ -1329,6 +1349,7 @@ export class OpenClawService extends BaseService {
       logger.debug(`Polling gateway health (attempt ${pollCount})...`)
       const healthResult = await this.checkGatewayHealthWithError()
       if (healthResult.status === 'healthy') {
+        ready = true
         logger.info(`Gateway is healthy (verified after ${pollCount} polls)`)
         return
       }
@@ -1336,14 +1357,19 @@ export class OpenClawService extends BaseService {
     }
 
     // Combine all available diagnostics: health check errors, stderr, and stdout
+    const stderr = stderrTail.read().trim()
+    const stdout = stdoutTail.read().trim()
     const diagnostics = [
       lastError ? `health: ${lastError}` : '',
-      stderrOutput.trim() ? `stderr: ${stderrOutput.trim().split('\n').slice(0, 5).join('\n')}` : '',
-      stdoutOutput.trim() ? `stdout: ${stdoutOutput.trim().split('\n').slice(0, 5).join('\n')}` : ''
+      stderr ? `stderr: ${stderr.split('\n').slice(0, 5).join('\n')}` : '',
+      stdout ? `stdout: ${stdout.split('\n').slice(0, 5).join('\n')}` : ''
     ]
       .filter(Boolean)
       .join('\n')
     const detail = diagnostics ? `\n${diagnostics}` : ''
+    await terminateProcessTree(proc, true, 'OpenClaw gateway').catch((error) =>
+      logger.warn('Failed to terminate the OpenClaw gateway that did not start in time', error as Error)
+    )
     throw new Error(`Gateway failed to start within ${GATEWAY_STARTUP_TIMEOUT_MS}ms (${pollCount} polls)${detail}`)
   }
 
@@ -1355,6 +1381,7 @@ export class OpenClawService extends BaseService {
       const terminated =
         owned?.port === this.gatewayPort && owned.child.exitCode === null && owned.child.signalCode === null
       if (terminated) {
+        owned.stopping = true
         await terminateProcessTree(owned.child, true, 'OpenClaw gateway')
       } else if (await this.checkPortOpen(this.gatewayPort)) {
         return requirePortFree

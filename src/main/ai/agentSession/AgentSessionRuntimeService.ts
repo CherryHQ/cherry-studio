@@ -1,15 +1,18 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import { type Span, SpanStatusCode } from '@opentelemetry/api'
 import { isToolUIPart } from 'ai'
 import { v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
-import { runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
+import { hasProductInputId, runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as childContexts } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { getImportedHistoryState } from '@data/services/importedSessionHistory'
@@ -32,9 +35,11 @@ import {
   Phase,
   ServicePhase
 } from '@main/core/lifecycle'
+import { t } from '@main/i18n'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { getFullChromeWindowInfos } from '@main/utils/fullChromeWindows'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
+import { AGENT_RUNTIME_BUILTIN_COMMANDS } from '@shared/ai/agentRuntimeCapabilities'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY, type AgentSessionApiRetryInfo } from '@shared/ai/agentSessionApiRetry'
 import {
   AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY,
@@ -44,6 +49,7 @@ import {
 import {
   AGENT_SESSION_COMPACTION_CACHE_KEY,
   type AgentSessionCompactionAnchorData,
+  type AgentSessionCompactionPart,
   type AgentSessionCompactionTrigger
 } from '@shared/ai/agentSessionCompaction'
 import {
@@ -57,13 +63,18 @@ import {
   type AgentSessionEditTarget
 } from '@shared/ai/agentSessionEdit'
 import { AGENT_SESSION_FOLLOWUPS_CACHE_KEY, type AgentSessionFollowupChange } from '@shared/ai/agentSessionFollowups'
+import { AGENT_SESSION_GOAL_CACHE_KEY, type AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import {
   AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY,
+  BUILTIN_AGENT_COMPACTION_SUMMARIES,
   type AgentSessionRuntimeControls
 } from '@shared/ai/agentSessionRuntimeControls'
 import {
   AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY,
-  type AgentSessionSlashCommand
+  type AgentSessionSlashCommand,
+  findAgentSlashCommand,
+  isAgentSkillName,
+  parseAgentSlashCommand
 } from '@shared/ai/agentSessionSlashCommands'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import {
@@ -78,7 +89,6 @@ import { getProviderModelId, type ExecutionId } from '@shared/ai/executionIdenti
 import {
   ACP_HOST_PERMISSION_MODE_ID,
   ACP_LAUNCH_BYPASS_VALUE,
-  ACP_LAUNCH_PERMISSION_ID,
   getAcpLaunchBypassArgs,
   getAcpLaunchPermission,
   getAcpHostPermissionModeSelection,
@@ -86,16 +96,24 @@ import {
   getLocalAgentLaunchMode,
   getLocalAgentPreset,
   getLocalAgentProtocol,
+  getLocalPermissionChoice,
+  getLocalSessionPermission,
   isAcpHostPermissionMode,
   usesPresetAcpLaunch,
   type LocalAgentRuntime,
+  type LocalAgentNotice,
   type LocalAgentSessionInfo,
   type LocalAgentSessionOverrides,
   type LocalAgentSessionView
 } from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
-import type { AgentEntity, AgentPermissionMode, UpdateAgentDto } from '@shared/data/api/schemas/agents'
+import {
+  AgentTypeSchema,
+  type AgentEntity,
+  type AgentPermissionMode,
+  type UpdateAgentDto
+} from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import {
@@ -119,6 +137,7 @@ import { registerRuntimeDrivers } from '../runtime/registerDrivers'
 import { runtimeDriverRegistry } from '../runtime/registry'
 import type {
   AgentRuntimeConnectInput,
+  RuntimeCatalogCommand,
   AgentControlChunk,
   AgentRuntimeConnection,
   AgentRuntimeEvent,
@@ -126,7 +145,8 @@ import type {
   AgentRuntimeToolApprovalRequest,
   AgentRuntimeTraceContext,
   AgentRuntimeUserInput,
-  AgentSessionUsageCapture
+  AgentSessionUsageCapture,
+  FollowupEditOwner
 } from '../runtime/types'
 import type { AgentMessageStreamSource, AgentPartChange, ExecutionPart, MessageStreamEvent } from '../streamManager'
 import {
@@ -145,6 +165,7 @@ import {
   type AgentSessionRuntimeState,
   type AgentSessionRuntimeStateEffect,
   type AgentSessionRuntimeStateEvent,
+  type AgentSessionTerminalOutcome,
   type AgentSessionTerminalStatus,
   createAgentSessionRuntimeState,
   getAgentSessionRuntimeConnection,
@@ -182,6 +203,7 @@ const CONTEXT_USAGE_REFRESH_THROTTLE_MS = 3_000
 /** Stream abort reasons that mean the user stopped the work, as opposed to teardown. */
 const USER_STOP_REASONS: ReadonlySet<unknown> = new Set(['user-requested', 'remote-cancel'])
 type NativeInputState = Extract<AgentRuntimeEvent, { type: 'input-state' }>['input']
+type RuntimeTurnCompletion = Extract<AgentRuntimeEvent, { type: 'turn-complete' }>
 /** Shown on a card whose requesting runtime went away before the user could answer it. */
 const ABANDONED_APPROVAL_ERROR = 'The runtime connection closed before this request was answered'
 
@@ -318,6 +340,7 @@ type QueuedAgentSessionInput = {
 
 type AgentSessionConnectionTarget = AgentSessionRuntimeConnectionTarget & {
   localWorkingDirectory?: string
+  localPermissionMode?: AgentPermissionMode
   modelId: ExecutionId
   reasoningEffort: ReasoningEffortOption
   serviceTier: ServiceTierSelection
@@ -379,6 +402,8 @@ type AgentSessionRuntimeEntry = {
   connectionLoop?: Promise<void>
   nativeTitleReceived?: boolean
   connectionGeneration?: string
+  goal?: AgentSessionGoal | null
+  slashCommandRequestId?: string
   /** Pending product handoffs outlive the connection that attempted native admission. */
   pendingInputs?: Map<
     string,
@@ -456,28 +481,8 @@ export class AgentSessionRuntimeService extends BaseService {
   private readonly forks = new AgentSessionForkOperations()
   private readonly interactiveLocalSessions = new Map<WindowId, string>()
   private readonly failedClosures = new Map<string, Set<AgentRuntimeConnection>>()
+  private readonly localPermissionUpdates = new WeakMap<AgentRuntimeConnection, Promise<AgentRuntimeReconcileResult>>()
   private readonly failedClosureResumeTokens = new WeakMap<AgentRuntimeConnection, string>()
-  private readonly pendingEditInputs = new Map<
-    Electron.WebContents,
-    { counts: Map<string, number>; dispose: () => void }
-  >()
-
-  setPendingInputCount(sender: Electron.WebContents, sessionId: string, count: number): void {
-    let record = this.pendingEditInputs.get(sender)
-    if (!record) {
-      if (!count) return
-      const onDestroyed = () => this.pendingEditInputs.delete(sender)
-      sender.once('destroyed', onDestroyed)
-      record = { counts: new Map(), dispose: () => sender.removeListener('destroyed', onDestroyed) }
-      this.pendingEditInputs.set(sender, record)
-    }
-    if (count) record.counts.set(sessionId, count)
-    else record.counts.delete(sessionId)
-    if (!record.counts.size) {
-      record.dispose()
-      this.pendingEditInputs.delete(sender)
-    }
-  }
 
   assertSessionWritable(sessionId: string): void {
     if (this.forks.edits.has(sessionId) || this.entries.get(sessionId)?.closing) throw new AgentSessionEditError('busy')
@@ -494,9 +499,11 @@ export class AgentSessionRuntimeService extends BaseService {
       (entry && this.connectionAttempts.has(entry)) ||
       [...this.forks.pending.values()].some((operation) => operation.sourceSessionId === sessionId) ||
       toolApprovalRegistry.hasSession(sessionId) ||
-      [...this.pendingEditInputs.values()].some(({ counts }) => counts.has(sessionId)) ||
+      application.get('ComposerFollowupQueueService').hasQueuedItemsForSession(buildAgentSessionTopicId(sessionId)) ||
       (entry &&
-        (isAgentSessionRuntimeBusy(entry.runtimeState) || hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)))
+        (entry.slashCommandRequestId ||
+          isAgentSessionRuntimeBusy(entry.runtimeState) ||
+          hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)))
     ) {
       throw new AgentSessionEditError('busy')
     }
@@ -688,7 +695,12 @@ export class AgentSessionRuntimeService extends BaseService {
       })
     )
     this.registerDisposable(
-      agentSessionMessageService.onBranchSelected(({ sessionId, head }) => this.selectBranchStream(sessionId, head))
+      agentSessionMessageService.onBranchSelected(({ sessionId, head }) => {
+        this.selectBranchStream(sessionId, head)
+        void this.refreshSessionGoal(sessionId, true).catch((error) =>
+          logger.warn('Could not load goal for the selected branch', { sessionId, error })
+        )
+      })
     )
     this.registerDisposable(toolApprovalRegistry.onAborted((aborted) => this.retireAbortedApprovalCard(aborted)))
   }
@@ -892,9 +904,8 @@ export class AgentSessionRuntimeService extends BaseService {
         break
       case 'report-delivery-failure': {
         const manager = application.get('AiStreamManager')
-        const error = serializeError(effect.error)
         if (getAgentSessionRuntimeReply(entry.runtimeState, effect.turn)) {
-          manager.broadcastTopicError(entry.topicId, effect.turn.modelId, error)
+          manager.broadcastTopicError(entry.topicId, effect.turn.modelId, effect.error)
         } else {
           try {
             agentSessionMessageService.markAssistantMessageTerminalError(entry.sessionId, effect.turn.runId)
@@ -904,7 +915,7 @@ export class AgentSessionRuntimeService extends BaseService {
               error: persistenceError
             })
           }
-          manager.terminateHeldTopicStream(entry.topicId, effect.turn.modelId, error)
+          manager.terminateHeldTopicStream(entry.topicId, effect.turn.modelId, effect.error)
         }
         break
       }
@@ -937,6 +948,7 @@ export class AgentSessionRuntimeService extends BaseService {
       case 'compaction-interrupted': {
         const cache = application.get('CacheService')
         const key = AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId)
+        delete entry.compactionAnchorId
         if (cache.getShared(key)?.status === 'compacting') cache.setShared(key, { status: 'idle' })
         break
       }
@@ -960,7 +972,8 @@ export class AgentSessionRuntimeService extends BaseService {
       this.setBranchStream(sessionId)
       return
     }
-    const context = childContexts.branchTx(application.get('DbService').getDb(), sessionId, head)
+    const context = childContexts.resolveBranchContextTx(application.get('DbService').getDb(), sessionId, head)
+      .branchContext?.row
     this.setBranchStream(sessionId, context && this.entryForContext(sessionId, context.id)?.topicId)
   }
 
@@ -1197,10 +1210,11 @@ export class AgentSessionRuntimeService extends BaseService {
     inputs: AgentRuntimeUserInput[]
   ): AgentSessionRun | undefined {
     if (!this.isCurrentEntry(entry)) return undefined
-    const source = this.currentTurn(entry)
+    const source = this.currentTurn(entry) ?? this.connectionTarget(entry)
     const input = inputs[0]
-    if (!source || !input) return undefined
+    if (!input) return undefined
     const turn = createSessionRun({
+      runId: agentSessionMessageService.replyTo(entry.sessionId, input.message.id)?.id,
       taskIds: inputs.map(({ message }) => message.id),
       userMessage: input.message,
       parentId: input.message.id,
@@ -1239,36 +1253,145 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
-  async changeFollowups(topicId: string, change: AgentSessionFollowupChange): Promise<boolean> {
+  async changeFollowups(
+    topicId: string,
+    change: AgentSessionFollowupChange,
+    editor?: FollowupEditOwner
+  ): Promise<boolean> {
     if (!isAgentSessionTopic(topicId) || this.isWriteQuiesced || this.isShuttingDown) return false
     const sessionId = extractAgentSessionId(topicId)
     this.assertSessionWritable(sessionId)
     const entry = this.entryForContext(sessionId, extractAgentContextId(topicId))
-    if (!entry || entry.topicId !== topicId || entry.closing || entry.stopping) return false
-    return (await this.currentConnection(entry)?.changeFollowups?.(change)) ?? false
+    if (change.type === 'resume' || 'token' in change) await entry?.stopping?.settled
+    if (!entry || !this.isCurrentEntry(entry) || entry.topicId !== topicId || entry.closing || entry.stopping)
+      return false
+    const connection = this.currentConnection(entry)
+    if (change.type === 'steer') {
+      const execution = entry.runtimeState.execution
+      if (execution.kind !== 'turn' || execution.reply.delivery.kind !== 'open') return false
+      const turn = execution.reply.turn
+      const inputId = turn.taskIds[0]
+      if (!inputId || turn.headless || !this.isTurnLive(entry, turn)) return false
+      return (await connection?.changeFollowups?.(change, { inputId, replyId: turn.runId })) ?? false
+    }
+    return (await connection?.changeFollowups?.(change, undefined, editor)) ?? false
   }
 
   async listSessionCommands(sessionId: string): Promise<AgentSessionSlashCommand[]> {
+    const key = AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId)
+    const cached = application.get('CacheService').getShared(key)
+    if (cached) return cached.filter((command) => command.source !== 'offline' || command.builtin)
     const session = agentSessionService.getById(sessionId)
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
-    if (!agent) return []
-    if (agent.type !== 'claude-code' && agent.type !== 'local')
-      return AGENT_RUNTIME_CAPABILITIES[agent.type].slashCommands.map(({ command, description }) => ({
-        name: command.replace(/^\//, ''),
-        description: description ?? '',
-        argumentHint: ''
-      }))
+    return agent ? this.builtinCommands(agent.type) : []
+  }
+
+  private builtinCommands(type: AgentEntity['type']): AgentSessionSlashCommand[] {
+    return [...AGENT_RUNTIME_BUILTIN_COMMANDS[type]]
+  }
+
+  async refreshSessionGoal(sessionId: string, branchSelected = false): Promise<void> {
+    if (this.isShuttingDown || this.isWriteQuiesced) return
+    const session = agentSessionService.getById(sessionId)
+    const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
+    const driver = agent && runtimeDriverRegistry.getAgentSessionDriver(agent.type)
+    if (session.deletedAt || !driver) return
+
+    const db = application.get('DbService').getDb()
+    const head = getAgentSessionHead(db, sessionId)
+    const root = head ? childContexts.resolveBranchContextTx(db, sessionId, head).branchContext?.row : undefined
     const cache = application.get('CacheService')
-    const cached = cache.getShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId))
-    if (cached && agent.type !== 'local') return cached
-    if (agent.type === 'claude-code' && application.get('ClaudeCodeBinaryService').getStatus().phase !== 'ready')
+    const key = AGENT_SESSION_GOAL_CACHE_KEY(sessionId)
+    const cached = cache.getShared(key)
+    if (cached && cached.contextId !== root?.id) cache.deleteShared(key)
+    if (!root?.nativeThreadId) return
+
+    const liveGoal = () => {
+      const entry = this.entryForContext(sessionId, root.id)
+      if (!entry || !this.currentConnection(entry)) return undefined
+      return entry.goal === null || entry.goal?.contextId === root.id ? entry.goal : undefined
+    }
+    const live = liveGoal()
+    if (
+      live === undefined &&
+      !driver.readGoalStatus &&
+      branchSelected &&
+      cache.getShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId))?.some((command) => command.goalStatus)
+    ) {
+      await this.refreshSessionCommands(sessionId)
+      return
+    }
+    const saved = live === undefined ? await driver.readGoalStatus?.(root) : undefined
+    const selected = getAgentSessionHead(db, sessionId)
+    if (!selected || childContexts.resolveBranchContextTx(db, sessionId, selected).branchContext?.row.id !== root.id)
+      return
+    const latest = liveGoal()
+    if (latest === undefined && saved === undefined) return
+    const goal = latest !== undefined ? latest : saved ? { contextId: root.id, status: saved } : null
+    if (!isDeepStrictEqual(cache.getShared(key) ?? null, goal)) cache.setShared(key, goal)
+  }
+
+  async refreshSessionCommands(sessionId: string): Promise<AgentSessionSlashCommand[]> {
+    const session = agentSessionService.getById(sessionId)
+    const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
+    if (!agent || session.deletedAt || !session.workspace?.path || this.isShuttingDown || this.isWriteQuiesced)
       return []
-    const connection = await this.ensureSessionConnection(sessionId)
-    const commands = await connection?.getSupportedCommands?.()
-    const entry = this.entries.get(sessionId)
-    if (commands && entry && this.currentConnection(entry) === connection)
-      cache.setShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId), commands)
-    return commands ?? []
+    const head = agentSessionMessageService.captureHead(sessionId)
+    const capabilities = await runtimeDriverRegistry.getAgentSessionDriver(agent.type)?.commands?.({
+      agent,
+      session,
+      branchHead: head
+    })
+    const offline = await capabilities?.listOffline?.()
+    const key = AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId)
+    const cache = application.get('CacheService')
+    if (agentSessionMessageService.captureHead(sessionId) !== head) return cache.getShared(key) ?? []
+    if (offline) {
+      const live = (cache.getShared(key) ?? []).filter((command) => command.source !== 'offline')
+      const displayCommands = [
+        ...this.builtinCommands(agent.type),
+        ...offline.map((descriptor) => {
+          const command: RuntimeCatalogCommand = { ...descriptor }
+          delete command.skillPath
+          return command
+        })
+      ]
+      cache.setShared(
+        key,
+        this.mergeCommandCatalog(
+          live,
+          displayCommands.map((command) => ({
+            ...command,
+            source: 'offline'
+          }))
+        )
+      )
+    }
+    if (capabilities?.liveCatalog) {
+      await this.prepareBranch(sessionId, head)
+      if (agentSessionMessageService.captureHead(sessionId) !== head) return []
+      const previousEntry = this.entries.get(sessionId)
+      const previousConnection = previousEntry && this.currentConnection(previousEntry)
+      const connection = await this.ensureSessionConnection(sessionId)
+      const entry = this.entries.get(sessionId)
+      if (entry && connection && this.currentConnection(entry) === connection && !entry.closing) {
+        const forceReload = capabilities.liveCatalog === 'query' && previousConnection === connection
+        const commands = await connection.getSupportedCommands?.(forceReload || undefined)
+        if (
+          this.currentConnection(entry) !== connection ||
+          entry.closing ||
+          agentSessionMessageService.captureHead(sessionId) !== head
+        )
+          return []
+        if (commands) return this.publishSupportedCommands(entry, commands) ?? []
+      }
+    }
+    return cache.getShared(key) ?? this.builtinCommands(agent.type)
+  }
+
+  private mergeCommandCatalog(live: AgentSessionSlashCommand[], offline: AgentSessionSlashCommand[]) {
+    const liveNames = new Set(live.map(({ name }) => name))
+    return [...live, ...offline.filter(({ name }) => !liveNames.has(name))]
   }
 
   async setLocalSessionInteractive(windowId: WindowId, sessionId: string, active: boolean): Promise<void> {
@@ -1288,7 +1411,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const entry = this.entries.get(sessionId)
     if (entry) this.clearIdleTimer(entry)
     await this.closingSessions.get(sessionId)?.promise
-    if (this.interactiveLocalSessions.get(windowId) === sessionId) await this.ensureSessionConnection(sessionId)
+    if (this.interactiveLocalSessions.get(windowId) === sessionId) await this.refreshSessionCommands(sessionId)
   }
 
   private releaseLocalSessionInterest(windowId: WindowId): void {
@@ -1308,7 +1431,10 @@ export class AgentSessionRuntimeService extends BaseService {
     const selected = this.entries.get(sessionId)
     const head = selected?.branchHead ?? agentSessionMessageService.captureHead(sessionId)
     const offBranch =
-      root && head && childContexts.branchTx(application.get('DbService').getDb(), sessionId, head)?.id !== root.id
+      root &&
+      head &&
+      childContexts.resolveBranchContextTx(application.get('DbService').getDb(), sessionId, head).branchContext?.row
+        .id !== root.id
     let entry = offBranch ? this.secondaryRoots.get(root.id) : this.selectRecoveredRoot(sessionId, head)
     if (entry && root && this.currentConnection(entry)?.contextId === root.id) return this.currentConnection(entry)
     if (!entry) {
@@ -1325,7 +1451,10 @@ export class AgentSessionRuntimeService extends BaseService {
         topicId: buildAgentSessionTopicId(sessionId, offBranch ? root.id : undefined),
         sessionTraceId: agentSessionService.ensureTraceId(sessionId),
         secondaryContextId: offBranch ? root.id : undefined,
-        branchHead: offBranch ? (root.anchorMessageId ?? undefined) : head
+        branchHead: offBranch
+          ? (childContexts.latestMessageIdForContextTx(application.get('DbService').getDb(), sessionId, root.id) ??
+            undefined)
+          : head
       }
       if (offBranch) this.secondaryRoots.set(root.id, entry)
       else this.entries.set(sessionId, entry)
@@ -1377,7 +1506,17 @@ export class AgentSessionRuntimeService extends BaseService {
 
     let verdict: AgentRuntimeReconcileResult
     try {
-      verdict = await connection.reconcile(this.connectionTarget(entry, agent))
+      const target = this.connectionTarget(entry, agent)
+      verdict = await connection.reconcile(target)
+      if (
+        (verdict === 'current' || verdict === 'patched') &&
+        target.localPermissionMode &&
+        !this.liveTurn(entry) &&
+        !isAgentSessionRuntimeTransitioning(entry.runtimeState) &&
+        !hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)
+      ) {
+        verdict = await this.reconcileLocalPermission(entry, connection, target)
+      }
     } catch (error) {
       logger.error('Connection reconcile threw; failing closed', { sessionId: entry.sessionId, error })
       this.closeFailedPolicyUpdateConnection(entry, connection)
@@ -1693,7 +1832,11 @@ export class AgentSessionRuntimeService extends BaseService {
         !turn.continuedInBackground && { input: { ids: turn.taskIds, replyId: turn.runId, outcomes: new Map() } })
     }
     entry.stopping = stopping
-    // Stop withdraws queued follow-ups; input arriving after Stop waits for the native confirmation.
+    // Inputs still pending Main admission have no durable receipt to pause.
+    if (entry.agentType === 'pi-durable')
+      for (const { message } of entry.runtimeState.queue)
+        if (agentSessionMessageService.isStagedFollowup(entry.sessionId, message.id))
+          agentSessionMessageService.markUserMessageUnsent(entry.sessionId, message.id)
     this.applyRuntimeStateEvent(entry, { type: 'clear-queue' })
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'stopping', active: true })
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -1750,7 +1893,7 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
-  closeSession(sessionId: string, interrupt = false): Promise<void> {
+  closeSession(sessionId: string, interrupt = false, reason?: 'idle'): Promise<void> {
     const entry = this.entries.get(sessionId)
     const attempt = entry && this.connectionAttempts.get(entry)
     if (interrupt && attempt) attempt.interrupt = true
@@ -1758,7 +1901,7 @@ export class AgentSessionRuntimeService extends BaseService {
     entry?.prediction?.controller.abort()
     if (!entry) return priorClosing?.promise ?? Promise.resolve()
     if (priorClosing?.entry === entry) return priorClosing.promise
-    const closing = this.closeEntry(entry, interrupt)
+    const closing = this.closeEntry(entry, interrupt, reason)
       .then(() => {
         entry.usageAttribution?.close()
         if (this.entries.get(sessionId) === entry && !entry.pendingInputs?.size) {
@@ -1790,6 +1933,9 @@ export class AgentSessionRuntimeService extends BaseService {
     if (this.failedClosures.has(sessionId) || this.entries.has(sessionId)) {
       throw new AgentSessionEditError('close_failed')
     }
+    const cache = application.get('CacheService')
+    cache.deleteShared(AGENT_SESSION_GOAL_CACHE_KEY(sessionId))
+    cache.deleteShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId))
   }
 
   private trackSessionClosing(
@@ -1841,11 +1987,6 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
-  private disposeEditInputs(): void {
-    for (const record of this.pendingEditInputs.values()) record.dispose()
-    this.pendingEditInputs.clear()
-  }
-
   /**
    * Whether the session has a turn in flight or about to start: a non-terminal current turn,
    * a scheduled/running launch, or queued follow-ups. The dispatcher
@@ -1858,7 +1999,11 @@ export class AgentSessionRuntimeService extends BaseService {
     if (this.forks.edits.has(sessionId)) return true
     const entry = this.entries.get(sessionId)
     if (!entry) return false
-    return entry.closing === true || isAgentSessionRuntimeBusy(entry.runtimeState)
+    return entry.closing === true || !!entry.slashCommandRequestId || isAgentSessionRuntimeBusy(entry.runtimeState)
+  }
+
+  isSlashCommandPending(sessionId: string): boolean {
+    return !!this.entries.get(sessionId)?.slashCommandRequestId
   }
 
   isSessionBusyForArchive(sessionId: string): boolean {
@@ -1869,6 +2014,7 @@ export class AgentSessionRuntimeService extends BaseService {
   private entryCanWrite(entry: AgentSessionRuntimeEntry): boolean {
     return (
       !!entry.closing ||
+      !!entry.slashCommandRequestId ||
       isAgentSessionRuntimeBusy(entry.runtimeState) ||
       hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)
     )
@@ -2243,7 +2389,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!child.parentContextId || !child.nativeThreadId) throw new Error('Child native owner is unavailable')
     let root = childContexts.context(child.parentContextId)
     while (root.parentContextId) root = childContexts.context(root.parentContextId)
-    if (root.sessionId !== sessionId || childContexts.backend(root.backendId).locator.kind === 'claude-code')
+    if (root.sessionId !== sessionId || root.runtimeKind === 'claude-code')
       throw new Error('Child native owner is unavailable')
     const writing = (async () => {
       const connection = await this.ensureSessionConnection(sessionId, root)
@@ -2295,7 +2441,6 @@ export class AgentSessionRuntimeService extends BaseService {
     this.startupRecovery.resolve()
     await Promise.allSettled([...this.replyRecoveries, this.recovery])
     await this.forks.cancel()
-    this.disposeEditInputs()
     const streamManager = application.get('AiStreamManager')
     for (const entry of this.allEntries()) {
       if (this.liveTurn(entry)) streamManager.abort(entry.topicId, 'agent-session-runtime-stop')
@@ -2314,7 +2459,6 @@ export class AgentSessionRuntimeService extends BaseService {
     childTimelines.subscriptions.dispose()
     await this.forks.cancel()
     this._onApprovalRequested.dispose()
-    this.disposeEditInputs()
     await this.closeAll()
     try {
       toolApprovalRegistry.clear('agent-session-runtime-destroy')
@@ -2335,7 +2479,8 @@ export class AgentSessionRuntimeService extends BaseService {
   private selectRecoveredRoot(sessionId: string, head?: string) {
     const selected = this.entries.get(sessionId)
     if (!head || !this.secondaryRoots.size) return selected
-    const context = childContexts.branchTx(application.get('DbService').getDb(), sessionId, head)
+    const context = childContexts.resolveBranchContextTx(application.get('DbService').getDb(), sessionId, head)
+      .branchContext?.row
     const owner = context && this.secondaryRoots.get(context.id)
     if (!owner) return selected
     if (owner.closing) throw new AgentSessionEditError('busy')
@@ -2376,7 +2521,8 @@ export class AgentSessionRuntimeService extends BaseService {
       !secondary &&
       ((selected && this.currentConnection(selected)?.contextId === context.id) ||
         (head &&
-          childContexts.branchTx(application.get('DbService').getDb(), input.sessionId, head)?.id === context.id))
+          childContexts.resolveBranchContextTx(application.get('DbService').getDb(), input.sessionId, head)
+            .branchContext?.row.id === context.id))
     const owner = secondary ?? (foreground ? selected : undefined)
     if (owner && (owner.closing || this.connectionAttempts.has(owner) || this.currentConnection(owner))) return
     const entry: AgentSessionRuntimeEntry = owner ?? {
@@ -2423,6 +2569,8 @@ export class AgentSessionRuntimeService extends BaseService {
     const localWorkingDirectory =
       entry.agentType === 'local' ? agentSessionService.getById(entry.sessionId).workspace.path : undefined
     const turn = this.currentTurn(entry)
+    const localPermissionMode =
+      entry.agentType === 'local' && !entry.secondaryContextId ? agent?.configuration?.permission_mode : undefined
     const live =
       turn &&
       (this.isTurnLive(entry, turn) ||
@@ -2431,6 +2579,7 @@ export class AgentSessionRuntimeService extends BaseService {
     return live
       ? {
           localWorkingDirectory,
+          ...(localPermissionMode && !turn.headless && !turn.permissionModeOverride ? { localPermissionMode } : {}),
           modelId: turn.modelId,
           reasoningEffort: turn.reasoningEffort,
           serviceTier: turn.serviceTier,
@@ -2442,6 +2591,7 @@ export class AgentSessionRuntimeService extends BaseService {
         }
       : {
           localWorkingDirectory,
+          ...(localPermissionMode ? { localPermissionMode } : {}),
           modelId: entry.modelId,
           reasoningEffort: agent?.configuration?.reasoning_effort ?? 'default',
           serviceTier: 'standard',
@@ -2457,6 +2607,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const configuredKnowledgeBaseIds = agent?.knowledgeBaseIds
     return (
       current.localWorkingDirectory === target.localWorkingDirectory &&
+      current.localPermissionMode === target.localPermissionMode &&
       current.modelId === target.modelId &&
       current.reasoningEffort === target.reasoningEffort &&
       current.serviceTier === target.serviceTier &&
@@ -2517,6 +2668,9 @@ export class AgentSessionRuntimeService extends BaseService {
             entry.localWorkingDirectory !== target.localWorkingDirectory
               ? 'rebuild'
               : await connection.reconcile(target)
+          if ((verdict === 'current' || verdict === 'patched') && target.localPermissionMode) {
+            verdict = await this.reconcileLocalPermission(entry, connection, target)
+          }
         } catch (error) {
           logger.error('Connection reconcile threw; failing closed', { sessionId: entry.sessionId, error })
           verdict = 'failed'
@@ -2623,7 +2777,6 @@ export class AgentSessionRuntimeService extends BaseService {
 
     const localOverrides =
       entry.agentType === 'local' && !target.headless ? this.getLocalSessionOverrides(entry.sessionId) : undefined
-    const launchBypass = localOverrides?.launchBypass
     const request: AgentRuntimeConnectInput = {
       sessionId: entry.sessionId,
       agentId: entry.agentId,
@@ -2633,9 +2786,7 @@ export class AgentSessionRuntimeService extends BaseService {
       knowledgeBaseIds: target.knowledgeBaseIds,
       fastMode: target.fastMode,
       headless: target.headless,
-      ...(!entry.secondaryContextId && !target.permissionModeOverride && launchBypass?.agentId === entry.agentId
-        ? { localLaunchBypass: launchBypass.presetId }
-        : {}),
+      ...(target.localPermissionMode ? { localPermissionMode: target.localPermissionMode } : {}),
       ...(target.permissionModeOverride ? { permissionModeOverride: target.permissionModeOverride } : {}),
       resumeToken: entry.lastResumeToken,
       trace: this.sessionTraceContext(entry, target.modelId),
@@ -2674,15 +2825,29 @@ export class AgentSessionRuntimeService extends BaseService {
       return false
     }
 
-    if (!this.observeConnection(entry, connection, target.modelId, attemptId)) {
+    try {
+      if (localOverrides && !(await this.restoreLocalSessionOverrides(entry, connection, attemptId, localOverrides))) {
+        await this.closeRuntimeConnection(connection, entry, false, interrupt)
+        return false
+      }
+      if (
+        target.localPermissionMode &&
+        (await this.applyLocalPermission(connection, target.localPermissionMode)) === 'rebuild'
+      ) {
+        throw new Error('The agent did not start with the configured permission mode')
+      }
+    } catch (error) {
+      await this.closeRuntimeConnection(connection, entry, false, interrupt)
+      throw error
+    }
+    if (
+      ((localOverrides || target.localPermissionMode) && !this.connectionTargetEquals(entry, target)) ||
+      !this.observeConnection(entry, connection, target.modelId, attemptId)
+    ) {
       await this.closeRuntimeConnection(connection, entry, false, interrupt)
       return false
     }
-    if (entry.agentType === 'local') {
-      if (localOverrides && !(await this.restoreLocalSessionOverrides(entry, connection, attemptId, localOverrides)))
-        return false
-      if (connection.localSessionInfo) this.publishLocalSessionInfo(entry, connection.localSessionInfo)
-    }
+    if (connection.localSessionInfo) this.publishLocalSessionInfo(entry, connection.localSessionInfo)
     await this.reconcilePendingInputs(entry, connection, attemptId)
     return (
       this.isCurrentGeneration(entry, attemptId) &&
@@ -2844,6 +3009,8 @@ export class AgentSessionRuntimeService extends BaseService {
           (input.facts.includes('queued') || input.facts.includes('placed'))
         ) {
           pending.generation = generation
+          if (pending.nextTurn.steer && !input.facts.includes('placed'))
+            this.publishInputDelivery(entry, inputId, 'queued')
           continue
         }
         if (input.facts.includes('placed')) {
@@ -2890,7 +3057,8 @@ export class AgentSessionRuntimeService extends BaseService {
     try {
       for await (const event of connection.events) {
         if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) break
-        this.handleRuntimeEvent(entry, event, connection)
+        const settled = this.handleRuntimeEvent(entry, event, connection)
+        if (settled) await settled
       }
     } catch (error) {
       if (this.isCurrentEntry(entry) && this.currentConnection(entry) === connection) {
@@ -2903,7 +3071,7 @@ export class AgentSessionRuntimeService extends BaseService {
     entry: AgentSessionRuntimeEntry,
     event: AgentRuntimeEvent,
     connection = this.currentConnection(entry)
-  ): void {
+  ): void | Promise<void> {
     switch (event.type) {
       case 'message.text-open':
       case 'message.text-append':
@@ -2971,6 +3139,16 @@ export class AgentSessionRuntimeService extends BaseService {
         }
         if (this.runtimeStatus(entry) === 'active') this.refreshContextUsage(entry)
         break
+      case 'context-boundary': {
+        entry.branchHead = event.anchor
+        this.invalidateContextUsage(entry)
+        delete entry.goal
+        const cache = application.get('CacheService')
+        const key = AGENT_SESSION_GOAL_CACHE_KEY(entry.sessionId)
+        const goal = cache.getShared(key)
+        if (goal && goal.contextId !== connection?.contextId) cache.deleteShared(key)
+        break
+      }
       case 'message-metadata':
       case 'tool-input-available':
       case 'data-retry':
@@ -2995,6 +3173,12 @@ export class AgentSessionRuntimeService extends BaseService {
         this.recordRuntimeUsage(entry, event.invocation)
         break
       case 'followup-queue':
+        if (event.restored && connection?.contextId)
+          agentSessionMessageService.stageRestoredFollowups(
+            entry.sessionId,
+            connection.contextId,
+            event.queue.map(({ id }) => id)
+          )
         for (const { id, revision, parts } of event.queue) {
           const pending = revision > 0 ? entry.pendingInputs?.get(id) : undefined
           if (pending && pending.generation === entry.connectionGeneration) {
@@ -3002,24 +3186,50 @@ export class AgentSessionRuntimeService extends BaseService {
             pending.nextTurn.message.data.parts = parts
           }
         }
-        application.get('CacheService').setShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(entry.topicId), event.queue)
+        application.get('CacheService').setShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(entry.topicId), {
+          items: event.queue,
+          paused: event.paused === true
+        })
+        for (const inputId of event.steerIds ?? []) {
+          this.publishInputDelivery(entry, inputId, 'queued', true)
+          agentSessionMessageService.publishStagedFollowup(entry.sessionId, inputId)
+        }
         break
       case 'input-state':
-        if (event.input.facts.includes('locally-handled'))
-          markLocalInput(entry.sessionId, event.contextId, event.input.inputId)
-        if (event.input.facts.includes('placed')) {
+        if (
+          event.input.outcome ||
+          event.input.facts.includes('locally-handled') ||
+          event.input.facts.includes('placed')
+        )
           this.publishInputDelivery(entry, event.input.inputId)
+        if (event.input.facts.includes('locally-handled')) {
+          markLocalInput(entry.sessionId, event.contextId, event.input.inputId)
+          if (entry.agentType === 'pi-durable')
+            agentSessionMessageService.publishStagedFollowup(entry.sessionId, event.input.inputId)
+        }
+        if (event.input.facts.includes('placed')) {
           const timeline = this.timelineFor(entry)
+          const current = this.currentTurn(entry)
           const pos = agentSessionMessageService.saveInputTimelinePosition(
             entry.sessionId,
             event.input.inputId,
             event.contextId,
-            timeline.lastPos
+            timeline.lastPos,
+            entry.agentType === 'pi-durable'
+              ? {
+                  modelId: current?.modelId ?? entry.modelId,
+                  promotion: event.promotion,
+                  messageSnapshot:
+                    entry.pendingInputs?.get(event.input.inputId)?.input.messageSnapshot ?? entry.messageSnapshot
+                }
+              : undefined
           )
           if (pos !== undefined) timeline.lastPos = pos
         }
         this.resolvePendingInput(entry, event.contextId, event.input)
         this.noteNativeOutcome(entry, event.contextId, event.input)
+        if (event.input.facts.includes('placed') || event.input.outcome)
+          connection?.acknowledgeFollowupProjection?.(event.contextId, event.input.inputId)
         break
       case 'steer-boundary':
         for (const inputId of event.inputIds) this.publishInputDelivery(entry, inputId)
@@ -3035,14 +3245,17 @@ export class AgentSessionRuntimeService extends BaseService {
         this.handleCompactionStart(entry, event.trigger)
         break
       case 'compaction-complete':
-        this.handleCompactionComplete(entry, event.anchor)
+      case 'compaction-error': {
+        const current = application.get('CacheService').getShared(AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId))
+        if (current?.status === 'compacting' && current.part) break
+        if (event.type === 'compaction-complete') this.handleCompactionComplete(entry, event.anchor)
+        else
+          this.settleCompactionError(
+            entry,
+            event.aborted || this.currentTurn(entry)?.abortController.signal.aborted ? undefined : event.error
+          )
         break
-      case 'compaction-error':
-        this.settleCompactionError(
-          entry,
-          event.aborted || this.currentTurn(entry)?.abortController.signal.aborted ? undefined : event.error
-        )
-        break
+      }
       case 'api-retry':
         this.handleApiRetry(entry, event.retry)
         break
@@ -3081,10 +3294,30 @@ export class AgentSessionRuntimeService extends BaseService {
         this.publishLocalSessionInfo(entry, event.info)
         break
       case 'supported-commands':
-        // SDK pushed a refreshed catalog (`commands_changed`) — replace the cached list so the
-        // composer and channel `/help` reflect commands discovered after the initial read.
         this.publishSupportedCommands(entry, event.commands)
         break
+      case 'goal-status': {
+        const contextId = connection?.contextId
+        if (
+          !contextId ||
+          (event.contextId && event.contextId !== contextId) ||
+          !this.isCurrentEntry(entry) ||
+          this.currentConnection(entry) !== connection
+        )
+          break
+        entry.goal = event.status && { contextId, status: event.status }
+        const db = application.get('DbService').getDb()
+        const head = getAgentSessionHead(db, entry.sessionId)
+        if (
+          !head ||
+          childContexts.resolveBranchContextTx(db, entry.sessionId, head).branchContext?.row.id !== contextId
+        )
+          break
+        const cache = application.get('CacheService')
+        const key = AGENT_SESSION_GOAL_CACHE_KEY(entry.sessionId)
+        if (!isDeepStrictEqual(cache.getShared(key) ?? null, entry.goal)) cache.setShared(key, entry.goal)
+        break
+      }
       case 'background-tasks':
         this.publishBackgroundTasks(entry, event.tasks, connection)
         break
@@ -3104,6 +3337,7 @@ export class AgentSessionRuntimeService extends BaseService {
           this.handleAutonomousGenerationFinished(entry, connection)
           break
         }
+        if (event.interactive) delete entry.slashCommandRequestId
         const source = this.currentTurn(entry)
         const background = event.origin.kind === 'background-work'
         const projection = background
@@ -3155,11 +3389,17 @@ export class AgentSessionRuntimeService extends BaseService {
         )
           break
         const recoveredInput = event.recoveredInputId
+        const interactiveGoal =
+          event.origin.kind === 'goal-round' &&
+          entry.interactionWindowId &&
+          application.get('WindowManager').getWindow(entry.interactionWindowId)
         const headless =
           !!entry.secondaryContextId ||
           (recoveredInput
             ? entry.recoveryHeadless !== false
-            : this.getInteractionState(entry.sessionId).userResponse === 'unavailable')
+            : !event.interactive &&
+              !interactiveGoal &&
+              this.getInteractionState(entry.sessionId).userResponse === 'unavailable')
         const saved =
           assistantMessageId && assistantMessageId !== source?.runId
             ? agentSessionMessageService.getSessionMessage(entry.sessionId, assistantMessageId)
@@ -3208,23 +3448,21 @@ export class AgentSessionRuntimeService extends BaseService {
         }
         break
       }
+      case 'native-run-complete':
       case 'turn-complete': {
+        const nativeRun = event.nativeRun
+        if (nativeRun)
+          for (const input of nativeRun.inputs)
+            if (hasProductInputId(input)) this.noteNativeOutcome(entry, nativeRun.contextId, input)
+        if (event.type === 'native-run-complete') break
+
         const turn = getAgentSessionRuntimeNativeTurn(entry.runtimeState)
-        if (turn) {
-          turn.forkAnchor ??= event.forkAnchor
-            ? { ...event.forkAnchor, excludedMessageIds: entry.runtimeState.queue.map((item) => item.message.id) }
-            : undefined
-          // A native abort that Cherry did not start must still end the renderer stream as paused.
-          if (event.status === 'paused' && !entry.closing)
-            application.get('AiStreamManager').pauseRuntimeTurn(entry.topicId, 'agent-runtime-aborted')
-          this.applyRuntimeStateEvent(entry, {
-            type: 'runtime-terminal',
-            turn,
-            outcome: { status: event.status ?? 'success' }
-          })
+        if (turn && nativeRun && !entry.stopping) {
+          const missing = turn.taskIds.filter((id) => !turn.inputOutcomes?.has(id))
+          if (missing.length)
+            return this.completeRuntimeTurnFromStorage(entry, connection, turn, event, nativeRun.contextId, missing)
         }
-        this.clearApiRetry(entry)
-        this.refreshContextUsage(entry)
+        this.completeRuntimeTurn(entry, turn, event)
         break
       }
       case 'stop-confirmed': {
@@ -3244,7 +3482,216 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  async runSlashCommand(
+    sessionId: string,
+    text: string,
+    expectedConnection?: string,
+    senderId?: WindowId,
+    commandName?: string,
+    expectedContextId?: string
+  ): Promise<{
+    accepted: boolean
+    unrecognized?: true
+    submitAsMessage?: true
+    commandName?: string
+    generation?: string
+    notice?: LocalAgentNotice
+  }> {
+    this.assertSessionWritable(sessionId)
+    const invocation = parseAgentSlashCommand(text)
+    if (!invocation) return { accepted: false }
+    if (isAgentSkillName(invocation.name)) return { accepted: false, unrecognized: true }
+    const session = agentSessionService.getById(sessionId)
+    const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
+    if (!agent) return { accepted: false }
+    const branchHead = agentSessionMessageService.captureHead(sessionId)
+    if (
+      expectedContextId &&
+      childContexts.resolveBranchContextTx(application.get('DbService').getDb(), sessionId, branchHead).branchContext
+        ?.row.id !== expectedContextId
+    )
+      return { accepted: false }
+    const capabilities = await runtimeDriverRegistry.getAgentSessionDriver(agent.type)?.commands?.({
+      agent,
+      session,
+      branchHead
+    })
+    const builtins = this.builtinCommands(agent.type)
+    const commandNameOf = ({ name }: { name: string }) => name
+    const builtin = findAgentSlashCommand(builtins, invocation.name, commandNameOf)
+    const compact = invocation.name === 'compact' && (!commandName || commandName === 'compact')
+    const missing = (): { accepted: false; unrecognized?: true } =>
+      commandName ? { accepted: false } : { accepted: false, unrecognized: true }
+
+    if (!builtin && !compact && !capabilities?.liveCatalog) return missing()
+
+    await this.prepareBranch(sessionId, branchHead)
+    if (agentSessionMessageService.captureHead(sessionId) !== branchHead) return { accepted: false }
+    const connection = await this.ensureSessionConnection(sessionId)
+    const entry = this.entries.get(sessionId)
+    const generation = entry?.connectionGeneration
+    if (
+      entry?.agentId !== agent.id ||
+      !connection ||
+      (expectedContextId && connection.contextId !== expectedContextId) ||
+      !generation ||
+      (expectedConnection && generation !== expectedConnection)
+    )
+      return { accepted: false }
+
+    const live = capabilities?.liveCatalog
+      ? await connection.getSupportedCommands?.(!commandName && capabilities.liveCatalog === 'query' ? true : undefined)
+      : undefined
+    const command = live ? findAgentSlashCommand([...live, ...builtins], invocation.name, commandNameOf) : builtin
+    if (
+      !this.isCurrentGeneration(entry, generation) ||
+      this.currentConnection(entry) !== connection ||
+      entry.closing ||
+      entry.stopping ||
+      agentSessionMessageService.captureHead(sessionId) !== branchHead
+    )
+      return { accepted: false }
+
+    if (commandName && command && command.name !== commandName) return missing()
+    const discovered = !commandName && command ? { commandName: command.name, generation } : {}
+    if (entry.slashCommandRequestId) return { accepted: false, ...discovered }
+    if (command?.skill) return { accepted: false, submitAsMessage: true }
+    if (command?.argsAsMessage && invocation.args) return { accepted: false, submitAsMessage: true }
+    if (command?.name === 'plan' && invocation.args && !command.subcommands?.includes(invocation.args)) {
+      return { accepted: false, submitAsMessage: true }
+    }
+    if (compact && command?.builtin !== false && !agentSessionMessageService.hasSessionMessages(sessionId)) {
+      return {
+        accepted: false,
+        ...discovered,
+        notice: { severity: 'info', title: t('common.agent_compaction_empty') }
+      }
+    }
+    if (
+      compact &&
+      connection.compact &&
+      (!invocation.args || connection.compactWithInstructions) &&
+      command?.builtin !== false
+    ) {
+      const { accepted, compacted } = await this.runStandaloneCompaction(
+        sessionId,
+        generation,
+        invocation.args || undefined
+      )
+      const notice =
+        compacted === undefined
+          ? undefined
+          : {
+              severity: 'info' as const,
+              title: compacted ? t('common.channel_session_compacted') : t('common.agent_compaction_unchanged')
+            }
+      return { accepted, ...discovered, ...(notice && { notice }) }
+    }
+    if (!command) {
+      if (capabilities?.liveCatalog === 'query' && !live) return { accepted: false }
+      return missing()
+    }
+    if (!connection.executeCommand) return { accepted: false, ...discovered }
+    if (senderId) entry.interactionWindowId = senderId
+    const requestId = uuidv7()
+    entry.slashCommandRequestId = requestId
+    this.clearIdleTimer(entry)
+    try {
+      const notice = await connection.executeCommand({ command, args: invocation.args, requestId, branchHead })
+      return { accepted: notice?.severity !== 'error', ...discovered, ...(notice && { notice }) }
+    } catch (error) {
+      if (commandName) throw error
+      return {
+        accepted: false,
+        ...discovered,
+        notice: { severity: 'error', title: error instanceof Error ? error.message : String(error) }
+      }
+    } finally {
+      if (entry.slashCommandRequestId === requestId) delete entry.slashCommandRequestId
+      if (this.isCurrentGeneration(entry, generation)) {
+        this.refreshIdleTimer(entry)
+        if (!this.isSessionBusy(sessionId)) this._onRuntimeIdle.fire({ sessionId })
+      }
+    }
+  }
+
+  private async completeRuntimeTurnFromStorage(
+    entry: AgentSessionRuntimeEntry,
+    connection: AgentRuntimeConnection | undefined,
+    turn: AgentSessionRun,
+    event: RuntimeTurnCompletion,
+    contextId: string,
+    missing: readonly string[]
+  ): Promise<void> {
+    const outcomes = await Promise.all(
+      missing.map(async (inputId) => {
+        try {
+          const result = await connection?.lookupInput?.(contextId, inputId)
+          if (result?.status !== 'confirmed' || !result.value.found) return
+          const input = result.value.input
+          if (input.outcome) return input
+          if (input.facts.includes('locally-handled')) return { ...input, outcome: 'completed' as const }
+        } catch (error) {
+          logger.warn('Could not read Durable input outcome at completion', { inputId, error })
+        }
+        return undefined
+      })
+    )
+    if (
+      !this.isCurrentEntry(entry) ||
+      this.currentConnection(entry) !== connection ||
+      entry.closing ||
+      getAgentSessionRuntimeNativeTurn(entry.runtimeState) !== turn
+    )
+      return
+    for (const input of outcomes) if (input) this.noteNativeOutcome(entry, contextId, input)
+    this.completeRuntimeTurn(entry, turn, event)
+  }
+
+  private completeRuntimeTurn(
+    entry: AgentSessionRuntimeEntry,
+    turn: AgentSessionRun | undefined,
+    event: RuntimeTurnCompletion
+  ): void {
+    if (turn) {
+      const inputs = turn.taskIds.flatMap((id) => turn.inputOutcomes?.get(id) ?? [])
+      const input = runInputOutcome(inputs)
+      const terminal = input && nativeOutcomeTerminal(input)
+      const nativeInputs = event.nativeRun?.inputs
+      const nativeFailure = nativeInputs?.every((input) => !hasProductInputId(input))
+        ? nativeInputs.map(nativeOutcomeTerminal).find((outcome) => outcome?.status === 'error')
+        : undefined
+      let outcome: AgentSessionTerminalOutcome =
+        terminal?.status === 'error'
+          ? terminal
+          : (nativeFailure ?? { status: event.status ?? terminal?.status ?? 'success' })
+      if (outcome.status === 'success' && event.nativeRun && inputs.length < turn.taskIds.length)
+        outcome = entry.stopping
+          ? { status: 'paused' }
+          : { status: 'error', error: new Error('Pi Durable completed without a recorded input outcome') }
+      if (outcome.status === 'success' && event.forkAnchor)
+        turn.forkAnchor ??= {
+          ...event.forkAnchor,
+          excludedMessageIds: entry.runtimeState.queue.map((item) => item.message.id)
+        }
+      // A native abort that Cherry did not start must still end the renderer stream as paused.
+      if (outcome.status === 'paused' && !entry.closing)
+        application.get('AiStreamManager').pauseRuntimeTurn(entry.topicId, 'agent-runtime-aborted')
+      this.applyRuntimeStateEvent(entry, { type: 'runtime-terminal', turn, outcome })
+    }
+    this.clearApiRetry(entry)
+    this.refreshContextUsage(entry)
+  }
+
   async compactSession(sessionId: string, expectedConnection: string, instructions?: string): Promise<boolean> {
+    return (await this.runStandaloneCompaction(sessionId, expectedConnection, instructions)).accepted
+  }
+
+  private async runStandaloneCompaction(
+    sessionId: string,
+    expectedConnection: string,
+    instructions?: string
+  ): Promise<{ accepted: boolean; compacted?: boolean }> {
     this.assertSessionWritable(sessionId)
     const entry = this.entries.get(sessionId)
     const connection = entry && this.currentConnection(entry)
@@ -3257,24 +3704,29 @@ export class AgentSessionRuntimeService extends BaseService {
       entry.connectionGeneration !== expectedConnection ||
       this.isSessionBusy(sessionId)
     )
-      return false
+      return { accepted: false }
     if (
       hasAgentSessionRuntimeBackgroundWork(entry.runtimeState) ||
       [...(entry.pendingInputs?.values() ?? [])].some((pending) => pending.generation === expectedConnection)
     )
-      return false
+      return { accepted: false }
 
-    this.handleCompactionStart(entry, 'manual', false)
+    this.handleCompactionStart(entry, 'manual', agentSessionMessageService.captureHead(sessionId))
     const result = await compact(instructions).catch((error: unknown) => ({
       status: 'unknown' as const,
       error: { code: 'missing-receipt', message: error instanceof Error ? error.message : String(error) }
     }))
     if (!this.isCurrentGeneration(entry, expectedConnection) || this.currentConnection(entry) !== connection)
-      return false
+      return { accepted: false }
     if (result.status === 'confirmed') {
       this.invalidateContextUsage(entry)
-      this.handleCompactionComplete(entry)
+      this.handleCompactionComplete(entry, {
+        phase: 'agent-session',
+        status: result.value?.compacted === false ? 'skipped' : 'done',
+        ...(result.value?.summary && { summary: result.value.summary })
+      })
     } else if (result.status === 'unknown') {
+      delete entry.compactionAnchorId
       application.get('CacheService').setShared(AGENT_SESSION_COMPACTION_CACHE_KEY(sessionId), {
         status: 'unknown',
         error: result.error.message
@@ -3291,19 +3743,27 @@ export class AgentSessionRuntimeService extends BaseService {
       )
     }
     if (!this.isSessionBusy(sessionId)) this._onRuntimeIdle.fire({ sessionId })
-    return result.status === 'confirmed'
+    return result.status === 'confirmed' ? { accepted: true, compacted: result.value?.compacted } : { accepted: false }
   }
 
   private publishRuntimeControls(entry: AgentSessionRuntimeEntry, connection?: AgentRuntimeConnection): void {
     if (entry.secondaryContextId || !this.isCurrentEntry(entry)) return
     const generation = entry.connectionGeneration
     const compact = connection?.compact
+    const agentType = AgentTypeSchema.safeParse(entry.agentType).data
+    const compactionSummary =
+      agentType === 'local'
+        ? (getLocalAgentPreset(connection?.localRuntime?.presetId)?.compactionSummary ?? 'if-reported')
+        : agentType
+          ? BUILTIN_AGENT_COMPACTION_SUMMARIES[agentType]
+          : 'unavailable'
     application.get('CacheService').setShared(
       AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(entry.sessionId),
       connection && generation
         ? {
             generation,
             compact: !!compact,
+            compactionSummary,
             ...(compact && connection.compactWithInstructions && { compactWithInstructions: true }),
             durableFollowUp: connection.threadInput?.followUp?.persistence === 'durable'
           }
@@ -3330,33 +3790,53 @@ export class AgentSessionRuntimeService extends BaseService {
   private publishInputDelivery(
     entry: AgentSessionRuntimeEntry,
     inputId: string,
-    status?: NonNullable<AgentSessionRuntimeControls['delivery']>['status']
+    status?: NonNullable<AgentSessionRuntimeControls['delivery']>['status'],
+    promoted = false
   ): void {
     if (entry.secondaryContextId) return
     const key = AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(entry.sessionId)
     const cache = application.get('CacheService')
     const view = cache.getShared(key)
-    if (!view || view.generation !== entry.connectionGeneration || (!status && view.delivery?.inputId !== inputId))
+    if (!view || view.generation !== entry.connectionGeneration) return
+    const pendingSteerIds = view.pendingSteerIds ?? []
+    if (
+      status &&
+      status !== 'unknown' &&
+      entry.agentType === 'pi-durable' &&
+      (promoted || entry.pendingInputs?.get(inputId)?.nextTurn.steer)
+    ) {
+      if (!pendingSteerIds.includes(inputId))
+        cache.setShared(key, { ...view, pendingSteerIds: [...pendingSteerIds, inputId] })
       return
-    cache.setShared(key, { ...view, delivery: status && { inputId, status } })
+    }
+    if (!status && view.delivery?.inputId !== inputId && !pendingSteerIds.includes(inputId)) return
+    cache.setShared(key, {
+      ...view,
+      pendingSteerIds: status ? view.pendingSteerIds : pendingSteerIds.filter((id) => id !== inputId),
+      delivery: status ? { inputId, status } : view.delivery?.inputId === inputId ? undefined : view.delivery
+    })
   }
 
   private handleCompactionStart(
     entry: AgentSessionRuntimeEntry,
     trigger: AgentSessionCompactionTrigger | undefined,
-    invalidate = true
+    parentId?: string
   ): void {
-    if (invalidate) this.invalidateContextUsage(entry)
+    if (entry.compactionAnchorId) return
+    if (!parentId) this.invalidateContextUsage(entry)
+    const startedAt = new Date().toISOString()
     entry.compactionAnchorId = crypto.randomUUID()
-    this.deliverRuntimeChunk(entry, {
+    const part: AgentSessionCompactionPart = {
       type: 'data-compaction-anchor',
       id: entry.compactionAnchorId,
-      data: { status: 'compacting', phase: 'agent-session', trigger, startedAt: new Date().toISOString() }
-    })
+      data: { status: 'compacting', phase: 'agent-session', trigger, startedAt }
+    }
+    if (!parentId) this.deliverRuntimeChunk(entry, part)
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'compaction', active: true })
     application.get('CacheService').setShared(AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId), {
       status: 'compacting',
-      startedAt: new Date().toISOString(),
+      startedAt,
+      ...(parentId ? { part: { ...part, parentId } } : {}),
       ...(trigger ? { trigger } : {})
     })
   }
@@ -3411,7 +3891,42 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private handleCompactionComplete(entry: AgentSessionRuntimeEntry, anchor?: AgentSessionCompactionAnchorData): void {
-    if (anchor || entry.compactionAnchorId)
+    const cache = application.get('CacheService')
+    const key = AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId)
+    const previous = cache.getShared(key)
+    const standalone = previous?.status === 'compacting' ? previous.part : undefined
+    let part: typeof standalone
+    if (standalone && anchor?.status === 'done') {
+      const { parentId, ...pending } = standalone
+      let markerParentId = parentId
+      const completed = {
+        ...pending,
+        data: { ...pending.data, ...anchor, completedAt: anchor.completedAt ?? new Date().toISOString() }
+      }
+      try {
+        const db = application.get('DbService').getDb()
+        const head = getAgentSessionHead(db, entry.sessionId)
+        if (
+          head &&
+          head !== parentId &&
+          readAgentSessionAncestry(db, entry.sessionId, head).some(({ id }) => id === parentId)
+        )
+          markerParentId = head
+        agentSessionMessageService.saveMessage(
+          {
+            sessionId: entry.sessionId,
+            parentId: markerParentId,
+            partIds: [completed.id],
+            message: { id: completed.id, role: 'system', status: 'success', data: { parts: [completed] } }
+          },
+          { publishDataChange: true }
+        )
+      } catch (error) {
+        logger.warn('Could not save the compaction marker', { sessionId: entry.sessionId, error })
+      }
+      part = { ...completed, parentId: markerParentId }
+    }
+    if (!standalone && (anchor || entry.compactionAnchorId))
       this.deliverRuntimeChunk(entry, {
         type: 'data-compaction-anchor',
         id: entry.compactionAnchorId ?? crypto.randomUUID(),
@@ -3420,13 +3935,7 @@ export class AgentSessionRuntimeService extends BaseService {
     delete entry.compactionAnchorId
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'compaction', active: false })
 
-    // Completed-run metrics ride the `data-compaction-anchor` chunk above (the UI's source); the cache
-    // state only tracks `status`. A no-anchor success (which can follow the boundary, or arrive on its
-    // own when the SDK reports success without a boundary) therefore can't clobber any token stats — it
-    // just leaves the compacting state.
-    application.get('CacheService').setShared(AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId), {
-      status: 'idle'
-    })
+    cache.setShared(key, part ? { status: 'idle', part } : { status: 'idle' })
     this.refreshContextUsage(entry)
   }
 
@@ -3447,7 +3956,9 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private settleCompactionError(entry: AgentSessionRuntimeEntry, error?: string): void {
-    if (entry.compactionAnchorId)
+    const cache = application.get('CacheService')
+    const key = AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId)
+    if (entry.compactionAnchorId && !cache.getShared(key)?.part)
       this.deliverRuntimeChunk(entry, {
         type: 'data-compaction-anchor',
         id: entry.compactionAnchorId,
@@ -3456,12 +3967,7 @@ export class AgentSessionRuntimeService extends BaseService {
     delete entry.compactionAnchorId
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'compaction', active: false })
     if (error) logger.warn('Agent session compaction failed', { sessionId: entry.sessionId, error })
-    application
-      .get('CacheService')
-      .setShared(
-        AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId),
-        error ? { status: 'failed', error } : { status: 'idle' }
-      )
+    cache.setShared(key, error ? { status: 'failed', error } : { status: 'idle' })
   }
 
   private refreshContextUsage(
@@ -3537,9 +4043,14 @@ export class AgentSessionRuntimeService extends BaseService {
     this.refreshContextUsage(entry, connection, connection.inspectContextUsage ?? connection.getContextUsage)
   }
 
-  private publishSupportedCommands(entry: AgentSessionRuntimeEntry, commands: AgentSessionSlashCommand[]): void {
-    if (!this.isCurrentEntry(entry)) return
-    application.get('CacheService').setShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId), commands)
+  private publishSupportedCommands(entry: AgentSessionRuntimeEntry, commands: AgentSessionSlashCommand[]) {
+    if (this.entries.get(entry.sessionId) !== entry || entry.closing) return
+    const cache = application.get('CacheService')
+    const key = AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId)
+    const offline = (cache.getShared(key) ?? []).filter((command) => command.source === 'offline')
+    const catalog = this.mergeCommandCatalog(commands, offline)
+    cache.setShared(key, catalog)
+    return catalog
   }
 
   /**
@@ -3808,13 +4319,25 @@ export class AgentSessionRuntimeService extends BaseService {
    */
   private resetConnectionRuntimeState(entry: AgentSessionRuntimeEntry, connection: AgentRuntimeConnection): void {
     if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return
+    delete entry.goal
     this.invalidateContextUsage(entry)
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'background', active: false })
     if (entry.runtimeState.execution.kind === 'autonomous-turn') {
       this.applyRuntimeStateEvent(entry, { type: 'autonomous-turn-finished' })
     }
     const cache = application.get('CacheService')
-    if (connection.changeFollowups) cache.setShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(entry.topicId), [])
+    if (this.entries.get(entry.sessionId) === entry) {
+      const key = AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId)
+      const goal = cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(entry.sessionId))
+      const keepGoal = goal && goal.contextId === connection.contextId
+      const kept = cache
+        .getShared(key)
+        ?.filter((command) => command.source === 'offline' || (command.goalStatus && keepGoal))
+      if (kept?.length) cache.setShared(key, kept)
+      else cache.deleteShared(key)
+    }
+    if (connection.changeFollowups)
+      cache.setShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(entry.topicId), { items: [], paused: false })
     cache.setShared(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY(entry.sessionId), [])
     cache.setShared(AGENT_SESSION_TASK_EVENTS_CACHE_KEY(entry.sessionId), {})
   }
@@ -3873,9 +4396,10 @@ export class AgentSessionRuntimeService extends BaseService {
     // A fresh request starts clean — drop status left over from the previous turn.
     this.clearApiRetry(entry)
     const cache = application.get('CacheService')
-    if (cache.getShared(AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId))?.status === 'failed') {
-      cache.setShared(AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId), { status: 'idle' })
-    }
+    const compactionKey = AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId)
+    const compaction = cache.getShared(compactionKey)
+    if (compaction?.status === 'failed' || (compaction?.status === 'idle' && compaction.part))
+      cache.setShared(compactionKey, { status: 'idle' })
     await this.refreshTurnTraceContext(entry, turn)
     // A Stop during the await must not reach a connection that it leaves open.
     if (entry.stopping || !this.isTurnLive(entry, turn)) return
@@ -3907,14 +4431,15 @@ export class AgentSessionRuntimeService extends BaseService {
       this.publishTurnMessage(entry, turn, entries)
       return
     }
-    const positions = new Map(entries.flatMap(({ partId, pos }) => (pos === null ? [] : [[partId, pos]])))
+    const body = MessagePartBody.fromEntries(
+      entries.map(({ partId, pos, payload }) => [asMessagePartId(partId), { payload, pos }]),
+      { sessionId: entry.sessionId, messageId }
+    )
     agentSessionMessageService.replaceMessageParts(
       entry.sessionId,
       messageId,
-      entries.map(({ payload }) => payload),
-      this.rootCheckpoint(entry, projection, messageId),
-      entries.map(({ partId }) => partId),
-      positions.size ? positions : undefined
+      body,
+      this.rootCheckpoint(entry, projection, messageId)
     )
     projection.committedReply(messageId)
   }
@@ -3955,7 +4480,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!completed.parts.size) return
     try {
       if (agentSessionMessageService.saveCompletedMessageParts(entry.sessionId, turn.runId, completed))
-        projection.committed(completed.parts)
+        projection.committed(turn.runId, completed.parts)
     } catch (error) {
       // Reply completion saves the same parts again; a failed early save only narrows crash recovery.
       logger.warn('Failed to save completed agent reply parts', {
@@ -4004,7 +4529,7 @@ export class AgentSessionRuntimeService extends BaseService {
     return reply?.status === 'pending' ? reply.id : undefined
   }
 
-  /** Records a native outcome for a reply that no runtime turn will settle. */
+  /** Records native input outcomes for live settlement, handoff and recovery. */
   private noteNativeOutcome(entry: AgentSessionRuntimeEntry, contextId: string, input: NativeInputState): void {
     if (entry.agentType !== 'pi-durable' || !input.outcome) return
     if (entry.stopping?.input?.ids.includes(input.inputId)) {
@@ -4027,7 +4552,7 @@ export class AgentSessionRuntimeService extends BaseService {
       void this.recoverPendingReplies({ sessionId: entry.sessionId, runId: replyId }).catch((error) =>
         logger.warn('Could not recover terminal input', { replyId, error })
       )
-    // Stop withdraws input Durable had not placed yet, so no reply will ever follow it.
+    // An input withdrawn before native placement has no reply to settle.
     else if (
       input.outcome === 'aborted' &&
       !input.facts.includes('placed') &&
@@ -4096,8 +4621,9 @@ export class AgentSessionRuntimeService extends BaseService {
       assistantMessageId: replyId,
       modelId: row.modelId ? UniqueModelIdSchema.parse(row.modelId) : undefined,
       runtimeResumeToken: () => entry.lastResumeToken,
+      contextId: () => projection.contextId ?? this.currentConnection(entry)?.contextId,
       projection: () => this.rootCheckpoint(entry, projection, replyId),
-      partPlacement: (messageId) => projection.partPlacement(messageId),
+      partBody: (messageId) => projection.partBody(messageId),
       onPersisted: () => {
         projection.committedReply(replyId)
         ;(entry.persistedMessageIds ??= new Set()).add(replyId)
@@ -4211,6 +4737,8 @@ export class AgentSessionRuntimeService extends BaseService {
     if (entry.runtimeState.execution.kind !== 'idle') return
     const pending = entry.runtimeState.queue[0]
     if (!pending) return
+    if (entry.agentType === 'pi-durable')
+      agentSessionMessageService.publishStagedFollowup(entry.sessionId, pending.message.id)
     const liveAgent = agentService.getAgent(entry.agentId)
     const sessionOverride = pending.headless ? null : this.readSessionModelOverride(entry.sessionId)
     const effectiveModel = this.getAgentExecutionId(liveAgent, sessionOverride)
@@ -4250,7 +4778,7 @@ export class AgentSessionRuntimeService extends BaseService {
       this.applyRuntimeStateEvent(entry, {
         type: 'reply-delivery-failed',
         turn,
-        error: new Error(`Agent ${entry.agentId} has no model configured`)
+        error: serializeError(new Error(`Agent ${entry.agentId} has no model configured`))
       })
       return
     }
@@ -4268,10 +4796,11 @@ export class AgentSessionRuntimeService extends BaseService {
   private saveReply(entry: AgentSessionRuntimeEntry, turn: AgentSessionRun): void {
     const background = turn.origin?.kind === 'background-work'
     if (background) entry.persistedMessageIds?.delete(turn.runId)
+    const partBody = turn.projection?.partBody(turn.runId) ?? MessagePartBody.fromFreshParts([])
     agentSessionMessageService.saveMessage(
       {
         sessionId: entry.sessionId,
-        ...turn.projection?.partPlacement(turn.runId),
+        partBody,
         parentId: turn.parentId
           ? agentSessionMessageService.branchTip(
               entry.sessionId,
@@ -4284,7 +4813,7 @@ export class AgentSessionRuntimeService extends BaseService {
           id: turn.runId,
           role: 'assistant',
           status: 'pending',
-          data: { parts: turn.projection?.parts(turn.runId) ?? [] },
+          data: {},
           modelId: getProviderModelId(turn.modelId),
           messageSnapshot: turn.messageSnapshot
         }
@@ -4354,7 +4883,7 @@ export class AgentSessionRuntimeService extends BaseService {
     } catch (error) {
       rootSpan?.setStatus({ code: SpanStatusCode.ERROR, message: 'Reply preparation failed' })
       rootSpan?.end()
-      this.applyRuntimeStateEvent(entry, { type: 'reply-delivery-failed', turn, error })
+      this.applyRuntimeStateEvent(entry, { type: 'reply-delivery-failed', turn, error: serializeError(error) })
     }
   }
 
@@ -4454,10 +4983,11 @@ export class AgentSessionRuntimeService extends BaseService {
         modelId: getProviderModelId(modelId),
         localTurnUsage: () => currentTurn.localTurnUsage,
         runtimeResumeToken: () => entry.lastResumeToken,
+        contextId: () => currentTurn.projection?.contextId ?? this.currentConnection(entry)?.contextId,
         forkAnchor: () => currentTurn.forkAnchor,
         projection: () =>
           currentTurn.projection ? this.rootCheckpoint(entry, currentTurn.projection, currentTurn.runId) : undefined,
-        partPlacement: (messageId) => currentTurn.projection?.partPlacement(messageId),
+        partBody: (messageId) => currentTurn.projection?.partBody(messageId),
         onPersisted: () => {
           currentTurn.projection?.committedReply(assistantMessageId)
           ;(entry.persistedMessageIds ??= new Set()).add(assistantMessageId)
@@ -4482,24 +5012,18 @@ export class AgentSessionRuntimeService extends BaseService {
   private saveLocalSessionOverride(
     sessionId: string,
     patch: {
-      mode?: LocalAgentSessionOverrides['mode']
-      launchBypass?: LocalAgentSessionOverrides['launchBypass']
-      hostPermissionMode?: LocalAgentSessionOverrides['hostPermissionMode']
       thoughtLevel?: LocalAgentSessionOverrides['thoughtLevel']
       configOption?: { configId: string; value: string | boolean }
     }
-  ): boolean {
+  ): void {
     try {
       const cache = application.get('CacheService')
-      if (!cache.getPersist || !cache.setPersist) return false
+      if (!cache.getPersist || !cache.setPersist) return
       const store = cache.getPersist('local_agent.session_overrides') ?? {}
       const existing = store[sessionId]
       const nextEntry: LocalAgentSessionOverrides = {
-        ...existing,
-        ...(patch.mode ? { mode: patch.mode } : {}),
-        ...('launchBypass' in patch ? { launchBypass: patch.launchBypass } : {}),
-        ...(patch.hostPermissionMode ? { hostPermissionMode: patch.hostPermissionMode } : {}),
-        ...(patch.thoughtLevel ? { thoughtLevel: patch.thoughtLevel } : {}),
+        thoughtLevel: patch.thoughtLevel ?? existing?.thoughtLevel,
+        configOptions: existing?.configOptions,
         ...(patch.configOption
           ? {
               configOptions: {
@@ -4516,10 +5040,8 @@ export class AgentSessionRuntimeService extends BaseService {
       ]
       const nextStore = Object.fromEntries(entries.sort(([, a], [, b]) => b.updatedAt - a.updatedAt).slice(0, 500))
       cache.setPersist('local_agent.session_overrides', nextStore)
-      return true
     } catch (error) {
       logger.warn('Failed to persist local session override', error as Error, { sessionId })
-      return false
     }
   }
 
@@ -4529,40 +5051,6 @@ export class AgentSessionRuntimeService extends BaseService {
     attemptId: string,
     saved: LocalAgentSessionOverrides
   ): Promise<boolean> {
-    const hostPermission = saved.hostPermissionMode
-    if (hostPermission?.agentId === entry.agentId && connection.setMode) {
-      const config = connection.localRuntime ?? this.localConfigForSession(entry.sessionId, entry.agentId)
-      if (config && getLocalAgentProtocol(config.presetId) === 'acp') {
-        await connection.setMode(ACP_HOST_PERMISSION_MODE_ID, hostPermission.value)
-        if (!this.isCurrentGeneration(entry, attemptId) || this.currentConnection(entry) !== connection) return false
-      }
-    }
-    const modeInfo = connection.localSessionInfo?.mode
-    if (
-      saved.mode &&
-      !(
-        connection.localSessionInfo?.launchPermission?.currentValue === ACP_LAUNCH_BYPASS_VALUE &&
-        modeInfo?.options.some(({ permissionMode, value }) => permissionMode === 'plan' && value === saved.mode?.value)
-      ) &&
-      connection.setMode &&
-      modeInfo &&
-      modeInfo.id === saved.mode.configId &&
-      modeInfo.currentValue !== saved.mode.value &&
-      modeInfo.options.some((option) => option.value === saved.mode!.value)
-    ) {
-      try {
-        await connection.setMode(saved.mode.configId, saved.mode.value)
-      } catch (error) {
-        logger.warn('Failed to restore local session mode override', error as Error, {
-          sessionId: entry.sessionId,
-          configId: saved.mode.configId,
-          value: saved.mode.value
-        })
-      }
-      if (!this.isCurrentGeneration(entry, attemptId) || this.currentConnection(entry) !== connection) {
-        return false
-      }
-    }
     const thoughtInfo = connection.localSessionInfo?.thoughtLevel
     if (
       saved.thoughtLevel &&
@@ -4582,7 +5070,7 @@ export class AgentSessionRuntimeService extends BaseService {
           value: saved.thoughtLevel.value
         })
       }
-      if (!this.isCurrentGeneration(entry, attemptId) || this.currentConnection(entry) !== connection) {
+      if (!this.isCurrentGeneration(entry, attemptId) || entry.closing) {
         return false
       }
     }
@@ -4609,12 +5097,12 @@ export class AgentSessionRuntimeService extends BaseService {
             value
           })
         }
-        if (!this.isCurrentGeneration(entry, attemptId) || this.currentConnection(entry) !== connection) {
+        if (!this.isCurrentGeneration(entry, attemptId) || entry.closing) {
           return false
         }
       }
     }
-    return this.isCurrentGeneration(entry, attemptId) && this.currentConnection(entry) === connection
+    return this.isCurrentGeneration(entry, attemptId) && !entry.closing
   }
 
   private localOptionConnection(sessionId: string) {
@@ -4649,24 +5137,10 @@ export class AgentSessionRuntimeService extends BaseService {
     const connecting = isAcp && this.entries.get(sessionId)?.runtimeState.connection.kind === 'connecting'
     if (isAcp && agentSessionService.isOrdinaryConversation(sessionId))
       return { ...metadata, info: null, permissionUnavailable: true, ...(connecting && { connecting: true }) }
-    const saved = this.getLocalSessionOverrides(sessionId)
-    let idleMode = getLocalAgentLaunchMode(config)
-    const native = saved?.mode
-    if (idleMode && native?.configId === idleMode.id && idleMode.options.some(({ value }) => value === native.value)) {
-      idleMode = { ...idleMode, currentValue: native.value }
-    }
-    const idleHostPermission = isAcp
-      ? getAcpHostPermissionModeSelection(
-          idleMode,
-          saved?.hostPermissionMode?.agentId === agentId ? saved?.hostPermissionMode?.value : undefined
-        )
-      : undefined
-    const launchBypass = saved?.launchBypass
+    const idleMode = getLocalAgentLaunchMode(config)
+    const idleHostPermission = isAcp ? getAcpHostPermissionModeSelection(idleMode) : undefined
     const idleLaunchPermission = getAcpLaunchBypassArgs(config)
-      ? getAcpLaunchPermission(
-          undefined,
-          launchBypass?.agentId === agentId && launchBypass?.presetId === config.presetId
-        )
+      ? getAcpLaunchPermission(idleHostPermission ?? idleMode, false)
       : undefined
     return {
       ...metadata,
@@ -4702,122 +5176,68 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
-  async setLocalMode(sessionId: string, configId: string, value: string): Promise<LocalAgentSessionView> {
-    const entry = this.entries.get(sessionId)
-    if (this.isSessionBusy(sessionId)) throw new Error('Local agent session is unavailable or busy')
-    const connection = this.localOptionConnection(sessionId)
-    const agentId = entry?.agentId ?? agentSessionService.getById(sessionId)?.agentId
-    const idle = connection ? undefined : this.localIdleView(sessionId, agentId)
-    if (idle?.permissionUnavailable || idle?.connecting) throw new Error('Local agent session is unavailable or busy')
-    const mode = connection ? connection.localSessionInfo?.mode : idle?.idleMode
-    if (configId === ACP_LAUNCH_PERMISSION_ID) {
-      const selection = connection?.localSessionInfo?.launchPermission ?? idle?.idleLaunchPermission
-      const config = connection?.localRuntime ?? this.localConfigForSession(sessionId, agentId)
-      if (
-        !agentId ||
-        !config?.enabled ||
-        !config.presetId ||
-        !getAcpLaunchBypassArgs(config) ||
-        !selection?.options.some((choice) => choice.value === value)
-      )
-        throw new Error('This session option is no longer available')
-      if (selection.currentValue === value) return this.getLocalSessionView(sessionId)
-
-      const base = connection?.localSessionInfo?.hostPermission ?? mode
-      const enable = value === ACP_LAUNCH_BYPASS_VALUE
-      const wasEnabled = selection.currentValue === ACP_LAUNCH_BYPASS_VALUE
-      if (!enable && !wasEnabled && base) return this.setLocalMode(sessionId, base.id, value)
-
-      const nativePlan = getAcpNativePlanModes(mode)
-      const host = base?.id === ACP_HOST_PERMISSION_MODE_ID
-      const targetMode =
-        enable || !base
-          ? undefined
-          : host
-            ? value === 'plan' && nativePlan
-              ? { configId: nativePlan.configId, value: nativePlan.plan }
-              : undefined
-            : { configId: base.id, value }
-      const hostPermissionMode = !enable && host && isAcpHostPermissionMode(value) ? { agentId, value } : undefined
-
-      if (this.failedClosures.has(sessionId)) throw new AgentSessionEditError('close_failed')
-      if (entry) await this.closeEntry(entry)
-      if (
-        !this.saveLocalSessionOverride(sessionId, {
-          launchBypass: enable ? { agentId, presetId: config.presetId } : null,
-          mode: targetMode,
-          hostPermissionMode
-        })
-      )
-        throw new Error('Could not save the session permission')
-
-      if (entry && connection) {
-        const reopened = await this.ensureConnection(entry)
-        const info = reopened ? this.currentConnection(entry)?.localSessionInfo : undefined
-        const active = info?.launchPermission ?? info?.hostPermission ?? info?.mode
-        if (!info || active?.currentValue !== value)
-          throw new Error('Could not reconnect with the requested permission')
-        this.refreshIdleTimer(entry)
-      }
-      const view = this.getLocalSessionView(sessionId)
-      application.get('IpcApiService').broadcast('ai.local_agents.session_updated', { sessionId, ...view })
-      return view
+  private async reconcileLocalPermission(
+    entry: AgentSessionRuntimeEntry,
+    connection: AgentRuntimeConnection,
+    target: AgentSessionConnectionTarget
+  ): Promise<AgentRuntimeReconcileResult> {
+    let previous = this.localPermissionUpdates.get(connection)
+    while (previous) {
+      if ((await previous) === 'rebuild') return 'rebuild'
+      previous = this.localPermissionUpdates.get(connection)
     }
-    if (configId === ACP_HOST_PERMISSION_MODE_ID) {
-      const selection = connection ? connection.localSessionInfo?.hostPermission : idle?.idleHostPermission
-      if (!agentId || !selection?.options.some((choice) => choice.value === value))
-        throw new Error('This session option is no longer available')
-      const nativePlan = getAcpNativePlanModes(mode)
-      if (value === 'plan' && nativePlan) {
-        const planned = await this.setLocalMode(sessionId, nativePlan.configId, nativePlan.plan)
-        if ((planned.info?.mode ?? planned.idleMode)?.currentValue !== nativePlan.plan)
-          throw new Error('This session option is no longer available')
-        return planned
-      }
-      if (!isAcpHostPermissionMode(value)) throw new Error('This session option is no longer available')
-      const hostPermissionMode = { agentId, value }
-      if (nativePlan && mode?.currentValue === nativePlan.plan) {
-        const restored = await this.setLocalMode(sessionId, nativePlan.configId, nativePlan.work)
-        if (
-          (restored.info?.mode ?? restored.idleMode)?.currentValue !== nativePlan.work ||
-          this.localOptionConnection(sessionId) !== connection
-        )
-          throw new Error('This session option is no longer available')
-      }
-      if (connection) {
-        if (!connection.setMode) throw new Error('This session option is no longer available')
-        const info = await connection.setMode(configId, value)
-        if (this.localOptionConnection(sessionId) !== connection)
-          throw new Error('This session option is no longer available')
-        this.saveLocalSessionOverride(sessionId, { hostPermissionMode })
-        return { info }
-      }
-      this.saveLocalSessionOverride(sessionId, { hostPermissionMode })
-      const view = this.localIdleView(sessionId, agentId)
-      application.get('IpcApiService').broadcast('ai.local_agents.session_updated', { sessionId, ...view })
-      return view
+    if (
+      !target.localPermissionMode ||
+      this.currentConnection(entry) !== connection ||
+      !this.connectionTargetEquals(entry, target)
+    )
+      return 'current'
+    const update = this.applyLocalPermission(connection, target.localPermissionMode)
+    this.localPermissionUpdates.set(connection, update)
+    try {
+      return await update
+    } finally {
+      if (this.localPermissionUpdates.get(connection) === update) this.localPermissionUpdates.delete(connection)
     }
-    if (!mode || mode.id !== configId || !mode.options.some((option) => option.value === value))
-      throw new Error('This session option is no longer available')
+  }
 
-    if (connection && mode.application !== 'reconnect') {
-      if (!connection.setMode) throw new Error('This session option is no longer available')
-      const info = await connection.setMode(configId, value)
-      if (this.localOptionConnection(sessionId) !== connection)
-        throw new Error('This session option is no longer available')
-      if (info.mode?.id === configId && info.mode.currentValue === value)
-        this.saveLocalSessionOverride(sessionId, { mode: { configId, value } })
-      return { info }
+  private async applyLocalPermission(
+    connection: AgentRuntimeConnection,
+    mode: AgentPermissionMode
+  ): Promise<AgentRuntimeReconcileResult> {
+    const info = connection.localSessionInfo
+    const selection = getLocalSessionPermission(info)
+    const choice = getLocalPermissionChoice(selection, mode)
+    if (!selection || !choice) throw new Error(`This local agent session does not support permission mode ${mode}`)
+    if (
+      selection.currentValue === choice.value &&
+      (getLocalAgentProtocol(connection.localRuntime?.presetId) !== 'claude' ||
+        connection.effectivePermissionMode === mode)
+    )
+      return 'current'
+    if (
+      selection.currentValue === ACP_LAUNCH_BYPASS_VALUE ||
+      choice.value === ACP_LAUNCH_BYPASS_VALUE ||
+      selection.application === 'reconnect' ||
+      info?.mode?.application === 'reconnect'
+    ) {
+      return selection.currentValue === choice.value ? 'current' : 'rebuild'
     }
 
-    this.saveLocalSessionOverride(sessionId, { mode: { configId, value } })
-    if (connection) {
-      await this.closeSession(sessionId)
-      if (this.hasInteractiveLocalSession(sessionId)) await this.ensureSessionConnection(sessionId)
+    const control = info?.hostPermission ?? info?.mode
+    if (!control || !connection.setMode) throw new Error('The local agent permission control is unavailable')
+    if (control.id === ACP_HOST_PERMISSION_MODE_ID) {
+      const nativePlan = getAcpNativePlanModes(info?.mode)
+      if (nativePlan && (mode === 'plan' || info?.mode?.currentValue === nativePlan.plan)) {
+        await connection.setMode(nativePlan.configId, mode === 'plan' ? nativePlan.plan : nativePlan.work)
+      }
+      if (mode !== 'plan' && isAcpHostPermissionMode(choice.value)) await connection.setMode(control.id, choice.value)
+    } else {
+      await connection.setMode(control.id, choice.value)
     }
-    const view = this.getLocalSessionView(sessionId)
-    application.get('IpcApiService').broadcast('ai.local_agents.session_updated', { sessionId, ...view })
-    return view
+    if (getLocalSessionPermission(connection.localSessionInfo)?.currentValue !== choice.value)
+      throw new Error('The local agent did not confirm the configured permission mode')
+    return 'patched'
   }
 
   async setLocalThoughtLevel(sessionId: string, configId: string, value: string, modelId?: string) {
@@ -4904,7 +5324,7 @@ export class AgentSessionRuntimeService extends BaseService {
       }
       const { sessionId, agentType, lastResumeToken } = entry
       if (entry.secondaryContextId) void this.closeSecondary(entry)
-      else void this.closeSession(sessionId)
+      else void this.closeSession(sessionId, false, 'idle')
       if (lastResumeToken) {
         runtimeDriverRegistry.getAgentSessionDriver(agentType)?.onSessionIdle?.(sessionId)
       }
@@ -4932,7 +5352,7 @@ export class AgentSessionRuntimeService extends BaseService {
       this.secondaryRoots.delete(entry.secondaryContextId!)
   }
 
-  private async closeEntry(entry: AgentSessionRuntimeEntry, interrupt = false): Promise<void> {
+  private async closeEntry(entry: AgentSessionRuntimeEntry, interrupt = false, reason?: 'idle'): Promise<void> {
     this.clearIdleTimer(entry)
     entry.closing = true
     const turns = getAgentSessionRuntimeTurns(entry.runtimeState)
@@ -4973,9 +5393,10 @@ export class AgentSessionRuntimeService extends BaseService {
         modelId: getProviderModelId(turn.modelId),
         localTurnUsage: () => turn.localTurnUsage,
         runtimeResumeToken: () => entry.lastResumeToken,
+        contextId: () => turn.projection?.contextId ?? this.currentConnection(entry)?.contextId,
         forkAnchor: () => turn.forkAnchor,
         projection: () => (turn.projection ? this.rootCheckpoint(entry, turn.projection, turn.runId) : undefined),
-        partPlacement: (messageId) => turn.projection?.partPlacement(messageId),
+        partBody: (messageId) => turn.projection?.partBody(messageId),
         onPersisted: () => {
           turn.projection?.committedReply(turn.runId)
           ;(entry.persistedMessageIds ??= new Set()).add(turn.runId)
@@ -4988,7 +5409,15 @@ export class AgentSessionRuntimeService extends BaseService {
       try {
         this.clearApiRetry(entry)
         const cache = application.get('CacheService')
-        cache.deleteShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId))
+        const commandsKey = AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId)
+        const goalKey = AGENT_SESSION_GOAL_CACHE_KEY(entry.sessionId)
+        const retainedGoal = reason === 'idle' && cache.getShared(goalKey)
+        const goalCommands = retainedGoal
+          ? cache.getShared(commandsKey)?.filter((command) => command.goalStatus)
+          : undefined
+        if (goalCommands?.length) cache.setShared(commandsKey, goalCommands)
+        else cache.deleteShared(commandsKey)
+        if (!retainedGoal) cache.deleteShared(goalKey)
         cache.deleteShared(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY(entry.sessionId))
         cache.deleteShared(AGENT_SESSION_TASK_EVENTS_CACHE_KEY(entry.sessionId))
       } catch (error) {
@@ -5166,7 +5595,6 @@ function createSyntheticUserMessage(sessionId: string): AgentSessionMessageEntit
     modelId: null,
     messageSnapshot: null,
     stats: null,
-    runtimeResumeToken: null,
     createdAt: now,
     updatedAt: now
   }

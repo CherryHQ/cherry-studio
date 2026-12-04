@@ -4,6 +4,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { type CherryInProviderSettings, createCherryIn } from '@cherrystudio/ai-sdk-provider'
 import { readProviderRegistry, RegistryLoader } from '@cherrystudio/provider-registry/node'
 import { mergePresetModel } from '@data/services/ProviderRegistryService'
 import type * as CherryCloudProviderModule from '@main/ai/provider/cherryCloud'
@@ -954,14 +955,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(config.providerSettings).toMatchObject({ endpointType: 'openai-response' })
     })
 
-    it('routes a CherryIn google-generate-content model (e.g. nano-banana image) to the cherryin extension, not openai-compatible (REGRESSION)', async () => {
-      // CherryIN relays its Google models via Gemini's native `generateContent`; its
-      // registry declares `google-generate-content` → adapterFamily 'cherryin'.
-      // Without that declaration the endpoint fell through to `openai-compatible`,
-      // whose image model POSTs edits to `/v1/images/edits` — which CherryIN serves
-      // only for imagen (500 "only imagen models supported"). The declaration routes
-      // it to the cherryin extension so createImageModel() drives editing through
-      // `generateContent`.
+    it('generates Nano Banana 2.1 images at 2K via CherryIN generateContent', async () => {
       const cherryinEndpointConfigs = {
         [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://open.cherryin.net', adapterFamily: 'cherryin' },
         [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://open.cherryin.net', adapterFamily: 'cherryin' },
@@ -975,13 +969,46 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
       const model = makeModel({
         providerId: 'cherryin',
-        apiModelId: 'google/gemini-3.1-flash-image-preview',
+        apiModelId: 'google/gemini-nano-banana-2.1',
         endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT],
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
       })
 
-      const config = await providerToAiSdkConfig(provider, model)
+      const { sdkConfig: config } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
       expect(config.providerId).toBe('cherryin')
+
+      const expectedUrl = 'https://open.cherryin.net/v1beta/models/google/gemini-nano-banana-2.1:generateContent'
+      vi.mocked(net.fetch).mockImplementation(async (input) =>
+        String(input) === expectedUrl
+          ? Response.json({
+              candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }] } }]
+            })
+          : Response.json({ error: { message: `Unexpected image endpoint: ${String(input)}` } }, { status: 404 })
+      )
+
+      const paramValues = { aspectRatio: 'ASPECT_1_1', imageResolution: '2K' }
+      const { structured, vendorBag } = splitParamValues(paramValues)
+      const result = await createCherryIn(config.providerSettings as CherryInProviderSettings)
+        .imageModel(config.modelId)
+        .doGenerate({
+          prompt: 'a banana',
+          n: 1,
+          size: undefined,
+          aspectRatio: structured.aspectRatio as `${number}:${number}`,
+          seed: undefined,
+          files: undefined,
+          mask: undefined,
+          providerOptions: buildVendorProviderOptions(config.providerId, paramValues, WIRE_REGISTRY.cherryin, vendorBag)
+        })
+
+      const [url, request] = vi.mocked(net.fetch).mock.calls[0]
+      expect(String(url)).toBe(expectedUrl)
+      expect(request?.method).toBe('POST')
+      expect(JSON.parse(String(request?.body))).toEqual({
+        generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '1:1', imageSize: '2K' } },
+        contents: [{ role: 'user', parts: [{ text: 'a banana' }] }]
+      })
+      expect(result.images).toEqual(['AQID'])
     })
 
     it('leaves a CherryIn image model on an undeclared endpoint (e.g. imagen via openai-image-generation) on openai-compatible', async () => {
@@ -1422,6 +1449,32 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       }
     )
 
+    it.each(['signed-out', 'authorizing'] as const)(
+      'serves a utility task with the built-in free model while %s',
+      async (phase) => {
+        signInPhase(phase)
+        resolveApiKeyMock.mockReturnValue({ value: '', apiKeySelection: { attribution: 'unknown' } })
+        generateSignatureMock.mockReturnValue({
+          'X-Client-ID': 'cherry-studio',
+          'X-Timestamp': '1700000000',
+          'X-Signature': 'signed'
+        })
+        vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+        const model = makeModel({ id: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, providerId: CHERRYAI_PROVIDER_ID })
+
+        const config = await providerToAiSdkConfig(cherryAiProvider(), model, { utilityTask: true })
+        await (config.providerSettings as { fetch: typeof fetch }).fetch(`${CHERRYAI_API_BASE_URL}/chat/completions`, {
+          method: 'POST',
+          body: JSON.stringify({ model: CHERRYAI_DEFAULT_MODEL_ID })
+        })
+
+        expect(net.fetch).toHaveBeenCalledWith(
+          `${CHERRYAI_API_BASE_URL}/chat/completions`,
+          expect.objectContaining({ headers: expect.objectContaining({ 'X-Signature': 'signed' }) })
+        )
+      }
+    )
+
     it('uses custom fetch to sign chat completions requests', async () => {
       resolveApiKeyMock.mockReturnValue({ value: '', apiKeySelection: { attribution: 'unknown' } })
       generateSignatureMock.mockReturnValue({
@@ -1782,6 +1835,30 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         id: 'test-key',
         masked: 'sk-t****-key'
       })
+    })
+
+    it('leaves MiniMax-H3-Image on the OpenAI-compatible image path', async () => {
+      const provider = makeProvider({
+        id: 'minimax-global',
+        presetProviderId: 'minimax',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://api.minimax.io/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const model = makeModel({
+        providerId: 'minimax-global',
+        apiModelId: 'MiniMax-H3-Image',
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+
+      expect(config.providerId).toBe('openai-compatible')
     })
 
     it('leaves MiniMax CHAT models on openai-compatible', async () => {

@@ -108,7 +108,10 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await menu(tab('Knowledge Base'), 'Open in New Window')
     child = await app.window('/windows/subWindow/', knowledgeId!)
     const detachedKnowledge = child.locator('[data-ui~="knowledge.view"]:visible')
-    await expect(detachedKnowledge.getByRole('button', { name: 'New Knowledge Base', exact: true })).toBeVisible()
+    // The detached knowledge window either shows the base navigator ("New Knowledge Base")
+    // or, on a profile without bases, the empty-state create button ("Create Knowledge Base").
+    await expect(detachedKnowledge).toBeVisible()
+    await expect(detachedKnowledge.getByRole('button', { name: /(New|Create) Knowledge Base$/ })).toBeVisible()
     await expect(child.getByRole('button', { name: 'Back to Main Window', exact: true })).toBeVisible()
     await expect(tab('Knowledge Base')).toHaveCount(0)
     await expect(tabs).toHaveCount(1)
@@ -222,8 +225,8 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     await openSettingsSection(page, 'Device Connections')
     const settings = () => page.locator('[data-ui~="settings.view"]:visible')
     const connectionHelp = 'Connect mobile devices over a local, company or VPN network.'
-    await settings().getByRole('img', { name: connectionHelp, exact: true }).hover()
-    await expect(page.getByRole('tooltip', { name: connectionHelp, exact: true })).toBeVisible()
+    // #26278 renders the settings description as body text; the help icon and its tooltip are gone.
+    await expect(settings().getByText(connectionHelp, { exact: true })).toBeVisible()
     const continueButton = () =>
       page.getByRole('button', { name: 'Already installed? Connect your device', exact: true })
     if (!(await continueButton().isVisible())) {
@@ -236,17 +239,22 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     await screenshot('MP-141 mobile download guide')
     await continueButton().click()
     await expect(page.getByRole('button', { name: 'Download mobile app', exact: true })).toBeVisible()
+    // Direct connections moved behind the relay card's Customize > LAN / VPN accordion.
+    await page.getByRole('button', { name: 'Customize', exact: true }).click()
+    await page.getByRole('button', { name: 'LAN / VPN connection', exact: true }).click()
     await expect(
       settings()
-        .getByText('Start the gateway in API Gateway settings before allowing network access.', { exact: true })
+        .getByText('Start the gateway in Unified Gateway settings before allowing network access.', { exact: true })
         .first()
     ).toBeVisible()
     await expect(page.getByRole('button', { name: 'Allow network access', exact: true })).toHaveCount(0)
-    await page.getByRole('button', { name: 'Open API Gateway settings', exact: true }).click()
+    await page.getByRole('button', { name: 'Open Unified Gateway settings', exact: true }).click()
     await expect(settings().getByText('Stopped', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Start', exact: true }).click()
     await expect(settings().getByText('Running', { exact: true })).toBeVisible()
     await openSettingsSection(page, 'Device Connections')
+    await page.getByRole('button', { name: 'Customize', exact: true }).click()
+    await page.getByRole('button', { name: 'LAN / VPN connection', exact: true }).click()
     await page.getByRole('button', { name: 'Allow network access', exact: true }).click()
     await expect(settings().getByText('Network access is allowed', { exact: true })).toBeVisible()
     await expect(
@@ -258,9 +266,10 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     const qr = () =>
       settings()
         .locator('svg')
-        .filter({ has: page.locator('title', { hasText: /^Pair a device$/ }) })
+        .filter({ has: page.locator('title', { hasText: /^Pair a phone$/ }) })
     await expect(qr()).toBeVisible()
-    await expect(settings().getByText('No devices have been paired yet.', { exact: true })).toBeVisible()
+    // The devices group is hidden while the paired-device list is empty (#26278).
+    await expect(settings().getByText('Paired devices', { exact: true })).toHaveCount(0)
 
     const createdAt = Date.now()
     await expect(settings().getByText('QR code expired', { exact: true })).toBeVisible({ timeout: 130_000 })
@@ -302,8 +311,10 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     expect(await devices()).toEqual([])
 
     await page.getByRole('button', { name: 'Disable network access', exact: true }).click()
-    await expect(settings().getByText('Network access is off', { exact: true })).toBeVisible()
-    await expect(settings().getByText('Allow network access to pair devices.', { exact: true })).toBeVisible()
+    // With network access off the direct-connection region shows the toggle description
+    // instead of a status line, and the action flips back to "Allow network access".
+    await expect(settings().getByText('Enabling this lets any device', { exact: false })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Allow network access', exact: true })).toBeVisible()
     await expect(qr()).toHaveCount(0)
     const blockedPairing = await page.evaluate(() => window.api.ipcApi.request('api_gateway.remote.create_invitation'))
     expect(blockedPairing).toMatchObject({ ok: false })
@@ -312,10 +323,10 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     await screenshot('MP-141 network access disabled and no paired devices')
     page = await app.restart()
     await openSettingsSection(page, 'Device Connections')
-    await expect(settings().getByText('Network access is off', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Allow network access', exact: true })).toBeVisible()
-    await expect(settings().getByText('Allow network access to pair devices.', { exact: true })).toBeVisible()
-    await expect(settings().getByText('No devices have been paired yet.', { exact: true })).toBeVisible()
+    // The disabled state is persisted; the panel copy depends on the accordion state,
+    // so assert the stored preference instead of a status line.
+    expect(await page.evaluate(() => window.api.preference.get('feature.api_gateway.lan_http_enabled'))).toBe(false)
+    await expect(settings().getByText('Paired devices', { exact: true })).toHaveCount(0)
     expect(await devices()).toEqual([])
     expect(await page.evaluate(() => window.api.preference.get('feature.api_gateway.host'))).toBe(savedHost)
     await expect(qr()).toHaveCount(0)

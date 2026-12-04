@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react'
 import { vi } from 'vitest'
 
 import type {
@@ -212,14 +213,26 @@ export const mockUseSharedCache = vi.fn(
 /**
  * Mock useSharedCacheValue hook (read-only shared cache observer)
  *
- * Mirrors production semantics: returns the stored value or undefined on a
- * physical miss — it never materializes a default into the cache (consumers
+ * Mirrors production semantics: subscribes to store changes and returns the
+ * stored value or undefined on a physical miss — it never materializes a default into the cache (consumers
  * apply their own `?? fallback`). Template-key instances therefore return
  * undefined until a test seeds them via MockUseCacheUtils.setSharedCacheValue.
  */
 export const mockUseSharedCacheValue = vi.fn(
   <K extends SharedCacheKey>(key: K): InferSharedCacheValue<K> | undefined => {
-    return mockSharedCache.get(key)
+    return useSyncExternalStore(
+      (onStoreChange) => {
+        let subscribers = mockSharedSubscribers.get(key)
+        if (!subscribers) {
+          subscribers = new Set()
+          mockSharedSubscribers.set(key, subscribers)
+        }
+        subscribers.add(onStoreChange)
+        return () => subscribers.delete(onStoreChange)
+      },
+      () => mockSharedCache.get(key),
+      () => mockSharedCache.get(key)
+    )
   }
 )
 
@@ -349,6 +362,14 @@ export const MockUseCacheUtils = {
    */
   setSharedCacheValue: <K extends SharedCacheKey>(key: K, value: InferSharedCacheValue<K>) => {
     mockSharedCache.set(key, value)
+    notifySharedSubscribers(key)
+  },
+
+  /**
+   * Delete a shared cache value for testing
+   */
+  deleteSharedCacheValue: <K extends SharedCacheKey>(key: K) => {
+    mockSharedCache.delete(key)
     notifySharedSubscribers(key)
   },
 

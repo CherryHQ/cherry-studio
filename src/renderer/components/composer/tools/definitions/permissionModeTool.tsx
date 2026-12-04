@@ -43,15 +43,17 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
   const presetId = localPermission?.providerId ? localPermission.presetId : agent?.localRuntime?.presetId
 
   const unifiedLocalMode = useMemo(
-    () => (isLocal ? resolveUnifiedLocalPermissionModes(localPermission?.mode) : undefined),
-    [isLocal, localPermission?.mode]
+    () => (isLocal ? resolveUnifiedLocalPermissionModes(localPermission?.mode, t) : undefined),
+    [isLocal, localPermission?.mode, t]
   )
 
-  // Permission mode lives on the agent for built-in runtimes and on the session for local agents.
-  const currentMode: PermissionMode = isLocal
-    ? (unifiedLocalMode?.currentCanonicalMode ?? 'default')
-    : (agent?.configuration?.permission_mode ?? 'default')
-  const currentValue = localPermission?.mode?.currentValue ?? currentMode
+  const savedMode = agent?.configuration?.permission_mode
+  const currentMode: PermissionMode = savedMode ?? unifiedLocalMode?.currentCanonicalMode ?? 'default'
+  const currentValue = isLocal
+    ? savedMode
+      ? unifiedLocalMode?.options.find(({ canonicalMode }) => canonicalMode === savedMode)?.value
+      : localPermission?.mode?.currentValue
+    : currentMode
   const permissionModeCards = useMemo<PermissionMenuCard[]>(() => {
     if (!isLocal) return getPermissionModeCards(agent?.type).map((card) => ({ ...card, value: card.mode }))
     if (!unifiedLocalMode) return []
@@ -78,9 +80,9 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
   const isDisabled = Boolean(isLocal && (localPermission?.disabled || configSaving))
   const localExitPlanMode = useMemo(() => {
     if (!planCard || !localPermission?.mode) return undefined
-    const safeNativeOption = findLocalDefaultNonPlanOption(localPermission.mode, planCard.value)
+    const safeNativeOption = findLocalDefaultNonPlanOption(localPermission.mode, planCard.value, presetId)
     return permissionModeCards.find((card) => card.value === safeNativeOption?.value)
-  }, [localPermission?.mode, permissionModeCards, planCard])
+  }, [localPermission?.mode, permissionModeCards, planCard, presetId])
   const [fullAccessPending, setFullAccessPending] = useState<PermissionMenuCard>()
   const [configPending, setConfigPending] = useState<LocalConfigChange>()
 
@@ -101,28 +103,17 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
   // Returns false when the selection cannot apply right now so the confirm dialog stays open.
   const applyMode = useCallback(
     (nextMode: PermissionMenuCard) => {
-      if (isLocal) {
-        if (!sessionId || !unifiedLocalMode || localPermission?.disabled) return false
-        if (!unifiedLocalMode.options.some(({ value }) => value === nextMode.value)) return false
-        void ipcApi
-          .request('ai.local_agents.set_mode', {
-            sessionId,
-            configId: unifiedLocalMode.id,
-            value: nextMode.value
-          })
-          .catch((error) => toast.error(String(error)))
-        return true
-      }
-      if (!agentId || !agent) return false
+      if (!agentId || !agent || isDisabled) return false
+      if (isLocal && !unifiedLocalMode?.options.some(({ value }) => value === nextMode.value)) return false
       void updateAgent({ id: agentId, configuration: { permission_mode: nextMode.mode } }, { showSuccessToast: false })
       return true
     },
-    [agent, agentId, isLocal, localPermission?.disabled, sessionId, unifiedLocalMode, updateAgent]
+    [agent, agentId, isDisabled, isLocal, unifiedLocalMode, updateAgent]
   )
 
   const handleSelectMode = useCallback(
     (nextMode: PermissionMenuCard) => {
-      if (isDisabled || nextMode.value === currentValue) return
+      if (isDisabled || (nextMode.value === currentValue && (!isLocal || savedMode === nextMode.mode))) return
       setConfigPending(undefined)
       if (isAgentFullAccessMode(nextMode.mode)) {
         setFullAccessPending(nextMode)
@@ -131,14 +122,14 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
       setFullAccessPending(undefined)
       applyMode(nextMode)
     },
-    [applyMode, currentValue, isDisabled]
+    [applyMode, currentValue, isDisabled, isLocal, savedMode]
   )
 
   // Any newer mode (local or incoming) wins; confirming must never apply a stale dialog over it.
   useEffect(() => {
     setFullAccessPending(undefined)
     setConfigPending(undefined)
-  }, [agentId, currentValue, sessionId, unifiedLocalMode?.id])
+  }, [agentId, currentValue, savedMode, sessionId, unifiedLocalMode?.id])
   useEffect(() => {
     setConfigPending(undefined)
   }, [localPermission?.options])
@@ -221,9 +212,10 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
       permissionModeCards
         .filter((card) => card.mode !== 'plan')
         .map((card, index) => {
-          const description = card.nativeName
-            ? card.nativeDescription
-            : t(card.descriptionKey, card.descriptionFallback)
+          const description =
+            card.nativeDescription ?? (card.nativeName ? undefined : t(card.descriptionKey, card.descriptionFallback))
+          const warningKey =
+            card.dangerous || (!card.nativeName && !card.nativeDescription) ? card.warningKey : undefined
           return {
             id: `permission-mode-${card.nativeName ? card.value : card.mode}`,
             kind: 'command' as const,
@@ -239,14 +231,8 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
             description: description && (
               <span className={card.dangerous ? 'text-destructive' : undefined}>{description}</span>
             ),
-            tooltip:
-              card.warningKey && (!card.nativeName || card.dangerous)
-                ? t(card.warningKey, card.warningFallback ?? '')
-                : undefined,
-            tooltipAnchor:
-              card.warningKey && (!card.nativeName || card.dangerous) ? (
-                <PermissionModeWarning card={card} showTooltip={false} t={t} />
-              ) : undefined,
+            tooltip: warningKey ? t(warningKey, card.warningFallback ?? '') : undefined,
+            tooltipAnchor: warningKey ? <PermissionModeWarning card={card} showTooltip={false} t={t} /> : undefined,
             icon: <PermissionModeIcon mode={card.mode} />,
             active: card.value === currentValue,
             ...(isDisabled ? { disabled: true, disabledReason } : {}),

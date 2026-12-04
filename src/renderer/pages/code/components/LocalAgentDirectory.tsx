@@ -254,6 +254,9 @@ export function LocalAgentDirectory({
     return invalidateDetections
   }, [refresh, invalidateDetections])
   useIpcOn('binary.availability_changed', () => void refresh())
+  useIpcOn('ai.claude_code.binary.changed', ({ phase }) => {
+    if (phase === 'ready') void refresh()
+  })
   const localAgents = [
     ...agents,
     ...(archivedAgents?.items ?? []).filter((a) => a.deletedAt && !agents.some((agent) => agent.id === a.id))
@@ -331,7 +334,7 @@ export function LocalAgentDirectory({
     <div data-ui="code.view" className="flex h-full min-h-0 w-full">
       <aside
         data-ui="code.navigation"
-        className="flex h-full w-[248px] shrink-0 basis-[248px] flex-col border-r-[0.5px] border-border">
+        className="flex h-full w-(--settings-width) min-w-(--settings-width) shrink-0 flex-col border-r-[0.5px] border-border">
         <div className="px-2.5 pt-2.5">
           <InputGroup className="h-8 rounded-[10px] bg-background shadow-none">
             <InputGroupAddon className="pl-2.5">
@@ -494,7 +497,7 @@ export function LocalAgentDirectory({
                           variant="ghost"
                           size="icon-sm"
                           data-dragging={dragging ? 'true' : undefined}
-                          className="absolute top-0 left-[3px] h-8 w-2.5 cursor-grab rounded-none p-0 opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 group-focus-within/row:opacity-100 hover:bg-transparent focus-visible:bg-muted focus-visible:opacity-100 focus-visible:ring-0 data-[dragging=true]:opacity-100"
+                          className="absolute top-0 left-[3px] h-8 w-2.5 cursor-grab rounded-none p-0 opacity-0 transition-opacity duration-150 group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-transparent focus-visible:bg-muted focus-visible:opacity-100 focus-visible:ring-0 data-[dragging=true]:opacity-100"
                           aria-label={t('local_agents.drag.handle', { name: e.name })}>
                           <GripVertical className="lucide-custom size-4 w-2.5 text-muted-foreground" />
                         </Button>
@@ -504,7 +507,7 @@ export function LocalAgentDirectory({
                           {enabled && !unavailable && !menuOpen && (
                             <span
                               aria-hidden
-                              className="pointer-events-none absolute top-1/2 right-1.5 size-1.5 -translate-y-1/2 rounded-full bg-success transition-opacity group-hover/row:opacity-0 group-focus-within/row:opacity-0"
+                              className="pointer-events-none absolute top-1/2 right-1.5 size-1.5 -translate-y-1/2 rounded-full bg-success transition-opacity group-focus-within/row:opacity-0 group-hover/row:opacity-0"
                             />
                           )}
                           <CommandPopupMenu
@@ -515,14 +518,14 @@ export function LocalAgentDirectory({
                               setOpenMenuId((current) => (open ? e.id : current === e.id ? undefined : current))
                             }
                             align="end"
-                            contentClassName="w-fit min-w-32 rounded-xl p-1.5">
+                            contentClassName="w-fit min-w-32">
                             <Button
                               variant="ghost"
                               size="icon-sm"
                               aria-label={`${e.name} · ${t('common.more')}`}
                               aria-haspopup="menu"
                               aria-expanded={menuOpen}
-                              className="size-5 rounded-md p-0 text-muted-foreground opacity-0 transition-[color,opacity,background-color] group-hover/row:opacity-100 group-focus-within/row:opacity-100 hover:bg-accent/40 hover:text-foreground focus-visible:bg-accent/40 focus-visible:text-foreground focus-visible:opacity-100 focus-visible:ring-0 aria-expanded:opacity-100">
+                              className="size-5 rounded-md p-0 text-muted-foreground opacity-0 transition-[color,opacity,background-color] group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-accent/40 hover:text-foreground focus-visible:bg-accent/40 focus-visible:text-foreground focus-visible:opacity-100 focus-visible:ring-0 aria-expanded:opacity-100">
                               <MoreVertical className="size-3.5" />
                             </Button>
                           </CommandPopupMenu>
@@ -679,7 +682,12 @@ export function LocalAgentDetails({
       : undefined
   const modelSavingClass =
     busyAction === 'model' ? '[&_button:disabled]:pointer-events-auto [&_button:disabled]:opacity-100' : undefined
-  const [result, setResult] = useState<{ message?: string; ok: boolean; modelRefreshFailed?: boolean }>({ ok: false })
+  const [result, setResult] = useState<{
+    message?: string
+    ok: boolean
+    modelRefreshFailed?: boolean
+    installRetry?: { targetVersion?: string; systemOnly?: boolean }
+  }>({ ok: false })
   const clearResult = () => setResult(({ ok }) => ({ ok }))
   const showError = (error: unknown) => setResult({ ok: false, message: String(error) })
   const [connection, setConnection] = useState<{ status: LocalAgentCheckResult['status']; peerVersion?: string }>()
@@ -866,6 +874,7 @@ export function LocalAgentDetails({
       if (response.ok) setConnection(undefined)
       setResult({
         ok: response.ok,
+        installRetry: response.ok ? undefined : { targetVersion, systemOnly },
         message: response.ok
           ? `${t(targetVersion ? 'code.upgrade_success' : 'local_agents.install_success')}\n${response.path}`
           : [t(installErrorKeys[response.reason], { manager: response.manager ?? '' }), response.detail]
@@ -893,7 +902,7 @@ export function LocalAgentDetails({
             <div className="space-y-3">
               <p>{t('local_agents.uninstall_confirm')}</p>
               {components.map(({ executable, path }) => (
-                <p key={executable} className="break-all text-xs text-muted-foreground">
+                <p key={executable} className="text-xs break-all text-muted-foreground">
                   <span className="font-medium">{executable}</span> · {path}
                 </p>
               ))}
@@ -913,6 +922,7 @@ export function LocalAgentDetails({
       })
       setResult({
         ok: response.ok,
+        installRetry: response.ok ? undefined : result.installRetry,
         message: response.ok
           ? t('local_agents.uninstall_success')
           : [
@@ -927,7 +937,7 @@ export function LocalAgentDetails({
               .join('\n')
       })
     } catch (error) {
-      showError(error)
+      setResult({ ok: false, message: String(error), installRetry: result.installRetry })
     } finally {
       setBusyAction(undefined)
     }
@@ -1051,6 +1061,7 @@ export function LocalAgentDetails({
   const pathCharacters = Array.from(executablePath)
   const pathMiddle = Math.ceil(pathCharacters.length / 2)
   const needsAuthentication = !result.ok && classifiedError?.kind === 'authentication'
+  const installRetry = result.installRetry
   const feedback = feedbackMessage && (
     <div
       role="status"
@@ -1063,7 +1074,7 @@ export function LocalAgentDetails({
             : 'border-error-border bg-error-subtle text-error-subtle-foreground'
       )}>
       {result.ok ? <CheckCircle2 className="size-4 shrink-0" /> : <CircleAlert className="size-4 shrink-0" />}
-      <p className="min-w-0 whitespace-pre-wrap break-words">
+      <p className="min-w-0 break-words whitespace-pre-wrap">
         {result.modelRefreshFailed && !needsAuthentication && (
           <span className="block">{t('settings.models.manage.sync_pull_failed')}</span>
         )}
@@ -1073,7 +1084,24 @@ export function LocalAgentDetails({
             ? t('local_agents.auth_region_unavailable')
             : classifiedError?.message}
       </p>
+      {(available || incompatiblePath) && installRetry && (
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => void install(installRetry.targetVersion, installRetry.systemOnly)}>
+            {t('common.retry')}
+          </Button>
+          {detection?.path && detection.source !== 'bundled' && !initial.executableOverride && (
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => void uninstall()}>
+              {t('local_agents.uninstall')}
+            </Button>
+          )}
+        </div>
+      )}
       {!result.ok &&
+        !installRetry &&
         !initial.executableOverride &&
         detection?.source === 'mise' &&
         (connection?.status === 'incompatible' ||
@@ -1201,7 +1229,7 @@ export function LocalAgentDetails({
                     <span
                       role="status"
                       aria-live="polite"
-                      className="flex items-center gap-1 whitespace-nowrap text-xs">
+                      className="flex items-center gap-1 text-xs whitespace-nowrap">
                       {connection ? (
                         <span
                           className={cn(
@@ -1350,6 +1378,22 @@ export function LocalAgentDetails({
                 ) : null}
               </div>
             </div>
+            <div
+              role="note"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+              <div className="flex min-w-0 items-center gap-2">
+                <Info className="lucide-custom size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0">{t('local_agents.beta_banner')}</span>
+              </div>
+              <a
+                href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 font-normal text-link underline-offset-2 hover:underline focus-visible:underline">
+                {t('local_agents.beta_banner_link')}
+                <ExternalLink className="lucide-custom size-3" aria-hidden />
+              </a>
+            </div>
             {!editing && feedback}
             {modelList ? (
               <LocalAgentModelList
@@ -1377,24 +1421,6 @@ export function LocalAgentDetails({
               )
             )}
           </div>
-          <footer
-            className={cn(
-              modelSettingsDetailClasses.contentMaxWidth,
-              'mt-auto flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground'
-            )}>
-            <div className="flex min-w-0 items-center gap-2">
-              <Info className="lucide-custom size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="min-w-0">{t('local_agents.beta_banner')}</span>
-            </div>
-            <a
-              href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex shrink-0 items-center gap-1 font-normal text-link underline-offset-2 hover:underline focus-visible:underline">
-              {t('local_agents.beta_banner_link')}
-              <ExternalLink className="lucide-custom size-3" aria-hidden />
-            </a>
-          </footer>
         </ScrollArea>
       </div>
       {children}
