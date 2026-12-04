@@ -231,6 +231,9 @@ export const AccountPullRequestInboxSchema = z.object({
   viewerAvatarUrl: z.string().nullable(),
   repositories: z.array(z.string()).default([]),
   items: z.array(AccountPullRequestItemSchema),
+  totalCount: z.number().int().nonnegative().optional(),
+  hasNextPage: z.boolean().default(false),
+  endCursor: z.string().nullable().default(null),
   counts: z.object({
     authored: z.number().int().nonnegative(),
     review_requested: z.number().int().nonnegative(),
@@ -482,6 +485,7 @@ export const githubRpcContract = {
           review: AccountPrReviewFilterSchema.optional(),
           checks: AccountPrChecksFilterSchema.optional(),
           limit: z.number().int().min(1).max(50).optional(),
+          cursor: z.string().optional(),
           force: z.boolean().optional()
         })
       )
@@ -599,6 +603,7 @@ export const githubRpcContract = {
           sort: AccountIssueSortSchema.optional(),
           label: z.string().optional(),
           limit: z.number().int().min(1).max(50).optional(),
+          cursor: z.string().optional(),
           force: z.boolean().optional()
         })
       )

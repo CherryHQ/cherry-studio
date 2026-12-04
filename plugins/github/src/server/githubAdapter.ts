@@ -69,6 +69,7 @@ export interface AccountInboxQuery {
   readonly review?: 'all' | 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | 'NONE'
   readonly checks?: 'all' | 'SUCCESS' | 'FAILURE' | 'PENDING'
   readonly limit?: number
+  readonly cursor?: string
   readonly force?: boolean
 }
 
@@ -923,20 +924,24 @@ const ACCOUNT_PR_CARD_FIELDS = `
 `
 
 const ACCOUNT_PR_SEARCH_QUERY = `
-query($q: String!, $limit: Int!) {
+query($q: String!, $limit: Int!, $after: String) {
   viewer {
     login
     avatarUrl
   }
-  search(query: $q, type: ISSUE, first: $limit) {
+  search(query: $q, type: ISSUE, first: $limit, after: $after) {
     issueCount
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
     nodes { ${ACCOUNT_PR_CARD_FIELDS} }
   }
 }
 `
 
 const ACCOUNT_PR_SEARCH_WITH_REPOS_QUERY = `
-query($q: String!, $limit: Int!) {
+query($q: String!, $limit: Int!, $after: String) {
   viewer {
     login
     avatarUrl
@@ -944,8 +949,12 @@ query($q: String!, $limit: Int!) {
       nodes { nameWithOwner }
     }
   }
-  search(query: $q, type: ISSUE, first: $limit) {
+  search(query: $q, type: ISSUE, first: $limit, after: $after) {
     issueCount
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
     nodes { ${ACCOUNT_PR_CARD_FIELDS} }
   }
 }
@@ -3106,12 +3115,16 @@ export function createGhCliGitHubAdapter(
         review: reviewFilter,
         checks: checksFilter
       }
+      const cursor = input.cursor?.trim() || undefined
+      const canPaginate = filter !== 'all' || Boolean(scopedRepo)
+      const activeCursor = canPaginate ? cursor : undefined
       const cacheKey = JSON.stringify([
         host,
         filter,
         state,
         sort,
         limit,
+        activeCursor ?? '',
         queryText,
         scopedRepo ?? '',
         scopedAuthor ?? '',
@@ -3130,7 +3143,9 @@ export function createGhCliGitHubAdapter(
         ]
         const targetBuckets: Array<{ readonly cat: AccountPrCategory; readonly qualifier: string }> =
           filter === 'all'
-            ? [...involvementBuckets, ...(scopedRepo ? [{ cat: 'other' as const, qualifier: '' }] : [])]
+            ? activeCursor && scopedRepo
+              ? [{ cat: 'other' as const, qualifier: '' }]
+              : [...involvementBuckets, ...(scopedRepo ? [{ cat: 'other' as const, qualifier: '' }] : [])]
             : involvementBuckets.filter((bucket) => bucket.cat === filter)
 
         type SingleSearchPayload = {
@@ -3140,24 +3155,29 @@ export function createGhCliGitHubAdapter(
               avatarUrl?: string | null
               repositories?: { nodes?: Array<{ nameWithOwner?: string }> }
             } | null
-            search?: { issueCount?: number; nodes?: unknown[] }
+            search?: {
+              issueCount?: number
+              pageInfo?: { hasNextPage?: boolean; endCursor?: string | null }
+              nodes?: unknown[]
+            }
           }
         }
 
         const queryBucket = async (qualifier: string, includeRepos: boolean): Promise<SingleSearchPayload> => {
-          const res = await runGhWithRetry(
-            [
-              'api',
-              'graphql',
-              '-f',
-              `query=${includeRepos ? ACCOUNT_PR_SEARCH_WITH_REPOS_QUERY : ACCOUNT_PR_SEARCH_QUERY}`,
-              '-f',
-              `q=${buildSearchString(qualifier, state, sort, queryText, searchFilters)}`,
-              '-F',
-              `limit=${limit}`
-            ],
-            { host, signal: loadSignal, timeoutMs: 30_000 }
-          )
+          const args = [
+            'api',
+            'graphql',
+            '-f',
+            `query=${includeRepos ? ACCOUNT_PR_SEARCH_WITH_REPOS_QUERY : ACCOUNT_PR_SEARCH_QUERY}`,
+            '-f',
+            `q=${buildSearchString(qualifier, state, sort, queryText, searchFilters)}`,
+            '-F',
+            `limit=${limit}`
+          ]
+          if (activeCursor) {
+            args.push('-f', `after=${activeCursor}`)
+          }
+          const res = await runGhWithRetry(args, { host, signal: loadSignal, timeoutMs: 30_000 })
           return JSON.parse(res.stdout) as SingleSearchPayload
         }
 
@@ -3211,6 +3231,10 @@ export function createGhCliGitHubAdapter(
           } | null = null
           const repoSet = new Set<string>()
           const byKey = new Map<string, AccountPullRequestItem & { categories: AccountPrCategory[] }>()
+          let totalCount: number | undefined
+          let hasNextPage = false
+          let endCursor: string | null = null
+          const primaryPaginationCat: AccountPrCategory | null = filter !== 'all' ? filter : scopedRepo ? 'other' : null
 
           for (const entry of fulfilled) {
             const data = entry.settled.value.data
@@ -3222,6 +3246,13 @@ export function createGhCliGitHubAdapter(
             }
             if (entry.cat !== 'other') {
               counts[entry.cat] = data?.search?.issueCount ?? 0
+            }
+            if (primaryPaginationCat && entry.cat === primaryPaginationCat) {
+              if (typeof data?.search?.issueCount === 'number') {
+                totalCount = data.search.issueCount
+              }
+              hasNextPage = Boolean(data?.search?.pageInfo?.hasNextPage)
+              endCursor = data?.search?.pageInfo?.endCursor ?? null
             }
 
             for (const rawNode of data?.search?.nodes ?? []) {
@@ -3319,6 +3350,9 @@ export function createGhCliGitHubAdapter(
             viewerAvatarUrl: viewer?.avatarUrl ?? null,
             repositories: [...repoSet],
             items: filteredItems,
+            totalCount,
+            hasNextPage,
+            endCursor,
             counts
           }
         } catch (err) {
