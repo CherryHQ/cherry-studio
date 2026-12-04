@@ -37,4 +37,11 @@ describe('context overflow classification', () => {
     expect(isContextOverflowError(payload)).toBe(false)
     expect(isContextOverflowError({ ...payload, error: { code: 'context_length_exceeded' } })).toBe(true)
   })
+
+  it.each([
+    { message: 'Bad Request', type: 'exceed_context_size_error', code: 400 },
+    { message: 'Bad Request', error: { type: 'exceed_context_size_error' } }
+  ])('recognizes a type-only plain stream error', (payload) => {
+    expect(isContextOverflowError(payload)).toBe(true)
+  })
 })
