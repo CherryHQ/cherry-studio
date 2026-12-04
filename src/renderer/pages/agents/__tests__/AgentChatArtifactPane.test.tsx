@@ -685,7 +685,14 @@ describe('AgentChat artifact pane', () => {
     rerender: ReturnType<typeof render>['rerender'],
     props: Partial<ComponentProps<typeof AgentChat>> = {}
   ) => rerender(<AgentChat {...activeSessionProps()} {...props} />)
+  const openOverviewIfClosed = () => {
+    const toggle = screen.getByRole('button', { name: 'agent.right_pane.tabs.details' })
+    if (toggle.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(toggle)
+    }
+  }
   const openFilesPane = () => {
+    openOverviewIfClosed()
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
   }
   const closeRightPane = () => {
@@ -791,17 +798,20 @@ describe('AgentChat artifact pane', () => {
 
     expect(screen.getByTestId('artifact-right-pane')).toHaveAttribute('data-open', 'false')
 
+    openOverviewIfClosed()
     const shortcut = screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })
 
     fireEvent.click(shortcut)
 
     expect(screen.getByTestId('artifact-right-pane')).toHaveAttribute('data-open', 'true')
 
+    openOverviewIfClosed()
     expect(document.querySelector('[data-shell-tab-shortcut="files"]')).toHaveAttribute('aria-pressed', 'true')
 
     closeRightPane()
 
     expect(screen.getByTestId('artifact-right-pane')).toHaveAttribute('data-open', 'false')
+    openOverviewIfClosed()
     expect(document.querySelector('[data-shell-tab-shortcut="files"]')).toHaveAttribute('aria-pressed', 'false')
   })
 
@@ -1003,6 +1013,7 @@ describe('AgentChat artifact pane', () => {
       panePosition: 'left'
     })
 
+    openOverviewIfClosed()
     expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeEnabled()
     expect(rightPane).toHaveAttribute('data-open', 'false')
     expect(screen.queryByTestId('artifact-pane')).not.toBeInTheDocument()
