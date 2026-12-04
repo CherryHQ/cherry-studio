@@ -1020,4 +1020,84 @@ describe('createGhCliGitHubAdapter', () => {
       code: 'INVALID_ARGUMENT'
     })
   })
+
+  it('extracts PR commits and fetches commit-scoped diffs cleanly', async () => {
+    const { provider } = createMockVcs()
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === 'api' && args[1] === 'graphql') {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                nameWithOwner: 'CherryHQ/cherry-studio',
+                pullRequest: {
+                  number: 26097,
+                  title: 'feat(agent): use SWR cache',
+                  body: '',
+                  state: 'OPEN',
+                  isDraft: false,
+                  url: 'https://github.com/CherryHQ/cherry-studio/pull/26097',
+                  createdAt: '2026-12-03T09:00:00Z',
+                  updatedAt: '2026-12-03T10:00:00Z',
+                  headRefName: 'feat/swr',
+                  baseRefName: 'main',
+                  additions: 10,
+                  deletions: 2,
+                  changedFiles: 1,
+                  mergeable: 'MERGEABLE',
+                  mergeStateStatus: 'CLEAN',
+                  reviewDecision: 'APPROVED',
+                  author: { login: '1lck', avatarUrl: null },
+                  labels: { nodes: [] },
+                  reviewRequests: { nodes: [] },
+                  reviews: { nodes: [] },
+                  comments: { nodes: [] },
+                  reviewThreads: { nodes: [] },
+                  files: { nodes: [{ path: 'src/App.tsx', additions: 10, deletions: 2, changeType: 'MODIFIED' }] },
+                  commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+                  commitList: {
+                    nodes: [
+                      {
+                        commit: {
+                          oid: 'abc1234def5678',
+                          messageHeadline: 'feat: initial cache',
+                          committedDate: '2026-12-03T09:30:00Z',
+                          author: { name: 'Lick', user: { login: '1lck' } }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          })
+        }
+      }
+      return { stdout: 'diff --git a/src/App.tsx b/src/App.tsx\n' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    const detail = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 26097)
+    expect(detail?.commits).toEqual([
+      {
+        oid: 'abc1234def5678',
+        messageHeadline: 'feat: initial cache',
+        committedDate: '2026-12-03T09:30:00Z',
+        author: '1lck'
+      }
+    ])
+
+    const commitDiff = await adapter.getRepoPullRequestDiff('CherryHQ', 'cherry-studio', 26097, 'abc1234def5678')
+    expect(commitDiff.diff).toContain('src/App.tsx')
+    expect(calls).toContainEqual([
+      'api',
+      'repos/CherryHQ/cherry-studio/commits/abc1234def5678',
+      '-H',
+      'Accept: application/vnd.github.diff'
+    ])
+
+    await expect(adapter.getRepoPullRequestDiff('CherryHQ', 'cherry-studio', 26097, '--flag')).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
+  })
 })
