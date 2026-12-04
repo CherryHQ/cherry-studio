@@ -613,7 +613,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     state.manager = managedNpm
     expect(await new LocalAgentInstallService().install('kilo')).toEqual({
       ok: false,
-      reason: 'managed_runtime',
+      reason: 'managed_executable',
       manager: 'npm',
       detail: managedNpm
     })

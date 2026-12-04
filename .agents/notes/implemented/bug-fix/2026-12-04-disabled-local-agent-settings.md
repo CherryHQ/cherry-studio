@@ -12,8 +12,8 @@ Separately, installing Pi, Kimi, and other npm/uv agents failed with a managed-e
 
 ## Decision
 
-- Archived preset agents keep the Advanced settings entry enabled. Opening settings, restoring (save re-enables), and uninstalling a detected system CLI all work while the agent is disabled.
-- Every `managed_runtime` install failure now carries the offending managed path as `detail`, and the message tells the user to point the package manager at a system install location instead. Registry-installed agents (e.g. opencode) go through the same managed-environment guard as preset npm packages.
+- Archived preset agents keep the Advanced settings entry enabled. Opening settings, restoring (save re-enables), and uninstalling a detected system CLI all work while the agent is disabled. Restore accepts edited launch settings for presets as well as custom agents, so the Advanced settings Enable action persists executable, args, and env edits while restoring the same agent.
+- Managed-environment install failures now distinguish the offending path: a Cherry-managed manager executable reports `managed_executable` and asks for a system manager executable, while a managed install destination reports `managed_runtime` with the managed target as `detail` and asks to point the manager at a system install location instead. Registry-installed agents (e.g. opencode) go through the same managed-environment guard as preset npm packages.
 
 ## Alternatives considered
 
@@ -26,6 +26,6 @@ Preset rows remain permanent; disabling archives the Agent and uninstall removes
 
 ## Verification
 
-- Regression — `pnpm test:main src/main/services/codeCli/__tests__/LocalAgentInstallService.test.ts -t "managed"`: 8 pass, covering the managed global-prefix, managed manager-command, and opencode-registry cases, each reporting `managed_runtime` with the managed path as `detail`.
-- Regression — `pnpm test:renderer src/renderer/pages/code/components/__tests__/LocalAgentDirectory.test.tsx -t "archived agent"` (2 pass) and `-t "keeps uninstall reachable for a disabled preset agent"` (1 pass): the settings entry stays enabled for an archived preset agent, the dialog opens, and Uninstall is offered when a CLI path is detected.
+- Regression — `pnpm test:main src/main/services/codeCli/__tests__/LocalAgentInstallService.test.ts -t "managed"`: 8 pass, covering the managed global-prefix (`managed_runtime`), managed manager-command (`managed_executable`), and opencode-registry cases, each reporting the managed path as `detail`.
+- Regression — `pnpm test:renderer src/renderer/pages/code/components/__tests__/LocalAgentDirectory.test.tsx -t "archived agent"` (2 pass), `-t "restores an archived preset agent with edited launch settings via Enable"` (1 pass), and `-t "keeps uninstall reachable for a disabled preset agent"` (1 pass): the settings entry stays enabled for an archived preset agent, the dialog opens, Enable restores with edited launch settings, and Uninstall is offered when a CLI path is detected.
 - `pnpm i18n:check`, `pnpm typecheck:node`, `pnpm typecheck:web`, oxlint/ESLint/oxfmt on the touched files: clean.

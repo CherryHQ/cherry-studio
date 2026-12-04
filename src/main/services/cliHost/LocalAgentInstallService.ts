@@ -792,7 +792,7 @@ export class LocalAgentInstallService extends BaseService {
     const command = await findExecutableInEnv(recipe.manager, { env })
     if (!command) return { ok: false, reason: 'missing_runtime', manager: recipe.manager }
     if (await this.isManagedPath(command))
-      return { ok: false, reason: 'managed_runtime', manager: recipe.manager, detail: command }
+      return { ok: false, reason: 'managed_executable', manager: recipe.manager, detail: command }
     // Refuse redirects into Cherry's managed environment, including package-manager config.
     const target = (
       await this.run(command, recipe.manager === 'npm' ? ['prefix', '--global'] : ['tool', 'dir'], env)
