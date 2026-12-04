@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-04-database-upgrade-startup-window.md
-2026-12-04-database-upgrade-startup-window.md: 16f575eadbd76aacd0e9a4e0b190d1bd904dd6f2
-2026-12-04-database-upgrade-startup-window.zh.md: edd53f9171877e29a5ad200cb6deae5324fbafaf
+2026-12-04-database-upgrade-startup-window.md: 292b70f5b01e55c7493af3c5b623a56180af92ed
+2026-12-04-database-upgrade-startup-window.zh.md: 23110ecedb20efd0dd8741e40f3470df452e68fe

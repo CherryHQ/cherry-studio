@@ -1,8 +1,7 @@
-import { useEffect } from 'react'
-
 import type { FallbackProps } from '@cherrystudio/ui'
 import { Alert, Button } from '@cherrystudio/ui'
 import { ErrorFallbackCopyButton, ErrorFallbackDetails } from '@renderer/components/ErrorFallbackDetails'
+import { useMainWindowContentReady } from '@renderer/hooks/useMainWindowContentReady'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 
@@ -15,12 +14,7 @@ import { ipcApi } from '@renderer/ipc'
  * light palette because ThemeProvider never got to apply the `dark` class.
  */
 export const WindowFatalFallback = ({ error }: FallbackProps) => {
-  // The main window's boot spinner is normally removed by the main-only ready effect
-  // in MainWindowRuntime, a leaf inside the provider stack; when a provider throws it
-  // never runs, and the leftover fixed full-viewport overlay would block clicks here.
-  useEffect(() => {
-    document.getElementById('spinner')?.remove()
-  }, [])
+  useMainWindowContentReady()
 
   return (
     <div className="flex h-screen w-screen flex-col items-center justify-center gap-4 p-4">

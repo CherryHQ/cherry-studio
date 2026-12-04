@@ -1,14 +1,28 @@
 import { EventEmitter } from 'node:events'
-import { setImmediate as nextTurn } from 'node:timers/promises'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
+import { setupTestDatabase } from '@test-helpers/db'
+import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
+import Database from 'better-sqlite3'
 import { app, type BrowserWindow } from 'electron'
 import { expect, it, vi } from 'vitest'
 
-import { BaseService, Injectable, LifecycleManager, Phase, ServiceContainer, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, LifecycleManager, ServiceContainer } from '@main/core/lifecycle'
+import { buildPathRegistry } from '@main/core/paths/pathRegistry'
+import * as nativeWindow from '@main/core/window/nativeWindow'
+import { onDatabaseUpgradeStarted } from '@main/data/db/databaseUpgrade'
+import { DbService } from '@main/data/db/DbService'
+import { watchDatabaseUpgradeWindow } from '@main/services/databaseUpgradeWindow'
+import { DATABASE_UPGRADE_COMPLETED_CHANNEL } from '@shared/types/databaseUpgrade'
 
-import { Application, type StartupPanel } from '../Application'
+import { Application } from '../Application'
 
 vi.unmock('@application')
+vi.unmock('@main/data/db/DbService')
+
+const fixture = setupTestDatabase({ beforeMigration: '0042_agent_history_artifacts_and_mcp', wal: true })
 
 function isPrevented(events: EventEmitter, name: 'before-quit' | 'close'): boolean {
   const event = new Event(name, { cancelable: true })
@@ -16,80 +30,102 @@ function isPrevented(events: EventEmitter, name: 'before-quit' | 'close'): boole
   return event.defaultPrevented
 }
 
-it.for(['painted', 'failed'])(
-  'starts Background while the upgrade window is pending and resumes after it %s',
-  async (outcome, { onTestFinished }) => {
+it.for(['quick', 'loading', 'painted'] as const)(
+  'protects the real worker and presents only an ongoing upgrade (%s)',
+  async (stage, { onTestFinished }) => {
+    const folder = mkdtempSync(join(tmpdir(), 'startup-feedback-'))
+    const file = join(folder, 'user.sqlite')
+    await fixture.sqlite.backup(file)
+    const writer = new Database(file)
+    writer.exec('BEGIN IMMEDIATE')
+    const application = Application.getInstance()
+    const paths = Object.create(buildPathRegistry(), {
+      'app.database.file': { value: file },
+      'app.database.migrations': { value: resolveMigrationsPath() }
+    })
+    application.__setPathMapForTesting(paths)
     const signals = vi.spyOn(process, 'on')
+    const appEvents = new EventEmitter()
+    vi.spyOn(app, 'on').mockImplementation((name, listener) => {
+      appEvents.on(name, listener)
+      return app
+    })
+    const panel = Object.assign(new EventEmitter(), {
+      isDestroyed: () => destroyed,
+      destroy: () => {
+        destroyed = true
+      },
+      show: () => {
+        visible = true
+      },
+      webContents: { send: vi.fn() }
+    })
+    let visible = false
+    let destroyed = false
+    const create = vi.spyOn(nativeWindow, 'createNativeWindow').mockReturnValue(panel as unknown as BrowserWindow)
+    vi.spyOn(nativeWindow, 'loadWindowEntry').mockResolvedValue(undefined)
+    const started = Promise.withResolvers<void>()
+    let connection: Database.Database | undefined
+    const subscription = onDatabaseUpgradeStarted(({ sqlite }) => {
+      connection = sqlite
+      started.resolve()
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     onTestFinished(() => {
+      writer.close()
+      connection?.close()
+      subscription.dispose()
       for (const [event, handler] of signals.mock.calls) {
         if (event === 'SIGINT' || event === 'SIGTERM') process.off(event, handler)
       }
-      signals.mockRestore()
+      vi.useRealTimers()
+      vi.restoreAllMocks()
       LifecycleManager.reset()
       ServiceContainer.reset()
       BaseService.resetInstances()
       Reflect.set(Application, 'instance', null)
+      rmSync(folder, { recursive: true, force: true })
     })
-    const application = Application.getInstance()
-    application.initPathRegistry()
-    const steps: string[] = []
-    const firstPaint = Promise.withResolvers<StartupPanel>()
-    const appEvents = new EventEmitter()
-    const appOn = vi.spyOn(app, 'on').mockImplementation((name, listener) => {
-      appEvents.on(name, listener)
-      return app
-    })
-    onTestFinished(() => appOn.mockRestore())
-    const nativeEvents = new EventEmitter()
-    const window = Object.assign(nativeEvents, {
-      isDestroyed: () => false,
-      destroy: vi.fn()
-    }) as unknown as BrowserWindow
 
-    @Injectable('BackgroundListener')
-    @ServicePhase(Phase.Background)
-    class BackgroundListener extends BaseService {
-      protected override onInit() {
-        steps.push('listening')
-      }
-    }
-
-    @Injectable('DatabaseStartup')
-    @ServicePhase(Phase.BeforeReady)
-    class DatabaseStartup extends BaseService {
-      protected override onInit() {
-        steps.push('database opened')
-      }
-    }
-
-    application.registerAll([BackgroundListener, DatabaseStartup])
-    const boot = application.bootstrap(() => firstPaint.promise)
-    await nextTurn()
-    expect(steps).toEqual(['listening'])
-
-    const protection = application.protectStartupPanel(window)
-    const complete = vi.fn()
-    expect(application.startupPanel).toBeUndefined()
-    expect(isPrevented(nativeEvents, 'close')).toBe(true)
+    application.registerAll([DbService])
+    const boot = application.bootstrap(watchDatabaseUpgradeWindow)
+    await Promise.race([
+      started.promise,
+      boot.then(() => {
+        throw new Error('Expected a pending database upgrade')
+      })
+    ])
     expect(isPrevented(appEvents, 'before-quit')).toBe(true)
     expect(application.isQuitting).toBe(false)
-    if (outcome === 'painted') firstPaint.resolve({ window, complete, dispose: protection.dispose })
-    else {
-      nativeEvents.emit('closed')
-      firstPaint.reject(new Error('renderer exited'))
-    }
+    await vi.advanceTimersByTimeAsync(999)
+    expect(create).not.toHaveBeenCalled()
 
+    if (stage !== 'quick') {
+      await vi.advanceTimersByTimeAsync(1)
+      expect(isPrevented(panel, 'close')).toBe(true)
+      expect(application.startupPanel).toBeUndefined()
+      if (stage === 'painted') {
+        panel.emit('ready-to-show')
+        await vi.advanceTimersByTimeAsync(0)
+        expect(visible).toBe(true)
+      }
+    }
+    writer.exec('ROLLBACK')
     await boot
-    expect(steps).toEqual(['listening', 'database opened'])
-    expect(complete).toHaveBeenCalledTimes(outcome === 'painted' ? 1 : 0)
-    expect(application.startupPanel).toBe(outcome === 'painted' ? window : undefined)
-    expect(isPrevented(nativeEvents, 'close')).toBe(false)
-    application.dismissStartupPanel()
-    expect(application.startupPanel).toBeUndefined()
-    expect(window.destroy).toHaveBeenCalledTimes(outcome === 'painted' ? 1 : 0)
-    const guard = application.registerQuitGuard(() => false)
-    expect(isPrevented(appEvents, 'before-quit')).toBe(true)
-    guard.dispose()
+    await vi.advanceTimersByTimeAsync(1000)
+    if (stage === 'quick') expect(create).not.toHaveBeenCalled()
+    if (stage === 'loading') {
+      panel.emit('ready-to-show')
+      expect(destroyed).toBe(true)
+      expect(visible).toBe(false)
+    }
+    if (stage === 'painted') {
+      expect(application.startupPanel).toBe(panel)
+      expect(panel.webContents.send).toHaveBeenCalledWith(DATABASE_UPGRADE_COMPLETED_CHANNEL)
+      expect(isPrevented(panel, 'close')).toBe(false)
+      application.dismissStartupPanel()
+      expect(destroyed).toBe(true)
+    }
     expect(isPrevented(appEvents, 'before-quit')).toBe(false)
   }
 )

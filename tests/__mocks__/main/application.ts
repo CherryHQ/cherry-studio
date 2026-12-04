@@ -225,6 +225,8 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     get startupPanel(): BrowserWindow | undefined {
       return undefined
     },
+    remainingStartupFeedbackMs: 0,
+    showStartupPanel: vi.fn(),
     dismissStartupPanel: vi.fn(),
     bootstrap: vi.fn().mockResolvedValue(undefined),
     isReady: vi.fn(() => true),
@@ -234,6 +236,7 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     // Graceful quit entry point (real Application.quit()). Tests can assert it was called.
     quit: vi.fn(),
     markQuitting: vi.fn(),
+    preventQuit: vi.fn(() => ({ dispose: vi.fn() })),
     // Tests can mutate `application.isQuitting = true` to exercise quit-aware code paths.
     isQuitting: false
   }

@@ -20,10 +20,9 @@ export const navigationHandlers: IpcHandlersFor<typeof navigationRequestSchemas>
     openRouteInMainWindow(path)
   },
   // The main renderer's mount effects have flushed: every useIpcOn listener is
-  // registered and the foreground upgrade panel can hand off to Main.
+  // registered for protocol dispatch.
   'navigation.protocol_dispatch_ready': async (_input, { senderId }) => {
     if (senderId) {
-      application.get('MainWindowService').presentAfterDatabaseUpgrade(senderId)
       application.get('ProtocolService').onMainRendererReady(senderId)
       markMainRendererReadyForTabAttach(senderId)
     }

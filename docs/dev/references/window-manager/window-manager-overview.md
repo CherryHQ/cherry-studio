@@ -151,7 +151,7 @@ The `createWindow()` method follows a strict 5-step execution order:
 5. loadWindowEntry()                ── registered application HTML loads
 ```
 
-For a foreground database upgrade, bootstrap displays a compact panel before WindowManager starts. Main follows steps 1–5 with its saved bounds and native controls. Its renderer signals when mounted, so Main can become visible before the panel closes.
+A foreground database upgrade that lasts over one second can display a compact panel before WindowManager starts. Main follows steps 1–5 with its saved bounds and native controls. A committed main screen and a native first paint allow the panel to hand off directly. On an ordinary foreground launch, a slow main screen can show its Logo after one second from bootstrap.
 
 ### Why This Order Matters
 

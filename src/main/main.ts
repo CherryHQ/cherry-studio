@@ -26,7 +26,7 @@ import { runLegacyUpgradeGate } from '@main/core/preboot/legacyUpgradeGate'
 import { requireSingleInstance } from '@main/core/preboot/singleInstance'
 import { resolveUserDataLocation } from '@main/core/preboot/userDataLocation'
 import { MINI_APP_SCHEME_DECLARATION } from '@main/features/miniApp/runtime/protocol'
-import { prepareDatabaseUpgradeWindow } from '@main/services/databaseUpgradeWindow'
+import { watchDatabaseUpgradeWindow } from '@main/services/databaseUpgradeWindow'
 import { runDataReset } from '@main/services/dataReset'
 import { initSentry } from '@main/services/errorReporting'
 import { CHERRY_MEDIA_SCHEME_DECLARATION } from '@main/services/mediaProtocol'
@@ -83,7 +83,7 @@ const startApp = async () => {
   }
 
   application.registerAll(serviceList)
-  const bootstrapPromise = application.bootstrap(prepareDatabaseUpgradeWindow)
+  const bootstrapPromise = application.bootstrap(watchDatabaseUpgradeWindow)
 
   await app.whenReady()
   // Wait for lifecycle bootstrap (all core services are now ready)

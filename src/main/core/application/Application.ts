@@ -12,8 +12,7 @@ import {
   type ServiceConstructor,
   ServiceContainer,
   ServiceInitError,
-  SHUTDOWN_TIMEOUT_MS,
-  toDisposable
+  SHUTDOWN_TIMEOUT_MS
 } from '@main/core/lifecycle'
 import { buildPathRegistry, type PathKey, type PathMap, shouldAutoEnsure } from '@main/core/paths/pathRegistry'
 import { isDev, isLinux, isMac, isPortable, isWin } from '@main/core/platform'
@@ -30,10 +29,7 @@ interface QuitPreventionHold extends Disposable {
 
 type QuitGuard = () => boolean | Promise<boolean>
 
-export interface StartupPanel extends Disposable {
-  readonly window: BrowserWindow
-  complete(): void
-}
+export const STARTUP_FEEDBACK_DELAY_MS = 1000
 
 /**
  * Application
@@ -44,7 +40,8 @@ export class Application {
   private static instance: Application | null = null
   private container: ServiceContainer
   private lifecycleManager: LifecycleManager
-  private startupWindow?: StartupPanel
+  private startupWindow?: BrowserWindow
+  private startupFeedbackDeadline = 0
   private isBootstrapped = false
   private isShuttingDown = false
   private _isQuitting = false
@@ -89,27 +86,21 @@ export class Application {
   }
 
   public get startupPanel(): BrowserWindow | undefined {
-    const window = this.startupWindow?.window
+    const window = this.startupWindow
     return window && !window.isDestroyed() ? window : undefined
   }
 
-  public protectStartupPanel(window: BrowserWindow): Disposable {
-    // Linux ignores the closable flag. macOS begins quitting before asking the window to close.
-    const quitHold = this.preventQuit('Database upgrade panel')
-    const preventClose = (event: Electron.Event) => event.preventDefault()
-    const protection = toDisposable(() => {
-      window.off('close', preventClose)
-      window.off('closed', protection.dispose)
-      quitHold.dispose()
-    })
-    window.on('close', preventClose)
-    window.once('closed', protection.dispose)
-    return protection
+  public get remainingStartupFeedbackMs(): number {
+    return Math.max(0, this.startupFeedbackDeadline - performance.now())
+  }
+
+  public showStartupPanel(window: BrowserWindow): void {
+    this.startupWindow = window
+    window.show()
   }
 
   public dismissStartupPanel(): void {
     const window = this.startupPanel
-    this.startupWindow?.dispose()
     this.startupWindow = undefined
     window?.destroy()
   }
@@ -185,7 +176,7 @@ export class Application {
    * Bootstrap the application
    * Initializes services in three phases with maximum parallelization:
    * 1. Background: fire-and-forget, independent services
-   * 2. BeforeReady: database and other core services, after any foreground upgrade window has painted
+   * 2. BeforeReady: database and other core services, in parallel with Electron readiness
    * 3. WhenReady: services that require Electron API
    *
    * Precondition: `initPathRegistry()` must have been called from the
@@ -195,7 +186,7 @@ export class Application {
    * `initPathRegistry()` fails fast with a clear error pointing at the
    * fix location.
    */
-  public async bootstrap(prepareStartupPanel?: () => Promise<StartupPanel | undefined>): Promise<void> {
+  public async bootstrap(watchStartupUpgrade?: () => Disposable): Promise<void> {
     if (this.isBootstrapped) {
       logger.warn('Already bootstrapped')
       return
@@ -232,6 +223,7 @@ export class Application {
     }
 
     const bootstrapStart = performance.now()
+    this.startupFeedbackDeadline = bootstrapStart + STARTUP_FEEDBACK_DELAY_MS
 
     this.setupWindowCloseHandler()
     try {
@@ -241,19 +233,12 @@ export class Application {
         return undefined
       })
 
-      if (prepareStartupPanel) {
-        try {
-          this.startupWindow = await prepareStartupPanel()
-        } catch (error) {
-          logger.warn('Could not show the startup window', error as Error)
-        }
+      const observer = watchStartupUpgrade?.()
+      try {
+        await Promise.all([this.lifecycleManager.startPhase(Phase.BeforeReady), app.whenReady()])
+      } finally {
+        observer?.dispose()
       }
-
-      await Promise.all([this.lifecycleManager.startPhase(Phase.BeforeReady), app.whenReady()])
-
-      // The write transaction has finished. A failing main renderer must still allow a normal quit.
-      this.startupWindow?.complete()
-      this.startupWindow?.dispose()
       await this.lifecycleManager.startPhase(Phase.WhenReady)
 
       this.isBootstrapped = true

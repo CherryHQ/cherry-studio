@@ -194,7 +194,12 @@ export class DbService extends BaseService {
     try {
       const migrationsFolder = application.getPath('app.database.migrations')
       if (hasPendingDatabaseUpgrade(this.sqlite, migrationsFolder)) {
-        await runDatabaseUpgrade(application.getPath('app.database.file'), migrationsFolder)
+        const hold = application.preventQuit('Database upgrade')
+        try {
+          await runDatabaseUpgrade(this.sqlite, migrationsFolder)
+        } finally {
+          hold.dispose()
+        }
       } else {
         applyMigrations(this.db, migrationsFolder)
       }

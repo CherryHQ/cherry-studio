@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -67,7 +67,7 @@ describe('WindowFatalFallback', () => {
     expect(request).toHaveBeenCalledWith('system.toggle_dev_tools', undefined)
   })
 
-  it('removes the boot spinner overlay so the fallback stays clickable', () => {
+  it('removes the boot spinner overlay so the fallback stays clickable', async () => {
     const spinner = document.createElement('div')
     spinner.id = 'spinner'
     document.body.appendChild(spinner)
@@ -75,6 +75,7 @@ describe('WindowFatalFallback', () => {
     render(<WindowFatalFallback error={new Error('boom')} resetErrorBoundary={vi.fn()} />)
 
     expect(document.getElementById('spinner')).toBeNull()
+    await waitFor(() => expect(request).toHaveBeenCalledWith('window.main.content_ready', 'painted'))
   })
 
   // B6: this fallback is on every window's first-screen graph (incl. the lightest

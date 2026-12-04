@@ -1,9 +1,10 @@
 import '@testing-library/jest-dom/vitest'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ipcApi } from '@renderer/ipc'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 
 const onboardingModule = vi.hoisted(() => ({ evaluations: 0 }))
@@ -52,6 +53,7 @@ vi.mock('@renderer/components/ThemeProvider', () => ({
 import MainApp, { MainWindowContent } from '../MainApp'
 
 function appendBootSpinner() {
+  vi.spyOn(ipcApi, 'request').mockResolvedValue(undefined)
   const spinner = document.createElement('div')
   spinner.id = 'spinner'
   document.body.appendChild(spinner)
@@ -92,7 +94,11 @@ describe('MainWindowContent', () => {
 
     render(<MainWindowContent />)
 
+    expect(document.getElementById('spinner')).toBeInTheDocument()
+    expect(ipcApi.request).not.toHaveBeenCalledWith('window.main.content_ready', 'mounted')
     expect(await screen.findByTestId('onboarding-page')).toBeInTheDocument()
+    expect(ipcApi.request).toHaveBeenCalledWith('window.main.content_ready', 'mounted')
+    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('window.main.content_ready', 'painted'))
     expect(onboardingModule.evaluations).toBe(1)
     expect(screen.queryByTestId('app-shell')).not.toBeInTheDocument()
     expect(screen.queryByTestId('privacy-policy-gate')).not.toBeInTheDocument()
@@ -111,13 +117,15 @@ describe('MainWindowContent', () => {
 })
 
 describe('MainApp top-level error boundary', () => {
-  it('shows the window fatal fallback instead of a white screen when a provider throws', () => {
+  it('shows the window fatal fallback instead of a white screen when a provider throws', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     appendBootSpinner()
 
     render(<MainApp />)
 
     expect(screen.getByRole('alert')).toHaveTextContent('theme provider boom')
+    expect(ipcApi.request).toHaveBeenCalledWith('window.main.content_ready', 'mounted')
+    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('window.main.content_ready', 'painted'))
     expect(document.getElementById('spinner')).toBeNull()
     consoleError.mockRestore()
   })

@@ -26,6 +26,7 @@ import { WindowFatalFallback } from '@renderer/components/WindowFatalFallback'
 import { useMainWindowNavigation } from '@renderer/hooks/tab'
 import { useAutoReadPreferenceSync } from '@renderer/hooks/useAutoReadPreferenceSync'
 import { useIsPrivacyUpdateRequired } from '@renderer/hooks/useIsPrivacyUpdateRequired'
+import { useMainWindowContentReady } from '@renderer/hooks/useMainWindowContentReady'
 import { useStorageMonitorNotification } from '@renderer/hooks/useStorageMonitorNotification'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
 import { registerImageModeChooser } from '@renderer/services/imageExportModeChooser'
@@ -42,8 +43,11 @@ import { PrivacyPolicyUpdateGate } from './privacy/PrivacyPolicyUpdateGate'
 const logger = loggerService.withContext('MainApp')
 const OnboardingPage = lazy(() => import('./onboarding/OnboardingPage'))
 
-// MainWindowRuntime removes the HTML boot spinner as soon as it mounts, so a suspended first-run
-// screen needs its own stand-in or the window goes blank. Mirrors main/index.html's `#spinner`.
+function MainContentReady(): null {
+  useMainWindowContentReady()
+  return null
+}
+
 function BootFallback(): React.ReactElement {
   return (
     <div className="fixed inset-0 flex items-center justify-center">
@@ -77,17 +81,6 @@ function MainWindowRuntime(): null {
     registerImageModeChooser((imageCount) =>
       import('@renderer/components/MarkdownImageExportPopup').then((m) => m.default.show({ imageCount }))
     )
-  }, [])
-
-  // Main-only: tear down the HTML boot spinner and end the `init` timer. Both are
-  // paired with markup only main/index.html creates (`#spinner`, `console.time`), so
-  // this must never run in another window.
-  useEffect(() => {
-    document.getElementById('spinner')?.remove()
-    // Paired with `console.time('init')` in index.html's bootstrap script; a DevTools
-    // timer for dev DX, not a production log — loggerService is not apt.
-    // eslint-disable-next-line no-restricted-syntax
-    console.timeEnd('init')
   }, [])
 
   useAppUpdateHandler()
@@ -127,9 +120,13 @@ export function MainWindowContent(): React.ReactElement {
           {providerSetupStatus === 'pending' ? (
             <Suspense fallback={<BootFallback />}>
               <OnboardingPage />
+              <MainContentReady />
             </Suspense>
           ) : (
-            <AppShell />
+            <>
+              <AppShell />
+              <MainContentReady />
+            </>
           )}
           <MainWindowRuntime />
           <ConversationNotificationRuntime />

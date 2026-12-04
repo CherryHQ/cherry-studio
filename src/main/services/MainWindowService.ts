@@ -27,6 +27,7 @@ import {
 } from '@main/utils/agentWebviewRequest'
 import { isAllowedHtmlArtifactRequest } from '@main/utils/htmlArtifactRequest'
 import { getWindowsBackgroundMaterial, replaceDevtoolsFont } from '@main/utils/windowUtil'
+import type { InputFor } from '@shared/ipc/types'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { MainWindowInitData } from '@shared/types/mainWindow'
 import { normalizeBrowserEntryUrl, normalizeBrowserUrl } from '@shared/utils/browserUrl'
@@ -46,6 +47,8 @@ const linuxIcon = isLinux ? nativeImage.createFromPath(iconPath) : undefined
 // Matches the renderer's main tab bar height (AppShellTabBar `h-11`).
 const MAIN_TITLE_BAR_HEIGHT = 44
 
+type MainContentPhase = InputFor<'window.main.content_ready'>
+
 @Injectable('MainWindowService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['WindowManager', 'DesktopRegionService'])
@@ -63,13 +66,8 @@ export class MainWindowService extends BaseService {
   private lastRendererProcessCrashTime: number = 0
   private readonly agentDevPreviewRequestPolicy = new AgentDevPreviewRequestPolicy()
   private readonly agentHtmlArtifactRequestPolicy = new AgentHtmlArtifactRequestPolicy()
-  /**
-   * Armed only between onReady and the initial window's ready-to-show:
-   * launch-to-tray suppresses exactly one show — the process's first Main
-   * window. Runtime rebuilds (showMainWindow with init data) always show.
-   */
-  private suppressInitialLaunchShow = false
-  private pendingPanelHandoff?: BrowserWindow
+  private initialLaunch?: 'foreground' | 'tray'
+  private pendingMainContent?: { window: BrowserWindow; ready: (phase: MainContentPhase) => void }
   private architectureWarningShown = false
 
   constructor() {
@@ -123,10 +121,6 @@ export class MainWindowService extends BaseService {
     this.registerDisposable(
       windowManager.onWindowDestroyedByType(WindowType.Main, () => {
         this.mainWindow = null
-        // Destroyed-before-ready leaves the launch flag armed; clear it so the
-        // next rebuild is not suppressed. Also drops tab delivery readiness
-        // (queue is kept — it flushes into the next ready renderer).
-        this.suppressInitialLaunchShow = false
         resetMainRendererTabAttachDelivery()
       })
     )
@@ -166,9 +160,8 @@ export class MainWindowService extends BaseService {
     const isLaunchToTray = application.get('PreferenceService').get('app.tray.on_launch')
     if (isLaunchToTray) {
       application.get('WindowManager').behavior.setMacShowInDockByType(WindowType.Main, false)
-      // Suppress only the process-launch window; runtime rebuilds must show.
-      this.suppressInitialLaunchShow = true
     }
+    this.initialLaunch = isLaunchToTray ? 'tray' : 'foreground'
 
     // Dev-only: load DevTools extensions before the main window's page loads so
     // they attach to it. Fire-and-forget — a slow/failed install (React DevTools
@@ -353,12 +346,8 @@ export class MainWindowService extends BaseService {
 
   private setupMaximize(mainWindow: BrowserWindow, isMaximized: boolean) {
     if (!isMaximized) return
-    // Maximizing a hidden window can show it before the tray or upgrade handoff is ready.
-    if (application.startupPanel || application.get('PreferenceService').get('app.tray.on_launch')) {
-      mainWindow.once('show', () => mainWindow.maximize())
-    } else {
-      mainWindow.maximize()
-    }
+    // Maximizing a hidden window can expose the boot overlay before the first presentation.
+    mainWindow.once('show', () => mainWindow.maximize())
   }
 
   private setupHtmlArtifactPreviewSession() {
@@ -533,35 +522,60 @@ export class MainWindowService extends BaseService {
     }
   }
 
-  public presentAfterDatabaseUpgrade(windowId: string): void {
-    const main = this.pendingPanelHandoff
-    if (main && application.get('WindowManager').getWindow(windowId) === main) main.show()
+  public onMainContentReady(windowId: string, phase: MainContentPhase): void {
+    const pending = this.pendingMainContent
+    if (pending && application.get('WindowManager').getWindow(windowId) === pending.window) pending.ready(phase)
+  }
+
+  private setupWindowPresentation(main: BrowserWindow): void {
+    const launch = this.initialLaunch
+    this.initialLaunch = undefined
+    main.once('ready-to-show', () => {
+      main.webContents.setZoomFactor(application.get('PreferenceService').get('app.zoom_factor'))
+    })
+    if (launch === 'tray') return
+    if (!launch) {
+      main.once('ready-to-show', () => main.show())
+      return
+    }
+
+    const panel = application.startupPanel
+    const content = Promise.withResolvers<void>()
+    let timer: NodeJS.Timeout | undefined
+    let mounted = false
+    this.pendingMainContent = {
+      window: main,
+      ready: (phase) => {
+        mounted = true
+        clearTimeout(timer)
+        if (phase === 'painted') content.resolve()
+      }
+    }
+    const finish = () => {
+      clearTimeout(timer)
+      this.pendingMainContent = undefined
+      content.resolve()
+      if (panel) application.dismissStartupPanel()
+      main.off('show', finish)
+      main.off('closed', finish)
+    }
+    main.once('show', finish)
+    main.once('closed', finish)
+    main.once('ready-to-show', () => {
+      if (this.pendingMainContent?.window !== main) return
+      if (!panel && !mounted) timer = setTimeout(content.resolve, application.remainingStartupFeedbackMs)
+      void content.promise.then(() => {
+        if (this.pendingMainContent?.window === main) main.show()
+      })
+    })
   }
 
   private setupWindowEvents(mainWindow: BrowserWindow) {
-    const hasUpgradePanel = Boolean(application.startupPanel)
-    if (hasUpgradePanel) {
-      this.pendingPanelHandoff = mainWindow
-      const finishHandoff = () => {
-        this.pendingPanelHandoff = undefined
-        application.dismissStartupPanel()
-        mainWindow.off('show', finishHandoff)
-        mainWindow.off('closed', finishHandoff)
-      }
-      mainWindow.once('show', finishHandoff)
-      mainWindow.once('closed', finishHandoff)
-    }
+    this.setupWindowPresentation(mainWindow)
     mainWindow.once('show', () => {
       void this.showArchitectureWarning(mainWindow).catch((error) => {
         logger.error('Failed to show architecture warning or open download page', error)
       })
-    })
-
-    mainWindow.once('ready-to-show', () => {
-      mainWindow.webContents.setZoomFactor(application.get('PreferenceService').get('app.zoom_factor'))
-      const suppressShow = this.suppressInitialLaunchShow
-      this.suppressInitialLaunchShow = false
-      if (!suppressShow && !hasUpgradePanel) mainWindow.show()
     })
 
     // Workaround for electron#10572: zoom factor resets to the cached value when

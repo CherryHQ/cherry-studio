@@ -1,10 +1,11 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import Database from 'better-sqlite3'
+import type Database from 'better-sqlite3'
 import { pick } from 'es-toolkit'
 
 import { loggerService } from '@logger'
+import { Emitter } from '@main/core/lifecycle'
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 
 import { reportMigrationResult } from './applyMigrations'
@@ -22,6 +23,8 @@ const windowPreferenceKeys = [
   'ui.theme_user.font_family'
 ] as const
 type WindowPreferences = Pick<typeof DefaultPreferences.default, (typeof windowPreferenceKeys)[number]>
+const upgradeStarted = new Emitter<{ sqlite: Database.Database; completion: Promise<void> }>()
+export const onDatabaseUpgradeStarted = upgradeStarted.event
 
 export function hasPendingDatabaseUpgrade(sqlite: Database.Database, migrationsFolder: string): boolean {
   if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = '__drizzle_migrations' AND type = 'table'").get())
@@ -35,23 +38,15 @@ export function hasPendingDatabaseUpgrade(sqlite: Database.Database, migrationsF
 }
 
 export function readDatabaseUpgradeSettings(
-  databasePath: string,
-  migrationsFolder: string
-): (WindowPreferences & { usedDatabaseBytes: number }) | undefined {
-  if (!existsSync(databasePath)) return
-  const sqlite = new Database(databasePath, { readonly: true, fileMustExist: true })
-  try {
-    if (!hasPendingDatabaseUpgrade(sqlite, migrationsFolder)) return
-    const { usedDatabaseBytes } = sqlite
-      .prepare<[], { usedDatabaseBytes: number }>(
-        `SELECT (page_count - freelist_count) * page_size AS usedDatabaseBytes
-         FROM pragma_page_count, pragma_freelist_count, pragma_page_size`
-      )
-      .get()!
-    return { ...readWindowPreferences(sqlite), usedDatabaseBytes }
-  } finally {
-    sqlite.close()
-  }
+  sqlite: Database.Database
+): WindowPreferences & { usedDatabaseBytes: number } {
+  const { usedDatabaseBytes } = sqlite
+    .prepare<[], { usedDatabaseBytes: number }>(
+      `SELECT (page_count - freelist_count) * page_size AS usedDatabaseBytes
+       FROM pragma_page_count, pragma_freelist_count, pragma_page_size`
+    )
+    .get()!
+  return { ...readWindowPreferences(sqlite), usedDatabaseBytes }
 }
 
 function readWindowPreferences(sqlite: Database.Database): WindowPreferences {
@@ -70,9 +65,9 @@ function readWindowPreferences(sqlite: Database.Database): WindowPreferences {
   return settings
 }
 
-export async function runDatabaseUpgrade(databasePath: string, migrationsFolder: string): Promise<void> {
-  const worker = createDatabaseUpgradeWorker({ workerData: { databasePath, migrationsFolder } })
-  await new Promise<void>((resolve, reject) => {
+export function runDatabaseUpgrade(sqlite: Database.Database, migrationsFolder: string): Promise<void> {
+  const worker = createDatabaseUpgradeWorker({ workerData: { databasePath: sqlite.name, migrationsFolder } })
+  const completion = new Promise<void>((resolve, reject) => {
     let result: ReturnType<typeof runMigrations> | undefined
     worker.once('message', (message: ReturnType<typeof runMigrations>) => {
       result = message
@@ -87,4 +82,6 @@ export async function runDatabaseUpgrade(databasePath: string, migrationsFolder:
       resolve()
     })
   })
+  upgradeStarted.fire({ sqlite, completion })
+  return completion
 }

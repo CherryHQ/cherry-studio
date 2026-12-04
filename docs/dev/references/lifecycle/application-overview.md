@@ -50,7 +50,7 @@ setupWindowCloseHandler()                ← window-all-closed once runtime wind
     │
     ├── startPhase(Background)           ← fire-and-forget (non-blocking)
     │
-    ├── prepareDatabaseUpgradeWindow()   ← foreground upgrade waits for first paint
+    ├── watchDatabaseUpgradeWindow()     ← observe the worker during BeforeReady
     │
     ├── startPhase(BeforeReady)  ─┐
     │                             ├──── run in parallel
@@ -63,7 +63,9 @@ setupWindowCloseHandler()                ← window-all-closed once runtime wind
             └── allReady()               ← notify all services the system is fully ready
 ```
 
-For a foreground database upgrade, bootstrap paints a frameless status panel before starting BeforeReady. It holds application quit and vetoes native close requests while the database work runs. A successful BeforeReady signals completion to the panel and releases those protections. During WhenReady, WindowManager creates Main with its regular title bar and saved geometry. Once the Main renderer mounts, MainWindowService shows it and dismisses the panel. The panel counts toward macOS Dock visibility throughout this handoff. Current, fresh and launch-to-tray profiles skip the panel.
+BeforeReady starts immediately. A pending database upgrade holds application quit until its worker settles. After one second of ongoing work, a foreground launch prepares a frameless panel and shows it if the worker is still active at first paint. Worker success sends 100% to a visible panel. A failure dismisses it before the startup error dialog.
+
+During WhenReady, WindowManager creates Main with its saved geometry and native controls. MainWindowService presents its first committed screen as soon as the native window can paint. After one second from bootstrap, a slow first screen can show the main window’s Logo. A visible upgrade panel stays in the Dock and hands off directly to the first screen. A tray launch waits for explicit activation.
 
 `ProtocolService` listens for a plain second launch and a macOS Finder or Dock reopen from Background. Either request focuses the painted upgrade window if available. Otherwise, a request received during startup opens Main at `onAllReady`.
 
