@@ -30,6 +30,7 @@
       "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
       "@cherrystudio/plugin-sdk/server": ["./packages/plugin-sdk/src/server/index.ts"],
       "@cherrystudio/plugin-sdk/server/agent": ["./packages/plugin-sdk/src/server/agent/index.ts"],
+      "@cherrystudio/plugin-github/server": ["./plugins/github/src/server/index.ts"],
       "@cherrystudio/plugin-vcs/contract": ["./plugins/vcs/src/contract/index.ts"],
       "@cherrystudio/plugin-vcs/server": ["./plugins/vcs/src/server/index.ts"],
       "@data/*": ["./src/main/data/*"],
