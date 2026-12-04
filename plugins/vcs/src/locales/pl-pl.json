@@ -47,6 +47,7 @@
   "worktree.options.select_base": "Wybierz referencję bazową",
   "worktree.options.showing_refs": "Wyświetlono {{shown}} z {{total}} referencji",
   "worktree.progress.creating": "Tworzenie worktree…",
+  "worktree.progress.fetching": "Pobieranie zdalnej gałęzi…",
   "worktree.ref.current": "Bieżąca",
   "worktree.ref.default": "Domyślna",
   "worktree.ref.local": "Lokalne",

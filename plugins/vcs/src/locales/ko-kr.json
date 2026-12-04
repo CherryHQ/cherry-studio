@@ -47,6 +47,7 @@
   "worktree.options.select_base": "기준 참조 선택",
   "worktree.options.showing_refs": "{{total}}개 중 {{shown}}개 참조 표시",
   "worktree.progress.creating": "worktree 생성 중…",
+  "worktree.progress.fetching": "원격 브랜치 가져오는 중…",
   "worktree.ref.current": "현재",
   "worktree.ref.default": "기본",
   "worktree.ref.local": "로컬",

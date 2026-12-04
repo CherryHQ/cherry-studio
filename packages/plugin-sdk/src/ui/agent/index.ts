@@ -132,3 +132,78 @@ export function useAgentSessionScope(): AgentSessionScope | null {
 export function useAgentSessionActions(): AgentSessionActions {
   return use(AgentSessionPluginContext).actions
 }
+
+export interface HostAgentSummary {
+  readonly id: string
+  readonly name: string
+  readonly model?: string | null
+}
+
+export interface HostAgentWorkspaceSummary {
+  readonly id: string
+  readonly name: string
+  readonly path: string
+}
+
+export interface HostAgentSessionSummary {
+  readonly id: string
+  readonly agentId: string | null
+  readonly name: string
+  readonly workspaceId: string | null
+  readonly workspacePath: string | null
+  readonly environmentId: string | null
+  readonly environmentName: string | null
+  readonly updatedAt: string | number
+}
+
+export interface CreateEmbeddedAgentSessionInput {
+  readonly operationId: string
+  readonly agentId: string
+  readonly name: string
+  readonly workspaceId: string
+  readonly provisioner?: {
+    readonly pluginId: string
+    readonly provisionerId: string
+    readonly options: unknown
+  }
+}
+
+export interface EmbeddedAgentChatProps {
+  readonly sessionId: string
+  readonly toolbar?: ReactNode
+  readonly className?: string
+}
+
+export interface EmbeddedProvisionProgress {
+  readonly stageKey: string
+  readonly completed?: number
+  readonly total?: number
+}
+
+export interface AgentHostCapabilities {
+  listAgents(): Promise<readonly HostAgentSummary[]>
+  listWorkspaces(): Promise<readonly HostAgentWorkspaceSummary[]>
+  pickFolder(): Promise<string | null>
+  registerWorkspace(path: string, name?: string): Promise<HostAgentWorkspaceSummary>
+  getSession(sessionId: string): Promise<HostAgentSessionSummary | null>
+  createSession(input: CreateEmbeddedAgentSessionInput): Promise<HostAgentSessionSummary>
+  subscribeProvisionProgress(operationId: string, listener: (progress: EmbeddedProvisionProgress) => void): () => void
+  openSessionInHost(sessionId: string): void
+  readonly EmbeddedChat: ComponentType<EmbeddedAgentChatProps>
+}
+
+const AgentHostContext = createContext<AgentHostCapabilities | null>(null)
+
+export function AgentHostProvider({
+  capabilities,
+  children
+}: {
+  readonly capabilities: AgentHostCapabilities | null
+  readonly children: ReactNode
+}): ReactNode {
+  return createElement(AgentHostContext, { value: capabilities }, children)
+}
+
+export function useAgentHost(): AgentHostCapabilities | null {
+  return use(AgentHostContext)
+}

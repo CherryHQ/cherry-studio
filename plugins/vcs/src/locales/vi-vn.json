@@ -47,6 +47,7 @@
   "worktree.options.select_base": "Chọn tham chiếu gốc",
   "worktree.options.showing_refs": "Hiển thị {{shown}} trên {{total}} tham chiếu",
   "worktree.progress.creating": "Đang tạo worktree…",
+  "worktree.progress.fetching": "Đang tải nhánh từ xa…",
   "worktree.ref.current": "Hiện tại",
   "worktree.ref.default": "Mặc định",
   "worktree.ref.local": "Cục bộ",

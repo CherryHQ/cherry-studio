@@ -17,7 +17,10 @@ import { DEFAULT_VCS_SETTINGS, resolveWorktreesRoot, type VcsPluginSettings } fr
 
 const OptionsSchema = z.object({
   branch: z.string().trim().max(200).optional(),
-  baseRef: z.string().trim().max(200).optional()
+  baseRef: z.string().trim().max(200).optional(),
+  fetchRemote: z.string().trim().max(100).optional(),
+  fetchRef: z.string().trim().max(200).optional(),
+  allowBranchFallback: z.boolean().optional()
 })
 
 const StateSchema = z.object({
@@ -64,14 +67,27 @@ export function createWorktreeProvisioner(deps: {
       const cwd = repo.root
       const settings = await loadSettings()
       const activeWorktreesRoot = resolveWorktreesRoot(worktreesRoot, settings.worktreeRootDir)
-      const baseRef =
-        options.baseRef ||
-        (await currentBranch(git, cwd, signal)) ||
-        (await git.run(['rev-parse', 'HEAD'], { cwd, signal })).trim()
+      let baseRef: string
+      if (options.fetchRef) {
+        const remote = options.fetchRemote || 'origin'
+        assertSafeFetchArg(remote, 'fetchRemote')
+        assertSafeFetchArg(options.fetchRef, 'fetchRef')
+        onProgress({ stageKey: 'worktree.progress.fetching' })
+        await git.run(['fetch', '--no-tags', remote, options.fetchRef], { cwd, signal, timeoutMs: 120_000 })
+        baseRef = (await git.run(['rev-parse', '--verify', '--quiet', 'FETCH_HEAD^{commit}'], { cwd, signal })).trim()
+      } else {
+        baseRef =
+          options.baseRef ||
+          (await currentBranch(git, cwd, signal)) ||
+          (await git.run(['rev-parse', 'HEAD'], { cwd, signal })).trim()
+      }
       if (!(await git.succeeds(['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`], { cwd, signal }))) {
         throw new Error(`Base ref does not name a commit: ${baseRef}`)
       }
-      const { branch, created } = await chooseBranch(git, cwd, options.branch, settings.worktreeBranchPrefix, signal)
+      const { branch, created } = await chooseBranch(git, cwd, options.branch, settings.worktreeBranchPrefix, signal, {
+        forceNew: Boolean(options.fetchRef),
+        allowFallback: Boolean(options.fetchRef) || Boolean(options.allowBranchFallback)
+      })
 
       const worktreePath = path.join(
         activeWorktreesRoot,
@@ -179,12 +195,28 @@ export function createWorktreeProvisioner(deps: {
   }
 }
 
+function hasControlOrWhitespace(value: string): boolean {
+  if (/\s/.test(value)) return true
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code < 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
+function assertSafeFetchArg(value: string, label: string): void {
+  if (!value || value.startsWith('-') || value.includes('..') || hasControlOrWhitespace(value)) {
+    throw new Error(`Invalid ${label}: ${value}`)
+  }
+}
+
 async function chooseBranch(
   git: Git,
   cwd: string,
   requested: string | undefined,
   prefix: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  opts?: { readonly forceNew?: boolean; readonly allowFallback?: boolean }
 ): Promise<{ branch: string; created: boolean }> {
   const checkedOut = parseCheckedOutBranches(await git.run(['worktree', 'list', '--porcelain'], { cwd, signal }))
   const exists = (branch: string) =>
@@ -204,7 +236,26 @@ async function chooseBranch(
   if (!(await git.succeeds(['check-ref-format', '--branch', requested], { cwd, signal }))) {
     throw new Error(`Invalid branch name: ${requested}`)
   }
-  if (checkedOut.has(requested)) throw new Error(`Branch ${requested} is already checked out in another worktree`)
+  const pickUniqueFallback = async () => {
+    let candidate = `${requested}-${randomBytes(3).toString('hex')}`
+    while (checkedOut.has(candidate) || (await exists(candidate))) {
+      candidate = `${requested}-${randomBytes(3).toString('hex')}`
+    }
+    return { branch: candidate, created: true }
+  }
+  if (opts?.forceNew) {
+    if (!checkedOut.has(requested) && !(await exists(requested))) {
+      return { branch: requested, created: true }
+    }
+    if (!opts.allowFallback) {
+      throw new Error(`Branch ${requested} is unavailable for a new worktree`)
+    }
+    return pickUniqueFallback()
+  }
+  if (checkedOut.has(requested)) {
+    if (opts?.allowFallback) return pickUniqueFallback()
+    throw new Error(`Branch ${requested} is already checked out in another worktree`)
+  }
   return { branch: requested, created: !(await exists(requested)) }
 }
 

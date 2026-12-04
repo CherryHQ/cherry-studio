@@ -47,6 +47,7 @@
   "worktree.options.select_base": "Seleccionar referencia base",
   "worktree.options.showing_refs": "Mostrando {{shown}} de {{total}} referencias",
   "worktree.progress.creating": "Creando worktree…",
+  "worktree.progress.fetching": "Obteniendo rama remota…",
   "worktree.ref.current": "Actual",
   "worktree.ref.default": "Predeterminada",
   "worktree.ref.local": "Locales",

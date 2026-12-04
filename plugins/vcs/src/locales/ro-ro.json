@@ -47,6 +47,7 @@
   "worktree.options.select_base": "Selectează referința de bază",
   "worktree.options.showing_refs": "Se afișează {{shown}} din {{total}} referințe",
   "worktree.progress.creating": "Se creează worktree…",
+  "worktree.progress.fetching": "Se preia ramura la distanță…",
   "worktree.ref.current": "Curentă",
   "worktree.ref.default": "Implicită",
   "worktree.ref.local": "Locale",
