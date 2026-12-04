@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
@@ -164,8 +165,14 @@ describe('lifecycle', () => {
 })
 
 it('counts all GGUF shards and the projector when reporting weight size for the settings cards', async () => {
-  const models = await localModelService.listModels()
+  const { models } = await localModelService.listModels()
   expect(models.find(({ id }) => id === 'qwen3.8-flash-next-iq4_nl')?.weightBytes).toBe(102_048_909_152 + 616_703_104)
+})
+
+it('reports the machine the fit ratings were computed for, falling back to CPU without an accelerator', async () => {
+  const { host } = await localModelService.listModels()
+  expect(host.totalBytes).toBe(os.totalmem())
+  expect(host.backend).toBe(process.platform === 'darwin' ? 'metal' : 'cpu')
 })
 
 describe('status snapshots', () => {
