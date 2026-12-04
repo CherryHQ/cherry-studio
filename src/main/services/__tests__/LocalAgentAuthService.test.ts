@@ -3,12 +3,17 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { safeStorage } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import type { RuntimeLoginHost } from '@cherrystudio/agent-runtime'
 import { cursorLoginMethod } from '@cherrystudio/agent-runtime-cursor/cli'
+import { agentProviderAuthorizationTable } from '@data/db/schemas/agentProvider'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 const mocks = vi.hoisted(() => ({
@@ -21,15 +26,21 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@cherrystudio/agent-runtime-cursor', () => ({
-  bindCursorAccount: () => ({
+  bindCursorAccount: (env: Record<string, string>) => ({
     authenticate: mocks.authenticateCursor,
     readAccount: mocks.readCursorAccount,
-    readSubscriptionUsage: mocks.readCursorQuota
+    readSubscriptionUsage: (signal: AbortSignal) => mocks.readCursorQuota(env, signal)
   })
 }))
 
 vi.mock('electron', () => ({
-  shell: { openExternal: mocks.openExternal }
+  shell: { openExternal: mocks.openExternal },
+  safeStorage: {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'keychain',
+    encryptString: (value: string) => Buffer.from(value).reverse(),
+    decryptString: (value: Buffer) => Buffer.from(value).reverse().toString()
+  }
 }))
 
 vi.mock('@application', async () => {
@@ -44,9 +55,10 @@ vi.mock('../codeCli/localAgentCli', () => ({
 }))
 
 import { LocalAgentAuthService } from '../LocalAgentAuthService'
+import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '../localAgentCredentials'
 
 describe('LocalAgentAuthService', () => {
-  setupTestDatabase()
+  const database = setupTestDatabase()
   const service = new LocalAgentAuthService()
   let tmpDir: string
 
@@ -62,6 +74,7 @@ describe('LocalAgentAuthService', () => {
   })
 
   afterEach(async () => {
+    MockApplicationUtils.resetServices()
     await fs.rm(tmpDir, { recursive: true, force: true })
   })
 
@@ -129,13 +142,104 @@ describe('LocalAgentAuthService', () => {
     finish.resolve()
     await signingIn
 
+    expect(agentProviderService.getBinding(agent.id)?.providerId).not.toBe(agent.localRuntime!.providerId)
     expect(agentService.getAgent(agent.id)?.localRuntime).toMatchObject({
-      providerId: agent.localRuntime!.providerId,
       presetId: 'cursor',
       env: { PAGER: 'cat' },
       nativeModel: 'new-model',
       account: { methodId: cursorLoginMethod.id, accountId: 'personal' }
     })
+  })
+
+  it.each([undefined, null])(
+    'advances the same connection snapshot after a CLI login (prior envelope %s)',
+    async (encryptedEnv) => {
+      const config: LocalAgentConfiguration = { presetId: 'cursor', enabled: true, args: [], env: {} }
+      const agent = agentService.createAgentWithId('existing-login', {
+        name: 'Cursor',
+        type: 'local',
+        model: null,
+        localRuntime: {
+          ...config,
+          account: { methodId: cursorLoginMethod.id, accountId: 'personal' },
+          encryptedEnv
+        }
+      })
+      const before = agentProviderService.getBinding(agent.id)!
+      mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'personal' } })
+      await service.authenticate('confirmed-login', config, cursorLoginMethod.id, undefined, null, agent.id)
+      const after = agentProviderService.getBinding(agent.id)!
+      expect(after.providerId).toBe(before.providerId)
+      expect(after.providerUpdatedAt).toBeGreaterThan(before.providerUpdatedAt!)
+      expect(database.db.select().from(agentProviderAuthorizationTable).all()).toEqual([])
+      expect(after.encryptedEnv).toBeUndefined()
+      expect(resolveLocalAgentCredentials(after).env).toEqual({})
+    }
+  )
+
+  it('restores a cleared Command Code connection only when explicitly confirmed with a signed-in CLI', async () => {
+    const config: LocalAgentConfiguration = { presetId: 'command-code', enabled: true, args: [], env: {} }
+    const agent = agentService.createAgentWithId('terminal-login', {
+      name: 'Command Code',
+      type: 'local',
+      model: null,
+      localRuntime: { ...config, encryptedEnv: null }
+    })
+    const providerId = agent.localRuntime!.providerId
+    const helper = path.join(tmpDir, 'status.cjs')
+    const shim = path.join(tmpDir, process.platform === 'win32' ? 'status.cmd' : 'status.sh')
+    await fs.writeFile(
+      shim,
+      process.platform === 'win32'
+        ? `@echo off\r\n"${process.execPath}" "${helper}" %*\r\n`
+        : `#!/bin/sh\nexec "${process.execPath}" "${helper}" "$@"\n`,
+      { mode: 0o755 }
+    )
+    mocks.resolveLocalAgentCli.mockResolvedValue({ executable: shim, source: 'system', env: { ...process.env } })
+    await fs.writeFile(helper, 'process.stdout.write(JSON.stringify({ authenticated: false })); process.exitCode = 1')
+    expect(await service.confirmCliLogin(agent.id, providerId)).toBe(false)
+    expect(agentProviderService.getBinding(agent.id)?.encryptedEnv).toBeNull()
+
+    await fs.writeFile(helper, 'process.stdout.write(JSON.stringify({ authenticated: true }))')
+    const storage = vi.spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(false)
+    try {
+      expect(await service.confirmCliLogin(agent.id, 'previous-provider')).toBe(false)
+      expect(agentProviderService.getBinding(agent.id)?.encryptedEnv).toBeNull()
+      expect(await service.confirmCliLogin(agent.id, providerId)).toBe(true)
+    } finally {
+      storage.mockRestore()
+    }
+    expect(agentProviderService.getBinding(agent.id)?.providerId).toBe(providerId)
+    expect(database.db.select().from(agentProviderAuthorizationTable).all()).toEqual([])
+  })
+
+  it('rejects a pending login if another binding rotates authorization for the same provider', async () => {
+    const config: LocalAgentConfiguration = { presetId: 'cursor', enabled: true, args: [], env: {} }
+    const first = agentService.createAgentWithId('pending-login', {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: config
+    })
+    const second = agentService.createAgentWithId('sharing-login', {
+      name: 'Shared',
+      type: 'local',
+      model: null,
+      localRuntime: { providerId: first.localRuntime!.providerId }
+    })
+    const started = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    mocks.authenticateCursor.mockImplementationOnce(() => {
+      started.resolve()
+      return finish.promise
+    })
+    const login = service.authenticate('pending-login', config, cursorLoginMethod.id, undefined, null, first.id)
+    await started.promise
+    const { encryptedEnv } = protectLocalAgentEnvironment({ env: { CURSOR_API_KEY: 'rotated' } }, second.id)
+    agentService.updateAgent(second.id, {}, { encryptedLocalEnv: encryptedEnv })
+    finish.resolve()
+    await expect(login).rejects.toThrow('Local agent connection changed during sign-in')
+    expect(agentProviderService.getBinding(first.id)?.encryptedEnv).toBe(encryptedEnv)
   })
 
   it('rejects the login write if the Agent now uses a different provider', async () => {
@@ -187,6 +291,51 @@ describe('LocalAgentAuthService', () => {
     finish.resolve()
 
     await expect(reading).resolves.toMatchObject({ status: expected })
+  })
+
+  it('reads current authorization for an open session and discards quota if authorization is cleared', async () => {
+    const { encryptedEnv, ...settings } = protectLocalAgentEnvironment({
+      presetId: 'cursor' as const,
+      enabled: true,
+      env: { CURSOR_API_KEY: 'prior-key' }
+    })
+    const agent = agentService.createAgentWithId('session-quota', {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: { ...settings, encryptedEnv }
+    })
+    const session = agentSessionService.create({ agentId: agent.id, name: 'Quota', workspace: { type: 'system' } })
+    const live = resolveLocalAgentCredentials(agentProviderService.getBinding(agent.id)!)
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      getConnectedLocalRuntime: () => live,
+      getLocalSessionView: () => ({ info: { activeModel: { id: 'selected-in-session' } } })
+    })
+
+    const rotation = protectLocalAgentEnvironment({ env: { CURSOR_API_KEY: 'rotated-key' } }, agent.id)
+    agentService.updateAgent(agent.id, {}, { encryptedLocalEnv: rotation.encryptedEnv })
+    mocks.readCursorQuota.mockImplementation((env: Record<string, string>) =>
+      Promise.resolve(
+        env.CURSOR_API_KEY === 'rotated-key'
+          ? { status: 'available', readAt: 1, windows: [] }
+          : { status: 'unavailable' }
+      )
+    )
+    await expect(service.readSubscriptionUsage(agent.id, session.id)).resolves.toMatchObject({ status: 'available' })
+
+    const started = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    mocks.readCursorQuota.mockImplementationOnce(async () => {
+      started.resolve()
+      await finish.promise
+      return { status: 'available', readAt: 1, windows: [] }
+    })
+    const reading = service.readSubscriptionUsage(agent.id, session.id)
+    await started.promise
+    agentService.updateAgent(agent.id, {}, { encryptedLocalEnv: null })
+    finish.resolve()
+    await expect(reading).resolves.toEqual({ status: 'unavailable' })
+    await expect(service.readSubscriptionUsage(agent.id, session.id)).resolves.toEqual({ status: 'unavailable' })
   })
 
   it('discards subscription quota if the bound account changes while the request is in flight', async () => {

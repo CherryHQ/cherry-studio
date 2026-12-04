@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ToastViewport } from '@cherrystudio/ui/components/primitives/toast'
 import { ipcApi } from '@renderer/ipc'
-import { LocalAgentConfigurationSchema } from '@shared/ai/localAgent'
+import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 
 import { LocalAgentLogin, clearLocalAgentAuthStatusCache } from '../LocalAgentLogin'
 
@@ -14,7 +14,7 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: {
     request: vi.fn((route, ...args) =>
       route === 'ai.local_agents.read_account'
-        ? statusRequest(LocalAgentConfigurationSchema.parse(args[0]))
+        ? statusRequest(aiRequestSchemas['ai.local_agents.read_account'].input.parse(args[0]))
         : request(...args)
     )
   },
@@ -44,6 +44,23 @@ const checked = {
 }
 
 describe('Cursor sign-in', () => {
+  it('offers sign-in after Cherry credentials are cleared even when the CLI reports a signed-in account', async () => {
+    statusRequest.mockResolvedValue({ status: 'signed-in', account: { displayName: 'CLI account' } })
+    const runtime = { ...config, presetId: 'cursor' as const, providerId: 'connection' }
+    const loginProps = { ...props, config: runtime, authMethods: [] }
+    const { rerender } = render(<LocalAgentLogin {...loginProps} agent={{ id: 'agent', localRuntime: runtime }} />)
+    expect(await screen.findByRole('button', { name: '已登录' })).toBeVisible()
+
+    rerender(
+      <LocalAgentLogin
+        {...loginProps}
+        agent={{ id: 'agent', localRuntime: { ...runtime, authorizationStatus: 'cleared' } }}
+      />
+    )
+    expect(screen.getByRole('button', { name: '登录' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: '已登录' })).not.toBeInTheDocument()
+  })
+
   it('keeps the key masked and saves it only after verification succeeds', async () => {
     statusRequest.mockResolvedValue({ status: 'signed-out' })
     const account = { methodId: 'cursor_api_key', accountId: 'validated-account' }
@@ -471,6 +488,38 @@ describe('external authentication', () => {
     expect(onAuthenticated).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: /已登录/ })).not.toBeInTheDocument()
     expect(request).not.toHaveBeenCalled()
+  })
+
+  it('requires explicit confirmation after opening the terminal for a cleared Command Code connection', async () => {
+    statusRequest.mockResolvedValue({ status: 'signed-in' })
+    request.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const runtime = { ...config, presetId: 'command-code' as const, providerId: 'connection' }
+    const onAuthenticated = vi.fn()
+    render(
+      <LocalAgentLogin
+        {...props}
+        config={runtime}
+        agent={{ id: 'agent', localRuntime: { ...runtime, authorizationStatus: 'cleared' } }}
+        authMethods={[]}
+        onTerminalLogin={async () => {}}
+        onAuthenticated={onAuthenticated}
+      />
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: '登录' }))
+    await userEvent.click(screen.getByRole('button', { name: '改用终端登录' }))
+    const confirm = screen.getByRole('button', { name: '确认 CLI 登录' })
+    expect(confirm).toBeEnabled()
+    expect(onAuthenticated).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+
+    await userEvent.click(confirm)
+    expect(await screen.findByRole('alert')).toHaveTextContent('需要登录或配置')
+    expect(onAuthenticated).not.toHaveBeenCalled()
+
+    await userEvent.click(confirm)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(onAuthenticated).toHaveBeenCalledWith(runtime)
   })
 
   it('shows a terminal launch failure without persisting credentials', async () => {

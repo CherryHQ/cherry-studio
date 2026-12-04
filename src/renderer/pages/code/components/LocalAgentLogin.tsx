@@ -145,9 +145,11 @@ export function LocalAgentLogin({
   }>()
   const authFailed = !!authenticationError && classifyLocalAgentError(authenticationError).kind === 'authentication'
   const canReadAccount = account?.canReadAccount || !!preset?.accountProbe
+  const clearedProvider = agent?.localRuntime?.authorizationStatus === 'cleared' ? agent.localRuntime : undefined
+  const canConfirmCliLogin = Boolean(clearedProvider && canReadAccount && onTerminalLogin)
   const currentAccount = accountRead?.signature === signature ? accountRead.result : cachedAccounts.get(signature)
   const status = authFailed && !canReadAccount ? 'signed-out' : (currentAccount?.status ?? 'unknown')
-  const signedIn = status === 'signed-in'
+  const signedIn = !clearedProvider && status === 'signed-in'
   const identity = signedIn && currentAccount?.status === 'signed-in' ? currentAccount.account : undefined
   const accountLabel = identity?.email || identity?.displayName || identity?.id
   const needsLogin = !signedIn
@@ -421,13 +423,42 @@ export function LocalAgentLogin({
       await onTerminalLogin?.(providerLogin && provider.trim() ? provider.trim() : undefined)
       if (generation.current === current) {
         setMethod(undefined)
-        setOpen(false)
+        setOpen(canConfirmCliLogin)
       }
     } catch (failure) {
       if (generation.current === current) {
         showError(failure)
         setOpen(true)
       }
+    } finally {
+      if (generation.current === current) setBusy(false)
+    }
+  }
+
+  const confirmCliLogin = async () => {
+    if (!agent || !clearedProvider) return
+    const current = ++generation.current
+    activeFlowKind.current = 'cli'
+    setBusy(true)
+    setError(undefined)
+    try {
+      const confirmed = await ipcApi.request('ai.local_agents.confirm_cli_login', {
+        agentId: agent.id,
+        providerId: clearedProvider.providerId
+      })
+      if (generation.current !== current) return
+      if (!confirmed) {
+        setError(t('local_agents.login_required'))
+        return
+      }
+      await onAuthenticated(config)
+      if (generation.current === current) {
+        cachedAccounts.delete(signature)
+        setAccountRead(undefined)
+        setOpen(false)
+      }
+    } catch (failure) {
+      if (generation.current === current) showError(failure)
     } finally {
       if (generation.current === current) setBusy(false)
     }
@@ -473,7 +504,7 @@ export function LocalAgentLogin({
     ) : null
   }
   const triggerLogin = () => {
-    if (!canAuthenticate && onTerminalLogin && !onConfigureCredentials) void terminalLogin()
+    if (!canAuthenticate && onTerminalLogin && !onConfigureCredentials && !canConfirmCliLogin) void terminalLogin()
     else if (!canAuthenticate && !onTerminalLogin && onConfigureCredentials) onConfigureCredentials()
     else if (
       needsLogin &&
@@ -815,6 +846,11 @@ export function LocalAgentLogin({
                 onClick={() => void terminalLogin()}>
                 <Terminal className="size-3.5" />
                 {t('local_agents.auth_terminal_fallback')}
+              </Button>
+            )}
+            {canConfirmCliLogin && !method && (
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => void confirmCliLogin()}>
+                {t('local_agents.auth_confirm_cli_login')}
               </Button>
             )}
             <Button

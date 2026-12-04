@@ -14,7 +14,6 @@ export const agentProviderTable = sqliteTable(
     executable: text(),
     args: text({ mode: 'json' }).$type<LocalAgentConfiguration['args']>(),
     env: text({ mode: 'json' }).$type<LocalAgentConfiguration['env']>(),
-    encryptedEnv: text(),
     account: text({ mode: 'json' }).$type<LocalAgentAccount>(),
     ...createUpdateTimestamps
   },
@@ -22,6 +21,14 @@ export const agentProviderTable = sqliteTable(
     check('agent_provider_launch_target_check', sql`${table.presetId} IS NOT NULL OR ${table.executable} IS NOT NULL`)
   ]
 )
+
+export const agentProviderAuthorizationTable = sqliteTable('agent_provider_authorization', {
+  providerId: text()
+    .primaryKey()
+    .notNull()
+    .references(() => agentProviderTable.id, { onDelete: 'cascade' }),
+  encryptedEnv: text()
+})
 
 export const agentProviderBindingTable = sqliteTable(
   'agent_provider_binding',

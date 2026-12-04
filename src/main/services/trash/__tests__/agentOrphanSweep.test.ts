@@ -8,9 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vite
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentProviderAuthorizationTable, agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { PiRuntimeDriver } from '@main/ai/runtime/pi/PiRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentSessionRuntimeDriver } from '@main/ai/runtime/types'
@@ -121,6 +126,86 @@ describe('sweepAgentOrphans', () => {
   async function seedWorkspace(id: string, workspacePath: string) {
     await dbh.db.insert(agentWorkspaceTable).values({ id, name: id, path: workspacePath, orderKey: 'a0' })
   }
+
+  it('clears authorization after the last binding leaves and keeps the historical connection through session trash', async () => {
+    const first = agentService.createAgentWithId(AGENT_LIVE, {
+      type: 'local',
+      name: 'First',
+      model: null,
+      localRuntime: { presetId: 'codex', enabled: true, encryptedEnv: 'sealed-authorization' }
+    })
+    const providerId = first.localRuntime!.providerId
+    const second = agentService.createAgentWithId(AGENT_TRASHED, {
+      type: 'local',
+      name: 'Second',
+      model: null,
+      localRuntime: { providerId, enabled: true }
+    })
+    await seedWorkspace('shared-workspace', path.join(root, 'shared-workspace'))
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'history',
+        name: 'History',
+        agentId: first.id,
+        workspaceId: 'shared-workspace',
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db
+      .insert(agentSessionContextTable)
+      .values({
+        id: 'existing-context',
+        sessionId: 'history',
+        runtimeKind: 'local',
+        localProviderId: providerId,
+        nativeThreadId: 'native-thread',
+        status: 'active'
+      })
+      .run()
+    insertAgentSessionMessages(dbh.db, {
+      id: 'history-message',
+      sessionId: 'history',
+      contextId: 'existing-context',
+      role: 'assistant',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'Keep this' }] }
+    })
+
+    agentService.deleteAgent(first.id)
+    agentService.deleteAgent(first.id, { permanent: true })
+    await sweepAgentOrphans()
+    expect(agentProviderService.getBinding(second.id)?.encryptedEnv).toBe('sealed-authorization')
+
+    agentService.updateAgent(second.id, { localRuntime: { executableOverride: '/new/codex' } })
+    expect(agentProviderService.getProviderConfiguration(providerId)?.encryptedEnv).toBeNull()
+    expect(agentSessionMessageService.getSessionMessage('history', 'history-message').data.parts).toEqual([
+      { type: 'text', text: 'Keep this' }
+    ])
+    agentSessionService.delete('history')
+    await sweepAgentOrphans()
+    expect(agentProviderService.getProviderConfiguration(providerId)?.encryptedEnv).toBeNull()
+    expect(dbh.db.select().from(agentSessionContextTable).get()?.nativeThreadId).toBe('native-thread')
+
+    agentSessionService.delete('history', { permanent: true })
+    expect(agentProviderService.getProviderConfiguration(providerId)).toBeDefined()
+    for (let run = 0; run < 2; run++) {
+      await sweepAgentOrphans()
+      expect(agentProviderService.getProviderConfiguration(providerId)).toBeUndefined()
+      expect(dbh.db.select().from(agentProviderAuthorizationTable).all()).toEqual([])
+    }
+  })
+
+  it('defers database provider reclamation while a restore is staged', async () => {
+    const { id } = dbh.db.insert(agentProviderTable).values({ presetId: 'codex' }).returning().get()
+    dbh.db.insert(agentProviderAuthorizationTable).values({ providerId: id, encryptedEnv: 'sealed' }).run()
+    restoreJournalMock.hasPendingRestore.mockReturnValue(true)
+    await sweepAgentOrphans()
+    expect(agentProviderService.getProviderConfiguration(id)?.encryptedEnv).toBe('sealed')
+    restoreJournalMock.hasPendingRestore.mockReturnValue(false)
+    await sweepAgentOrphans()
+    expect(agentProviderService.getProviderConfiguration(id)).toBeUndefined()
+  })
 
   it('never touches the runtime roots that sit beside the per-agent dirs', async () => {
     for (const name of ['.claude', '.pi', '.dsh', 'system']) {

@@ -650,7 +650,7 @@ export function LocalAgentDetails({
       }
     : { presetId: preset?.id, enabled: false, args: [], env: {} }
   const [busyAction, setBusyAction] = useState<
-    'save' | 'check' | 'toggle' | 'uninstall' | 'confirm-uninstall' | 'model' | 'terminal'
+    'save' | 'check' | 'toggle' | 'uninstall' | 'confirm-uninstall' | 'model' | 'terminal' | 'clear-authorization'
   >()
   const missing = missingChatExecutable(detection, initial)
   const protocol = getLocalAgentProtocol(initial.presetId)
@@ -841,6 +841,29 @@ export function LocalAgentDetails({
         ]
           .filter(Boolean)
           .join('\n')
+  const clearAuthorization = async () => {
+    if (!agent?.localRuntime || busy) return
+    setBusyAction('clear-authorization')
+    try {
+      if (
+        !(await popup.confirm({
+          title: t('local_agents.clear_authorization'),
+          content: t('local_agents.clear_authorization_confirm'),
+          okText: t('common.clear'),
+          okButtonProps: { danger: true }
+        }))
+      )
+        return
+
+      await ipcApi.request('ai.local_agents.clear_authorization', { providerId: agent.localRuntime.providerId })
+      setConnection(undefined)
+      clearResult()
+    } catch (error) {
+      showError(error)
+    } finally {
+      setBusyAction(undefined)
+    }
+  }
   const loadModels = async () => {
     if (busy) return
     clearResult()
@@ -1293,6 +1316,22 @@ export function LocalAgentDetails({
                 </InputGroup>
               )}
               <div className="flex flex-wrap items-center gap-2 empty:hidden">
+                {agent?.localRuntime?.authorizationStatus === 'cleared' && (
+                  <Badge variant="secondary" role="status">
+                    {t('local_agents.login_required')}
+                  </Badge>
+                )}
+                {!archived && agent?.localRuntime?.authorizationStatus === 'saved' && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 shrink-0 rounded-lg border-border-subtle text-xs shadow-none"
+                    disabled={busy}
+                    onClick={() => void clearAuthorization()}>
+                    {t('local_agents.clear_authorization')}
+                  </Button>
+                )}
                 {installationUnknown && detectionStatus === 'unknown' && onRetryDetection && (
                   <Button type="button" variant="outline" size="sm" onClick={onRetryDetection}>
                     {t('common.retry')}

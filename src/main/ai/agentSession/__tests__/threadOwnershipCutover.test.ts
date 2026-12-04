@@ -24,6 +24,7 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
@@ -926,7 +927,8 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
         providerId: 'prov-codex',
         model: { kind: 'native-default' },
         env: {},
-        encryptedEnv: null,
+        encryptedEnv: undefined,
+        providerUpdatedAt: agentProviderService.getBinding('ag-loc')?.providerUpdatedAt,
         handoffCutoffMessageId: a1.id,
         supersedesPriorSessionContexts: true
       },
@@ -969,7 +971,8 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
         providerId: 'prov-cursor',
         model: { kind: 'native-default' },
         env: {},
-        encryptedEnv: null,
+        encryptedEnv: undefined,
+        providerUpdatedAt: agentProviderService.getBinding('ag-loc')?.providerUpdatedAt,
         handoffCutoffMessageId: a2.id,
         supersedesPriorSessionContexts: true
       },
