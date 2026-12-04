@@ -471,7 +471,8 @@ export const githubRpcContract = {
           filter: AccountPrFilterSchema.optional(),
           state: AccountPrStateFilterSchema.optional(),
           sort: AccountPrSortSchema.optional(),
-          limit: z.number().int().min(1).max(50).optional()
+          limit: z.number().int().min(1).max(50).optional(),
+          force: z.boolean().optional()
         })
       )
       .output(AccountPullRequestInboxSchema),
@@ -480,7 +481,8 @@ export const githubRpcContract = {
         z.object({
           owner: z.string().min(1),
           repo: z.string().min(1),
-          number: z.number().int().positive()
+          number: z.number().int().positive(),
+          force: z.boolean().optional()
         })
       )
       .output(AccountPullRequestDetailSchema.nullable()),
@@ -493,7 +495,8 @@ export const githubRpcContract = {
           commitOid: z
             .string()
             .regex(/^[0-9a-f]{7,40}$/i)
-            .optional()
+            .optional(),
+          force: z.boolean().optional()
         })
       )
       .output(
@@ -553,6 +556,26 @@ export const githubRpcContract = {
           headRefName: z.string().optional()
         })
       )
+      .output(z.object({ ok: z.boolean() })),
+    setDraft: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive(),
+          draft: z.boolean()
+        })
+      )
+      .output(z.object({ ok: z.boolean() })),
+    setState: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive(),
+          state: z.enum(['OPEN', 'CLOSED'])
+        })
+      )
       .output(z.object({ ok: z.boolean() }))
   },
   issues: {
@@ -565,7 +588,8 @@ export const githubRpcContract = {
           state: AccountIssueStateFilterSchema.optional(),
           sort: AccountIssueSortSchema.optional(),
           label: z.string().optional(),
-          limit: z.number().int().min(1).max(50).optional()
+          limit: z.number().int().min(1).max(50).optional(),
+          force: z.boolean().optional()
         })
       )
       .output(AccountIssueListSchema),
@@ -574,7 +598,8 @@ export const githubRpcContract = {
         z.object({
           owner: z.string().min(1),
           repo: z.string().min(1),
-          number: z.number().int().positive()
+          number: z.number().int().positive(),
+          force: z.boolean().optional()
         })
       )
       .output(AccountIssueDetailSchema.nullable()),
