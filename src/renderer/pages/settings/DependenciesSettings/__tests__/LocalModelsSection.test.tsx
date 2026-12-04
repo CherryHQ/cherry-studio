@@ -49,8 +49,11 @@ vi.mock('react-i18next', () => ({
 const EMBEDDING = 'qwen3-embedding-0.6b'
 const OCR = 'pp-ocrv6-medium'
 
+const HOST = { cpu: 'Apple M5', totalBytes: 24 * 1024 ** 3, availableBytes: 17 * 1024 ** 3, backend: 'metal' }
+
 /** What the registry reports as installable; the cards are rendered from it. */
 const LISTED_MODELS = {
+  host: HOST,
   models: [
     { id: EMBEDDING, capability: 'embedding' },
     { id: OCR, capability: 'ocr' }
@@ -67,6 +70,12 @@ function mockRoutes(handler: (route: string, input?: { id: string }) => unknown)
 /** The embedding card is the first of the two rendered list items. */
 const embeddingCard = () => screen.getAllByRole('listitem')[0]
 
+const cardNamed = (name: string) => screen.getAllByRole('listitem').find((item) => within(item).queryByText(name))!
+
+async function openMachinePopover(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: /settings\.dependencies\.localModels\.machine\.label/ }))
+}
+
 describe('LocalModelsSection', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -75,13 +84,18 @@ describe('LocalModelsSection', () => {
   })
 
   it('links model sources without mixing system speech resources into local models', async () => {
+    const user = userEvent.setup()
     mockRoutes(() => ({ supported: false }))
     render(<LocalModelsSection />)
-    expect(await screen.findByRole('link', { name: 'onnx-community/Qwen3-Embedding-0.6B-ONNX' })).toHaveAttribute(
-      'href',
-      'https://huggingface.co/onnx-community/Qwen3-Embedding-0.6B-ONNX'
+    await screen.findAllByRole('listitem')
+    await user.click(
+      within(cardNamed('settings.dependencies.localModels.ocr.name')).getByRole('button', { name: /common\.more/ })
     )
-    expect(screen.getAllByRole('link')).toHaveLength(3)
+    const sources = await screen.findAllByRole('menuitem', { name: /PaddlePaddle\// })
+    expect(sources.map((item) => item.getAttribute('href'))).toEqual([
+      'https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx',
+      'https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx'
+    ])
     expect(mockRequest.mock.calls.every(([route]) => route.startsWith('local_model.'))).toBe(true)
     expect(screen.queryByText('settings.voice.resources.system')).not.toBeInTheDocument()
   })
@@ -106,7 +120,8 @@ describe('LocalModelsSection', () => {
     publishLocalModelStatus(id, { status: 'ready', percent: 100 })
     const user = userEvent.setup()
     render(<LocalModelsSection />)
-    await user.click(await screen.findByRole('button', { name: /common.settings/ }))
+    await user.click(await screen.findByRole('button', { name: /common\.more/ }))
+    await user.click(await screen.findByRole('menuitem', { name: 'common.settings' }))
     const dialog = within(await screen.findByRole('dialog'))
     const context = await dialog.findByRole('spinbutton', { name: 'models.detail.context_window' })
     expect(dialog.getAllByRole('slider')).toHaveLength(6)
@@ -174,6 +189,7 @@ describe('LocalModelsSection', () => {
     })
 
     render(<LocalModelsSection />)
+    await openMachinePopover(user)
 
     const acceleration = await screen.findByRole('switch', {
       name: /settings\.dependencies\.localModels\.acceleration\.label/
@@ -194,6 +210,8 @@ describe('LocalModelsSection', () => {
     render(<LocalModelsSection />)
 
     await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.get_acceleration_capability'))
+    await openMachinePopover(userEvent.setup())
+    expect(await screen.findByText('Apple M5')).toBeInTheDocument()
     expect(
       screen.queryByRole('switch', { name: /settings\.dependencies\.localModels\.acceleration\.label/ })
     ).not.toBeInTheDocument()
@@ -212,6 +230,7 @@ describe('LocalModelsSection', () => {
     await waitFor(() =>
       expect(warnSpy).toHaveBeenCalledWith('Failed to detect local inference hardware acceleration', error)
     )
+    await openMachinePopover(userEvent.setup())
     expect(
       screen.queryByRole('switch', { name: /settings\.dependencies\.localModels\.acceleration\.label/ })
     ).not.toBeInTheDocument()
@@ -236,14 +255,14 @@ describe('LocalModelsSection', () => {
 
     await user.click(within(embeddingCard()).getByText('settings.dependencies.localModels.download'))
     act(() => publishLocalModelStatus(EMBEDDING, { status: 'downloading', percent: 0 }))
-    await waitFor(() =>
-      expect(within(embeddingCard()).getByText('settings.dependencies.localModels.cancel')).toBeInTheDocument()
-    )
+    const cancel = await within(embeddingCard()).findByRole('button', {
+      name: 'settings.dependencies.localModels.cancel'
+    })
 
     act(() => publishLocalModelStatus(EMBEDDING, { status: 'downloading', percent: 45 }))
     expect(within(embeddingCard()).getByText('45%')).toBeInTheDocument()
 
-    await user.click(within(embeddingCard()).getByText('settings.dependencies.localModels.cancel'))
+    await user.click(cancel)
     await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.cancel', { id: EMBEDDING }))
     act(() => publishLocalModelStatus(EMBEDDING, { status: 'not_downloaded', percent: 0 }))
 
@@ -405,10 +424,13 @@ describe('LocalModelsSection', () => {
 
     render(<LocalModelsSection />)
 
-    expect(
-      await screen.findByRole('heading', { name: 'settings.dependencies.localModels.group.embedding' })
-    ).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'settings.dependencies.localModels.group.ocr' })).toBeInTheDocument()
+    const tabs = within(await screen.findByRole('radiogroup'))
+    expect(tabs.getByRole('radio', { name: /group\.embedding/ })).toBeInTheDocument()
+    expect(tabs.getByRole('radio', { name: /group\.ocr/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'settings.dependencies.localModels.group.support' })).toBeInTheDocument()
+    // A chat model this platform cannot run is tucked away, not offered as a download.
+    expect(screen.queryByText('settings.dependencies.localModels.fit.not_recommended')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.showIncompatible' }))
     expect(await screen.findByText('settings.dependencies.localModels.fit.not_recommended')).toBeInTheDocument()
   })
 
@@ -468,12 +490,83 @@ describe('LocalModelsSection', () => {
 
     render(<LocalModelsSection />)
 
-    const [embedding, chatCard] = await screen.findAllByRole('listitem')
+    await screen.findAllByRole('listitem')
+    const chatCard = cardNamed('Qwen3.5 9B')
+    const embedding = cardNamed('settings.dependencies.localModels.embedding.name')
     expect(within(chatCard).getByText('settings.dependencies.localModels.fit.runnable')).toBeInTheDocument()
     expect(
       within(chatCard).getByText('settings.dependencies.localModels.summary.qwen3.5-9b-q4_k_m')
     ).toBeInTheDocument()
     expect(within(embedding).queryByText(/settings\.dependencies\.localModels\.fit\./)).not.toBeInTheDocument()
+  })
+
+  it('hides chat models that exceed this machine until asked, but always finds them by search', async () => {
+    const user = userEvent.setup()
+    const fits = 'qwen3.5-4b-q4_k_m'
+    const tooLarge = 'qwen3.8-flash-next-iq4_nl'
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? {
+            host: HOST,
+            models: [
+              { id: fits, capability: 'llm', memory: { fit: 'recommended' } },
+              { id: tooLarge, capability: 'llm', memory: { fit: 'not_recommended' } }
+            ]
+          }
+        : undefined
+    )
+    render(<LocalModelsSection />)
+
+    await screen.findAllByRole('listitem')
+    expect(screen.queryByText('Qwen3.8-Flash-Next')).not.toBeInTheDocument()
+    expect(screen.getByText('settings.dependencies.localModels.hiddenIncompatible')).toBeInTheDocument()
+
+    await user.type(screen.getByRole('searchbox', { name: 'models.search.placeholder' }), 'flash')
+    expect(await screen.findByText('Qwen3.8-Flash-Next')).toBeInTheDocument()
+    expect(screen.queryByText('Qwen3.5 4B')).not.toBeInTheDocument()
+
+    await user.clear(screen.getByRole('searchbox', { name: 'models.search.placeholder' }))
+    await user.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.showIncompatible' }))
+    expect(
+      within(cardNamed('Qwen3.8-Flash-Next')).getByRole('button', {
+        name: 'settings.dependencies.localModels.download'
+      })
+    ).toBeDisabled()
+  })
+
+  it('narrows to downloaded models, which is where a full disk sends the user to free space', async () => {
+    const user = userEvent.setup()
+    publishLocalModelStatus(EMBEDDING, { status: 'ready', percent: 100 })
+    publishLocalModelStatus(OCR, { status: 'error', percent: 0, errorCode: 'insufficient_disk' })
+    mockRoutes(() => undefined)
+    render(<LocalModelsSection />)
+
+    await screen.findAllByRole('listitem')
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+    await user.click(
+      within(cardNamed('settings.dependencies.localModels.ocr.name')).getByRole('button', {
+        name: 'settings.dependencies.localModels.freeSpace'
+      })
+    )
+
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1))
+    expect(
+      within(screen.getByRole('listitem')).getByText('settings.dependencies.localModels.embedding.name')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'settings.dependencies.localModels.filter.downloaded' })
+    ).toBeInTheDocument()
+  })
+
+  it('shows the machine the fit ratings were computed for', async () => {
+    mockRoutes(() => ({ supported: false }))
+    render(<LocalModelsSection />)
+    await openMachinePopover(userEvent.setup())
+
+    const popover = within(await screen.findByRole('dialog'))
+    expect(popover.getByText('Apple M5')).toBeInTheDocument()
+    expect(popover.getByText('Metal')).toBeInTheDocument()
+    expect(popover.getByText('settings.dependencies.localModels.machine.memoryValue')).toBeInTheDocument()
   })
 
   it('hides unsupported model downloads while retaining the supported ASR card', async () => {
