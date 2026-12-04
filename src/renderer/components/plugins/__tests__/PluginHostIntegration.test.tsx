@@ -18,6 +18,7 @@ import {
 } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentRightPanelSlot,
+  agentSessionDetailsSlot,
   agentSessionHeaderSlot,
   AgentSessionPluginProvider,
   type AgentSessionScope,
@@ -29,6 +30,7 @@ import { useCommandContextSnapshot } from '@renderer/hooks/command'
 import { ipcApi } from '@renderer/ipc'
 import { attachPluginI18nBridge } from '@renderer/services/plugins/uiPluginRegistry'
 
+import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
 import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 import { usePluginRightPanelCapabilities } from '../usePluginRightPanelCapabilities'
@@ -477,6 +479,75 @@ describe('Renderer plugin host bridges', () => {
     expect(openRightPanel).toHaveBeenCalledWith('panel-a')
     expect(openFileInEditor).toHaveBeenCalledWith('src/app.ts', 42)
     expect(sendAgentPrompt).toHaveBeenCalledWith('Fix CI', { sessionId: 'sess-2' })
+    spy.mockRestore()
+  })
+
+  it('renders AgentSessionDetailsSlots sections with the session scope, hides crashing sections, and renders nothing without a scope', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const registry = new UiPluginRegistry()
+    const scope: AgentSessionScope = {
+      sessionId: 'sess-3',
+      workspaceId: 'ws-3',
+      workspacePath: '/workspace',
+      isStreaming: false
+    }
+
+    function ThrowingSection(): ReactNode {
+      throw new Error('details crash')
+    }
+
+    function WorkingSection({ scope: s }: { readonly scope: AgentSessionScope }): ReactNode {
+      return <span data-testid="details-scope-workspace">{s.workspacePath}</span>
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.crash-details',
+        setup(ctx) {
+          ctx.slots.register(agentSessionDetailsSlot, {
+            id: 'crash-details',
+            component: ThrowingSection
+          })
+        }
+      })
+    )
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.good-details',
+        setup(ctx) {
+          ctx.slots.register(agentSessionDetailsSlot, {
+            id: 'good-details',
+            component: WorkingSection
+          })
+        }
+      })
+    )
+
+    const { unmount } = render(
+      <CommandContextKeyProvider>
+        <CherryPluginUiHostProvider>
+          <AgentSessionPluginProvider scope={scope}>
+            <div data-testid="host-details-sibling">Host section</div>
+            <AgentSessionDetailsSlots registry={registry} />
+          </AgentSessionPluginProvider>
+        </CherryPluginUiHostProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(screen.getByTestId('details-scope-workspace')).toHaveTextContent('/workspace')
+    expect(screen.getByTestId('host-details-sibling')).toBeInTheDocument()
+    expect(screen.queryByText('details crash')).not.toBeInTheDocument()
+
+    unmount()
+    render(
+      <CommandContextKeyProvider>
+        <CherryPluginUiHostProvider>
+          <AgentSessionDetailsSlots registry={registry} />
+        </CherryPluginUiHostProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(screen.queryByTestId('details-scope-workspace')).not.toBeInTheDocument()
     spy.mockRestore()
   })
 })
