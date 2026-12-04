@@ -73,8 +73,9 @@ export class PluginRegistryService extends BaseService {
   private readonly activeCalls = new Map<string, ActiveRpcCall>()
 
   protected async onReady(): Promise<void> {
+    const disabledIds = this.readDisabledPluginIds()
     for (const mod of getBuiltinServerPlugins()) {
-      await this.registerPlugin(mod, { builtin: true, enabled: true })
+      await this.registerPlugin(mod, { builtin: true, enabled: !disabledIds.has(mod.id) })
     }
   }
 
@@ -132,11 +133,14 @@ export class PluginRegistryService extends BaseService {
     if (!record) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
+    await this.setPluginDisabled(pluginId, false)
     record.installState = 'installed-enabled'
     if (record.runtimeState !== 'active') {
       await this.activatePlugin(pluginId)
     }
-    return this.toSummary(record)
+    const summary = this.toSummary(record)
+    this.broadcastStateChanged(summary)
+    return summary
   }
 
   async disablePlugin(pluginId: string): Promise<PluginDescriptorSummary> {
@@ -144,9 +148,12 @@ export class PluginRegistryService extends BaseService {
     if (!record) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
+    await this.setPluginDisabled(pluginId, true)
     record.installState = 'installed-disabled'
     await this.deactivatePlugin(pluginId, 'disposed')
-    return this.toSummary(record)
+    const summary = this.toSummary(record)
+    this.broadcastStateChanged(summary)
+    return summary
   }
 
   clearPluginCache(pluginId: string): void {
@@ -156,6 +163,7 @@ export class PluginRegistryService extends BaseService {
     }
     record.memoryCache.clear()
     this.clearPersistedPluginCache(pluginId)
+    this.broadcastStorageCleared(pluginId, 'cache')
   }
 
   listPlugins(): PluginDescriptorSummary[] {
@@ -434,6 +442,33 @@ export class PluginRegistryService extends BaseService {
         this.clearPersistedPluginCache(pluginId)
       }
     }
+  }
+
+  private readDisabledPluginIds(): Set<string> {
+    try {
+      const ids = application.get('PreferenceService').get('feature.plugins.disabled_ids')
+      return new Set(Array.isArray(ids) ? ids : [])
+    } catch {
+      return new Set()
+    }
+  }
+
+  private async setPluginDisabled(pluginId: string, disabled: boolean): Promise<void> {
+    const prefService = application.get('PreferenceService')
+    const current = new Set(prefService.get('feature.plugins.disabled_ids') ?? [])
+    const changed = disabled ? !current.has(pluginId) : current.has(pluginId)
+    if (!changed) return
+    if (disabled) current.add(pluginId)
+    else current.delete(pluginId)
+    await prefService.set('feature.plugins.disabled_ids', [...current].sort())
+  }
+
+  private broadcastStateChanged(summary: PluginDescriptorSummary): void {
+    application.get('IpcApiService').broadcast('plugin.state_changed', summary)
+  }
+
+  private broadcastStorageCleared(pluginId: string, scope: 'cache' | 'data'): void {
+    application.get('IpcApiService').broadcast('plugin.storage_cleared', { pluginId, scope })
   }
 
   private clearPersistedPluginCache(pluginId: string): void {
