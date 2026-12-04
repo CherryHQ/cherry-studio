@@ -1,13 +1,16 @@
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { type PluginHostActions, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/ui'
 import { usePersistCache as useCherryPersistCache } from '@data/hooks/useCache'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
 import { ipcApi } from '@renderer/ipc'
-import { bootstrapBuiltinUiPlugins, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  bootstrapBuiltinUiPlugins,
+  uiPluginRegistry,
+  usePluginNamespaceTranslation
+} from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 
@@ -56,13 +59,7 @@ function usePluginContextKeyBridge(key: PluginCommandContextKey, value: boolean 
 function usePluginTranslationBridge(pluginId: string): {
   readonly t: (key: string, vars?: Record<string, unknown>) => string
 } {
-  const { t } = useTranslation([`plugin:${pluginId}`, 'translation'])
-  return useMemo(
-    () => ({
-      t: (key: string, vars?: Record<string, unknown>) => String(t(key, vars))
-    }),
-    [t]
-  )
+  return usePluginNamespaceTranslation(pluginId)
 }
 
 let nextCallSeq = 0

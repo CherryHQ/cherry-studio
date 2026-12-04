@@ -22,11 +22,11 @@ import {
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { ipcApi } from '@renderer/ipc'
-import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 
 function PluginSchemaFieldRow({ pluginId, field }: { readonly pluginId: string; readonly field: SettingsFieldSchema }) {
-  const { t } = useTranslation([`plugin:${pluginId}`, 'translation'])
+  const { t } = usePluginNamespaceTranslation(pluginId)
   const [value, setValue] = usePersistCache<unknown>(`settings.${field.key}`, field.defaultValue, pluginId)
 
   return (

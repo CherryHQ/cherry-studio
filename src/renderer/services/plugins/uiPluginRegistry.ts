@@ -1,4 +1,6 @@
 import i18n, { type i18n as I18nInstance } from 'i18next'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import type { Disposable } from '@cherrystudio/plugin-sdk'
 import {
@@ -115,7 +117,8 @@ export function attachPluginI18nBridge(registry: UiPluginRegistry, i18nInstance:
     dispose() {
       unsubscribeRegistry.dispose()
       i18nInstance.off('languageChanged', onLanguageChanged)
-      for (const pluginId of [...loadedLocalesByPlugin.keys()]) {
+      const pluginIds = new Set([...loadedLocalesByPlugin.keys(), ...loadersByPlugin.keys()])
+      for (const pluginId of pluginIds) {
         removeAllBundles(pluginId)
       }
     }
@@ -133,4 +136,67 @@ export function bootstrapBuiltinUiPlugins(): void {
   for (const mod of getBuiltinUiPlugins()) {
     uiPluginRegistry.registerPlugin(mod, { enabled: true })
   }
+}
+
+/** Re-renders consumers when a plugin's lazy `plugin:<id>` bundle is added or removed. */
+export function usePluginI18nBundleVersion(pluginId: string, i18nInstance: I18nInstance = i18n): number {
+  const targetNs = getPluginI18nNamespace(pluginId)
+  const storeRef = i18nInstance.store as
+    | {
+        on?: (event: string, listener: (...args: unknown[]) => void) => void
+        off?: (event: string, listener: (...args: unknown[]) => void) => void
+      }
+    | undefined
+
+  const versionRef = useMemo(() => ({ current: 0 }), [])
+
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!storeRef?.on || !storeRef?.off) return () => {}
+      const handleAdded = (_lng: unknown, ns: unknown) => {
+        if (ns !== targetNs) return
+        versionRef.current += 1
+        onStoreChange()
+      }
+      const handleRemoved = (_lng: unknown, ns: unknown) => {
+        if (ns !== targetNs) return
+        versionRef.current += 1
+        onStoreChange()
+      }
+      storeRef.on('added', handleAdded)
+      storeRef.on('removed', handleRemoved)
+      return () => {
+        storeRef.off?.('added', handleAdded)
+        storeRef.off?.('removed', handleRemoved)
+      }
+    },
+    [storeRef, targetNs, versionRef]
+  )
+
+  return useSyncExternalStore(
+    subscribe,
+    () => versionRef.current,
+    () => 0
+  )
+}
+
+/**
+ * Translates within `[plugin:<id>, 'translation']` while explicitly passing `ns`
+ * per call (required by `react-i18next@14` to fall back to `'translation'`) and
+ * refreshing mounted views when deferred plugin locale bundles arrive.
+ */
+export function usePluginNamespaceTranslation(pluginId: string): {
+  readonly t: (key: string, vars?: Record<string, unknown>) => string
+} {
+  const pluginNs = getPluginI18nNamespace(pluginId)
+  const namespaces = useMemo(() => [pluginNs, 'translation'] as const, [pluginNs])
+  const bundleVersion = usePluginI18nBundleVersion(pluginId)
+  const { t } = useTranslation(namespaces, { useSuspense: false })
+
+  return useMemo(() => {
+    void bundleVersion
+    return {
+      t: (key: string, vars?: Record<string, unknown>) => String(t(key, { ...vars, ns: namespaces }))
+    }
+  }, [bundleVersion, namespaces, t])
 }
