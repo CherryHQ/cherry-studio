@@ -1,0 +1,84 @@
+import { type CallContext, defineServerPlugin, implement } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
+import { vcsProviderToken } from '@cherrystudio/plugin-vcs/contract'
+
+import { createGitHubAgentContextProvider } from './agentContext'
+import { createGhCliRunner } from './cli'
+import { createGhCliGitHubAdapter } from './githubAdapter'
+import { githubRpcContract } from './rpcContract'
+import { readGitHubSettings } from './settings'
+
+export const GITHUB_PLUGIN_ID = 'builtin.github'
+
+export const githubServerPlugin = defineServerPlugin({
+  id: GITHUB_PLUGIN_ID,
+  setup(ctx) {
+    const getSettings = () => readGitHubSettings(ctx.storage)
+    const cli = createGhCliRunner({
+      findExecutable: ctx.system.findExecutable,
+      shellEnv: ctx.system.shellEnv,
+      getSettings
+    })
+    const adapter = createGhCliGitHubAdapter(cli, {
+      getVcsProvider: () => ctx.getProviders(vcsProviderToken)[0] ?? null,
+      getSettings
+    })
+
+    const os = implement(githubRpcContract).$context<CallContext>()
+    const router = os.router({
+      auth: {
+        status: os.auth.status.handler(({ context }) => adapter.getAuthStatus(context.signal))
+      },
+      workspace: {
+        status: os.workspace.status.handler(({ input, context }) =>
+          adapter.getWorkspaceStatus(input.workspacePath, context.signal)
+        )
+      },
+      pr: {
+        detail: os.pr.detail.handler(({ input, context }) =>
+          adapter.getPullRequestDetail(input.workspacePath, input.number, context.signal)
+        ),
+        checkLog: os.pr.checkLog.handler(({ input, context }) =>
+          adapter.getCheckLog(input.workspacePath, input.runId, input.jobName, context.signal)
+        ),
+        review: os.pr.review.handler(async ({ input, context }) => {
+          await adapter.submitReview(input.workspacePath, input.number, input.event, input.body, context.signal)
+          return { ok: true }
+        }),
+        comment: os.pr.comment.handler(async ({ input, context }) => {
+          await adapter.addComment(input.workspacePath, input.number, input.body, context.signal)
+          return { ok: true }
+        }),
+        replyThread: os.pr.replyThread.handler(async ({ input, context }) => {
+          await adapter.replyReviewThread(input.workspacePath, input.number, input.threadId, input.body, context.signal)
+          return { ok: true }
+        }),
+        resolveThread: os.pr.resolveThread.handler(async ({ input, context }) => {
+          await adapter.setReviewThreadResolved(input.workspacePath, input.threadId, input.resolved, context.signal)
+          return { ok: true }
+        }),
+        merge: os.pr.merge.handler(async ({ input, context }) => {
+          await adapter.mergePullRequest(
+            input.workspacePath,
+            input.number,
+            input.method,
+            input.deleteBranch,
+            context.signal
+          )
+          return { ok: true }
+        })
+      },
+      action: {
+        runStacked: os.action.runStacked.handler(({ input, context }) =>
+          adapter.runStackedAction(input, context.signal)
+        ),
+        pull: os.action.pull.handler(({ input, context }) =>
+          adapter.pullCurrentBranch(input.workspacePath, context.signal)
+        )
+      }
+    })
+
+    ctx.registerRpcRouter(router)
+    ctx.hooks.tap(agentContextProviderHook, createGitHubAgentContextProvider(adapter, { getSettings }))
+  }
+})
