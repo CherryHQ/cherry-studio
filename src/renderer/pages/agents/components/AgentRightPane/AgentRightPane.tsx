@@ -17,7 +17,14 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { AgentSessionPluginProvider, type AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
+import { type RegisteredSlotEntry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
+import {
+  agentRightPanelSlot,
+  type AgentRightPanelSlotContribution,
+  type AgentSessionActions,
+  AgentSessionPluginProvider,
+  type AgentSessionScope
+} from '@cherrystudio/plugin-sdk/ui/agent'
 import { ScrollArea } from '@cherrystudio/ui'
 import {
   Badge,
@@ -95,6 +102,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { agentBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import type { FileLocation } from '@renderer/types/fileLocation'
@@ -327,6 +335,7 @@ interface AgentRightPaneScopeProps extends Omit<AgentRightPaneMeta, 'conversatio
   defaultOpen?: boolean
   onOpenChange?: (open: boolean) => void
   onFileNavigationRequestChange?: (request: AgentFileNavigationRequest | null) => void
+  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<void>
   userOpenIntentSeq?: number
   revealRequest?: ResourceListRevealRequest
   streamingLayers?: MessageStreamingLayers
@@ -617,6 +626,46 @@ function AgentRightPaneActionsProvider({
   return <AgentRightPaneActionsContext value={actions}>{children}</AgentRightPaneActionsContext>
 }
 
+function AgentSessionPluginBridge({
+  scope,
+  onSendAgentPrompt,
+  children
+}: {
+  scope: AgentSessionScope | null
+  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<void>
+  children: ReactNode
+}) {
+  const panelActions = useRightPanelActions()
+  const rightPaneActions = useAgentRightPaneActions()
+  const onSendPromptRef = useRef(onSendAgentPrompt)
+  useLayoutEffect(() => {
+    onSendPromptRef.current = onSendAgentPrompt
+  })
+
+  const actions = useMemo<AgentSessionActions>(
+    () => ({
+      openRightPanel: (panelId: string) => {
+        if (!panelActions.tryOpen(panelId, { userInitiated: true })) {
+          panelActions.requestOpen(panelId, { userInitiated: true })
+        }
+      },
+      openFileInEditor: (filePath: string, line?: number) => {
+        rightPaneActions.openArtifactFile(filePath, line !== undefined ? { line } : undefined)
+      },
+      sendAgentPrompt: async (prompt: string, opts?: { readonly sessionId?: string }) => {
+        await onSendPromptRef.current?.(prompt, opts)
+      }
+    }),
+    [panelActions, rightPaneActions]
+  )
+
+  return (
+    <AgentSessionPluginProvider scope={scope} actions={actions}>
+      {children}
+    </AgentSessionPluginProvider>
+  )
+}
+
 function AgentRightPaneStateProvider({
   runtimeType,
   subscriptionUsageRevision,
@@ -641,6 +690,7 @@ function AgentRightPaneStateProvider({
   defaultOpen = false,
   onOpenChange,
   onFileNavigationRequestChange,
+  onSendAgentPrompt,
   userOpenIntentSeq,
   revealRequest,
   streamingLayers,
@@ -1081,37 +1131,37 @@ function AgentRightPaneStateProvider({
       <AgentRightPaneMetaContext value={meta}>
         <AgentRightPaneFileStateContext value={fileState}>
           <AgentRightPaneRuntimeContext value={runtime}>
-            <AgentSessionPluginProvider scope={pluginSessionScope}>
-              <RightPanelProvider
-                capabilities={capabilities}
-                scope={scope}
-                defaultPanelId={RESOURCE_PANE_TAB}
-                defaultOpen={defaultOpen}
-                onOpenChange={onOpenChange}
-                userOpenIntentSeq={userOpenIntentSeq}
-                present={present}>
-                <ResourcePaneLocateOpener revealRequest={revealRequest} />
-                <AgentRightPaneActionsProvider
-                  artifactOpenRequestRef={artifactOpenRequestRef}
-                  conversationState={conversationState}
-                  sessionId={sessionId}
-                  workspacePath={workspacePath}
-                  acceptedWorkspacePath={fileWorkspace.path}
-                  replaceFlowTab={replaceFlowTab}
-                  openBrowserUrl={openBrowserUrl}
-                  previewFileSelection={previewFileSelection}
-                  requestFileSelection={requestFileSelection}
-                  closeInactiveFileTab={closeInactiveFileTab}
-                  retainFileTabs={retainFileTabs}
-                  selectFile={selectFile}
-                  setFileEditMode={requestFileEditMode}
-                  setFileTreeExpandedIds={setFileTreeExpandedIds}
-                  setFileTreeSearchKeyword={setFileTreeSearchKeyword}
-                  workspaceCurrent={fileWorkspace.key === workspaceKey}>
+            <RightPanelProvider
+              capabilities={capabilities}
+              scope={scope}
+              defaultPanelId={RESOURCE_PANE_TAB}
+              defaultOpen={defaultOpen}
+              onOpenChange={onOpenChange}
+              userOpenIntentSeq={userOpenIntentSeq}
+              present={present}>
+              <ResourcePaneLocateOpener revealRequest={revealRequest} />
+              <AgentRightPaneActionsProvider
+                artifactOpenRequestRef={artifactOpenRequestRef}
+                conversationState={conversationState}
+                sessionId={sessionId}
+                workspacePath={workspacePath}
+                acceptedWorkspacePath={fileWorkspace.path}
+                replaceFlowTab={replaceFlowTab}
+                openBrowserUrl={openBrowserUrl}
+                previewFileSelection={previewFileSelection}
+                requestFileSelection={requestFileSelection}
+                closeInactiveFileTab={closeInactiveFileTab}
+                retainFileTabs={retainFileTabs}
+                selectFile={selectFile}
+                setFileEditMode={requestFileEditMode}
+                setFileTreeExpandedIds={setFileTreeExpandedIds}
+                setFileTreeSearchKeyword={setFileTreeSearchKeyword}
+                workspaceCurrent={fileWorkspace.key === workspaceKey}>
+                <AgentSessionPluginBridge scope={pluginSessionScope} onSendAgentPrompt={onSendAgentPrompt}>
                   <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
-                </AgentRightPaneActionsProvider>
-              </RightPanelProvider>
-            </AgentSessionPluginProvider>
+                </AgentSessionPluginBridge>
+              </AgentRightPaneActionsProvider>
+            </RightPanelProvider>
             <ConfirmDialog
               open={pendingLeave !== null}
               onOpenChange={(open) => {
@@ -1979,6 +2029,18 @@ const AgentRightPaneViewport = memo(function AgentRightPaneViewport() {
   return <RightPanelViewport />
 })
 
+const PluginRightPanelShortcut = memo(function PluginRightPanelShortcut({
+  entry
+}: {
+  readonly entry: RegisteredSlotEntry<AgentRightPanelSlotContribution>
+}) {
+  const { t } = usePluginNamespaceTranslation(entry.pluginId)
+  const Icon = entry.contribution.icon
+  if (!Icon) return null
+  const label = entry.contribution.titleKey ? t(entry.contribution.titleKey) : entry.contribution.id
+  return <RightPanelShortcut tab={entry.contribution.id} label={label} icon={<Icon className="size-3.5" />} />
+})
+
 const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
   browserEnabled = true
 }: {
@@ -1986,6 +2048,11 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
 }) {
   const { t } = useTranslation()
   const [browserControlEnabled] = usePreference('app.browser.agent_control.enabled')
+  const pluginSnapshot = useUiPluginRegistrySnapshot(uiPluginRegistry)
+  const pluginShortcuts = useMemo(() => {
+    void pluginSnapshot.version
+    return uiPluginRegistry.getSlotEntries(agentRightPanelSlot).filter((entry) => Boolean(entry.contribution.icon))
+  }, [pluginSnapshot.version])
 
   return (
     <>
@@ -2001,6 +2068,9 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
           icon={<Globe className="size-3.5" />}
         />
       )}
+      {pluginShortcuts.map((entry) => (
+        <PluginRightPanelShortcut key={`${entry.pluginId}:${entry.contribution.id}`} entry={entry} />
+      ))}
       <AgentSessionDetailsToggle>
         <AgentDetailsContent />
       </AgentSessionDetailsToggle>

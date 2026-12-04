@@ -27,6 +27,8 @@ export interface AgentRightPanelResolvedInstance {
 
 export interface AgentRightPanelSlotContribution extends SlotContributionBase {
   readonly widthPreset?: RightPanePublicWidthPreset
+  readonly icon?: ComponentType<{ readonly className?: string }>
+  readonly titleKey?: string
   readonly resolve: (scope: AgentSessionScope) => AgentRightPanelResolvedInstance | null
   readonly component: ComponentType<{
     readonly active: boolean
@@ -37,6 +39,15 @@ export interface AgentRightPanelSlotContribution extends SlotContributionBase {
 
 export interface AgentSessionListSlotContribution extends SlotContributionBase {
   readonly when?: string
+  readonly component: ComponentType<{ readonly scope: AgentSessionScope }>
+}
+
+/**
+ * A section contributed to the Agent session details card, rendered after the
+ * host's own groups. The component owns its accordion item so it can decide its
+ * own summary and body, and must render nothing when it has no data to show.
+ */
+export interface AgentSessionDetailsSectionContribution extends SlotContributionBase {
   readonly component: ComponentType<{ readonly scope: AgentSessionScope }>
 }
 
@@ -75,6 +86,7 @@ export interface AgentWorkspaceInlineStatusContribution extends SlotContribution
 export const agentRightPanelSlot = defineSlot<AgentRightPanelSlotContribution>('agent.rightPanel')
 export const agentSessionHeaderSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.header')
 export const agentSessionSidebarBadgeSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.sidebarBadge')
+export const agentSessionDetailsSlot = defineSlot<AgentSessionDetailsSectionContribution>('agent.session.details')
 export const agentWorkspaceProvisionerOptionsSlot = defineSlot<AgentWorkspaceProvisionerOptionsContribution>(
   'agent.workspace.provisionerOptions'
 )
