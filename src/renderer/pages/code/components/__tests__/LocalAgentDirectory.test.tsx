@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { usePersistCache } from '@data/hooks/useCache'
 import { TabIdContext, TabsContext, type Tab, type TabsContextValue } from '@renderer/hooks/tab'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
@@ -77,6 +78,52 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('local agent settings navigation', () => {
+  it('keeps the Codex model list in place when switching models and skips saving the current choice', async ({
+    onTestFinished
+  }) => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(320)
+    const getRect = HTMLElement.prototype.getBoundingClientRect
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.matches('[data-slot="scroll-area-viewport"], .dynamic-virtual-list')
+          ? new DOMRect(0, 0, 400, 320)
+          : getRect.call(this)
+      })
+    onTestFinished(() => {
+      height.mockRestore()
+      rect.mockRestore()
+    })
+    navigation.search = { id: 'codex' }
+    const agent = localAgent('Codex', { presetId: 'codex' })
+    publishAgent(agent)
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'codex', path: '/test/codex' }] as never
+      if (route === 'ai.local_agents.select_model') {
+        const updated = { ...localAgent('Codex', { presetId: 'codex', nativeModel: 'sol' }), updatedAt: 'changed' }
+        publishAgent(updated)
+        return updated as never
+      }
+      return { models: [{ id: 'sol', name: 'GPT Sol' }] } as never
+    })
+
+    const actualCache = await vi.importActual<{ usePersistCache: typeof usePersistCache }>('@data/hooks/useCache')
+    await vi.mocked(usePersistCache).withImplementation(actualCache.usePersistCache, async () => {
+      render(<LocalAgentDirectory />)
+      const option = await screen.findByRole('button', { name: 'GPT Sol' })
+      fireEvent.click(option)
+      await waitFor(() => {
+        expect(option).toHaveAttribute('aria-pressed', 'true')
+        expect(option).toBeEnabled()
+      })
+
+      fireEvent.click(option)
+      const routes = vi.mocked(ipcApi.request).mock.calls.map(([route]) => route)
+      expect(routes.filter((route) => route === 'ai.local_agents.select_model')).toHaveLength(1)
+      expect(routes.filter((route) => route === 'ai.local_agents.models')).toHaveLength(1)
+    })
+  })
+
   it('shows the Qoder edition when an earlier default name was saved', () => {
     publishAgent(localAgent('Qoder', { presetId: 'qoder' }))
     render(<LocalAgentDirectory />)

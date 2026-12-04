@@ -722,6 +722,9 @@ function buildAgentOptions(
     let { providerParams } = customParameters
     if (Object.keys(providerParams).length > 0) {
       bodyParams = selectCustomBodyParameters(providerParams, providerOptions, provider.id)
+      if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+        delete bodyParams.store
+      }
       const customChoice = bodyParams.tool_choice
       if (
         endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&

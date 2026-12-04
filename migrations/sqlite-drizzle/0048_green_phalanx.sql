@@ -1,0 +1,2 @@
+CREATE INDEX `agent_session_message_local_turn_usage_idx` ON `agent_session_message` ("data" ->> '$.localTurnUsage.reportedAt') WHERE json_valid("agent_session_message"."data") AND json_type("agent_session_message"."data", '$.localTurnUsage') = 'object';--> statement-breakpoint
+CREATE INDEX `agent_session_message_local_session_cost_idx` ON `agent_session_message` ("data" ->> '$.localSessionCost.reportedAt') WHERE json_valid("agent_session_message"."data") AND json_type("agent_session_message"."data", '$.localSessionCost') = 'object';

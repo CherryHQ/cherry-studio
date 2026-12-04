@@ -622,6 +622,32 @@ required service tier.`
     expect(screen.getByText(enUS['error.http.402'], { exact: false })).toBeVisible()
   })
 
+  it('names the requested and affordable budgets for an OpenRouter max_tokens 402', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'AI_APICallError',
+          message:
+            'This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 64571.',
+          stack: null,
+          statusCode: 402
+        }}
+        message={message}
+      />
+    )
+
+    expect(
+      screen.getByText(
+        'Remaining credit covers only 64571 output tokens but the request asked for 65536. Lower Max Tokens and retry, then top up if it persists',
+        { exact: true }
+      )
+    ).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.quota'], { exact: true })).toBeNull()
+  })
+
   it('offers provider settings recovery when Claude Code reports that the session is not logged in', () => {
     const navigateErrorTarget = vi.fn()
     mocks.actions = { navigateErrorTarget }

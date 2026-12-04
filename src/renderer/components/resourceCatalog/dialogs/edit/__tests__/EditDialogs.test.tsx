@@ -615,7 +615,7 @@ const AGENT: AgentDetail = {
 const PI_AGENT: AgentDetail = {
   ...AGENT,
   id: 'pi-agent-1',
-  type: 'pi',
+  type: 'pi-durable',
   name: 'Pi Agent'
 }
 
@@ -1429,7 +1429,7 @@ describe('edit dialogs', () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
   })
 
-  it.each(['pi', 'pi-durable', 'claude-code'] as const)('opens the same prompt editor on %s', (type) => {
+  it.each(['pi-durable', 'claude-code'] as const)('opens the same prompt editor on %s', (type) => {
     render(<AgentEditDialog open resource={{ ...AGENT, type }} onOpenChange={vi.fn()} initialTab="prompt" />)
 
     fireEvent.click(screen.getByRole('button', { name: 'library.config.agent.prompt.block.instructions' }))
@@ -1611,6 +1611,26 @@ describe('edit dialogs', () => {
     await waitFor(() => expect(screen.queryByText('Enable Full Access?')).not.toBeInTheDocument())
     expect(screen.getByLabelText('Name')).toHaveValue('Local name')
     expect(updateAgentMock).not.toHaveBeenCalled()
+  })
+
+  it('explains Cherry Support headless shell restrictions without showing the warning for ordinary agents', () => {
+    const warning =
+      'Shell commands are unavailable to Cherry Support in scheduled tasks and headless channels, regardless of permission mode. Use another agent for headless shell execution.'
+    const supportAgent = {
+      ...AGENT,
+      configuration: {
+        ...AGENT.configuration,
+        permission_mode: 'bypassPermissions' as const,
+        builtin_role: 'support' as const
+      }
+    }
+    const { rerender } = render(<AgentEditDialog open resource={supportAgent} onOpenChange={vi.fn()} />)
+
+    expect(screen.getByText(warning)).toBeInTheDocument()
+
+    rerender(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
+
+    expect(screen.queryByText(warning)).not.toBeInTheDocument()
   })
 
   it('does not turn externally refreshed agent fields into stale PATCH values', async () => {
@@ -2109,7 +2129,7 @@ describe('edit dialogs', () => {
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Permission mode' }))
     // Name matches loosely: each option renders its title and its description.
-    fireEvent.click(await screen.findByRole('option', { name: /Plan Only/ }))
+    fireEvent.click(await screen.findByRole('option', { name: /Plan Mode/ }))
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Environment variables' }), { target: { value: 'FOO=bar' } })
 
