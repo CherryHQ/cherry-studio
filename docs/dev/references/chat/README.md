@@ -178,8 +178,8 @@ keptRecentBudget = floor(trigger * 0.375)
 ```
 
 An unset `outputReservation` subtracts nothing, so `inputRoom = contextWindow`.
-Request construction resolves the requested output limit in this order: explicit
-numeric custom parameter, assistant `maxTokens` when enabled, then `model.maxOutputTokens` only for
+Request construction resolves the requested output limit in this order: explicit call override,
+explicit numeric custom parameter, assistant `maxTokens` when enabled, then `model.maxOutputTokens` only for
 the Anthropic Messages endpoint. The assistant default has `enableMaxTokens = false`, so an assistant
 that never enabled it contributes no reservation. Turn-start durable compaction resolves the
 assistant and endpoint limits itself and uses the largest reservation across a multi-model send.
