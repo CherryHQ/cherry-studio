@@ -63,7 +63,6 @@ export async function createDurableBackend(backendId: string) {
   let operation = 'mkdir'
   let attempt: 'initial' | 'retry' = 'initial'
   let initialCollision: unknown
-  let cleanupError: unknown
   try {
     mkdirSync(dirname(path), { recursive: true })
     operation = 'staging'
@@ -127,9 +126,28 @@ export async function createDurableBackend(backendId: string) {
     throw error
   } finally {
     if (staging) {
-      try {
-        rmSync(staging, { recursive: true, force: true })
-      } catch (error) {
+      // The staging copy's removal races the last writes reaching the
+      // directory: it can still be ENOTEMPTY after the store is published,
+      // on filesystems whose deletions lag behind an open file (#26420).
+      // The removal is best-effort — the store is already linked, the
+      // staging copy holds nothing the store does not — so a few short
+      // retries are made and one that never empties is left for a later
+      // run rather than failing the turn that just published its store.
+      let removed = false
+      let lastError: unknown
+      for (let i = 0; i < 3; i++) {
+        try {
+          rmSync(staging, { recursive: true, force: true })
+          removed = true
+          break
+        } catch (error) {
+          lastError = error
+          if ((error as NodeJS.ErrnoException).code !== 'ENOTEMPTY' || i === 2) break
+          await new Promise((resolve) => setTimeout(resolve, 50 * (i + 1)))
+        }
+      }
+      if (!removed) {
+        const error = lastError
         Object.assign(error as Error, { i18nKey: DURABLE_STORAGE_ERROR_I18N_KEY })
         logger.error('Failed to clean up durable store staging', {
           backendId,
@@ -144,11 +162,9 @@ export async function createDurableBackend(backendId: string) {
           error,
           initialCollision
         })
-        cleanupError = error
       }
     }
   }
-  if (cleanupError) throw cleanupError
   contexts.bindDurableStore(store.id)
   return contexts.durableStore(store.id)
 }

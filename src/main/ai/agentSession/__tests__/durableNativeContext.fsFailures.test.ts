@@ -24,7 +24,7 @@ import {
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>()
-  return { ...actual, linkSync: vi.fn(actual.linkSync), renameSync: vi.fn(actual.renameSync) }
+  return { ...actual, linkSync: vi.fn(actual.linkSync), renameSync: vi.fn(actual.renameSync), rmSync: vi.fn(actual.rmSync) }
 })
 
 // Each failure must preserve real entries and either recover a marked store or retain native storage diagnostics.
@@ -84,6 +84,7 @@ describe('durable publication filesystem failures', () => {
     const actual = await real()
     vi.mocked(fs.linkSync).mockReset().mockImplementation(actual.linkSync)
     vi.mocked(fs.renameSync).mockReset().mockImplementation(actual.renameSync)
+    vi.mocked(fs.rmSync).mockReset().mockImplementation(actual.rmSync)
     logger.error.mockClear()
     const workspaceId = uuid()
     const sessionId = uuid()
@@ -199,6 +200,56 @@ describe('durable publication filesystem failures', () => {
     })
     await assertTerminal(error, 'link')
     expect(fs.readFileSync(join(target, 'sentinel'), 'utf8')).toBe('keep me')
+    expect(quarantines()).toEqual([])
+  })
+
+  // #26420: removing the staging copy races an in-flight write on some
+  // filesystems (ENOTEMPTY); the removal is retried and the turn that just
+  // published its store must not abort on its cleanup.
+  it('retries a staging cleanup that raced an in-flight write', async () => {
+    const error = Object.assign(new Error(`ENOTEMPTY: injected rm '${directory}'`), {
+      code: 'ENOTEMPTY',
+      errno: -39,
+      syscall: 'rm',
+      path: directory
+    })
+    vi.mocked(fs.rmSync).mockImplementationOnce(() => {
+      throw error
+    })
+    await createDurableBackend(backend.id)
+    await markedStore()
+    expect(logger.error.mock.calls).not.toContainEqual([
+      'Failed to clean up durable store staging',
+      expect.anything()
+    ])
+    expect(quarantines()).toEqual([])
+  })
+
+  it('leaves a staging directory that never empties and keeps the turn alive', async () => {
+    const error = Object.assign(new Error(`ENOTEMPTY: injected rm '${directory}'`), {
+      code: 'ENOTEMPTY',
+      errno: -39,
+      syscall: 'rm',
+      path: directory
+    })
+    vi.mocked(fs.rmSync)
+      .mockImplementationOnce(() => {
+        throw error
+      })
+      .mockImplementationOnce(() => {
+        throw error
+      })
+      .mockImplementationOnce(() => {
+        throw error
+      })
+    await createDurableBackend(backend.id)
+    await markedStore()
+    expect(logger.error.mock.calls).toContainEqual([
+      'Failed to clean up durable store staging',
+      expect.objectContaining({ operation: 'cleanup', code: 'ENOTEMPTY', errno: -39, syscall: 'rm' })
+    ])
+    // the leftover staging directory is tolerated for a later run, not thrown
+    expect(fs.readdirSync(directory).some((name) => name.startsWith(`.${backend.id}-`))).toBe(true)
     expect(quarantines()).toEqual([])
   })
 })
