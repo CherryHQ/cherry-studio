@@ -4,7 +4,7 @@ This page shows the top 30 models on the [Arena AI](https://arena.ai/leaderboard
 
 This is Arena AI's core text battle leaderboard, which estimates relative model strength from blind human-voted matchups.
 
-> **Data updated**: 2026-11-29 16:50:24 UTC / 2026-11-30 00:50:24 CST (Beijing time)
+> **Data updated**: 2026-12-03 10:01:02 UTC / 2026-12-03 18:01:02 CST (Beijing time)
 
 {% hint style="info" %}
 A leaderboard reflects one particular evaluation and the preferences of its voters, so a high rank does not mean a model will do better on your tasks. Weigh price, speed, context, tool calling, privacy and regional availability as well.
@@ -14,7 +14,7 @@ A leaderboard reflects one particular evaluation and the preferences of its vote
 
 |   Rank | Rank Spread   | Model                                                                                                                                                            | Score                 |   Votes | Price $/M     | Context   |
 |-------:|:--------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------|--------:|:--------------|:----------|
-|      1 | 1-4           | Gemini 4 Carbon (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-carbon/)                      | 1527 (±10)            |   4,255 | $2 / $10      | N/A       |
+|      1 | 1-4           | Gemini 4 Carbon (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-carbon/)                      | 1527 (±10)            |   4,255 | $4 / $20      | N/A       |
 |      2 | 1-4           | Gemini 4 Argon (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-argon/)                                    | 1520 (±5)             |  28,856 | $2 / $10      | 1M        |
 |      3 | 1-10          | Gemini 4 Neon (xHigh) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-neon/)                         | 1512 (±8) Preliminary |   5,611 | $1.5 / $7.5   | 1M        |
 |      4 | 1-8           | Muse Wonder (Max) [<sup>1</sup>](https://research.meta.ai/blog/muse-wonder)                                                                                      | 1512 (±6)             |  17,102 | $4 / $20      | 1M        |

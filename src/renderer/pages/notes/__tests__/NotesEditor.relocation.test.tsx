@@ -6,7 +6,7 @@ const m = vi.hoisted(() => ({ props: null as any }))
 vi.mock('@cherrystudio/ui', async () => {
   const React = await import('react')
   const C = ({ children }: any) => React.createElement('div', {}, children)
-  return { Button: C, EmptyState: C, Skeleton: C, SpaceBetweenRowFlex: C, Tooltip: C }
+  return { Button: C, EmptyState: C, ErrorBoundary: C, Skeleton: C, SpaceBetweenRowFlex: C, Tooltip: C }
 })
 vi.mock('@renderer/hooks/useNotesSettings', () => ({
   useNotesSettings: () => ({ settings: { defaultViewMode: 'edit', defaultEditMode: 'preview' } })

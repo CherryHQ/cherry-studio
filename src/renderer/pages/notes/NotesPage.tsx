@@ -26,6 +26,7 @@ import {
   addDir,
   addNote,
   delNode,
+  HiddenNoteNameError,
   projectNotesTree,
   renameNode as renameEntry,
   resolveNotesPath,
@@ -181,23 +182,21 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
     })
   }, [])
 
-  // Project the FS tree (from `useDirectoryTree`) into the legacy
-  // `NotesTreeNode[]` shape every time the FS changes — watcher events
-  // bump `treeVersion`, the user toggling sort changes `sortType`, and
-  // the initial mount triggers when `treeRoot` first becomes non-null.
+  const directoryNotes = useMemo(() => {
+    return treeRoot && notesPath ? projectNotesTree(treeRoot, notesPath) : null
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Directory mutations retain root identity and increment version.
+  }, [treeRoot, treeVersion, notesPath])
+
   useEffect(() => {
-    if (!treeRoot || !notesPath) {
+    if (!directoryNotes) {
       setNotesTree([])
       setHasProjectedTree(false)
       return
     }
-    const projected = projectNotesTree(treeRoot, notesPath)
-    const sorted = sortTree(projected, sortType)
+    const sorted = sortTree(directoryNotes, sortType)
     setNotesTree(mergeTreeState(sorted))
     setHasProjectedTree(true)
-    // `treeVersion` participates so that watcher-driven mutations re-derive
-    // the projection even though `treeRoot` is the same object identity.
-  }, [treeRoot, treeVersion, notesPath, sortType, mergeTreeState])
+  }, [directoryNotes, sortType, mergeTreeState])
 
   // Re-merge tree state when note metadata changes
   useEffect(() => {
@@ -848,7 +847,8 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
             logger.error('Failed to rename node:', error as Error)
             const exists = error instanceof Error && error.message.startsWith('Target name already exists')
             result = { ok: false, reason: exists ? 'exists' : 'failed' }
-            toast.error(exists ? t('notes.target_name_exists') : t('notes.rename_failed'))
+            if (error instanceof HiddenNoteNameError) toast.error(t('notes.rename_hidden_name'))
+            else toast.error(exists ? t('notes.target_name_exists') : t('notes.rename_failed'))
             failureReported = true
           } finally {
             try {
@@ -1182,6 +1182,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
               style={{ height: '100%', overflow: 'hidden', flexShrink: 0 }}>
               <NotesSidebar
                 notesTree={notesTree}
+                searchTree={directoryNotes}
                 activeFilePath={activeFilePath}
                 sortType={sortType}
                 selectedFolderId={selectedFolderId}
@@ -1212,7 +1213,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           {fileSession.saveError && (
             <div
               role="alert"
-              className="bg-error-subtle text-error-subtle-foreground flex shrink-0 items-center gap-2 border-b border-error-border px-3 py-2 text-xs">
+              className="flex shrink-0 items-center gap-2 border-b border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
               <span className="min-w-0 flex-1">
                 {t(
                   fileSession.metadataRecoveryPending
@@ -1235,14 +1236,14 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           {shouldRetainMissingDraft && (
             <div
               role="alert"
-              className="border-warning-border bg-warning-subtle text-warning-subtle-foreground shrink-0 border-b px-3 py-2 text-xs">
+              className="shrink-0 border-b border-warning-border bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
               {t('notes.file_removed_draft')}
             </div>
           )}
           {editsLockedForRelocation && (
             <div
               role="status"
-              className="shrink-0 border-border border-b bg-background-subtle px-3 py-2 text-muted-foreground text-xs">
+              className="shrink-0 border-b border-border bg-background-subtle px-3 py-2 text-xs text-muted-foreground">
               {t('notes.relocation_edits_locked')}
             </div>
           )}

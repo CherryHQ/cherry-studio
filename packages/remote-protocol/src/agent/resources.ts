@@ -163,6 +163,115 @@ export const questionInputSchema = z
     ({ questions }) => new Set(questions.map((q) => q.question)).size === questions.length,
     'Question keys must be unique'
   )
+export const interactionActionLabelKeySchema = z.enum([
+  'allow',
+  'allow_once',
+  'allow_session',
+  'allow_always',
+  'allow_always_target',
+  'allow_always_host',
+  'deny',
+  'deny_always',
+  'deny_always_host',
+  'cancel',
+  'submit',
+  'discuss',
+  'skip-interview',
+  'accept',
+  'decline'
+])
+
+export const interactionNoticeSchema = z.looseObject({
+  tone: z.enum(['info', 'warning', 'danger']),
+  text: unicodeText,
+  actionId: unicodeText.optional()
+})
+
+const blockLabel = { title: unicodeText.optional() }
+export const interactionBlockSchema = z.discriminatedUnion('kind', [
+  z.looseObject({ ...blockLabel, kind: z.literal('text'), text: unicodeText }),
+  z.looseObject({ ...blockLabel, kind: z.literal('markdown'), text: unicodeText }),
+  z.looseObject({ ...blockLabel, kind: z.literal('code'), text: unicodeText, language: unicodeText.optional() }),
+  z.looseObject({ ...blockLabel, kind: z.literal('json'), value: z.json() }),
+  z.looseObject({
+    ...blockLabel,
+    kind: z.literal('kv'),
+    entries: z.array(z.looseObject({ label: unicodeText, value: unicodeText }))
+  })
+])
+
+const fieldBase = {
+  id: unicodeText,
+  label: unicodeText,
+  description: unicodeText.optional(),
+  required: z.boolean().optional()
+}
+const numericField = {
+  ...fieldBase,
+  minimum: z.number().optional(),
+  maximum: z.number().optional(),
+  defaultValue: z.number().optional()
+}
+export const interactionFieldSchema = z.discriminatedUnion('kind', [
+  z.looseObject({
+    ...fieldBase,
+    kind: z.literal('text'),
+    collapsible: z.boolean().optional(),
+    multiline: z.boolean().optional(),
+    minLength: z.number().int().nonnegative().optional(),
+    maxLength: z.number().int().nonnegative().optional(),
+    pattern: unicodeText.optional(),
+    format: z.enum(['email', 'uri', 'date', 'date-time']).optional(),
+    defaultValue: unicodeText.optional()
+  }),
+  z.looseObject({ ...numericField, kind: z.literal('number') }),
+  z.looseObject({ ...numericField, kind: z.literal('integer'), defaultValue: z.number().int().optional() }),
+  z.looseObject({ ...fieldBase, kind: z.literal('boolean'), defaultValue: z.boolean().optional() }),
+  z.looseObject({
+    ...fieldBase,
+    kind: z.literal('select'),
+    multiple: z.boolean(),
+    options: z.array(z.looseObject({ value: unicodeText, label: unicodeText, description: unicodeText.optional() })),
+    customText: z.looseObject({ mode: z.enum(['fallback', 'note']) }).optional(),
+    minItems: z.number().int().nonnegative().optional(),
+    maxItems: z.number().int().nonnegative().optional(),
+    defaultValue: z.union([unicodeText, z.array(unicodeText)]).optional()
+  })
+])
+export const interactionFieldValueSchema = z.union([
+  unicodeText,
+  z.number(),
+  z.boolean(),
+  z.array(unicodeText),
+  z.strictObject({ selected: z.array(unicodeText), text: unicodeText.optional() })
+])
+
+export const interactionActionSchema = z.looseObject({
+  id: unicodeText.min(1),
+  label: unicodeText,
+  labelKey: interactionActionLabelKeySchema.optional(),
+  labelParams: z.record(z.string(), unicodeText).optional(),
+  description: unicodeText.optional(),
+  tone: z.enum(['primary', 'secondary', 'destructive']),
+  submitMode: z.enum(['always', 'validate-required']),
+  isDismiss: z.boolean().optional()
+})
+export const interactionFormSchema = z.looseObject({
+  version: z.literal(1),
+  formType: opaqueId,
+  title: unicodeText,
+  subtitle: unicodeText.optional(),
+  presentation: z.enum(['sheet', 'stepper']).optional(),
+  steps: z
+    .array(z.looseObject({ id: unicodeText, title: unicodeText.optional(), fieldIds: z.array(unicodeText) }))
+    .optional(),
+  notices: z.array(interactionNoticeSchema).optional(),
+  blocks: z.array(interactionBlockSchema).optional(),
+  fields: z.array(interactionFieldSchema).optional(),
+  actions: z.array(interactionActionSchema).min(1),
+  dismissActionId: unicodeText.min(1).optional()
+})
+
 export const interactionResponseSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('approve') }),
   z.strictObject({ kind: z.literal('deny'), reason: unicodeText.min(1).max(4096).optional() }),
@@ -171,6 +280,11 @@ export const interactionResponseSchema = z.discriminatedUnion('kind', [
     answers: z
       .record(unicodeText.min(1).max(4096), unicodeText.min(1).max(8192))
       .refine((answers) => Object.keys(answers).length > 0 && Object.keys(answers).length <= 4)
+  }),
+  z.strictObject({
+    kind: z.literal('submit'),
+    actionId: interactionActionSchema.shape.id,
+    values: z.record(unicodeText, interactionFieldValueSchema).optional()
   })
 ])
 export type AgentWorkspaceSelection = z.infer<typeof workspaceSelectionSchema>
@@ -184,10 +298,15 @@ export const interactionSummarySchema = z.looseObject({
   status: z.enum(['pending', 'approved', 'denied', 'expired']),
   summary: unicodeText.max(2048),
   kind: z.enum(['decision', 'question']).optional(),
+  toolName: unicodeText.max(1024).optional(),
+  hasForm: z.boolean().optional(),
   inputDigest: digest,
   expiresAt: timestamp.optional()
 })
-export const interactionSchema = interactionSummarySchema.extend({ input: content })
+export const interactionSchema = interactionSummarySchema.extend({
+  input: content,
+  form: z.union([interactionFormSchema, z.strictObject({ ref: contentRefSchema })]).optional()
+})
 export const commandReceiptSchema = z.looseObject({
   commandId: opaqueId,
   method: opaqueId,
@@ -207,5 +326,13 @@ export type AgentMessageListItem = z.infer<typeof messageListItemSchema>
 export type AgentPart = z.infer<typeof partSchema>
 export type AgentExecution = z.infer<typeof executionSchema>
 export type AgentInteraction = z.infer<typeof interactionSchema>
+export type AgentInteractionSummary = z.infer<typeof interactionSummarySchema>
+export type InteractionActionLabelKey = z.infer<typeof interactionActionLabelKeySchema>
+export type InteractionAction = z.infer<typeof interactionActionSchema>
+export type InteractionBlock = z.infer<typeof interactionBlockSchema>
+export type InteractionField = z.infer<typeof interactionFieldSchema>
+export type InteractionFieldValue = z.infer<typeof interactionFieldValueSchema>
+export type InteractionForm = z.infer<typeof interactionFormSchema>
+export type InteractionNotice = z.infer<typeof interactionNoticeSchema>
 export type ContentRef = z.infer<typeof contentRefSchema>
 export type CommandReceipt = z.infer<typeof commandReceiptSchema>

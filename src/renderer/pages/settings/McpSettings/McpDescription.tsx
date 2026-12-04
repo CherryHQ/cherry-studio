@@ -5,8 +5,11 @@ import { memo, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Spinner } from '@cherrystudio/ui'
+import { loggerService } from '@logger'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTheme } from '@renderer/hooks/useTheme'
+
+const logger = loggerService.withContext('McpDescription')
 
 interface McpDescriptionProps {
   searchKey: string
@@ -23,11 +26,13 @@ const McpDescription: FC<McpDescriptionProps> = ({ searchKey }) => {
     let isMounted = true
     setLoading(true)
     void npxFinder(searchKey)
-      .then((packages) => {
-        const readme = packages[0]?.original?.readme ?? t('settings.mcp.noDescriptionAvailable')
-        void renderMarkdown(readme).then((result) => {
-          if (isMounted) setMcpInfo(DOMPurify.sanitize(result))
-        })
+      .then((packages) => renderMarkdown(packages[0]?.original?.readme ?? t('settings.mcp.noDescriptionAvailable')))
+      .then((result) => {
+        if (isMounted) setMcpInfo(DOMPurify.sanitize(result))
+      })
+      .catch((error) => {
+        logger.warn('Failed to load MCP description', { searchKey, error })
+        if (isMounted) setMcpInfo(DOMPurify.sanitize(t('settings.mcp.noDescriptionAvailable')))
       })
       .finally(() => {
         if (isMounted) setLoading(false)

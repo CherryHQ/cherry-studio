@@ -649,7 +649,6 @@ describe('local history atomic import', () => {
     const sessionId = created.sessionId!
     const message = agentSessionMessageService.saveMessage({
       sessionId,
-      runtimeResumeToken: getImportedHistoryState(dbh.db, sessionId)!.nativeSessionId,
       message: { role: 'assistant', status: 'pending', data: { parts: [] } }
     })
     agentSessionMessageService.resolveCrashOrphanedMessages([{ id: message.id, data: message.data }], [sessionId])
@@ -695,7 +694,6 @@ describe('local history atomic import', () => {
       manager.appendMessage({ role: 'user', content: 'Continue the task', timestamp: Date.now() })
       agentSessionMessageService.saveMessage({
         sessionId,
-        runtimeResumeToken: manager.getSessionId(),
         message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Continue the task' }] } }
       })
       const before = await readFile(file, 'utf8')
@@ -728,7 +726,6 @@ describe('local history atomic import', () => {
     manager.appendMessage({ role: 'user', content: 'Continue the task', timestamp: Date.now() })
     agentSessionMessageService.saveMessage({
       sessionId: created.sessionId!,
-      runtimeResumeToken: manager.getSessionId(),
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Continue the task' }] } }
     })
     await ensureImportedSessionHistory(created.sessionId!)

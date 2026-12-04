@@ -863,6 +863,7 @@ describe('runRestorePromotion', () => {
     // fsyncDir no-ops on win32 (MoveFileEx is accepted as best-effort there),
     // so the durability tail cannot throw and these cases would silently
     // degrade into a plain end-to-end run — skip them rather than fake-pass.
+    // oxlint-disable-next-line native-platform/explicit-tags -- This fixture exercises POSIX directory fsync.
     it.skipIf(process.platform === 'win32')(
       'completes when the target-dir fsync fails after the commit rename',
       async () => {
@@ -899,6 +900,7 @@ describe('runRestorePromotion', () => {
       }
     )
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- This fixture exercises POSIX directory fsync.
     it.skipIf(process.platform === 'win32')(
       'completes when the source-dir fsync fails after the commit rename',
       async () => {

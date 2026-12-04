@@ -105,9 +105,6 @@ const FIND_MUTATING_ARGS = new Set([
   '-execdir',
   '-ok',
   '-okdir',
-  '-x',
-  '--exec',
-  '--exec-batch',
   '-fprint',
   '-fprint0',
   '-fprintf',
@@ -157,6 +154,8 @@ const GIT_BRANCH_WRITE_OPTIONS = new Set([
   '--create-reflog'
 ])
 
+const GIT_GREP_PAGER_OPTION = '--open-files-in-pager'
+
 const SAFE_FD_DUP = /^[012]?>&[012]-?$/
 const OUTPUT_TO_NULL_OPERATOR = /^(?:[012]?>>?\|?|&>>?)$/
 const SAFE_ENV_ASSIGNMENT = /^(?:LC_[A-Z_]+|LANG|TZ|NO_COLOR|CLICOLOR|TERM|COLUMNS)=/
@@ -184,6 +183,13 @@ function isReadOnlyRedirection(redirection: CommandRedirection, dialect: Command
   return dialect === 'powershell' && redirection.target?.raw.toLowerCase() === '$null'
 }
 
+// git accepts any unambiguous long-option prefix, so `--op=sh` still runs `sh` on the matched files.
+function opensGrepPager(command: CommandSemantics): boolean {
+  return [...command.options.keys()].some(
+    (option) => option === '-O' || (option.length >= 4 && GIT_GREP_PAGER_OPTION.startsWith(option))
+  )
+}
+
 function isReadOnlyGitCommand(command: CommandSemantics): boolean {
   if (
     command.gitGlobalOptions.has('--exec-path') ||
@@ -196,6 +202,7 @@ function isReadOnlyGitCommand(command: CommandSemantics): boolean {
   }
   const subcommand = command.subcommands[0]
   if (!subcommand) return command.options.has('--version') || command.options.has('-v')
+  if (subcommand === 'grep' && opensGrepPager(command)) return false
   if (GIT_READ_ONLY_SUBCOMMANDS.has(subcommand)) return true
   if (subcommand === 'branch') {
     return (
@@ -246,7 +253,10 @@ function isReadOnlyCommandSemantics(command: CommandSemantics, dialect: CommandD
   if (name === 'sort') return args.every((arg) => SIMPLE_INPUT_PATH.test(arg))
   if (name === 'tree') return !hasShortOrLongFlag(args, 'o', '--output')
   if (name === 'sed') return isReadOnlySedCommand(args)
-  if (name === 'find' || name === 'fd') return !args.some((arg) => FIND_MUTATING_ARGS.has(arg))
+  if (name === 'find') return !args.some((arg) => FIND_MUTATING_ARGS.has(arg))
+  if (name === 'fd') {
+    return !hasShortOrLongFlag(args, 'x', '--exec') && !hasShortOrLongFlag(args, 'X', '--exec-batch')
+  }
   return false
 }
 
