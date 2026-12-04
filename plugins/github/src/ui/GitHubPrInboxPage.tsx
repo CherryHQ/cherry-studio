@@ -75,9 +75,9 @@ import type {
   PrMergeMethod,
   PullRequestReviewThread
 } from '../server/rpcContract'
+import { GitHubPrCodeTab } from './GitHubPrCodeTab'
 import { GitHubLabelBadge, SmallAvatar } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
-import { parseUnifiedDiff } from './parseUnifiedDiff'
 
 interface PrTabRef {
   readonly key: string
@@ -219,6 +219,7 @@ export function GitHubPrInboxPage() {
     {}
   )
   const [loadingDetailKey, setLoadingDetailKey] = useState<string | null>(null)
+  const [selectedCommitByKey, setSelectedCommitByKey] = useState<Record<string, string | null>>({})
   const [loadingDiffKey, setLoadingDiffKey] = useState<string | null>(null)
   const [detailTab, setDetailTab] = useState<'overview' | 'activity' | 'code'>('overview')
   const [submitting, setSubmitting] = useState(false)
@@ -297,12 +298,18 @@ export function GitHubPrInboxPage() {
   )
 
   const loadDiff = useCallback(
-    async (tab: PrTabRef, force = false) => {
-      if (!force && diffsByKey[tab.key]) return
-      setLoadingDiffKey(tab.key)
+    async (tab: PrTabRef, commitOid: string | null = null, force = false) => {
+      const diffKey = `${tab.key}@${commitOid ?? 'all'}`
+      if (!force && diffsByKey[diffKey]) return
+      setLoadingDiffKey(diffKey)
       try {
-        const res = await client.inbox.diff({ owner: tab.owner, repo: tab.repo, number: tab.number })
-        setDiffsByKey((prev) => ({ ...prev, [tab.key]: res }))
+        const res = await client.inbox.diff({
+          owner: tab.owner,
+          repo: tab.repo,
+          number: tab.number,
+          commitOid: commitOid ?? undefined
+        })
+        setDiffsByKey((prev) => ({ ...prev, [diffKey]: res }))
       } catch (err) {
         notify({
           level: 'error',
@@ -310,7 +317,7 @@ export function GitHubPrInboxPage() {
           description: err instanceof Error ? err.message : String(err)
         })
       } finally {
-        setLoadingDiffKey((cur) => (cur === tab.key ? null : cur))
+        setLoadingDiffKey((cur) => (cur === diffKey ? null : cur))
       }
     },
     [client, diffsByKey, notify, t]
@@ -318,7 +325,9 @@ export function GitHubPrInboxPage() {
 
   const activeTab = useMemo(() => openTabs.find((tab) => tab.key === activeKey) ?? null, [activeKey, openTabs])
   const activeDetail = activeKey ? (detailsByKey[activeKey] ?? null) : null
-  const activeDiff = activeKey ? (diffsByKey[activeKey] ?? null) : null
+  const activeCommitOid = activeKey ? (selectedCommitByKey[activeKey] ?? null) : null
+  const activeDiffKey = activeKey ? `${activeKey}@${activeCommitOid ?? 'all'}` : null
+  const activeDiff = activeDiffKey ? (diffsByKey[activeDiffKey] ?? null) : null
 
   useEffect(() => {
     if (!activeTab) return
@@ -327,8 +336,8 @@ export function GitHubPrInboxPage() {
 
   useEffect(() => {
     if (!activeTab || detailTab !== 'code') return
-    void loadDiff(activeTab)
-  }, [activeTab, detailTab, loadDiff])
+    void loadDiff(activeTab, activeCommitOid)
+  }, [activeCommitOid, activeTab, detailTab, loadDiff])
 
   const selectPr = (item: AccountPullRequestItem) => {
     const key = prTabKey(item.owner, item.repo, item.number)
@@ -508,8 +517,6 @@ export function GitHubPrInboxPage() {
       ? activeDetail.reviewThreads
       : activeDetail.reviewThreads.filter((thread) => !thread.isResolved)
   }, [activeDetail, showResolvedThreads])
-
-  const parsedDiffFiles = useMemo(() => parseUnifiedDiff(activeDiff?.diff ?? ''), [activeDiff?.diff])
 
   if (auth && (!auth.installed || !auth.authenticated)) {
     return (
@@ -1050,291 +1057,252 @@ export function GitHubPrInboxPage() {
                       })()}
                   </div>
 
-                  <ScrollArea className="min-h-0 flex-1">
-                    <div className="p-6">
-                      <TabsContent value="overview" className="m-0 space-y-5">
-                        {/* Metadata grid */}
-                        <div className="grid grid-cols-[96px_1fr] items-start gap-x-2 gap-y-2.5 text-xs">
-                          <span className="inline-flex min-h-6 items-center text-muted-foreground">
-                            {t('pr.overview.reviews_heading')}
-                          </span>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {activeDetail.reviewers.length === 0 ? (
-                              <span className="text-muted-foreground">{t('inbox.none')}</span>
-                            ) : (
-                              activeDetail.reviewers.map((rev) => {
-                                const stateCls =
-                                  rev.state === 'APPROVED'
-                                    ? 'bg-success-subtle text-success-subtle-foreground'
-                                    : rev.state === 'CHANGES_REQUESTED'
-                                      ? 'bg-error-subtle text-error-subtle-foreground'
-                                      : 'bg-info-subtle text-info-subtle-foreground'
-                                return (
-                                  <span
-                                    key={rev.login}
-                                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs">
-                                    <SmallAvatar login={rev.login} avatarUrl={rev.avatarUrl} size={16} />
-                                    <span>{rev.login}</span>
-                                    {rev.state && (
-                                      <span className={`rounded px-1 py-0.5 text-[10px] font-medium ${stateCls}`}>
-                                        {rev.state}
-                                      </span>
-                                    )}
-                                  </span>
-                                )
-                              })
-                            )}
-                          </div>
-
-                          <span className="inline-flex min-h-6 items-center text-muted-foreground">
-                            {t('inbox.labels')}
-                          </span>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {activeDetail.labels.length === 0 ? (
-                              <span className="text-muted-foreground">{t('inbox.none')}</span>
-                            ) : (
-                              activeDetail.labels.map((label) => (
-                                <GitHubLabelBadge key={label.name} name={label.name} color={label.color} size="sm" />
-                              ))
-                            )}
-                          </div>
-                        </div>
-
-                        <Separator />
-
-                        {/* PR Description */}
-                        <div className="rounded-xl border border-border-subtle bg-card p-4 shadow-2xs">
-                          {activeDetail.body.trim() ? (
-                            <IssueMarkdownBody content={activeDetail.body} onOpenUrl={openExternalUrl} />
-                          ) : (
-                            <div className="text-xs italic text-muted-foreground">{t('pr.overview.empty_body')}</div>
-                          )}
-                        </div>
-
-                        {/* Checks Summary */}
-                        {activeDetail.checks.length > 0 && (
-                          <div className="space-y-2">
-                            <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                              {t('pr.tabs.checks')} ({activeDetail.checks.length})
-                            </h3>
-                            <div className="divide-y divide-border rounded-lg border border-border bg-card">
-                              {activeDetail.checks.map((check) => (
-                                <div
-                                  key={check.id}
-                                  className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    {check.normalizedState === 'SUCCESS' ? (
-                                      <CheckCircle2 className="size-3.5 shrink-0 text-success" />
-                                    ) : check.normalizedState === 'FAILURE' ? (
-                                      <XCircle className="size-3.5 shrink-0 text-error" />
-                                    ) : check.normalizedState === 'PENDING' ? (
-                                      <Loader2 className="size-3.5 shrink-0 animate-spin text-warning" />
-                                    ) : (
-                                      <MinusCircle className="size-3.5 shrink-0 text-muted-foreground" />
-                                    )}
-                                    <span className="truncate font-medium text-foreground">{check.name}</span>
-                                  </div>
-                                  {check.detailsUrl && (
-                                    <button
-                                      type="button"
-                                      onClick={() => openExternalUrl(check.detailsUrl!)}
-                                      className="shrink-0 text-muted-foreground hover:text-foreground">
-                                      <ExternalLink className="size-3.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </TabsContent>
-
-                      <TabsContent value="activity" className="m-0 space-y-5">
-                        <div className="space-y-3">
-                          <div className="flex items-center justify-between">
-                            <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                              {t('pr.overview.reviews_heading')} ({activeDetail.reviewThreads.length})
-                            </h3>
-                            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-                              <Checkbox
-                                checked={showResolvedThreads}
-                                onCheckedChange={(checked) => setShowResolvedThreads(Boolean(checked))}
-                              />
-                              <span>{t('pr.reviews.show_resolved')}</span>
-                            </label>
-                          </div>
-
-                          {visibleThreads.length === 0 ? (
-                            <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                              {t('pr.reviews.empty')}
-                            </div>
-                          ) : (
-                            visibleThreads.map((thread) => (
-                              <div
-                                key={thread.id}
-                                className="space-y-2.5 rounded-lg border border-border bg-card p-3.5 text-xs">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="inline-flex items-center gap-1.5 font-mono text-foreground">
-                                    <FileCode2 className="size-3.5 text-muted-foreground" />
-                                    <span>{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
-                                  </span>
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    disabled={submitting}
-                                    className="h-6 px-2 text-[11px]"
-                                    onClick={() => void handleResolveThread(thread)}>
-                                    {thread.isResolved ? t('pr.reviews.unresolve') : t('pr.reviews.resolve')}
-                                  </Button>
-                                </div>
-
-                                {thread.comments[0]?.diffHunk && (
-                                  <pre className="max-h-36 overflow-auto rounded bg-muted/60 p-2 font-mono text-[11px] text-muted-foreground">
-                                    {thread.comments[0].diffHunk}
-                                  </pre>
-                                )}
-
-                                {thread.comments.map((comment) => (
-                                  <div key={comment.id} className="rounded bg-muted/40 px-2.5 py-2">
-                                    <div className="font-medium text-foreground">@{comment.author}</div>
-                                    <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">
-                                      {comment.body}
-                                    </p>
-                                  </div>
-                                ))}
-
-                                <div className="flex items-center gap-1.5 pt-1">
-                                  <Input
-                                    className="h-7 text-xs"
-                                    value={replyDrafts[thread.id] ?? ''}
-                                    onChange={(e) =>
-                                      setReplyDrafts((prev) => ({ ...prev, [thread.id]: e.target.value }))
-                                    }
-                                    placeholder={t('pr.reviews.reply_placeholder')}
-                                  />
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    className="h-7 shrink-0"
-                                    disabled={submitting || !replyDrafts[thread.id]?.trim()}
-                                    onClick={() => void handleReplyThread(thread.id)}>
-                                    {t('pr.reviews.reply')}
-                                  </Button>
-                                </div>
-                              </div>
-                            ))
-                          )}
-                        </div>
-
-                        <Separator />
-
-                        <div className="space-y-3">
-                          <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                            {t('pr.overview.comments_heading')} ({activeDetail.comments.length})
-                          </h3>
-
-                          {activeDetail.comments.length === 0 ? (
-                            <div className="text-xs text-muted-foreground">{t('pr.overview.no_comments')}</div>
-                          ) : (
-                            activeDetail.comments.map((c) => (
-                              <div key={c.id} className="rounded-lg border border-border bg-card p-3 text-xs">
-                                <div className="mb-1 flex items-center justify-between text-muted-foreground">
-                                  <span className="font-medium text-foreground">@{c.author}</span>
-                                  <span className="text-[11px]">{formatRelativeTime(c.createdAt, t)}</span>
-                                </div>
-                                <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">{c.body}</p>
-                              </div>
-                            ))
-                          )}
-
-                          <div className="space-y-2 pt-2">
-                            <Textarea.Input
-                              rows={3}
-                              value={newComment}
-                              onChange={(e) => setNewComment(e.target.value)}
-                              placeholder={t('pr.overview.add_comment_placeholder')}
-                            />
-                            <div className="flex justify-end">
-                              <Button
-                                type="button"
-                                size="sm"
-                                disabled={submitting || !newComment.trim()}
-                                onClick={() => void handleAddComment()}>
-                                <MessageSquare className="size-3.5" />
-                                <span>{t('pr.overview.post_comment')}</span>
-                              </Button>
-                            </div>
-                          </div>
-                        </div>
-                      </TabsContent>
-
-                      <TabsContent value="code" className="m-0 space-y-4">
-                        {loadingDiffKey === activeTab.key ? (
-                          <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
-                            <Loader2 className="size-4 animate-spin" />
-                            <span>{t('common.loading')}</span>
-                          </div>
-                        ) : (
-                          <>
-                            {activeDiff?.truncated && (
-                              <div className="rounded-md border border-warning-border bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
-                                {t('inbox.diff_truncated')}
-                              </div>
-                            )}
-
-                            {activeDetail.files.length > 0 && (
-                              <div className="divide-y divide-border rounded-lg border border-border bg-card">
-                                {activeDetail.files.map((file) => (
-                                  <div
-                                    key={file.path}
-                                    className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
-                                    <span className="truncate font-mono text-foreground">{file.path}</span>
-                                    <span className="shrink-0 font-mono tabular-nums">
-                                      <span className="text-success">+{file.additions}</span>{' '}
-                                      <span className="text-error">−{file.deletions}</span>
+                  {detailTab === 'code' ? (
+                    <TabsContent value="code" className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden">
+                      <GitHubPrCodeTab
+                        detail={activeDetail}
+                        diffData={activeDiff}
+                        loadingDiff={loadingDiffKey === activeDiffKey}
+                        selectedCommitOid={activeCommitOid}
+                        onSelectCommit={(oid) => {
+                          if (!activeTab) return
+                          setSelectedCommitByKey((prev) => ({ ...prev, [activeTab.key]: oid }))
+                        }}
+                        replyDrafts={replyDrafts}
+                        onReplyDraftChange={(threadId, value) =>
+                          setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
+                        }
+                        onReplyThread={handleReplyThread}
+                        onResolveThread={handleResolveThread}
+                        submitting={submitting}
+                        onCopyText={(text) => void copyText(text)}
+                      />
+                    </TabsContent>
+                  ) : (
+                    <ScrollArea className="min-h-0 flex-1">
+                      <div className="p-6">
+                        <TabsContent value="overview" className="m-0 space-y-5">
+                          {/* Metadata grid */}
+                          <div className="grid grid-cols-[96px_1fr] items-start gap-x-2 gap-y-2.5 text-xs">
+                            <span className="inline-flex min-h-6 items-center text-muted-foreground">
+                              {t('pr.overview.reviews_heading')}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {activeDetail.reviewers.length === 0 ? (
+                                <span className="text-muted-foreground">{t('inbox.none')}</span>
+                              ) : (
+                                activeDetail.reviewers.map((rev) => {
+                                  const stateCls =
+                                    rev.state === 'APPROVED'
+                                      ? 'bg-success-subtle text-success-subtle-foreground'
+                                      : rev.state === 'CHANGES_REQUESTED'
+                                        ? 'bg-error-subtle text-error-subtle-foreground'
+                                        : 'bg-info-subtle text-info-subtle-foreground'
+                                  return (
+                                    <span
+                                      key={rev.login}
+                                      className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs">
+                                      <SmallAvatar login={rev.login} avatarUrl={rev.avatarUrl} size={16} />
+                                      <span>{rev.login}</span>
+                                      {rev.state && (
+                                        <span className={`rounded px-1 py-0.5 text-[10px] font-medium ${stateCls}`}>
+                                          {rev.state}
+                                        </span>
+                                      )}
                                     </span>
+                                  )
+                                })
+                              )}
+                            </div>
+
+                            <span className="inline-flex min-h-6 items-center text-muted-foreground">
+                              {t('inbox.labels')}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {activeDetail.labels.length === 0 ? (
+                                <span className="text-muted-foreground">{t('inbox.none')}</span>
+                              ) : (
+                                activeDetail.labels.map((label) => (
+                                  <GitHubLabelBadge key={label.name} name={label.name} color={label.color} size="sm" />
+                                ))
+                              )}
+                            </div>
+                          </div>
+
+                          <Separator />
+
+                          {/* PR Description */}
+                          <div className="rounded-xl border border-border-subtle bg-card p-4 shadow-2xs">
+                            {activeDetail.body.trim() ? (
+                              <IssueMarkdownBody content={activeDetail.body} onOpenUrl={openExternalUrl} />
+                            ) : (
+                              <div className="text-xs italic text-muted-foreground">{t('pr.overview.empty_body')}</div>
+                            )}
+                          </div>
+
+                          {/* Checks Summary */}
+                          {activeDetail.checks.length > 0 && (
+                            <div className="space-y-2">
+                              <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                                {t('pr.tabs.checks')} ({activeDetail.checks.length})
+                              </h3>
+                              <div className="divide-y divide-border rounded-lg border border-border bg-card">
+                                {activeDetail.checks.map((check) => (
+                                  <div
+                                    key={check.id}
+                                    className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      {check.normalizedState === 'SUCCESS' ? (
+                                        <CheckCircle2 className="size-3.5 shrink-0 text-success" />
+                                      ) : check.normalizedState === 'FAILURE' ? (
+                                        <XCircle className="size-3.5 shrink-0 text-error" />
+                                      ) : check.normalizedState === 'PENDING' ? (
+                                        <Loader2 className="size-3.5 shrink-0 animate-spin text-warning" />
+                                      ) : (
+                                        <MinusCircle className="size-3.5 shrink-0 text-muted-foreground" />
+                                      )}
+                                      <span className="truncate font-medium text-foreground">{check.name}</span>
+                                    </div>
+                                    {check.detailsUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() => openExternalUrl(check.detailsUrl!)}
+                                        className="shrink-0 text-muted-foreground hover:text-foreground">
+                                        <ExternalLink className="size-3.5" />
+                                      </button>
+                                    )}
                                   </div>
                                 ))}
                               </div>
-                            )}
+                            </div>
+                          )}
+                        </TabsContent>
 
-                            {parsedDiffFiles.length === 0 ? (
-                              <div className="text-center text-xs text-muted-foreground">{t('inbox.no_diff')}</div>
+                        <TabsContent value="activity" className="m-0 space-y-5">
+                          <div className="space-y-3">
+                            <div className="flex items-center justify-between">
+                              <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                                {t('pr.overview.reviews_heading')} ({activeDetail.reviewThreads.length})
+                              </h3>
+                              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                                <Checkbox
+                                  checked={showResolvedThreads}
+                                  onCheckedChange={(checked) => setShowResolvedThreads(Boolean(checked))}
+                                />
+                                <span>{t('pr.reviews.show_resolved')}</span>
+                              </label>
+                            </div>
+
+                            {visibleThreads.length === 0 ? (
+                              <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                                {t('pr.reviews.empty')}
+                              </div>
                             ) : (
-                              parsedDiffFiles.map((file) => (
+                              visibleThreads.map((thread) => (
                                 <div
-                                  key={file.path}
-                                  className="overflow-hidden rounded-lg border border-border bg-card">
-                                  <div className="border-b border-border bg-muted/50 px-3 py-2 font-mono text-xs font-medium text-foreground">
-                                    {file.path}
+                                  key={thread.id}
+                                  className="space-y-2.5 rounded-lg border border-border bg-card p-3.5 text-xs">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="inline-flex items-center gap-1.5 font-mono text-foreground">
+                                      <FileCode2 className="size-3.5 text-muted-foreground" />
+                                      <span>{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
+                                    </span>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      disabled={submitting}
+                                      className="h-6 px-2 text-[11px]"
+                                      onClick={() => void handleResolveThread(thread)}>
+                                      {thread.isResolved ? t('pr.reviews.unresolve') : t('pr.reviews.resolve')}
+                                    </Button>
                                   </div>
-                                  <pre className="overflow-x-auto p-3 font-mono text-[11px] leading-relaxed">
-                                    {file.patch.split('\n').map((line, index) => {
-                                      const cls =
-                                        line.startsWith('+') && !line.startsWith('+++')
-                                          ? 'bg-success-subtle text-success-subtle-foreground'
-                                          : line.startsWith('-') && !line.startsWith('---')
-                                            ? 'bg-error-subtle text-error-subtle-foreground'
-                                            : line.startsWith('@@')
-                                              ? 'bg-info-subtle/60 text-info-subtle-foreground'
-                                              : 'text-foreground'
-                                      return (
-                                        <div key={index} className={`whitespace-pre px-1 ${cls}`}>
-                                          {line || ' '}
-                                        </div>
-                                      )
-                                    })}
-                                  </pre>
+
+                                  {thread.comments[0]?.diffHunk && (
+                                    <pre className="max-h-36 overflow-auto rounded bg-muted/60 p-2 font-mono text-[11px] text-muted-foreground">
+                                      {thread.comments[0].diffHunk}
+                                    </pre>
+                                  )}
+
+                                  {thread.comments.map((comment) => (
+                                    <div key={comment.id} className="rounded bg-muted/40 px-2.5 py-2">
+                                      <div className="font-medium text-foreground">@{comment.author}</div>
+                                      <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">
+                                        {comment.body}
+                                      </p>
+                                    </div>
+                                  ))}
+
+                                  <div className="flex items-center gap-1.5 pt-1">
+                                    <Input
+                                      className="h-7 text-xs"
+                                      value={replyDrafts[thread.id] ?? ''}
+                                      onChange={(e) =>
+                                        setReplyDrafts((prev) => ({ ...prev, [thread.id]: e.target.value }))
+                                      }
+                                      placeholder={t('pr.reviews.reply_placeholder')}
+                                    />
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      className="h-7 shrink-0"
+                                      disabled={submitting || !replyDrafts[thread.id]?.trim()}
+                                      onClick={() => void handleReplyThread(thread.id)}>
+                                      {t('pr.reviews.reply')}
+                                    </Button>
+                                  </div>
                                 </div>
                               ))
                             )}
-                          </>
-                        )}
-                      </TabsContent>
-                    </div>
-                  </ScrollArea>
+                          </div>
+
+                          <Separator />
+
+                          <div className="space-y-3">
+                            <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                              {t('pr.overview.comments_heading')} ({activeDetail.comments.length})
+                            </h3>
+
+                            {activeDetail.comments.length === 0 ? (
+                              <div className="text-xs text-muted-foreground">{t('pr.overview.no_comments')}</div>
+                            ) : (
+                              activeDetail.comments.map((c) => (
+                                <div key={c.id} className="rounded-lg border border-border bg-card p-3 text-xs">
+                                  <div className="mb-1 flex items-center justify-between text-muted-foreground">
+                                    <span className="font-medium text-foreground">@{c.author}</span>
+                                    <span className="text-[11px]">{formatRelativeTime(c.createdAt, t)}</span>
+                                  </div>
+                                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">
+                                    {c.body}
+                                  </p>
+                                </div>
+                              ))
+                            )}
+
+                            <div className="space-y-2 pt-2">
+                              <Textarea.Input
+                                rows={3}
+                                value={newComment}
+                                onChange={(e) => setNewComment(e.target.value)}
+                                placeholder={t('pr.overview.add_comment_placeholder')}
+                              />
+                              <div className="flex justify-end">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={submitting || !newComment.trim()}
+                                  onClick={() => void handleAddComment()}>
+                                  <MessageSquare className="size-3.5" />
+                                  <span>{t('pr.overview.post_comment')}</span>
+                                </Button>
+                              </div>
+                            </div>
+                          </div>
+                        </TabsContent>
+                      </div>
+                    </ScrollArea>
+                  )}
                 </Tabs>
               </div>
             )}

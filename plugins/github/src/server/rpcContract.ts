@@ -236,6 +236,14 @@ export const AccountPullRequestInboxSchema = z.object({
 })
 export type AccountPullRequestInbox = z.infer<typeof AccountPullRequestInboxSchema>
 
+export const PrCommitSummarySchema = z.object({
+  oid: z.string(),
+  messageHeadline: z.string(),
+  committedDate: z.string(),
+  author: z.string()
+})
+export type PrCommitSummary = z.infer<typeof PrCommitSummarySchema>
+
 export const AccountPullRequestDetailSchema = PullRequestDetailSchema.extend({
   owner: z.string(),
   repo: z.string(),
@@ -244,7 +252,8 @@ export const AccountPullRequestDetailSchema = PullRequestDetailSchema.extend({
   updatedAt: z.string(),
   labels: z.array(PrLabelSchema),
   reviewers: z.array(PrReviewerSchema),
-  files: z.array(PrChangedFileSchema)
+  files: z.array(PrChangedFileSchema),
+  commits: z.array(PrCommitSummarySchema).default([])
 })
 export type AccountPullRequestDetail = z.infer<typeof AccountPullRequestDetailSchema>
 
@@ -480,7 +489,11 @@ export const githubRpcContract = {
         z.object({
           owner: z.string().min(1),
           repo: z.string().min(1),
-          number: z.number().int().positive()
+          number: z.number().int().positive(),
+          commitOid: z
+            .string()
+            .regex(/^[0-9a-f]{7,40}$/i)
+            .optional()
         })
       )
       .output(
