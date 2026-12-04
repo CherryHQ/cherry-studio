@@ -24,6 +24,7 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -411,12 +412,22 @@ function VoiceSettings() {
     })
   }
   const recognitionLanguageOptions = useMemo<VoiceSelectOption[]>(() => {
-    if (!asrLocales) return []
     const displayNames = new Intl.DisplayNames([i18n.language], { type: 'language', languageDisplay: 'standard' })
     const worldLabel = t('settings.voice.language.world')
     const label = (tag: string) => languageLabel(tag, displayNames, worldLabel)
-    const options: VoiceSelectOption[] = asrLocales.supported.map((tag) => ({ value: tag, label: label(tag) }))
-    if (!asrLocales.supported.includes(effectiveRecognitionLanguage)) {
+    const options: VoiceSelectOption[] = asrLocales
+      ? asrLocales.supported.map((tag) => ({ value: tag, label: label(tag) }))
+      : []
+    const configuredLanguage = languageValue(recognitionLanguage)
+    if (!asrLocales) {
+      if (configuredLanguage) {
+        options.push({
+          value: configuredLanguage,
+          label: label(configuredLanguage),
+          disabled: true
+        })
+      }
+    } else if (!asrLocales.supported.includes(effectiveRecognitionLanguage)) {
       options.push({
         value: effectiveRecognitionLanguage,
         label: label(effectiveRecognitionLanguage),
@@ -430,7 +441,7 @@ function VoiceSettings() {
       },
       ...options.sort((a, b) => a.label.localeCompare(b.label, i18n.language))
     ]
-  }, [asrLocales, defaultLanguage, effectiveRecognitionLanguage, i18n.language, t])
+  }, [asrLocales, defaultLanguage, effectiveRecognitionLanguage, i18n.language, recognitionLanguage, t])
   const recognitionStatus: StatusState =
     hasConfiguredRecognitionModel && !configuredRecognitionModel
       ? { status: 'unsupported', reason: 'unsupported' }
@@ -852,6 +863,7 @@ function VoiceSettings() {
 
   return (
     <SettingsContentColumn theme={theme} className="[&_[data-slot=select-trigger]]:max-w-full">
+      <SettingsPageHeader title={t('settings.voice.title')} description={t('settings.voice.description')} />
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.voice.recognition.title')}</SettingTitle>
         <SettingDivider />
@@ -868,7 +880,11 @@ function VoiceSettings() {
               onValueChange={(value) =>
                 savePreference(() => setMicrophoneDeviceId(value === EMPTY_VALUE ? null : value))
               }>
-              <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.microphone.label')}>
+              <SelectTrigger
+                variant="ghost"
+                size="sm"
+                className={settingsControlClasses.select}
+                aria-label={t('settings.voice.microphone.label')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -893,7 +909,7 @@ function VoiceSettings() {
         </SettingRow>
         {testingMicrophone || microphoneError || microphonesFailed ? (
           <div className="space-y-3 pt-3">
-            <div role="status" className="text-muted-foreground text-sm">
+            <div role="status" className="text-sm text-muted-foreground">
               {testingMicrophone
                 ? t(microphoneReady ? 'settings.voice.microphone.listening' : 'settings.voice.dictation.phase.starting')
                 : null}
@@ -949,7 +965,11 @@ function VoiceSettings() {
                 })
               })
             }}>
-            <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.recognition.model')}>
+            <SelectTrigger
+              variant="ghost"
+              size="sm"
+              className={settingsControlClasses.select}
+              aria-label={t('settings.voice.recognition.model')}>
               <SelectValue>
                 {recognitionModel && recognitionDescriptor?.resourceOperations.includes(VoiceResourceOperation.Download)
                   ? t(MODEL_LABEL_KEYS[recognitionDescriptor.id])
@@ -984,7 +1004,7 @@ function VoiceSettings() {
                     className="group/model cursor-pointer hover:bg-accent data-[highlighted]:bg-accent [&>span:last-child]:flex-1">
                     <span>{t(MODEL_LABEL_KEYS[model.id])}</span>
                     {downloadable && status?.status !== 'ready' ? (
-                      <span className="text-link ml-auto inline-flex items-center gap-1 group-hover/model:underline group-data-[highlighted]/model:underline">
+                      <span className="ml-auto inline-flex items-center gap-1 text-link group-hover/model:underline group-data-[highlighted]/model:underline">
                         <Download className="size-3" aria-hidden="true" />
                         {t(
                           !status
@@ -1015,7 +1035,9 @@ function VoiceSettings() {
             }
             onValueChange={(value) => void selectRecognitionLanguage(value)}>
             <SelectTrigger
-              className={settingsControlClasses.model}
+              variant="ghost"
+              size="sm"
+              className={settingsControlClasses.select}
               aria-label={t('settings.voice.recognition.language')}>
               <SelectValue placeholder={t('common.select')}>
                 {automaticLanguage
@@ -1046,7 +1068,7 @@ function VoiceSettings() {
                     disabled={option.disabled}>
                     <span>{option.label}</span>
                     {needsLocaleInstallation(option.value) ? (
-                      <span className="text-link inline-flex items-center gap-1 group-hover/locale:underline group-data-[highlighted]/locale:underline">
+                      <span className="inline-flex items-center gap-1 text-link group-hover/locale:underline group-data-[highlighted]/locale:underline">
                         <Download className="size-3" aria-hidden="true" />
                         {t('settings.dependencies.localModels.download')}
                       </span>
@@ -1111,7 +1133,11 @@ function VoiceSettings() {
                 }
                 savePreference(() => setSpeechPreferences({ modelId: value === EMPTY_VALUE ? '' : value, voiceId: '' }))
               }}>
-              <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.speech.model')}>
+              <SelectTrigger
+                variant="ghost"
+                size="sm"
+                className={settingsControlClasses.select}
+                aria-label={t('settings.voice.speech.model')}>
                 <SelectValue>
                   {speechModel && isSpeechModelId(speechModel) ? t(MODEL_LABEL_KEYS[speechModel]) : undefined}
                 </SelectValue>
@@ -1167,7 +1193,11 @@ function VoiceSettings() {
               const language = value === EMPTY_VALUE ? '' : value
               savePreference(() => setSpeechPreferences({ language }))
             }}>
-            <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.speech.language')}>
+            <SelectTrigger
+              variant="ghost"
+              size="sm"
+              className={settingsControlClasses.select}
+              aria-label={t('settings.voice.speech.language')}>
               <SelectValue placeholder={t('common.select')} />
             </SelectTrigger>
             <SelectContent>
@@ -1199,7 +1229,11 @@ function VoiceSettings() {
                     })
                   )
                 }}>
-                <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.speech.voice')}>
+                <SelectTrigger
+                  variant="ghost"
+                  size="sm"
+                  className={settingsControlClasses.select}
+                  aria-label={t('settings.voice.speech.voice')}>
                   <SelectValue placeholder={t('common.select')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -1240,12 +1274,12 @@ function VoiceSettings() {
               {speechBusy ? <Square className="size-4" /> : <Play className="size-4" />}
               {t(speechBusy ? 'common.stop' : 'settings.voice.action.play_preview')}
             </Button>
-            <span role="status" data-testid="speech-status" className="text-muted-foreground text-sm">
+            <span role="status" data-testid="speech-status" className="text-sm text-muted-foreground">
               {t(statusKey(speechStatus))}
             </span>
           </div>
           {speechError ? (
-            <p id="voice-speech-error" role="alert" className="text-error text-sm">
+            <p id="voice-speech-error" role="alert" className="text-sm text-error">
               {t(errorKey(speechError))}
             </p>
           ) : null}

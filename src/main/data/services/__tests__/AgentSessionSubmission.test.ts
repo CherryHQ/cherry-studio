@@ -12,7 +12,6 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
-import { preparePiBranch, reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 
 describe('message-owned native input bindings', () => {
@@ -29,8 +28,16 @@ describe('message-owned native input bindings', () => {
       .values({ id: workspaceId, name: 'Work', path: '/test', type: 'user', orderKey: 'a0' })
       .run()
     dbh.db.insert(agentSessionTable).values({ id: sessionId, workspaceId, name: 'Session', orderKey: 'a0' }).run()
-    const context = preparePiBranch(sessionId, undefined, 'native-session')
-    contexts.bindContext(context.id, 'native-session')
+    const store = application
+      .get('DbService')
+      .withWriteTx((tx) => contexts.createDurableStoreTx(tx, `${uuid()}.sqlite`, 'creating'))
+    const context = contexts.reserveBranchTx(dbh.db, {
+      sessionId,
+      runtimeKind: 'pi-durable',
+      durableStoreId: store.id,
+      nativeThreadId: 'native-session'
+    })
+    contexts.activateContext(context.id, 'native-session', { supersedeSession: false })
     contextId = context.id
     messageId = uuid()
     messages.saveMessage({
@@ -45,11 +52,50 @@ describe('message-owned native input bindings', () => {
       inputId: runtimeId(messageId),
       facts: ['accepted'],
       nativeInput: {
-        session: { backendId: runtimeId(context.backendId), id: runtimeId(context.nativeThreadId!) },
+        session: { backendId: runtimeId(context.durableStoreId!), id: runtimeId(context.nativeThreadId!) },
         id: runtimeId(id)
       }
     }
   }
+
+  it.each([undefined, true] as const)(
+    'saves exactly one replacement for an unsent input (staged: %s)',
+    (stageFollowup) => {
+      prepareNativeSubmission(sessionId, messageId, contextId)
+      messages.markUserMessageUnsent(sessionId, messageId, contextId)
+      const original = messages.getSessionMessage(sessionId, messageId)
+      const retry = (afterSave?: () => never) =>
+        application.get('DbService').withWriteTx((tx) => {
+          const replacement = messages.saveMessage(
+            { sessionId, stageFollowup, message: { role: 'user', data: original.data } },
+            { db: tx }
+          )
+          messages.removeResentUnsentMessageTx(tx, sessionId, original)
+          afterSave?.()
+          return replacement
+        })
+
+      expect(() =>
+        retry(() => {
+          throw new Error('persistence failed')
+        })
+      ).toThrow('persistence failed')
+      expect(messages.getSessionMessage(sessionId, messageId)).toMatchObject({ status: 'paused', data: original.data })
+      const replacement = retry()
+      expect(() => retry()).toThrow()
+      expect(messages.hasSessionMessage(sessionId, messageId)).toBe(false)
+      expect(messages.getSessionMessage(sessionId, replacement.id).data).toEqual(original.data)
+      expect(messages.stagedFollowups(sessionId).map(({ messageId }) => messageId)).toEqual(
+        stageFollowup ? [replacement.id] : []
+      )
+      const storedUsers = dbh.db
+        .select()
+        .from(agentSessionMessageTable)
+        .all()
+        .filter(({ role }) => role === 'user')
+      expect(storedUsers.map(({ id }) => id)).toEqual([replacement.id])
+    }
+  )
 
   it('keeps a saved follow-up off the branch until placement and publishes it only once', () => {
     const id = uuid()
@@ -200,13 +246,13 @@ describe('message-owned native input bindings', () => {
     prepareNativeSubmission(sessionId, messageId, contextId)
     const edited = messages.saveMessage({
       sessionId,
-      parentId: contexts.context(contextId).anchorMessageId!,
+      parentId: contexts.latestMessageIdForContextTx(dbh.db, sessionId, contextId) ?? messageId,
       message: { role: 'user', data: { parts: [{ type: 'text', text: 'edited' }] } }
     })
     const other = application
       .get('DbService')
-      .withWriteTx((tx) => reservePiBranchTx(tx, sessionId, edited.id, 'other-thread'))
-    contexts.bindContext(other.id, 'other-thread')
+      .withWriteTx((tx) => reserveDurableBranchTx(tx, sessionId, edited.id, 'other-thread'))
+    contexts.activateContext(other.id, 'other-thread', { supersedeSession: false })
     expect(messages.saveInputTimelinePosition(sessionId, messageId, other.id)).toBeUndefined()
     expect(messages.inputBinding(sessionId, messageId)).toEqual({ contextId, nativeInputId: null })
   })
@@ -215,25 +261,37 @@ describe('message-owned native input bindings', () => {
     prepareNativeSubmission(sessionId, messageId, contextId)
     const nativeAssistant = uuid()
     const legacyAssistant = uuid()
-    for (const [id, token] of [
-      [nativeAssistant, 'native-session'],
-      [legacyAssistant, 'legacy-session']
-    ])
-      messages.saveMessage({
-        sessionId,
-        runtimeResumeToken: token,
-        message: { id, role: 'assistant', status: 'pending', data: { parts: [] } }
-      })
+    const legacyCtx = contexts.reserveBranchTx(dbh.db, {
+      sessionId,
+      runtimeKind: 'claude-code',
+      nativeThreadId: 'legacy-session',
+      status: 'active'
+    })
+    messages.saveMessage({
+      sessionId,
+      contextId,
+      message: { id: nativeAssistant, role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    const legacyUser = messages.saveMessage({
+      sessionId,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'legacy prompt' }] } }
+    })
+    messages.saveMessage({
+      sessionId,
+      parentId: legacyUser.id,
+      contextId: legacyCtx.id,
+      message: { id: legacyAssistant, role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
     expect(messages.findCrashOrphanedAssistantMessages().map((row) => row.id)).toEqual([legacyAssistant])
     messages.resolveCrashOrphanedMessages(messages.findCrashOrphanedAssistantMessages(), [sessionId])
     expect(messages.getSessionMessage(sessionId, nativeAssistant)).toMatchObject({
-      status: 'pending',
-      runtimeResumeToken: 'native-session'
+      status: 'pending'
     })
     expect(messages.getSessionMessage(sessionId, legacyAssistant)).toMatchObject({
-      status: 'error',
-      runtimeResumeToken: null
+      status: 'error'
     })
+    expect(contexts.context(legacyCtx.id).status).toBe('reclaimable')
+    expect(contexts.context(contextId).status).toBe('active')
   })
 
   it('leaves a native placeholder for its owner but cleans an unbound input on a sibling branch', () => {
@@ -300,7 +358,7 @@ describe('message-owned native input bindings', () => {
       .set({ replyId: reply.id })
       .where(eq(agentSessionMessageTable.id, durableInput.id))
       .run()
-    expect(messages.findCrashOrphanedAssistantMessages(['pi'])).toEqual([])
+    expect(messages.findCrashOrphanedAssistantMessages(['claude-code'])).toEqual([])
   })
 
   it('cascades the input binding with its owning session without preventing permanent deletion', () => {
@@ -313,30 +371,34 @@ describe('message-owned native input bindings', () => {
   // Catches a crashed Pi placeholder blocking edits forever, or recovery erasing its native identity.
   it('terminalizes placeholders for the selected native owner while preserving resume identities', () => {
     const agentId = uuid()
-    dbh.db.insert(agentTable).values({ id: agentId, type: 'pi', name: 'Pi', instructions: '', orderKey: 'a0' }).run()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'pi-durable', name: 'Durable', instructions: '', orderKey: 'a0' })
+      .run()
     dbh.db.update(agentSessionTable).set({ agentId }).where(eq(agentSessionTable.id, sessionId)).run()
     prepareNativeSubmission(sessionId, messageId, contextId)
     const previous = uuid()
     messages.saveMessage({
       sessionId,
       parentId: messageId,
-      runtimeResumeToken: 'native-session',
+      contextId,
       message: { id: previous, role: 'assistant', status: 'success', data: { parts: [] } }
     })
     const pending = uuid()
     messages.saveMessage({
       sessionId,
       parentId: previous,
+      contextId,
       message: { id: pending, role: 'assistant', status: 'pending', data: { parts: [] } }
     })
     dbh.db.update(agentTable).set({ type: 'claude-code' }).where(eq(agentTable.id, agentId)).run()
     expect(messages.findCrashOrphanedAssistantMessages(['claude-code'])).toEqual([])
-    const stale = messages.findCrashOrphanedAssistantMessages(['pi'])
+    const stale = messages.findCrashOrphanedAssistantMessages(['pi-durable'])
     expect(stale.map((row) => row.id)).toEqual([pending])
     messages.resolveCrashOrphanedMessages(stale, [sessionId])
     expect(messages.getSessionMessage(sessionId, pending).status).toBe('error')
     expect(messages.getLastRuntimeResumeToken(sessionId)).toBe('native-session')
     expect(messages.inputBinding(sessionId, messageId)).toEqual({ contextId, nativeInputId: null })
-    expect(contexts.context(contextId)).toMatchObject({ bindingState: 'bound', nativeThreadId: 'native-session' })
+    expect(contexts.context(contextId)).toMatchObject({ status: 'active', nativeThreadId: 'native-session' })
   })
 })

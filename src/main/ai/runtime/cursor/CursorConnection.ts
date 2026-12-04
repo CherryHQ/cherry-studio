@@ -14,6 +14,7 @@ import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeServic
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection } from '../LocalConnection'
 import { localContent } from '../localContent'
+import { withRuntimeSkillPrompt } from '../skillCommands'
 import type { AgentRuntimeInput, AgentRuntimeUserInput } from '../types'
 import { cursorCredentialSelection } from './cursorDriver'
 
@@ -121,13 +122,14 @@ export class CursorConnection extends LocalConnection {
   }
 
   async send(input: AgentRuntimeUserInput) {
+    const message = await withRuntimeSkillPrompt(this.sessionId, input.message)
+    const parts = await localContent({ ...input, message }, true)
+    const prompt = {
+      text: parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
+      images: parts.flatMap((part) => (part.type === 'image' ? [{ data: part.data, mimeType: part.mimeType }] : []))
+    }
     const agent = this.agent
     if (!agent) throw new Error('Cursor SDK session is unavailable')
-    const parts = await localContent(input, true)
-    const prompt = {
-      text: parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n'),
-      images: parts.flatMap((p) => (p.type === 'image' ? [{ data: p.data, mimeType: p.mimeType }] : []))
-    }
     this.begin(input)
     const signal = AbortSignal.any([this.abort.signal, this.turnAbort.signal])
     let lastModelCall: { id: string; inputTokens: number } | undefined
@@ -152,6 +154,26 @@ export class CursorConnection extends LocalConnection {
           },
           toolCompleted: (id, output, failed) => {
             if (!signal.aborted) this.result(id, output, failed)
+          },
+          compactionStarted: () => {
+            if (!signal.aborted) this.events.push({ type: 'compaction-start', trigger: 'auto' })
+          },
+          compactionFinished: ({ failed, fallback, summary }) => {
+            if (signal.aborted) return
+            if (failed) {
+              this.events.push({ type: 'compaction-error', error: 'Cursor compaction failed' })
+              return
+            }
+            this.events.push({
+              type: 'compaction-complete',
+              anchor: {
+                status: 'done',
+                phase: 'agent-session',
+                trigger: 'auto',
+                completedAt: new Date().toISOString(),
+                ...(!fallback && summary && { summary })
+              }
+            })
           }
         },
         effort && this.modelForEffort?.(effort.currentValue)
@@ -170,7 +192,8 @@ export class CursorConnection extends LocalConnection {
         this.steerInput = {
           whenIdle: 'reject',
           submit: async ({ inputId, message }) => {
-            const parts = (message.data.parts ?? []).filter(({ type }) => type !== 'data-knowledge-scope')
+            const prompt = await withRuntimeSkillPrompt(this.sessionId, message)
+            const parts = (prompt.data.parts ?? []).filter(({ type }) => type !== 'data-knowledge-scope')
             if (signal.aborted || !parts.length || parts.some(({ type }) => type !== 'text'))
               return {
                 status: 'rejected',

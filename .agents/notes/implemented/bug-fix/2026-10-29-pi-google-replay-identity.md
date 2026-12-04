@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-10-29-pi-google-replay-identity.zh.md)
 
-This note retains the original connection-identity fix. The [current gateway binding](../../../../src/main/ai/runtime/pi/gatewayModelBinding.ts) supersedes its replay wrapper; the original decision and verification remain below for context.
+This note retains the original connection-identity fix. The [current gateway binding](../../../../src/main/ai/runtime/piDurable/gatewayModelBinding.ts) supersedes its replay wrapper; the original decision and verification remain below for context.
 
 ## Problem
 

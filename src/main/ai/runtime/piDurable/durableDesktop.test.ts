@@ -25,11 +25,12 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
+import { t } from '@main/i18n'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
-import { readPiApprovalFacts } from '../pi/piApprovalFacts'
 import type { AgentRuntimeConnectInput } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
+import { readPiApprovalFacts } from './piApprovalFacts'
 
 vi.mock('@main/utils/shellEnv', () => ({
   getShellEnv: vi.fn(async (): Promise<Record<string, string>> => ({})),
@@ -115,6 +116,10 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     const manage = 'mcp__cherry_tools__kb_manage'
     const desktop = await prepareDurableDesktop(input, () => {})
     try {
+      expect(desktop.agentConfig.compaction).toEqual({
+        reserveTokens: expect.any(Number),
+        keepRecentTokens: expect.any(Number)
+      })
       expect(desktop.agentConfig.tools).toMatchObject({
         remove: expect.arrayContaining(reads.map((name) => expect.objectContaining({ name })))
       })
@@ -140,6 +145,64 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       }
     } finally {
       await reopened.close()
+    }
+  })
+
+  it('requires reconfiguration for an unresolved migrated MCP exclusion before opening a desktop', async () => {
+    const agent = agentService.createAgentWithId('migrated-agent', {
+      type: 'pi-durable',
+      name: 'Migrated agent',
+      model: MODEL,
+      disabledTools: ['legacy-dsh:mcp__old-cherry-tools__agent_create']
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
+
+    await expect(prepareDurableDesktop(input, () => {})).rejects.toThrow(
+      t('agent.session.pi.legacy_tool_policy_unresolved')
+    )
+
+    agentService.updateAgent(agent.id, { disabledTools: ['legacy-dsh:mcp__cherry-tools__agent_create'] })
+    const desktop = await prepareDurableDesktop(input, () => {})
+    try {
+      expect(desktop.agentConfig.tools).toMatchObject({
+        remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__cherry_tools__agent_create' })])
+      })
+    } finally {
+      await desktop.close()
+    }
+  })
+
+  it.each([true, false])('rejects a stale legacy MCP alias during reconciliation (active: %s)', async (active) => {
+    const agent = agentService.createAgentWithId('reconcile-agent', {
+      type: 'pi-durable',
+      name: 'Reconcile agent',
+      model: MODEL,
+      disabledTools: ['legacy-dsh:mcp__cherry-tools__agent_create']
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
+    const desktop = await prepareDurableDesktop(input, () => {})
+    try {
+      agentService.updateAgent(agent.id, { disabledTools: ['legacy-dsh:mcp__old-cherry-tools__agent_create'] })
+      await expect(desktop.reconcile(input, active)).rejects.toThrow(
+        t('agent.session.pi.legacy_tool_policy_unresolved')
+      )
+      expect(await readPiApprovalFacts(desktop.approval, 'mcp__cherry_tools__agent_create', {})).toMatchObject({
+        disabled: true
+      })
+    } finally {
+      await desktop.close()
     }
   })
 
