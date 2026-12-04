@@ -15,6 +15,7 @@ import { jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
@@ -1425,7 +1426,7 @@ describe('AgentSessionService', () => {
     expect(updated.model).toBeNull()
   })
 
-  it.each(['pi', 'pi-durable'] as const)(
+  it.each(['pi-durable'] as const)(
     'clears an orphan session override that the new %s agent cannot serve',
     async (runtimeType) => {
       // The previous agent was permanently deleted: SQLite nulled the session's
@@ -1467,7 +1468,7 @@ describe('AgentSessionService', () => {
     }
   )
 
-  it.each(['pi', 'pi-durable'] as const)(
+  it.each(['pi-durable'] as const)(
     'keeps an orphan session override that the new %s agent can serve',
     async (runtimeType) => {
       // Same orphan recovery, but the inherited override is an ordinary
@@ -2050,14 +2051,20 @@ describe('AgentSessionService', () => {
       })
       const lookupIds = [...ids, systemSession.id]
       const lastTaskSessionId = ids[SESSION_COUNT - 1]
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: lastTaskSessionId,
+        runtimeKind: 'claude-code',
+        nativeThreadId: 'native-last-run',
+        status: 'active'
+      })
       insertAgentSessionMessages(dbh.db, {
         id: crypto.randomUUID(),
         sessionId: lastTaskSessionId,
         parentId: seedSessionRoot(dbh.db, lastTaskSessionId),
+        contextId: context.id,
         role: 'assistant',
         status: 'success',
-        data: { parts: [{ type: 'text', text: 'Last run' }] },
-        runtimeResumeToken: 'native-last-run'
+        data: { parts: [{ type: 'text', text: 'Last run' }] }
       })
 
       expect(agentSessionService.listSystemWorkspaceSessions(lookupIds).map((row) => row.id)).toEqual([
@@ -2346,7 +2353,7 @@ describe('task session ownership migration', () => {
 })
 
 describe('jobless task history upgrade', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0048_task_session_ownership' })
+  const dbh = setupTestDatabase({ beforeMigration: '0050_task_session_ownership' })
   it('keeps jobless task-created history without owning explicitly picked conversations', () => {
     dbh.sqlite.exec(`
       INSERT INTO agent (id, type, name, instructions, order_key, created_at, updated_at)

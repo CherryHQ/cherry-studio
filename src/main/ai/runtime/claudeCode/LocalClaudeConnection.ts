@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { isDeepStrictEqual } from 'node:util'
 
 import type { ModelInfo, Options } from '@anthropic-ai/claude-agent-sdk'
 
-import { application } from '@application'
 import {
   claudeEffortControl,
   localClaudeOptions,
@@ -13,10 +11,11 @@ import {
   type ClaudeObservation
 } from '@cherrystudio/agent-runtime-claude-code'
 import { CLAUDE_PERMISSION_MODES } from '@cherrystudio/agent-runtime-claude-code/cli'
+import { localClaudeBuiltinCommands } from '@cherrystudio/agent-runtime-claude-code/commands'
 import { selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
-import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
@@ -39,34 +38,6 @@ import type {
 import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from './ClaudeCodeProcessManager'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { resolveClaudeLaunch } from './localClaudeLaunch'
-
-const CLAUDE_DEFAULT_COMMANDS: AgentSessionSlashCommand[] = [
-  { name: 'clear', description: 'Start a new conversation with empty context', argumentHint: '', builtin: true },
-  {
-    name: 'compact',
-    description: 'Free up context by summarizing the conversation so far',
-    argumentHint: '',
-    builtin: true
-  },
-  {
-    name: 'context',
-    description: 'Visualize current context usage as a colored grid',
-    argumentHint: '',
-    builtin: true
-  },
-  {
-    name: 'usage',
-    description: 'Show session cost, plan usage limits, and activity stats',
-    argumentHint: '',
-    builtin: true
-  },
-  {
-    name: 'goal',
-    description: 'Set a goal to work toward until it is completed',
-    argumentHint: '<goal>',
-    builtin: true
-  }
-]
 
 const UNSUPPORTED_CLAUDE_SLASH_COMMANDS = new Set([
   '__remote-workflow',
@@ -139,6 +110,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
   private unattendedDenial = false
   private permissionModeSource?: 'native' | 'selection'
   private target: LocalLaunchTarget = this.input.localTarget
+  private provisionalNativeConfirmed = false
 
   get localRuntime(): LocalAgentRuntime {
     return this.config
@@ -155,41 +127,49 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     super(input, 'claude')
   }
 
-  protected override prepareContext(_env: Options['env'], nativeId?: string, anchor?: string): AgentSessionContextRow {
+  protected override prepareContext(
+    _env: Options['env'],
+    nativeId?: string,
+    anchor?: string,
+    _opening?: boolean,
+    db?: DbOrTx
+  ): AgentSessionContextRow {
     const { sessionId } = this.input
     if (!this.context && this.target.kind === 'resume') return this.target.context
     if (this.target.kind === 'new') {
       if (this.context) return { ...this.context, nativeThreadId: nativeId ?? this.context.nativeThreadId }
-      const { id: backendId } = application
-        .get('DbService')
-        .withWriteTx((tx) => agentSessionContextService.ensureLocalBackendTx(tx, this.target.providerId))
       return {
         id: randomUUID(),
-        backendId,
         sessionId,
+        runtimeKind: 'local',
+        status: 'pending',
         nativeThreadId: nativeId ?? randomUUID(),
-        localModel: this.target.model,
-        bindingState: 'pending',
+        durableStoreId: null,
+        localProviderId: this.target.providerId,
+        runtimeMeta: null,
+        handoffCutoffMessageId: this.target.handoffCutoffMessageId ?? null,
+        handoffStatus: this.target.handoffCutoffMessageId ? 'pending' : 'none',
         parentContextId: null,
         spawnToolCallId: null,
-        anchorMessageId: null,
-        checkpointMapping: null,
+        projectionState: null,
         createdAt: Date.now(),
         updatedAt: Date.now()
       }
     }
-    const context = this.reserveContext(anchor ?? agentSessionMessageService.captureHead(sessionId), nativeId)
+    const context = this.reserveContext(anchor ?? agentSessionMessageService.captureHead(sessionId), nativeId, db)
     if (!context) throw new Error('Local agent binding changed before its native context was claimed')
     return context
   }
 
   protected override bindNativeContext(context: AgentSessionContextRow, nativeId: string): AgentSessionContextRow {
-    return this.target.kind === 'new'
-      ? { ...context, nativeThreadId: nativeId, bindingState: 'bound' }
-      : super.bindNativeContext(context, nativeId)
+    if (this.target.kind === 'new') {
+      this.provisionalNativeConfirmed = true
+      return { ...context, nativeThreadId: nativeId }
+    }
+    return super.bindNativeContext(context, nativeId)
   }
 
-  private reserveContext(anchor: string, nativeId?: string) {
+  private reserveContext(anchor: string, nativeId?: string, db?: DbOrTx) {
     return localContext(
       this.input.sessionId,
       this.input.agentId,
@@ -198,17 +178,14 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       this.config.browserControl,
       nativeId,
       this.target.kind === 'new' && this.context
-        ? { id: this.context.id, nativeConfirmed: this.context.bindingState === 'bound' }
-        : undefined
+        ? { id: this.context.id, nativeConfirmed: this.provisionalNativeConfirmed }
+        : undefined,
+      db
     )
   }
 
   claimLocalContext(anchor: string): boolean {
-    if (
-      this.target.kind === 'resume' &&
-      this.context &&
-      isDeepStrictEqual(this.context.localModel, this.target.model)
-    ) {
+    if (this.target.kind === 'resume' && this.context) {
       return localBindingMatches(
         this.target,
         agentProviderService.getBinding(this.input.agentId),
@@ -216,12 +193,12 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       )
     }
     const nativeId = this.context?.nativeThreadId ?? undefined
+    const wasConfirmed = this.provisionalNativeConfirmed
     const context = this.reserveContext(anchor, nativeId)
     if (!context) return false
-    const binding = this.context?.bindingState
     this.target = { ...this.target, kind: 'resume', context }
     this.context =
-      nativeId && binding === 'bound' && !context.nativeThreadId ? this.bindNativeContext(context, nativeId) : context
+      nativeId && wasConfirmed && !context.nativeThreadId ? this.bindNativeContext(context, nativeId) : context
     return true
   }
 
@@ -327,7 +304,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     const traceEnv = await this.prepareTraceEnv()
     options.env = { ...options.env, ...traceEnv, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' }
     const context = this.prepareContext(options.env, this.resumeToken, branchHead)
-    if (this.resumeToken || context.bindingState === 'bound')
+    if (this.resumeToken || context.status === 'active')
       options.resume = this.resumeToken ?? context.nativeThreadId ?? undefined
     else options.sessionId = context.nativeThreadId ?? undefined
     await this.startSdk(options, context, launch.contextWindow)
@@ -348,13 +325,18 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     return super.send(input)
   }
 
+  override runSlashCommand(name: string, args: string, requestId: string, branchHead: string) {
+    if (!this.claimLocalContext(branchHead)) throw new Error('Local agent binding changed before command admission')
+    return super.runSlashCommand(name, args, requestId, branchHead)
+  }
+
   protected override commandAllowed(command: AgentSessionSlashCommand) {
     return !UNSUPPORTED_CLAUDE_SLASH_COMMANDS.has(command.name)
   }
 
-  override async getSupportedCommands() {
-    const commands = await super.getSupportedCommands()
-    return commands?.length ? commands : CLAUDE_DEFAULT_COMMANDS
+  override async getSupportedCommands(refresh?: boolean) {
+    const commands = await super.getSupportedCommands(refresh)
+    return commands?.length ? commands : [...localClaudeBuiltinCommands]
   }
 
   private approve(
