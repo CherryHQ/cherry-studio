@@ -2203,6 +2203,7 @@ export function createGhCliGitHubAdapter(
     readonly getSettings?: () => Promise<GitHubPluginSettings>
     readonly memoryCache?: PluginCacheHandle
     readonly dataDir?: string
+    readonly reposDir?: string
   }
 ): GitHubAdapter {
   const memoryCache = opts.memoryCache ?? createInMemoryCacheHandle()
@@ -4861,7 +4862,8 @@ export function createGhCliGitHubAdapter(
 
     async cloneRepo(owner, repo, signal) {
       assertValidOwnerRepo(owner, repo)
-      if (!opts.dataDir) {
+      const reposRoot = opts.reposDir ?? (opts.dataDir ? path.join(opts.dataDir, 'repos') : null)
+      if (!reposRoot) {
         throw new PluginError(
           'GITHUB_DATA_DIR_UNAVAILABLE',
           'Plugin data directory is unavailable for repository clone',
@@ -4871,7 +4873,7 @@ export function createGhCliGitHubAdapter(
         )
       }
       const settings = await getSettings()
-      const targetDir = path.join(opts.dataDir, 'repos', owner, repo)
+      const targetDir = path.join(reposRoot, owner, repo)
       const existing = await this.matchLocalWorkspaces(owner, repo, [targetDir], signal)
       if (existing.length > 0) {
         return { path: targetDir, reused: true }
