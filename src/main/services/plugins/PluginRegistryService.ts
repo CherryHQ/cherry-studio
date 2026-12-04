@@ -346,7 +346,10 @@ export class PluginRegistryService extends BaseService {
       persistCache: this.createPersistCacheHandle(pluginId, isStale),
       storage: this.createStorageHandle(pluginId, isStale),
       secrets: this.createSecretsHandle(pluginId, isStale),
-      paths: { data: application.getPath('feature.plugins.data', pluginId) },
+      paths: {
+        data: application.getPath('feature.plugins.data', pluginId),
+        home: application.getPath('cherry.home')
+      },
       system: {
         shellEnv: async (signal) => {
           if (isStale()) {

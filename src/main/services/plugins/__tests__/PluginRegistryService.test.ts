@@ -104,6 +104,7 @@ describe('PluginRegistryService', () => {
     })
 
     const summary = await service.registerPlugin(plugin, { builtin: true })
+    expect(capturedCtx.paths.home).toBe(application.getPath('cherry.home'))
     expect(summary).toMatchObject({
       id: 'fixture.alpha',
       builtin: true,

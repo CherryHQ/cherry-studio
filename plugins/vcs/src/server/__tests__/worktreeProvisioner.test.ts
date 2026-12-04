@@ -317,4 +317,37 @@ describe('createWorktreeProvisioner with settings', () => {
       p.provision({ parentPath: repo, options: { fetchRef: '--upload-pack=evil' }, onProgress: () => {} }, call())
     ).rejects.toThrow(/Invalid fetchRef/)
   })
+
+  it('allows releasing worktrees in legacyWorktreesRoot after migrating the default worktreesRoot', async () => {
+    const legacyRoot = path.join(tmp, 'legacy-wt')
+    const homeRoot = path.join(tmp, 'home-wt')
+    const silentLogger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+
+    const legacyProvisioner = createWorktreeProvisioner({ git, worktreesRoot: legacyRoot, logger: silentLogger })
+    const created = (await legacyProvisioner.provision(
+      { parentPath: repo, options: { branch: 'feat/legacy-wt' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(created.path.startsWith(legacyRoot)).toBe(true)
+
+    const migratedProvisioner = createWorktreeProvisioner({
+      git,
+      worktreesRoot: path.join(homeRoot, 'worktrees'),
+      legacyWorktreesRoot: legacyRoot,
+      logger: silentLogger
+    })
+
+    await migratedProvisioner.release(
+      { path: created.path, state: created.state, force: false, options: { deleteBranch: true } },
+      call()
+    )
+    expect(existsSync(created.path)).toBe(false)
+
+    await expect(
+      migratedProvisioner.release(
+        { path: path.join(tmp, 'outside-root'), state: created.state, force: false, options: {} },
+        call()
+      )
+    ).rejects.toThrow(/Refusing to remove/)
+  })
 })
