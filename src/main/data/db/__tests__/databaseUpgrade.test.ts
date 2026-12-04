@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -12,6 +12,30 @@ import { readDatabaseUpgradeSettings, runDatabaseUpgrade } from '../databaseUpgr
 
 describe('database upgrade at startup', () => {
   const dbh = setupTestDatabase({ wal: true })
+
+  it('bases upgrade size on occupied pages, including WAL writes and excluding deleted data', () => {
+    const { sqlite } = dbh
+    const folder = mkdtempSync(join(tmpdir(), 'upgrade-size-'))
+    try {
+      mkdirSync(join(folder, 'meta'))
+      writeFileSync(
+        join(folder, 'meta/_journal.json'),
+        JSON.stringify({ entries: [{ when: Number.MAX_SAFE_INTEGER }] })
+      )
+      sqlite.pragma('wal_autocheckpoint = 0')
+      const readSize = () => readDatabaseUpgradeSettings(sqlite.name, folder)!.usedDatabaseBytes
+      const initial = readSize()
+      sqlite
+        .prepare("INSERT INTO preference (scope, key, value, created_at, updated_at) VALUES ('default', ?, ?, 1, 1)")
+        .run('size-probe', JSON.stringify('x'.repeat(1024 * 1024)))
+      const populated = readSize()
+      expect(populated).toBeGreaterThan(initial)
+      sqlite.exec("DELETE FROM preference WHERE key = 'size-probe'")
+      expect(readSize()).toBeLessThan(populated)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
 
   it('detects a future migration, rolls back failed writes, and clears the upgrade status after a successful retry', async () => {
     const { sqlite } = dbh

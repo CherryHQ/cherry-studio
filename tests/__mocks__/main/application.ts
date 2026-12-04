@@ -222,10 +222,10 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     ),
     registerAll: vi.fn(),
     initPathRegistry: vi.fn(),
-    get startupMainWindow(): BrowserWindow | undefined {
+    get startupPanel(): BrowserWindow | undefined {
       return undefined
     },
-    takeStartupMainWindow: vi.fn<() => BrowserWindow | undefined>(),
+    dismissStartupPanel: vi.fn(),
     bootstrap: vi.fn().mockResolvedValue(undefined),
     isReady: vi.fn(() => true),
     shutdown: vi.fn().mockResolvedValue(undefined),

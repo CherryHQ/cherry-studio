@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 
 import { BaseService, Injectable, LifecycleManager, Phase, ServiceContainer, ServicePhase } from '@main/core/lifecycle'
 
-import { Application, type StartupMainWindow } from '../Application'
+import { Application, type StartupPanel } from '../Application'
 
 vi.unmock('@application')
 
@@ -33,7 +33,7 @@ it.for(['painted', 'failed'])(
     const application = Application.getInstance()
     application.initPathRegistry()
     const steps: string[] = []
-    const firstPaint = Promise.withResolvers<StartupMainWindow>()
+    const firstPaint = Promise.withResolvers<StartupPanel>()
     const appEvents = new EventEmitter()
     const appOn = vi.spyOn(app, 'on').mockImplementation((name, listener) => {
       appEvents.on(name, listener)
@@ -41,7 +41,10 @@ it.for(['painted', 'failed'])(
     })
     onTestFinished(() => appOn.mockRestore())
     const nativeEvents = new EventEmitter()
-    const window = Object.assign(nativeEvents, { isDestroyed: () => false }) as unknown as BrowserWindow
+    const window = Object.assign(nativeEvents, {
+      isDestroyed: () => false,
+      destroy: vi.fn()
+    }) as unknown as BrowserWindow
 
     @Injectable('BackgroundListener')
     @ServicePhase(Phase.Background)
@@ -64,12 +67,13 @@ it.for(['painted', 'failed'])(
     await nextTurn()
     expect(steps).toEqual(['listening'])
 
-    const startup = application.holdStartupMainWindow(window)
-    expect(application.startupMainWindow).toBeUndefined()
+    const protection = application.protectStartupPanel(window)
+    const complete = vi.fn()
+    expect(application.startupPanel).toBeUndefined()
     expect(isPrevented(nativeEvents, 'close')).toBe(true)
     expect(isPrevented(appEvents, 'before-quit')).toBe(true)
     expect(application.isQuitting).toBe(false)
-    if (outcome === 'painted') firstPaint.resolve(startup)
+    if (outcome === 'painted') firstPaint.resolve({ window, complete, dispose: protection.dispose })
     else {
       nativeEvents.emit('closed')
       firstPaint.reject(new Error('renderer exited'))
@@ -77,13 +81,12 @@ it.for(['painted', 'failed'])(
 
     await boot
     expect(steps).toEqual(['listening', 'database opened'])
-    if (outcome === 'painted') {
-      expect(isPrevented(nativeEvents, 'close')).toBe(true)
-      expect(isPrevented(appEvents, 'before-quit')).toBe(true)
-    }
-    expect(application.takeStartupMainWindow()).toBe(outcome === 'painted' ? window : undefined)
-    expect(application.takeStartupMainWindow()).toBeUndefined()
+    expect(complete).toHaveBeenCalledTimes(outcome === 'painted' ? 1 : 0)
+    expect(application.startupPanel).toBe(outcome === 'painted' ? window : undefined)
     expect(isPrevented(nativeEvents, 'close')).toBe(false)
+    application.dismissStartupPanel()
+    expect(application.startupPanel).toBeUndefined()
+    expect(window.destroy).toHaveBeenCalledTimes(outcome === 'painted' ? 1 : 0)
     const guard = application.registerQuitGuard(() => false)
     expect(isPrevented(appEvents, 'before-quit')).toBe(true)
     guard.dispose()

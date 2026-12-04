@@ -28,7 +28,7 @@ How the SQLite database is **built at boot and evolved over time**. Scope: drizz
 | 4 | `runMigrations()`: custom SQL replay | Replays `CUSTOM_SQL_STATEMENTS` (FTS vtables + triggers) — **every boot**, unconditionally. |
 | 5 | `SeedRunner.runAll(seeders)` | Runs on the just-migrated schema; a schema change a seeder relies on must land in the migration first. See [database-seeding-guide.md](./database-seeding-guide.md). |
 
-Before starting these steps, bootstrap compares the bundled journal with the last applied timestamp on a short-lived, read-only connection. A foreground upgrade paints the main window before `DbService` starts. See [Application bootstrap](../lifecycle/application-overview.md#bootstrap-flow).
+Before starting these steps, bootstrap compares the bundled journal with the last applied timestamp on a short-lived, read-only connection. For a pending upgrade, the same connection reads the page count, free page count and page size. The calculation `(page_count − freelist_count) × page_size` gives the occupied bytes used to pace the visual estimate. A foreground upgrade paints its status panel before `DbService` starts. See [Application bootstrap](../lifecycle/application-overview.md#bootstrap-flow).
 
 `DbService` checks the journal on its own connection. For an existing database with pending migrations, a worker opens the same WAL database, enables foreign keys, registers the SQLite functions and runs steps 3–4. The worker closes its connection before seeding. Tray launches also use the worker. Fresh and current databases run steps 3–4 on the main connection.
 

@@ -88,7 +88,7 @@ vi.mock('@data/services/McpServerService', () => ({
 
 vi.mock('@application', () => ({
   application: {
-    get startupMainWindow() {
+    get startupPanel() {
       return profileMock.startupWindow
     },
     get: (name: string) => {

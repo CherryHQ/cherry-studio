@@ -10,7 +10,7 @@ Each subdirectory is one renderer window: an HTML entry, a thin bootstrap, and a
 | **L2** | `XxxApp.tsx` | Providers root (`Provider` / `QueryClientProvider` / `ThemeProvider` …). May hold an inner runtime leaf that composes the window's focused init hooks (locale / custom-CSS / background / fullscreen …) and mounts the popup/toast hosts (`<PopupHost/>` / `<ToastHost/>`) as sibling leaves. | Fixed name `<WindowName>App`, default export, mounted by L1. |
 | **L3** | (varies) | The window's actual UI. | Named for what it is — **no forced suffix**. |
 
-Each HTML entry loads its window's `entryPoint.tsx`. During a foreground database upgrade the main window first paints the logo, the localized status in the user's saved interface font, and an indeterminate progress bar. The bar stays still when the user prefers reduced motion. The startup page uses the same font stylesheet as the main renderer. WindowManager loads the regular entry in the same native window after startup services are ready.
+Each HTML entry loads its window's `entryPoint.tsx`. For a foreground database upgrade, `databaseUpgrade` paints an independent frameless panel in the saved language, font and accent. Its pixel cherries move along the filled cells and its dot-matrix percentage at the right edge estimates progress from elapsed time and occupied SQLite bytes. The panel shows 100% when BeforeReady completes and closes once the regular Main renderer is mounted and visible.
 
 **Why split L1 from L2**: a module that calls `createRoot().render()` at top level is not a React Fast Refresh boundary, so editing it forces a full page reload. Keeping the component in its own `XxxApp.tsx` (a pure-component module) lets UI edits hot-swap; only the rarely-touched `entryPoint.tsx` reloads.
 
@@ -49,6 +49,7 @@ Each window declares its logger source **declaratively** in its `index.html`, no
 | `main` | `MainApp` | `components/layout/AppShell` (shared) |
 | `subWindow` | `SubWindowApp` | `SubWindowAppShell` |
 | `quickAssistant` | `QuickAssistantApp` | `HomeWindow` |
+| `databaseUpgrade` | `DatabaseUpgradeApp` | foreground SQLite migration progress |
 | `legacyUpgrade` | `LegacyUpgradeApp` | preboot upgrade instructions and direct installer downloads |
 | `userDataRelocation` | `RelocationApp` | in-component progress/recovery UI |
 | `selection/action` | `SelectionActionApp` | `ActionWindow` |

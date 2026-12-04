@@ -26,6 +26,7 @@ const {
 vi.mock('@application', () => ({
   application: {
     get: (name: string) => {
+      if (name === 'MainWindowService') return { presentAfterDatabaseUpgrade: vi.fn() }
       if (name === 'ProtocolService') return protocolServiceMock
       if (name === 'ConversationNavigationService') return conversationNavigationServiceMock
       throw new Error(`unexpected service: ${name}`)

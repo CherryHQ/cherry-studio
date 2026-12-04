@@ -324,17 +324,13 @@ function resetPlatform(): void {
   platform.isLinux = false
 }
 
-it('keeps the Dock visible continuously from the foreground upgrade through Main adoption', async ({
+it('keeps the Dock visible continuously from the foreground upgrade until Main is shown', async ({
   onTestFinished
 }) => {
   resetPlatform()
   BaseService.resetInstances()
-  const window = Object.assign(new BrowserWindow(), { setClosable: vi.fn() })
-  const startup = vi.spyOn(application, 'startupMainWindow', 'get').mockReturnValue(window)
-  vi.mocked(application.takeStartupMainWindow).mockImplementationOnce(() => {
-    startup.mockReturnValue(undefined)
-    return window
-  })
+  const panel = new BrowserWindow()
+  const startup = vi.spyOn(application, 'startupPanel', 'get').mockReturnValue(panel)
   const visibility = [true]
   dockSpies.hide.mockImplementation(() => {
     visibility.push(false)
@@ -350,8 +346,11 @@ it('keeps the Dock visible continuously from the foreground upgrade through Main
   })
   await wm._doInit()
   const id = wm.open(WindowType.Main)
-  expect(wm.getWindow(id)).toBe(window)
+  expect(wm.getWindow(id)).not.toBe(panel)
+  wm.behavior.setMacShowInDockByType(WindowType.Main, false)
   expect(visibility).toEqual([true])
+  startup.mockReturnValue(undefined)
+  wm.behavior.setMacShowInDockByType(WindowType.Main, true)
   wm.behavior.setMacShowInDockByType(WindowType.Main, false)
   expect(visibility.at(-1)).toBe(false)
 })

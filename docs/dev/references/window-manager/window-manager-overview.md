@@ -144,14 +144,14 @@ Native Dock hiding waits until 1100 milliseconds after the latest show request. 
 The `createWindow()` method follows a strict 5-step execution order:
 
 ```
-1. Create or adopt BrowserWindow    ── native window exists
+1. Create BrowserWindow             ── native window exists
 2. setupWindowListeners()           ── close/closed/show/hide handlers attached
 3. windows.set() / windowsByType    ── window is queryable
 4. _onWindowCreated.fire()          ── domain services inject behavior (sync)
 5. loadWindowEntry()                ── registered application HTML loads
 ```
 
-For a foreground database upgrade, step 1 adopts the window already displaying the startup logo. Its first `ready-to-show` has fired. Registration and application entry loading follow the same steps as a fresh window.
+For a foreground database upgrade, bootstrap displays a compact panel before WindowManager starts. Main follows steps 1–5 with its saved bounds and native controls. Its renderer signals when mounted, so Main can become visible before the panel closes.
 
 ### Why This Order Matters
 

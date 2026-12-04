@@ -38,6 +38,19 @@ export class ProtocolService extends BaseService {
   private areServicesReady = false
   private isMainRendererReady = false
 
+  private readonly handleActivation = () => {
+    const window = application.startupPanel
+    if (!window) {
+      if (this.areServicesReady) application.get('MainWindowService').showMainWindow()
+      else this.pendingActivation = true
+      return
+    }
+    if (window.isMinimized()) window.restore()
+    window.show()
+    window.focus()
+    if (isMac) app.focus({ steal: true })
+  }
+
   protected async onInit() {
     // NOTE: Background phase's onInit runs on the first microtask after startPhase(),
     // which is before app.whenReady() (an OS-level event requiring the event loop).
@@ -54,29 +67,14 @@ export class ProtocolService extends BaseService {
     app.on('open-url', openUrlHandler)
     this.registerDisposable(() => app.removeListener('open-url', openUrlHandler))
 
-    const activate = () => {
-      if (this.areServicesReady) {
-        application.get('MainWindowService').showMainWindow()
-        return
-      }
-      const window = application.startupMainWindow
-      if (!window) {
-        this.pendingActivation = true
-        return
-      }
-      if (window.isMinimized()) window.restore()
-      window.show()
-      window.focus()
-      if (isMac) app.focus({ steal: true })
-    }
-    app.on('activate', activate)
-    this.registerDisposable(() => app.removeListener('activate', activate))
+    app.on('activate', this.handleActivation)
+    this.registerDisposable(() => app.removeListener('activate', this.handleActivation))
 
     // Deep links decide whether to raise Main when dispatched. A plain relaunch raises the current surface.
     const secondInstanceHandler = (_event: Electron.Event, argv: string[]) => {
       const url = argv.find((arg) => arg.startsWith(`${CHERRY_STUDIO_PROTOCOL}://`))
       if (url) this.handleProtocolUrl(url)
-      else activate()
+      else this.handleActivation()
     }
     app.on('second-instance', secondInstanceHandler)
     this.registerDisposable(() => app.removeListener('second-instance', secondInstanceHandler))
@@ -89,7 +87,7 @@ export class ProtocolService extends BaseService {
     this.areServicesReady = true
     if (this.pendingActivation) {
       this.pendingActivation = false
-      application.get('MainWindowService').showMainWindow()
+      this.handleActivation()
     }
     this.flushPendingProtocolUrls()
 

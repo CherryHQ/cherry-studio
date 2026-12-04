@@ -53,7 +53,7 @@ After all three phases complete (including Background), `LifecycleManager.allRea
 ```
 
 Key points:
-- For foreground launches with a pending database upgrade, bootstrap waits for the main window to paint before starting **BeforeReady**. See [Bootstrap flow](./application-overview.md#bootstrap-flow).
+- For foreground launches with a pending database upgrade, bootstrap waits for the upgrade panel to paint before starting **BeforeReady**. See [Bootstrap flow](./application-overview.md#bootstrap-flow).
 - On other launches, **BeforeReady** runs in parallel with Electron's own initialization (`app.whenReady()`), providing "free time" — work here doesn't add to startup latency as long as it finishes before Electron is ready.
 - **WhenReady** runs only after both BeforeReady and Electron are ready — the only phase where Electron APIs are safe to use.
 - **Background** runs completely independently. It does not block any other phase, and no other phase can depend on it.

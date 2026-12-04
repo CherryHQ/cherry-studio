@@ -63,7 +63,7 @@ setupWindowCloseHandler()                ← window-all-closed once runtime wind
             └── allReady()               ← notify all services the system is fully ready
 ```
 
-For a foreground database upgrade, bootstrap holds application quit and vetoes native close requests from the moment it creates the main window. It starts BeforeReady after the localized status has painted. Current and fresh profiles and tray launches proceed directly to BeforeReady. During WhenReady, the first `WindowManager.open(Main)` releases the protections, adopts the window, and loads the application. The startup window counts toward macOS Dock visibility throughout the handoff.
+For a foreground database upgrade, bootstrap paints a frameless status panel before starting BeforeReady. It holds application quit and vetoes native close requests while the database work runs. A successful BeforeReady signals completion to the panel and releases those protections. During WhenReady, WindowManager creates Main with its regular title bar and saved geometry. Once the Main renderer mounts, MainWindowService shows it and dismisses the panel. The panel counts toward macOS Dock visibility throughout this handoff. Current, fresh and launch-to-tray profiles skip the panel.
 
 `ProtocolService` listens for a plain second launch and a macOS Finder or Dock reopen from Background. Either request focuses the painted upgrade window if available. Otherwise, a request received during startup opens Main at `onAllReady`.
 

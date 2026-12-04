@@ -16,12 +16,12 @@ const logger = loggerService.withContext('databaseUpgrade')
 const windowPreferenceKeys = [
   'app.language',
   'app.tray.on_launch',
-  'app.use_system_title_bar',
   'app.zoom_factor',
   'ui.theme_mode',
+  'ui.theme_user.color_primary',
   'ui.theme_user.font_family'
 ] as const
-type DatabaseUpgradeSettings = Pick<typeof DefaultPreferences.default, (typeof windowPreferenceKeys)[number]>
+type WindowPreferences = Pick<typeof DefaultPreferences.default, (typeof windowPreferenceKeys)[number]>
 
 export function hasPendingDatabaseUpgrade(sqlite: Database.Database, migrationsFolder: string): boolean {
   if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = '__drizzle_migrations' AND type = 'table'").get())
@@ -37,17 +37,24 @@ export function hasPendingDatabaseUpgrade(sqlite: Database.Database, migrationsF
 export function readDatabaseUpgradeSettings(
   databasePath: string,
   migrationsFolder: string
-): DatabaseUpgradeSettings | undefined {
+): (WindowPreferences & { usedDatabaseBytes: number }) | undefined {
   if (!existsSync(databasePath)) return
   const sqlite = new Database(databasePath, { readonly: true, fileMustExist: true })
   try {
-    return hasPendingDatabaseUpgrade(sqlite, migrationsFolder) ? readWindowPreferences(sqlite) : undefined
+    if (!hasPendingDatabaseUpgrade(sqlite, migrationsFolder)) return
+    const { usedDatabaseBytes } = sqlite
+      .prepare<[], { usedDatabaseBytes: number }>(
+        `SELECT (page_count - freelist_count) * page_size AS usedDatabaseBytes
+         FROM pragma_page_count, pragma_freelist_count, pragma_page_size`
+      )
+      .get()!
+    return { ...readWindowPreferences(sqlite), usedDatabaseBytes }
   } finally {
     sqlite.close()
   }
 }
 
-function readWindowPreferences(sqlite: Database.Database): DatabaseUpgradeSettings {
+function readWindowPreferences(sqlite: Database.Database): WindowPreferences {
   const settings = pick(DefaultPreferences.default, windowPreferenceKeys)
   try {
     const placeholders = windowPreferenceKeys.map(() => '?').join(', ')
@@ -55,7 +62,7 @@ function readWindowPreferences(sqlite: Database.Database): DatabaseUpgradeSettin
       .prepare(
         `SELECT key, value FROM preference WHERE scope = 'default' AND key IN (${placeholders}) AND json_valid(value)`
       )
-      .all(...windowPreferenceKeys) as { key: keyof DatabaseUpgradeSettings; value: string }[]
+      .all(...windowPreferenceKeys) as { key: keyof WindowPreferences; value: string }[]
     for (const { key, value } of rows) Object.assign(settings, { [key]: JSON.parse(value) ?? settings[key] })
   } catch (error) {
     logger.warn('Could not read startup preferences from the previous schema', error as Error)

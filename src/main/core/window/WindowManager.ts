@@ -27,7 +27,7 @@ import {
   type WarmupStateInit,
   type WindowInfo,
   type WindowOptions,
-  WindowType
+  type WindowType
 } from '@main/core/window/types'
 import { clearSavedBounds, injectSavedBounds, peekSavedState, persistNow } from '@main/core/window/windowBoundsTracker'
 import { getWindowTypeMetadata, mergeWindowOptions, WINDOW_TYPE_REGISTRY } from '@main/core/window/windowRegistry'
@@ -1429,7 +1429,7 @@ export class WindowManager extends BaseService {
    * Internal method to create a new window instance.
    *
    * CRITICAL TIMING CONTRACT:
-   * 1. Create the native window or adopt the painted startup main window
+   * 1. Create the native window
    * 2. setupWindowListeners() — close/closed/show/hide
    * 3. windows.set() — add to registry
    * 4. _onWindowCreated.fire() — domain services inject behavior
@@ -1446,13 +1446,9 @@ export class WindowManager extends BaseService {
     const windowId = uuidv4()
     const config = mergeWindowOptions(type, args?.options)
 
-    const startupWindow = type === WindowType.Main ? application.takeStartupMainWindow() : undefined
-    if (!startupWindow) {
-      if (this.shouldRememberBounds(type)) injectSavedBounds(type, config)
-      args?.configureOptions?.(config)
-    }
-    const window = startupWindow ?? createNativeWindow(metadata, config)
-    if (startupWindow) window.setClosable(true)
+    if (this.shouldRememberBounds(type)) injectSavedBounds(type, config)
+    args?.configureOptions?.(config)
+    const window = createNativeWindow(metadata, config)
     const showMode = metadata.showMode ?? 'auto'
 
     // 2. Setup event listeners
@@ -1469,7 +1465,7 @@ export class WindowManager extends BaseService {
       })
     }
 
-    if (!startupWindow && metadata.gatesEagerWarmup && showMode !== 'immediate') {
+    if (metadata.gatesEagerWarmup && showMode !== 'immediate') {
       this.pendingWarmupGateWindows.add(windowId)
       const clearWarmupGate = () => {
         this.pendingWarmupGateWindows.delete(windowId)
@@ -1554,11 +1550,9 @@ export class WindowManager extends BaseService {
     // Opt-in (CS_DIAGNOSTICS): synchronous construction cost + paint latency.
     if (DIAGNOSTICS_ENABLED) {
       logger.info(`[Diagnostics/window] ${type} sync-build ${(performance.now() - t0).toFixed(1)}ms`)
-      if (!startupWindow) {
-        window.once('ready-to-show', () => {
-          logger.info(`[Diagnostics/window] ${type} ready-to-show +${(performance.now() - t0).toFixed(1)}ms`)
-        })
-      }
+      window.once('ready-to-show', () => {
+        logger.info(`[Diagnostics/window] ${type} ready-to-show +${(performance.now() - t0).toFixed(1)}ms`)
+      })
     }
 
     logger.debug('Window created', { windowId, type })
@@ -1833,10 +1827,9 @@ export class WindowManager extends BaseService {
   private updateDockVisibility(): void {
     if (!isMac || this.dockVisibilityStopped) return
 
-    const startup = application.startupMainWindow
     const shouldShow =
       !this.behavior.isHidingMacDock() &&
-      ((startup && this.windowContributesToDock(WindowType.Main, startup)) ||
+      (Boolean(application.startupPanel) ||
         Array.from(this.windows.values()).some(({ type, window }) => this.windowContributesToDock(type, window)))
 
     if (shouldShow && !this.dockShouldBeVisible) {

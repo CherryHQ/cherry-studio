@@ -8,7 +8,6 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; connect-src blob: cherry-media: *; script-src 'self' 'unsafe-eval' 'unsafe-inline' *; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' *; font-src 'self' data: *; img-src 'self' cherry-media: data: file: * blob:; media-src 'self' cherry-media: file: http: https: blob:; frame-src * file:" />
     <title>Cherry Studio</title>
-    <link rel="stylesheet" href="../../assets/styles/font.css" />
 
     <style>
       html,
@@ -33,42 +32,6 @@
         background: Canvas;
       }
 
-      #database-upgrade-status {
-        position: absolute;
-        top: calc(50% + 64px);
-        text-align: center;
-        font: 14px/1.5 var(--font-family);
-        color: var(--muted-foreground, CanvasText);
-      }
-
-      #database-upgrade-progress {
-        width: 120px;
-        height: 4px;
-        margin: 8px auto 0;
-        overflow: hidden;
-        contain: paint;
-        border-radius: 999px;
-        background: color-mix(in srgb, currentColor 20%, transparent);
-      }
-
-      @media (prefers-reduced-motion: no-preference) {
-        #database-upgrade-progress::before {
-          content: '';
-          display: block;
-          width: 40%;
-          height: 100%;
-          border-radius: inherit;
-          background: currentColor;
-          animation: database-upgrade-slide 1.2s ease-in-out infinite alternate;
-        }
-      }
-
-      @keyframes database-upgrade-slide {
-        to {
-          transform: translateX(150%);
-        }
-      }
-
       #spinner img {
         width: 100px;
         border-radius: 50px;
@@ -80,30 +43,10 @@
     <div id="root"></div>
     <div id="spinner">
       <img src="/assets/images/logo.png" />
-      <div id="database-upgrade-status" hidden>
-        <span id="database-upgrade-message" role="status"></span>
-        <div id="database-upgrade-progress" role="progressbar" aria-labelledby="database-upgrade-message"></div>
-      </div>
     </div>
     <script>
       console.time('init')
-      const params = new URLSearchParams(location.search)
-      const message = params.get('databaseUpgrade')
-      if (message) {
-        document.documentElement.lang = params.get('language') || document.documentElement.lang
-        const platform = window.electron?.process?.platform
-        if (platform === 'win32' || platform === 'win64') document.body.setAttribute('os', 'windows')
-        const fontFamily = params.get('fontFamily')
-        if (fontFamily?.trim())
-          document.documentElement.style.setProperty('--app-user-font-family', JSON.stringify(fontFamily))
-        document.getElementById('database-upgrade-message').textContent = message
-        document.getElementById('database-upgrade-status').hidden = false
-      }
     </script>
-    <script type="module">
-      if (document.getElementById('database-upgrade-status').hidden) {
-        await import('./entryPoint.tsx')
-      }
-    </script>
+    <script type="module" src="/windows/main/entryPoint.tsx"></script>
   </body>
 </html>

@@ -1,4 +1,4 @@
-import { BrowserWindow, shell } from 'electron'
+import { shell } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -410,25 +410,6 @@ describe('WindowManager', () => {
     // Flush pending microtasks/immediates so leaked callbacks run and bail.
     await new Promise<void>((resolve) => setImmediate(resolve))
     vi.clearAllMocks()
-  })
-
-  it('adopts the painted main window and loads the application entry after notifying its listeners', () => {
-    const window = new BrowserWindow()
-    vi.mocked(application.takeStartupMainWindow).mockReturnValueOnce(window)
-    const attached: BrowserWindow[] = []
-    wm.onWindowCreatedByType(WindowType.Main, (entry) => attached.push(entry.window))
-    let registeredAtLoad = false
-    vi.mocked(window.loadFile).mockImplementation(async () => {
-      registeredAtLoad = attached[0] === window && wm.getWindowsByType(WindowType.Main)[0] === window
-    })
-
-    const id = wm.open(WindowType.Main)
-    expect(wm.open(WindowType.Main)).toBe(id)
-    expect(wm.getWindow(id)).toBe(window)
-    expect(createdWindows).toEqual([window])
-    expect(attached).toEqual([window])
-    expect(registeredAtLoad).toBe(true)
-    expect(window.loadFile).toHaveBeenCalledWith(expect.stringMatching(/windows[/\\]main[/\\]index\.html$/))
   })
 
   // ─── Default lifecycle ─────────────────────────────────

@@ -93,6 +93,10 @@ const {
   const trayServiceMock = { state: 'created', isActivated: false }
   const getEdition = vi.fn<() => 'cn' | 'global'>(() => 'global')
   const applicationMock = {
+    get startupPanel(): Electron.BrowserWindow | undefined {
+      return undefined
+    },
+    dismissStartupPanel: vi.fn(),
     isQuitting: false,
     quit: vi.fn(),
     forceExit: vi.fn(),
@@ -1609,6 +1613,30 @@ describe('MainWindowService', () => {
       expect(rebuilt.show).toHaveBeenCalledTimes(1)
       // WindowManager owns the Dock; showing it here would override a Dock hold.
       expect(dockShowMock).not.toHaveBeenCalled()
+    })
+
+    it('keeps the upgrade panel until the main renderer mounts and then shows Main once', async ({
+      onTestFinished
+    }) => {
+      const panel = vi
+        .spyOn(applicationMock, 'startupPanel', 'get')
+        .mockReturnValue(createMockWindow() as unknown as Electron.BrowserWindow)
+      onTestFinished(() => panel.mockRestore())
+      const { created } = await bootWith(false)
+      const main = createMockWindow()
+      main.show.mockImplementation(() => {
+        main.emit('show')
+      })
+      created({ window: main })
+      main.emit('ready-to-show')
+      windowManagerMock.getWindow.mockImplementation((id) => (id === 'main' ? main : undefined))
+      svc.presentAfterDatabaseUpgrade('secondary')
+      expect(main.show).not.toHaveBeenCalled()
+      expect(applicationMock.dismissStartupPanel).not.toHaveBeenCalled()
+      svc.presentAfterDatabaseUpgrade('main')
+      svc.presentAfterDatabaseUpgrade('main')
+      expect(main.show).toHaveBeenCalledOnce()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
     })
 
     it('shows the initial window when tray-on-launch is disabled', async () => {

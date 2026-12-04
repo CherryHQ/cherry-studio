@@ -30,8 +30,9 @@ interface QuitPreventionHold extends Disposable {
 
 type QuitGuard = () => boolean | Promise<boolean>
 
-export interface StartupMainWindow extends Disposable {
+export interface StartupPanel extends Disposable {
   readonly window: BrowserWindow
+  complete(): void
 }
 
 /**
@@ -43,7 +44,7 @@ export class Application {
   private static instance: Application | null = null
   private container: ServiceContainer
   private lifecycleManager: LifecycleManager
-  private startupWindow?: StartupMainWindow
+  private startupWindow?: StartupPanel
   private isBootstrapped = false
   private isShuttingDown = false
   private _isQuitting = false
@@ -87,14 +88,14 @@ export class Application {
     return Application.instance
   }
 
-  public get startupMainWindow(): BrowserWindow | undefined {
+  public get startupPanel(): BrowserWindow | undefined {
     const window = this.startupWindow?.window
     return window && !window.isDestroyed() ? window : undefined
   }
 
-  public holdStartupMainWindow(window: BrowserWindow): StartupMainWindow {
+  public protectStartupPanel(window: BrowserWindow): Disposable {
     // Linux ignores the closable flag. macOS begins quitting before asking the window to close.
-    const quitHold = this.preventQuit('Startup main window')
+    const quitHold = this.preventQuit('Database upgrade panel')
     const preventClose = (event: Electron.Event) => event.preventDefault()
     const protection = toDisposable(() => {
       window.off('close', preventClose)
@@ -103,14 +104,14 @@ export class Application {
     })
     window.on('close', preventClose)
     window.once('closed', protection.dispose)
-    return { window, dispose: protection.dispose }
+    return protection
   }
 
-  public takeStartupMainWindow(): BrowserWindow | undefined {
-    const window = this.startupMainWindow
+  public dismissStartupPanel(): void {
+    const window = this.startupPanel
     this.startupWindow?.dispose()
     this.startupWindow = undefined
-    return window
+    window?.destroy()
   }
 
   /**
@@ -194,7 +195,7 @@ export class Application {
    * `initPathRegistry()` fails fast with a clear error pointing at the
    * fix location.
    */
-  public async bootstrap(prepareMainWindow?: () => Promise<StartupMainWindow | undefined>): Promise<void> {
+  public async bootstrap(prepareStartupPanel?: () => Promise<StartupPanel | undefined>): Promise<void> {
     if (this.isBootstrapped) {
       logger.warn('Already bootstrapped')
       return
@@ -240,9 +241,9 @@ export class Application {
         return undefined
       })
 
-      if (prepareMainWindow) {
+      if (prepareStartupPanel) {
         try {
-          this.startupWindow = await prepareMainWindow()
+          this.startupWindow = await prepareStartupPanel()
         } catch (error) {
           logger.warn('Could not show the startup window', error as Error)
         }
@@ -250,6 +251,9 @@ export class Application {
 
       await Promise.all([this.lifecycleManager.startPhase(Phase.BeforeReady), app.whenReady()])
 
+      // The write transaction has finished. A failing main renderer must still allow a normal quit.
+      this.startupWindow?.complete()
+      this.startupWindow?.dispose()
       await this.lifecycleManager.startPhase(Phase.WhenReady)
 
       this.isBootstrapped = true
@@ -259,7 +263,7 @@ export class Application {
       if (failure) throw failure
       this.lifecycleManager.allReady()
     } catch (error) {
-      this.takeStartupMainWindow()?.destroy()
+      this.dismissStartupPanel()
       if (error instanceof ServiceInitError) {
         await this.handleFatalServiceError(error)
         return

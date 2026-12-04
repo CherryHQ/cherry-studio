@@ -1,18 +1,14 @@
 import { app, nativeTheme } from 'electron'
 
-import { application, type StartupMainWindow } from '@application'
+import { application, type StartupPanel } from '@application'
 import { createNativeWindow, loadWindowEntry } from '@main/core/window/nativeWindow'
 import { WindowType } from '@main/core/window/types'
-import { applySavedBounds } from '@main/core/window/windowBoundsTracker'
 import { getWindowTypeMetadata, mergeWindowOptions } from '@main/core/window/windowRegistry'
 import { readDatabaseUpgradeSettings } from '@main/data/db/databaseUpgrade'
-import { readPersistedCache } from '@main/data/readPersistedCache'
 import { resolveSystemLanguage, t } from '@main/i18n'
+import { DATABASE_UPGRADE_COMPLETED_CHANNEL } from '@shared/types/databaseUpgrade'
 
-import { resolveMainWindowOptions } from './mainWindowBounds'
-import { getMainWindowOptions } from './mainWindowOptions'
-
-export async function prepareDatabaseUpgradeWindow(): Promise<StartupMainWindow | undefined> {
+export async function prepareDatabaseUpgradeWindow(): Promise<StartupPanel | undefined> {
   const settings = readDatabaseUpgradeSettings(
     application.getPath('app.database.file'),
     application.getPath('app.database.migrations')
@@ -26,18 +22,16 @@ export async function prepareDatabaseUpgradeWindow(): Promise<StartupMainWindow 
   const query = {
     databaseUpgrade: t('startup.updating_database', undefined, language),
     language,
-    fontFamily: settings['ui.theme_user.font_family']
+    primaryColor: settings['ui.theme_user.color_primary'],
+    fontFamily: settings['ui.theme_user.font_family'],
+    usedDatabaseBytes: String(settings.usedDatabaseBytes)
   }
-  const metadata = getWindowTypeMetadata(WindowType.Main)
-  const config = mergeWindowOptions(
-    WindowType.Main,
-    getMainWindowOptions(settings['app.zoom_factor'], settings['app.use_system_title_bar'])
-  )
-  const bounds = readPersistedCache(application.getPath('app.userdata', 'cache.json'))['window.bounds']
-  const saved = applySavedBounds(config, bounds?.[WindowType.Main])
-  resolveMainWindowOptions(config)
-  const window = createNativeWindow(metadata, { ...config, closable: false })
-  const startup = application.holdStartupMainWindow(window)
+  const metadata = getWindowTypeMetadata(WindowType.DatabaseUpgrade)
+  const config = mergeWindowOptions(WindowType.DatabaseUpgrade, {
+    webPreferences: { zoomFactor: settings['app.zoom_factor'] }
+  })
+  const window = createNativeWindow(metadata, config)
+  const protection = application.protectStartupPanel(window)
 
   // Wait for both the entry and its first paint before allowing BeforeReady to start.
   const ready = Promise.withResolvers<void>()
@@ -53,9 +47,14 @@ export async function prepareDatabaseUpgradeWindow(): Promise<StartupMainWindow 
       Promise.all([ready.promise, loadWindowEntry(window, metadata.htmlPath, query)]),
       failure.promise
     ])
-    if (saved?.isMaximized) window.maximize()
     window.show()
-    return startup
+    return {
+      window,
+      dispose: protection.dispose,
+      complete: () => {
+        if (!window.isDestroyed()) window.webContents.send(DATABASE_UPGRADE_COMPLETED_CHANNEL)
+      }
+    }
   } catch (error) {
     if (!window.isDestroyed()) window.destroy()
     throw error
