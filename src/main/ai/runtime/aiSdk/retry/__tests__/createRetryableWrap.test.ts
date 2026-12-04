@@ -202,6 +202,49 @@ describe('createRetryableWrap', () => {
     expect(budgets).toEqual([8192, ceiling])
   })
 
+  it.each([
+    ['https://api.deepseek.com', true],
+    ['https://relay.example', false]
+  ])('caps the rejected DeepSeek u32 budget only on the official endpoint (%s)', async (baseURL, shouldRetry) => {
+    const budgets: unknown[] = []
+    const rejectedBudget = 9_999_998_385_071
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      budgets.push(body.max_tokens)
+      if (body.max_tokens > 393_216) {
+        return new Response(
+          'Failed to deserialize the JSON body into the target type: max_tokens: invalid value: integer `9999998385071`, expected u32',
+          { status: 422 }
+        )
+      }
+      const chunk = {
+        id: 'completion',
+        created: 0,
+        model: 'deepseek-flash',
+        choices: [{ index: 0, delta: { role: 'assistant', content: 'Recovered' }, finish_reason: 'stop' }]
+      }
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+        headers: { 'Content-Type': 'text/event-stream' }
+      })
+    }
+    const model = createOpenAI({ apiKey: 'fixture', baseURL, fetch }).chat('deepseek-flash')
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    const result = wrap(model).doStream({ prompt: [], maxOutputTokens: rejectedBudget })
+    if (shouldRetry) {
+      expect(await collectStream((await result).stream)).toContainEqual(
+        expect.objectContaining({ type: 'text-delta', delta: 'Recovered' })
+      )
+      expect(budgets).toEqual([rejectedBudget, 393_216])
+    } else {
+      await expect(result).rejects.toMatchObject({ statusCode: 422 })
+      expect(budgets).toEqual([rejectedBudget])
+    }
+  })
+
   it('decreases the budget on each explicit overflow and preserves the last provider error on exhaustion', async () => {
     const budgets: (number | undefined)[] = []
     const model = makeFakeLanguageModel(

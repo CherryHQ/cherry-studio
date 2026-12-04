@@ -50,6 +50,16 @@ function lowerBudget(errorBody: string, current: number, fallbackMessage: string
   return explicitOverflow && current > 1 ? Math.floor(current / 2) : undefined
 }
 
+function isDeepSeekChatBudgetOverflow(error: APICallError, wireBudget: number, errorBody: string): boolean {
+  if (error.statusCode !== 422 || wireBudget <= 0xffff_ffff) return false
+  const url = URL.parse(error.url)
+  return (
+    url?.origin === 'https://api.deepseek.com' &&
+    /^(?:\/v1)?\/chat\/completions$/.test(url.pathname) &&
+    /\bmax_tokens:\s*invalid value:\s*integer `?\d+`?,\s*expected u32\b/i.test(errorBody || error.message)
+  )
+}
+
 export function outputTokenRetry(maxRetries: number): Retryable<LanguageModel> {
   return ({ current }) => {
     if (!isErrorAttempt(current) || current.options.abortSignal?.aborted) return
@@ -84,7 +94,13 @@ export function outputTokenRetry(maxRetries: number): Retryable<LanguageModel> {
     )
       return
 
-    const next = lowerBudget((error.responseBody ?? '').slice(0, MAX_ERROR_LENGTH), wireBudget, error.message)
+    const errorBody = (error.responseBody ?? '').slice(0, MAX_ERROR_LENGTH)
+    const next =
+      body.model === 'deepseek-flash' &&
+      body.max_tokens === budget &&
+      isDeepSeekChatBudgetOverflow(error, wireBudget, errorBody)
+        ? 393_216 // https://api-docs.deepseek.com/api/create-chat-completion/
+        : lowerBudget(errorBody, wireBudget, error.message)
     if (next === undefined || next <= thinkingBudget) return
     return {
       model: current.model,

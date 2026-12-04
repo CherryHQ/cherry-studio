@@ -33,6 +33,10 @@ After key failover, the replacement credential shares its attempt count across
 budget reduction and transient retry. Pre-content stream errors use the options
 that opened the failing stream, including any preceding reduction.
 
+If the official DeepSeek Chat Completions endpoint rejects an SDK-managed
+`max_tokens` value above the unsigned 32-bit range for `deepseek-flash`,
+the retry uses DeepSeek's documented ceiling of 393,216 tokens.
+
 For Chat Completions, a compatible host can reject the optional
 `stream_options.include_usage` field. Chat and trusted desktop Work calls
 retry once without `stream_options` when the serialized request contained the
