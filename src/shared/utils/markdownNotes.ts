@@ -18,10 +18,10 @@ export async function decodeMarkdownNote(bytes: Uint8Array): Promise<string> {
     content = new TextDecoder(encoding, { fatal: true }).decode(bytes)
   } catch (error) {
     if (encoding !== 'utf-8') throw error
-    const { detect } = await import('chardet')
-    const detected = detect(bytes.subarray(0, MB))
-    if (!detected) throw error
-    content = new TextDecoder(detected, { fatal: true }).decode(bytes)
+    const { analyse } = await import('chardet')
+    const [best, runnerUp] = analyse(bytes.subarray(0, MB))
+    if (!best || best.confidence < 50 || best.confidence === runnerUp?.confidence) throw error
+    content = new TextDecoder(best.name, { fatal: true }).decode(bytes)
   }
   if (content.includes('\0')) throw new Error('Unexpected NUL in Markdown note')
   return content

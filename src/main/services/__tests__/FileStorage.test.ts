@@ -301,7 +301,7 @@ describe('FileStorage', () => {
   it('imports both native Markdown extensions without losing same-name files', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-'))
     try {
-      const names = ['manual.MD', 'manual.MarkDown', 'ignored.txt', 'truncated.md', 'minutes.md']
+      const names = ['manual.MD', 'manual.MarkDown', 'ignored.txt', 'truncated.md', 'minutes.md', 'short.md']
       const folder = path.join(root, 'source', 'manuals')
       fs.mkdirSync(folder, { recursive: true })
       const sources = names.map((name) => path.join(folder, name))
@@ -311,9 +311,10 @@ describe('FileStorage', () => {
       fs.writeFileSync(sources[3], Buffer.from([0xff, 0xfe, 0x41]))
       const minutes = '# Café\nRésumé du projet : coût prévu, 20 €.'
       fs.writeFileSync(sources[4], iconv.encode(minutes, 'windows-1252'))
+      fs.writeFileSync(sources[5], iconv.encode('# 项目\n', 'gbk'))
       const target = path.join(root, 'notes')
       const result = await fileStorage.batchUploadMarkdownFiles(event, sources, target)
-      expect(result).toMatchObject({ fileCount: 3, failedFiles: 1, skippedFiles: 1 })
+      expect(result).toMatchObject({ fileCount: 3, failedFiles: 2, skippedFiles: 1 })
       const output = fs.readdirSync(target, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
       expect(output.map((entry) => entry.name).sort()).toEqual(['manual.md', 'manual1.md', 'minutes.md'])
       expect(output.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).sort()).toEqual([
