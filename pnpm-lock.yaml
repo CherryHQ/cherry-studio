@@ -420,9 +420,6 @@ importers:
       range-parser:
         specifier: 1.2.1
         version: 1.2.1
-      read-cmd-shim:
-        specifier: ^6.0.0
-        version: 6.0.0
       registry-js:
         specifier: 1.16.1
         version: 1.16.1
@@ -1450,6 +1447,9 @@ importers:
       react-transition-group:
         specifier: ^4.4.5
         version: 4.4.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      read-cmd-shim:
+        specifier: ^6.0.0
+        version: 6.0.0
       reflect-metadata:
         specifier: 0.2.2
         version: 0.2.2
