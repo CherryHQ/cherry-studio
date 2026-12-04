@@ -24,9 +24,15 @@ import type {
   IssueComment,
   PrChangedFile,
   PrCommitSummary,
+  PrDraftReviewComment,
+  PrFileViewedState,
   PrLabel,
+  PrLabelCandidate,
   PrMergeMethod,
+  PrReactionContent,
+  PrReactionGroup,
   PrReviewer,
+  PrUserCandidate,
   PullRequestCheck,
   PullRequestComment,
   PullRequestDetail,
@@ -142,7 +148,8 @@ export interface GitHubAdapter {
     number: number,
     event: 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES',
     body?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    draft?: { readonly comments?: readonly PrDraftReviewComment[]; readonly commitId?: string }
   ): Promise<void>
   addRepoComment(owner: string, repo: string, number: number, body: string, signal?: AbortSignal): Promise<void>
   replyRepoReviewThread(
@@ -175,6 +182,76 @@ export interface GitHubAdapter {
     repo: string,
     number: number,
     state: 'OPEN' | 'CLOSED',
+    signal?: AbortSignal,
+    comment?: string
+  ): Promise<void>
+  updateRepoPullRequest(
+    input: {
+      readonly owner: string
+      readonly repo: string
+      readonly number: number
+      readonly title?: string
+      readonly body?: string
+    },
+    signal?: AbortSignal
+  ): Promise<void>
+  setRepoPullRequestReviewer(
+    input: {
+      readonly owner: string
+      readonly repo: string
+      readonly number: number
+      readonly login: string
+      readonly requested: boolean
+    },
+    signal?: AbortSignal
+  ): Promise<void>
+  setRepoPullRequestLabel(
+    input: {
+      readonly owner: string
+      readonly repo: string
+      readonly number: number
+      readonly label: string
+      readonly added: boolean
+    },
+    signal?: AbortSignal
+  ): Promise<void>
+  listRepoReviewerCandidates(
+    owner: string,
+    repo: string,
+    query?: string,
+    signal?: AbortSignal
+  ): Promise<PrUserCandidate[]>
+  listRepoLabelCandidates(owner: string, repo: string, signal?: AbortSignal): Promise<PrLabelCandidate[]>
+  updateRepoPullRequestBranch(
+    owner: string,
+    repo: string,
+    number: number,
+    method: 'MERGE' | 'REBASE',
+    signal?: AbortSignal
+  ): Promise<void>
+  setRepoPullRequestAutoMerge(
+    owner: string,
+    repo: string,
+    number: number,
+    enabled: boolean,
+    method?: PrMergeMethod,
+    signal?: AbortSignal
+  ): Promise<void>
+  revertRepoPullRequest(
+    owner: string,
+    repo: string,
+    number: number,
+    signal?: AbortSignal
+  ): Promise<{ readonly number: number; readonly url: string }>
+  deleteRepoBranch(owner: string, repo: string, headRefName: string, signal?: AbortSignal): Promise<void>
+  editRepoComment(commentId: string, kind: 'issue' | 'review', body: string, signal?: AbortSignal): Promise<void>
+  setReaction(subjectId: string, content: PrReactionContent, add: boolean, signal?: AbortSignal): Promise<void>
+  setRepoFileViewed(
+    owner: string,
+    repo: string,
+    number: number,
+    path: string,
+    viewed: boolean,
     signal?: AbortSignal
   ): Promise<void>
   getCheckLog(
@@ -523,6 +600,114 @@ mutation($threadId: ID!) {
 }
 `
 
+const PR_NODE_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { id headRefOid }
+  }
+}
+`
+
+const ADD_REVIEW_WITH_THREADS_MUTATION = `
+mutation($id: ID!, $event: PullRequestReviewEvent!, $body: String, $commitOID: GitObjectID, $threads: [DraftPullRequestReviewThread]) {
+  addPullRequestReview(input: { pullRequestId: $id, event: $event, body: $body, commitOID: $commitOID, threads: $threads }) {
+    pullRequestReview { id }
+  }
+}
+`
+
+const UPDATE_BRANCH_MUTATION = `
+mutation($id: ID!, $method: PullRequestBranchUpdateMethod) {
+  updatePullRequestBranch(input: { pullRequestId: $id, updateMethod: $method }) {
+    pullRequest { id }
+  }
+}
+`
+
+const REVERT_PR_MUTATION = `
+mutation($id: ID!) {
+  revertPullRequest(input: { pullRequestId: $id }) {
+    revertPullRequest { number url }
+  }
+}
+`
+
+const UPDATE_ISSUE_COMMENT_MUTATION = `
+mutation($id: ID!, $body: String!) {
+  updateIssueComment(input: { id: $id, body: $body }) {
+    issueComment { id }
+  }
+}
+`
+
+const UPDATE_REVIEW_COMMENT_MUTATION = `
+mutation($id: ID!, $body: String!) {
+  updatePullRequestReviewComment(input: { pullRequestReviewCommentId: $id, body: $body }) {
+    pullRequestReviewComment { id }
+  }
+}
+`
+
+const ADD_REACTION_MUTATION = `
+mutation($id: ID!, $content: ReactionContent!) {
+  addReaction(input: { subjectId: $id, content: $content }) {
+    reaction { content }
+  }
+}
+`
+
+const REMOVE_REACTION_MUTATION = `
+mutation($id: ID!, $content: ReactionContent!) {
+  removeReaction(input: { subjectId: $id, content: $content }) {
+    reaction { content }
+  }
+}
+`
+
+const MARK_FILE_VIEWED_MUTATION = `
+mutation($id: ID!, $path: String!) {
+  markFileAsViewed(input: { pullRequestId: $id, path: $path }) {
+    pullRequest { id }
+  }
+}
+`
+
+const UNMARK_FILE_VIEWED_MUTATION = `
+mutation($id: ID!, $path: String!) {
+  unmarkFileAsViewed(input: { pullRequestId: $id, path: $path }) {
+    pullRequest { id }
+  }
+}
+`
+
+const REVIEWER_CANDIDATES_QUERY = `
+query($owner: String!, $name: String!, $q: String) {
+  repository(owner: $owner, name: $name) {
+    assignableUsers(first: 30, query: $q) {
+      nodes { login name avatarUrl }
+    }
+  }
+}
+`
+
+const LABEL_CANDIDATES_QUERY = `
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    labels(first: 100, orderBy: { field: NAME, direction: ASC }) {
+      nodes { name color description }
+    }
+  }
+}
+`
+
+const REACTION_GROUP_FIELDS = `
+  reactionGroups {
+    content
+    viewerHasReacted
+    reactors { totalCount }
+  }
+`
+
 const MAX_INBOX_DIFF_BYTES = 512 * 1024
 const REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/
 
@@ -632,9 +817,15 @@ query($q: String!, $limit: Int!, $after: String) {
 
 const REPO_PR_DETAIL_QUERY = `
 query($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
   repository(owner: $owner, name: $name) {
     nameWithOwner
+    viewerPermission
+    mergeCommitAllowed
+    squashMergeAllowed
+    rebaseMergeAllowed
     pullRequest(number: $number) {
+      id
       number
       title
       body
@@ -644,6 +835,9 @@ query($owner: String!, $name: String!, $number: Int!) {
       createdAt
       updatedAt
       headRefName
+      headRefOid
+      headRef { id }
+      isCrossRepository
       baseRefName
       additions
       deletions
@@ -651,6 +845,14 @@ query($owner: String!, $name: String!, $number: Int!) {
       mergeable
       mergeStateStatus
       reviewDecision
+      viewerCanUpdate
+      viewerCanUpdateBranch
+      viewerCanEnableAutoMerge
+      viewerCanDisableAutoMerge
+      autoMergeRequest {
+        mergeMethod
+        enabledBy { login }
+      }
       author { login avatarUrl }
       labels(first: 20) {
         nodes { name color }
@@ -696,7 +898,7 @@ query($owner: String!, $name: String!, $number: Int!) {
           state
           body
           submittedAt
-          author { login avatarUrl }
+          author { __typename login avatarUrl }
         }
       }
       comments(last: 100) {
@@ -705,7 +907,9 @@ query($owner: String!, $name: String!, $number: Int!) {
           body
           createdAt
           url
-          author { login }
+          viewerCanUpdate
+          author { __typename login avatarUrl }
+          ${REACTION_GROUP_FIELDS}
         }
       }
       reviewThreads(first: 100) {
@@ -716,6 +920,7 @@ query($owner: String!, $name: String!, $number: Int!) {
           path
           line
           startLine
+          diffSide
           comments(first: 50) {
             nodes {
               id
@@ -723,7 +928,9 @@ query($owner: String!, $name: String!, $number: Int!) {
               createdAt
               diffHunk
               url
-              author { login }
+              viewerCanUpdate
+              author { __typename login avatarUrl }
+              ${REACTION_GROUP_FIELDS}
             }
           }
         }
@@ -734,6 +941,7 @@ query($owner: String!, $name: String!, $number: Int!) {
           additions
           deletions
           changeType
+          viewerViewedState
         }
       }
     }
@@ -844,6 +1052,22 @@ function assertSafeLabelName(label: string): string {
   return cleaned
 }
 
+function assertSafeRefName(ref: string): string {
+  const cleaned = ref.trim()
+  if (
+    !cleaned ||
+    cleaned.startsWith('-') ||
+    cleaned.startsWith('/') ||
+    cleaned.includes('..') ||
+    /[\s~^:?*[\\]/.test(cleaned)
+  ) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid branch name: "${ref}"`, {
+      outcome: 'response-received'
+    })
+  }
+  return cleaned
+}
+
 function mapIssueAssignees(nodes: unknown): IssueAssignee[] {
   if (!Array.isArray(nodes)) return []
   return nodes
@@ -892,12 +1116,44 @@ function buildIssueSearchString(input: AccountIssuesQuery): string {
   return parts.join(' ')
 }
 
+type RawAuthor = { __typename?: string; login?: string; avatarUrl?: string | null } | null | undefined
+
+function isBotAuthor(author: RawAuthor): boolean {
+  if (!author) return false
+  return author.__typename === 'Bot' || /\[bot\]$/i.test(author.login ?? '')
+}
+
+const REACTION_CONTENTS: ReadonlySet<string> = new Set([
+  'THUMBS_UP',
+  'THUMBS_DOWN',
+  'LAUGH',
+  'HOORAY',
+  'CONFUSED',
+  'HEART',
+  'ROCKET',
+  'EYES'
+])
+
+function mapReactionGroups(raw: unknown): PrReactionGroup[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const groups: PrReactionGroup[] = []
+  for (const entry of raw) {
+    const g = (entry ?? {}) as { content?: string; viewerHasReacted?: boolean; reactors?: { totalCount?: number } }
+    if (!g.content || !REACTION_CONTENTS.has(g.content)) continue
+    const count = g.reactors?.totalCount ?? 0
+    const viewerHasReacted = Boolean(g.viewerHasReacted)
+    if (count === 0 && !viewerHasReacted) continue
+    groups.push({ content: g.content as PrReactionContent, count, viewerHasReacted })
+  }
+  return groups
+}
+
 function mapRawReviews(rawReviews: unknown): PullRequestReview[] {
   if (!Array.isArray(rawReviews)) return []
   return rawReviews.map((item, idx) => {
     const r = (item ?? {}) as {
       id?: string
-      author?: { login?: string } | null
+      author?: RawAuthor
       state?: string
       body?: string
       submittedAt?: string
@@ -907,7 +1163,9 @@ function mapRawReviews(rawReviews: unknown): PullRequestReview[] {
       author: r.author?.login ?? 'ghost',
       state: r.state ?? 'COMMENTED',
       body: r.body ?? '',
-      submittedAt: r.submittedAt
+      submittedAt: r.submittedAt,
+      authorAvatarUrl: r.author?.avatarUrl ?? null,
+      isBot: isBotAuthor(r.author)
     }
   })
 }
@@ -917,17 +1175,23 @@ function mapRawComments(rawComments: unknown): PullRequestComment[] {
   return rawComments.map((item, idx) => {
     const c = (item ?? {}) as {
       id?: string
-      author?: { login?: string } | null
+      author?: RawAuthor
       body?: string
       createdAt?: string
       url?: string
+      viewerCanUpdate?: boolean
+      reactionGroups?: unknown
     }
     return {
       id: c.id ?? `comment-${idx}`,
       author: c.author?.login ?? 'ghost',
       body: c.body ?? '',
       createdAt: c.createdAt ?? '',
-      url: c.url
+      url: c.url,
+      authorAvatarUrl: c.author?.avatarUrl ?? null,
+      isBot: isBotAuthor(c.author),
+      viewerCanUpdate: Boolean(c.viewerCanUpdate),
+      reactions: mapReactionGroups(c.reactionGroups)
     }
   })
 }
@@ -1122,6 +1386,7 @@ export function mapGraphqlReviewThreads(payload: unknown): PullRequestReviewThre
       path?: string
       line?: number | null
       startLine?: number | null
+      diffSide?: string | null
       comments?: { nodes?: unknown[] }
     }
     if (!node?.id || !node?.path) continue
@@ -1134,16 +1399,23 @@ export function mapGraphqlReviewThreads(payload: unknown): PullRequestReviewThre
           createdAt?: string
           diffHunk?: string
           url?: string
-          author?: { login?: string } | null
+          author?: RawAuthor
+          viewerCanUpdate?: boolean
+          reactionGroups?: unknown
         }
         if (!c?.id) return null
+        // Optional fields are only present when the detail query selected them.
         return {
           id: c.id,
           author: c.author?.login ?? 'ghost',
           body: c.body ?? '',
           createdAt: c.createdAt ?? '',
           diffHunk: c.diffHunk || undefined,
-          url: c.url || undefined
+          url: c.url || undefined,
+          ...(c.author && 'avatarUrl' in c.author ? { authorAvatarUrl: c.author.avatarUrl ?? null } : {}),
+          ...(c.author && '__typename' in c.author ? { isBot: isBotAuthor(c.author) } : {}),
+          ...(typeof c.viewerCanUpdate === 'boolean' ? { viewerCanUpdate: c.viewerCanUpdate } : {}),
+          ...(c.reactionGroups !== undefined ? { reactions: mapReactionGroups(c.reactionGroups) } : {})
         }
       })
       .filter((item): item is NonNullable<typeof item> => item !== null)
@@ -1153,6 +1425,7 @@ export function mapGraphqlReviewThreads(payload: unknown): PullRequestReviewThre
       path: node.path,
       line: typeof node.line === 'number' && node.line > 0 ? node.line : null,
       startLine: typeof node.startLine === 'number' && node.startLine > 0 ? node.startLine : null,
+      ...(node.diffSide === 'LEFT' || node.diffSide === 'RIGHT' ? { side: node.diffSide } : {}),
       isResolved: Boolean(node.isResolved),
       isOutdated: Boolean(node.isOutdated),
       comments
@@ -1333,6 +1606,91 @@ export function createGhCliGitHubAdapter(
       })
     }
     return vcs
+  }
+
+  // Node ids learned from detail reads let per-click mutations (Viewed, reactions) skip a lookup.
+  const prNodeIds = new Map<string, { readonly id: string; readonly headRefOid: string }>()
+  const reviewerCandidateCache = new Map<string, CacheSlot<PrUserCandidate[]>>()
+  const labelCandidateCache = new Map<string, CacheSlot<PrLabelCandidate[]>>()
+
+  async function resolvePullRequestNode(
+    owner: string,
+    repo: string,
+    number: number,
+    host: string,
+    signal?: AbortSignal
+  ): Promise<{ readonly id: string; readonly headRefOid: string }> {
+    const key = `${host}:${owner}/${repo}#${number}`
+    const known = prNodeIds.get(key)
+    if (known) return known
+    const res = await runGhWithRetry(
+      [
+        'api',
+        'graphql',
+        '-f',
+        `query=${PR_NODE_QUERY}`,
+        '-f',
+        `owner=${owner}`,
+        '-f',
+        `name=${repo}`,
+        '-F',
+        `number=${number}`
+      ],
+      { host, signal }
+    )
+    const pr = (
+      JSON.parse(res.stdout) as {
+        data?: { repository?: { pullRequest?: { id?: string; headRefOid?: string } | null } | null }
+      }
+    ).data?.repository?.pullRequest
+    if (!pr?.id) {
+      throw new PluginError(PluginErrorCode.NOT_FOUND, `Pull request #${number} not found in ${owner}/${repo}`, {
+        outcome: 'response-received'
+      })
+    }
+    const node = { id: pr.id, headRefOid: pr.headRefOid ?? '' }
+    prNodeIds.set(key, node)
+    return node
+  }
+
+  // Sends `{ query, variables }` on stdin so arrays of input objects survive intact.
+  async function runGraphqlMutation(
+    query: string,
+    variables: Record<string, unknown>,
+    host: string,
+    signal?: AbortSignal
+  ): Promise<unknown> {
+    const res = await cli.runGh(['api', 'graphql', '--input', '-'], {
+      host,
+      signal,
+      timeoutMs: 30_000,
+      input: JSON.stringify({ query, variables })
+    })
+    const payload = JSON.parse(res.stdout || '{}') as { data?: unknown; errors?: Array<{ message?: string }> }
+    if (payload.errors?.length) {
+      const message = payload.errors
+        .map((e) => e.message)
+        .filter(Boolean)
+        .join('; ')
+      throw new Error(message || 'GitHub GraphQL request failed')
+    }
+    return payload.data
+  }
+
+  async function deleteRemoteBranchRef(
+    owner: string,
+    repo: string,
+    headRefName: string,
+    host: string,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const encodedRef = assertSafeRefName(headRefName).split('/').map(encodeURIComponent).join('/')
+    await cli
+      .runGh(['api', '-X', 'DELETE', `repos/${owner}/${repo}/git/refs/heads/${encodedRef}`], { host, signal })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (!/404|422|Reference does not exist|Not Found/i.test(msg)) throw err
+      })
   }
 
   async function detectRepoContext(workspacePath: string, configuredHost: string, signal?: AbortSignal) {
@@ -2294,9 +2652,15 @@ export function createGhCliGitHubAdapter(
           )
           const payload = JSON.parse(res.stdout) as {
             data?: {
+              viewer?: { login?: string } | null
               repository?: {
                 nameWithOwner?: string
+                viewerPermission?: string | null
+                mergeCommitAllowed?: boolean
+                squashMergeAllowed?: boolean
+                rebaseMergeAllowed?: boolean
                 pullRequest?: {
+                  id?: string
                   number?: number
                   title?: string
                   body?: string
@@ -2305,6 +2669,9 @@ export function createGhCliGitHubAdapter(
                   url?: string
                   updatedAt?: string
                   headRefName?: string
+                  headRefOid?: string
+                  headRef?: { id?: string } | null
+                  isCrossRepository?: boolean
                   baseRefName?: string
                   additions?: number
                   deletions?: number
@@ -2312,6 +2679,11 @@ export function createGhCliGitHubAdapter(
                   mergeable?: string
                   mergeStateStatus?: string
                   reviewDecision?: string | null
+                  viewerCanUpdate?: boolean
+                  viewerCanUpdateBranch?: boolean
+                  viewerCanEnableAutoMerge?: boolean
+                  viewerCanDisableAutoMerge?: boolean
+                  autoMergeRequest?: { mergeMethod?: string; enabledBy?: { login?: string } | null } | null
                   author?: { login?: string; avatarUrl?: string | null } | null
                   labels?: { nodes?: unknown[] }
                   reviewRequests?: { nodes?: unknown[] }
@@ -2333,14 +2705,22 @@ export function createGhCliGitHubAdapter(
                   reviews?: { nodes?: Array<Record<string, unknown>> }
                   comments?: { nodes?: unknown[] }
                   files?: {
-                    nodes?: Array<{ path?: string; additions?: number; deletions?: number; changeType?: string }>
+                    nodes?: Array<{
+                      path?: string
+                      additions?: number
+                      deletions?: number
+                      changeType?: string
+                      viewerViewedState?: string
+                    }>
                   }
                 } | null
               } | null
             }
           }
-          const pr = payload.data?.repository?.pullRequest
+          const repository = payload.data?.repository
+          const pr = repository?.pullRequest
           if (!pr?.number) return null
+          if (pr.id) prNodeIds.set(cacheKey, { id: pr.id, headRefOid: pr.headRefOid ?? '' })
 
           const rollupNodes = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes
           const checks = mapRawChecks(rollupNodes)
@@ -2365,14 +2745,26 @@ export function createGhCliGitHubAdapter(
           }
 
           const files: PrChangedFile[] = (pr.files?.nodes ?? [])
-            .filter((f): f is { path: string; additions?: number; deletions?: number; changeType?: string } =>
-              Boolean(f?.path)
+            .filter(
+              (
+                f
+              ): f is {
+                path: string
+                additions?: number
+                deletions?: number
+                changeType?: string
+                viewerViewedState?: string
+              } => Boolean(f?.path)
             )
             .map((f) => ({
               path: f.path,
               additions: f.additions ?? 0,
               deletions: f.deletions ?? 0,
-              changeType: f.changeType ?? 'MODIFIED'
+              changeType: f.changeType ?? 'MODIFIED',
+              viewerViewedState:
+                f.viewerViewedState === 'VIEWED' || f.viewerViewedState === 'DISMISSED'
+                  ? (f.viewerViewedState as PrFileViewedState)
+                  : 'UNVIEWED'
             }))
 
           const commits: PrCommitSummary[] = (pr.commitList?.nodes ?? [])
@@ -2385,10 +2777,18 @@ export function createGhCliGitHubAdapter(
               author: c.author?.user?.login ?? c.author?.name ?? 'ghost'
             }))
 
+          const permission = repository?.viewerPermission ?? null
+          const allowedMergeMethods: PrMergeMethod[] = [
+            ...(repository?.mergeCommitAllowed === false ? [] : (['merge'] as const)),
+            ...(repository?.squashMergeAllowed === false ? [] : (['squash'] as const)),
+            ...(repository?.rebaseMergeAllowed === false ? [] : (['rebase'] as const))
+          ]
+          const autoMergeMethod = pr.autoMergeRequest?.mergeMethod?.toLowerCase()
+
           return {
             owner,
             repo,
-            nameWithOwner: payload.data?.repository?.nameWithOwner ?? `${owner}/${repo}`,
+            nameWithOwner: repository?.nameWithOwner ?? `${owner}/${repo}`,
             number: pr.number,
             title: pr.title ?? '',
             body: pr.body ?? '',
@@ -2413,7 +2813,27 @@ export function createGhCliGitHubAdapter(
             checks,
             reviews,
             reviewThreads,
-            comments
+            comments,
+            id: pr.id ?? '',
+            headRefOid: pr.headRefOid ?? '',
+            headRefExists: pr.headRef !== null,
+            isCrossRepository: Boolean(pr.isCrossRepository),
+            viewerLogin: payload.data?.viewer?.login ?? null,
+            viewerCanWrite: permission === 'ADMIN' || permission === 'MAINTAIN' || permission === 'WRITE',
+            viewerCanUpdate: Boolean(pr.viewerCanUpdate),
+            viewerCanUpdateBranch: Boolean(pr.viewerCanUpdateBranch),
+            viewerCanEnableAutoMerge: Boolean(pr.viewerCanEnableAutoMerge),
+            viewerCanDisableAutoMerge: Boolean(pr.viewerCanDisableAutoMerge),
+            autoMerge: pr.autoMergeRequest
+              ? {
+                  method:
+                    autoMergeMethod === 'merge' || autoMergeMethod === 'squash' || autoMergeMethod === 'rebase'
+                      ? autoMergeMethod
+                      : null,
+                  enabledBy: pr.autoMergeRequest.enabledBy?.login ?? null
+                }
+              : null,
+            allowedMergeMethods: allowedMergeMethods.length > 0 ? allowedMergeMethods : ['merge', 'squash', 'rebase']
           }
         } catch (err) {
           if (isNoPrFoundError(err)) return null
@@ -2450,14 +2870,39 @@ export function createGhCliGitHubAdapter(
       })
     },
 
-    async submitRepoReview(owner, repo, number, event, body, signal) {
+    async submitRepoReview(owner, repo, number, event, body, signal, draft) {
       assertValidOwnerRepo(owner, repo)
       const settings = await getSettings()
-      const flag = event === 'APPROVE' ? '--approve' : event === 'REQUEST_CHANGES' ? '--request-changes' : '--comment'
-      const args = ['pr', 'review', String(number), '-R', `${owner}/${repo}`, flag]
-      if (body?.trim()) args.push('--body', body.trim())
+      const host = settings.githubHost
       try {
-        await cli.runGh(args, { host: settings.githubHost, signal })
+        if (draft?.comments?.length) {
+          const node = await resolvePullRequestNode(owner, repo, number, host, signal)
+          await runGraphqlMutation(
+            ADD_REVIEW_WITH_THREADS_MUTATION,
+            {
+              id: node.id,
+              event,
+              body: body?.trim() || null,
+              commitOID: draft.commitId ?? (node.headRefOid || null),
+              threads: draft.comments.map((c) => ({
+                path: c.path,
+                line: c.line,
+                side: c.side,
+                body: c.body,
+                ...(c.startLine !== undefined && c.startLine !== c.line
+                  ? { startLine: c.startLine, startSide: c.startSide ?? c.side }
+                  : {})
+              }))
+            },
+            host,
+            signal
+          )
+          return
+        }
+        const flag = event === 'APPROVE' ? '--approve' : event === 'REQUEST_CHANGES' ? '--request-changes' : '--comment'
+        const args = ['pr', 'review', String(number), '-R', `${owner}/${repo}`, flag]
+        if (body?.trim()) args.push('--body', body.trim())
+        await cli.runGh(args, { host, signal })
       } catch (err) {
         mapAdapterError(err, 'Failed to submit pull request review')
       } finally {
@@ -2530,18 +2975,7 @@ export function createGhCliGitHubAdapter(
           timeoutMs: 45_000
         })
         if (deleteBranch && headRefName) {
-          const encodedRef = headRefName.split('/').map(encodeURIComponent).join('/')
-          await cli
-            .runGh(['api', '-X', 'DELETE', `repos/${owner}/${repo}/git/refs/heads/${encodedRef}`], {
-              host,
-              signal
-            })
-            .catch((err) => {
-              const msg = err instanceof Error ? err.message : String(err)
-              if (!/404|422|Reference does not exist|Not Found/i.test(msg)) {
-                throw err
-              }
-            })
+          await deleteRemoteBranchRef(owner, repo, headRefName, host, signal)
         }
       } catch (err) {
         mapAdapterError(err, 'Failed to merge pull request')
@@ -2565,17 +2999,259 @@ export function createGhCliGitHubAdapter(
       }
     },
 
-    async setRepoPullRequestState(owner, repo, number, state, signal) {
+    async setRepoPullRequestState(owner, repo, number, state, signal, comment) {
       assertValidOwnerRepo(owner, repo)
       const settings = await getSettings()
       const args =
         state === 'CLOSED'
           ? ['pr', 'close', String(number), '-R', `${owner}/${repo}`]
           : ['pr', 'reopen', String(number), '-R', `${owner}/${repo}`]
+      if (comment?.trim()) args.push('--comment', comment.trim())
       try {
         await cli.runGh(args, { host: settings.githubHost, signal })
       } catch (err) {
         mapAdapterError(err, state === 'CLOSED' ? 'Failed to close pull request' : 'Failed to reopen pull request')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async updateRepoPullRequest(input, signal) {
+      assertValidOwnerRepo(input.owner, input.repo)
+      if (input.title === undefined && input.body === undefined) return
+      const settings = await getSettings()
+      const args = ['pr', 'edit', String(input.number), '-R', `${input.owner}/${input.repo}`]
+      if (input.title !== undefined) args.push('--title', input.title.trim())
+      if (input.body !== undefined) args.push('--body', input.body)
+      try {
+        await cli.runGh(args, { host: settings.githubHost, signal })
+      } catch (err) {
+        mapAdapterError(err, 'Failed to update pull request')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async setRepoPullRequestReviewer(input, signal) {
+      assertValidOwnerRepo(input.owner, input.repo)
+      assertValidLogin(input.login)
+      const settings = await getSettings()
+      const args = [
+        'pr',
+        'edit',
+        String(input.number),
+        '-R',
+        `${input.owner}/${input.repo}`,
+        input.requested ? '--add-reviewer' : '--remove-reviewer',
+        input.login
+      ]
+      try {
+        await cli.runGh(args, { host: settings.githubHost, signal })
+      } catch (err) {
+        mapAdapterError(err, 'Failed to update pull request reviewers')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async setRepoPullRequestLabel(input, signal) {
+      assertValidOwnerRepo(input.owner, input.repo)
+      const label = assertSafeLabelName(input.label)
+      const settings = await getSettings()
+      const args = [
+        'pr',
+        'edit',
+        String(input.number),
+        '-R',
+        `${input.owner}/${input.repo}`,
+        input.added ? '--add-label' : '--remove-label',
+        label
+      ]
+      try {
+        await cli.runGh(args, { host: settings.githubHost, signal })
+      } catch (err) {
+        mapAdapterError(err, 'Failed to update pull request labels')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async listRepoReviewerCandidates(owner, repo, query, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      const host = settings.githubHost
+      const q = (query ?? '').replace(/[\r\n]+/g, ' ').trim()
+      return readWithCache(
+        reviewerCandidateCache,
+        `${host}:${owner}/${repo}?${q}`,
+        300_000,
+        40,
+        false,
+        signal,
+        async (loadSignal) => {
+          try {
+            const args = ['api', 'graphql', '-f', `query=${REVIEWER_CANDIDATES_QUERY}`, '-f', `owner=${owner}`]
+            args.push('-f', `name=${repo}`)
+            if (q) args.push('-f', `q=${q}`)
+            const res = await runGhWithRetry(args, { host, signal: loadSignal })
+            const nodes = (
+              JSON.parse(res.stdout) as {
+                data?: { repository?: { assignableUsers?: { nodes?: unknown[] } } | null }
+              }
+            ).data?.repository?.assignableUsers?.nodes
+            return (Array.isArray(nodes) ? nodes : [])
+              .map((entry) => {
+                const u = (entry ?? {}) as { login?: string; name?: string | null; avatarUrl?: string | null }
+                return u.login ? { login: u.login, name: u.name ?? null, avatarUrl: u.avatarUrl ?? null } : null
+              })
+              .filter((u): u is PrUserCandidate => u !== null)
+          } catch (err) {
+            mapAdapterError(err, `Failed to load reviewers for ${owner}/${repo}`)
+          }
+        }
+      )
+    },
+
+    async listRepoLabelCandidates(owner, repo, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      const host = settings.githubHost
+      return readWithCache(
+        labelCandidateCache,
+        `${host}:${owner}/${repo}`,
+        300_000,
+        40,
+        false,
+        signal,
+        async (loadSignal) => {
+          try {
+            const res = await runGhWithRetry(
+              ['api', 'graphql', '-f', `query=${LABEL_CANDIDATES_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${repo}`],
+              { host, signal: loadSignal }
+            )
+            const nodes = (
+              JSON.parse(res.stdout) as { data?: { repository?: { labels?: { nodes?: unknown[] } } | null } }
+            ).data?.repository?.labels?.nodes
+            return (Array.isArray(nodes) ? nodes : [])
+              .map((entry) => {
+                const l = (entry ?? {}) as { name?: string; color?: string; description?: string | null }
+                return l.name ? { name: l.name, color: l.color ?? '6b7280', description: l.description ?? null } : null
+              })
+              .filter((l): l is PrLabelCandidate => l !== null)
+          } catch (err) {
+            mapAdapterError(err, `Failed to load labels for ${owner}/${repo}`)
+          }
+        }
+      )
+    },
+
+    async updateRepoPullRequestBranch(owner, repo, number, method, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      const host = settings.githubHost
+      try {
+        const node = await resolvePullRequestNode(owner, repo, number, host, signal)
+        await runGraphqlMutation(UPDATE_BRANCH_MUTATION, { id: node.id, method }, host, signal)
+      } catch (err) {
+        mapAdapterError(err, 'Failed to update pull request branch')
+      } finally {
+        prNodeIds.clear()
+        invalidateCaches()
+      }
+    },
+
+    async setRepoPullRequestAutoMerge(owner, repo, number, enabled, method, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      const args = ['pr', 'merge', String(number), '-R', `${owner}/${repo}`]
+      if (enabled) args.push('--auto', `--${method ?? 'squash'}`)
+      else args.push('--disable-auto')
+      try {
+        await cli.runGh(args, { host: settings.githubHost, signal, timeoutMs: 45_000 })
+      } catch (err) {
+        mapAdapterError(err, enabled ? 'Failed to enable auto-merge' : 'Failed to disable auto-merge')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async revertRepoPullRequest(owner, repo, number, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      const host = settings.githubHost
+      try {
+        const node = await resolvePullRequestNode(owner, repo, number, host, signal)
+        const data = (await runGraphqlMutation(REVERT_PR_MUTATION, { id: node.id }, host, signal)) as {
+          revertPullRequest?: { revertPullRequest?: { number?: number; url?: string } | null } | null
+        } | null
+        const created = data?.revertPullRequest?.revertPullRequest
+        if (!created?.number) throw new Error('GitHub did not return the revert pull request')
+        return { number: created.number, url: created.url ?? '' }
+      } catch (err) {
+        mapAdapterError(err, 'Failed to revert pull request')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async deleteRepoBranch(owner, repo, headRefName, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      try {
+        await deleteRemoteBranchRef(owner, repo, headRefName, settings.githubHost, signal)
+      } catch (err) {
+        mapAdapterError(err, 'Failed to delete branch')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async editRepoComment(commentId, kind, body, signal) {
+      const settings = await getSettings()
+      try {
+        await runGraphqlMutation(
+          kind === 'issue' ? UPDATE_ISSUE_COMMENT_MUTATION : UPDATE_REVIEW_COMMENT_MUTATION,
+          { id: commentId, body },
+          settings.githubHost,
+          signal
+        )
+      } catch (err) {
+        mapAdapterError(err, 'Failed to edit comment')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async setReaction(subjectId, content, add, signal) {
+      const settings = await getSettings()
+      try {
+        await runGraphqlMutation(
+          add ? ADD_REACTION_MUTATION : REMOVE_REACTION_MUTATION,
+          { id: subjectId, content },
+          settings.githubHost,
+          signal
+        )
+      } catch (err) {
+        mapAdapterError(err, 'Failed to update reaction')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async setRepoFileViewed(owner, repo, number, filePath, viewed, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      const host = settings.githubHost
+      try {
+        const node = await resolvePullRequestNode(owner, repo, number, host, signal)
+        await runGraphqlMutation(
+          viewed ? MARK_FILE_VIEWED_MUTATION : UNMARK_FILE_VIEWED_MUTATION,
+          { id: node.id, path: filePath },
+          host,
+          signal
+        )
+      } catch (err) {
+        mapAdapterError(err, 'Failed to update file viewed state')
       } finally {
         invalidateCaches()
       }
