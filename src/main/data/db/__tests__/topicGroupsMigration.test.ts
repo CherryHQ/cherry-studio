@@ -10,7 +10,7 @@ import { readAppliedChain } from '@data/db/restore/appliedChain'
 const migrationsFolder = resolve('migrations/sqlite-drizzle')
 
 describe('topic groups migration from populated provider storage', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0045_topic_groups' })
+  const dbh = setupTestDatabase({ beforeMigration: '0050_topic_groups' })
 
   it('adds grouping, preserves topics and messages, and retains a restorable chain', () => {
     dbh.sqlite.exec(`

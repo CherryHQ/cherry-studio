@@ -147,6 +147,7 @@ export type TopicTabPosition = 'left' | 'right'
 export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir'
 
 export type BrowserStartPageMode = 'blank' | 'last' | 'custom'
+export type RemoteRelayMode = 'auto' | 'official' | 'custom'
 
 export const SIDEBAR_FAVORITES = [
   'assistants',
@@ -513,3 +514,5 @@ export type AdvertisedRemoteEndpoint = DirectEndpoint & {
   /** Original validated input for display; transport endpoints omit this field. */
   inputUrl?: string
 }
+
+export type ContextUsageDisplayFormat = 'compact' | 'exact'

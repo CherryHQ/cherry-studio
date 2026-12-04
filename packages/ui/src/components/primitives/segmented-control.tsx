@@ -1,3 +1,4 @@
+import * as RadioGroupPrimitive from '@radix-ui/react-radio-group'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -9,8 +10,8 @@ export interface SegmentedControlOption<TValue extends string = string> {
 }
 
 export interface SegmentedControlProps<TValue extends string = string> extends Omit<
-  React.ComponentPropsWithoutRef<'div'>,
-  'defaultValue' | 'onChange'
+  React.ComponentPropsWithoutRef<typeof RadioGroupPrimitive.Root>,
+  'value' | 'defaultValue' | 'onValueChange' | 'orientation'
 > {
   options: readonly SegmentedControlOption<TValue>[]
   value?: TValue
@@ -30,54 +31,39 @@ function SegmentedControl<TValue extends string = string>({
   className,
   ...props
 }: SegmentedControlProps<TValue>) {
-  const [internalValue, setInternalValue] = React.useState<TValue | undefined>(defaultValue ?? options[0]?.value)
-  const selectedValue = value ?? internalValue
-
-  const handleSelect = (option: SegmentedControlOption<TValue>) => {
-    if (disabled || option.disabled || option.value === selectedValue) {
-      return
-    }
-
-    if (value === undefined) {
-      setInternalValue(option.value)
-    }
-    onValueChange?.(option.value)
-  }
+  const initialDefault = value === undefined ? (defaultValue ?? options[0]?.value) : undefined
 
   return (
-    <div
-      role="radiogroup"
+    <RadioGroupPrimitive.Root
       data-slot="segmented-control"
       data-size={size}
-      aria-disabled={disabled}
+      orientation="horizontal"
+      value={value}
+      defaultValue={initialDefault}
+      disabled={disabled}
+      onValueChange={(nextValue) => onValueChange?.(nextValue as TValue)}
       className={cn(
-        'inline-flex items-center rounded-full border border-border/60 bg-muted/60 p-0.5',
+        'inline-flex items-center rounded-lg bg-foreground/[0.05] p-0.5 dark:bg-foreground/[0.06]',
         disabled && 'pointer-events-none opacity-50',
         className
       )}
       {...props}>
-      {options.map((option) => {
-        const selected = option.value === selectedValue
-
-        return (
-          <button
-            key={option.value}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            disabled={disabled || option.disabled}
-            onClick={() => handleSelect(option)}
-            className={cn(
-              'inline-flex shrink-0 items-center justify-center rounded-full font-medium whitespace-nowrap text-muted-foreground transition-[background-color,color,box-shadow]',
-              'hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground disabled:pointer-events-none disabled:opacity-50',
-              size === 'sm' ? 'h-7 gap-1.5 px-2.5 text-xs' : 'h-8 gap-2 px-3 text-sm',
-              selected && 'bg-background text-foreground shadow-xs'
-            )}>
-            {option.label}
-          </button>
-        )
-      })}
-    </div>
+      {options.map((option) => (
+        <RadioGroupPrimitive.Item
+          key={option.value}
+          value={option.value}
+          disabled={disabled || option.disabled}
+          className={cn(
+            'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-[6px] font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,box-shadow] outline-none',
+            'hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40 disabled:pointer-events-none disabled:opacity-50',
+            size === 'sm' ? 'h-7 gap-1.5 px-2.5 text-xs' : 'h-8 gap-1.5 px-3 text-[13px]',
+            'data-[state=checked]:bg-background data-[state=checked]:text-foreground data-[state=checked]:shadow-xs',
+            'dark:data-[state=checked]:bg-foreground/[0.12] dark:data-[state=checked]:text-foreground dark:data-[state=checked]:shadow-none'
+          )}>
+          {option.label}
+        </RadioGroupPrimitive.Item>
+      ))}
+    </RadioGroupPrimitive.Root>
   )
 }
 

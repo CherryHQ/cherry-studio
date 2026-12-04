@@ -4,7 +4,6 @@ import { isPlainObject } from 'es-toolkit'
 
 import { getTerminalModelError } from '../../../utils/retryError'
 
-export const MAX_OUTPUT_TOKEN_RETRIES = 3
 const MAX_ERROR_LENGTH = 16 * 1024
 const OUTPUT_TOKEN_KEYS = ['max_tokens', 'max_completion_tokens', 'max_output_tokens', 'maxOutputTokens']
 const OUTPUT_TOKEN_NAME = /\b(?:max_(?:completion_|output_)?tokens|MaxTokens|maxOutputTokens|max output tokens)\b/i
@@ -58,7 +57,12 @@ export function outputTokenRetry(maxRetries: number): Retryable<LanguageModel> {
     if (!APICallError.isInstance(error) || (error.statusCode !== 400 && error.statusCode !== 422)) return
     const body = error.requestBodyValues
     if (!isPlainObject(body)) return
-    if (body.max_completion_tokens != null && current.options.providerOptions?.openai?.maxCompletionTokens != null) {
+    const providerOptions = current.options.providerOptions
+    if (
+      (body.max_completion_tokens != null && providerOptions?.openai?.maxCompletionTokens != null) ||
+      (body.max_tokens != null &&
+        Object.values(providerOptions ?? {}).some((options) => options?.max_completion_tokens != null))
+    ) {
       return
     }
 

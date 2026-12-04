@@ -18,6 +18,8 @@ export async function prepareScenario(page: Page): Promise<void> {
   await expect(page.locator('html')).toHaveAttribute('lang', 'en-US')
   await selectSidebarApp(page, 'Chat')
   const chat = page.locator('[data-ui~="chat.view"]:visible').first()
+  const back = chat.getByRole('button', { name: 'Back', exact: true })
+  if (await back.isVisible()) await back.click()
   const topics = chat.locator('[data-ui~="chat.topic-list"]:visible').first()
   const toggle = chat.getByRole('button', { name: /^(Show|Hide) Sidebar$/ }).first()
   await expect(topics.or(toggle).first()).toBeVisible({ timeout: 20_000 })

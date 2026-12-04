@@ -35,7 +35,7 @@ const resultContentChunk = vi.hoisted(() => ({ evaluated: vi.fn() }))
 vi.mock('../ActionResultContent', () => {
   resultContentChunk.evaluated()
   const MockActionResultContent = ({ message }: { message: { createdAt: string } }) => {
-    const elapsedMs = usePlaceholderElapsedMs(true, message.createdAt, 1000)
+    const elapsedMs = usePlaceholderElapsedMs(message.createdAt)
     const elapsedSeconds = Math.floor(elapsedMs / 1000)
     return <div>Processing {elapsedSeconds} seconds</div>
   }

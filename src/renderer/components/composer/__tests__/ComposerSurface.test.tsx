@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Button as ToolbarButton } from '@cherrystudio/ui/components/primitives/button'
 import type { QuickPanelInputAdapter, QuickPanelInputEvent, QuickPanelListItem } from '@renderer/components/QuickPanel'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
+import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { voiceTargetManager } from '@renderer/services/voice'
 import { VoiceTargetManager } from '@renderer/services/voice/VoiceTargetManager'
 import { COMPOSER_FILE_KIND, type FileMetadata } from '@renderer/types/file'
@@ -25,7 +26,7 @@ import {
 import { FILE_TYPE } from '@shared/types/file'
 
 import { ComposerContextProvider, ComposerLayerActiveProvider } from '../ComposerContext'
-import { serializeComposerDocument } from '../composerDraft'
+import { COMPOSER_INPUT_MAX_LENGTH, serializeComposerDocument } from '../composerDraft'
 import type * as ComposerPreset from '../composerPreset'
 import DeferredComposerSurface from '../ComposerSurface'
 import ComposerSurface, { type ComposerSurfaceActions, type ComposerSurfaceProps } from '../ComposerSurfaceRuntime'
@@ -84,6 +85,7 @@ const mocks = vi.hoisted(() => ({
   quickPanelGeneration: 0,
   quickPanelIsVisible: false,
   quickPanelInitialSearchText: undefined as string | undefined,
+  quickPanelList: [] as QuickPanelListItem[],
   quickPanelOpen: vi.fn(),
   quickPanelParentPanel: undefined as { symbol: string } | undefined,
   quickPanelQueryAnchor: undefined as number | undefined,
@@ -179,6 +181,7 @@ vi.mock('@renderer/components/QuickPanel', () => ({
     getPanelGeneration: () => mocks.quickPanelGeneration,
     isVisible: mocks.quickPanelIsVisible,
     initialSearchText: mocks.quickPanelInitialSearchText,
+    list: mocks.quickPanelList,
     open: mocks.quickPanelOpen,
     parentPanel: mocks.quickPanelParentPanel,
     queryAnchor: mocks.quickPanelQueryAnchor,
@@ -538,6 +541,7 @@ describe('ComposerSurface', () => {
     mocks.quickPanelGeneration = 0
     mocks.quickPanelIsVisible = false
     mocks.quickPanelInitialSearchText = undefined
+    mocks.quickPanelList = []
     mocks.quickPanelOpen.mockReset()
     mocks.quickPanelParentPanel = undefined
     mocks.quickPanelQueryAnchor = undefined
@@ -551,6 +555,7 @@ describe('ComposerSurface', () => {
       mapping: new Mapping(),
       steps: [],
       doc: {},
+      docChanged: false,
       delete: vi.fn(() => mocks.transaction),
       setNodeMarkup: vi.fn(() => mocks.transaction),
       setSelection: vi.fn(() => mocks.transaction)
@@ -1980,6 +1985,324 @@ describe('ComposerSurface', () => {
     expect(mocks.quickPanelDispatchKeyDown).toHaveBeenCalledWith(event)
   })
 
+  it.each([
+    { command: '/plan', description: 'Create an implementation plan for the current project', label: '生成执行计划' },
+    { command: '/goal', description: 'Draft the weekly goals summary', label: 'goal' }
+  ])('completes $command with its display label and keeps the rest of the draft', async ({ label, ...command }) => {
+    const onSend = vi.fn()
+    render(
+      <ComposerSurface
+        {...baseProps}
+        onSendDraft={onSend}
+        quickPanelEnabled
+        agentSlashCommands={[command]}
+        getToolLaunchers={() =>
+          command.command === '/plan'
+            ? [
+                {
+                  id: 'slash-command:/plan',
+                  kind: 'command',
+                  label,
+                  icon: 'plan-icon',
+                  description: command.description
+                }
+              ]
+            : []
+        }
+      />
+    )
+    const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
+    const editor = new Editor({ extensions: createComposerEditorPreset(mocks.editorPresetOptions) })
+    try {
+      await act(async () => {
+        editor.commands.insertContent(`${command.command.slice(0, 3)}b existing objective`)
+        editor.commands.setTextSelection(4)
+      })
+      const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
+      expect(panel?.list).toEqual([expect.objectContaining({ label, description: command.description })])
+      await act(async () => panel.list[0].action())
+      expect(editor.getText()).toBe(`${command.command} existing objective`)
+      expect(onSend).not.toHaveBeenCalled()
+    } finally {
+      editor.destroy()
+    }
+  })
+
+  it.each([
+    ['/ski', '/skill:review', undefined],
+    ['/skill:review', '/skill:review', undefined],
+    ['/rev', '/$review', ['review']],
+    ['/review', '/$review', ['review']]
+  ])('inserts a Skill token from %s and preserves the argument and wire spelling', async (prefix, command, aliases) => {
+    render(
+      <ComposerSurface
+        {...baseProps}
+        quickPanelEnabled
+        agentSlashCommands={[{ command, description: 'Review changes', skill: true, aliases }]}
+      />
+    )
+    const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
+    const editor = new Editor({ extensions: createComposerEditorPreset(mocks.editorPresetOptions) })
+    try {
+      await act(async () => {
+        editor.commands.insertContent(`${prefix} existing argument`)
+        editor.commands.setTextSelection(prefix.length + 1)
+      })
+      const item = mocks.quickPanelOpen.mock.lastCall?.[0].list[0]
+      expect(item?.label).toBe('review')
+      await act(async () => item.action())
+      expect(serializeComposerDocument(editor)).toEqual({
+        text: `${command} existing argument`,
+        tokens: [expect.objectContaining({ kind: 'skill', label: 'review', promptText: command, textOffset: 0 })]
+      })
+    } finally {
+      editor.destroy()
+    }
+  })
+
+  it('completes only declared first arguments and keeps the draft on dismiss', async () => {
+    const commands = [{ command: '/goal', subcommands: ['pause', 'resume', 'clear'] }, { command: '/deploy' }]
+    const view = render(<ComposerSurface {...baseProps} quickPanelEnabled agentSlashCommands={[]} />)
+    const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
+    const editor = new Editor({ extensions: createComposerEditorPreset(mocks.editorPresetOptions) })
+    try {
+      await act(async () => {
+        editor.commands.insertContent('/goal ')
+      })
+      expect(mocks.quickPanelOpen).not.toHaveBeenCalled()
+      view.rerender(<ComposerSurface {...baseProps} quickPanelEnabled agentSlashCommands={commands} />)
+      expect(mocks.quickPanelOpen.mock.lastCall?.[0].list.map((item: QuickPanelListItem) => item.label)).toEqual([
+        'pause',
+        'resume',
+        'clear'
+      ])
+      await act(async () => {
+        editor.commands.insertContent('pa')
+      })
+      const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
+      expect(panel?.list.map((item: QuickPanelListItem) => item.label)).toEqual(['pause'])
+      await act(async () => panel.list[0].action())
+      expect(editor.getText()).toBe('/goal pause')
+
+      for (const text of ['/goal pause now', '/goal edit', '/deploy pa', '/unknown pa']) {
+        mocks.quickPanelOpen.mockClear()
+        await act(async () => {
+          editor.commands.clearContent()
+          editor.commands.insertContent(text)
+        })
+        expect(mocks.quickPanelOpen).not.toHaveBeenCalled()
+      }
+
+      await act(async () => {
+        editor.commands.clearContent()
+        editor.commands.insertContent('/goal pa')
+      })
+      await act(async () => mocks.quickPanelOpen.mock.lastCall?.[0].onClose({ action: 'esc' }))
+      expect(editor.getText()).toBe('/goal pa')
+    } finally {
+      editor.destroy()
+    }
+  })
+
+  describe('agent command completion', () => {
+    const usage = { command: '/usage', description: zhCn['chat.input.slash_commands.commands.usage'] }
+    const securityReview = {
+      command: '/security-review',
+      description: zhCn['chat.input.slash_commands.commands.security_review']
+    }
+    const customClear = { command: '/clear', description: 'Clear project files' }
+    const builtinClear = { command: '/clear', description: 'Clear session', builtin: true, aliases: ['new'] }
+    let editor: Editor | undefined
+
+    async function openCompletion(text: string, props: Partial<ComposerSurfaceProps> = {}, cursor?: number) {
+      const surfaceProps = { ...baseProps, quickPanelEnabled: true, agentSlashCommands: [usage], ...props }
+      const { rerender } = render(<ComposerSurface {...surfaceProps} />)
+      let renderCount = 0
+      const refreshPanel = () => rerender(<ComposerSurface {...surfaceProps} placeholder={`Draft ${++renderCount}`} />)
+      const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
+      const realEditor = new Editor({
+        extensions: createComposerEditorPreset(mocks.editorPresetOptions),
+        editorProps: mocks.editorOptions.editorProps
+      })
+      editor = realEditor
+      mocks.stabilizeEditor = true
+      mocks.editorInstance = realEditor
+      mocks.quickPanelOpen.mockImplementation(({ list, symbol, triggerInfo }) => {
+        mocks.quickPanelList = list
+        mocks.quickPanelSymbol = symbol
+        mocks.quickPanelTriggerInfo = triggerInfo
+        mocks.quickPanelIsVisible = true
+      })
+      mocks.quickPanelClose.mockImplementation(() => {
+        mocks.quickPanelIsVisible = false
+      })
+      refreshPanel()
+      await act(async () => {
+        realEditor.commands.insertContent(text)
+        if (cursor !== undefined) realEditor.commands.setTextSelection(cursor)
+      })
+      refreshPanel()
+      return { editor: realEditor, refreshPanel }
+    }
+
+    afterEach(() => {
+      editor?.destroy()
+      editor = undefined
+    })
+
+    it('displays a localized prefix match and inserts its canonical name without a space', async () => {
+      const { editor } = await openCompletion('/usa')
+      expect(mocks.quickPanelIsVisible).toBe(true)
+      const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
+      expect(panel?.list).toEqual([
+        expect.objectContaining({ id: '/usage', label: 'usage', description: usage.description })
+      ])
+      await act(async () => panel.list[0].action())
+      expect(editor.getText()).toBe('/usage')
+    })
+
+    it('shows only the first full /clear match when the custom and builtin names overlap', async () => {
+      await openCompletion('/clear', { agentSlashCommands: [customClear, builtinClear] })
+      expect(mocks.quickPanelIsVisible).toBe(true)
+      expect(mocks.quickPanelList).toEqual([
+        expect.objectContaining({ id: '/clear', label: 'clear', description: customClear.description })
+      ])
+    })
+
+    it('selects an exact Skill with Enter and keeps it in the draft', async () => {
+      const onSendDraft = vi.fn()
+      const { editor } = await openCompletion('/skill:review', {
+        agentSlashCommands: [{ command: '/skill:review', skill: true }],
+        onSendDraft
+      })
+      const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
+      mocks.quickPanelDispatchKeyDown.mockImplementation((event: KeyboardEvent) => {
+        if (event.key !== 'Enter') return false
+        panel.list[0].action()
+        return true
+      })
+
+      fireEvent.keyDown(editor.view.dom, { key: 'Enter' })
+      expect(onSendDraft).not.toHaveBeenCalled()
+      expect(serializeComposerDocument(editor)).toMatchObject({
+        tokens: [{ kind: 'skill', promptText: '/skill:review' }]
+      })
+    })
+
+    it.each(['', ' extra'])('keeps /security-review visible and preserves spacing before %j', async (suffix) => {
+      const { editor } = await openCompletion(
+        securityReview.command + suffix,
+        { agentSlashCommands: [securityReview] },
+        securityReview.command.length + 1
+      )
+      expect(mocks.quickPanelIsVisible).toBe(true)
+      const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
+      expect(panel?.list).toEqual([
+        expect.objectContaining({
+          id: '/security-review',
+          label: 'security-review',
+          description: securityReview.description
+        })
+      ])
+      await act(async () => panel.list[0].action())
+      expect(editor.getText()).toBe('/security-review ' + suffix.trimStart())
+    })
+
+    it.each([
+      { shortcut: 'Enter', event: { key: 'Enter' } },
+      { shortcut: 'Ctrl+Enter', event: { key: 'Enter', ctrlKey: true } },
+      { shortcut: 'Enter', event: { key: 'NumpadEnter', code: 'NumpadEnter' } }
+    ])('sends the unchanged full /usage exactly once with $event', async ({ shortcut, event }) => {
+      mocks.preferences['chat.input.send_message_shortcut'] = shortcut
+      mocks.preferences['chat.input.newline_shortcut'] = 'Shift+Enter'
+      let panelVisibleOnSend: boolean | undefined
+      const onSendDraft = vi.fn(() => {
+        panelVisibleOnSend = mocks.quickPanelIsVisible
+      })
+      const { editor } = await openCompletion('/usage', { onSendDraft })
+      expect(mocks.quickPanelIsVisible).toBe(true)
+      expect(mocks.quickPanelList).toEqual([
+        expect.objectContaining({ id: '/usage', label: 'usage', description: usage.description })
+      ])
+
+      if (shortcut === 'Ctrl+Enter') {
+        const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
+        mocks.quickPanelDispatchKeyDown.mockImplementation((event: KeyboardEvent) => {
+          if (event.key !== 'Enter' || event.ctrlKey || !mocks.quickPanelIsVisible) return false
+          panel.list[0].action()
+          return true
+        })
+        fireEvent.keyDown(editor.view.dom, { key: 'Enter' })
+        expect(onSendDraft).not.toHaveBeenCalled()
+        expect(editor.getText()).toBe('/usage')
+        expect(mocks.quickPanelIsVisible).toBe(true)
+      }
+
+      fireEvent.keyDown(editor.view.dom, event)
+      expect(onSendDraft).toHaveBeenCalledExactlyOnceWith({ text: '/usage', tokens: [] })
+      expect(panelVisibleOnSend).toBe(false)
+      expect(editor.getText()).toBe('/usage')
+    })
+
+    it('inserts a newline with Shift+Enter while the full command is visible', async () => {
+      mocks.preferences['chat.input.send_message_shortcut'] = 'Ctrl+Enter'
+      mocks.preferences['chat.input.newline_shortcut'] = 'Shift+Enter'
+      const onSendDraft = vi.fn()
+      const { editor } = await openCompletion('/usage', { onSendDraft })
+      expect(mocks.quickPanelIsVisible).toBe(true)
+
+      fireEvent.keyDown(editor.view.dom, { key: 'Enter', shiftKey: true })
+      expect(editor.getText({ blockSeparator: '\n' })).toBe('/usage\n')
+      expect(onSendDraft).not.toHaveBeenCalled()
+    })
+
+    it('switches mode with Shift+Tab and lets plain Tab insert the selected command', async () => {
+      const onShiftTab = vi.fn()
+      const { editor } = await openCompletion('/usage', { onShiftTab })
+      expect(mocks.quickPanelIsVisible).toBe(true)
+      const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
+      mocks.quickPanelDispatchKeyDown.mockImplementation((event: KeyboardEvent) => {
+        if (event.key !== 'Tab' || event.shiftKey) return false
+        panel.list[0].action()
+        return true
+      })
+
+      fireEvent.keyDown(editor.view.dom, { key: 'Tab', shiftKey: true })
+      expect(onShiftTab).toHaveBeenCalledTimes(1)
+      expect(editor.getText()).toBe('/usage')
+
+      fireEvent.keyDown(editor.view.dom, { key: 'Tab' })
+      expect(editor.getText()).toBe('/usage ')
+    })
+
+    it.each([true, false])('routes ArrowUp to history when history handles it: %s', async (handled) => {
+      const onInputHistoryNavigate = vi.fn(() => handled)
+      const { editor } = await openCompletion('/usage', { onInputHistoryNavigate })
+      expect(mocks.quickPanelIsVisible).toBe(true)
+      vi.spyOn(editor.view, 'endOfTextblock').mockReturnValue(true)
+
+      fireEvent.keyDown(editor.view.dom, { key: 'ArrowUp' })
+      expect(onInputHistoryNavigate).toHaveBeenCalledExactlyOnceWith('up')
+      expect(mocks.quickPanelDispatchKeyDown).not.toHaveBeenCalled()
+      expect(mocks.quickPanelIsVisible).toBe(!handled)
+    })
+
+    it('closes completion for an exact alias and sends the alias unchanged', async () => {
+      const onSendDraft = vi.fn()
+      const { editor, refreshPanel } = await openCompletion('/ne', { agentSlashCommands: [builtinClear], onSendDraft })
+      expect(mocks.quickPanelIsVisible).toBe(true)
+
+      await act(async () => {
+        editor.commands.insertContent('w')
+      })
+      expect(mocks.quickPanelIsVisible).toBe(false)
+      refreshPanel()
+      fireEvent.keyDown(editor.view.dom, { key: 'Enter' })
+      expect(onSendDraft).toHaveBeenCalledExactlyOnceWith({ text: '/new', tokens: [] })
+      expect(editor.getText()).toBe('/new')
+    })
+  })
+
   it('opens the unified QuickPanel from the plus control without inserting trigger text', async () => {
     const onTextChange = vi.fn()
     render(
@@ -2951,6 +3274,87 @@ describe('ComposerSurface', () => {
       expect(mocks.insertComposerToken).toHaveBeenCalledWith(skillToken)
     })
     expect(mocks.insertContent).toHaveBeenCalledWith(' ')
+  })
+
+  it('reports an over-limit knowledge token back through onTokensChange so the selection unapplies', async () => {
+    // Near the input limit the retrieval-token insertion refuses (length guard) without any document
+    // change: no update event fires, so the runtime must report the actual tokens itself. Otherwise
+    // the picker stays checked while the send paths silently drop the base's retrieval scope.
+    mocks.stabilizeEditor = true
+    mocks.getJSON.mockReturnValue({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x'.repeat(COMPOSER_INPUT_MAX_LENGTH) }] }]
+    })
+    const onTokensChange = vi.fn()
+    const knowledgeToken = {
+      id: 'knowledge:kb-1',
+      kind: 'knowledge' as const,
+      label: 'Retrieval · KB One',
+      promptText: 'kb sentence'
+    }
+
+    render(
+      <ComposerSurface
+        {...baseProps}
+        tokens={[knowledgeToken]}
+        managedTokenKinds={['knowledge']}
+        onTokensChange={onTokensChange}
+      />
+    )
+
+    await waitFor(() => expect(onTokensChange).toHaveBeenCalledWith([]))
+  })
+
+  it('refreshes a restored knowledge token label in place, preserving its stored prompt', async () => {
+    // The sync skips tokens whose id already exists in the document; a draft serialized before a
+    // wording change would otherwise keep its old chip label forever.
+    mocks.stabilizeEditor = true
+    mocks.getJSON.mockReturnValue({
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            {
+              type: 'composerToken',
+              attrs: { id: 'knowledge:kb-1', kind: 'knowledge', label: 'KB One', promptText: 'kb sentence' }
+            },
+            { type: 'text', text: ' tail' }
+          ]
+        }
+      ]
+    })
+    mocks.docDescendants.mockImplementation((callback) => {
+      callback(
+        {
+          type: { name: 'composerToken' },
+          attrs: { id: 'knowledge:kb-1', kind: 'knowledge', label: 'KB One', promptText: 'kb sentence' },
+          nodeSize: 2
+        },
+        1
+      )
+    })
+    mocks.transaction.setNodeMarkup.mockImplementation(() => {
+      mocks.transaction.docChanged = true
+      return mocks.transaction
+    })
+    const knowledgeToken = {
+      id: 'knowledge:kb-1',
+      kind: 'knowledge' as const,
+      label: 'Retrieval · KB One',
+      promptText: 'kb sentence'
+    }
+
+    render(<ComposerSurface {...baseProps} tokens={[knowledgeToken]} managedTokenKinds={['knowledge']} />)
+
+    await waitFor(() =>
+      expect(mocks.transaction.setNodeMarkup).toHaveBeenCalledWith(
+        1,
+        undefined,
+        expect.objectContaining({ label: 'Retrieval · KB One', promptText: 'kb sentence' })
+      )
+    )
+    expect(mocks.dispatch).toHaveBeenCalledWith(mocks.transaction)
   })
 
   it('renders regular file tokens with a remove action', async () => {
@@ -5743,5 +6147,50 @@ describe('ComposerSurface', () => {
         list: [expect.objectContaining({ label: 'Low', filterText: expect.stringContaining('Low') })]
       })
     )
+  })
+
+  it('clears ProseMirror undo history and closes QuickPanel when replaceDraft runs with resetHistory', async () => {
+    const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
+    const editor = new Editor({ extensions: createComposerEditorPreset({}) })
+    mocks.stabilizeEditor = true
+    mocks.editorInstance = editor
+    mocks.quickPanelIsVisible = true
+
+    render(
+      <ComposerSurface
+        {...baseProps}
+        onActionsChange={(actions) => {
+          mocks.actions = actions
+        }}
+      />
+    )
+    await waitFor(() => expect(mocks.actions).toBeDefined())
+
+    try {
+      // Case 1: user types and deletes text in Topic A (both current and incoming drafts are empty,
+      // yet ProseMirror undo history still holds Topic A's deleted text).
+      editor.commands.insertContent('secret topic A')
+      editor.commands.deleteRange({ from: 1, to: editor.state.doc.content.size })
+      expect(serializeComposerDocument(editor).text).toBe('')
+
+      act(() => {
+        mocks.actions?.replaceDraft({ text: '', tokens: [] }, { emitUpdate: false, resetHistory: true })
+      })
+
+      expect(mocks.quickPanelClose).toHaveBeenCalledWith('external')
+      expect(editor.commands.undo()).toBe(false)
+      expect(serializeComposerDocument(editor).text).toBe('')
+
+      // Case 2: non-empty Topic A switched to non-empty Topic B cannot undo back to Topic A.
+      editor.commands.insertContent('topic A text')
+      act(() => {
+        mocks.actions?.replaceDraft({ text: 'topic B text', tokens: [] }, { emitUpdate: false, resetHistory: true })
+      })
+      expect(serializeComposerDocument(editor).text).toBe('topic B text')
+      expect(editor.commands.undo()).toBe(false)
+      expect(serializeComposerDocument(editor).text).toBe('topic B text')
+    } finally {
+      editor.destroy()
+    }
   })
 })
