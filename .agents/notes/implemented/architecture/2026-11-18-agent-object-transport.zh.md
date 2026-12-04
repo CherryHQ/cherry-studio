@@ -34,7 +34,7 @@ HTTP 与对象交付共享网关准备和协议适配器。HTTP 路由保留鉴�
 
 ## Consequences
 
-Provider SDK 隐式处理整形、校验和错误分类。对象路径提供原生事件形状，包括 Anthropic SDK 默认字段和按需加载的 Gemini 响应对象。Gemini 配置遵循固定 Google language provider 支持的子集。未支持的本地客户端行为返回 SDK 能力错误，不伪造 HTTP 状态。接受禁用客户端自动函数调用；执行权仍归原生 runtime。因此需要随已有依赖补丁维护固定版本的原生 transport hook。默认原生 HTTP 仍然可用；桌面绑定不会在对象调用失败后回退到 HTTP。
+Provider SDK 隐式处理整形、校验和错误分类。对象路径提供原生事件形状，包括 Anthropic SDK 默认字段和按需加载的 Gemini 响应对象。Gemini 配置遵循固定 Google language provider 支持的子集。未支持的本地客户端行为返回 SDK 能力错误，不伪造 HTTP 状态。网关接受客户端禁用自动函数调用和自动续发的标志。执行权仍归原生 runtime。因此需要随已有依赖补丁维护固定版本的原生 transport hook。默认原生 HTTP 仍然可用；桌面绑定不会在对象调用失败后回退到 HTTP。
 
 网关继续唯一拥有 provider 配置、上游凭据、AI SDK 执行及计费。HTTP 监听器重启不再使 Pi 连接失效。现有 UIMessage 转换、工具参数 JSON 片段、持久化和上游网络编解码继续保留。尚未测量 CPU 或延迟改善。原生消费者落后时，未读事件最多与响应等长，并与累积消息同时存在。移除原生载荷额度后的峰值内存尚未测量。
 

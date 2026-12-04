@@ -402,7 +402,7 @@ const HtmlArtifactConsentCard = memo(function HtmlArtifactConsentCard({
   const descriptionId = useId()
 
   return (
-    <Tooltip content={description} delay={300} fullWidthTrigger>
+    <Tooltip content={description} delay={300} fullWidthTrigger classNames={{ placeholder: 'max-w-xl' }}>
       <Button
         type="button"
         variant="ghost"

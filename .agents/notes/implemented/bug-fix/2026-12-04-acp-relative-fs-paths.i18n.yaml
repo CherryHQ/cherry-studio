@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-acp-relative-fs-paths.md
+2026-12-04-acp-relative-fs-paths.md: 6485d803ff705ae960864d155753aba9a28edb2d
+2026-12-04-acp-relative-fs-paths.zh.md: 164dd642571ed471a04d9dc67cb3a92cbacf2b7d

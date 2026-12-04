@@ -139,6 +139,11 @@ describe('inferReasoningControls (ingest-time heuristics)', () => {
       ]
     ],
     ['glm-4.6', [{ kind: 'toggle' }]],
+    ['glm-5.3', [{ kind: 'effort', values: ['low', 'high', 'max'] }]],
+    ['glm-5.4', [{ kind: 'effort', values: ['low', 'high', 'max'] }]],
+    ['glm-5-4', [{ kind: 'effort', values: ['low', 'high', 'max'] }]],
+    ['z-ai/glm-5.4', [{ kind: 'effort', values: ['low', 'high', 'max'] }]],
+    ['glm-5.4-flash', [{ kind: 'effort', values: ['low', 'high', 'max'] }]],
     // MiMo V2.6 UltraSpeed documents the thinking switch; the V2.5 UltraSpeed SKU does not.
     ['mimo-v2.6-pro-ultraspeed', [{ kind: 'toggle' }]],
     ['mimo-v2-6-pro-ultraspeed', [{ kind: 'toggle' }]],

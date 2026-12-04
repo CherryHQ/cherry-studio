@@ -1545,6 +1545,20 @@ const Sessions = ({
     [displayMode, t]
   )
 
+  const hasGroupHeaderContextMenu = useCallback(
+    (group: ResourceListGroup) => {
+      if (group.id === SESSION_PINNED_GROUP_ID) return false
+      if (displayMode === 'agent') {
+        const agentId = getAgentIdFromSessionGroupId(group.id)
+        return Boolean(agentId && agentById.has(agentId))
+      }
+      if (displayMode !== 'workdir') return false
+      const workdirPath = workdirDisplay.pathByGroupId.get(group.id) ?? getWorkdirPathFromSessionGroupId(group.id)
+      return Boolean(workdirPath)
+    },
+    [agentById, displayMode, workdirDisplay]
+  )
+
   const getGroupHeaderContextMenu = useCallback(
     (group: ResourceListGroup) => {
       if (group.id === SESSION_PINNED_GROUP_ID) return null
@@ -1678,6 +1692,7 @@ const Sessions = ({
       groupLoadStep={Number.POSITIVE_INFINITY}
       getSectionHeaderAction={getSectionHeaderAction}
       getGroupHeaderAction={getGroupHeaderAction}
+      hasGroupHeaderContextMenu={hasGroupHeaderContextMenu}
       getGroupHeaderContextMenu={getGroupHeaderContextMenu}
       getGroupHeaderLabelSuffix={getGroupHeaderLabelSuffix}
       getGroupHeaderIcon={getGroupHeaderIcon}

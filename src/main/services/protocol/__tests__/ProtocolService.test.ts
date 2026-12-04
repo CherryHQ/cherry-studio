@@ -236,6 +236,24 @@ describe('ProtocolService', () => {
     })
   })
 
+  it('brings the main window forward after Cherry Cloud sign-in without broadcasting the URL', async () => {
+    await markProtocolHandlingReady()
+
+    ;(service as any).handleProtocolUrl('cherrystudio://cherry-cloud/login-complete?handoff_code=leak')
+
+    expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(1)
+    expect(ipcApiServiceMock.broadcast).not.toHaveBeenCalled()
+  })
+
+  it('drops unknown Cherry Cloud protocol paths', async () => {
+    await markProtocolHandlingReady()
+
+    ;(service as any).handleProtocolUrl('cherrystudio://cherry-cloud/callback?code=leak')
+
+    expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+    expect(ipcApiServiceMock.broadcast).not.toHaveBeenCalled()
+  })
+
   describe('protocol URL readiness', () => {
     function getOpenUrlHandler() {
       const call = appMock.on.mock.calls.find((call) => call[0] === 'open-url')

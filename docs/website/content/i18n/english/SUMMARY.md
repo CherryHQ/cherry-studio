@@ -73,7 +73,7 @@
   * [Automation and External Triggers](advanced-basic/automation/README.md)
     * [Channels](advanced-basic/automation/channels.md)
     * [Scheduled Tasks, Heartbeats, and Run History](advanced-basic/automation/scheduled-heartbeat.md)
-  * [Code Mate (Code CLI)](advanced-basic/developer-tools/code-cli.md)
+  * [Agent services (Code CLI)](advanced-basic/developer-tools/code-cli.md)
 * **Configuration & Data**
   * [Model Service Configuration](pre-basic/providers/README.md)
     * [Model Service Settings](pre-basic/settings/providers.md)

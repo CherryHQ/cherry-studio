@@ -1,8 +1,8 @@
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { InfoTooltip, Switch } from '@cherrystudio/ui'
-import { SettingGroup, SettingTitle } from '@renderer/components/SettingsPrimitives'
+import { HelpTooltip, Switch } from '@cherrystudio/ui'
+import { SettingGroup, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useWebSearchSettings } from '@renderer/hooks/useWebSearch'
 
@@ -21,15 +21,11 @@ export const ToolSourceSettings: FC = () => {
 
   return (
     <SettingGroup theme={theme} variant="card">
-      <SettingTitle className="gap-3">
-        <div className="flex min-w-0 items-center gap-1.5">
-          {t('settings.tool.websearch.model_tools_preferred.label')}
-          <InfoTooltip
-            content={t('settings.tool.websearch.model_tools_preferred.description')}
-            placement="right"
-            iconProps={{ className: 'shrink-0 cursor-pointer' }}
-          />
-        </div>
+      <SettingRow>
+        <SettingRowTitle>
+          <span>{t('settings.tool.websearch.model_tools_preferred.label')}</span>
+          <HelpTooltip content={t('settings.tool.websearch.model_tools_preferred.description')} placement="right" />
+        </SettingRowTitle>
         <Switch
           aria-label={t('settings.tool.websearch.model_tools_preferred.label')}
           checked={modelToolsPreferred}
@@ -37,7 +33,7 @@ export const ToolSourceSettings: FC = () => {
             void persist(() => setModelToolsPreferred(checked), 'Failed to save the model web-tool preference')
           }
         />
-      </SettingTitle>
+      </SettingRow>
     </SettingGroup>
   )
 }

@@ -30,6 +30,7 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type { WebSearchBasicAuthPatch } from '@renderer/hooks/useWebSearch'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { formatApiKeys, splitApiKeyString, withoutTrailingSlash } from '@renderer/utils/api'
 import {
@@ -52,7 +53,6 @@ import { WebSearchApiKeyListDialog } from './WebSearchApiKeyList'
 import { WebSearchProviderOption } from './WebSearchProviderOption'
 
 const providerFormClassName = 'flex w-full flex-col gap-3 border-border-subtle border-t pt-4'
-const providerSelectClassName = 'h-8 w-56 text-sm'
 
 type SetCapabilityApiHost = (
   providerId: WebSearchProviderId,
@@ -345,7 +345,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
     <SettingGroup theme={theme} className="flex w-full flex-col gap-2">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <SettingTitle className="justify-start flex items-center gap-1.5 whitespace-nowrap">
+          <SettingTitle className="flex items-center justify-start gap-1.5 whitespace-nowrap">
             <span id={sectionTitleId}>{sectionTitle}</span>
             <HelpTooltip content={t(descriptionKey)} />
             {officialWebsite && (
@@ -356,7 +356,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
           </SettingTitle>
         </div>
         <Select value={provider.id} onValueChange={selectProvider}>
-          <SelectTrigger size="sm" className={providerSelectClassName} aria-label={sectionTitle}>
+          <SelectTrigger variant="ghost" size="sm" className={settingsControlClasses.select} aria-label={sectionTitle}>
             <SelectValue placeholder={t('settings.tool.websearch.search_provider_placeholder')} />
           </SelectTrigger>
           <SelectContent>

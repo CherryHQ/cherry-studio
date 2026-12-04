@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ResolvedNotesPath } from '../NotesService'
 
@@ -20,10 +20,99 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 vi.mock('@renderer/utils/file', () => ({
-  getFileDirectory: vi.fn()
+  getFileDirectory: vi.fn(() => '/notes')
 }))
 
 let resolveNotesPath: (parentPath: string) => Promise<ResolvedNotesPath>
+
+describe('renameNode', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['file', 'folder'] as const)(
+    'keeps a %s at its current path when the new name would hide it',
+    async (type) => {
+      const { HiddenNoteNameError, renameNode } = await import('../NotesService')
+      const rename = vi.fn()
+      vi.stubGlobal('api', {
+        file: { checkFileName: async () => ({ safeName: '.NET', exists: false }), rename, renameDir: rename }
+      })
+      const externalPath = type === 'file' ? '/notes/Guide.md' : '/notes/Guide'
+      const node = {
+        type,
+        externalPath,
+        id: externalPath,
+        name: 'Guide',
+        treePath: '/Guide',
+        createdAt: '',
+        updatedAt: ''
+      }
+
+      await expect(renameNode(node, '.NET')).rejects.toBeInstanceOf(HiddenNoteNameError)
+      expect(rename).not.toHaveBeenCalled()
+    }
+  )
+})
+
+describe('addNote', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('saves a dot-prefixed title under a visible name without overwriting an existing note', async () => {
+    const { addNote } = await import('../NotesService')
+    mocks.request.mockResolvedValue({ notesPath: '/notes' })
+    const saved = new Map([['/notes/_.NET.md', 'Original']])
+    vi.stubGlobal('api', {
+      file: {
+        checkFileName: async (dir: string, name: string) => ({
+          safeName: saved.has(`${dir}/${name}.md`) ? `${name}1` : name
+        }),
+        write: (path: string, content: string) => saved.set(path, content)
+      }
+    })
+
+    const note = await addNote('.NET', 'New selection', '/notes')
+
+    expect(note.path).toBe('/notes/_.NET1.md')
+    expect(saved.get(note.path)).toBe('New selection')
+    expect(saved.get('/notes/_.NET.md')).toBe('Original')
+  })
+})
+
+describe('uploadNotes', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('imports picker and folder Markdown files with one .md suffix and keeps both same-name notes', async () => {
+    const saved = new Map<string, string>()
+    const file = {
+      mkdir: vi.fn(),
+      checkFileName: async (dir: string, name: string) => ({
+        safeName: saved.has(`${dir}/${name}.md`) ? name + '1' : name
+      }),
+      write: async (path: string, content: string) => saved.set(path, content)
+    }
+    vi.stubGlobal('api', { file })
+    const inputs = ['README.md', 'README.markdown', 'guide/CHANGELOG.MD', 'guide/FAQ.MarkDown', 'skip.txt'].map(
+      (path) => {
+        const name = path.slice(path.lastIndexOf('/') + 1)
+        return Object.assign(new File([path], name), {
+          text: async () => path,
+          webkitRelativePath: path.includes('/') ? path : ''
+        })
+      }
+    )
+    const { uploadNotes } = await import('../NotesService')
+    await expect(uploadNotes(inputs, '/notes')).resolves.toMatchObject({
+      fileCount: 4,
+      skippedFiles: 1,
+      failedFiles: 0
+    })
+    expect(saved.size).toBe(4)
+    expect(new Set([saved.get('/notes/README.md'), saved.get('/notes/README1.md')])).toEqual(
+      new Set(['README.md', 'README.markdown'])
+    )
+    expect(saved.get('/notes/guide/CHANGELOG.md')).toBe('guide/CHANGELOG.MD')
+    expect(saved.get('/notes/guide/FAQ.md')).toBe('guide/FAQ.MarkDown')
+  })
+})
 
 describe('resolveNotesPath', () => {
   beforeEach(async () => {

@@ -13,14 +13,14 @@ const services = vi.hoisted(() => ({
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
-    CherryCloudService: { isReady: true, getStatus: services.getCherryCloudStatus }
+    CherryCloudService: { isReady: true, getStatus: services.getCherryCloudStatus },
+    DesktopRegionService: { getEdition: () => services.edition }
   } as never)
 })
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: { getByProviderId: services.getByProviderId }
 }))
 vi.mock('@main/data/services/ModelService', () => ({ modelService: { getByKey: services.getByKey } }))
-vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => services.edition }))
 
 const { cherryAccount, providerApiKey, providerModel } = await import('../provider')
 const signal = new AbortController().signal

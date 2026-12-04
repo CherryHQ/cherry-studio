@@ -13,6 +13,7 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
@@ -131,16 +132,14 @@ const ScreenshotSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={theme}>
+      <SettingsPageHeader title={t('settings.screenshot.title')} description={t('settings.screenshot.description')} />
       <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.screenshot.title')}</SettingTitle>
-        <SettingDivider />
         <SettingRow>
           <SettingRowTitle>
             {t('settings.screenshot.enable.title')}
             <HelpTooltip content={t('settings.screenshot.enable.description')} />
           </SettingRowTitle>
           <Switch
-            size="sm"
             aria-label={t('settings.screenshot.enable.title')}
             checked={screenshotEnabled}
             onCheckedChange={(checked) => void setScreenshotEnabled(checked)}
@@ -149,8 +148,8 @@ const ScreenshotSettings: FC = () => {
         {permissionView && (
           <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-border p-3">
             <div className="min-w-0">
-              <p className="text-foreground text-sm">{t('settings.screenshot.permission.title')}</p>
-              <p className="mt-1 text-muted-foreground text-xs leading-5">{t(PERMISSION_HINT_KEYS[permissionView])}</p>
+              <p className="text-sm text-foreground">{t('settings.screenshot.permission.title')}</p>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">{t(PERMISSION_HINT_KEYS[permissionView])}</p>
             </div>
             {permissionView === 'restart-required' ? (
               <Button size="sm" className="shrink-0" onClick={relaunch}>
@@ -193,18 +192,18 @@ const ScreenshotSettings: FC = () => {
                 {/* Spelled out, not left to the badge variant: nobody reads filled-vs-outline
                     as on-vs-off, and a bound-but-disabled shortcut looks like a working one. */}
                 {!captureShortcutEnabled && (
-                  <span className="text-muted-foreground text-xs">{t('settings.screenshot.shortcut.disabled')}</span>
+                  <span className="text-xs text-muted-foreground">{t('settings.screenshot.shortcut.disabled')}</span>
                 )}
               </>
             ) : (
-              <span className="text-muted-foreground text-xs">{t('settings.screenshot.shortcut.unset')}</span>
+              <span className="text-xs text-muted-foreground">{t('settings.screenshot.shortcut.unset')}</span>
             )}
             {/* Carries the command id so the shortcut page scrolls to this row instead of
                 dropping the user at the top of a long list. */}
             <Link
               to="/settings/shortcut"
               search={{ command: 'screenshot.capture' }}
-              className="text-link text-xs hover:underline">
+              className="text-xs text-link hover:underline">
               {t('settings.screenshot.shortcut.link')}
             </Link>
           </div>
@@ -218,35 +217,40 @@ const ScreenshotSettings: FC = () => {
             {t('settings.screenshot.ocr.auto.title')}
             <HelpTooltip content={t('settings.screenshot.ocr.auto.description')} />
           </SettingRowTitle>
-          <Switch
-            size="sm"
-            aria-label={t('settings.screenshot.ocr.auto.title')}
-            checked={autoOcr}
-            disabled={!ocrReady}
-            onCheckedChange={(checked) => void setAutoOcr(checked)}
-          />
+          <div className="flex shrink-0 items-center gap-2.5">
+            {systemOcrAvailable ? (
+              <Badge variant="secondary">{t('provider.system')}</Badge>
+            ) : ocrReady ? (
+              <Badge variant="secondary">{t('settings.screenshot.ocr.model.ready')}</Badge>
+            ) : null}
+            <Switch
+              aria-label={t('settings.screenshot.ocr.auto.title')}
+              checked={autoOcr}
+              disabled={!ocrReady}
+              onCheckedChange={(checked) => void setAutoOcr(checked)}
+            />
+          </div>
         </SettingRow>
-        <div className="mt-2">
-          {systemOcrAvailable ? (
-            <Badge variant="secondary">{t('provider.system')}</Badge>
-          ) : ocrReady ? (
-            <Badge variant="secondary">{t('settings.screenshot.ocr.model.ready')}</Badge>
-          ) : ocrModel.status === 'downloading' ? (
-            <div className="flex items-center justify-between gap-3 text-muted-foreground text-xs">
-              <span>{t('settings.screenshot.ocr.model.downloading')}</span>
-              <span>{ocrModel.percent}%</span>
-            </div>
-          ) : (
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground text-xs leading-5">
-                {t('settings.screenshot.ocr.model.unavailable')}
-              </span>
-              <Link to="/settings/local-models" className="shrink-0 text-link text-xs hover:underline">
-                {t('settings.screenshot.ocr.model.link')}
-              </Link>
-            </div>
-          )}
-        </div>
+        {!ocrReady && (
+          <>
+            <SettingDivider />
+            {ocrModel.status === 'downloading' ? (
+              <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                <span>{t('settings.screenshot.ocr.model.downloading')}</span>
+                <span>{ocrModel.percent}%</span>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs leading-5 text-muted-foreground">
+                  {t('settings.screenshot.ocr.model.unavailable')}
+                </span>
+                <Link to="/settings/local-models" className="shrink-0 text-xs text-link hover:underline">
+                  {t('settings.screenshot.ocr.model.link')}
+                </Link>
+              </div>
+            )}
+          </>
+        )}
       </SettingGroup>
     </SettingsContentColumn>
   )

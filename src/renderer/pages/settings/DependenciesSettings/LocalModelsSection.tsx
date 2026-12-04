@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Badge, Button, HelpTooltip, Label, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { SettingGroup, SettingRow, SettingRowTitle, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
@@ -146,7 +146,7 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, onStatusChange }) => {
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate text-foreground text-sm font-medium">{t(nameKey)}</span>
+            <span className="truncate text-sm font-medium text-foreground">{t(nameKey)}</span>
             {ready && (
               <Badge variant="secondary" className="px-1.5 py-0 text-[11px] leading-4">
                 {t('settings.dependencies.localModels.status.ready')}
@@ -201,7 +201,7 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, onStatusChange }) => {
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
             <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${percent}%` }} />
           </div>
-          <div className="flex items-center justify-between text-muted-foreground text-xs">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{t('settings.dependencies.localModels.status.downloading')}</span>
             <span>{percent}%</span>
           </div>
@@ -274,30 +274,29 @@ const LocalModelsSection: FC = () => {
     <div className="min-w-0">
       <SettingsPageHeader
         title={t('settings.dependencies.localModels.title')}
-        help={t('settings.dependencies.localModels.description')}
-        action={
-          accelerationSupported && !unsupported ? (
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-1.5">
-                <Label htmlFor={accelerationId} className="text-xs font-normal text-muted-foreground">
-                  {t('settings.dependencies.localModels.acceleration.label')}
-                </Label>
-                <HelpTooltip content={t('settings.dependencies.localModels.acceleration.description')} />
-              </div>
-              <Switch
-                id={accelerationId}
-                size="sm"
-                checked={hardwareAccelerationEnabled}
-                onCheckedChange={(enabled) => void setHardwareAccelerationEnabled(enabled)}
-              />
-            </div>
-          ) : null
-        }
+        description={t('settings.dependencies.localModels.description')}
       />
+      {accelerationSupported && !unsupported && (
+        <SettingGroup className="mb-4">
+          <SettingRow>
+            <SettingRowTitle>
+              <Label htmlFor={accelerationId} className="cursor-pointer font-normal text-foreground">
+                {t('settings.dependencies.localModels.acceleration.label')}
+              </Label>
+              <HelpTooltip content={t('settings.dependencies.localModels.acceleration.description')} />
+            </SettingRowTitle>
+            <Switch
+              id={accelerationId}
+              checked={hardwareAccelerationEnabled}
+              onCheckedChange={(enabled) => void setHardwareAccelerationEnabled(enabled)}
+            />
+          </SettingRow>
+        </SettingGroup>
+      )}
       {unsupported ? (
         <div
           role="status"
-          className="rounded-xl border border-border border-dashed px-4 py-6 text-center text-muted-foreground text-xs leading-5"
+          className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-xs leading-5 text-muted-foreground"
           style={{
             backgroundColor: 'var(--settings-group-background, color-mix(in srgb, var(--card) 50%, transparent))'
           }}>

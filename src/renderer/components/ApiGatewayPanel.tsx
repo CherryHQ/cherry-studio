@@ -44,7 +44,16 @@ import { usePreference } from '@data/hooks/usePreference'
 import CopyButton from '@renderer/components/CopyButton'
 import { GatewayIcon } from '@renderer/components/icons/GatewayIcon'
 import ModelListRow from '@renderer/components/ModelListRow'
-import { SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import {
+  SettingDescription,
+  SettingDivider,
+  SettingGroup,
+  SettingRow,
+  SettingRowTitle,
+  SettingsContentColumn,
+  SettingsPageHeader,
+  SettingTitle
+} from '@renderer/components/SettingsPrimitives'
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
 import { useApiGateway } from '@renderer/hooks/useApiGateway'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -52,6 +61,7 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
+import type { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import { gatewayClientOrigin } from '@shared/utils/apiGateway'
 
 const PORT_MIN = 1000
@@ -59,20 +69,19 @@ const PORT_MAX = 65535
 const MODEL_ROW_HEIGHT = 48
 const MODEL_LIST_MAX_ROWS = 4
 const connectionRow = 'grid min-w-0 items-center gap-x-4 gap-y-1.5 py-1 @min-[29rem]:grid-cols-[9rem_minmax(0,1fr)]'
-const gatewaySection = 'min-w-0 rounded-xl border border-border bg-[var(--settings-group-background,var(--card))]'
 
 const gatewayNode = 'absolute grid size-7 place-items-center rounded-md border bg-card text-success [&>svg]:size-3.5'
 
-function GatewayIllustration({ running, sharing }: { running: boolean; sharing: boolean }) {
+function GatewayIllustration({ running, sharing, theme }: { running: boolean; sharing: boolean; theme?: ThemeMode }) {
   return (
-    <div
+    <SettingGroup
       aria-hidden="true"
+      theme={theme}
       className={cn(
-        gatewaySection,
-        'pointer-events-none relative flex h-24 items-center justify-center overflow-hidden',
+        'pointer-events-none relative mt-0 flex h-24 items-center justify-center overflow-hidden p-0',
         !running && 'grayscale'
       )}>
-      <div className="absolute inset-0 bg-[radial-gradient(var(--success-border)_1px,transparent_1px)] bg-size-[11px_11px] mask-[radial-gradient(ellipse,black,transparent_75%)]" />
+      <div className="absolute inset-0 bg-[radial-gradient(var(--success-border)_1px,transparent_1px)] mask-[radial-gradient(ellipse,black,transparent_75%)] bg-size-[11px_11px]" />
       <div className={cn('relative h-24 w-full max-w-52', !running && 'opacity-60')}>
         <div className="absolute start-[17%] top-12 w-[26%] border-t border-success-border" />
         <div className="absolute start-[57%] top-6 h-6 w-[25%] rounded-ss-lg border-s border-t border-success-border" />
@@ -96,7 +105,7 @@ function GatewayIllustration({ running, sharing }: { running: boolean; sharing: 
           <span className="absolute end-1.5 bottom-1.5 size-1 rounded-full bg-current" />
         </div>
       </div>
-    </div>
+    </SettingGroup>
   )
 }
 
@@ -115,17 +124,7 @@ export function ApiGatewayContent({
     <SettingsContentColumn theme={theme} className={className} innerClassName={cn('pb-6', innerClassName)}>
       <ApiGatewayPanel
         renderHeader={(controls) => (
-          <SettingsPageHeader
-            title={
-              <>
-                <GatewayIcon width={16} height={16} />
-                {title}
-              </>
-            }
-            help={t('apiGateway.description')}
-            action={controls}
-            className="mb-0"
-          />
+          <SettingsPageHeader title={title} description={t('apiGateway.description')} action={controls} />
         )}
       />
     </SettingsContentColumn>
@@ -148,11 +147,15 @@ function GatewayEndpoints({ origin }: { origin: string }) {
         const isBaseUrl = path === '/v1'
         return (
           <div key={path} className={connectionRow}>
-            <dt className={cn('min-w-0 text-sm wrap-anywhere', isBaseUrl ? 'font-medium' : 'text-muted-foreground')}>
+            <dt
+              className={cn(
+                'min-w-0 text-[13.5px] leading-5 wrap-anywhere',
+                isBaseUrl ? 'text-foreground' : 'text-muted-foreground'
+              )}>
               {label}
             </dt>
             <dd className="flex min-h-8 min-w-0 items-center justify-between gap-2">
-              <code className={cn('min-w-0 font-mono text-xs select-text wrap-anywhere', isBaseUrl && 'font-medium')}>
+              <code className="min-w-0 font-mono text-xs wrap-anywhere text-foreground select-text">
                 {origin}
                 <wbr />
                 {path}
@@ -168,7 +171,7 @@ function GatewayEndpoints({ origin }: { origin: string }) {
   )
 }
 
-function GatewayModels() {
+function GatewayModels({ theme }: { theme?: ThemeMode }) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
   const listRef = useRef<DynamicVirtualListRef>(null)
@@ -178,12 +181,12 @@ function GatewayModels() {
     data?.filter(({ id, name, owned_by }) => `${name} ${id} ${owned_by}`.toLowerCase().includes(query)) ?? []
 
   return (
-    <section aria-label={t('common.models')} className={gatewaySection}>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-4 py-2">
-        <h2 className="text-sm font-semibold">{t('common.models')}</h2>
+    <SettingGroup theme={theme} aria-label={t('common.models')} className="overflow-hidden p-0">
+      <SettingTitle className="flex-wrap gap-2">
+        <span>{t('common.models')}</span>
         <InputGroup
           size="sm"
-          className="w-52 max-w-full bg-background-subtle has-[[data-slot=input-group-control]:focus-visible]:border-border-strong">
+          className="w-52 max-w-full bg-background-subtle font-normal select-text has-[[data-slot=input-group-control]:focus-visible]:border-border-strong">
           <InputGroupAddon>
             <Search className="size-3.5" aria-hidden="true" />
           </InputGroupAddon>
@@ -198,7 +201,7 @@ function GatewayModels() {
             placeholder={t('models.search.placeholder')}
           />
         </InputGroup>
-      </div>
+      </SettingTitle>
       {error ? (
         <p role="alert" className="px-4 py-3 text-sm text-destructive">
           {t('apiGateway.connections.models_failed')}
@@ -237,7 +240,7 @@ function GatewayModels() {
           {t(isLoading ? 'common.loading' : data?.length ? 'common.no_results' : 'models.no_matches')}
         </p>
       )}
-    </section>
+    </SettingGroup>
   )
 }
 
@@ -255,7 +258,7 @@ function GatewayCredential({
   const visibilityLabel = t(visible ? 'settings.provider.api_key.hide_key' : 'settings.provider.api_key.show_key')
   return (
     <div className={connectionRow}>
-      <div className="text-sm font-medium">{t('apiGateway.fields.apiKey.label')}</div>
+      <SettingRowTitle>{t('apiGateway.fields.apiKey.label')}</SettingRowTitle>
       <InputGroup className="max-w-md bg-muted/50">
         <InputGroupInput
           className="font-mono text-sm"
@@ -301,6 +304,7 @@ function GatewayCredential({
 
 export default function ApiGatewayPanel({ renderHeader }: { renderHeader?: (controls: ReactNode) => ReactNode }) {
   const { t } = useTranslation()
+  const { theme } = useTheme()
   const {
     apiGatewayConfig,
     apiGatewayRunning,
@@ -429,112 +433,128 @@ export default function ApiGatewayPanel({ renderHeader }: { renderHeader?: (cont
   )
 
   return (
-    <div data-ui="api-gateway.panel" className="@container flex flex-col gap-4">
-      <div className="flex min-w-0 flex-col gap-3">
-        {renderHeader ? renderHeader(controls) : controls}
-        <GatewayIllustration running={apiGatewayRunning} sharing={lanRunning} />
+    <div data-ui="api-gateway.panel" className="@container flex flex-col">
+      <div>
+        {renderHeader ? renderHeader(controls) : <div className="mb-3">{controls}</div>}
+        <GatewayIllustration running={apiGatewayRunning} sharing={lanRunning} theme={theme} />
       </div>
 
-      <div className={gatewaySection}>
-        <section aria-label={t('apiGateway.connections.local')} className="min-w-0 px-4 pt-2 pb-1">
-          <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <h2 className="text-sm font-semibold">{t('apiGateway.connections.local')}</h2>
-            {apiGatewayRunning && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-muted-foreground"
-                onClick={() => void openExternalWebsite(`${localOrigin}/openapi`)}>
-                <ExternalLink size={13} />
-                {t('apiGateway.documentation.title')}
-              </Button>
-            )}
-          </div>
-          <GatewayEndpoints origin={localOrigin} />
-        </section>
-
-        <section aria-label={t('apiGateway.connections.lan')} className="min-w-0 border-t border-border-subtle px-4">
-          <div className="flex min-h-12 items-center justify-between gap-3">
-            <h2 className="text-sm font-semibold">{t('apiGateway.connections.lan')}</h2>
-            <Switch
-              aria-label={t('apiGateway.connections.lan')}
-              checked={Boolean(lanEnabled)}
-              disabled={apiGatewayLoading || lanUpdating || (!apiGatewayRunning && !lanEnabled)}
-              loading={lanUpdating}
-              onCheckedChange={setLanAccess}
-            />
-          </div>
-          {lanError && (
-            <p role="alert" className="text-sm text-destructive">
-              {t('deviceConnections.lan.error')}
-              {lanError}
-            </p>
+      <SettingGroup theme={theme} aria-label={t('apiGateway.connections.local')} className="py-1.5">
+        <SettingTitle>
+          <span>{t('apiGateway.connections.local')}</span>
+          {apiGatewayRunning && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground"
+              onClick={() => void openExternalWebsite(`${localOrigin}/openapi`)}>
+              <ExternalLink size={13} />
+              {t('apiGateway.documentation.title')}
+            </Button>
           )}
-          {lanEnabled && (
-            <div className="flex min-w-0 flex-col gap-2 pb-4">
-              {lanRunning ? (
-                lanOrigin ? (
-                  <>
-                    {!!lanAddresses && lanAddresses.length > 1 && (
-                      <Select value={lanOrigin} onValueChange={setSelectedAddress}>
-                        <SelectTrigger aria-label={t('apiGateway.connections.lan')} className="max-w-md">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {lanAddresses.map((address) => (
-                            <SelectItem key={address} value={address}>
-                              {address}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-                    <GatewayEndpoints origin={lanOrigin} />
-                  </>
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    {t(
-                      addressesLoading
-                        ? 'common.loading'
-                        : addressesError
-                          ? 'apiGateway.connections.addresses_failed'
-                          : 'apiGateway.connections.no_address'
-                    )}
-                  </p>
-                )
+        </SettingTitle>
+        <GatewayEndpoints origin={localOrigin} />
+      </SettingGroup>
+
+      <SettingGroup theme={theme} aria-label={t('apiGateway.connections.lan_title')}>
+        <SettingTitle>{t('apiGateway.connections.lan_title')}</SettingTitle>
+        <SettingRow className="flex-nowrap">
+          <div className="min-w-0 flex-1">
+            <SettingRowTitle>{t('apiGateway.connections.lan')}</SettingRowTitle>
+            <SettingDescription className="mt-1">{t('apiGateway.connections.lan_description')}</SettingDescription>
+          </div>
+          <Switch
+            aria-label={t('apiGateway.connections.lan')}
+            checked={Boolean(lanEnabled)}
+            disabled={apiGatewayLoading || lanUpdating || (!apiGatewayRunning && !lanEnabled)}
+            loading={lanUpdating}
+            onCheckedChange={setLanAccess}
+          />
+        </SettingRow>
+        {lanError && (
+          <p role="alert" className="mt-2 text-sm text-destructive">
+            {t('deviceConnections.lan.error')}
+            {lanError}
+          </p>
+        )}
+        {lanEnabled && (
+          <>
+            <SettingDivider />
+            {lanRunning ? (
+              lanOrigin ? (
+                <>
+                  {!!lanAddresses && lanAddresses.length > 1 && (
+                    <>
+                      <SettingRow>
+                        <SettingRowTitle>{t('deviceConnections.pairing.address')}</SettingRowTitle>
+                        <Select value={lanOrigin} onValueChange={setSelectedAddress}>
+                          <SelectTrigger
+                            variant="ghost"
+                            size="sm"
+                            aria-label={t('deviceConnections.pairing.address')}
+                            className="w-auto max-w-full min-w-0 shrink-0 font-mono text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent align="end">
+                            {lanAddresses.map((address) => (
+                              <SelectItem key={address} value={address} className="font-mono text-xs">
+                                {address}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </SettingRow>
+                      <SettingDivider />
+                    </>
+                  )}
+                  <GatewayEndpoints origin={lanOrigin} />
+                </>
               ) : (
-                <p className="text-sm text-muted-foreground">{t('apiGateway.messages.notEnabled')}</p>
-              )}
-              {credential}
-              <p className="text-xs text-muted-foreground">{t('apiGateway.connections.lan_http')}</p>
-            </div>
-          )}
-        </section>
-      </div>
+                <p className="text-sm text-muted-foreground">
+                  {t(
+                    addressesLoading
+                      ? 'common.loading'
+                      : addressesError
+                        ? 'apiGateway.connections.addresses_failed'
+                        : 'apiGateway.connections.no_address'
+                  )}
+                </p>
+              )
+            ) : (
+              <p className="text-sm text-muted-foreground">{t('apiGateway.messages.notEnabled')}</p>
+            )}
+            <SettingDivider />
+            {credential}
+            <p className="mt-2.5 text-xs text-muted-foreground">{t('apiGateway.connections.lan_http')}</p>
+          </>
+        )}
+      </SettingGroup>
 
-      <GatewayModels />
+      <GatewayModels theme={theme} />
 
-      <Accordion type="single" collapsible className={gatewaySection}>
-        <AccordionItem value="advanced" className="first:border-t-0">
-          <AccordionTrigger className="min-h-11 items-center rounded-xl px-4 py-2 text-sm font-medium">
-            {t('common.advanced_settings')}
-          </AccordionTrigger>
-          <AccordionContent className="flex flex-col px-4">
-            <div className={connectionRow}>
-              <span className="text-sm font-medium">{t('apiGateway.fields.port.label')}</span>
-              <InputNumber
-                className="w-32 font-mono text-xs tabular-nums"
-                aria-label={t('apiGateway.fields.port.label')}
-                step={1}
-                value={port}
-                disabled={gatewayActive}
-                onBlur={handlePortChange}
-              />
-            </div>
-            {!lanEnabled && credential}
-          </AccordionContent>
-        </AccordionItem>
-      </Accordion>
+      <SettingGroup theme={theme} className="p-0">
+        <Accordion type="single" collapsible>
+          <AccordionItem value="advanced" className="border-0 first:border-t-0">
+            <AccordionTrigger className="min-h-11 items-center rounded-xl px-4 py-2 text-[13.5px] leading-5 font-normal text-foreground">
+              {t('common.advanced_settings')}
+            </AccordionTrigger>
+            <AccordionContent className="flex flex-col px-4">
+              <div className={connectionRow}>
+                <SettingRowTitle>{t('apiGateway.fields.port.label')}</SettingRowTitle>
+                <InputNumber
+                  className="w-32 font-mono text-xs tabular-nums"
+                  aria-label={t('apiGateway.fields.port.label')}
+                  step={1}
+                  value={port}
+                  disabled={gatewayActive}
+                  onBlur={handlePortChange}
+                />
+              </div>
+              {!lanEnabled && credential}
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      </SettingGroup>
     </div>
   )
 }

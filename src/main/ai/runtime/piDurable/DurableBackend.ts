@@ -18,6 +18,7 @@ import type { DurableFollowup, DurableRecoveryWork, PiDurableRuntime } from '@ch
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
+import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
@@ -80,9 +81,13 @@ export class DurableBackend {
     const saved = context.nativeThreadId && (await readDurableRequest(storage, context.nativeThreadId))
     const modelId = (saved && saved.modelId) || session.model || agent?.model
     if (!agent || !modelId) throw new Error('Durable root has no executable product configuration')
+    const db = application.get('DbService').getDb()
     return {
       sessionId: session.id,
-      branchHead: context.anchorMessageId ?? undefined,
+      branchHead:
+        contexts.latestMessageIdForContextTx(db, context.sessionId, context.id) ??
+        getAgentSessionHead(db, context.sessionId) ??
+        undefined,
       agentId: agent.id,
       modelId,
       ...saved
@@ -108,12 +113,13 @@ export class DurableBackend {
     const root = await prepareDurableRoot(context.id)
     if ('status' in root) return root
     let storageOwned = true
+    const durableStoreId = context.durableStoreId!
     try {
-      const recovery = discovered ?? (await DurableBackend.readWork(context.backendId, root.storage))
+      const recovery = discovered ?? (await DurableBackend.readWork(durableStoreId, root.storage))
       const pending: DurableRoot[] = []
       const rootContexts = new Map<ThreadId, string>()
       for (const nativeId of new Set(recovery.roots.values())) {
-        const binding = contexts.rootForThread(context.backendId, nativeId)
+        const binding = contexts.rootForThread(durableStoreId, nativeId)
         if (!binding) throw new Error('Unfinished Durable conversation has no product host')
         const request =
           binding.id === context.id && !recovery.executingRoots.has(nativeId)
@@ -127,7 +133,7 @@ export class DurableBackend {
       for (const [thread, nativeId] of recovery.roots) owner.nativeRoots.set(thread, rootContexts.get(nativeId)!)
       storageOwned = false
       const created = await createPiDurableRuntime({
-        backendId: runtimeId(context.backendId),
+        backendId: runtimeId(durableStoreId),
         openStorage: async () => root.storage,
         harness: {
           settings: {
@@ -180,7 +186,7 @@ export class DurableBackend {
           if (root.context.nativeThreadId === thread) projectFollowupEdit(root.context, inputId, edit)
         },
         // A diagnostic only: Durable keeps its work and records a real failure as the input's outcome.
-        onError: (error) => logger.error('Durable backend failed', { backendId: context.backendId, error })
+        onError: (error) => logger.error('Durable backend failed', { durableStoreId, error })
       })
       if (created.status !== 'confirmed') {
         const { operation, code, message } = created.error
@@ -216,7 +222,7 @@ export class DurableBackend {
             throw new Error('Durable checkpoint model binding is unavailable')
       const host = owner.roots.get(context.id)!
       const opened = root.nativeId
-        ? await owner.runtime.open({ backendId: runtimeId(context.backendId), id: runtimeId(root.nativeId) })
+        ? await owner.runtime.open({ backendId: runtimeId(durableStoreId), id: runtimeId(root.nativeId) })
         : await owner.runtime.create({
             ownership: { kind: 'ownerless' },
             agent: host.agent,
@@ -300,7 +306,7 @@ export class DurableBackend {
         emit: (event) => host.sink?.event(event),
         observe: (event) => host.sink?.behavior(event),
         usageSessionId: (thread) => this.usageSessionId(thread),
-        toolCallIdentity: (call) => this.toolCallIdentity(context.backendId, call)
+        toolCallIdentity: (call) => this.toolCallIdentity(context.durableStoreId!, call)
       })
       const host: DurableRoot = {
         context,
@@ -337,7 +343,7 @@ export class DurableBackend {
       prepared.attaching ||
       !prepared.root.sink ||
       prepared.root.context.nativeThreadId !== ref.id ||
-      prepared.root.context.backendId !== ref.backendId
+      prepared.root.context.durableStoreId !== ref.backendId
     ) {
       return runtime.open(ref)
     }
@@ -422,7 +428,7 @@ export class DurableBackend {
     const root = this.forThread(thread)
     const find = async (id: ThreadId): Promise<AgentSessionContextRow> => {
       if (id === root.context.nativeThreadId) return root.context
-      const opened = await this.runtime.open({ backendId: runtimeId(root.context.backendId), id })
+      const opened = await this.runtime.open({ backendId: runtimeId(root.context.durableStoreId!), id })
       if (opened.status !== 'confirmed') throw new Error(opened.error.message)
       try {
         const relation = await opened.value.durable.relation()
@@ -483,7 +489,7 @@ export class DurableBackend {
     ])
     const closed = this.shutdownPromise
     if (closed) await closed
-    const reopened = closed ? createSession(await openDurableStorage(contexts.backend(backendId))) : undefined
+    const reopened = closed ? createSession(await openDurableStorage(contexts.durableStore(backendId))) : undefined
     const session = reopened ?? this.runtime.durable
     try {
       await session.commit(

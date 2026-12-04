@@ -10,7 +10,7 @@ import {
 import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, MenuItem, MenuList, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import AppLogo from '@renderer/assets/images/logo.png'
 import { DoctorPopup } from '@renderer/components/doctor'
@@ -63,84 +63,66 @@ export function HelpMenu({
       aria-label={t('help.title')}
       size="sm"
       {...triggerProps}
-      className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] text-foreground leading-5">
-      <CircleQuestionMark className="!text-muted-foreground size-4" aria-hidden />
+      className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] leading-5 text-foreground">
+      <CircleQuestionMark className="size-4 !text-muted-foreground" aria-hidden />
       <span className="min-w-0 flex-1 truncate text-left">{t('help.title')}</span>
-      <ChevronRight className="!text-muted-foreground size-4" aria-hidden />
+      <ChevronRight className="size-4 !text-muted-foreground" aria-hidden />
     </Button>
   )
 
   return (
-    <>
-      <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-        <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-        <PopoverContent
-          align="end"
-          side="right"
-          sideOffset={8}
-          className="w-52 rounded-md p-1.5"
-          {...contentProps}
-          onCloseAutoFocus={(event) => {
-            contentProps.onCloseAutoFocus(event)
-            const action = pendingActionRef.current
-            if (!action) return
-            pendingActionRef.current = null
-            event.preventDefault()
-            void Promise.resolve()
-              .then(() => {
-                onRequestClose?.()
-                return action()
-              })
-              .catch((error) => logger.error('Failed to run help menu action', error as Error))
-          }}>
-          <MenuList className="gap-0.5">
-            <MenuItem
-              size="sm"
-              className="h-8 gap-2 rounded-md border-0 bg-transparent px-2 py-0 text-[13px] leading-5 [&_svg]:text-muted-foreground"
-              ref={firstActionRef}
-              icon={<Sparkles size={16} />}
-              label={t('help.whats_new')}
-              onClick={() => runAfterClose(openReleaseNotes)}
-            />
-            <MenuItem
-              size="sm"
-              className="h-8 gap-2 rounded-md border-0 bg-transparent px-2 py-0 text-[13px] leading-5 [&_svg]:text-muted-foreground"
-              icon={<BookOpen size={16} />}
-              label={t('help.guide')}
-              onClick={() => runAfterClose(openDocs)}
-            />
-            <MenuItem
-              size="sm"
-              className="h-8 gap-2 rounded-md border-0 bg-transparent px-2 py-0 text-[13px] leading-5 [&_svg]:text-muted-foreground"
-              icon={<FileArchive size={16} />}
-              label={t('settings.about.feedback.diagnostics.title')}
-              onClick={() =>
-                runAfterClose(async () => {
-                  await DoctorPopup.show({ initialPanel: 'report' })
-                })
-              }
-            />
-            <MenuItem
-              size="sm"
-              className="h-8 gap-2 rounded-md border-0 bg-transparent px-2 py-0 text-[13px] leading-5 [&_svg]:text-muted-foreground"
-              icon={<MessageSquareText size={16} />}
-              label={t('help.feedback')}
-              onClick={() => runAfterClose(onFeedbackClick)}
-            />
-            <MenuItem
-              size="sm"
-              className="h-8 gap-2 rounded-md border-0 bg-transparent px-2 py-0 text-[13px] leading-5 [&_svg]:text-muted-foreground"
-              icon={<Stethoscope size={16} />}
-              label={t('settings.doctor.entry.title')}
-              onClick={() =>
-                runAfterClose(async () => {
-                  await DoctorPopup.show({ initialPanel: 'checks' })
-                })
-              }
-            />
-          </MenuList>
-        </PopoverContent>
-      </Popover>
-    </>
+    <DropdownMenu modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
+      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        side="right"
+        sideOffset={8}
+        className="w-52"
+        {...contentProps}
+        onCloseAutoFocus={(event) => {
+          contentProps.onCloseAutoFocus(event)
+          const action = pendingActionRef.current
+          if (!action) return
+          pendingActionRef.current = null
+          event.preventDefault()
+          void Promise.resolve()
+            .then(() => {
+              onRequestClose?.()
+              return action()
+            })
+            .catch((error) => logger.error('Failed to run help menu action', error as Error))
+        }}>
+        <DropdownMenuItem ref={firstActionRef} onSelect={() => runAfterClose(openReleaseNotes)}>
+          <Sparkles aria-hidden />
+          {t('help.whats_new')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => runAfterClose(openDocs)}>
+          <BookOpen aria-hidden />
+          {t('help.guide')}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() =>
+            runAfterClose(async () => {
+              await DoctorPopup.show({ initialPanel: 'report' })
+            })
+          }>
+          <FileArchive aria-hidden />
+          {t('settings.about.feedback.diagnostics.title')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => runAfterClose(onFeedbackClick)}>
+          <MessageSquareText aria-hidden />
+          {t('help.feedback')}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() =>
+            runAfterClose(async () => {
+              await DoctorPopup.show({ initialPanel: 'checks' })
+            })
+          }>
+          <Stethoscope aria-hidden />
+          {t('settings.doctor.entry.title')}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

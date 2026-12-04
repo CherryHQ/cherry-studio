@@ -8,7 +8,7 @@ import { getAcpLaunchBypassArgs, getLocalAgentPreset, type LocalAgentConfigurati
 
 import { resolveCliProgram } from '../cli/cliProgram'
 import { resolveGatewayModel } from '../cli/launchBinding'
-import { acpPreset } from './acpPresets'
+import { acpPreset, type AcpChatGateway } from './acpPresets'
 
 const logger = loggerService.withContext('acpLaunch')
 
@@ -57,18 +57,15 @@ export async function prepareAcpChatLaunch(
         apiKey: lease.apiKey,
         model: address
       })
-      return {
-        launch,
-        gateway: {
-          async dispose() {
-            lease.dispose()
-            await configured
-              ?.dispose()
-              .catch((error: unknown) => logger.warn('Failed to remove ACP gateway configuration', { error }))
-          }
-        },
-        contextWindow: model.contextWindow
+      const gateway: AcpChatGateway = {
+        async dispose() {
+          lease.dispose()
+          await configured
+            ?.dispose()
+            .catch((error: unknown) => logger.warn('Failed to remove ACP gateway configuration', { error }))
+        }
       }
+      return { launch, gateway, contextWindow: model.contextWindow }
     } catch (error) {
       lease.dispose()
       throw error
@@ -81,11 +78,15 @@ export async function prepareAcpChatLaunch(
     }
   )
   const leases = [prepared?.gateway, modelBinding].filter((lease) => lease !== undefined)
+  const gateway: AcpChatGateway | undefined = leases.length
+    ? {
+        dispose: async () => void (await Promise.all(leases.map((lease) => lease.dispose()))),
+        modelSwitch: prepared?.gateway?.modelSwitch
+      }
+    : undefined
   return {
     launch,
-    gateway: leases.length
-      ? { dispose: async () => void (await Promise.all(leases.map((lease) => lease.dispose()))) }
-      : undefined,
+    gateway,
     contextWindow: modelBinding?.contextWindow,
     mode: prepared?.mode
   }

@@ -5,6 +5,7 @@ import { t } from 'i18next'
 import type * as z from 'zod'
 import { ZodError } from 'zod'
 
+import { formatErrorDetails } from '@cherrystudio/ui/utils'
 import { type AgentServerError, AgentServerErrorSchema } from '@renderer/types/agent'
 import type {
   AiSdkErrorUnion,
@@ -20,10 +21,7 @@ import { CliConfigError } from '@shared/utils/cliConfig'
 import { getSafeLocalErrorMessage } from '@shared/utils/localError'
 import { safeSerialize } from '@shared/utils/serialize'
 
-import { formatErrorDetails } from './errorDetails'
 import { parseJSON } from './json'
-
-export { getErrorDetails } from './errorDetails'
 
 export function formatErrorMessage(error: unknown): string {
   if (error instanceof CliConfigError) return t(error.key, error.params)

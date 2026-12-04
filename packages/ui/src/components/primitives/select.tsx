@@ -1,3 +1,4 @@
+import { composeEventHandlers } from '@radix-ui/primitive'
 import * as SelectPrimitive from '@radix-ui/react-select'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
@@ -28,15 +29,19 @@ function assignRef<T>(ref: React.Ref<T> | undefined, value: T | null) {
 
 const selectTriggerVariants = cva(
   cn(
-    'inline-flex items-center justify-between rounded-md border-1 text-sm font-normal transition-colors outline-none',
-    'bg-transparent dark:bg-input/30',
+    'inline-flex items-center justify-between rounded-md border text-sm font-normal transition-colors outline-none',
     'text-foreground'
   ),
   {
     variants: {
+      variant: {
+        default: 'border-border bg-transparent focus-visible:border-primary dark:bg-input/30',
+        ghost:
+          'border-transparent bg-transparent hover:bg-muted/60 focus-visible:border-primary/40 focus-visible:bg-muted/60 data-[state=open]:bg-muted/60'
+      },
       state: {
-        default: 'border-border focus-visible:border-primary',
-        error: 'border border-destructive!',
+        default: '',
+        error: 'border-destructive!',
         disabled: 'pointer-events-none cursor-not-allowed opacity-50'
       },
       size: {
@@ -44,7 +49,15 @@ const selectTriggerVariants = cva(
         default: 'h-9 gap-2 px-3'
       }
     },
+    compoundVariants: [
+      {
+        variant: 'ghost',
+        size: 'sm',
+        className: 'gap-1.5 px-2.5'
+      }
+    ],
     defaultVariants: {
+      variant: 'default',
       state: 'default',
       size: 'default'
     }
@@ -93,15 +106,20 @@ function SelectValue({ ...props }: React.ComponentProps<typeof SelectPrimitive.V
 
 function SelectTrigger({
   className,
+  variant = 'default',
   size = 'default',
   children,
+  onClick,
+  onPointerDown,
   ref,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Trigger> &
   Omit<VariantProps<typeof selectTriggerVariants>, 'state'> & {
+    variant?: 'default' | 'ghost'
     size?: 'sm' | 'default'
   }) {
   const selectContext = React.use(SelectContext)
+  const openAtPointerDown = React.useRef(false)
   const state = props.disabled ? 'disabled' : props['aria-invalid'] ? 'error' : 'default'
   const handleRef = React.useCallback(
     (node: HTMLButtonElement | null) => {
@@ -115,12 +133,30 @@ function SelectTrigger({
     <SelectPrimitive.Trigger
       ref={handleRef}
       data-slot="select-trigger"
+      data-variant={variant}
       data-size={size}
       className={cn(
-        selectTriggerVariants({ state, size }),
+        selectTriggerVariants({ variant, state, size }),
         "w-fit whitespace-nowrap data-[placeholder]:text-muted-foreground *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
         className
       )}
+      onPointerDown={composeEventHandlers(
+        onPointerDown,
+        () => {
+          openAtPointerDown.current = selectContext?.open ?? false
+        },
+        { checkForDefaultPrevented: false }
+      )}
+      onClick={composeEventHandlers(onClick, (event) => {
+        if (!selectContext) return
+
+        // Radix opens on mouse down, before the corresponding click reaches the trigger.
+        const wasOpen = event.detail === 0 ? selectContext.open : openAtPointerDown.current
+        if (!wasOpen) return
+
+        event.preventDefault()
+        if (selectContext.open) selectContext.setOpen(false)
+      })}
       {...props}>
       {children}
       <SelectPrimitive.Icon asChild>

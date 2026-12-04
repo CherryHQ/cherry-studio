@@ -15,6 +15,7 @@ import { jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
@@ -2022,14 +2023,20 @@ describe('AgentSessionService', () => {
       })
       const lookupIds = [...ids, systemSession.id]
       const lastTaskSessionId = ids[SESSION_COUNT - 1]
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: lastTaskSessionId,
+        runtimeKind: 'pi',
+        nativeThreadId: 'native-last-run',
+        status: 'active'
+      })
       insertAgentSessionMessages(dbh.db, {
         id: crypto.randomUUID(),
         sessionId: lastTaskSessionId,
         parentId: seedSessionRoot(dbh.db, lastTaskSessionId),
+        contextId: context.id,
         role: 'assistant',
         status: 'success',
-        data: { parts: [{ type: 'text', text: 'Last run' }] },
-        runtimeResumeToken: 'native-last-run'
+        data: { parts: [{ type: 'text', text: 'Last run' }] }
       })
 
       expect(agentSessionService.listSystemWorkspaceSessions(lookupIds).map((row) => row.id)).toEqual([

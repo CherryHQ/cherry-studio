@@ -109,10 +109,10 @@ export const InstallConsentDialog: FC<{
             )}
             {/* Both lines truncate; hover shows the whole thing — a 64-char name or a 120-char id is legal. */}
             <div className="min-w-0">
-              <Tooltip content={name} fullWidthTrigger>
+              <Tooltip content={name} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
                 <div className="truncate font-semibold text-base">{name}</div>
               </Tooltip>
-              <Tooltip content={preview.manifest.id} fullWidthTrigger>
+              <Tooltip content={preview.manifest.id} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
                 <div className="truncate text-muted-foreground text-xs">
                   {t('miniApp.install.version', { version: preview.manifest.version })} · {preview.manifest.id}
                 </div>

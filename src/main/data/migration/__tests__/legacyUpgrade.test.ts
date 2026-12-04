@@ -21,7 +21,6 @@ import {
   restoreInterruptedPortableTraySetting
 } from '../legacyUpgrade'
 import { MIGRATION_V2_STATUS, readMigrationV2CompletedAt } from '../migrationStatus'
-import { isMigratedFromV1 } from '../v1MigrationOrigin'
 
 vi.mock('@main/data/bootConfig', () => ({ bootConfigService: { get: vi.fn() } }))
 vi.mock('@main/core/preboot/userDataLocation', async (importOriginal) => ({
@@ -112,7 +111,6 @@ describe('legacy profile detection', () => {
     const before = fs.readFileSync(file)
     expect(findLegacyUpgradeProfile()).toBeUndefined()
     expect(fs.readFileSync(file)).toEqual(before)
-    expect(isMigratedFromV1()).toBe(true)
     expect(readMigrationV2CompletedAt(dbh.db)).toBe(1234)
   })
 
@@ -121,7 +119,6 @@ describe('legacy profile detection', () => {
     await copyDatabase()
     fs.writeFileSync(path.join(profile, 'version.log'), '2.2.0')
     expect(findLegacyUpgradeProfile()).toBeUndefined()
-    expect(isMigratedFromV1()).toBe(false)
   })
 
   it('blocks a converter crash after schema creation but before the first status record', async () => {
@@ -137,7 +134,6 @@ describe('legacy profile detection', () => {
     const before = fs.readFileSync(file)
     expect(findLegacyUpgradeProfile()).toEqual({ kind: 'legacy', path: profile })
     expect(fs.readFileSync(file)).toEqual(before)
-    expect(isMigratedFromV1()).toBe(false)
   })
 
   it('does not mistake an empty SQLite file for migrated data', () => {

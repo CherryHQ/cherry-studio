@@ -43,7 +43,7 @@ export const modelSettingsListClasses = {
   groupChevron: 'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
   groupChevronOpen: 'rotate-90',
   row: 'group flex min-h-[42px] items-center gap-2.5 px-4 py-1 text-foreground leading-none',
-  rowLabel: 'text-sm leading-none',
+  rowLabel: 'text-sm leading-5',
   rowAvatar:
     'inline-flex size-6.5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border [&_*]:overflow-hidden [&_*]:rounded-[inherit] [&_img]:rounded-[inherit] [&_svg]:rounded-[inherit]'
 } as const

@@ -7,7 +7,12 @@ import { createPeer } from './peer'
 
 async function openSession(
   approve: Parameters<typeof CodexSession.open>[1]['approve'] = async () => ({ approved: false }),
-  interactions: Pick<Parameters<typeof CodexSession.open>[1], 'question' | 'form'> = {}
+  interactions: Pick<Parameters<typeof CodexSession.open>[1], 'question' | 'form'> = {},
+  nativePermissions?: {
+    approvalPolicy: 'on-request'
+    approvalsReviewer: 'user' | 'auto_review' | 'guardian_subagent'
+    sandbox: { type: 'workspaceWrite' }
+  }
 ) {
   const peer = createPeer()
   const events: CodexSessionEvent[] = []
@@ -24,7 +29,7 @@ async function openSession(
   const models = await peer.read()
   peer.send({ id: models.id, result: { data: [{ id: 'model', displayName: 'Model' }] } })
   const thread = await peer.read()
-  peer.send({ id: thread.id, result: { thread: { id: 'thread' }, model: 'model' } })
+  peer.send({ id: thread.id, result: { thread: { id: 'thread' }, model: 'model', ...nativePermissions } })
   const session = await opened
 
   async function start(turnId: string, beforeStartReply?: () => void) {
@@ -40,6 +45,99 @@ async function openSession(
   }
   return { peer, session, events, start, complete }
 }
+
+it('switches between automatic and user review without changing the workspace sandbox', async () => {
+  const { peer, session, complete } = await openSession(
+    undefined,
+    {},
+    {
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'user',
+      sandbox: { type: 'workspaceWrite' }
+    }
+  )
+  try {
+    for (const [mode, reviewer] of [
+      ['autoReview', 'guardian_subagent'],
+      ['manualReview', 'user']
+    ] as const) {
+      session.setMode('codex-mode', mode)
+      const sent = session.send([{ type: 'text', text: 'hello' }])
+      const turn = await peer.read()
+      expect(turn).toMatchObject({
+        method: 'turn/start',
+        params: {
+          approvalPolicy: 'on-request',
+          approvalsReviewer: reviewer,
+          sandboxPolicy: { type: 'workspaceWrite', writableRoots: [], networkAccess: false }
+        }
+      })
+      peer.send({ id: turn.id, result: { turn: { id: mode } } })
+      await sent
+      complete(mode)
+    }
+  } finally {
+    peer.close()
+  }
+})
+
+it('keeps reviewer selection out of sessions on older Codex servers that do not report a reviewer', async () => {
+  const { peer, session } = await openSession()
+  try {
+    expect(session.info.mode.options.map(({ value }) => value)).toEqual(['readOnly', 'workspace', 'fullAccess'])
+    session.setMode('codex-mode', 'workspace')
+    const sent = session.send([{ type: 'text', text: 'hello' }])
+    const turn = await peer.read()
+    expect(turn.params).not.toHaveProperty('approvalsReviewer')
+    expect(turn.params).toMatchObject({ sandboxPolicy: { type: 'workspaceWrite' } })
+    peer.send({ id: turn.id, result: { turn: { id: 'workspace-turn' } } })
+    await sent
+  } finally {
+    peer.close()
+  }
+})
+
+it.each(['auto_review', 'guardian_subagent'] as const)(
+  'reflects native %s without overriding its settings',
+  async (approvalsReviewer) => {
+    const { peer, session, complete } = await openSession(
+      undefined,
+      {},
+      {
+        approvalPolicy: 'on-request',
+        approvalsReviewer,
+        sandbox: { type: 'workspaceWrite' }
+      }
+    )
+    try {
+      expect(session.info.mode.currentValue).toBe('autoReview')
+      const sent = session.send([{ type: 'text', text: 'hello' }])
+      const turn = await peer.read()
+      expect(turn.method).toBe('turn/start')
+      expect(turn.params).not.toHaveProperty('approvalsReviewer')
+      expect(turn.params).not.toHaveProperty('sandboxPolicy')
+      peer.send({ id: turn.id, result: { turn: { id: 'native-review' } } })
+      await sent
+      complete('native-review')
+
+      session.setMode('codex-mode', 'workspace')
+      const savedWorkspace = session.send([{ type: 'text', text: 'hello' }])
+      const savedTurn = await peer.read()
+      expect(savedTurn).toMatchObject({
+        method: 'turn/start',
+        params: {
+          approvalsReviewer,
+          approvalPolicy: 'on-request',
+          sandboxPolicy: { type: 'workspaceWrite' }
+        }
+      })
+      peer.send({ id: savedTurn.id, result: { turn: { id: 'saved-workspace' } } })
+      await savedWorkspace
+    } finally {
+      peer.close()
+    }
+  }
+)
 
 it('cancels a late approval and keeps old-turn content and completion out of the new turn', async () => {
   const approval = Promise.withResolvers<{ approved: boolean }>()
@@ -120,11 +218,12 @@ it('executes the exported clear alias and publishes the new thread identity', as
 it('invokes a skill before opening the menu and refreshes the observed catalog while idle', async () => {
   const { peer, session, events, complete } = await openSession()
   const skill = { name: 'design', path: '/workspace/design/SKILL.md' }
+  const description = 'Review a design against the project guidelines'
   try {
     const sent = session.send([{ type: 'text', text: '/design review this' }])
     const discovery = await peer.read()
     expect(discovery).toMatchObject({ method: 'skills/list', params: { cwds: ['/workspace'] } })
-    peer.send({ id: discovery.id, result: { data: [{ skills: [skill] }] } })
+    peer.send({ id: discovery.id, result: { data: [{ skills: [{ ...skill, description, shortDescription: ' ' }] }] } })
     const turn = await peer.read()
     expect(turn).toMatchObject({
       method: 'turn/start',
@@ -138,7 +237,9 @@ it('invokes a skill before opening the menu and refreshes the observed catalog w
     peer.send({ id: turn.id, result: { turn: { id: 'one' } } })
     await sent
     complete('one')
-    expect(await session.listCommands()).toContainEqual(expect.objectContaining({ name: 'design', builtin: false }))
+    expect(await session.listCommands()).toContainEqual(
+      expect.objectContaining({ name: 'design', description, builtin: false, skill: true })
+    )
 
     peer.send({ method: 'skills/changed' })
     const refresh = await peer.read()
@@ -167,6 +268,97 @@ it('invokes a skill before opening the menu and refreshes the observed catalog w
   }
 })
 
+it('refreshes Skill descriptions from the native catalog while keeping the same thread', async () => {
+  const { peer, session } = await openSession()
+  const skill = { name: 'design', path: '/workspace/design/SKILL.md' }
+  try {
+    const initial = session.listCommands()
+    const first = await peer.read()
+    expect(first).toMatchObject({ method: 'skills/list', params: { cwds: ['/workspace'] } })
+    peer.send({ id: first.id, result: { data: [{ skills: [{ ...skill, description: 'Previous guidelines' }] }] } })
+    expect(await initial).toContainEqual(
+      expect.objectContaining({ name: 'design', description: 'Previous guidelines' })
+    )
+
+    const lookups = [session.listCommands(true), session.listCommands(true)]
+    const refresh = await peer.read()
+    expect(refresh).toMatchObject({ method: 'skills/list', params: { cwds: ['/workspace'], forceReload: true } })
+    peer.send({ id: refresh.id, result: { data: [{ skills: [{ ...skill, description: 'Current guidelines' }] }] } })
+    for (const commands of await Promise.all(lookups)) {
+      expect(commands).toContainEqual(expect.objectContaining({ name: 'design', description: 'Current guidelines' }))
+    }
+    expect(session.id).toBe('thread')
+  } finally {
+    peer.close()
+  }
+})
+
+it.each([
+  {
+    historicalReviewer: 'user',
+    config: { approvals_reviewer: 'auto_review' },
+    reviewer: 'auto_review',
+    mode: 'manualReview'
+  },
+  { historicalReviewer: 'auto_review', config: {}, reviewer: 'user', mode: 'autoReview' }
+])(
+  'uses the current Codex config for workspace approvals after resuming with $historicalReviewer',
+  async ({ historicalReviewer, config, reviewer, mode }) => {
+    const peer = createPeer()
+    try {
+      const opened = CodexSession.open(
+        {
+          cwd: '/workspace',
+          restore: { kind: 'required', threadId: 'original' },
+          headless: false,
+          signal: new AbortController().signal
+        },
+        {
+          connect: (_args, handlers) => peer.connect(handlers),
+          approve: async () => ({ approved: false }),
+          emit: () => undefined
+        }
+      )
+      await peer.handshake('codex/0.145.0')
+      const models = await peer.read()
+      peer.send({ id: models.id, result: { data: [] } })
+      const configRead = await peer.read()
+      expect(configRead).toMatchObject({ method: 'config/read', params: { cwd: '/workspace' } })
+      peer.send({ id: configRead.id, result: { config } })
+      const resume = await peer.read()
+      expect(resume).toMatchObject({ method: 'thread/resume', params: { threadId: 'original' } })
+      peer.send({
+        id: resume.id,
+        result: {
+          thread: { id: 'original' },
+          approvalPolicy: 'on-request',
+          approvalsReviewer: historicalReviewer,
+          sandbox: { type: 'workspaceWrite' }
+        }
+      })
+      const session = await opened
+      // The host uses this mode to decide whether to reapply saved workspace permissions.
+      expect(session.info.mode.currentValue).toBe(mode)
+      session.setMode('codex-mode', 'workspace')
+      const sent = session.send([{ type: 'text', text: 'hello' }])
+      const turn = await peer.read()
+      expect(turn).toMatchObject({
+        method: 'turn/start',
+        params: {
+          threadId: 'original',
+          approvalPolicy: 'on-request',
+          approvalsReviewer: reviewer,
+          sandboxPolicy: { type: 'workspaceWrite', writableRoots: [], networkAccess: false }
+        }
+      })
+      peer.send({ id: turn.id, result: { turn: { id: 'next-turn' } } })
+      await sent
+    } finally {
+      peer.close()
+    }
+  }
+)
+
 it('owns a resumed turn when the response and its notifications share one stdout write', async () => {
   const peer = createPeer()
   const events: CodexSessionEvent[] = []
@@ -187,6 +379,9 @@ it('owns a resumed turn when the response and its notifications share one stdout
     await peer.handshake('codex/0.145.0')
     const models = await peer.read()
     peer.send({ id: models.id, result: { data: [] } })
+    const configRead = await peer.read()
+    expect(configRead.method).toBe('config/read')
+    peer.send({ id: configRead.id, result: { config: {} } })
     const resume = await peer.read()
     expect(resume).toMatchObject({ method: 'thread/resume', params: { threadId: 'original', excludeTurns: true } })
     peer.stdout.write(
@@ -294,7 +489,7 @@ it('returns the selected label and notes under the native question ID, and the t
   }
 })
 
-it('keeps Goal in slash commands and uses native Plan and steer settings', async () => {
+it('observes the native goal and controls it during a Plan turn without losing steer receipts', async () => {
   const peer = createPeer()
   const events: CodexSessionEvent[] = []
   try {
@@ -329,8 +524,16 @@ it('keeps Goal in slash commands and uses native Plan and steer settings', async
     }
     const goal = await peer.read()
     expect(goal.method).toBe('thread/goal/get')
-    peer.send({ id: goal.id, result: { goal: null } })
+    const savedGoal = { threadId: 'thread', objective: 'Ship the release', status: 'paused', tokensUsed: 512 }
+    peer.send({ id: goal.id, result: { goal: savedGoal } })
     const session = await opened
+    const commands = CodexSession.listBuiltinCommands(session)
+    expect(commands.find(({ name }) => name === 'goal')).toMatchObject({
+      goalStatus: true,
+      subcommands: ['pause', 'resume', 'clear']
+    })
+    expect(events).toContainEqual({ type: 'goal-status', goal: savedGoal })
+    expect(commands.find(({ name }) => name === 'plan')?.subcommands).toEqual(['off'])
     const setting = session.send([{ type: 'text', text: '/goal ship' }])
     const setGoal = await peer.read()
     expect(setGoal).toMatchObject({
@@ -340,19 +543,6 @@ it('keeps Goal in slash commands and uses native Plan and steer settings', async
     peer.send({ id: setGoal.id, result: { goal: { threadId: 'thread', objective: 'ship', status: 'active' } } })
     await setting
     expect(session.info).not.toHaveProperty('configOptions')
-    for (const [command, status] of [
-      ['pause', 'paused'],
-      ['resume', 'active']
-    ] as const) {
-      const updated = session.send([{ type: 'text', text: `/goal ${command}` }])
-      const request = await peer.read()
-      expect(request).toMatchObject({
-        method: 'thread/goal/set',
-        params: { threadId: 'thread', origin: 'user', status }
-      })
-      peer.send({ id: request.id, result: { goal: { threadId: 'thread', objective: 'ship', status } } })
-      await updated
-    }
     session.setMode('codex-mode', 'readOnly')
     const planned = session.send([{ type: 'text', text: 'review' }], 'first')
     const turn = await peer.read()
@@ -367,6 +557,47 @@ it('keeps Goal in slash commands and uses native Plan and steer settings', async
     })
     peer.send({ id: turn.id, result: { turn: { id: 'native' } } })
     await planned
+    const goalEventCount = events.filter(({ type }) => type === 'goal-status').length
+    peer.send({
+      method: 'thread/goal/updated',
+      params: { threadId: 'other-thread', goal: { ...savedGoal, threadId: 'other-thread' } }
+    })
+    peer.send({
+      method: 'thread/goal/updated',
+      params: { threadId: 'thread', goal: { ...savedGoal, threadId: 'other-thread' } }
+    })
+    expect(events.filter(({ type }) => type === 'goal-status')).toHaveLength(goalEventCount)
+    peer.send({
+      method: 'thread/goal/updated',
+      params: { threadId: 'thread', goal: { ...savedGoal, objective: 'ship', status: 'active', tokensUsed: 600 } }
+    })
+    expect(events.at(-1)).toMatchObject({ type: 'goal-status', goal: { objective: 'ship', tokensUsed: 600 } })
+    for (const [command, status] of [
+      ['pause', 'paused'],
+      ['resume', 'active']
+    ] as const) {
+      const updated = session.executeCommand({ name: 'goal', args: command, inputId: runtimeId(command) })
+      const request = await peer.read()
+      expect(request).toMatchObject({
+        method: 'thread/goal/set',
+        params: { threadId: 'thread', origin: 'user', status }
+      })
+      peer.send({ id: request.id, result: { goal: { threadId: 'thread', objective: 'ship', status } } })
+      await expect(updated).resolves.toBe(`ship (${status})`)
+    }
+    const blocked = session.executeCommand({ name: 'goal', args: 'resume', inputId: runtimeId('resume-limited') })
+    const rejected = expect(blocked).rejects.toThrow('Codex did not resume the goal')
+    const resume = await peer.read()
+    const limited = { ...savedGoal, status: 'budgetLimited' }
+    peer.send({ id: resume.id, result: { goal: limited } })
+    await rejected
+    expect(events.at(-1)).toEqual({ type: 'goal-status', goal: limited })
+    const clearing = session.executeCommand({ name: 'goal', args: 'clear', inputId: runtimeId('clear') })
+    const clear = await peer.read()
+    expect(clear).toMatchObject({ method: 'thread/goal/clear', params: { threadId: 'thread', origin: 'user' } })
+    peer.send({ id: clear.id, result: { cleared: true } })
+    await expect(clearing).resolves.toBe('Goal cleared.')
+    expect(events.at(-1)).toEqual({ type: 'goal-status', goal: null })
     const receipts: Promise<SubmitResult>[] = []
     for (const id of ['used', 'dropped']) {
       receipts.push(session.steer(runtimeId(id), async () => [{ type: 'text', text: id }]))

@@ -176,6 +176,7 @@ describe('TraceStorageService', () => {
 
   // S12: trace JSONL holds raw prompts/API bodies (dev-gated plaintext by design) and
   // Electron's userData can be world-readable on Linux, so artifacts must be owner-only.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires POSIX mode bits.
   it.skipIf(process.platform === 'win32')('writes owner-only trace artifacts (file 0600, topic dir 0700)', async () => {
     await service._doInit()
 
@@ -432,6 +433,7 @@ describe('TraceStorageService', () => {
   // Histories written before Windows-safe encoding live at the raw colon dir on POSIX. They must
   // stay visible after the upgrade, and the next flush must carry them into the encoded file.
   // POSIX-only: the legacy colon dir cannot exist on NTFS, which is why the encoding was needed.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires colons in directory names.
   it.skipIf(process.platform === 'win32')(
     'reads pre-encoding colon history and merges it forward on flush (REGRESSION colon-topic-upgrade)',
     async () => {

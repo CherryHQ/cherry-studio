@@ -1,7 +1,7 @@
 import { type FC, Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { HelpTooltip, InfoTooltip, InputNumber, Switch } from '@cherrystudio/ui'
+import { HelpTooltip, InputNumber, Switch } from '@cherrystudio/ui'
 import { useMultiplePreferences } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
@@ -10,11 +10,14 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import type { NotificationSource } from '@renderer/types/notification'
+import { cn } from '@renderer/utils/style'
 
 const logger = loggerService.withContext('NotificationSettings')
 
@@ -54,6 +57,10 @@ const NotificationSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={theme}>
+      <SettingsPageHeader
+        title={t('settings.notification.title')}
+        description={t('settings.notification.description')}
+      />
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.notification.center')}</SettingTitle>
         <SettingDivider />
@@ -87,7 +94,7 @@ const NotificationSettings: FC = () => {
             <span>{t('settings.notification.daily_budget')}</span>
             <HelpTooltip content={t('settings.notification.daily_budget_hint')} placement="right" />
           </SettingRowTitle>
-          <div className="relative w-28">
+          <div className={cn('relative', settingsControlClasses.compact)}>
             <InputNumber
               className="w-full pr-7"
               aria-label={`${t('settings.notification.daily_budget')} (k)`}
@@ -102,7 +109,7 @@ const NotificationSettings: FC = () => {
               }}
             />
             <span
-              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground"
+              className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-muted-foreground"
               aria-hidden="true">
               k
             </span>
@@ -112,7 +119,7 @@ const NotificationSettings: FC = () => {
         <SettingRow id="setting-notifications-daily-threshold" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.notification.daily_threshold')}</SettingRowTitle>
           <InputNumber
-            className="w-28"
+            className={settingsControlClasses.compact}
             aria-label={t('settings.notification.daily_threshold')}
             value={notificationSettings.threshold}
             min={1}
@@ -139,13 +146,9 @@ const NotificationSettings: FC = () => {
         </SettingRow>
         <SettingDivider />
         <SettingRow id="setting-notifications-assistant-notification" className="scroll-mt-6">
-          <SettingRowTitle style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <SettingRowTitle>
             <span>{t('settings.notification.assistant')}</span>
-            <InfoTooltip
-              content={t('notification.tip')}
-              placement="right"
-              iconProps={{ className: 'cursor-pointer' }}
-            />
+            <HelpTooltip content={t('notification.tip')} placement="right" />
           </SettingRowTitle>
           <Switch
             aria-label={t('settings.notification.assistant')}

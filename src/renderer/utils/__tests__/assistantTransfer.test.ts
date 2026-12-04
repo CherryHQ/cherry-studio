@@ -149,6 +149,25 @@ describe('assistantTransfer', () => {
     ])
   })
 
+  it('reimports assistants with an empty prompt on their own and alongside a non-empty prompt', () => {
+    const empty = createAssistant({ prompt: '' })
+    const configured = createAssistant({ name: 'Editor', prompt: 'Revise the draft.' })
+    const single = serializeAssistantForExport(empty, [])
+    const batch = serializeAssistantsForExport([
+      { assistant: configured, prompts: [] },
+      { assistant: empty, prompts: [] }
+    ])
+
+    expect(parseAssistantImportContent(single)[0].dto.prompt).toBe('')
+    expect(parseAssistantImportContent(batch).map(({ dto }) => dto.prompt)).toEqual([configured.prompt, ''])
+  })
+
+  it.each([null, 42])('rejects a non-string prompt (%s)', (prompt) => {
+    expect(() => parseAssistantImportContent(JSON.stringify({ name: 'Editor', prompt }))).toThrow(
+      AssistantTransferError
+    )
+  })
+
   it('parses legacy assistant imports', () => {
     const [draft] = parseAssistantImportContent(
       JSON.stringify({

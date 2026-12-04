@@ -4,7 +4,7 @@
 
 本榜单是 Arena AI 最核心的文本对战榜单，根据人类盲投对战估算模型相对实力。
 
-> **数据更新时间**: 2026-11-28 16:44:09 UTC / 2026-11-29 00:44:09 CST (北京时间)
+> **数据更新时间**: 2026-12-03 10:01:02 UTC / 2026-12-03 18:01:02 CST (北京时间)
 
 {% hint style="info" %}
 排行榜反映特定评测和用户投票偏好，不等同于模型在你的任务中一定更好。选择模型时还要考虑价格、速度、上下文、工具调用、隐私和地区可用性。
@@ -14,7 +14,7 @@
 
 |   排名 | 排名区间   | 模型                                                                                                                                                               | 分数                    |      票数 | 价格 $/百万Token   | 上下文   |
 |-----:|:-------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------|--------:|:---------------|:------|
-|    1 | 1-4    | Gemini 4 Carbon (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-carbon/)                      | 1527 (±10)            |   4,255 | $2 / $10       | N/A   |
+|    1 | 1-4    | Gemini 4 Carbon (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-carbon/)                      | 1527 (±10)            |   4,255 | $4 / $20       | N/A   |
 |    2 | 1-4    | Gemini 4 Argon (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-argon/)                                    | 1520 (±5)             |  28,856 | $2 / $10       | 1M    |
 |    3 | 1-10   | Gemini 4 Neon (xHigh) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-neon/)                         | 1512 (±8) Preliminary |   5,611 | $1.5 / $7.5    | 1M    |
 |    4 | 1-8    | Muse Wonder (Max) [<sup>1</sup>](https://research.meta.ai/blog/muse-wonder)                                                                                      | 1512 (±6)             |  17,102 | $4 / $20       | 1M    |

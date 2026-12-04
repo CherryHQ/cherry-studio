@@ -75,7 +75,7 @@
   * [自动化与外部触达](advanced-basic/automation/README.md)
     * [频道](advanced-basic/automation/channels.md)
     * [定时任务、心跳与运行记录](advanced-basic/automation/scheduled-heartbeat.md)
-  * [编码搭档（Code CLI）](advanced-basic/developer-tools/code-cli.md)
+  * [智能体服务（Code CLI）](advanced-basic/developer-tools/code-cli.md)
 * **配置与数据**
   * [模型服务](pre-basic/providers/README.md)
     * [模型服务设置](pre-basic/settings/providers.md)

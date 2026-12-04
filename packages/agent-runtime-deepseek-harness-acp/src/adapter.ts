@@ -10,14 +10,16 @@ function dshSelection(configured: string | undefined, launch: AcpLaunch): AcpMod
   return { model: configured ?? launch.nativeModel }
 }
 
-export async function prepareDshChat(
+export async function prepareDshChat<
+  Gateway extends { patchPath: string; env: Record<string, string | undefined>; dispose(): Promise<void> }
+>(
   overrides: Record<string, string>,
   launch: AcpLaunch,
   saved: { configId: string; value: string } | undefined,
   prepare: (defaultProfile: boolean) => Promise<
     | {
         nativeModel?: string
-        gateway?: { patchPath: string; env: Record<string, string | undefined>; dispose(): Promise<void> }
+        gateway?: Gateway
       }
     | undefined
   >

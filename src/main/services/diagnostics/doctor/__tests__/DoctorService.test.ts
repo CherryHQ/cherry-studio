@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
@@ -79,7 +80,6 @@ vi.mock('../registry', async () => {
     }
   }
 })
-vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => 'global' }))
 
 const { DoctorService } = await import('../DoctorService')
 
@@ -109,6 +109,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   MockMainCacheServiceUtils.resetMocks()
   BaseService.resetInstances()
+  MockApplicationUtils.setService('DesktopRegionService', { getEdition: () => 'global' })
   registryMocks.bootConfigRun.mockResolvedValue({ status: 'pass' })
   registryMocks.hardwareAccelerationRun.mockResolvedValue({ status: 'pass' })
   registryMocks.mcpConnectedRun.mockResolvedValue({ status: 'pass' })

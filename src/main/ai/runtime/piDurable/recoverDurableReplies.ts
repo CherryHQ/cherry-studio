@@ -36,7 +36,7 @@ export function projectFollowupEdit(
 }
 
 export async function recoverDurableFollowups(
-  backendId: string,
+  durableStoreId: string,
   storage: Storage,
   isWritable: (sessionId: string) => boolean,
   scope?: { context: AgentSessionContextRow; inputIds: readonly string[] }
@@ -51,8 +51,8 @@ export async function recoverDurableFollowups(
   if (scopedThread && !groups.has(scopedThread)) groups.set(scopedThread, [])
   for (const [threadId, registered] of groups) {
     if (scope && scopedThread !== threadId) continue
-    const context = scope?.context ?? contexts.rootForThread(backendId, threadId)
-    if (!context?.anchorMessageId || !isWritable(context.sessionId)) continue
+    const context = scope?.context ?? contexts.rootForThread(durableStoreId, threadId)
+    if (!context || context.status === 'reclaimable' || !isWritable(context.sessionId)) continue
     const thread = Number(threadId) as ConversationId
     if (!(await matchesDurableContext(storage, thread, context.id, BACKGROUND_CONTEXT))) continue
 
@@ -125,9 +125,10 @@ export async function recoverDurableReplies(
   ])
   const metadata = new PiMessageMetadata()
   const runs = Map.groupBy(pending, (row) => row.runId)
-  for (const [backendId, groups] of Map.groupBy(runs.values(), (rows) => rows[0].backendId)) {
+  for (const [durableStoreId, groups] of Map.groupBy(runs.values(), (rows) => rows[0].durableStoreId)) {
+    if (!durableStoreId) continue
     try {
-      const storage = await openDurableStorage(contexts.backend(backendId), 'ro')
+      const storage = await openDurableStorage(contexts.durableStore(durableStoreId), 'ro')
       try {
         for (const rows of groups) {
           const { sessionId, runId, contextId, threadId } = rows[0]
@@ -135,7 +136,7 @@ export async function recoverDurableReplies(
           try {
             const history = await readDurableReply(
               storage,
-              { id: runtimeId(threadId), backendId: runtimeId(backendId) },
+              { id: runtimeId(threadId), backendId: runtimeId(durableStoreId) },
               rows.map(({ inputId, nativeInputId }) => ({
                 inputId: runtimeId(inputId),
                 nativeInputId: nativeInputId ? runtimeId(nativeInputId) : undefined
@@ -176,7 +177,7 @@ export async function recoverDurableReplies(
                   forkAnchor: {
                     checkpoint: {
                       runtime: 'pi-durable',
-                      backendId,
+                      backendId: durableStoreId,
                       conversationId: threadId,
                       entryId: history.answerEntryId
                     }
@@ -205,7 +206,7 @@ export async function recoverDurableReplies(
         await storage.close(BACKGROUND_CONTEXT)
       }
     } catch (error) {
-      logger.warn('Could not recover pending replies from their original Durable store', { backendId, error })
+      logger.warn('Could not recover pending replies from their original Durable store', { durableStoreId, error })
     }
   }
 }

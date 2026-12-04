@@ -1,5 +1,6 @@
 import { type ChildProcess, execFile, spawn, type SpawnOptions } from 'child_process'
 import path from 'path'
+import { StringDecoder } from 'string_decoder'
 import { promisify } from 'util'
 
 import crossSpawn from 'cross-spawn'
@@ -175,6 +176,32 @@ export function waitForProcessExit(child: ChildProcess, timeoutMs: number): Prom
   })
 }
 
+/**
+ * Bounded capture of a child-process stream that keeps its last `limitBytes` UTF-8 bytes,
+ * for diagnostics of processes whose total output is unbounded. Characters split across
+ * chunks are decoded intact, and the tail never starts mid-character.
+ */
+export function createOutputTail(limitBytes: number): { append(chunk: Buffer | string): void; read(): string } {
+  const decoder = new StringDecoder('utf8')
+  let text = ''
+  return {
+    append(chunk) {
+      text += typeof chunk === 'string' ? chunk : decoder.write(chunk)
+      // Trim lazily so a stream of small chunks doesn't re-encode the whole tail per chunk.
+      if (text.length > limitBytes * 2) text = utf8Tail(text, limitBytes)
+    },
+    read: () => utf8Tail(text, limitBytes)
+  }
+}
+
+function utf8Tail(text: string, limitBytes: number): string {
+  if (Buffer.byteLength(text) <= limitBytes) return text
+  const bytes = Buffer.from(text)
+  let start = bytes.length - limitBytes
+  while ((bytes[start] & 0xc0) === 0x80) start++
+  return bytes.subarray(start).toString()
+}
+
 /** Rejection of `executeCommand` when output passes `maxOutputBytes`; the command has been killed. */
 export class CommandOutputLimitError extends Error {
   constructor(maxOutputBytes: number) {
@@ -231,10 +258,13 @@ export async function executeCommand(
     let outputLimitError: Error | undefined
     let timeoutId: ReturnType<typeof setTimeout> | undefined
 
-    const collectOutput = (chunk: unknown): string | null => {
+    const stdoutDecoder = new StringDecoder('utf8')
+    const stderrDecoder = new StringDecoder('utf8')
+
+    const collectOutput = (chunk: Buffer | string, decoder: StringDecoder): string | null => {
       if (outputLimitError) return null
-      const text = String(chunk)
-      const chunkBytes = Buffer.isBuffer(chunk) ? chunk.byteLength : Buffer.byteLength(text)
+      const text = typeof chunk === 'string' ? chunk : decoder.write(chunk)
+      const chunkBytes = typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength
       const nextOutputBytes = outputBytes + chunkBytes
       if (options?.maxOutputBytes !== undefined && nextOutputBytes > options.maxOutputBytes) {
         outputLimitError = new CommandOutputLimitError(options.maxOutputBytes)
@@ -246,12 +276,12 @@ export async function executeCommand(
       return text
     }
 
-    child.stdout?.on('data', (chunk) => {
-      stdout += collectOutput(chunk) ?? ''
+    child.stdout?.on('data', (chunk: Buffer | string) => {
+      stdout += collectOutput(chunk, stdoutDecoder) ?? ''
     })
 
-    child.stderr?.on('data', (chunk) => {
-      stderr += collectOutput(chunk) ?? ''
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+      stderr += collectOutput(chunk, stderrDecoder) ?? ''
     })
 
     if (options?.timeout) {

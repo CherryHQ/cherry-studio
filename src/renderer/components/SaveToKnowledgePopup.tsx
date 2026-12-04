@@ -324,19 +324,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
     let savedCount = 0
 
     try {
-      // Validate knowledge base configuration before proceeding
-      if (!selectedBaseId) {
-        throw new Error('No knowledge base selected')
-      }
-
-      const selectedBase = bases.find((base) => base.id === selectedBaseId)
-      if (!selectedBase) {
-        throw new Error('Selected knowledge base not found')
-      }
-
-      if (selectedBase.status !== 'completed') {
-        throw new Error('Knowledge base is not properly configured. Please check the knowledge base settings.')
-      }
+      if (!selectedBaseId) return
 
       const items: KnowledgeAddItemInput[] = []
       const noteSource = await getNoteSource(source, t('chat.save.topic.knowledge.source_fallback'), sourceTitle)
@@ -352,11 +340,15 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
           content = await window.api.file.readExternal(note.externalPath)
         } catch (error) {
           logger.error('Failed to read note file:', error as Error)
-          throw new Error('Failed to read note content. Please ensure the file exists and is accessible.')
+          toast.error(t('chat.save.knowledge.error.note_read_failed'))
+          resolve({ success: false, savedCount: 0 })
+          return
         }
 
         if (!content || content.trim() === '') {
-          throw new Error('Note content is empty. Cannot export empty notes to knowledge base.')
+          toast.error(t('chat.save.knowledge.error.note_empty'))
+          resolve({ success: false, savedCount: 0 })
+          return
         }
 
         logger.debug('Note content loaded', { contentLength: content.length })
@@ -437,23 +429,9 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
       resolve({ success: true, savedCount })
     } catch (error) {
       logger.error('save failed:', error as Error)
-
-      // Provide more specific error messages
-      let errorMessage = t(
-        isConversationMode ? 'chat.save.topic.knowledge.error.save_failed' : 'chat.save.knowledge.error.save_failed'
+      toast.error(
+        t(isConversationMode ? 'chat.save.topic.knowledge.error.save_failed' : 'chat.save.knowledge.error.save_failed')
       )
-
-      if (error instanceof Error) {
-        if (error.message.includes('not properly configured')) {
-          errorMessage = error.message
-        } else if (error.message.includes('empty')) {
-          errorMessage = error.message
-        } else if (error.message.includes('read note content')) {
-          errorMessage = error.message
-        }
-      }
-
-      toast.error(errorMessage)
       resolve({ success: false, savedCount: 0 })
     } finally {
       setLoading(false)

@@ -16,6 +16,7 @@ import type { appRequestSchemas } from '@shared/ipc/schemas/app'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
 export const appHandlers: IpcHandlersFor<typeof appRequestSchemas> = {
+  'app.edition.get': async () => application.get('DesktopRegionService').getEdition(),
   'app.mobile.get_android_download_url': async () => getAndroidDownloadUrl(await regionService.getCountry()),
   'app.get_info': async () => ({
     version: app.getVersion(),

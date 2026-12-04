@@ -24,14 +24,18 @@ import { WebviewSurface } from './WebviewSurface'
 const logger = loggerService.withContext('AgentBrowserRuntimeHost')
 
 function clearMessageSelection(): void {
-  const messages = document.getElementById('messages')
   const selection = window.getSelection()
-  if (!messages || !selection || selection.isCollapsed) return
+  if (!selection || selection.isCollapsed) return
+  const containers = document.querySelectorAll<HTMLElement>('#messages, .messages-container')
+  if (!containers.length) return
 
   for (let index = 0; index < selection.rangeCount; index += 1) {
-    if (!selection.getRangeAt(index).intersectsNode(messages)) continue
-    selection.removeAllRanges()
-    return
+    const range = selection.getRangeAt(index)
+    for (const container of containers) {
+      if (!range.intersectsNode(container)) continue
+      selection.removeAllRanges()
+      return
+    }
   }
 }
 

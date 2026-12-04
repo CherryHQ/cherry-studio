@@ -43,7 +43,7 @@ const providerListItemFrame =
 
 /** Provider list rows + detached menus. */
 export const providerListClasses = {
-  shell: 'flex h-full w-[248px] shrink-0 basis-[248px] flex-col border-border border-r-[0.5px]',
+  shell: 'flex h-full w-(--settings-width) min-w-(--settings-width) shrink-0 flex-col border-border border-r-[0.5px]',
   headerIconButton:
     'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground disabled:pointer-events-none disabled:opacity-30',
   searchInlineAddButton:

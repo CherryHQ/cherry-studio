@@ -2,7 +2,7 @@ import type { FC } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
+import { SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useAvailableFileProcessors } from '@renderer/hooks/useAvailableFileProcessors'
 import { useTheme } from '@renderer/hooks/useTheme'
 
@@ -58,6 +58,10 @@ const DocumentProcessingSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={themeMode} innerClassName={documentProcessingFieldClassName}>
+      <SettingsPageHeader
+        title={t('settings.tool.file_processing.features.document_to_markdown.title')}
+        description={t('settings.tool.file_processing.features.document_to_markdown.tooltip')}
+      />
       {activeEntry ? (
         <ProcessorPanel
           entry={activeEntry}
@@ -70,11 +74,11 @@ const DocumentProcessingSettings: FC = () => {
           onSetLanguageOptions={setLanguageOptions}
         />
       ) : availableProcessors.status === 'error' ? (
-        <div className="flex h-full min-h-55 items-center justify-center text-foreground-tertiary text-sm">
+        <div className="flex h-full min-h-55 items-center justify-center text-sm text-foreground-tertiary">
           {t('settings.tool.file_processing.errors.load_processors_failed')}
         </div>
       ) : (
-        <div className="flex h-full min-h-55 items-center justify-center text-foreground-tertiary text-sm">
+        <div className="flex h-full min-h-55 items-center justify-center text-sm text-foreground-tertiary">
           {t('common.no_results')}
         </div>
       )}

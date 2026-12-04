@@ -17,6 +17,7 @@ const {
   prefChangeListeners,
   trayServiceMock,
   applicationMock,
+  getEdition,
   windowManagerMock,
   loggerMock,
   previewSessionMock,
@@ -90,11 +91,15 @@ const {
   }
   const prefChangeListeners: Array<() => void> = []
   const trayServiceMock = { state: 'created', isActivated: false }
+  const getEdition = vi.fn<() => 'cn' | 'global'>(() => 'global')
   const applicationMock = {
     isQuitting: false,
     quit: vi.fn(),
     forceExit: vi.fn(),
     get: vi.fn((name: string) => {
+      if (name === 'DesktopRegionService') {
+        return { getEdition }
+      }
       if (name === 'PreferenceService') {
         return {
           get: (key: string) => prefValues[key],
@@ -120,6 +125,7 @@ const {
     prefChangeListeners,
     trayServiceMock,
     applicationMock,
+    getEdition,
     windowManagerMock,
     loggerMock,
     previewSessionMock,
@@ -176,7 +182,6 @@ vi.mock('electron', () => ({
 }))
 
 vi.mock('@electron-toolkit/utils', () => ({ optimizer: { watchWindowShortcuts: vi.fn() } }))
-vi.mock('@main/utils/appEdition', () => ({ getAppEdition: vi.fn(() => 'global') }))
 
 vi.mock('@main/utils/windowUtil', () => ({
   getWindowsBackgroundMaterial: vi.fn(() => undefined),
@@ -205,7 +210,6 @@ import { shell } from 'electron'
 import { screen } from 'electron'
 
 import { type OpenWindowArgs, WindowType, type WindowOptions } from '@main/core/window/types'
-import { getAppEdition } from '@main/utils/appEdition'
 import type * as ExternalUrlSafety from '@main/utils/externalUrlSafety'
 import { isSafeExternalUrl } from '@main/utils/externalUrlSafety'
 import { IpcChannel } from '@shared/IpcChannel'
@@ -420,7 +424,7 @@ describe('MainWindowService', () => {
       platformState.isMac = true
       Object.assign(app, { runningUnderARM64Translation: true })
       prefValues['app.language'] = 'en-US'
-      vi.mocked(getAppEdition).mockReturnValue('global')
+      getEdition.mockReturnValue('global')
       vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 1, checkboxChecked: false })
     })
 
@@ -435,7 +439,7 @@ describe('MainWindowService', () => {
       ['global', 'zh-CN', 'https://cherryai.com/download'],
       ['global', 'en-US', 'https://cherryai.com/download']
     ] as const)('opens the %s download page with %s UI only after confirmation', async (edition, language, url) => {
-      vi.mocked(getAppEdition).mockReturnValue(edition)
+      getEdition.mockReturnValue(edition)
       prefValues['app.language'] = language
       vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 0, checkboxChecked: false })
       ;(svc as any).setupWindowEvents(win)

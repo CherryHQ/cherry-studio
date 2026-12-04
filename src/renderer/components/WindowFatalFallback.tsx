@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
-import type { FallbackProps } from 'react-error-boundary'
 
+import type { FallbackProps } from '@cherrystudio/ui'
 import { Alert, Button } from '@cherrystudio/ui'
 import { ErrorFallbackCopyButton, ErrorFallbackDetails } from '@renderer/components/ErrorFallbackDetails'
 import i18n from '@renderer/i18n/resolver'

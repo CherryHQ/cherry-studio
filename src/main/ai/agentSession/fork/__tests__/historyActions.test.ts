@@ -8,6 +8,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { PiForkCheckpointSchema } from '@main/ai/runtime/pi/forkCheckpoint'
 import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
@@ -21,12 +22,14 @@ import { readHistoryActions } from '../readHistoryActions'
 const dbh = setupTestDatabase()
 let sessionId: string
 let agentId: string
+let contextId: string | undefined
 let runtime: AgentSessionRuntimeService
 let previous: ReturnType<typeof runtimeDriverRegistry.getAgentSessionDriver>
 
 beforeEach(() => {
   sessionId = randomUUID()
   agentId = randomUUID()
+  contextId = undefined
   BaseService.resetInstances()
   runtime = new AgentSessionRuntimeService()
   previous = runtimeDriverRegistry.getAgentSessionDriver('pi')
@@ -63,10 +66,19 @@ function user(text: string) {
   return messages.saveMessage({ sessionId, message: { role: 'user', data: { parts: [{ type: 'text', text }] } } })
 }
 
+function ensureContext() {
+  return (contextId ??= contexts.reserveBranchTx(dbh.db, {
+    sessionId,
+    runtimeKind: 'pi',
+    nativeThreadId: 'native',
+    status: 'active'
+  }).id)
+}
+
 function answer(checkpoint?: unknown) {
   return messages.saveMessage({
     sessionId,
-    ...(checkpoint === undefined ? {} : { runtimeAnchor: { checkpoint } }),
+    ...(checkpoint === undefined ? {} : { contextId: ensureContext(), runtimeAnchor: { checkpoint } }),
     message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Answer' }] } }
   })
 }
@@ -291,6 +303,7 @@ it('preserves fork actions for addressed rows when a sibling branch becomes acti
   const right = messages.saveMessage({
     sessionId,
     parentId: sibling.id,
+    contextId: ensureContext(),
     runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: 'right' } },
     message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Right' }] } }
   })

@@ -5,6 +5,8 @@ import {
   Database,
   ExternalLink,
   FileText,
+  Folder,
+  Hash,
   Image,
   NotebookPen,
   PanelLeft,
@@ -12,6 +14,7 @@ import {
   PinOffIcon,
   Sparkles,
   Trash,
+  Type,
   UploadIcon
 } from 'lucide-react'
 
@@ -42,9 +45,12 @@ export interface SessionActionContext {
   isDeleting?: boolean
   isRenaming?: boolean
   onAutoRename?: () => void | Promise<void>
+  onCopyId?: () => void | Promise<void>
   onCopyImage?: () => void | Promise<void>
   onCopyMarkdown?: () => void | Promise<void>
   onCopyPlainText?: () => void | Promise<void>
+  onCopyTitle?: () => void | Promise<void>
+  onCopyWorkspacePath?: () => void | Promise<void>
   onDelete: () => void | Promise<void>
   onDeletePermanently?: () => void | Promise<void>
   permanentDeleteShortcut?: string
@@ -97,10 +103,21 @@ const hasExportOption = ({
   (exportMenuOptions?.joplin && !!onExportJoplin) ||
   (exportMenuOptions?.siyuan && !!onExportSiyuan)
 
-const hasCopyOption = ({ exportMenuOptions, onCopyImage, onCopyMarkdown, onCopyPlainText }: SessionActionContext) =>
+const hasCopyOption = ({
+  exportMenuOptions,
+  onCopyId,
+  onCopyImage,
+  onCopyMarkdown,
+  onCopyPlainText,
+  onCopyTitle,
+  onCopyWorkspacePath
+}: SessionActionContext) =>
   !!onCopyMarkdown ||
   (!!exportMenuOptions?.image && !!onCopyImage) ||
-  (!!exportMenuOptions?.plain_text && !!onCopyPlainText)
+  (!!exportMenuOptions?.plain_text && !!onCopyPlainText) ||
+  !!onCopyTitle ||
+  !!onCopyId ||
+  !!onCopyWorkspacePath
 
 sessionActionRegistry.registerCommand({
   id: 'session.auto-rename',
@@ -265,6 +282,27 @@ sessionActionRegistry.registerCommand({
     enabled: !!exportMenuOptions?.plain_text && !!onCopyPlainText
   }),
   run: ({ onCopyPlainText }) => onCopyPlainText?.()
+})
+
+sessionActionRegistry.registerCommand({
+  id: 'session.copy.title',
+  availability: ({ onCopyTitle }) => ({ visible: !!onCopyTitle, enabled: !!onCopyTitle }),
+  run: ({ onCopyTitle }) => onCopyTitle?.()
+})
+
+sessionActionRegistry.registerCommand({
+  id: 'session.copy.id',
+  availability: ({ onCopyId }) => ({ visible: !!onCopyId, enabled: !!onCopyId }),
+  run: ({ onCopyId }) => onCopyId?.()
+})
+
+sessionActionRegistry.registerCommand({
+  id: 'session.copy.workspace-path',
+  availability: ({ onCopyWorkspacePath }) => ({
+    visible: !!onCopyWorkspacePath,
+    enabled: !!onCopyWorkspacePath
+  }),
+  run: ({ onCopyWorkspacePath }) => onCopyWorkspacePath?.()
 })
 
 sessionActionRegistry.registerCommand({
@@ -486,6 +524,7 @@ sessionActionRegistry.registerAction({
       commandId: 'session.copy.image',
       label: ({ t }) => t('chat.topics.copy.image'),
       icon: () => <Image size={14} />,
+      group: 'content',
       order: 10,
       surface: 'menu'
     },
@@ -494,6 +533,7 @@ sessionActionRegistry.registerAction({
       commandId: 'session.copy.markdown',
       label: ({ t }) => t('chat.topics.copy.md'),
       icon: () => <FileText size={14} />,
+      group: 'content',
       order: 20,
       surface: 'menu'
     },
@@ -502,7 +542,35 @@ sessionActionRegistry.registerAction({
       commandId: 'session.copy.plain-text',
       label: ({ t }) => t('chat.topics.copy.plain_text'),
       icon: () => <FileText size={14} />,
+      group: 'content',
       order: 30,
+      surface: 'menu'
+    },
+    {
+      id: 'session.copy.title',
+      commandId: 'session.copy.title',
+      label: ({ t }) => t('agent.session.copy.title'),
+      icon: () => <Type size={14} />,
+      group: 'metadata',
+      order: 40,
+      surface: 'menu'
+    },
+    {
+      id: 'session.copy.id',
+      commandId: 'session.copy.id',
+      label: ({ t }) => t('agent.session.copy.id'),
+      icon: () => <Hash size={14} />,
+      group: 'metadata',
+      order: 50,
+      surface: 'menu'
+    },
+    {
+      id: 'session.copy.workspace-path',
+      commandId: 'session.copy.workspace-path',
+      label: ({ t }) => t('agent.session.copy.workspace_path'),
+      icon: () => <Folder size={14} />,
+      group: 'metadata',
+      order: 60,
       surface: 'menu'
     }
   ]

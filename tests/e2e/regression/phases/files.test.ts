@@ -956,7 +956,10 @@ test(...caseDefinition('MP-71'), async ({ app, mainWindow: page }, testInfo) => 
       .toEqual(expect.any(Number))
     expect(await readFile(internalPath, 'utf8')).toBe(internalContent)
     await openSettingsSection(page, 'Archive')
-    await page.getByRole('tab', { name: 'Files', exact: true }).click()
+    await page
+      .getByRole('radiogroup', { name: 'Filter by type', exact: true })
+      .getByRole('radio', { name: 'Files', exact: true })
+      .click()
     const archived = page.locator('[data-slot="item"]').filter({ hasText: 'MP71-internal.txt' })
     await expect(archived).toBeVisible()
     await attachScreenshot('MP-71 internal file in Archive')

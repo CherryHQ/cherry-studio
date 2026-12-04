@@ -233,11 +233,9 @@ vi.mock('fs-extra', () => ({
     writeJson: vi.fn(),
     createWriteStream: vi.fn(),
     createReadStream: vi.fn(),
-    lstatSync: vi.fn(),
-    readdirSync: vi.fn(),
-    openSync: vi.fn(),
-    fsyncSync: vi.fn(),
-    closeSync: vi.fn(),
+    open: vi.fn(),
+    fsync: vi.fn(),
+    close: vi.fn(),
     existsSync: vi.fn(),
     promises: {
       mkdir: vi.fn(),
@@ -262,11 +260,9 @@ vi.mock('fs-extra', () => ({
   writeJson: vi.fn(),
   createWriteStream: vi.fn(),
   createReadStream: vi.fn(),
-  lstatSync: vi.fn(),
-  readdirSync: vi.fn(),
-  openSync: vi.fn(),
-  fsyncSync: vi.fn(),
-  closeSync: vi.fn(),
+  open: vi.fn(),
+  fsync: vi.fn(),
+  close: vi.fn(),
   existsSync: vi.fn(),
   promises: {
     mkdir: vi.fn(),
@@ -834,7 +830,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     vi.spyOn(backupManager as any, 'validateStagedDatabase').mockReturnValue([
       { folderMillis: 1, hash: 'migration-hash' }
     ])
-    vi.spyOn(backupManager as any, 'fsyncTree').mockImplementation(() => {})
+    vi.spyOn(backupManager as any, 'fsyncTree').mockResolvedValue(undefined)
   }
 
   it('keeps restore progress monotonic after copying Data', async () => {
@@ -911,21 +907,21 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockArtifactBackfillHold.dispose).toHaveBeenCalledOnce()
   })
 
-  it('opens staged files with write access before fsync on Windows', () => {
+  it('opens staged files with write access before fsync on Windows', async () => {
     const originalPlatform = process.platform
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
-    vi.mocked(fs.lstatSync).mockReturnValue(createStats('file') as never)
-    vi.mocked(fs.openSync).mockReturnValue(42)
+    vi.mocked(fs.lstat).mockResolvedValue(createStats('file') as never)
+    vi.mocked(fs.open).mockResolvedValue(42 as never)
 
     try {
-      ;(backupManager as any).fsyncTree('/mock/userData/restore-staging/work.sqlite')
+      await (backupManager as any).fsyncTree('/mock/userData/restore-staging/work.sqlite')
     } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
 
-    expect(fs.openSync).toHaveBeenCalledWith('/mock/userData/restore-staging/work.sqlite', 'r+')
-    expect(fs.fsyncSync).toHaveBeenCalledWith(42)
-    expect(fs.closeSync).toHaveBeenCalledWith(42)
+    expect(fs.open).toHaveBeenCalledWith('/mock/userData/restore-staging/work.sqlite', 'r+')
+    expect(fs.fsync).toHaveBeenCalledWith(42)
+    expect(fs.close).toHaveBeenCalledWith(42)
   })
 
   it('commits one crash-safe restore journal without relaunching inside staging', async () => {
@@ -1212,7 +1208,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     const getDirectoryContents = vi.fn().mockResolvedValue([
       {
         type: 'file',
-        basename: 'cherry-studio.20260804020000.test-host.mac.zip',
+        basename: 'cherry-studio.20260804020000123.test-host.mac.zip',
         lastmod: '2026-08-04T02:00:00.000Z',
         size: 1
       },
@@ -1220,6 +1216,12 @@ describe('BackupManager direct v2 data compatibility', () => {
         type: 'file',
         basename: 'cherry-studio.20260804015000.other-test-host.mac.zip',
         lastmod: '2026-08-04T01:50:00.000Z',
+        size: 1
+      },
+      {
+        type: 'file',
+        basename: 'cherry-studio.20260804014500.office.test-host.mac.zip',
+        lastmod: '2026-08-04T01:45:00.000Z',
         size: 1
       },
       {

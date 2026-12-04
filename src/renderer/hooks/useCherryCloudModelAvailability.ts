@@ -25,7 +25,7 @@ export function useCherryCloudModelAvailability(enabled = true) {
   const { t } = useTranslation()
   const { receipt, error: receiptError } = useCherryCloudReceipt(enabled)
   const scopeId = receipt?.status.scopeId
-  useSWR(
+  const { error: syncError } = useSWR(
     enabled && scopeId ? [CHERRY_CLOUD_AVAILABILITY_KEY, scopeId] : null,
     () => ipcApi.request('cherry_cloud.models.sync'),
     {
@@ -42,9 +42,11 @@ export function useCherryCloudModelAvailability(enabled = true) {
     () => (fact && fact.freshness !== 'fresh' && fact.error ? new Error(fact.error) : receiptError),
     [fact, receiptError]
   )
+  const isAvailabilityLoading = enabled && availabilityFreshness === 'unknown' && !availabilityError && !syncError
 
   return useMemo(() => {
     const access = createCherryCloudModelAccess(fact)
+    const entitledModelIds = new Set(cloudAvailability?.entitledModelIds)
     const freeModelIds = new Set(cloudAvailability?.freeModelIds)
     const settled = availabilityFreshness === 'fresh'
     const amdActivationRequiredModels = cloudAvailability?.amdActivationRequiredModels ?? []
@@ -57,6 +59,7 @@ export function useCherryCloudModelAvailability(enabled = true) {
     return {
       /** False until a server snapshot arrives, including after a status reset. */
       isAvailabilityReady: settled,
+      isAvailabilityLoading,
       availabilityError,
       availabilityFreshness,
       scopeId,
@@ -71,6 +74,8 @@ export function useCherryCloudModelAvailability(enabled = true) {
       isModelDelisted: (model: Pick<Model, 'id' | 'providerId'>) =>
         settled && isManagedCherryCloudModel(model.providerId) && !!catalogModelIds && !catalogModelIds.has(model.id),
       isModelHidden: access.isHidden,
+      isModelEntitled: (model: Pick<Model, 'id' | 'providerId'>) =>
+        !isManagedCherryCloudModel(model.providerId) || (settled && entitledModelIds.has(model.id)),
       /** Unusable here per a settled snapshot: signed out, not entitled, or not enabled for this module. */
       isModelLocked: (model: Pick<Model, 'id' | 'providerId'>, includeAgentOnlyModels: boolean) =>
         settled && access.isHidden(model, includeAgentOnlyModels),
@@ -92,5 +97,14 @@ export function useCherryCloudModelAvailability(enabled = true) {
         )
       }
     }
-  }, [fact, cloudAvailability, availabilityError, availabilityFreshness, receipt?.status.revision, scopeId, t])
+  }, [
+    fact,
+    cloudAvailability,
+    availabilityError,
+    availabilityFreshness,
+    isAvailabilityLoading,
+    receipt?.status.revision,
+    scopeId,
+    t
+  ])
 }

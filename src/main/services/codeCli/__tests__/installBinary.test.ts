@@ -76,6 +76,78 @@ describe('system binary installation', () => {
     expect(await fs.readdir(path.dirname(entry))).toEqual([path.basename(entry)])
   })
 
+  it('preserves the existing launcher when staged verification fails and allows subsequent repair', async () => {
+    const recipe = {
+      manager: 'binary' as const,
+      version: '1.0.0',
+      archive: 'https://example.com/agent',
+      cmd: './agent'
+    }
+    const signal = new AbortController().signal
+    serve(Buffer.from('#!/bin/sh\necho v1\n'))
+    const entry = await installBinaryAgent('example-agent', recipe, signal)
+    const original = await fs.readFile(entry, 'utf8')
+
+    serve(Buffer.from('#!/bin/sh\nexit 1\n'))
+    await expect(
+      installBinaryAgent('example-agent', { ...recipe, version: '2.0.0' }, signal, entry, async () => {
+        throw new Error('Installed executable failed verification (--version)')
+      })
+    ).rejects.toThrow('--version')
+    expect(await fs.readFile(entry, 'utf8')).toBe(original)
+    if (process.platform !== 'win32') expect((await exec(entry)).stdout).toBe('v1\n')
+    expect(await fs.readdir(path.join(root, 'agents'))).toHaveLength(1)
+
+    serve(Buffer.from('#!/bin/sh\necho v2\n'))
+    await installBinaryAgent('example-agent', { ...recipe, version: '2.0.0' }, signal, entry, async (staged) => {
+      if (process.platform !== 'win32') await exec(staged)
+    })
+    if (process.platform !== 'win32') expect((await exec(entry)).stdout).toBe('v2\n')
+  })
+
+  it('cleans up staging without publishing entry when fresh install verification fails, allowing retry', async () => {
+    const recipe = {
+      manager: 'binary' as const,
+      version: '1.0.0',
+      archive: 'https://example.com/agent',
+      cmd: './agent'
+    }
+    const signal = new AbortController().signal
+    serve(Buffer.from('#!/bin/sh\nexit 1\n'))
+    await expect(
+      installBinaryAgent('example-agent', recipe, signal, undefined, async () => {
+        throw new Error('Installed executable failed verification (--version)')
+      })
+    ).rejects.toThrow('--version')
+    expect(await fs.readdir(path.join(root, 'agents'))).toEqual([])
+    await expect(fs.stat(path.join(root, 'bin'))).rejects.toMatchObject({ code: 'ENOENT' })
+
+    serve(Buffer.from('#!/bin/sh\necho ok\n'))
+    const entry = await installBinaryAgent('example-agent', recipe, signal, undefined, async (staged) => {
+      if (process.platform !== 'win32') await exec(staged)
+    })
+    if (process.platform !== 'win32') expect((await exec(entry)).stdout).toBe('ok\n')
+  })
+
+  it('discards the staged binary if installation is cancelled during successful verification', async () => {
+    const recipe = {
+      manager: 'binary' as const,
+      version: '1.0.0',
+      archive: 'https://example.com/agent',
+      cmd: './agent'
+    }
+    const controller = new AbortController()
+    serve(Buffer.from('#!/bin/sh\necho ok\n'))
+
+    await expect(
+      installBinaryAgent('example-agent', recipe, controller.signal, undefined, async () => {
+        controller.abort(new Error('Installation cancelled'))
+      })
+    ).rejects.toThrow('Installation cancelled')
+    expect(await fs.readdir(path.join(root, 'agents'))).toEqual([])
+    await expect(fs.stat(path.join(root, 'bin'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('resolves registry Windows command separators to the extracted file', async () => {
     const zip = new JSZip()
     zip.file('dist-package/cursor-agent.cmd', Buffer.from('@echo ready'))
@@ -214,6 +286,7 @@ describe('system binary installation', () => {
     if (process.platform !== 'win32') expect((await exec(entry)).stdout).toBe('bzip-ready\n')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The archive fixture uses POSIX symlinks.
   it.skipIf(process.platform === 'win32')(
     'rejects tar symlinks without publishing files outside the bundle',
     async () => {

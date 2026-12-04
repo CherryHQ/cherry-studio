@@ -43,7 +43,7 @@ import {
 import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { CreateGroupDialog } from '@renderer/components/CreateGroupDialog'
-import { SettingDescription, SettingTitle } from '@renderer/components/SettingsPrimitives'
+import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useGroupMutations } from '@renderer/hooks/useGroups'
 import { toast } from '@renderer/services/toast'
 import type { GroupItem, ResourceItem, ResourceType } from '@renderer/types/resourceCatalog'
@@ -251,7 +251,6 @@ export const ResourceGrid: FC<Props> = ({
   const { t } = useTranslation()
   const hasNoMatches = Boolean(search) || hasHiddenResources
   const isSettings = variant === 'settings'
-  const isSkillSettings = isSettings && activeResourceType === 'skill'
   const { updateGroup, deleteGroup } = useGroupMutations('assistant', {
     refreshOnDelete: ['/assistants', '/assistants/*']
   })
@@ -382,7 +381,7 @@ export const ResourceGrid: FC<Props> = ({
       value={search}
       onValueChange={onSearchChange}
       placeholder={t('library.toolbar.search_placeholder')}
-      className="min-w-0 max-w-64 flex-1"
+      className="max-w-64 min-w-0 flex-1"
     />
   )
 
@@ -393,8 +392,8 @@ export const ResourceGrid: FC<Props> = ({
       placeholder={t('library.toolbar.search_placeholder')}
       tooltip={t('common.search')}
       maxWidth={220}
-      collapsedSize={isSkillSettings ? 28 : 30}
-      icon={isSkillSettings ? <Search size={16} aria-hidden className="text-muted-foreground" /> : undefined}
+      collapsedSize={28}
+      icon={<Search size={16} aria-hidden className="text-muted-foreground" />}
       style={{ borderRadius: 8 }}
     />
   )
@@ -407,49 +406,38 @@ export const ResourceGrid: FC<Props> = ({
           isSettings ? 'mx-auto w-[calc(100%-3rem)] max-w-5xl' : 'border-b border-border-subtle'
         )}>
         {isSettings ? (
-          <div
-            className={cn(
-              'flex min-w-0 items-center justify-between gap-4',
-              isSkillSettings && 'border-b border-border-subtle pb-3'
-            )}>
-            <div className="min-w-0">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <SettingTitle className="shrink-0">
-                  <span>{title}</span>
-                </SettingTitle>
-                {isSkillSettings && toolbarFooter ? <div className="ml-3 shrink-0">{toolbarFooter}</div> : null}
-                {!isSkillSettings ? settingsSearchInput : null}
+          <>
+            <SettingsPageHeader title={title} description={description} action={addActions} className="mb-4" />
+            <div
+              className={cn(
+                'mb-2 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-4',
+                toolbarFooter ? 'pb-0' : 'pb-2'
+              )}>
+              <div className="flex min-w-0 items-center gap-3">{toolbarFooter}</div>
+              <div className={cn('ml-auto flex shrink-0 items-center gap-1.5', Boolean(toolbarFooter) && 'pb-1.5')}>
+                {headerActions}
+                {toolbarLeading}
+                {settingsSearchInput}
               </div>
-              {description ? (
-                <SettingDescription className="mt-1 text-sm leading-5">{description}</SettingDescription>
-              ) : null}
             </div>
-            <div className="flex min-w-0 shrink-0 items-center justify-end gap-2">
-              {headerActions}
-              {isSkillSettings ? toolbarLeading : null}
-              {isSkillSettings ? settingsSearchInput : null}
-              {addActions}
-            </div>
-          </div>
+          </>
         ) : (
-          <div className="flex h-12 shrink-0 items-center gap-2 px-5">
-            {toolbarLeading && <div className="flex shrink-0 items-center">{toolbarLeading}</div>}
-            {searchInput}
+          <>
+            <div className="flex h-12 shrink-0 items-center gap-2 px-5">
+              {toolbarLeading && <div className="flex shrink-0 items-center">{toolbarLeading}</div>}
+              {searchInput}
 
-            <div className="flex-1" />
+              <div className="flex-1" />
 
-            <div className="flex shrink-0 items-center gap-2">{addActions}</div>
-          </div>
-        )}
-
-        {!isSkillSettings && (toolbarFooter || (isSettings && toolbarLeading)) ? (
-          <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle">
-            {toolbarFooter}
-            {isSettings && toolbarLeading ? (
-              <div className="ml-auto flex shrink-0 items-center gap-3">{toolbarLeading}</div>
+              <div className="flex shrink-0 items-center gap-2">{addActions}</div>
+            </div>
+            {toolbarFooter ? (
+              <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle">
+                {toolbarFooter}
+              </div>
             ) : null}
-          </div>
-        ) : null}
+          </>
+        )}
         {showGroupToolbar && (
           <div
             className={cn(
@@ -474,10 +462,10 @@ export const ResourceGrid: FC<Props> = ({
                       className={`flex h-6 min-h-0 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs shadow-none ${
                         activeGroupId === group.id
                           ? 'border-border-selected bg-secondary text-secondary-foreground hover:text-secondary-foreground'
-                          : 'text-muted-foreground hover:border-border-strong border-border-subtle hover:bg-accent hover:text-foreground'
+                          : 'border-border-subtle text-muted-foreground hover:border-border-strong hover:bg-accent hover:text-foreground'
                       }`}>
                       <span>{group.name}</span>
-                      <span className="text-foreground-tertiary text-xs tabular-nums">{group.count}</span>
+                      <span className="text-xs text-foreground-tertiary tabular-nums">{group.count}</span>
                     </Button>
                   </ContextMenuTrigger>
                   <ContextMenuContent className="min-w-32">
@@ -500,7 +488,7 @@ export const ResourceGrid: FC<Props> = ({
                   aria-label={t('library.toolbar.all_groups')}
                   title={t('library.toolbar.all_groups')}
                   onClick={() => setShowAllGroups((value) => !value)}
-                  className="text-muted-foreground size-6 shrink-0 rounded-full hover:bg-accent hover:text-foreground">
+                  className="size-6 shrink-0 rounded-full text-muted-foreground hover:bg-accent hover:text-foreground">
                   {showAllGroups ? <ChevronLeft size={13} /> : <ChevronRight size={13} />}
                 </Button>
               )}
@@ -508,7 +496,7 @@ export const ResourceGrid: FC<Props> = ({
               <Button
                 variant="ghost"
                 onClick={() => setCreateGroupDialogOpen(true)}
-                className="text-muted-foreground hover:border-border-strong flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-full border border-dashed border-border-subtle px-2 text-xs shadow-none hover:bg-accent hover:text-foreground">
+                className="flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-full border border-dashed border-border-subtle px-2 text-xs text-muted-foreground shadow-none hover:border-border-strong hover:bg-accent hover:text-foreground">
                 <Plus size={11} /> {t('library.toolbar.group_button')}
               </Button>
             </div>

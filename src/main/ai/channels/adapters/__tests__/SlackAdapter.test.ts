@@ -52,14 +52,7 @@ function mockJsonResponse(data: unknown, ok = true, status = 200): Response {
 }
 
 function mockBinaryResponse(buf: Buffer, contentType = 'image/png'): Response {
-  return {
-    ok: true,
-    status: 200,
-    headers: new Headers({ 'content-type': contentType }),
-    json: () => Promise.reject(new Error('not json')),
-    text: () => Promise.resolve(''),
-    arrayBuffer: () => Promise.resolve(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
-  } as unknown as Response
+  return new Response(new Uint8Array(buf), { status: 200, headers: { 'content-type': contentType } })
 }
 
 // Realistic Slack user IDs (alphanumeric, no underscores)

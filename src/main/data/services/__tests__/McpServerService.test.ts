@@ -433,6 +433,14 @@ describe('McpServerService', () => {
       const result = mcpServerService.findByIdOrName('non-existent')
       expect(result).toBeUndefined()
     })
+
+    it('does not guess when several servers share the name', async () => {
+      await seedServer({ id: 'srv-a', name: 'github' })
+      await seedServer({ id: 'srv-b', name: 'github' })
+
+      expect(mcpServerService.findByIdOrName('github')).toBeUndefined()
+      expect(mcpServerService.findByIdOrName('srv-b')!.id).toBe('srv-b')
+    })
   })
 
   describe('reorder', () => {

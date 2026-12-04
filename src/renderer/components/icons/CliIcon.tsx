@@ -22,6 +22,7 @@ import {
   CortexCodeCli,
   PoolsideCli,
   AntigravityCli,
+  AtomcodeCli,
   ClaudeCode,
   CursorCli,
   GithubCopilotCli,
@@ -88,7 +89,8 @@ const CLI_ICONS: Record<string, IconComponent | undefined> = {
   cursor: CursorCli,
   'qoder-global': QoderCli,
   kiro: KiroCli,
-  trae: TraeCli
+  trae: TraeCli,
+  atomcode: AtomcodeCli
 }
 
 // Crop transparent source-canvas padding so the artwork shares a consistent optical size.

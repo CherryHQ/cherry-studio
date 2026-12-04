@@ -22,7 +22,7 @@ import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { checkLocalAgent, listLocalAgentModels, readLocalAgentAccount } from '@main/ai/runtime/LocalRuntimeDriver'
-import { AiStreamAdmissionError, type MainDispatchRequest, persistentChatContextProvider } from '@main/ai/streamManager'
+import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/codeCli'
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
@@ -174,15 +174,6 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     if (!senderId) return false
     return application.get('AgentDelegationService').respond(originSessionId, requestId, approvalId, decision)
   },
-  'ai.topic.estimate_context': async ({ topicId, anchorId, modelId, fillsAnchor }) => {
-    if (temporaryChatService.hasTopic(topicId)) return null
-    try {
-      return await persistentChatContextProvider.estimateContextPreview(topicId, anchorId, modelId, fillsAnchor)
-    } catch (error) {
-      if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) return null
-      throw error
-    }
-  },
   'ai.agent.session.predict_prompt': (input) => application.get('AgentSessionRuntimeService').predictPrompt(input),
   'ai.agent.session.abort_prediction': async ({ sessionId, requestId }) =>
     application.get('AgentSessionRuntimeService').abortPromptPrediction(sessionId, requestId),
@@ -276,6 +267,36 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     await application.get('AiStreamManager').abortAndDrain(topicId, 'user-requested')
   },
 
+  // ── Composer follow-up queue — main memory is the authority; windows are editors/viewers. ──
+  'ai.followups.enqueue': async (input, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.enqueue requires a managed window')
+    return application.get('ComposerFollowupQueueService').enqueue(input, senderId)
+  },
+  'ai.followups.remove': async ({ topicId, id }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.remove requires a managed window')
+    return application.get('ComposerFollowupQueueService').remove(topicId, id)
+  },
+  'ai.followups.reorder': async ({ topicId, before, after }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.reorder requires a managed window')
+    return application.get('ComposerFollowupQueueService').reorder(topicId, before, after)
+  },
+  'ai.followups.set_paused': async ({ topicId, paused }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.set_paused requires a managed window')
+    return application.get('ComposerFollowupQueueService').setPaused(topicId, paused)
+  },
+  'ai.followups.send': ({ topicId, id }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.send requires a managed window')
+    return application.get('ComposerFollowupQueueService').send(topicId, id)
+  },
+  'ai.followups.begin_edit': async ({ topicId, id, outgoing }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.begin_edit requires a managed window')
+    return application.get('ComposerFollowupQueueService').beginEdit(topicId, id, senderId, outgoing)
+  },
+  'ai.followups.release_edit': async ({ topicId, id, consume }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.release_edit requires a managed window')
+    return application.get('ComposerFollowupQueueService').releaseEdit(topicId, id, senderId, { consume })
+  },
+
   // ── Tool calls — deferred output lookup + approval decisions. ──
   'ai.tool.get_result': readToolResult,
   // The continuation dispatch streams to the caller window, so it needs that window's WebContents.
@@ -347,16 +368,26 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       throw error
     }
   },
-  'ai.agent.delete': ({ agentId, deleteSessions, permanent }) =>
-    exposeAgentSessionArchiveError(() =>
+  'ai.agent.delete': async ({ agentId, deleteSessions, permanent }) => {
+    const result = await exposeAgentSessionArchiveError(() =>
       permanent
         ? application.get('AgentLifecycleService').purgeAgent(agentId)
         : application.get('AgentLifecycleService').archiveAgent(agentId, { archiveSessions: deleteSessions })
-    ),
-  'ai.agent.delete_permanently': ({ agentId, deleteSessions }) =>
-    exposeAgentSessionArchiveError(() =>
+    )
+    return {
+      deleted: result.deleted,
+      ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
+    }
+  },
+  'ai.agent.delete_permanently': async ({ agentId, deleteSessions }) => {
+    const result = await exposeAgentSessionArchiveError(() =>
       application.get('AgentLifecycleService').deleteActiveAgentPermanently(agentId, deleteSessions)
-    ),
+    )
+    return {
+      deleted: result.deleted,
+      ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
+    }
+  },
   'ai.agent.attachment_selections.list': ({ sessionId }) =>
     application.get('AttachmentPresenceService').list(sessionId),
   'ai.agent.sessions.delete': ({ agentId }) =>
@@ -373,20 +404,26 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     }
   },
   'ai.agent.skill_session.create': async ({ skillId }) => ({ sessionId: createBuiltinSkillSession(skillId).id }),
-  'ai.agent.session.commands': async ({ sessionId }) => {
-    await application.get('AgentSessionRuntimeService').listSessionCommands(sessionId)
+  'ai.agent.session.commands': async ({ sessionId, refresh }) => {
+    if (refresh) await application.get('AgentSessionRuntimeService').refreshSessionCommands(sessionId)
   },
-  'ai.agent.session.delete': ({ sessionIds, permanent }) =>
-    exposeAgentSessionArchiveError(() =>
+  'ai.agent.session.delete': async ({ sessionIds, permanent }) => {
+    // Project the public shape: workspace cleanup details travel with the main-process
+    // result for Empty Archive, but the strict output schema publishes deletedIds only.
+    const result = await exposeAgentSessionArchiveError(() =>
       permanent
         ? application.get('AgentLifecycleService').purgeSessions(sessionIds)
         : application.get('AgentLifecycleService').archiveSessions(sessionIds)
-    ),
+    )
+    return { deletedIds: result.deletedIds }
+  },
   'ai.agent.session.restore': ({ sessionId }) => restoreAgentSession(sessionId),
-  'ai.agent.session.delete_permanently': ({ sessionIds }) =>
-    exposeAgentSessionArchiveError(() =>
+  'ai.agent.session.delete_permanently': async ({ sessionIds }) => {
+    const result = await exposeAgentSessionArchiveError(() =>
       application.get('AgentLifecycleService').deleteActiveSessionsPermanently(sessionIds)
-    ),
+    )
+    return { deletedIds: result.deletedIds }
+  },
   'ai.agent.session.reuse_or_create': (input) => application.get('AgentLifecycleService').reuseOrCreateSession(input),
   'ai.agent.session.fork': async ({ sourceSessionId, messageId }) => {
     try {
@@ -418,11 +455,6 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       application.get('AgentSessionRuntimeService').changeFollowups(topicId, change, editor)
     )
   },
-  'ai.agent.session.set_pending_input_count': async ({ sessionId, count }, { senderId }) => {
-    const wc = senderWebContents(senderId)
-    if (!wc) return
-    application.get('AgentSessionRuntimeService').setPendingInputCount(wc, sessionId, count)
-  },
   'ai.agent.session.edit_resend': ({ sessionId, target, ...input }, { senderId }) =>
     exposeAiStreamAdmission(async () => {
       const wc = senderWebContents(senderId)
@@ -450,6 +482,12 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   // ── Agent session runtime queries & commands. ──
   'ai.agent.session.compact': ({ sessionId, generation, instructions }) =>
     application.get('AgentSessionRuntimeService').compactSession(sessionId, generation, instructions),
+  'ai.agent.session.refresh_goal': ({ sessionId }) =>
+    application.get('AgentSessionRuntimeService').refreshSessionGoal(sessionId),
+  'ai.agent.session.run_slash_command': ({ sessionId, text, generation, commandName, contextId }, { senderId }) =>
+    application
+      .get('AgentSessionRuntimeService')
+      .runSlashCommand(sessionId, text, generation, senderId ?? undefined, commandName, contextId),
   'ai.agent.session.refresh_context_usage': async ({ sessionId }) => {
     application.get('AgentSessionRuntimeService').refreshContextUsageOnDemand(sessionId)
   },

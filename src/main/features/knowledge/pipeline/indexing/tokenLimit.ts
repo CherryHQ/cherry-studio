@@ -1,3 +1,5 @@
+import { clampSurrogateBoundary } from '@shared/utils/text'
+
 import type { ChunkedKnowledgeContent, KnowledgeContentChunk } from './chunk'
 
 export interface TokenLimitRefineOptions {
@@ -96,13 +98,15 @@ async function findTokenLimitedEnd(
   }
 
   let low = start + 1
+  if (clampSurrogateBoundary(contentText, low) === start) low += 1
   let high = limit
-  let best = start + 1
+  let best = low
   while (low <= high) {
     const mid = Math.floor((low + high) / 2)
-    const candidate = trimRange(contentText, start, mid)
+    const end = clampSurrogateBoundary(contentText, mid)
+    const candidate = trimRange(contentText, start, end)
     if (!candidate || (await countTokens(candidate.text)) <= maxTokens) {
-      best = mid
+      best = end
       low = mid + 1
     } else {
       high = mid - 1
@@ -135,9 +139,10 @@ async function findOverlapStart(
   let best = end
   while (low <= high) {
     const mid = Math.floor((low + high) / 2)
-    const candidate = trimRange(contentText, mid, end)
+    const overlapStart = clampSurrogateBoundary(contentText, mid)
+    const candidate = trimRange(contentText, overlapStart, end)
     if (!candidate || (await countTokens(candidate.text)) <= overlapTokens) {
-      best = mid
+      best = overlapStart
       high = mid - 1
     } else {
       low = mid + 1

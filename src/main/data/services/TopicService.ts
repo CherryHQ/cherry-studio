@@ -301,7 +301,7 @@ export class TopicService {
   }
 
   private createTx(tx: DbOrTx, dto: CreateTopicDto): TopicRow {
-    const createdAt = Date.now()
+    const createdAt = dto.createdAt ? Date.parse(dto.createdAt) : Date.now()
     const topicRow = insertWithOrderKey(
       tx,
       topicTable,
@@ -309,7 +309,7 @@ export class TopicService {
         name: dto.name,
         assistantId: dto.assistantId,
         activeNodeId: null,
-        lastActivityAt: createdAt,
+        lastActivityAt: dto.lastActivityAt ? Math.max(createdAt, Date.parse(dto.lastActivityAt)) : createdAt,
         createdAt,
         updatedAt: createdAt
       },

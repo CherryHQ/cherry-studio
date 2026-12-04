@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 
 import { PersistenceListener, TerminalPersistenceError } from '../../../streamManager/listeners/PersistenceListener'
@@ -67,17 +68,28 @@ describe('AgentSessionMessageBackend', () => {
   })
 
   it('persists an unknown runtime checkpoint intact without exposing it in public messages', async () => {
+    const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId,
+      runtimeKind: 'pi',
+      nativeThreadId: 'native-1',
+      status: 'active'
+    })
     const anchor = {
       checkpoint: { runtime: 'future-runtime', native: { cursor: [7, 'entry'], version: 2 }, token: 'opaque-token' }
     }
-    const backend = new AgentSessionMessageBackend({ sessionId, assistantMessageId, forkAnchor: () => anchor })
+    const backend = new AgentSessionMessageBackend({
+      sessionId,
+      assistantMessageId,
+      contextId: () => context.id,
+      forkAnchor: () => anchor
+    })
     const listener = new PersistenceListener({ topicId: 'agent-session:session-1', backend, onPersistFailed: vi.fn() })
     await listener.onDone({
       status: 'success',
       finalMessage: { id: assistantMessageId, role: 'assistant', parts: [{ type: 'text', text: 'Completed answer' }] }
     })
     const raw = agentSessionMessageService.readForkPrefixTx(dbh.db, sessionId, assistantMessageId)![0]
-    expect(raw.data.runtimeAnchor).toEqual(anchor)
+    expect(raw.forkAnchor).toEqual(anchor)
     expect(agentSessionMessageService.getSessionMessage(sessionId, assistantMessageId).data).not.toHaveProperty(
       'runtimeAnchor'
     )
@@ -86,6 +98,12 @@ describe('AgentSessionMessageBackend', () => {
   it.each(['valid', 'invalid', 'write-failure'] as const)(
     'preserves the completed answer while validating its checkpoint envelope: %s',
     async (scenario) => {
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId,
+        runtimeKind: 'pi',
+        nativeThreadId: 'native-1',
+        status: 'active'
+      })
       if (scenario === 'write-failure')
         vi.spyOn(agentSessionMessageService, 'saveMessage').mockImplementationOnce(() => {
           throw new Error('checkpoint write failed')
@@ -94,6 +112,7 @@ describe('AgentSessionMessageBackend', () => {
       const backend = new AgentSessionMessageBackend({
         sessionId,
         assistantMessageId,
+        contextId: () => context.id,
         forkAnchor: () => (scenario === 'invalid' ? { checkpoint: { runtime: '' } } : anchor)
       })
       const listener = new PersistenceListener({
@@ -107,7 +126,7 @@ describe('AgentSessionMessageBackend', () => {
       expect(saved).toMatchObject({ status: 'success', data: { parts } })
       expect(saved.data).not.toHaveProperty('runtimeAnchor')
       const raw = agentSessionMessageService.readForkPrefixTx(dbh.db, sessionId, assistantMessageId)![0]
-      expect(raw.data.runtimeAnchor).toEqual(scenario === 'valid' ? anchor : undefined)
+      expect(raw.forkAnchor).toEqual(scenario === 'valid' ? anchor : undefined)
     }
   )
 })

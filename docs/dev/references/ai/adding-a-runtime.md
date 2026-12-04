@@ -97,6 +97,12 @@ Create `src/main/ai/runtime/<name>/` implementing the contract in
      execution. The fork operation still verifies native history before publication.
    - A driver can use `onSessionIdle` to prepare for its next command. Main invokes
      `recoverWork` after lifecycle initialization for work that survives a restart.
+   - Drivers managing on-disk native storage implement optional scoped autoGC hooks
+     (`reclaimDurableBackend` or `reclaimTranscript`) alongside `reclaimOrphanSessions` /
+     `reclaimPurgedSessions`, routing every physical delete through `mintVerifiedStorageReclaim`
+     and `unlinkVerifiedStorage` after confirming zero `pending`/`active` DB claims, no live
+     connections, and no pending backup restore (see
+     [Agent Session Architecture](./agent-session-architecture.md#cross-harness-switching-and-scoped-autogc)).
 
 2. **Connection** (`AgentRuntimeConnection`) — required members:
    - `events` — an `AsyncIterable<AgentRuntimeEvent>`. Use `message-projection` to
@@ -140,6 +146,11 @@ Create `src/main/ai/runtime/<name>/` implementing the contract in
        so the next input gets its own reply.
      - `compact()` runs a standalone idle-thread operation. Report success from the matching
        native outcome without creating a chat turn.
+     - The runtime package exports its `RuntimeCommandCatalog`. The driver binds host inputs
+       to offline lookup. Explicit activation refreshes a live catalog.
+     - `executeCommand()` dispatches a catalog command before ordinary input admission.
+       Return native acceptance or local feedback. Publish model output and completion through
+       the receive-only reply's runtime events.
      - `retainWhileIdle` — keep an owned in-process runtime beyond the host idle TTL;
        explicit retirement and service shutdown still close it.
      - `background-work-state` — retain the connection while native background work exists.

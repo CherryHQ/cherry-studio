@@ -120,8 +120,8 @@
   --cs-border-strong: oklch(1 0 0 / 0.2);
   --cs-border-selected: oklch(1 0 0 / 0.3);
 
-  /* Ring (Focus) - 保持不变 */
-  --cs-ring: oklch(0.76 0.204 131 / 0.4);
+  /* Ring (Focus) */
+  --cs-ring: color-mix(in srgb, var(--cs-primary) 45%, transparent);
 
   /* UI Element Colors - Dark Mode */
   --cs-secondary: oklch(1 0 0 / 0.1); /* Secondary Button Background */
@@ -137,12 +137,12 @@
 
   /* Surface-paired foregrounds */
   --cs-card-foreground: oklch(0.985 0 0);
-  --cs-popover-foreground: oklch(0.985 0 0);
+  --cs-popover-foreground: var(--cs-foreground);
   --cs-secondary-foreground: oklch(0.985 0 0);
   --cs-accent-foreground: oklch(0.985 0 0);
 
   /* Foregrounds used on solid colored fills */
-  --cs-primary-foreground: oklch(0.205 0 0);
+  --cs-primary-foreground: oklch(0.985 0 0);
   --cs-destructive-foreground: var(--cs-white);
 
   /* Input border — see the light-mode note. The old fixed oklch(0.269) was

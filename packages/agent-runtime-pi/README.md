@@ -48,6 +48,9 @@ as required by the behavior adapter's request accounting.
 - Root `input.submit` preserves native commands, input hooks, busy policies and input correlation.
   `/goal` is handled locally through the behavior entry; it never becomes a model prompt.
   Local handling flushes native state before acknowledgement, including a fresh plan-held goal.
+- `pi.executeCommand(invocation)` returns a local Goal notice. `piCommandCatalog.listOffline()`
+  reads the Skill descriptors the host selected. The browser-safe `/commands` export supplies
+  builtin metadata, including the Goal actions declared by the parser.
 - Child `input.steer.submit` delivers input through `entries.messageSubagent`, using the same admission,
   continuation and reporting rules as the model's `message_subagent` tool. Its native custom input
   carries the caller's `inputId`, including when a background report job starts the continuation.
@@ -178,7 +181,7 @@ Released access cannot use these controls. Neither operation deletes the native 
 
 ## Input correlation
 
-The pinned [Pi 1.5.2 patch](../../patches/@earendil-works__pi-coding-agent@1.5.2.patch)
+The pinned [Pi 1.7.0 patch](../../patches/@earendil-works__pi-coding-agent@1.7.0.patch)
 adds an optional caller `inputId` to native prompts, steering, follow-ups, and custom messages.
 Pi carries it with the actual message through input transforms and queues. After its session
 manager appends that message, `input_placed` reports the token and native entry ID; the builder's

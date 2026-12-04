@@ -5,6 +5,7 @@ import { dshModelAddress } from '@cherrystudio/agent-runtime-deepseek-harness-ac
 import { usePreference } from '@data/hooks/usePreference'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useApiGatewayProvider } from '@renderer/hooks/useApiGatewayProvider'
+import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudModelAvailability'
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
@@ -13,10 +14,12 @@ import { getModelDisplayCapabilityTags, getModelDisplayTags, type ModelDisplayTa
 import { getProviderDisplayName, getProviderDisplayNameById } from '@renderer/utils/naming'
 import type { LocalAgentConfiguration, LocalAgentModelCatalog } from '@shared/ai/localAgent'
 import { getLocalAgentLaunchBinding, getLocalAgentModelStorage } from '@shared/ai/localAgentModel'
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
+import { isPublicGatewayRoutableModel } from '@shared/utils/model'
 
 export type LocalAgentModelOption = LocalAgentModelCatalog['models'][number] & {
   group?: string
@@ -24,6 +27,7 @@ export type LocalAgentModelOption = LocalAgentModelCatalog['models'][number] & {
   apiModelId?: string
   source?: 'native' | 'gateway'
   tags?: readonly ModelDisplayTag[]
+  restriction?: string
 }
 
 const GATEWAY_MODEL_PREFIX = 'gateway-model:'
@@ -69,16 +73,20 @@ export function useLocalAgentModelSelection(
   })
   const providerById = new Map(providers.map((provider) => [provider.id, provider]))
   const gatewayProviders = getGatewayProviderIds(providers)
+  const { isModelEntitled } = useCherryCloudModelAvailability(
+    supportsGateway && [...gatewayProviders].some(isManagedCherryCloudModel)
+  )
   const gatewayModels =
     gatewayAtLaunch || (gateway && managedDeepSeekHarness)
-      ? models.filter((model) => isCliGatewayModel(gatewayProviders, model))
+      ? models.filter((model) => isCliGatewayModel(gatewayProviders, model) && isModelEntitled(model))
       : []
   const gatewayModelId = isDeepSeekHarness
     ? dshSessionAddress
-      ? gatewayModels.find(
+      ? models.find(
           (model) =>
+            isPublicGatewayRoutableModel(model) &&
             formatGatewayModelId(model.providerId, model.apiModelId ?? parseUniqueModelId(model.id).modelId) ===
-            dshSessionAddress
+              dshSessionAddress
         )?.id
       : !config?.nativeModel && dshState?.current === CLI_API_GATEWAY_PROVIDER_ID
         ? dshModelId
@@ -131,7 +139,9 @@ export function useLocalAgentModelSelection(
       group: providerId
         ? getProviderDisplayName(providerById.get(providerId)) || getProviderDisplayNameById(providerId)
         : undefined,
-      source: gatewayModelId ? 'gateway' : 'native'
+      source: gatewayModelId ? 'gateway' : 'native',
+      restriction:
+        providerId && isManagedCherryCloudModel(providerId) ? t('settings.doctor.error_category.model') : undefined
     })
   }
   const select = async (agent: AgentEntity, id?: string) => {

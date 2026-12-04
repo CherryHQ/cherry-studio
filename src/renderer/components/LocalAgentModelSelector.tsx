@@ -124,7 +124,12 @@ export function LocalAgentModelSelector({
       if (!visible.length) continue
       rows.push({ type: 'group', key, label })
       for (const { key, label, model } of visible) {
-        const item = { key, label, model, restriction: sourceRestrictions?.[model?.source ?? 'native'] }
+        const item = {
+          key,
+          label,
+          model,
+          restriction: model?.restriction ?? sourceRestrictions?.[model?.source ?? 'native']
+        }
         optionIndexes.set(item.key, rows.length)
         rows.push({ ...item, type: 'option' })
         if (!disabled && !item.restriction) items.push(item)
@@ -219,7 +224,7 @@ export function LocalAgentModelSelector({
                 {error && (
                   <div role="alert" className="flex gap-2">
                     {authenticationRequired && (
-                      <LockKeyhole className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                      <LockKeyhole className="text-muted-foreground mt-0.5 size-3.5 shrink-0" />
                     )}
                     <p className={cn('min-w-0 break-words', !authenticationRequired && 'text-destructive')}>
                       {authenticationRequired
@@ -253,7 +258,7 @@ export function LocalAgentModelSelector({
                 {(row) => {
                   if (row.type === 'group') {
                     return (
-                      <div className="flex h-7 items-center bg-popover px-4 text-[11px] text-muted-foreground">
+                      <div className="text-muted-foreground flex h-7 items-center bg-popover px-4 text-[11px]">
                         {row.label}
                       </div>
                     )
@@ -317,7 +322,7 @@ export function LocalAgentModelSelector({
                 }}
               </DynamicVirtualList>
             ) : models.length > 0 ? (
-              <div className="px-3 py-4 text-center text-xs text-muted-foreground">{t('models.no_matches')}</div>
+              <div className="text-muted-foreground px-3 py-4 text-center text-xs">{t('models.no_matches')}</div>
             ) : null}
           </div>
         </PortalContainerProvider>

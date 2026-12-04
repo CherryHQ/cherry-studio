@@ -37,6 +37,10 @@ Stop if authentication, installation, or the final verification fails. Do not in
    - Automation-authored PRs (repository workflows and Dependabot) are exempt from these metadata fields. Do not make their bodies imitate a human-authored PR.
 4. For an implementation PR, complete the stack tooling preflight, then run `gh stack view --json`. If it exits 2, follow the `gh-stack` skill's remote-discovery procedure; missing local metadata does not prove the PR is standalone. Inspect every downstack implementation PR and aggregate only ACs backed by actual verification. Keep the note proposed on intermediate layers. If the current PR is the final layer and cumulative evidence covers the complete current Spec, move the bilingual triplet to `implemented/` and run `pnpm agent-notes:check-transition --base <verified-spec-ref>` before publishing.
 5. Fill `Verification` with commands and scenarios actually run. Never present a planned, pending, skipped, or CI-only check as passed.
+   - Use [verification](../verification/SKILL.md) to collect replayable evidence for the full scope. Include before/after screenshots or video for user-visible changes, including fixes outside UI files, and comparable before/after measurements for every performance optimization.
+   - Reuse existing evidence when it covers the revisions and scenarios in scope. Embed or link artifacts reviewers can open and put the measured values directly in `Verification`.
+   - Collect missing evidence before publishing a ready-for-review PR or marking a draft ready. If collection is blocked, report the exact gap. For an explicitly requested draft, list missing evidence as pending in `Verification`. Applicable evidence may never be marked `N/A`.
+   - Use [UI capture](../verification/references/ui-capture.md) to frame the affected region so the difference reads at a glance. Reuse an issue's baseline capture only if it shows the same scene on the relevant baseline. Label any annotations that show otherwise invisible input, such as keys pressed. Place stills or GIFs side by side and check each at about 450 px wide. Place each MP4 in its own paragraph under a "Before" or "After" line.
 6. Check if the current branch has been pushed to remote. If not, push it first:
    - Default remote is `origin`, but ask the user if they want to use a different remote.
    ```bash
@@ -70,6 +74,8 @@ Stop if authentication, installation, or the final verification fails. Do not in
    ```
    Fill content using the template structure exactly (keep section order,
    headings, checkbox formatting). If not applicable, write `N/A` or `None`.
+   If the PR should carry images or videos, follow the `gh-attach` skill from
+   here through creation.
 9. Inspect the temp file content via Bash `cat "$pr_body_file"` (the `Read`
    tool can fail on `/tmp/...` paths on Windows). If the user requests a preview
    or confirmation, show the full body and follow that request; otherwise,

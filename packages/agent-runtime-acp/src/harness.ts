@@ -1,4 +1,5 @@
 import type {
+  AvailableCommand,
   ClientConnection,
   InitializeResponse,
   NewSessionResponse,
@@ -7,7 +8,7 @@ import type {
   SessionUpdate
 } from '@agentclientprotocol/sdk'
 
-import type { RuntimeAccountResult, SubscriptionUsageResult } from '@cherrystudio/agent-runtime'
+import type { RuntimeAccountResult, RuntimeCommand, SubscriptionUsageResult } from '@cherrystudio/agent-runtime'
 import type {
   CompactThread,
   OperationResult,
@@ -49,6 +50,9 @@ export type AcpNativeTurn =
   | { state: 'finished'; sessionId: string; id: string; error?: string; cancelled?: true; usage?: AcpTurnUsage }
 
 export interface AcpHarnessSession {
+  describeCommand?(
+    command: AvailableCommand
+  ): Partial<Pick<RuntimeCommand, 'skill' | 'aliases' | 'description' | 'argsAsMessage'>> | undefined
   readonly steer?: ThreadInput<AcpInputDraft>['steer']
   readonly compact?: CompactThread
   observeUpdate?(update: SessionUpdate): void
@@ -66,6 +70,7 @@ export interface AcpHarnessSession {
 export interface AcpHarnessAdapter {
   readonly preferredRestore?: 'load'
   readonly hostMutations?: 'disabled'
+  isMissingSessionError?(error: { readonly code?: unknown; readonly message: string }, sessionId: string): boolean
   permissionQuestion?(request: AcpPermissionRequest): AcpPermissionQuestion | undefined
   describePermissionOption?(option: AcpPermissionOption): AcpPermissionOptionDetails
   registerRequests?(

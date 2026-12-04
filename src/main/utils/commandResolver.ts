@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'child_process'
 import fs from 'fs'
+import { StringDecoder } from 'node:string_decoder'
 import { promisify } from 'node:util'
 import path from 'path'
 
@@ -216,6 +217,7 @@ export async function findCommandInShellEnv(
     })
 
     let output = ''
+    const stdoutDecoder = new StringDecoder('utf8')
     const timeoutId = setTimeout(() => {
       if (resolved) return
       child.kill('SIGKILL')
@@ -224,15 +226,16 @@ export async function findCommandInShellEnv(
       reject(new Error(`Timed out resolving command '${command}'`))
     }, COMMAND_LOOKUP_TIMEOUT_MS)
 
-    child.stdout.on('data', (data) => {
+    child.stdout.on('data', (data: Buffer | string) => {
       if (output.length < MAX_OUTPUT_SIZE) {
-        output += data.toString()
+        output += typeof data === 'string' ? data : stdoutDecoder.write(data)
       }
     })
 
     child.on('close', (code) => {
       clearTimeout(timeoutId)
       if (resolved) return
+      output += stdoutDecoder.end()
 
       if (code === 0 && output.trim()) {
         const commandPath = output.trim().split('\n')[0]

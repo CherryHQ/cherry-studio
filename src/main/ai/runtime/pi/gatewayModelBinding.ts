@@ -14,16 +14,17 @@ import type { Provider } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { getRawModelId } from '@shared/utils/model'
+import { resolveEndpointDialect } from '@shared/utils/provider'
 
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
-import { needsPlainToolReasoning, ToolContinuationRouteError } from '../../provider/replayRoute'
 import { resolveReplayRouteId } from '../../provider/sdkConfig'
+import { needsPlainToolReasoning, ToolContinuationRouteError } from '../../replay/routePolicy'
 import { resolveAgentContextWindow } from '../agentContextWindow'
 import type { AgentRuntimeConnectInput } from '../types'
 import { loadPiAi, loadPiApiStreamSimple, loadPiSdk } from './piSdk'
 import {
   getForeignPiToolOrdinals,
-  getPendingPiReplayMessage,
+  getPendingPiReplay,
   preparePiReplay,
   type ReplayAssistantMessage
 } from './replayHistory'
@@ -70,6 +71,16 @@ export async function createPiGatewayModelBinding(
   }
   const [{ InMemoryCredentialStore, createAssistantMessageEventStream }, { ModelRuntime }, streamSimple] =
     await Promise.all([loadPiAi(), loadPiSdk(), loadPiApiStreamSimple(api)])
+  const compat: Record<string, unknown> = {
+    // CherryIN can omit the signature delta on thinking blocks that must be replayed.
+    ...(provider.id === 'cherryin' && api === 'anthropic-messages' ? { allowEmptySignature: true } : {}),
+    // Cherry's endpoint capability overrides pi's always-true stream usage inference
+    // (pi-ai `supportsUsageInStreaming !== false` sends `stream_options.include_usage`).
+    // `stream_options` is chat-completions-only; Responses never carries it.
+    ...(api === 'openai-completions'
+      ? { supportsUsageInStreaming: resolveEndpointDialect(provider, endpointType).streamOptions }
+      : {})
+  }
   const modelRuntime =
     sharedModels ??
     (await ModelRuntime.create({
@@ -95,8 +106,7 @@ export async function createPiGatewayModelBinding(
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: resolveAgentContextWindow(model),
         maxTokens: model.maxOutputTokens ?? 8_192,
-        // CherryIN can omit the signature delta on thinking blocks that must be replayed.
-        ...(provider.id === 'cherryin' && api === 'anthropic-messages' ? { compat: { allowEmptySignature: true } } : {})
+        ...(Object.keys(compat).length > 0 ? { compat } : {})
       }
     ],
     streamSimple: (model, context, options) => {
@@ -105,7 +115,16 @@ export async function createPiGatewayModelBinding(
         let transportFailure: RecoverableModelTransportFailure | undefined
         try {
           options?.signal?.throwIfAborted()
-          const pending = getPendingPiReplayMessage(context)
+          const target = await resolveGatewayModelAddress(model.id, true)
+            .then((current) => ({
+              current,
+              endpoint: resolveEffectiveEndpoint(current.provider, current.model, preferredEndpoint)
+            }))
+            .catch(() => undefined)
+          const targetRequiresPlainReasoning = target
+            ? needsPlainToolReasoning(target.endpoint.endpointType, target.current.model)
+            : true
+          const pending = getPendingPiReplay(context, { targetRequiresPlainReasoning })
           if (pending && pending.model !== model.id) {
             const origin = await resolveGatewayModelAddress(pending.model, true).catch(() => {
               throw new ToolContinuationRouteError()
@@ -124,8 +143,9 @@ export async function createPiGatewayModelBinding(
             output.end(await stream.result())
             return
           }
-          const current = await resolveGatewayModelAddress(model.id, true)
-          const endpoint = resolveEffectiveEndpoint(current.provider, current.model, preferredEndpoint)
+          const current = target?.current ?? (await resolveGatewayModelAddress(model.id, true))
+          const endpoint =
+            target?.endpoint ?? resolveEffectiveEndpoint(current.provider, current.model, preferredEndpoint)
           const routeId = await resolveReplayRouteId(current.provider, current.model, endpoint)
           if (pending && pending.cherryReplayRouteId !== routeId) throw new ToolContinuationRouteError()
           options?.signal?.throwIfAborted()

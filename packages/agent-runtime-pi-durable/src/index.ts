@@ -9,6 +9,7 @@ export {
   type FollowupProjection
 } from './recovery'
 export { readDurableInput } from './inputLookup'
+export { readDurableGoalStatus } from './goalStatus'
 export { areDurableInputsAbsent, readDurableReply } from './replyHistory'
 export { createPiDurableRuntime } from './runtime'
 export type {

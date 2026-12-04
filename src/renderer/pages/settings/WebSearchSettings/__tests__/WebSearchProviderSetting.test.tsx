@@ -77,11 +77,20 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         </button>
       )
     },
-    SelectTrigger: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { size?: string }) => (
-      <button type="button" {...props}>
-        {children}
-      </button>
-    ),
+    SelectTrigger: ({
+      children,
+      size,
+      variant,
+      ...props
+    }: React.ButtonHTMLAttributes<HTMLButtonElement> & { size?: string; variant?: string }) => {
+      void size
+      void variant
+      return (
+        <button type="button" {...props}>
+          {children}
+        </button>
+      )
+    },
     SelectValue: ({ placeholder }: { placeholder?: string }) => <span>{placeholder}</span>,
     Tooltip: ({ children }: React.HTMLAttributes<HTMLDivElement>) => <>{children}</>
   }

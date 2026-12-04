@@ -271,7 +271,7 @@ describe('AiSdkToOpenAiResponsesSse', () => {
       const completed = events.find((e) => e.type === 'response.completed') as
         | { response: { output: Array<{ type: string }> } }
         | undefined
-      expect(completed?.response.output.map((o) => o.type)).toEqual(['reasoning', 'function_call', 'message'])
+      expect(completed?.response.output.map((o) => o.type)).toEqual(['reasoning', 'function_call'])
     })
   })
 

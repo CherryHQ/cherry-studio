@@ -579,6 +579,16 @@ describe('processCitations', () => {
     expect(processCitations(input, 'normalize')).toBe(expected)
   })
 
+  test('uses the custom footnote label for every citation form', () => {
+    const input =
+      "[<sup data-citation='a'>1</sup>](https://example.com) [<sup>2</sup>](https://example.com) " +
+      "<sup data-citation='b'>3</sup> [4]"
+
+    expect(processCitations(input, 'normalize', (num) => `answer-${num}`)).toBe(
+      '[^answer-1] [^answer-2] [^answer-3] [^answer-4]'
+    )
+  })
+
   test('should not normalize bracketed numbers in links', () => {
     const input = 'This is a link to [a document](http://example.com/doc[1])'
     const expected = 'This is a link to [a document](http://example.com/doc[^1])'
@@ -613,6 +623,31 @@ describe('processCitations', () => {
 
     expect(processCitations(input, 'remove')).toBe(expectedRemove)
     expect(processCitations(input, 'normalize')).toBe(expectedNormalize)
+  })
+
+  test.each([
+    { name: 'LF', newline: '\n' },
+    { name: 'CRLF', newline: '\r\n' }
+  ])('preserves array subscripts in a fenced C++ example with $name line endings', ({ newline }) => {
+    const code = ['```c++', 'int first = values[1];', '```'].join(newline)
+    const input = `Example [2].\n${code}`
+
+    expect(processCitations(input, 'remove')).toBe(`Example .\n${code}`)
+    expect(processCitations(input, 'normalize')).toBe(`Example [^2].\n${code}`)
+  })
+
+  test('preserves bracketed numbers inside inline code spans while processing surrounding citations', () => {
+    const input = 'Compare `values[1]` and `` `items[2]` `` [3].'
+
+    expect(processCitations(input, 'remove')).toBe('Compare `values[1]` and `` `items[2]` `` .')
+    expect(processCitations(input, 'normalize')).toBe('Compare `values[1]` and `` `items[2]` `` [^3].')
+  })
+
+  test('preserves inline and fenced code when formatting footnote labels', () => {
+    const code = '```js\nconst arr = [1]\n```'
+    const input = `Read \`arr[1]\` [1].\n${code}`
+
+    expect(processCitations(input, 'normalize', (num) => `answer-${num}`)).toBe(`Read \`arr[1]\` [^answer-1].\n${code}`)
   })
 
   test('should handle multiple code blocks and citations', () => {

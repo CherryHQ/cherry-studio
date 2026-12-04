@@ -29,8 +29,10 @@ const mocks = vi.hoisted(() => ({
   writeConfig: vi.fn(),
   rollbackConfig: vi.fn(),
   providerGet: vi.fn(),
+  providerList: vi.fn(),
   providerGetApiKeys: vi.fn(),
   modelGet: vi.fn(),
+  modelList: vi.fn(),
   gatewayStart: vi.fn(),
   gatewayEnsureKey: vi.fn(),
   gatewayGetConfig: vi.fn(),
@@ -46,9 +48,13 @@ vi.mock('node:child_process', async (importOriginal) => ({
 }))
 vi.mock('@application', () => ({ application: { get: mocks.appGet, getPath: mocks.appGetPath } }))
 vi.mock('@data/services/ProviderService', () => ({
-  providerService: { getByProviderId: mocks.providerGet, getApiKeys: mocks.providerGetApiKeys }
+  providerService: {
+    getByProviderId: mocks.providerGet,
+    getApiKeys: mocks.providerGetApiKeys,
+    list: mocks.providerList
+  }
 }))
-vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: mocks.modelGet } }))
+vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: mocks.modelGet, list: mocks.modelList } }))
 vi.mock('@main/core/platform', () => ({
   get isWin() {
     return mocks.isWin
@@ -178,6 +184,8 @@ describe('DeepSeekHarnessService', () => {
       throw new Error(`Unexpected application.get(${name})`)
     })
     mocks.providerGet.mockReturnValue(provider)
+    mocks.providerList.mockReturnValue([provider])
+    mocks.modelList.mockReturnValue([model])
     mocks.providerGetApiKeys.mockReturnValue([{ id: 'key', key: 'sk-direct', isEnabled: true }])
     mocks.modelGet.mockReturnValue(model)
     mocks.writeConfig.mockResolvedValue({
@@ -506,6 +514,36 @@ describe('DeepSeekHarnessService', () => {
       await second!.gateway!.dispose()
 
       await expect(service.prepareAgent()).rejects.toThrow(t('deepseek_harness.gateway_requires_default_profile'))
+    })
+  })
+
+  it('keeps an available historical model in the ACP catalog when the selected model changes', async () => {
+    await withGatewayHome(async () => {
+      const previous = {
+        ...model,
+        id: 'anthropic::previous',
+        apiModelId: 'previous',
+        name: 'Previous model',
+        contextWindow: 0,
+        reasoning: { selectableEfforts: ['high', 'ultra'] }
+      }
+      mocks.modelList.mockReturnValue([previous, model])
+      const service = new DeepSeekHarnessService()
+      await service.selectGatewayModel(startInput.uniqueModelId)
+      const launch = await service.prepareAgent('resume')
+      try {
+        const [acp, llm] = parse(await readFile(launch!.gateway!.patchPath, 'utf8'))
+        expect(acp.config).toMatchObject({ model: 'anthropic:claude-sonnet' })
+        expect(llm.config.providers[route].models).toEqual(
+          expect.arrayContaining([
+            { id: 'anthropic:previous', name: 'Previous model', input: ['text'], reasoningEfforts: { high: 'high' } },
+            expect.objectContaining({ id: 'anthropic:claude-sonnet' })
+          ])
+        )
+        expect(mocks.gatewayCreateScoped.mock.lastCall?.[0]).toMatchObject({ model: 'anthropic:claude-sonnet' })
+      } finally {
+        await launch?.gateway?.dispose()
+      }
     })
   })
 

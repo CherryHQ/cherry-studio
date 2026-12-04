@@ -14,3 +14,5 @@ translate-docs
 find-simplifications
 cherry-regression-test
 product-guide
+gh-attach
+verification

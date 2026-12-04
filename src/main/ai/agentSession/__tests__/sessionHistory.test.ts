@@ -289,11 +289,6 @@ it('retains history across a local command whose reply owns the fresh context an
     message: { id: local.id, role: local.role, status: local.status, data: local.data }
   })
   expect(messages.getSessionMessage('session', local.id).data).not.toHaveProperty('locallyHandled')
-  dbh.db
-    .update(agentSessionMessageTable)
-    .set({ runtimeResumeToken: 'local-native-root' })
-    .where(eq(agentSessionMessageTable.id, notice.id))
-    .run()
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   const content = buildAgentUserContent(current, await readSessionHistory('session', current.id, context.id))
   expect(content).toContain('Mango recorded')
@@ -335,11 +330,8 @@ it('retains attachment metadata through the existing runtime input conversion wi
 })
 
 it('preserves native recovery when existing product history has a resume token', async () => {
-  dbh.db
-    .update(agentSessionMessageTable)
-    .set({ runtimeResumeToken: 'missing-native-store' })
-    .where(eq(agentSessionMessageTable.id, head))
-    .run()
+  const ctx = preparePiBranch('session', head, 'missing-native-store')
+  dbh.db.update(agentSessionMessageTable).set({ contextId: ctx.id }).where(eq(agentSessionMessageTable.id, head)).run()
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   expect(await readSessionHistory('session', current.id)).toBeUndefined()
 })
@@ -356,8 +348,8 @@ it.each(['pi', 'pi-durable', 'claude-code'] as const)(
     const selected = prepare(head)
     const other = prepare(sibling)
     expect(selected.id).not.toBe(other.id)
-    expect(selected.anchorMessageId).toBe(head)
-    expect(other.anchorMessageId).toBe(sibling)
+    expect(selected.handoffCutoffMessageId).toBe(head)
+    expect(other.handoffCutoffMessageId).toBe(sibling)
     expect(prepare(head).id).toBe(selected.id)
     expect(prepare(sibling).id).toBe(other.id)
     const historical = dbh.db

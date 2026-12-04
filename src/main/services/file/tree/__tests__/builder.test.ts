@@ -127,20 +127,23 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — initial scan', () =>
     }
   })
 
-  it('respectGitignore=false disables both .gitignore parsing and the .git carve-out', async () => {
-    // The Notes data dir opts out of gitignore semantics — surface everything.
-    await writeFile(path.join(tmp, '.gitignore'), 'secret.md\n')
-    await writeFile(path.join(tmp, 'visible.md'), 'ok')
-    await writeFile(path.join(tmp, 'secret.md'), 'shh')
+  it.each([false, true])(
+    'applies respectGitignore=%s on the initial scan of a Git notebook',
+    async (respectGitignore) => {
+      await mkdir(path.join(tmp, '.git'))
+      await writeFile(path.join(tmp, '.gitignore'), 'draft.md\n')
+      await writeFile(path.join(tmp, 'visible.md'), 'ok')
+      await writeFile(path.join(tmp, 'draft.md'), 'meeting notes')
 
-    const builder = await createDirectoryTree(tmp, { respectGitignore: false })
-    try {
-      expect(builder.root.hasChild('visible.md')).toBe(true)
-      expect(builder.root.hasChild('secret.md')).toBe(true)
-    } finally {
-      await builder.disposeAsync()
+      const builder = await createDirectoryTree(tmp, { respectGitignore })
+      try {
+        expect(builder.root.hasChild('visible.md')).toBe(true)
+        expect(builder.root.hasChild('draft.md')).toBe(!respectGitignore)
+      } finally {
+        await builder.disposeAsync()
+      }
     }
-  })
+  )
 })
 
 describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', () => {

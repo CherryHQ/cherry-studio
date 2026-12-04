@@ -19,6 +19,7 @@ renderer-side transport that connects to them.
 |---|---|
 | [Core Architecture](./core-architecture.md) | End-to-end call flow: `ai.stream.open` IpcApi route → context provider → AiStreamManager → runtime → broadcast / persist |
 | [Stream Manager](./stream-manager.md) | Active-stream registry, listeners, reconnect, abort, queue/yield/continuation steering, persistence backends |
+| [Agent Session Architecture](./agent-session-architecture.md) | Product vs. Harness Thread ownership, SQLite schema, boundary enforcement, transition policy, handoff, and scoped autoGC |
 | [Agent Session Runtime](./agent-session-runtime.md) | Agent-session host/driver split, follow-up admission, resume persistence, and the registered Claude Code, Pi and Pi Durable drivers |
 | [Local Agent Runtime](./local-agent-runtime.md) | Installed CLI discovery, ACP and native connections, model ownership, and compatibility |
 | [Agent Session Fork](./agent-session-fork.md) | Native fork behavior, service ownership, opaque checkpoints, workspace handling, publication, and recovery |
@@ -73,10 +74,17 @@ src/main/ai/
 ├── runtime/                      ← AI execution backends + agent-session runtime registry
 │   ├── aiSdk/                    ← Agent class, loop, observers, params/features
 │   ├── claudeCode/               ← Claude Code driver, warm query, SDK adapter
-│   ├── pi/                       ← Pi runtime connection and shared behavior host
-│   └── piDurable/                ← Durable native storage, execution and child projection wiring
-├── agentSession/                 ← agent-session topic host
-│   └── AgentSessionRuntimeService.ts
+│   ├── pi/                       ← Pi runtime shim (retired) and history migration helper
+│   ├── piDurable/                ← Durable native storage, execution and child projection wiring
+│   ├── registerDrivers.ts        ← driver registration and lazy Claude Code wrapper + scoped GC
+│   └── verifiedStorageUnlink.ts  ← capability-gated native storage unlinking
+├── agentSession/                 ← agent-session topic host and thread-ownership model
+│   ├── AgentSessionRuntimeService.ts
+│   ├── threadOwnership.ts        ← branded IDs, narrowed HarnessContext state, pure transition policy
+│   ├── sessionHistory.ts         ← clamped pre-admission reference-history handoff reader
+│   ├── nativeSubmission.ts       ← input-to-context admission and outcome state transitions
+│   ├── fork/                     ← independent fork publication & edit/fork action resolution
+│   └── persistence/              ← AgentSessionMessageBackend (reply + checkpoint writes)
 ├── agents/                       ← AgentLifecycleService, AgentJobsService, runAgentTask, prompt, heartbeat, builtin/
 ├── channels/                     ← ChannelManager + IM adapters (discord/feishu/qq/slack/telegram/wechat/wecom) + security/
 ├── streamManager/                ← AiStreamManager + listeners + persistence backends

@@ -84,12 +84,15 @@ are preserved.
 - The local settings and login commands encrypt credential environment values
   before writing them. Agent DataApi reads expose ordinary overrides. Saving a
   model or other binding policy uses the existing Agent DataApi.
-- A session context keeps the provider through its backend. A new context uses
-  the current Agent binding. Changing the launch target creates a new provider.
-  Signing in updates the existing provider. Resuming an existing context uses the
-  current credentials of its original provider. If the adapter confirms that the
-  native thread cannot be restored, the next message continues in a replacement
-  thread with reference history from the selected Cherry conversation branch.
+- A session context records its provider directly in `agent_session_context.local_provider_id`.
+  A new context uses the current Agent binding. Changing the launch target creates a new
+  provider, and switching a Session's provider binding or Agent runtime opens a fresh context
+  on the next turn with reference-history handoff (`handoff_cutoff_message_id`) from the
+  selected branch, superseding the prior context once confirmed. Signing in updates the
+  existing provider. Resuming an unchanged active context uses the current credentials of
+  its provider. If the adapter confirms that the native thread cannot be restored, the next
+  message continues in a replacement thread with reference history from the selected Cherry
+  conversation branch.
 - `AgentSessionRuntimeService` owns scheduling, approvals, persistence and disposal.
   Session opening, connection checks and model discovery use the same adapter
   table in `LocalRuntimeDriver`. The table loads the ACP, Cursor, Claude Code or
@@ -100,7 +103,10 @@ are preserved.
   its production connection in the background once its workspace is known. Read-only
   history uses Cherry’s saved messages. The permission menu displays connection status
   until the formal connection reports its choices. A send or command request joins
-  the same opening or restore.
+  the same opening or restore. Activation reads the command catalog from that
+  connection, and retiring the connection drops its cached command descriptions.
+  The active view also refreshes Claude and Codex command catalogs through the
+  session connection. Codex re-reads Skill metadata when the view becomes active.
   After the last interactive view leaves, a resumable idle connection is eligible for
   the normal idle timeout. Active execution retains its connection.
 - CLI-backed adapters share executable and environment resolution in `runtime/cli`.
@@ -172,10 +178,49 @@ order of its private turn events and standard ACP content.
 Composer holds unsent drafts and sends native follow-ups directly when the current
 connection offers a durable queue.
 
-The Composer routes `/compact` to the connected runtime's standalone compaction
-operation when available. Claude, built-in Pi and Pi Durable also accept instructions.
-The operation reserves the session until it receives a matching native outcome.
-Successful compaction refreshes context usage without creating a chat input.
+The Composer checks the active runtime's slash-command catalog before sending.
+Codex can execute a control or open a native turn. Claude and ACP can receive
+commands through native input. Cherry stores replies that arrive through the
+runtime turn and omits the original command from conversation messages and input recall.
+Planning requests written as `/plan` followed by a task use ordinary message admission.
+When available, `/compact` uses standalone native compaction and refreshes context
+usage after the matching receipt. Claude, built-in Pi and Pi Durable accept compaction instructions.
+ACP sessions can report a completed compaction during an ordinary turn or a catalog command,
+including when the runtime sends completion without a progress update. Cherry renders the resulting
+marker in the timeline.
+Hover or focus a timeline marker that carries a retained summary to open its Markdown preview.
+Claude Code reads the summary associated with its native boundary. Cursor supplies the summary through
+its SDK. The bundled Pi ACP bridge forwards the native summary as an ACP compaction update.
+Other ACP peers supply the preview through compaction updates or summary chunks, including during
+a native compact command. A receipt with no user-displayable summary produces only a marker.
+Each local preset and built-in runtime declares its `compactionSummary` capability. An
+`available` runtime has a known summary source. An `if-reported` runtime, including a custom
+ACP executable, depends on the peer's updates. An `unavailable` runtime has no readable
+summary source. The active session publishes this declaration independently of its compact
+control. A timeline preview uses the text retained on that specific marker.
+Antigravity routes bare `/compact` through this path. It confirms completion through an ACP update
+or a matching new checkpoint in the local CLI's default native conversation store. It shows the
+timeline marker without token savings when the runtime has not reported the compressed context size.
+An Antigravity command with follow-up text goes through the ordinary message path.
+
+The Composer inserts Skills as tokens and admits them as ordinary user messages.
+Each harness identifies its Skills using its native catalog, using fields such as
+ACP metadata or a reserved invocation prefix. Codex turns the invocation into
+a structured Skill input. ZCode recognizes the published `$<name>` as a Skill and sends `/$<name>` over ACP.
+The ACP command format also permits entries without a type.
+Every local preset declares where its Skill identity comes from and how it is invoked.
+When a preset cannot confirm Skill identity, its ACP commands use ordinary command handling.
+Grok Build distinguishes Skills and workflows using different ACP metadata.
+OpenCode and Amp offer namespaced selections from their native Skill catalogs.
+Cherry requests the selected Skill by name through the runtime's own Skill tool.
+
+For Cursor, Cherry completes `/skill:<name>` from `.cursor/skills` and
+`.agents/skills` in the workspace and user home. On send, Cherry resolves the
+current descriptor and asks the Cursor SDK agent to read it using its existing
+tool permissions. ACP sessions get Skill commands from the harness catalog.
+Antigravity advertises Skills and controls with the same slash syntax. Its adapter keeps
+known controls on the command route and sends other advertised invocations as ordinary user
+messages. Antigravity receives the original invocation and expands its Skills natively.
 
 ### Models and configuration
 
@@ -289,6 +334,11 @@ the running service in a separate action. External services are open-only.
   session for ACP, released when the process exits. Only an explicitly chosen
   agent preset is written to `settings.yaml`. A gateway model needs the default
   ACP profile. Direct provider selections still write the DSH home.
+- The ACP overlay includes the available gateway model catalog so an existing
+  session can resolve its previous model during resume. Selecting a model
+  already advertised by the connected process applies it through ACP between
+  turns, alongside the session credential's model authorization. A model
+  outside that catalog requires a fresh launch.
 
 ## Installation and connection
 
@@ -442,7 +492,7 @@ A standard ACP probe can associate `thought_level` with the reported current
 model. Pi ACP's legacy thinking modes follow the same rule.
 
 Ordinary ACP conversations need a live connection to discover permission choices.
-The permission menu, Plan Only, and Shift+Tab save the same Agent configuration
+The permission menu, Plan Mode, and Shift+Tab save the same Agent configuration
 field, `permission_mode`. A session maps that setting to its own supported native
 choices before it admits a new turn. When several native choices map to one level,
 the first advertised match represents that level. Idle connections apply changes
@@ -493,13 +543,14 @@ while the Agent configuration or the live session requires Plan mode.
   skips Cherry's delegated file and terminal confirmations. Native restrictions,
   read-only mode, structured questions and unattended execution keep their own policies.
   When an ACP harness exposes a verified Plan and a default working mode,
-  Plan Only in the input quick panel and Shift+Tab switch between native Plan and the working mode.
+  Plan Mode in the input quick panel and Shift+Tab switch between native Plan and the working mode.
 - Copilot exposes separate workflow and approval controls. The permission menu
-  changes `allow_all`, and Plan Only changes the workflow. Junie exposes
+  changes `allow_all`, and Plan Mode changes the workflow. Junie exposes
   `brave_mode` and a separate workflow. Kiro maps Supervised to the default
   permission level and Autopilot to Auto. Cline exposes a session boolean for tool
   auto-approval alongside Act and Plan. Antigravity uses the approval choices
-  advertised by the active session. MiniMax's process-scoped
+  advertised by the active session. When Plan Mode is available, its native `/plan`
+  command remains available through typed completion. MiniMax's process-scoped
   `permissionMode` setter writes CLI configuration. Cherry excludes that setter
   from session controls and retains the native legacy Plan selector.
   Antigravity, Grok Build, and Oh My Pi expose launch-time bypass through the same menu.

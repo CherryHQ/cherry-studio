@@ -22,7 +22,9 @@ import { type OrderEndpoints, OrderRequestSchema } from './_endpointHelpers'
  */
 export const CreateTopicSchema = TopicSchema.pick({
   name: true,
-  assistantId: true
+  assistantId: true,
+  createdAt: true,
+  lastActivityAt: true
 }).partial()
 export type CreateTopicDto = z.infer<typeof CreateTopicSchema>
 

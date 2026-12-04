@@ -1,4 +1,4 @@
-import type { AgentSessionCheckpoints, AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import type { AgentSessionProjectionState, AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { projectMessagePartForRenderer } from '@main/utils/messageOutputProjection'
@@ -7,7 +7,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { DeferredToolResultRef } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
-export type Composition = NonNullable<NonNullable<AgentSessionCheckpoints['child']>['composition']>
+export type Composition = NonNullable<NonNullable<AgentSessionProjectionState['child']>['composition']>
 export type ProjectedArchiveRow = { source: CherryUIMessage; view: CherryUIMessage }
 
 export function savedMessages(sessionId: string): CherryUIMessage[] {
@@ -18,10 +18,10 @@ export function savedChildView(
   context: AgentSessionContextRow,
   saved: readonly CherryUIMessage[] = savedMessages(context.sessionId)
 ): AgentChildView {
-  const groups = context.checkpointMapping?.child?.composition
+  const groups = context.projectionState?.child?.composition
   const composition: Composition = {}
   if (groups) for (const row of saved) if (groups[row.id]) composition[row.id] = groups[row.id]
-  return archiveView(context, saved, composition, false, context.checkpointMapping?.child?.gap)
+  return archiveView(context, saved, composition, false, context.projectionState?.child?.gap)
 }
 
 function archiveView(

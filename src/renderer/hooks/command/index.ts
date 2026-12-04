@@ -15,6 +15,7 @@ export type {
   CommandSharedPreferences
 } from './useCommandRuntime'
 export {
+  CommandMenuPresentationModeContext,
   CommandRuntimeContext,
   CommandSharedPreferencesContext,
   useCommandHandler,

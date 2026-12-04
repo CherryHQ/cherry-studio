@@ -235,10 +235,11 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       </button>
     ),
     SelectTrigger: (
-      props: React.ButtonHTMLAttributes<HTMLButtonElement> & { selectedValue?: string; size?: string }
+      props: React.ButtonHTMLAttributes<HTMLButtonElement> & { selectedValue?: string; size?: string; variant?: string }
     ) => {
-      const { children, selectedValue, size, ...buttonProps } = props
+      const { children, selectedValue, size, variant, ...buttonProps } = props
       void size
+      void variant
 
       return (
         <button type="button" {...buttonProps} disabled={selectMockState.disabled}>

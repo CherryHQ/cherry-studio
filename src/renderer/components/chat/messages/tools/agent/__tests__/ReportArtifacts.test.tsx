@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import enUs from '@renderer/i18n/locales/en-us.json'
+import { ipcApi } from '@renderer/ipc'
 import { setInlineFilePathHomePath } from '@renderer/utils/filePath'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 
@@ -43,6 +44,8 @@ const { externalOpenTargets, mockOpenTarget, mockUseExternalOpenTargets } = vi.h
     )
   }
 })
+
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn().mockResolvedValue(undefined) } }))
 
 vi.mock('@renderer/hooks/useExternalOpenTargets', () => ({
   useExternalOpenTargets: mockUseExternalOpenTargets
@@ -341,6 +344,36 @@ describe('MessageReportArtifacts', () => {
     })
   })
 
+  it('reveals an artifact while the external application list is still loading', async () => {
+    const user = userEvent.setup()
+    await mockUseExternalOpenTargets.withImplementation(
+      () => ({ data: undefined, error: undefined, targets: [], openTarget: mockOpenTarget }),
+      async () => {
+        renderWithProvider(
+          <MessageReportArtifacts
+            toolResponses={[
+              {
+                id: 'tool-call-1',
+                toolCallId: 'tool-call-1',
+                tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
+                status: 'done',
+                arguments: { artifacts: [{ path: '/workspace/report.md' }] }
+              }
+            ]}
+          />
+        )
+        await user.click(screen.getByRole('button', { name: 'Open with report.md' }))
+        await user.click(await screen.findByRole('menuitem', { name: 'Finder' }))
+        await waitFor(() => {
+          expect(ipcApi.request).toHaveBeenCalledWith('file.show_in_folder', {
+            kind: 'path',
+            path: '/workspace/report.md'
+          })
+        })
+      }
+    )
+  })
+
   it('runs artifact actions from the right-click context menu', async () => {
     const user = userEvent.setup()
     const copyText = vi.fn().mockResolvedValue(undefined)
@@ -377,7 +410,10 @@ describe('MessageReportArtifacts', () => {
 
     await waitFor(() => {
       expect(mockOpenTarget).toHaveBeenCalledWith('/workspace/dist/report.md', externalOpenTargets[0])
-      expect(mockOpenTarget).toHaveBeenCalledWith('/workspace/dist/report.md', externalOpenTargets[1])
+      expect(ipcApi.request).toHaveBeenCalledWith('file.show_in_folder', {
+        kind: 'path',
+        path: '/workspace/dist/report.md'
+      })
       expect(copyText).toHaveBeenCalledWith('/workspace/dist/report.md', { successMessage: 'Copied' })
     })
   })

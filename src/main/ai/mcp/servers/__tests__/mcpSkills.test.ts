@@ -7,13 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import {
-  callKeyOf,
-  createFakeHarness,
-  createScriptedHost,
-  install,
-  type GateHandlers
-} from '@cherrystudio/agent-behavior'
+import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behavior'
+import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentService } from '@data/services/AgentService'

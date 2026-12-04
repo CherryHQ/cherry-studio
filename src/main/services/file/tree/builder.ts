@@ -233,6 +233,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
         recursive: true,
         maxDepth: this.options.maxDepth,
         includeHidden: this.options.includeHidden,
+        respectGitignore: this.options.respectGitignore,
         includeFiles: true,
         includeDirectories: true,
         maxEntries: Number.MAX_SAFE_INTEGER

@@ -2,7 +2,7 @@
 
 本页数据来自 Cherry Studio 内置模型目录（[provider-registry](https://github.com/CherryHQ/cherry-studio/tree/main/packages/provider-registry)），随应用仓库自动同步；信息仅供参考，实际上下文长度、能力与价格请以模型服务商为准。表中 `-` 表示数据源未提供该字段。
 
-> **数据更新时间**: 2026-11-27 17:59:10 UTC / 2026-11-28 01:59:10 CST (北京时间)（数据版本 `36cb08a3f0bb47ba`）
+> **数据更新时间**: 2026-11-30 21:01:11 UTC / 2026-12-01 05:01:11 CST (北京时间)（数据版本 `dc37b4aaa96df773`）
 
 ## 分类目录
 

@@ -692,6 +692,7 @@ describe('CodeCliService', () => {
   // AppleScript). It must be single-quoted so a path with spaces / $() / backticks can't inject.
   // Skipped on win32: `process.platform` is pinned to darwin below, but `node:path` still follows
   // the host, so the assembled command mixes `\` separators and `;` PATH delimiters into sh syntax.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture exercises POSIX shell quoting.
   describe.skipIf(process.platform === 'win32')('run (launch command shell-quotes the directory)', () => {
     const originalPlatform = process.platform
 
@@ -750,6 +751,7 @@ describe('CodeCliService', () => {
       expect(script).toContain("cd '/projects/中文 folder'")
     })
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture exercises POSIX shell quoting.
     it.skipIf(process.platform === 'win32')(
       'passes terminal arguments verbatim without letting them run shell syntax',
       async () => {

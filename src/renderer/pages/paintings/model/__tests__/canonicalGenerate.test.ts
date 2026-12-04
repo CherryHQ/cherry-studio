@@ -333,19 +333,19 @@ describe('Seedream 5.5 request contract', () => {
       size: '1024x1024',
       outputFormat: 'jpeg',
       background: 'auto',
-      addWatermark: true
+      addWatermark: false
     })
   })
-  it('actually transmits target defaults and preserves explicit false', async () => {
+  it('actually transmits target defaults and preserves explicit true', async () => {
     await canonicalGenerate(makeInput({}, target))
     expect(lastGenerateCall().paramValues).toEqual({
       imageResolution: '1K',
       outputFormat: 'jpeg',
       background: 'auto',
-      addWatermark: true
+      addWatermark: false
     })
-    await canonicalGenerate(makeInput({ addWatermark: false }, target))
-    expect(lastGenerateCall().paramValues.addWatermark).toBe(false)
+    await canonicalGenerate(makeInput({ addWatermark: true }, target))
+    expect(lastGenerateCall().paramValues.addWatermark).toBe(true)
   })
   it.each([
     [{ size: '2150x2160' }, 'paintings.seedream.invalid_size'],

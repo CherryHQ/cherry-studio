@@ -182,7 +182,7 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
   const isBatchActionDisabled = selectedItems.length === 0 || isLoading || Boolean(error) || isSectionBusy
 
   const batchToolbar = (
-    <div className="flex min-h-8 flex-wrap items-center justify-between gap-3 py-2">
+    <div className="flex min-h-8 flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-2">
         <Checkbox
           checked={selectedItems.length === 0 ? false : selectedItems.length === items.length ? true : 'indeterminate'}
@@ -191,7 +191,7 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
           onCheckedChange={(checked) => setSelectedIds(checked === true ? new Set(itemIds) : new Set())}
         />
         {!isLoading && !error && selectedItems.length > 0 && (
-          <span className="text-muted-foreground text-sm">
+          <span className="text-sm text-muted-foreground">
             {t('settings.data.trash.selection.count', { count: selectedItems.length })}
           </span>
         )}
@@ -222,7 +222,7 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
       {isBatchMode && (batchToolbarContainer ? createPortal(batchToolbar, batchToolbarContainer) : batchToolbar)}
       {isLoading ? (
         <div className="flex min-h-16 items-center justify-center">
-          <Loader size={16} className="text-muted-foreground animate-spin" />
+          <Loader size={16} className="animate-spin text-muted-foreground" />
         </div>
       ) : error ? (
         <div className="flex items-center gap-2">
@@ -275,7 +275,7 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
               <Button variant="ghost" size="sm" disabled={!pagination.hasPrev} onClick={pagination.onPrevPage}>
                 {t('settings.data.trash.page_prev')}
               </Button>
-              <span className="text-muted-foreground text-xs">
+              <span className="text-xs text-muted-foreground">
                 {pagination.page}/{Math.max(pagination.totalPages, pagination.page)}
               </span>
               <Button variant="ghost" size="sm" disabled={!pagination.hasNext} onClick={pagination.onNextPage}>

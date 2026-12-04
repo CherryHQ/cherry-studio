@@ -116,7 +116,7 @@ describe('trashPurgeJobHandler', () => {
       const ids = agentSessionService.listExpiredTrashIds(cutoffMs, limit)
       const purgedIds = dbh.db.transaction((tx) => agentSessionService.purgeExpiredByIdsTx(tx, ids, cutoffMs))
       agentSessionService.notifyPurged(purgedIds)
-      return { purgedIds, hasMore: ids.length === limit }
+      return { purgedIds, hasMore: ids.length === limit, deferredWorkspacePaths: [] }
     })
     fileManagerMock.runSweep.mockClear()
     fileManagerMock.runSweep.mockImplementation(async () => ({
@@ -536,8 +536,8 @@ describe('trashPurgeJobHandler', () => {
   it('continues Session pagination when a full candidate page purges fewer rows', async () => {
     const firstPage = Array.from({ length: 499 }, (_, index) => `session-first-${index}`)
     agentSessionDeliveryServiceMock.purgeExpiredSessions
-      .mockResolvedValueOnce({ purgedIds: firstPage, hasMore: true })
-      .mockResolvedValueOnce({ purgedIds: ['session-tail'], hasMore: false })
+      .mockResolvedValueOnce({ purgedIds: firstPage, hasMore: true, deferredWorkspacePaths: [] })
+      .mockResolvedValueOnce({ purgedIds: ['session-tail'], hasMore: false, deferredWorkspacePaths: [] })
 
     const result = await trashPurgeJobHandler.execute(makeCtx({}))
 
@@ -594,6 +594,36 @@ describe('trashPurgeJobHandler', () => {
     expect(fileManagerMock.runSweep).toHaveBeenCalledTimes(1)
   })
 
+  it('refuses an unbounded manual purge when its saved job cannot be found', async () => {
+    await dbh.db.insert(topicTable).values({ id: 'keep-trash', name: 'keep', orderKey: 'a0', deletedAt: OLD })
+    const ctx = makeCtx({ emptyAll: true })
+    ctx.jobId = 'missing-job-id'
+
+    await expect(trashPurgeJobHandler.execute(ctx)).rejects.toThrow('Missing Empty Archive job')
+    expect(allIds(dbh.db.select({ id: topicTable.id }).from(topicTable).all())).toEqual(['keep-trash'])
+  })
+
+  it('emptyAll with a persisted cutoff spares rows trashed after the confirmation', async () => {
+    // The replay contract: a manual empty-all interrupted and retried after a
+    // restart must delete only what was in the Bin at confirmation time — rows
+    // trashed later require a fresh confirmation.
+    MockMainPreferenceServiceUtils.setPreferenceValue('data.trash.retention_days', 0)
+    const confirmedAt = Date.now() - 60_000
+    await dbh.db.insert(topicTable).values([
+      { id: 'topic-before-confirm', name: 'old trash', orderKey: 'a0', deletedAt: confirmedAt - 1000 },
+      { id: 'topic-after-confirm', name: 'trashed after relaunch', orderKey: 'a1', deletedAt: confirmedAt + 1000 },
+      { id: 'topic-active', name: 'active', orderKey: 'a2' }
+    ])
+
+    const result = await trashPurgeJobHandler.execute(makeCtx({ emptyAll: true }, confirmedAt))
+
+    expect(result).toMatchObject({ skipped: false, purged: expect.objectContaining({ topic: 1 }) })
+    expect(allIds(dbh.db.select({ id: topicTable.id }).from(topicTable).all()).sort()).toEqual([
+      'topic-active',
+      'topic-after-confirm'
+    ])
+  })
+
   it('emptyAll keeps referenced trashed files and reports how many remain', async () => {
     const held = '019606a0-0000-7000-8000-00000000dd01'
     const free = '019606a0-0000-7000-8000-00000000dd02'
@@ -628,6 +658,21 @@ describe('trashPurgeJobHandler', () => {
       retainedReferencedFileCount: 1
     })
     expect(allIds(dbh.db.select({ id: fileEntryTable.id }).from(fileEntryTable).all()).sort()).toEqual([held, later])
+  })
+
+  it('reports reclaimed: false when session purge defers workspace cleanup', async () => {
+    agentSessionDeliveryServiceMock.purgeExpiredSessions.mockResolvedValueOnce({
+      purgedIds: ['session-1'],
+      hasMore: false,
+      deferredWorkspacePaths: ['/mock/workspaces/session-1']
+    })
+
+    const result = await trashPurgeJobHandler.execute(makeCtx({}))
+
+    expect(result).toMatchObject({
+      purged: expect.objectContaining({ session: 1 }),
+      reclaimed: false
+    })
   })
 
   it('does not report reclamation complete when entry cleanup still has pending work', async () => {

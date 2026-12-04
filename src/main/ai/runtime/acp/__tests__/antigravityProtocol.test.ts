@@ -1,11 +1,49 @@
-import { describe, expect, it } from 'vitest'
+import { fileURLToPath } from 'node:url'
+
+import { describe, expect, it, vi } from 'vitest'
 
 import { mapAcpPermissionOptions } from '@cherrystudio/agent-runtime-acp/v1'
 import { antigravityPreset } from '@cherrystudio/agent-runtime-antigravity-acp'
 
+import { readAntigravityCheckpoint } from '../antigravityCheckpoint'
+
 const { describePermissionOption, permissionQuestion } = antigravityPreset.protocol
 
 describe('antigravityProtocol', () => {
+  it('waits for a recognized terminal receipt after an unknown compaction status', async () => {
+    const session = antigravityPreset.protocol.bind!({
+      agent: { request: vi.fn().mockResolvedValue({ stopReason: 'end_turn' }) },
+      agentCapabilities: undefined,
+      sessionId: 'session',
+      currentModel: () => undefined
+    })
+    session.observeUpdate!({
+      sessionUpdate: 'available_commands_update',
+      availableCommands: [{ name: 'compact', description: 'Compact context' }]
+    })
+    const compacted = session.compact!()
+    session.observeUpdate!({ sessionUpdate: 'compaction_update', compactionId: 'compact-1', status: 'queued' })
+    session.observeUpdate!({
+      sessionUpdate: 'compaction_update',
+      compactionId: 'compact-1',
+      status: 'completed',
+      summary: [{ type: 'text', text: 'Continuation summary.' }]
+    })
+
+    await expect(compacted).resolves.toEqual({ status: 'confirmed', value: { summary: 'Continuation summary.' } })
+  })
+
+  it('attributes a native checkpoint only to the new bare /compact in the matching conversation', () => {
+    // Uses the Antigravity 1.5 SQLite schema and synthetic conversation payloads.
+    const filename = fileURLToPath(new URL('../../__tests__/fixtures/antigravity-checkpoint.sqlite', import.meta.url))
+    const sessionId = 'a1234261-e89b-12d3-a456-426614174000'
+    expect(readAntigravityCheckpoint(filename, sessionId)).toEqual({ index: 5 })
+    expect(readAntigravityCheckpoint(filename, sessionId, 1)).toEqual({ index: 3, summary: 'Continuation fixture.' })
+    expect(readAntigravityCheckpoint(filename, sessionId, 3)).toBeUndefined()
+    expect(readAntigravityCheckpoint(filename, sessionId, 5)).toBeUndefined()
+    expect(readAntigravityCheckpoint(filename, 'another-session', 1)).toBeUndefined()
+  })
+
   it('keeps Antigravity always approval scoped to the current session', () => {
     const withWarning = mapAcpPermissionOptions(
       [

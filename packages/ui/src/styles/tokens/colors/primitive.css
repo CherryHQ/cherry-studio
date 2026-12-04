@@ -294,16 +294,16 @@
   --cs-black: oklch(0 0 0);
   --cs-white: oklch(1 0 0);
 
-  /* Brand (Cherry Studio 品牌专属色) */
-  --cs-brand-50: oklch(0.98 0.015 152);
-  --cs-brand-100: oklch(0.96 0.034 151);
-  --cs-brand-200: oklch(0.91 0.073 151);
-  --cs-brand-300: oklch(0.85 0.13 149);
-  --cs-brand-400: oklch(0.81 0.173 148);
-  --cs-brand-500: oklch(0.77 0.208 146);
-  --cs-brand-600: oklch(0.67 0.192 146);
-  --cs-brand-700: oklch(0.56 0.156 146);
-  --cs-brand-800: oklch(0.43 0.117 146);
-  --cs-brand-900: oklch(0.3 0.075 147);
-  --cs-brand-950: oklch(0.22 0.051 148);
+  /* Brand (Cherry Studio 品牌专属色 · Muted Cherry) */
+  --cs-brand-50: oklch(0.972 0.012 11);
+  --cs-brand-100: oklch(0.935 0.028 11);
+  --cs-brand-200: oklch(0.865 0.056 11);
+  --cs-brand-300: oklch(0.765 0.095 11);
+  --cs-brand-400: oklch(0.652 0.128 11);
+  --cs-brand-500: oklch(0.543 0.139 11);
+  --cs-brand-600: oklch(0.468 0.129 11);
+  --cs-brand-700: oklch(0.398 0.11 11);
+  --cs-brand-800: oklch(0.332 0.088 11);
+  --cs-brand-900: oklch(0.272 0.068 11);
+  --cs-brand-950: oklch(0.205 0.048 11);
 }

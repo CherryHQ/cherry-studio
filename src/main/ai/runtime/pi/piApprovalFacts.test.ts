@@ -5,13 +5,8 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import {
-  callKeyOf,
-  createFakeHarness,
-  createScriptedHost,
-  install,
-  type GateHandlers
-} from '@cherrystudio/agent-behavior'
+import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behavior'
+import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import type { JsonValue } from '@cherrystudio/agent-runtime'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
@@ -276,7 +271,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
   })
 
   it('preserves PowerShell arguments instead of applying the bash rewrite', async () => {
-    mocks.rtkRewrite.mockResolvedValue({ command: 'rtk Get-Location', approvalRequired: false })
+    mocks.rtkRewrite.mockResolvedValue('rtk Get-Location')
     const { handler, emitted } = buildGate()
     const pending = handler(toolEvent('powershell', { command: 'Get-Location' }), extCtx)
     await flush()
@@ -589,7 +584,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     })
 
     it('asks before running a destructive command that rtk rewrote', async () => {
-      mocks.rtkRewrite.mockResolvedValueOnce({ command: 'rtk git push --force', approvalRequired: false })
+      mocks.rtkRewrite.mockResolvedValueOnce('rtk git push --force')
       const { handler, emitted } = buildAutoGate()
       void handler(toolEvent('bash', { command: 'git push --force' }), extCtx)
       await flush()
@@ -687,7 +682,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
   )
 
   it('rtk-rewrites the bash command in place before gating', async () => {
-    mocks.rtkRewrite.mockResolvedValueOnce({ command: 'rtk-rewritten', approvalRequired: false })
+    mocks.rtkRewrite.mockResolvedValueOnce('rtk-rewritten')
     const { handler, emitted } = buildGate()
     const event = toolEvent('bash', { command: 'ls' })
     const pending = handler(event, extCtx)
@@ -697,52 +692,6 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     await pending
     expect(event.input.command).toBe('rtk-rewritten')
   })
-
-  it.each([
-    { mode: 'acceptEdits', command: 'git status', approved: true },
-    { mode: 'acceptEdits', command: 'rtk git status', approved: true },
-    { mode: 'auto', command: 'git status', approved: true },
-    { mode: 'auto', command: 'rtk git status', approved: false },
-    { mode: 'bypassPermissions', command: 'git status', approved: true },
-    { mode: 'bypassPermissions', command: 'rtk git status', approved: true }
-  ] as const)(
-    'waits for RTK Ask rewrite approval in $mode (command=$command, approved=$approved)',
-    async ({ mode, command, approved }) => {
-      mocks.rtkRewrite.mockResolvedValue({ command: 'rtk git status', approvalRequired: true })
-      const { handler, emitted } = buildGate({ getPermissionMode: () => mode, autoApprovedTools: new Set(['bash']) })
-      const event = toolEvent('bash', { command })
-      const pending = handler(event, extCtx)
-
-      await flush()
-      expect(event.input.command).toBe(command)
-      expect(emitted[0].request.input).toEqual({ command: 'rtk git status' })
-      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved })
-      if (approved) {
-        await expect(pending).resolves.toBeUndefined()
-        expect(event.input.command).toBe('rtk git status')
-      } else {
-        await expect(pending).resolves.toMatchObject({ block: true })
-        expect(event.input.command).toBe(command)
-      }
-    }
-  )
-
-  it.each(['acceptEdits', 'auto', 'bypassPermissions'] as const)(
-    'blocks an unchanged RTK Ask command when unattended in %s',
-    async (mode) => {
-      mocks.rtkRewrite.mockResolvedValueOnce({ command: 'rtk git status', approvalRequired: true })
-      const { handler, emitted } = buildGate({
-        getPermissionMode: () => mode,
-        getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }),
-        autoApprovedTools: new Set(['bash'])
-      })
-      const event = toolEvent('bash', { command: 'rtk git status' })
-
-      await expect(handler(event, extCtx)).resolves.toMatchObject({ block: true })
-      expect(emitted).toHaveLength(0)
-      expect(event.input.command).toBe('rtk git status')
-    }
-  )
 
   it('blocks without emitting an approval card when the signal is already aborted', async () => {
     const controller = new AbortController()

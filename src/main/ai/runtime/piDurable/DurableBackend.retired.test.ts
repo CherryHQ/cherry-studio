@@ -336,7 +336,7 @@ describe('DurableBackend retired resource reclamation', () => {
     return messages.saveMessage({
       sessionId,
       nativeContextId: current.connection.contextId,
-      runtimeResumeToken: current.connection['handle']!.thread.id,
+      nativeThreadId: current.connection['handle']!.thread.id,
       runtimeAnchor: complete.forkAnchor,
       message: { id: uuid(), role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'done' }] } }
     })
@@ -355,7 +355,7 @@ describe('DurableBackend retired resource reclamation', () => {
     const siblingInput: AgentRuntimeConnectInput = { ...input, sessionId: siblingId }
     const sibling = await connectFor(siblingInput)
     const primaryContext = contexts.context(primary.connection.contextId!)
-    const owner = backendOf(primaryContext.backendId)
+    const owner = backendOf(primaryContext.durableStoreId!)
     return { primaryId, primary, siblingId, siblingInput, sibling, owner, primaryContext }
   }
 
@@ -471,7 +471,7 @@ describe('DurableBackend retired resource reclamation', () => {
     const childContext = contexts.children(primary.connection.contextId!)[0]
     const childConvId = Number(childContext.nativeThreadId!) as ConversationId
     const owner = backendOf(
-      primary.connection.contextId ? contexts.context(primary.connection.contextId).backendId : ''
+      primary.connection.contextId ? contexts.context(primary.connection.contextId).durableStoreId! : ''
     )
 
     // Wait for child to be completely idle before creating grandchild under child.

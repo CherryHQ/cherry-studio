@@ -41,7 +41,8 @@ export async function installBinaryAgent(
   executable: string,
   recipe: Extract<CliInstallPlan, { manager: 'binary' }>,
   signal: AbortSignal,
-  expectedPath?: string
+  expectedPath?: string,
+  verify?: (executablePath: string) => Promise<void>
 ): Promise<string> {
   const previous = expectedPath ? await getBinaryAgentInstallation(executable, expectedPath) : undefined
   if (expectedPath && !previous) throw new Error('This binary installation cannot be upgraded automatically')
@@ -141,6 +142,8 @@ export async function installBinaryAgent(
     if (!(await fs.stat(command)).isFile()) throw new Error('Agent executable is missing from archive')
     await fs.chmod(command, 0o755)
     await fs.rm(archive)
+    if (verify) await verify(command)
+    signal.throwIfAborted()
     await fs.mkdir(bin, { recursive: true })
     const entry = systemAgentEntry(executable)
     // Keep retired resources for running terminals; explicit uninstall reclaims proven bundles.

@@ -6,6 +6,7 @@ import type { AiUsageRecordTimelineBucket } from '@shared/data/api/schemas/aiUsa
 import {
   buildChartSeries,
   getTimelinePoints,
+  getWindowRange,
   rangeFromPeriodKey,
   selectCostTotal,
   toPeriodKey,
@@ -30,6 +31,20 @@ function bucket(date: string, totalTokens: number, overrides: Partial<AiUsageRec
 }
 
 const getTokens = (value: AiUsageRecordTimelineBucket) => value.totalTokens
+
+describe('getWindowRange', () => {
+  it('includes the whole first day when the current day starts after a midnight DST gap', () => {
+    // September 7, 2025 starts at 01:00 in America/Santiago.
+    const current = getWindowRange('30d', new Date(2025, 8, 7, 12).getTime())
+    const previous = getWindowRange('30d', current.from - 1)
+
+    expect(current).toEqual({
+      from: new Date(2025, 7, 9).getTime(),
+      to: new Date(2025, 8, 7, 23, 59, 59, 999).getTime()
+    })
+    expect(previous.to + 1).toBe(current.from)
+  })
+})
 
 describe('getTimelinePoints', () => {
   it('fills gap days with zero and keeps calendar order', () => {

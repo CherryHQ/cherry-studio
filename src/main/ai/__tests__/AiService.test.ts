@@ -1344,7 +1344,7 @@ describe('AiService', () => {
       webSearch: true,
       tools: [{ type: 'web_search' }]
     }
-    const defaults = { imageResolution: '1K', outputFormat: 'jpeg', background: 'auto', addWatermark: true }
+    const defaults = { imageResolution: '1K', outputFormat: 'jpeg', background: 'auto', addWatermark: false }
 
     function setup(providerId: string, modelId = target, presetProviderId?: string) {
       const service = createService()
@@ -1389,11 +1389,11 @@ describe('AiService', () => {
         expect(mockGenerateImage).toHaveBeenCalledTimes(1)
         expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
           n: 1,
-          providerOptions: { bytedance: { size: '1K', watermark: true, background: 'auto', outputFormat: 'jpeg' } }
+          providerOptions: { bytedance: { size: '1K', watermark: false, background: 'auto', outputFormat: 'jpeg' } }
         })
         expect(mockGenerateImage.mock.calls[0][2].providerOptions.bytedance).toEqual({
           size: '1K',
-          watermark: true,
+          watermark: false,
           background: 'auto',
           outputFormat: 'jpeg'
         })
@@ -1410,7 +1410,7 @@ describe('AiService', () => {
       } else {
         expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
           n: 1,
-          providerOptions: { bytedance: { size: '1K', watermark: true } }
+          providerOptions: { bytedance: { size: '1K', watermark: false } }
         })
       }
     })

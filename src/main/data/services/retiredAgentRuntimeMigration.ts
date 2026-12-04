@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
 
-import { asc, eq, like } from 'drizzle-orm'
+import { asc, desc, eq, like, sql } from 'drizzle-orm'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { appStateTable } from '@data/db/schemas/appState'
@@ -13,11 +15,7 @@ import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
 
 import { agentSessionContextService } from './AgentSessionContextService'
 import type { RuntimeForkAnchor } from './agentSessionForkContract'
-import {
-  ensureAgentSessionRootTx,
-  attachAgentSessionMessagePartsTx,
-  hydrateAgentSessionMessageRowsTx
-} from './agentSessionMessageTree'
+import { attachAgentSessionMessagePartsTx, hydrateAgentSessionMessageRowsTx } from './agentSessionMessageTree'
 
 const MIGRATION_KEY_PREFIX = 'agent-runtime-migration:'
 const PI_FILE_SHELL_TOOLS = new Set(['read', 'edit', 'write', 'bash'])
@@ -110,7 +108,25 @@ export function readRetiredAgentSessionHistory(db: DbOrTx, sessionId: string) {
         .all()
     )
   )
-  return { workspacePath: session.path, messages }
+  const checkpoints: Record<string, unknown> = {}
+  for (const row of db
+    .select({
+      messageId: agentSessionContextCheckpointTable.messageId,
+      checkpoint: agentSessionContextCheckpointTable.checkpoint
+    })
+    .from(agentSessionContextCheckpointTable)
+    .innerJoin(agentSessionContextTable, eq(agentSessionContextTable.id, agentSessionContextCheckpointTable.contextId))
+    .where(eq(agentSessionContextTable.sessionId, sessionId))
+    .orderBy(
+      sql`CASE ${agentSessionContextTable.status} WHEN 'active' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END`,
+      desc(agentSessionContextCheckpointTable.updatedAt),
+      asc(agentSessionContextCheckpointTable.contextId),
+      asc(agentSessionContextCheckpointTable.messageId)
+    )
+    .all()) {
+    if (!(row.messageId in checkpoints)) checkpoints[row.messageId] = row.checkpoint
+  }
+  return { workspacePath: session.path, messages, checkpoints }
 }
 
 export function commitRetiredAgentSessionMigration(
@@ -124,41 +140,33 @@ export function commitRetiredAgentSessionMigration(
     throw new Error('Retired session migration changed')
   if (JSON.stringify(readRetiredAgentSessionHistory(tx, migration.sessionId)) !== JSON.stringify(expectedHistory))
     throw new Error('Retired session history changed during migration')
+  let contextId: string | undefined
+  if (expectedHistory) {
+    const context = agentSessionContextService.reserveBranchTx(tx, {
+      sessionId: migration.sessionId,
+      runtimeKind: 'pi',
+      nativeThreadId: migration.resumeToken,
+      status: 'active'
+    })
+    contextId = context.id
+  }
   for (const row of tx
     .select()
     .from(agentSessionMessageTable)
     .where(eq(agentSessionMessageTable.sessionId, migration.sessionId))
     .all()) {
-    const data = { ...row.data }
-    delete data.runtimeAnchor
-    delete data.nativeSessionId
     const anchor = anchors.get(row.id)
     tx.update(agentSessionMessageTable)
       .set({
-        data: { ...data, ...(anchor ? { runtimeAnchor: anchor } : {}) },
+        ...(contextId && row.role !== 'root' ? { contextId } : {}),
         status: pendingMessageIds.has(row.id) ? 'pending' : row.status,
-        runtimeResumeToken: migration.resumeToken,
         updatedAt: row.updatedAt
       })
       .where(eq(agentSessionMessageTable.id, row.id))
       .run()
-  }
-  if (expectedHistory) {
-    const anchorMessageId = ensureAgentSessionRootTx(tx, migration.sessionId)
-    const backend = agentSessionContextService.ensureBackendTx(tx, { version: 1, kind: 'pi' }, 'bound')
-    const context = agentSessionContextService.reserveBranchTx(tx, {
-      sessionId: migration.sessionId,
-      backendId: backend.id,
-      anchorMessageId,
-      nativeThreadId: migration.resumeToken
-    })
-    agentSessionContextService.confirmBranchTx(
-      tx,
-      context.id,
-      migration.sessionId,
-      anchorMessageId,
-      migration.resumeToken
-    )
+    if (anchor && contextId) {
+      agentSessionContextService.saveCheckpointTx(tx, contextId, row.id, anchor)
+    }
   }
   tx.delete(appStateTable)
     .where(eq(appStateTable.key, `${MIGRATION_KEY_PREFIX}${migration.sessionId}`))

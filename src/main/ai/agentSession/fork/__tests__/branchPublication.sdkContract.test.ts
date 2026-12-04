@@ -95,8 +95,8 @@ describe('Pi branch publication with native files', () => {
       })
       return messages.saveMessage({
         sessionId: 'product',
-        runtimeResumeToken: manager.getSessionId(),
         nativeContextId: preparePiBranch('product', messages.captureHead('product'), manager.getSessionId()).id,
+        nativeThreadId: manager.getSessionId(),
         runtimeAnchor: {
           checkpoint: { runtime: 'pi', runtimeSessionId: manager.getSessionId(), leafId: manager.getLeafId()! }
         },
@@ -128,8 +128,8 @@ describe('Pi branch publication with native files', () => {
               { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Edited question' }] } }
             ]
           })
-          reservePiBranchTx(tx, 'product', row.id, nativeId)
-          messages.setEditRuntimeTx(tx, 'product', row.id, nativeId)
+          const reserved = reservePiBranchTx(tx, 'product', row.id, nativeId)
+          messages.stampMessageContextTx(tx, 'product', [row.id], reserved.id)
           return { row, nativeId }
         }
       )

@@ -386,11 +386,10 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="min-w-0">
       <SettingsPageHeader
-        className="mb-0"
         title={t('settings.dependencies.title')}
-        help={t('settings.dependencies.description')}
+        description={t('settings.dependencies.description')}
         action={
           <>
             <Button

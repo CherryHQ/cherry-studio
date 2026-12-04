@@ -16,7 +16,7 @@ export const piWorkspaceRelocation: RuntimeWorkspaceRelocation = {
           (row) =>
             row.runtime === 'pi' &&
             !row.checkpoint &&
-            !row.nativeSessionId &&
+            !(row.role === 'user' && row.contextId) &&
             (!row.resumeToken || row.resumeToken === sessionId) &&
             (row.role === 'user'
               ? /^\/compact(?:\s|$)/.test(row.userText?.trim() ?? '')

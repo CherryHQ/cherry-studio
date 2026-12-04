@@ -9,6 +9,7 @@ import { v7 as uuidv7 } from 'uuid'
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
@@ -341,6 +342,14 @@ export class ConversationImportService extends BaseService {
               },
               end
             )
+            const importedContext = nativeSessionId
+              ? agentSessionContextService.reserveBranchTx(tx, {
+                  sessionId,
+                  runtimeKind: 'pi',
+                  nativeThreadId: nativeSessionId,
+                  status: 'active'
+                })
+              : undefined
             agentSessionMessageService.importMessagesTx(
               tx,
               sessionId,
@@ -350,9 +359,9 @@ export class ConversationImportService extends BaseService {
                 data: message.data,
                 status: message.status,
                 modelId: null,
+                contextId: importedContext?.id ?? null,
                 messageSnapshot: message.messageSnapshot,
                 provenance: message.provenance,
-                runtimeResumeToken: nativeSessionId,
                 createdAt: message.timestamp,
                 updatedAt: message.timestamp
               }))

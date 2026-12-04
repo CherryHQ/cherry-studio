@@ -69,6 +69,8 @@ export const AiUsagePricingSnapshotSchema = z.strictObject({
       unit: z.enum(['image', 'pixel'])
     })
     .optional(),
+  /** Set when the invocation ran on a free channel/quota, so computed public-list cost is informational only. */
+  isFreeQuota: z.boolean().optional(),
   capturedAt: z.iso.datetime()
 })
 export type AiUsagePricingSnapshot = z.infer<typeof AiUsagePricingSnapshotSchema>

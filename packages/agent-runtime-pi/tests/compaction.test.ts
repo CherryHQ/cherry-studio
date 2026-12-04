@@ -143,7 +143,12 @@ describe('Pi compaction with native providers', () => {
 
     expect(host.events.filter((event) => event.type.startsWith('compaction-'))).toEqual([
       { type: 'compaction-start', reason: 'threshold' },
-      { type: 'compaction-end', reason: 'threshold', aborted: false }
+      {
+        type: 'compaction-end',
+        reason: 'threshold',
+        aborted: false,
+        summary: expect.stringContaining('## Progress\nRead pages 1-2: SUMMARY-MARKER.')
+      }
     ])
     const next = scriptedModel([assistantReply([{ type: 'text', text: 'Next.' }])])
     const rebuilt = await createTestSession({
@@ -330,7 +335,7 @@ describe('host summarizer', () => {
     await session.compact().catch(() => {})
 
     expect(host.events.filter((event) => event.type === 'compaction-end')).toEqual([
-      { type: 'compaction-end', reason: 'manual', aborted: false }
+      { type: 'compaction-end', reason: 'manual', aborted: false, summary: 'HOST-SUMMARY' }
     ])
     expect(host.entries.flatMap((entry) => (entry.type === 'compaction' ? [entry.summary] : []))).toEqual([
       'HOST-SUMMARY'

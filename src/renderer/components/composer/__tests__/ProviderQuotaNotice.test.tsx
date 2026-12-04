@@ -8,19 +8,14 @@ import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 const mocks = vi.hoisted(() => ({
   edition: 'cn' as 'cn' | 'global',
   execute: vi.fn(),
-  startCherryCloudSubscription: vi.fn(),
-  trackSubscriptionEntryView: vi.fn()
+  startCherryCloudSubscription: vi.fn()
 }))
 
-vi.mock('@renderer/utils/appEdition', () => ({ getAppEdition: () => mocks.edition }))
+vi.mock('@renderer/hooks/useAppEdition', () => ({ useAppEdition: () => mocks.edition }))
 vi.mock('@renderer/hooks/command', () => ({ useCommandRuntime: () => ({ execute: mocks.execute }) }))
 vi.mock('@renderer/services/cherryCloudSubscription', () => ({
   startCherryCloudSubscription: mocks.startCherryCloudSubscription
 }))
-vi.mock('@renderer/services/cherryCloudSubscriptionAnalytics', () => ({
-  trackSubscriptionEntryView: mocks.trackSubscriptionEntryView
-}))
-
 const NOTICE_TEXT = '账户额度不足，请充值、更换服务商，或者订阅 CherryAI 继续使用'
 
 type Phase = 'signed-out' | 'signed-in'
@@ -71,15 +66,14 @@ beforeEach(() => {
 })
 
 describe('ProviderQuotaNotice', () => {
-  it('suggests subscribing to a signed-out user and starts the flow from this touchpoint', async () => {
+  it('suggests subscribing to a signed-out user and starts the flow', async () => {
     serveAccount('signed-out', unknownPlans)
     await renderNotice()
 
     expect(screen.getByText(NOTICE_TEXT)).toBeInTheDocument()
-    expect(mocks.trackSubscriptionEntryView).toHaveBeenCalledWith('provider_quota_notice')
 
     await userEvent.click(screen.getByRole('button', { name: '去订阅' }))
-    expect(mocks.startCherryCloudSubscription).toHaveBeenCalledWith('provider_quota_notice')
+    expect(mocks.startCherryCloudSubscription).toHaveBeenCalledOnce()
 
     await userEvent.click(screen.getByRole('button', { name: '切换模型' }))
     expect(mocks.execute).toHaveBeenCalledWith('chat.model.select')
@@ -101,7 +95,6 @@ describe('ProviderQuotaNotice', () => {
     await renderNotice()
 
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
-    expect(mocks.trackSubscriptionEntryView).not.toHaveBeenCalled()
   })
 
   it('stays hidden in the global edition', async () => {

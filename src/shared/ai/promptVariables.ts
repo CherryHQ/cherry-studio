@@ -39,6 +39,7 @@ export async function replacePromptVariables(
 ): Promise<string> {
   if (typeof prompt !== 'string') return prompt
 
+  const values = new Map<string, string>()
   const now = new Date()
 
   if (prompt.includes('{{date}}')) {
@@ -48,11 +49,11 @@ export async function replacePromptVariables(
       month: 'numeric',
       day: 'numeric'
     })
-    prompt = prompt.replaceAll('{{date}}', date)
+    values.set('{{date}}', date)
   }
 
   if (prompt.includes('{{time}}')) {
-    prompt = prompt.replaceAll('{{time}}', now.toLocaleTimeString())
+    values.set('{{time}}', now.toLocaleTimeString())
   }
 
   if (prompt.includes('{{datetime}}')) {
@@ -65,7 +66,7 @@ export async function replacePromptVariables(
       minute: 'numeric',
       second: 'numeric'
     })
-    prompt = prompt.replaceAll('{{datetime}}', datetime)
+    values.set('{{datetime}}', datetime)
   }
 
   for (const [variable, source, fallback] of SOURCED_VARIABLES) {
@@ -76,12 +77,13 @@ export async function replacePromptVariables(
     } catch (error) {
       sources.onError?.(variable, error)
     }
-    prompt = prompt.replaceAll(variable, value || fallback)
+    values.set(variable, value || fallback)
   }
 
   if (prompt.includes('{{model_name}}')) {
-    prompt = prompt.replaceAll('{{model_name}}', modelName ?? 'Unknown Model')
+    values.set('{{model_name}}', modelName ?? 'Unknown Model')
   }
 
-  return prompt
+  // Match the template once so dollar signs and placeholders inside a value stay literal.
+  return prompt.replace(/\{\{\w+\}\}/g, (variable) => values.get(variable) ?? variable)
 }
