@@ -611,51 +611,59 @@ export class LocalAgentInstallService extends BaseService {
     // upgrades of an npm-owned system copy stay on the ownership-checked
     // system npm path instead of shadowing/rejecting via BinaryManager
     // (#19313).
-    if (isDshTarget(preset) && !systemOnly && (await this.isBrokenManagedDsh())) {
-      // The snapshot preflight receives no abort signal: an abort that lands
-      // after a `broken` result must settle as typed `stopping` instead of
-      // rejecting the install promise outside the delegated handler (#19313).
-      if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
-      await refreshShellEnv()
-      const existing = await this.detect(preset, { systemOnly, includeIncompatible: !!targetVersion })
-      if (!targetVersion) {
-        // Repair path: only a broken tree with nothing usable repairs via
-        // managed. Anything already runnable reuses through the system flow
-        // below (system preferred, healthy managed reused).
-        if (existing.source === 'none') {
-          try {
-            this.abort.signal.throwIfAborted()
-            return await this.performManagedDshInstall(preset, targetVersion)
-          } catch (error) {
-            if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
-            const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
-            logger.warn('Managed DSH installation failed', { presetId, detail })
-            return { ok: false, reason: 'failed', detail }
+    if (isDshTarget(preset) && !systemOnly) {
+      let brokenManagedDsh = false
+      try {
+        brokenManagedDsh = await this.isBrokenManagedDshAbortAware()
+      } catch {
+        // Abort during the pending snapshot settles as typed `stopping` so
+        // `onStop` does not wait out the 5s service budget; snapshot
+        // failures fail closed to the system path.
+        if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
+        brokenManagedDsh = false
+      }
+      if (brokenManagedDsh) {
+        await refreshShellEnv()
+        const existing = await this.detect(preset, { systemOnly, includeIncompatible: !!targetVersion })
+        if (!targetVersion) {
+          // Repair path: only a broken tree with nothing usable repairs via
+          // managed. Anything already runnable reuses through the system flow
+          // below (system preferred, healthy managed reused).
+          if (existing.source === 'none') {
+            try {
+              this.abort.signal.throwIfAborted()
+              return await this.performManagedDshInstall(preset, targetVersion)
+            } catch (error) {
+              if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
+              const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
+              logger.warn('Managed DSH installation failed', { presetId, detail })
+              return { ok: false, reason: 'failed', detail }
+            }
           }
-        }
-      } else {
-        // Upgrade path: an npm-owned system copy upgrades via system npm.
-        // Only a non-system-owned target (broken managed, no usable system)
-        // repairs/upgrades via managed.
-        let systemOwnsUpgrade = false
-        if (existing.source === 'system') {
-          try {
-            const upgradeRecipe = await this.recipe(preset, targetVersion)
-            systemOwnsUpgrade =
-              !!upgradeRecipe && (await this.canUpgradeInstallation(upgradeRecipe, preset.executable, existing.path))
-          } catch {
-            systemOwnsUpgrade = false
+        } else {
+          // Upgrade path: an npm-owned system copy upgrades via system npm.
+          // Only a non-system-owned target (broken managed, no usable system)
+          // repairs/upgrades via managed.
+          let systemOwnsUpgrade = false
+          if (existing.source === 'system') {
+            try {
+              const upgradeRecipe = await this.recipe(preset, targetVersion)
+              systemOwnsUpgrade =
+                !!upgradeRecipe && (await this.canUpgradeInstallation(upgradeRecipe, preset.executable, existing.path))
+            } catch {
+              systemOwnsUpgrade = false
+            }
           }
-        }
-        if (!systemOwnsUpgrade) {
-          try {
-            this.abort.signal.throwIfAborted()
-            return await this.performManagedDshInstall(preset, targetVersion)
-          } catch (error) {
-            if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
-            const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
-            logger.warn('Managed DSH installation failed', { presetId, detail })
-            return { ok: false, reason: 'failed', detail }
+          if (!systemOwnsUpgrade) {
+            try {
+              this.abort.signal.throwIfAborted()
+              return await this.performManagedDshInstall(preset, targetVersion)
+            } catch (error) {
+              if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
+              const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
+              logger.warn('Managed DSH installation failed', { presetId, detail })
+              return { ok: false, reason: 'failed', detail }
+            }
           }
         }
       }
@@ -835,6 +843,35 @@ export class LocalAgentInstallService extends BaseService {
     } catch {
       return false
     }
+  }
+
+  /**
+   * Abort-aware preflight for the broken-managed-DSH check. Quitting while
+   * the snapshot is still pending must settle Code Install as typed
+   * `stopping` without waiting out the 5s service stop budget (#19313).
+   * An abort that lands after a `broken` result also settles as `stopping`
+   * instead of rejecting outside the delegated handler.
+   */
+  private async isBrokenManagedDshAbortAware(): Promise<boolean> {
+    this.abort.signal.throwIfAborted()
+    const pending = this.isBrokenManagedDsh()
+    // The snapshot query receives no abort signal and keeps running; avoid
+    // an unhandled rejection when the abort race below wins first.
+    void pending.catch(() => undefined)
+    await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => {
+        if (this.abort.signal.aborted) {
+          reject(this.abort.signal.reason ?? new Error('Aborted'))
+          return
+        }
+        this.abort.signal.addEventListener('abort', () => reject(this.abort.signal.reason ?? new Error('Aborted')), {
+          once: true
+        })
+      })
+    ])
+    this.abort.signal.throwIfAborted()
+    return await pending
   }
 
   /**
