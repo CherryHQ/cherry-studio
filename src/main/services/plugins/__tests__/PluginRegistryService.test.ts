@@ -17,8 +17,6 @@ import {
   oc,
   type ServerPluginContext
 } from '@cherrystudio/plugin-sdk/server'
-import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
-import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
@@ -435,7 +433,7 @@ describe('PluginRegistryService', () => {
       })
     })
 
-    it('preserves active workspace environment directories and workspace_environment entity state during clearPluginData', async () => {
+    it('preserves registered protected data paths while purging all plugin storage during clearPluginData', async () => {
       const pluginId = 'fixture.env.owner'
       let capturedCtx!: ServerPluginContext
       await service.registerPlugin(
@@ -447,47 +445,33 @@ describe('PluginRegistryService', () => {
         })
       )
 
-      // Create an active host-owned workspace environment whose checkout lives under ctx.paths.data
-      const parentWorkspace = agentWorkspaceService.findOrCreateByPath(path.join(tempRoot, 'user-repo'), {
-        name: 'User Repo'
-      })
-      const activeEnvPath = path.join(capturedCtx.paths.data, 'envs', 'bucket-a', 'env-1')
+      const activeDir = path.join(capturedCtx.paths.data, 'envs', 'bucket-a', 'env-1')
       const scratchPath = path.join(capturedCtx.paths.data, 'scratch.json')
-      const staleEnvPath = path.join(capturedCtx.paths.data, 'envs', 'bucket-a', 'stale-env')
-      fs.mkdirSync(activeEnvPath, { recursive: true })
-      fs.mkdirSync(staleEnvPath, { recursive: true })
-      fs.writeFileSync(path.join(activeEnvPath, 'uncommitted.txt'), 'keep me')
+      const staleDir = path.join(capturedCtx.paths.data, 'envs', 'bucket-a', 'stale-env')
+      fs.mkdirSync(activeDir, { recursive: true })
+      fs.mkdirSync(staleDir, { recursive: true })
+      fs.writeFileSync(path.join(activeDir, 'uncommitted.txt'), 'keep me')
       fs.writeFileSync(scratchPath, '{}')
-      fs.writeFileSync(path.join(staleEnvPath, 'old.txt'), 'remove me')
+      fs.writeFileSync(path.join(staleDir, 'old.txt'), 'remove me')
 
-      const env = application.get('DbService').withWriteTx((tx) =>
-        agentWorkspaceEnvironmentService.createTx(tx, {
-          workspaceId: parentWorkspace.id,
-          path: activeEnvPath,
-          pluginId,
-          provisionerId: 'env-prov'
-        })
-      )
+      const guard = service.registerProtectedDataPathsProvider((id) => (id === pluginId ? [activeDir] : []))
 
-      await capturedCtx.storage.entity.set('workspace_environment', env.id, 'provisioner', 'env-prov', {
-        root: parentWorkspace.path
-      })
       await capturedCtx.storage.entity.set('session', 'sess-1', 'binding', 'primary', { ok: true })
       await capturedCtx.storage.kv.set('temp', 'gone')
 
       await service.clearPluginData(pluginId)
 
-      // Active environment files and its workspace_environment state survive Clear Data
-      expect(fs.readFileSync(path.join(activeEnvPath, 'uncommitted.txt'), 'utf-8')).toBe('keep me')
-      expect(
-        pluginStorageService.getEntity(pluginId, 'workspace_environment', env.id, 'provisioner', 'env-prov')?.value
-      ).toEqual({ root: parentWorkspace.path })
-
-      // Private scratch data, stale directories, KV, and non-environment entity state are purged
+      // Protected subtree survives while sibling scratch/stale entries and all plugin storage are purged
+      expect(fs.readFileSync(path.join(activeDir, 'uncommitted.txt'), 'utf-8')).toBe('keep me')
       expect(fs.existsSync(scratchPath)).toBe(false)
-      expect(fs.existsSync(staleEnvPath)).toBe(false)
+      expect(fs.existsSync(staleDir)).toBe(false)
       expect(pluginStorageService.getKv(pluginId, 'temp')).toBeUndefined()
       expect(pluginStorageService.getEntity(pluginId, 'session', 'sess-1', 'binding', 'primary')).toBeUndefined()
+
+      // Once the provider is disposed, the path is no longer protected on a subsequent clear
+      guard.dispose()
+      await service.clearPluginData(pluginId)
+      expect(fs.existsSync(activeDir)).toBe(false)
     })
 
     it('surfaces filesystem purge failure, emits no storage_cleared event, and restores enabled plugin runtime', async () => {

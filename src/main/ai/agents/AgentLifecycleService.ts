@@ -6,6 +6,7 @@ import { agentSessionContextService } from '@data/services/AgentSessionContextSe
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -57,7 +58,8 @@ export class AgentSessionArchiveBusyError extends Error {
   'AgentDelegationService',
   'AgentSessionRuntimeService',
   'AiStreamManager',
-  'ChannelManager'
+  'ChannelManager',
+  'PluginRegistryService'
 ])
 export class AgentLifecycleService extends BaseService {
   private readonly agentLocks = new KeyedMutex()
@@ -68,6 +70,13 @@ export class AgentLifecycleService extends BaseService {
 
   protected override onInit(): void {
     this.isShuttingDown = false
+    this.registerDisposable(
+      application
+        .get('PluginRegistryService')
+        .registerProtectedDataPathsProvider((pluginId) =>
+          agentWorkspaceEnvironmentService.listActiveByPlugin(pluginId).map((env) => env.path)
+        )
+    )
   }
 
   protected override onReady(): void {

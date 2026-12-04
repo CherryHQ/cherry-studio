@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { chunk } from 'es-toolkit'
 
 import { application } from '@application'
@@ -767,51 +767,24 @@ export class PluginStorageService {
   }
 
   /**
-   * Remove persistent SQLite records owned by a plugin.
-   * Preserves `plugin_secret` by default unless `includeSecrets: true` is passed,
-   * and preserves any `entityType` listed in `preserveEntityTypes` (e.g. host-owned
-   * workspace environment bindings that must survive Clear Data for later release).
+   * Remove all persistent SQLite records owned by a plugin.
+   * Preserves `plugin_secret` by default unless `includeSecrets: true` is passed.
    */
   purgeForPluginTx(
     tx: Pick<DbOrTx, 'delete'>,
     pluginId: string,
-    options?: {
-      readonly includeSecrets?: boolean
-      readonly preserveEntityTypes?: readonly EntityType[]
-    }
+    options?: { readonly includeSecrets?: boolean }
   ): void {
     assertBoundedIdentifier('pluginId', pluginId)
     tx.delete(pluginKvTable).where(eq(pluginKvTable.pluginId, pluginId)).run()
-    const preserveTypes = options?.preserveEntityTypes
-    if (preserveTypes && preserveTypes.length > 0) {
-      tx.delete(pluginEntityStateTable)
-        .where(
-          and(
-            eq(pluginEntityStateTable.pluginId, pluginId),
-            notInArray(pluginEntityStateTable.entityType, [...preserveTypes])
-          )
-        )
-        .run()
-    } else {
-      tx.delete(pluginEntityStateTable).where(eq(pluginEntityStateTable.pluginId, pluginId)).run()
-    }
+    tx.delete(pluginEntityStateTable).where(eq(pluginEntityStateTable.pluginId, pluginId)).run()
     if (options?.includeSecrets === true) {
       tx.delete(pluginSecretTable).where(eq(pluginSecretTable.pluginId, pluginId)).run()
     }
-    logger.info('Purged plugin storage', {
-      pluginId,
-      includeSecrets: options?.includeSecrets === true,
-      preservedEntityTypes: preserveTypes ?? []
-    })
+    logger.info('Purged plugin storage', { pluginId, includeSecrets: options?.includeSecrets === true })
   }
 
-  purgeForPlugin(
-    pluginId: string,
-    options?: {
-      readonly includeSecrets?: boolean
-      readonly preserveEntityTypes?: readonly EntityType[]
-    }
-  ): void {
+  purgeForPlugin(pluginId: string, options?: { readonly includeSecrets?: boolean }): void {
     assertBoundedIdentifier('pluginId', pluginId)
     this.dbService.withWriteTx((tx) => this.purgeForPluginTx(tx, pluginId, options))
   }

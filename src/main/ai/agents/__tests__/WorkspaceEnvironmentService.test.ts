@@ -14,6 +14,7 @@ import { pluginEntityStateTable } from '@data/db/schemas/pluginStorage'
 import '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
@@ -97,13 +98,7 @@ describe('WorkspaceEnvironmentService', () => {
   }
 
   function provisionerState(environmentId: string) {
-    return pluginStorageService.getEntity(
-      'fixture.copy',
-      'workspace_environment',
-      environmentId,
-      'agent.workspace.provisioner',
-      'copy'
-    )
+    return agentWorkspaceEnvironmentService.getProvisionerState(environmentId)
   }
 
   // Catches partial commits across environment, session, provisioner state, and plugin entityWrites.
@@ -124,7 +119,7 @@ describe('WorkspaceEnvironmentService', () => {
     expect(session.environmentId).toBe(env.id)
     expect(session.environment?.path).toBe('/tmp/env-parent-feature')
     expect(getSessionWorkingDirectory(session)).toBe('/tmp/env-parent-feature')
-    expect(provisionerState(env.id)?.value).toEqual({ source: '/tmp/env-parent' })
+    expect(provisionerState(env.id)).toEqual({ source: '/tmp/env-parent' })
     expect(pluginStorageService.getEntity('fixture.copy', 'session', session.id, 'binding', 'branch')?.value).toBe(
       'feature'
     )
@@ -350,5 +345,25 @@ describe('WorkspaceEnvironmentService', () => {
     expect(reused.created).toBe(true)
     expect(reused.session.id).not.toBe(envSession.id)
     expect(reused.session.environmentId).toBeUndefined()
+  })
+
+  // Catches plugin Clear Data wiping host-owned provisioner state needed to inspect or release active environments.
+  it('keeps provisioner state intact for inspect and release after purging plugin storage', async () => {
+    const session = await create()
+    const envId = session.environmentId!
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+
+    pluginStorageService.purgeForPlugin('fixture.copy')
+
+    expect(pluginStorageService.getEntity('fixture.copy', 'session', session.id, 'binding', 'branch')).toBeUndefined()
+    expect(await service.inspectRelease(envId)).toMatchObject({ available: true, inUse: false })
+
+    await service.release(envId, { keepFiles: false, force: false, options: {} })
+    expect(provisioner.release).toHaveBeenCalledWith(
+      { path: '/tmp/env-parent-feature', state: { source: '/tmp/env-parent' }, force: false, options: {} },
+      expect.anything()
+    )
+    expect(envRows()[0].releasedAt).not.toBeNull()
+    expect(provisionerState(envId)).toBeUndefined()
   })
 })

@@ -60,6 +60,7 @@ export class AgentWorkspaceEnvironmentService {
       readonly name?: string
       readonly pluginId: string
       readonly provisionerId: string
+      readonly provisionerStateJson?: string | null
     }
   ): AgentWorkspaceEnvironmentEntity {
     const parent = agentWorkspaceService.getByIdTx(tx, input.workspaceId, { includeSystem: true })
@@ -89,6 +90,7 @@ export class AgentWorkspaceEnvironmentService {
             path: normalizedPath,
             pluginId,
             provisionerId,
+            provisionerStateJson: input.provisionerStateJson ?? null,
             releasedAt: null,
             createdAt: now,
             updatedAt: now
@@ -113,6 +115,24 @@ export class AgentWorkspaceEnvironmentService {
       .all()
     if (!row) throw DataApiErrorFactory.notFound('WorkspaceEnvironment', id)
     return rowToAgentWorkspaceEnvironment(row)
+  }
+
+  /** Host-owned opaque provisioner state stored alongside the environment record. */
+  getProvisionerState(id: string): unknown {
+    const [row] = application
+      .get('DbService')
+      .getDb()
+      .select({ provisionerStateJson: agentWorkspaceEnvironmentTable.provisionerStateJson })
+      .from(agentWorkspaceEnvironmentTable)
+      .where(eq(agentWorkspaceEnvironmentTable.id, id))
+      .limit(1)
+      .all()
+    if (!row?.provisionerStateJson) return undefined
+    try {
+      return JSON.parse(row.provisionerStateJson) as unknown
+    } catch {
+      return undefined
+    }
   }
 
   /** Unreleased environments created under `workspaceId`, newest first. */
@@ -184,7 +204,7 @@ export class AgentWorkspaceEnvironmentService {
   markReleasedTx(tx: DbOrTx, id: string, releasedAt = Date.now()): boolean {
     const result = tx
       .update(agentWorkspaceEnvironmentTable)
-      .set({ releasedAt, updatedAt: releasedAt })
+      .set({ releasedAt, provisionerStateJson: null, updatedAt: releasedAt })
       .where(and(eq(agentWorkspaceEnvironmentTable.id, id), isNull(agentWorkspaceEnvironmentTable.releasedAt)))
       .run()
     return result.changes > 0

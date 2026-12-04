@@ -21,9 +21,6 @@ import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 
 const logger = loggerService.withContext('WorkspaceEnvironmentService')
 
-/** Plugin entity-state namespace holding each environment's provisioner state, keyed by provisioner id. */
-const PROVISIONER_STATE_NAMESPACE = 'agent.workspace.provisioner'
-
 export const WorkspaceEnvironmentErrorCode = {
   PROVISIONER_NOT_FOUND: 'WORKSPACE_ENVIRONMENT_PROVISIONER_NOT_FOUND',
   CANCELLED: 'WORKSPACE_ENVIRONMENT_CANCELLED',
@@ -66,9 +63,10 @@ interface ResolvedProvisioner {
 
 /**
  * Provisions isolated execution environments for Agent Sessions through plugins
- * and owns their binding and release lifecycle. The host owns the
- * `agent_workspace_environment` row and `agent_session.environment_id`; the
- * provisioner's state lives in `plugin_entity_state` under `'workspace_environment'`.
+ * and owns their binding and release lifecycle. The host owns both the
+ * `agent_workspace_environment` row (including its opaque `provisioner_state_json`)
+ * and `agent_session.environment_id`; optional plugin-owned annotations may still
+ * be attached via `plugin_entity_state`.
  */
 export class WorkspaceEnvironmentService {
   private readonly operations = new Map<string, { controller: AbortController; result: Promise<AgentSessionEntity> }>()
@@ -194,17 +192,9 @@ export class WorkspaceEnvironmentService {
         registry.makeCallContext(pluginId)
       )
     }
-    const released = application.get('DbService').withWriteTx((tx) => {
-      pluginStorageService.deleteEntityTx(
-        tx,
-        pluginId,
-        'workspace_environment',
-        environmentId,
-        PROVISIONER_STATE_NAMESPACE,
-        provisionerId
-      )
-      return agentWorkspaceEnvironmentService.markReleasedTx(tx, environmentId)
-    })
+    const released = application
+      .get('DbService')
+      .withWriteTx((tx) => agentWorkspaceEnvironmentService.markReleasedTx(tx, environmentId))
     if (released) this.notifyReleased(environmentId)
   }
 
@@ -299,20 +289,13 @@ export class WorkspaceEnvironmentService {
       if (signal.aborted) {
         throw new IpcError(WorkspaceEnvironmentErrorCode.CANCELLED, 'Workspace environment creation was cancelled')
       }
-      const intents = [
-        {
-          target: 'created-environment' as const,
-          namespace: PROVISIONER_STATE_NAMESPACE,
-          key: provisioner.id,
-          value: state.value
-        },
-        ...(provisioned.entityWrites ?? [])
-      ].map((intent) => ({ pluginId: input.pluginId, intent }) as const)
+      const intents = (provisioned.entityWrites ?? []).map((intent) => ({ pluginId: input.pluginId, intent }) as const)
       application.get('DbService').withWriteTx((tx) => {
         const environment = agentWorkspaceEnvironmentService.createTx(tx, {
           workspaceId: workspace.id,
           pluginId: input.pluginId,
           provisionerId: provisioner.id,
+          provisionerStateJson: JSON.stringify(state.value),
           path: provisioned.path,
           name: provisioned.name
         })
@@ -334,15 +317,17 @@ export class WorkspaceEnvironmentService {
             environment.id
           )
         }
-        pluginStorageService.applyEntityWriteIntentsTx(
-          tx,
-          {
-            'created-session': targetSessionId,
-            'created-workspace': workspace.id,
-            'created-environment': environment.id
-          },
-          intents
-        )
+        if (intents.length > 0) {
+          pluginStorageService.applyEntityWriteIntentsTx(
+            tx,
+            {
+              'created-session': targetSessionId,
+              'created-workspace': workspace.id,
+              'created-environment': environment.id
+            },
+            intents
+          )
+        }
       })
     } catch (error) {
       await rollback()
@@ -374,15 +359,9 @@ export class WorkspaceEnvironmentService {
     return environment
   }
 
-  private readState(environmentId: string, { pluginId, provider }: ResolvedProvisioner) {
-    const record = pluginStorageService.getEntity(
-      pluginId,
-      'workspace_environment',
-      environmentId,
-      PROVISIONER_STATE_NAMESPACE,
-      provider.id
-    )
-    return validate(provider.stateSchema, record?.value)
+  private readState(environmentId: string, { provider }: ResolvedProvisioner) {
+    const stored = agentWorkspaceEnvironmentService.getProvisionerState(environmentId)
+    return validate(provider.stateSchema, stored)
   }
 
   /** Any remaining non-permanently-deleted session (including trashed/archived restorable sessions) keeps the directory in use. */

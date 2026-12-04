@@ -1507,4 +1507,54 @@ describe('applyMigrations over a populated database', () => {
     ).toThrow(/UNIQUE/)
     expect(sqlite.pragma('foreign_key_check')).toEqual([])
   })
+
+  it('backfills agent_workspace_environment.provisioner_state_json from legacy plugin_entity_state rows', () => {
+    applyMigrations(
+      db,
+      baselineMigrationsFolder(join(tempDir, 'baseline'), '0050_workspace_environment_provisioner_state')
+    )
+    const now = Date.now()
+    sqlite
+      .prepare(
+        `INSERT INTO agent_workspace (id, name, path, type, order_key, created_at, updated_at)
+         VALUES ('ws-1', 'Workspace', '/tmp/ws-1', 'user', 'a0', ?, ?)`
+      )
+      .run(now, now)
+    sqlite
+      .prepare(
+        `INSERT INTO agent_workspace_environment
+         (id, workspace_id, name, path, plugin_id, provisioner_id, created_at, updated_at, released_at)
+         VALUES ('env-active', 'ws-1', 'feat', '/tmp/ws-1-feat', 'cherry.vcs', 'git-worktree', ?, ?, NULL),
+                ('env-released', 'ws-1', 'old', '/tmp/ws-1-old', 'cherry.vcs', 'git-worktree', ?, ?, ?)`
+      )
+      .run(now, now, now, now, now)
+    sqlite
+      .prepare(
+        `INSERT INTO plugin_entity_state (plugin_id, entity_type, entity_id, namespace, key, value_json, created_at, updated_at)
+         VALUES ('cherry.vcs', 'workspace_environment', 'env-active', 'agent.workspace.provisioner', 'git-worktree', '{"repoRoot":"/tmp/ws-1"}', ?, ?),
+                ('cherry.vcs', 'workspace_environment', 'env-released', 'agent.workspace.provisioner', 'git-worktree', '{"repoRoot":"/tmp/ws-1"}', ?, ?),
+                ('cherry.vcs', 'session', 'sess-1', 'binding', 'branch', '"feat"', ?, ?)`
+      )
+      .run(now, now, now, now, now, now)
+
+    applyMigrations(db, resolveMigrationsPath())
+
+    expect(
+      sqlite.prepare('SELECT id, provisioner_state_json FROM agent_workspace_environment ORDER BY id').all()
+    ).toEqual([
+      { id: 'env-active', provisioner_state_json: '{"repoRoot":"/tmp/ws-1"}' },
+      { id: 'env-released', provisioner_state_json: null }
+    ])
+    expect(
+      sqlite
+        .prepare(
+          'SELECT entity_type, entity_id, namespace, key, value_json FROM plugin_entity_state ORDER BY entity_type'
+        )
+        .all()
+    ).toEqual([
+      { entity_type: 'session', entity_id: 'sess-1', namespace: 'binding', key: 'branch', value_json: '"feat"' }
+    ])
+    expect(sqlite.pragma('foreign_key_check')).toEqual([])
+    expect(sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
+  })
 })

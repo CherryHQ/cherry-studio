@@ -26,7 +26,6 @@ import {
   type ServerPluginContext,
   type ServerPluginModule
 } from '@cherrystudio/plugin-sdk/server'
-import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -79,6 +78,7 @@ export class PluginRegistryService extends BaseService {
   private readonly rpcRouters = new PluginRpcRouterRegistry()
   private readonly providers = new Map<string, Map<string, { pluginId: string; provider: unknown }>>()
   private readonly activeCalls = new Map<string, ActiveRpcCall>()
+  private readonly protectedDataPathProviders = new Set<(pluginId: string) => readonly string[]>()
 
   protected async onReady(): Promise<void> {
     const disabledIds = this.readDisabledPluginIds()
@@ -176,12 +176,32 @@ export class PluginRegistryService extends BaseService {
   }
 
   /**
+   * Allows host domains to declare live filesystem paths inside a plugin's data
+   * directory that must not be removed during Clear Data (inversion of control so
+   * the plugin runtime stays decoupled from concrete host domains).
+   */
+  registerProtectedDataPathsProvider(provider: (pluginId: string) => readonly string[]): Disposable {
+    this.protectedDataPathProviders.add(provider)
+    return toDisposable(() => {
+      this.protectedDataPathProviders.delete(provider)
+    })
+  }
+
+  getProtectedDataPaths(pluginId: string): string[] {
+    const protectedPaths: string[] = []
+    for (const provider of this.protectedDataPathProviders) {
+      protectedPaths.push(...provider(pluginId))
+    }
+    return protectedPaths
+  }
+
+  /**
    * Purge caches, private plugin files, and durable SQLite storage (`plugin_kv`,
    * `plugin_entity_state`) for `pluginId`. Preserves `plugin_secret` unless
-   * `includeSecrets: true` is set, preserves host-owned `workspace_environment`
-   * entity state and active environment directories, and never touches
-   * `feature.plugins.user_assets`. Quiesces active plugins first so no in-flight
-   * generation can resurrect cleared rows, and always restores enabled plugins.
+   * `includeSecrets: true` is set, respects any host-registered protected paths,
+   * and never touches `feature.plugins.user_assets`. Quiesces active plugins first
+   * so no in-flight generation can resurrect cleared rows, and always restores
+   * enabled plugins.
    */
   async clearPluginData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
     const record = this.plugins.get(pluginId)
@@ -196,15 +216,12 @@ export class PluginRegistryService extends BaseService {
       record.generation += 1
     }
     try {
-      const protectedEnvPaths = this.getProtectedEnvironmentPaths(pluginId)
+      const protectedDataPaths = this.getProtectedDataPaths(pluginId)
       record.memoryCache.clear()
       this.clearPersistedPluginCache(pluginId)
-      pluginStorageService.purgeForPlugin(pluginId, {
-        includeSecrets: options?.includeSecrets === true,
-        preserveEntityTypes: ['workspace_environment']
-      })
+      pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
       this.purgePluginDirectory('feature.plugins.cache', pluginId)
-      this.purgePluginDirectory('feature.plugins.data', pluginId, protectedEnvPaths)
+      this.purgePluginDirectory('feature.plugins.data', pluginId, protectedDataPaths)
       this.broadcastStorageCleared(pluginId, 'data')
     } finally {
       if (wasEnabled && record.installState === 'installed-enabled') {
@@ -628,14 +645,6 @@ export class PluginRegistryService extends BaseService {
 
   private broadcastStorageCleared(pluginId: string, scope: 'cache' | 'data'): void {
     application.get('IpcApiService').broadcast('plugin.storage_cleared', { pluginId, scope })
-  }
-
-  private getProtectedEnvironmentPaths(pluginId: string): string[] {
-    try {
-      return agentWorkspaceEnvironmentService.listActiveByPlugin(pluginId).map((env) => env.path)
-    } catch {
-      return []
-    }
   }
 
   private resolveMaybeRealpath(targetPath: string): string {

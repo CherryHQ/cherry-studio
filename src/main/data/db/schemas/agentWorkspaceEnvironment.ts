@@ -12,6 +12,7 @@ export const agentWorkspaceEnvironmentTable = sqliteTable(
     path: text().notNull(),
     pluginId: text().notNull(),
     provisionerId: text().notNull(),
+    provisionerStateJson: text(),
     releasedAt: integer(),
     ...createUpdateTimestamps
   },
