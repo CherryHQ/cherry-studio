@@ -1,9 +1,10 @@
-import { GitPullRequest } from 'lucide-react'
+import { CircleDot, GitPullRequest } from 'lucide-react'
 
 import { appSidebarPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot, agentSessionDetailsSlot, agentSessionHeaderSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import { GitHubHeaderControl } from './GitHubHeaderControl'
+import { GitHubIssuesPage } from './GitHubIssuesPage'
 import { GitHubPrInboxPage } from './GitHubPrInboxPage'
 import { GitHubPrRightPanel } from './GitHubPrRightPanel'
 import { GITHUB_PR_PANEL_ID, GitHubPrSummarySection } from './GitHubPrSummarySection'
@@ -78,6 +79,13 @@ export const githubUiPlugin = defineUiPlugin({
       icon: GitPullRequest,
       order: 10,
       component: GitHubPrInboxPage
+    })
+    ctx.slots.register(appSidebarPageSlot, {
+      id: 'issues',
+      titleKey: 'issues.sidebar.title',
+      icon: CircleDot,
+      order: 20,
+      component: GitHubIssuesPage
     })
     ctx.slots.register(agentSessionHeaderSlot, {
       id: 'github-header-actions',

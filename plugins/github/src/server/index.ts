@@ -124,6 +124,49 @@ export const githubServerPlugin = defineServerPlugin({
           )
           return { ok: true }
         })
+      },
+      issues: {
+        list: os.issues.list.handler(({ input, context }) => adapter.listAccountIssues(input, context.signal)),
+        detail: os.issues.detail.handler(({ input, context }) =>
+          adapter.getRepoIssueDetail(input.owner, input.repo, input.number, context.signal)
+        ),
+        comment: os.issues.comment.handler(async ({ input, context }) => {
+          await adapter.addRepoIssueComment(input.owner, input.repo, input.number, input.body, context.signal)
+          return { ok: true }
+        }),
+        setState: os.issues.setState.handler(async ({ input, context }) => {
+          await adapter.setRepoIssueState(
+            input.owner,
+            input.repo,
+            input.number,
+            input.state,
+            input.reason,
+            context.signal
+          )
+          return { ok: true }
+        }),
+        toggleAssignee: os.issues.toggleAssignee.handler(async ({ input, context }) => {
+          await adapter.toggleRepoIssueAssignee(
+            input.owner,
+            input.repo,
+            input.number,
+            input.login,
+            input.assigned,
+            context.signal
+          )
+          return { ok: true }
+        }),
+        toggleLabel: os.issues.toggleLabel.handler(async ({ input, context }) => {
+          await adapter.toggleRepoIssueLabel(
+            input.owner,
+            input.repo,
+            input.number,
+            input.label,
+            input.added,
+            context.signal
+          )
+          return { ok: true }
+        })
       }
     })
 
