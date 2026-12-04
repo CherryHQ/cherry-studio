@@ -6,6 +6,12 @@ import type { VcsProvider } from '@cherrystudio/plugin-vcs/contract'
 
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from './cli'
 import type {
+  AccountIssueDetail,
+  AccountIssueItem,
+  AccountIssueList,
+  AccountIssueScope,
+  AccountIssueSort,
+  AccountIssueStateFilter,
   AccountPrCategory,
   AccountPrFilter,
   AccountPrSort,
@@ -14,6 +20,8 @@ import type {
   AccountPullRequestInbox,
   AccountPullRequestItem,
   GhAuthStatus,
+  IssueAssignee,
+  IssueComment,
   PrChangedFile,
   PrLabel,
   PrMergeMethod,
@@ -55,10 +63,52 @@ export interface AccountInboxQuery {
   readonly limit?: number
 }
 
+export interface AccountIssuesQuery {
+  readonly query?: string
+  readonly scope?: AccountIssueScope
+  readonly repo?: string
+  readonly state?: AccountIssueStateFilter
+  readonly sort?: AccountIssueSort
+  readonly label?: string
+  readonly limit?: number
+}
+
 export interface GitHubAdapter {
   getAuthStatus(signal?: AbortSignal): Promise<GhAuthStatus>
   getWorkspaceStatus(workspacePath: string, signal?: AbortSignal): Promise<WorkspaceGitHubStatus>
   getPullRequestDetail(workspacePath: string, number?: number, signal?: AbortSignal): Promise<PullRequestDetail | null>
+  listAccountIssues(input: AccountIssuesQuery, signal?: AbortSignal): Promise<AccountIssueList>
+  getRepoIssueDetail(
+    owner: string,
+    repo: string,
+    number: number,
+    signal?: AbortSignal
+  ): Promise<AccountIssueDetail | null>
+  addRepoIssueComment(owner: string, repo: string, number: number, body: string, signal?: AbortSignal): Promise<void>
+  setRepoIssueState(
+    owner: string,
+    repo: string,
+    number: number,
+    state: 'OPEN' | 'CLOSED',
+    reason?: 'completed' | 'not_planned',
+    signal?: AbortSignal
+  ): Promise<void>
+  toggleRepoIssueAssignee(
+    owner: string,
+    repo: string,
+    number: number,
+    login: string,
+    assigned: boolean,
+    signal?: AbortSignal
+  ): Promise<void>
+  toggleRepoIssueLabel(
+    owner: string,
+    repo: string,
+    number: number,
+    label: string,
+    added: boolean,
+    signal?: AbortSignal
+  ): Promise<void>
   listAccountPullRequests(input: AccountInboxQuery, signal?: AbortSignal): Promise<AccountPullRequestInbox>
   getRepoPullRequestDetail(
     owner: string,
@@ -592,6 +642,148 @@ query($owner: String!, $name: String!, $number: Int!) {
   }
 }
 `
+
+const ACCOUNT_ISSUES_QUERY = `
+query($q: String!, $limit: Int!) {
+  viewer {
+    login
+    avatarUrl
+    repositories(first: 20, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: { field: PUSHED_AT, direction: DESC }) {
+      nodes { nameWithOwner }
+    }
+  }
+  issues: search(query: $q, type: ISSUE, first: $limit) {
+    issueCount
+    nodes {
+      ... on Issue {
+        id
+        number
+        title
+        url
+        state
+        stateReason
+        createdAt
+        updatedAt
+        repository {
+          nameWithOwner
+          name
+          owner { login }
+        }
+        author { login avatarUrl }
+        assignees(first: 5) {
+          nodes { login avatarUrl }
+        }
+        labels(first: 10) {
+          nodes { name color }
+        }
+        comments { totalCount }
+      }
+    }
+  }
+}
+`
+
+const REPO_ISSUE_DETAIL_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    issue(number: $number) {
+      number
+      title
+      body
+      url
+      state
+      stateReason
+      createdAt
+      updatedAt
+      author { login avatarUrl }
+      assignees(first: 20) {
+        nodes { login avatarUrl }
+      }
+      labels(first: 30) {
+        nodes { name color }
+      }
+      comments(last: 100) {
+        nodes {
+          id
+          body
+          createdAt
+          url
+          author { login avatarUrl }
+        }
+      }
+    }
+  }
+}
+`
+
+const LOGIN_RE = /^[A-Za-z0-9-]+$/
+
+function assertValidLogin(login: string): void {
+  if (!LOGIN_RE.test(login)) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid GitHub login: "${login}"`, {
+      outcome: 'response-received'
+    })
+  }
+}
+
+function assertSafeLabelName(label: string): string {
+  const cleaned = label.replace(/[\r\n]+/g, ' ').trim()
+  if (!cleaned || cleaned.startsWith('-')) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid label name: "${label}"`, {
+      outcome: 'response-received'
+    })
+  }
+  return cleaned
+}
+
+function mapIssueAssignees(nodes: unknown): IssueAssignee[] {
+  if (!Array.isArray(nodes)) return []
+  return nodes
+    .map((entry) => {
+      const a = (entry ?? {}) as { login?: string; avatarUrl?: string | null }
+      if (!a.login) return null
+      return { login: a.login, avatarUrl: a.avatarUrl ?? null }
+    })
+    .filter((item): item is IssueAssignee => item !== null)
+}
+
+function buildIssueSearchString(input: AccountIssuesQuery): string {
+  const parts = ['is:issue']
+  const scope: AccountIssueScope = input.scope ?? 'involves'
+  const repo = input.repo?.trim()
+  if (repo) {
+    const slash = repo.indexOf('/')
+    if (slash <= 0 || slash === repo.length - 1 || repo.indexOf('/', slash + 1) >= 0) {
+      throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid repository name: "${repo}"`, {
+        outcome: 'response-received'
+      })
+    }
+    assertValidOwnerRepo(repo.slice(0, slash), repo.slice(slash + 1))
+    parts.push(`repo:${repo}`)
+  }
+
+  if (scope === 'assigned') parts.push('assignee:@me')
+  else if (scope === 'authored') parts.push('author:@me')
+  else if (scope === 'mentioned') parts.push('mentions:@me')
+  else if (scope === 'involves' || !repo) parts.push('involves:@me')
+
+  const state: AccountIssueStateFilter = input.state ?? 'OPEN'
+  if (state === 'OPEN') parts.push('is:open')
+  else if (state === 'CLOSED') parts.push('is:closed')
+
+  if (input.label?.trim()) {
+    const cleanedLabel = input.label.replace(/[\r\n"]+/g, ' ').trim()
+    if (cleanedLabel) parts.push(`label:"${cleanedLabel}"`)
+  }
+
+  const sort: AccountIssueSort = input.sort ?? 'updated'
+  parts.push(`sort:${sort}-desc`)
+
+  const cleanedQuery = (input.query ?? '').replace(/[\r\n]+/g, ' ').trim()
+  if (cleanedQuery) parts.push(cleanedQuery)
+  return parts.join(' ')
+}
 
 function mapRawReviews(rawReviews: unknown): PullRequestReview[] {
   if (!Array.isArray(rawReviews)) return []
@@ -1882,6 +2074,235 @@ export function createGhCliGitHubAdapter(
         mapAdapterError(err, 'Failed to merge pull request')
       } finally {
         invalidateCaches()
+      }
+    },
+
+    async listAccountIssues(input, signal): Promise<AccountIssueList> {
+      const settings = await getSettings()
+      const host = settings.githubHost
+      const limit = Math.min(Math.max(input.limit ?? 30, 1), 50)
+      const q = buildIssueSearchString(input)
+
+      try {
+        const res = await cli.runGh(
+          ['api', 'graphql', '-f', `query=${ACCOUNT_ISSUES_QUERY}`, '-f', `q=${q}`, '-F', `limit=${limit}`],
+          { host, signal, timeoutMs: 30_000 }
+        )
+        const payload = JSON.parse(res.stdout) as {
+          data?: {
+            viewer?: {
+              login?: string
+              avatarUrl?: string | null
+              repositories?: { nodes?: Array<{ nameWithOwner?: string }> }
+            } | null
+            issues?: { issueCount?: number; nodes?: unknown[] }
+          }
+        }
+        const viewer = payload.data?.viewer
+        const repositories = (viewer?.repositories?.nodes ?? [])
+          .map((r) => r?.nameWithOwner)
+          .filter((name): name is string => Boolean(name))
+
+        const items: AccountIssueItem[] = []
+        for (const rawNode of payload.data?.issues?.nodes ?? []) {
+          const node = (rawNode ?? {}) as {
+            id?: string
+            number?: number
+            title?: string
+            url?: string
+            state?: string
+            stateReason?: string | null
+            createdAt?: string
+            updatedAt?: string
+            repository?: { nameWithOwner?: string; name?: string; owner?: { login?: string } }
+            author?: { login?: string; avatarUrl?: string | null } | null
+            assignees?: { nodes?: unknown[] }
+            labels?: { nodes?: unknown[] }
+            comments?: { totalCount?: number }
+          }
+          const owner = node.repository?.owner?.login
+          const repo = node.repository?.name
+          if (!node.number || !owner || !repo) continue
+          const nameWithOwner = node.repository?.nameWithOwner ?? `${owner}/${repo}`
+          items.push({
+            id: node.id ?? `${nameWithOwner}#${node.number}`,
+            owner,
+            repo,
+            nameWithOwner,
+            number: node.number,
+            title: node.title ?? '',
+            url: node.url ?? '',
+            state: node.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
+            stateReason: node.stateReason ?? null,
+            createdAt: node.createdAt ?? '',
+            updatedAt: node.updatedAt ?? '',
+            author: node.author?.login ?? 'ghost',
+            authorAvatarUrl: node.author?.avatarUrl ?? null,
+            assignees: mapIssueAssignees(node.assignees?.nodes),
+            labels: mapRawLabels(node.labels?.nodes),
+            commentsCount: node.comments?.totalCount ?? 0
+          })
+        }
+
+        return {
+          viewerLogin: viewer?.login ?? null,
+          viewerAvatarUrl: viewer?.avatarUrl ?? null,
+          repositories,
+          totalCount: payload.data?.issues?.issueCount ?? items.length,
+          items
+        }
+      } catch (err) {
+        mapAdapterError(err, 'Failed to load GitHub issues')
+      }
+    },
+
+    async getRepoIssueDetail(owner, repo, number, signal): Promise<AccountIssueDetail | null> {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      try {
+        const res = await cli.runGh(
+          [
+            'api',
+            'graphql',
+            '-f',
+            `query=${REPO_ISSUE_DETAIL_QUERY}`,
+            '-f',
+            `owner=${owner}`,
+            '-f',
+            `name=${repo}`,
+            '-F',
+            `number=${number}`
+          ],
+          { host: settings.githubHost, signal, timeoutMs: 30_000 }
+        )
+        const payload = JSON.parse(res.stdout) as {
+          data?: {
+            repository?: {
+              nameWithOwner?: string
+              issue?: {
+                number?: number
+                title?: string
+                body?: string
+                url?: string
+                state?: string
+                stateReason?: string | null
+                createdAt?: string
+                updatedAt?: string
+                author?: { login?: string; avatarUrl?: string | null } | null
+                assignees?: { nodes?: unknown[] }
+                labels?: { nodes?: unknown[] }
+                comments?: { nodes?: unknown[] }
+              } | null
+            } | null
+          }
+        }
+        const issue = payload.data?.repository?.issue
+        if (!issue?.number) return null
+
+        const comments: IssueComment[] = (issue.comments?.nodes ?? []).map((entry, idx) => {
+          const c = (entry ?? {}) as {
+            id?: string
+            body?: string
+            createdAt?: string
+            url?: string
+            author?: { login?: string; avatarUrl?: string | null } | null
+          }
+          return {
+            id: c.id ?? `issue-comment-${idx}`,
+            author: c.author?.login ?? 'ghost',
+            authorAvatarUrl: c.author?.avatarUrl ?? null,
+            body: c.body ?? '',
+            createdAt: c.createdAt ?? '',
+            url: c.url
+          }
+        })
+
+        return {
+          owner,
+          repo,
+          nameWithOwner: payload.data?.repository?.nameWithOwner ?? `${owner}/${repo}`,
+          number: issue.number,
+          title: issue.title ?? '',
+          body: issue.body ?? '',
+          url: issue.url ?? '',
+          state: issue.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
+          stateReason: issue.stateReason ?? null,
+          createdAt: issue.createdAt ?? '',
+          updatedAt: issue.updatedAt ?? '',
+          author: issue.author?.login ?? 'ghost',
+          authorAvatarUrl: issue.author?.avatarUrl ?? null,
+          assignees: mapIssueAssignees(issue.assignees?.nodes),
+          labels: mapRawLabels(issue.labels?.nodes),
+          comments
+        }
+      } catch (err) {
+        if (isNoPrFoundError(err)) return null
+        mapAdapterError(err, `Failed to load issue #${number} in ${owner}/${repo}`)
+      }
+    },
+
+    async addRepoIssueComment(owner, repo, number, body, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      try {
+        await cli.runGh(['issue', 'comment', String(number), '-R', `${owner}/${repo}`, '--body', body], {
+          host: settings.githubHost,
+          signal
+        })
+      } catch (err) {
+        mapAdapterError(err, 'Failed to post issue comment')
+      }
+    },
+
+    async setRepoIssueState(owner, repo, number, state, reason, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const settings = await getSettings()
+      const args =
+        state === 'CLOSED'
+          ? [
+              'issue',
+              'close',
+              String(number),
+              '-R',
+              `${owner}/${repo}`,
+              '--reason',
+              reason === 'not_planned' ? 'not planned' : 'completed'
+            ]
+          : ['issue', 'reopen', String(number), '-R', `${owner}/${repo}`]
+      try {
+        await cli.runGh(args, { host: settings.githubHost, signal })
+      } catch (err) {
+        mapAdapterError(err, 'Failed to update issue state')
+      }
+    },
+
+    async toggleRepoIssueAssignee(owner, repo, number, login, assigned, signal) {
+      assertValidOwnerRepo(owner, repo)
+      assertValidLogin(login)
+      const settings = await getSettings()
+      const flag = assigned ? '--add-assignee' : '--remove-assignee'
+      try {
+        await cli.runGh(['issue', 'edit', String(number), '-R', `${owner}/${repo}`, flag, login], {
+          host: settings.githubHost,
+          signal
+        })
+      } catch (err) {
+        mapAdapterError(err, 'Failed to update issue assignee')
+      }
+    },
+
+    async toggleRepoIssueLabel(owner, repo, number, label, added, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const safeLabel = assertSafeLabelName(label)
+      const settings = await getSettings()
+      const flag = added ? '--add-label' : '--remove-label'
+      try {
+        await cli.runGh(['issue', 'edit', String(number), '-R', `${owner}/${repo}`, flag, safeLabel], {
+          host: settings.githubHost,
+          signal
+        })
+      } catch (err) {
+        mapAdapterError(err, 'Failed to update issue label')
       }
     }
   }
