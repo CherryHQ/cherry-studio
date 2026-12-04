@@ -1739,6 +1739,7 @@ describe('release workflow gates', () => {
   // The workflow step under test is a bash script authored for GitHub-hosted
   // ubuntu runners. On Windows `bash` resolves to WSL or Git Bash, neither of
   // which can consume the Windows-style RUNNER_TEMP path this test passes in.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture feeds POSIX paths to Bash.
   it.skipIf(process.platform === 'win32')(
     'restores the frozen release head and keeps only prepared metadata changes',
     () => {
