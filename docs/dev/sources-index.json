@@ -27,7 +27,7 @@
     },
     {
       "path": "docs/dev/references/ai/agent-lifecycle.md",
-      "sources": ["src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/agents/AgentJobsService.ts","src/main/ai/agents/AgentLifecycleService.ts","src/main/ai/agents/AgentWorkspaceStorageService.ts","src/main/ai/agents/agentOrphanSweep.ts","src/main/ai/agents/agentWorkspaceStorage.ts","src/main/ai/runtime/claudeCode/ClaudeCodeWarmQueryManager.ts","src/main/data/services/AgentService.ts","src/main/data/services/AgentSessionService.ts","src/main/data/services/AgentTaskService.ts","src/main/data/services/AgentWorkspaceService.ts","src/main/services/LegacyBackupManager.ts","src/main/utils/file/pathIdentity.ts"]
+      "sources": ["packages/plugin-sdk/src/server/agent/index.ts","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/agents/AgentJobsService.ts","src/main/ai/agents/AgentLifecycleService.ts","src/main/ai/agents/AgentWorkspaceStorageService.ts","src/main/ai/agents/WorkspaceEnvironmentService.ts","src/main/ai/agents/agentOrphanSweep.ts","src/main/ai/agents/agentWorkspaceStorage.ts","src/main/ai/runtime/claudeCode/ClaudeCodeWarmQueryManager.ts","src/main/data/services/AgentService.ts","src/main/data/services/AgentSessionService.ts","src/main/data/services/AgentTaskService.ts","src/main/data/services/AgentWorkspaceEnvironmentService.ts","src/main/data/services/AgentWorkspaceService.ts","src/main/services/LegacyBackupManager.ts","src/main/utils/file/pathIdentity.ts"]
     },
     {
       "path": "docs/dev/references/ai/agent-loop.md",

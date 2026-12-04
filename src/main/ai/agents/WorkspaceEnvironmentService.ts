@@ -1,0 +1,388 @@
+import { v4 as uuidv4 } from 'uuid'
+
+import { application } from '@application'
+import type { StandardSchemaV1 } from '@cherrystudio/plugin-sdk'
+import {
+  type AgentWorkspaceProvisioner,
+  agentWorkspaceProvisionerToken,
+  type WorkspaceEnvironmentReleaseOption,
+  type WorkspaceEnvironmentReleaseRisk
+} from '@cherrystudio/plugin-sdk/server/agent'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
+import { loggerService } from '@logger'
+import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
+import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import type { UniqueModelId } from '@shared/data/types/model'
+import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
+
+const logger = loggerService.withContext('WorkspaceEnvironmentService')
+
+export const WorkspaceEnvironmentErrorCode = {
+  PROVISIONER_NOT_FOUND: 'WORKSPACE_ENVIRONMENT_PROVISIONER_NOT_FOUND',
+  CANCELLED: 'WORKSPACE_ENVIRONMENT_CANCELLED',
+  IN_USE: 'WORKSPACE_ENVIRONMENT_IN_USE',
+  RELEASE_RISKS: 'WORKSPACE_ENVIRONMENT_RELEASE_RISKS'
+} as const
+
+export interface WorkspaceEnvironmentProvisionerInfo {
+  readonly pluginId: string
+  readonly provisionerId: string
+  readonly labelKey: string
+}
+
+export interface WorkspaceEnvironmentReleaseInspection {
+  /** False when the provisioning plugin is not active: only `keepFiles` releases are possible. */
+  readonly available: boolean
+  /** True while a bound session is not trashed or still settling; release is refused. */
+  readonly inUse: boolean
+  readonly pluginId: string
+  readonly risks: WorkspaceEnvironmentReleaseRisk[]
+  readonly options: WorkspaceEnvironmentReleaseOption[]
+}
+
+export interface CreateWorkspaceEnvironmentSessionInput {
+  readonly operationId: string
+  readonly sessionId?: string
+  readonly agentId: string
+  readonly name: string
+  readonly model?: UniqueModelId | null
+  readonly workspaceId: string
+  readonly pluginId: string
+  readonly provisionerId: string
+  readonly options: unknown
+}
+
+interface ResolvedProvisioner {
+  readonly pluginId: string
+  readonly provider: AgentWorkspaceProvisioner
+}
+
+/**
+ * Provisions isolated execution environments for Agent Sessions through plugins
+ * and owns their binding and release lifecycle. The host owns both the
+ * `agent_workspace_environment` row (including its opaque `provisioner_state_json`)
+ * and `agent_session.environment_id`; optional plugin-owned annotations may still
+ * be attached via `plugin_entity_state`.
+ */
+export class WorkspaceEnvironmentService {
+  private readonly operations = new Map<string, { controller: AbortController; result: Promise<AgentSessionEntity> }>()
+  private releaseSweep: Promise<void> = Promise.resolve()
+
+  async listProvisioners(workspaceId: string): Promise<WorkspaceEnvironmentProvisionerInfo[]> {
+    const workspace = agentWorkspaceService.getById(workspaceId)
+    const registry = application.get('PluginRegistryService')
+    const entries = registry.getProviderEntries(agentWorkspaceProvisionerToken)
+    const applicable = await Promise.all(
+      entries.map(async ({ pluginId, provider }) => {
+        try {
+          return await provider.isApplicable({ parentPath: workspace.path }, registry.makeCallContext(pluginId))
+        } catch (error) {
+          logger.warn(`Provisioner "${pluginId}:${provider.id}" applicability check failed`, error as Error)
+          return false
+        }
+      })
+    )
+    return entries
+      .filter((_, index) => applicable[index])
+      .map(({ pluginId, provider }) => ({ pluginId, provisionerId: provider.id, labelKey: provider.labelKey }))
+  }
+
+  listByWorkspace(workspaceId: string): {
+    workspacePath: string
+    environments: AgentWorkspaceEnvironmentEntity[]
+  } {
+    const workspace = agentWorkspaceService.getById(workspaceId)
+    return {
+      workspacePath: workspace.path,
+      environments: agentWorkspaceEnvironmentService.listActiveByWorkspace(workspaceId)
+    }
+  }
+
+  setSessionEnvironment(sessionId: string, environmentId: string | null): AgentSessionEntity {
+    return agentSessionService.setEnvironment(sessionId, environmentId)
+  }
+
+  /** Concurrent calls with the same `operationId` share one provisioning run. */
+  createSession(input: CreateWorkspaceEnvironmentSessionInput): Promise<AgentSessionEntity> {
+    const existing = this.operations.get(input.operationId)
+    if (existing) return existing.result
+    const controller = new AbortController()
+    const result = this.runCreateSession(input, controller.signal).finally(() =>
+      this.operations.delete(input.operationId)
+    )
+    this.operations.set(input.operationId, { controller, result })
+    return result
+  }
+
+  cancel(operationId: string): boolean {
+    const operation = this.operations.get(operationId)
+    if (!operation) return false
+    operation.controller.abort()
+    return true
+  }
+
+  /** `excludeSessionId` is a session about to be deleted, so it does not count as using the environment. */
+  async inspectRelease(
+    environmentId: string,
+    excludeSessionId?: string
+  ): Promise<WorkspaceEnvironmentReleaseInspection> {
+    const environment = this.getUnreleased(environmentId)
+    const inUse = this.isInUse(environmentId, excludeSessionId)
+    const { pluginId, provisionerId } = environment
+    const unavailable = { available: false, inUse, pluginId, risks: [], options: [] }
+    const resolved = this.findProvisioner(pluginId, provisionerId)
+    if (!resolved) return unavailable
+    const state = await this.readState(environment.id, resolved)
+    if (!state.ok) {
+      logger.warn(`Workspace environment ${environmentId} has invalid provisioner state: ${state.message}`)
+      return unavailable
+    }
+    const { risks, options } = await resolved.provider.inspectRelease(
+      { path: environment.path, state: state.value },
+      application.get('PluginRegistryService').makeCallContext(pluginId)
+    )
+    return { available: true, inUse, pluginId, risks: [...risks], options: [...options] }
+  }
+
+  /**
+   * Releases an environment that has zero remaining session references.
+   * `keepFiles` only stops tracking it and leaves the directory to the user;
+   * otherwise the provisioner removes it, refusing reported risks unless `force`.
+   */
+  async release(
+    environmentId: string,
+    input: {
+      readonly keepFiles: boolean
+      readonly force: boolean
+      readonly options: Readonly<Record<string, boolean>>
+    }
+  ): Promise<void> {
+    const environment = this.getUnreleased(environmentId)
+    if (this.isInUse(environmentId)) {
+      throw new IpcError(WorkspaceEnvironmentErrorCode.IN_USE, 'Workspace environment still has active sessions')
+    }
+    const { pluginId, provisionerId } = environment
+    if (!input.keepFiles) {
+      const resolved = this.findProvisioner(pluginId, provisionerId)
+      if (!resolved) {
+        throw new IpcError(
+          WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND,
+          `Provisioner "${pluginId}:${provisionerId}" is not available`
+        )
+      }
+      const registry = application.get('PluginRegistryService')
+      const stored = await this.readState(environment.id, resolved)
+      if (!stored.ok) throw new IpcError(IpcErrorCode.VALIDATION_FAILED, stored.message)
+      const state = stored.value
+      if (!input.force) {
+        const { risks } = await resolved.provider.inspectRelease(
+          { path: environment.path, state },
+          registry.makeCallContext(pluginId)
+        )
+        if (risks.length > 0) {
+          throw new IpcError(WorkspaceEnvironmentErrorCode.RELEASE_RISKS, 'Releasing would lose work', { risks })
+        }
+      }
+      await resolved.provider.release(
+        { path: environment.path, state, force: input.force, options: input.options },
+        registry.makeCallContext(pluginId)
+      )
+    }
+    const released = application
+      .get('DbService')
+      .withWriteTx((tx) => agentWorkspaceEnvironmentService.markReleasedTx(tx, environmentId))
+    if (released) this.notifyReleased(environmentId)
+  }
+
+  /**
+   * After sessions are purged: release environments left without sessions
+   * whose provisioner reports no risks. Sweeps run one at a time.
+   */
+  releaseUnreferenced(): Promise<void> {
+    this.releaseSweep = this.releaseSweep.then(() => this.sweepUnreferenced())
+    return this.releaseSweep
+  }
+
+  private async sweepUnreferenced(): Promise<void> {
+    let environments: AgentWorkspaceEnvironmentEntity[]
+    try {
+      environments = agentWorkspaceEnvironmentService.listUnreferenced()
+    } catch (error) {
+      logger.warn('Listing unreferenced workspace environments failed', error as Error)
+      return
+    }
+    for (const environment of environments) {
+      try {
+        const inspection = await this.inspectRelease(environment.id)
+        if (!inspection.available || inspection.inUse || inspection.risks.length > 0) continue
+        const options = Object.fromEntries(inspection.options.map((option) => [option.id, option.defaultChecked]))
+        await this.release(environment.id, { keepFiles: false, force: false, options })
+      } catch (error) {
+        logger.warn(`Automatic release of workspace environment ${environment.id} failed`, error as Error)
+      }
+    }
+  }
+
+  private async runCreateSession(
+    input: CreateWorkspaceEnvironmentSessionInput,
+    signal: AbortSignal
+  ): Promise<AgentSessionEntity> {
+    const workspace = agentWorkspaceService.getById(input.workspaceId)
+    if (input.sessionId) {
+      agentSessionService.assertEmptySession(input.sessionId)
+      const session = agentSessionService.getById(input.sessionId)
+      if (session.workspaceId !== workspace.id) {
+        throw new IpcError(
+          IpcErrorCode.VALIDATION_FAILED,
+          `Session ${input.sessionId} does not belong to workspace ${workspace.id}`
+        )
+      }
+    }
+    const resolved = this.findProvisioner(input.pluginId, input.provisionerId)
+    if (!resolved) {
+      throw new IpcError(
+        WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND,
+        `Provisioner "${input.pluginId}:${input.provisionerId}" is not available`
+      )
+    }
+    const { provider: provisioner } = resolved
+    const options = await validate(provisioner.optionsSchema, input.options)
+    if (!options.ok) throw new IpcError(IpcErrorCode.VALIDATION_FAILED, options.message)
+
+    const registry = application.get('PluginRegistryService')
+    const ctx = registry.makeCallContext(input.pluginId, signal)
+    const provisioned = await provisioner.provision(
+      {
+        parentPath: workspace.path,
+        options: options.value,
+        onProgress: (progress) =>
+          application
+            .get('IpcApiService')
+            .broadcast('agent.workspace.environment.progress', { operationId: input.operationId, progress })
+      },
+      ctx
+    )
+
+    const rollback = async () => {
+      try {
+        await provisioner.rollback(
+          { path: provisioned.path, state: provisioned.state },
+          registry.makeCallContext(input.pluginId)
+        )
+      } catch (error) {
+        logger.error(`Rollback of provisioned workspace environment ${provisioned.path} failed`, error as Error)
+      }
+    }
+    if (signal.aborted) {
+      await rollback()
+      throw new IpcError(WorkspaceEnvironmentErrorCode.CANCELLED, 'Workspace environment creation was cancelled')
+    }
+
+    const targetSessionId = input.sessionId ?? uuidv4()
+    try {
+      const state = await validate(provisioner.stateSchema, provisioned.state)
+      if (!state.ok) throw new Error(`Provisioner returned invalid state: ${state.message}`)
+      if (signal.aborted) {
+        throw new IpcError(WorkspaceEnvironmentErrorCode.CANCELLED, 'Workspace environment creation was cancelled')
+      }
+      const intents = (provisioned.entityWrites ?? []).map((intent) => ({ pluginId: input.pluginId, intent }) as const)
+      application.get('DbService').withWriteTx((tx) => {
+        const environment = agentWorkspaceEnvironmentService.createTx(tx, {
+          workspaceId: workspace.id,
+          pluginId: input.pluginId,
+          provisionerId: provisioner.id,
+          provisionerStateJson: JSON.stringify(state.value),
+          path: provisioned.path,
+          name: provisioned.name
+        })
+        if (input.sessionId) {
+          agentSessionService.setEnvironmentTx(tx, input.sessionId, environment.id)
+        } else {
+          agentSessionService.createTx(
+            tx,
+            targetSessionId,
+            {
+              agentId: input.agentId,
+              name: input.name,
+              ...(input.model !== undefined ? { model: input.model } : {}),
+              workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: workspace.id }
+            },
+            'conversation',
+            Date.now(),
+            null,
+            environment.id
+          )
+        }
+        if (intents.length > 0) {
+          pluginStorageService.applyEntityWriteIntentsTx(
+            tx,
+            {
+              'created-session': targetSessionId,
+              'created-workspace': workspace.id,
+              'created-environment': environment.id
+            },
+            intents
+          )
+        }
+      })
+    } catch (error) {
+      await rollback()
+      throw error
+    }
+    if (input.sessionId) {
+      agentSessionService.notifyEnvironmentUpdated(input.sessionId)
+    } else {
+      agentSessionService.notifyReadModelChange([targetSessionId], 'membership')
+    }
+    return agentSessionService.getById(targetSessionId)
+  }
+
+  private findProvisioner(pluginId: string, provisionerId: string): ResolvedProvisioner | undefined {
+    return application
+      .get('PluginRegistryService')
+      .getProviderEntries(agentWorkspaceProvisionerToken)
+      .find((entry) => entry.pluginId === pluginId && entry.provider.id === provisionerId)
+  }
+
+  private getUnreleased(environmentId: string): AgentWorkspaceEnvironmentEntity {
+    const environment = agentWorkspaceEnvironmentService.getById(environmentId)
+    if (environment.releasedAt !== null) {
+      throw new IpcError(
+        IpcErrorCode.VALIDATION_FAILED,
+        `Workspace environment ${environmentId} has already been released`
+      )
+    }
+    return environment
+  }
+
+  private readState(environmentId: string, { provider }: ResolvedProvisioner) {
+    const stored = agentWorkspaceEnvironmentService.getProvisionerState(environmentId)
+    return validate(provider.stateSchema, stored)
+  }
+
+  /** Any remaining non-permanently-deleted session (including trashed/archived restorable sessions) keeps the directory in use. */
+  private isInUse(environmentId: string, excludeSessionId?: string): boolean {
+    return agentWorkspaceEnvironmentService.listSessionUsage(environmentId).some(({ id }) => id !== excludeSessionId)
+  }
+
+  private notifyReleased(environmentId: string): void {
+    const sessionIds = agentWorkspaceEnvironmentService.listSessionUsage(environmentId).map((session) => session.id)
+    if (sessionIds.length > 0) agentSessionService.notifyReadModelChange(sessionIds, 'projection')
+    logger.info(`Released workspace environment ${environmentId}`)
+  }
+}
+
+async function validate<T>(
+  schema: StandardSchemaV1<unknown, T>,
+  value: unknown
+): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly message: string }> {
+  const result = await schema['~standard'].validate(value)
+  if (result.issues) return { ok: false, message: result.issues.map((issue) => issue.message).join('; ') }
+  return { ok: true, value: result.value }
+}
+
+export const workspaceEnvironmentService = new WorkspaceEnvironmentService()

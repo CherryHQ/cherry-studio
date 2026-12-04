@@ -8,6 +8,7 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import type { AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
 const logger = loggerService.withContext('AgentDelegationService')
 const DELEGATION_TIMEOUT_MS = 10 * 60_000
@@ -69,7 +70,7 @@ export class AgentDelegationService extends BaseService {
       originSessionId,
       targetSessionId: request.sessionId,
       agentName: delivery.receiverSnapshot?.agentName ?? '',
-      workspacePath: target.workspace.path,
+      workspacePath: getSessionWorkingDirectory(target),
       delivery,
       approvals:
         !terminal &&

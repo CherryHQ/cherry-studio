@@ -62,7 +62,7 @@ import { t } from '@main/i18n'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { CherryToolMeta } from '@shared/data/types/uiParts'
@@ -197,7 +197,7 @@ export async function buildClaudeCodeSessionSettings(
   })
 
   // Validate before opening MCP connections, then overlap the independent setup work.
-  const cwd = session.workspace.path
+  const cwd = getSessionWorkingDirectory(session)
   await prepareClaudeCodeWorkspaceDirectory(session)
   const mcpWarmPromise = warmAgentMcpToolCaches(agent)
   const effectiveModelId = options?.effectiveModelId ?? session.model ?? agent.model ?? undefined
@@ -504,7 +504,7 @@ async function buildToolPermissions(
   const builtinRole = agentConfig?.builtin_role as string | undefined
 
   // Raw session context for tool enable-predicates (worktree tools need a .git dir).
-  const cwd = session.workspace?.path
+  const cwd = session.environment?.path ?? session.workspace?.path
   const conditionContext: ClaudeToolContext | undefined = cwd ? { cwd } : undefined
   const approvalRequiredTools = approvalRequiredRuntimeNames(mountedServers)
 

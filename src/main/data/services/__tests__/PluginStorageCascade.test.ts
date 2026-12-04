@@ -9,8 +9,10 @@ import '@data/services/AgentSessionMessageService'
 import '@data/services/AgentTaskService'
 import '@data/services/MessageService'
 import '@data/services/ProviderRegistryService'
+import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
@@ -165,6 +167,31 @@ const CASCADE_SPECS = {
     },
     permanentDelete(id) {
       agentSessionService.deleteWorkspaceCascade(id)
+    }
+  },
+  workspace_environment: {
+    createPair() {
+      const ws = agentWorkspaceService.findOrCreateByPath(`/tmp/cherry-plugin-env-parent-${randomUUID()}`)
+      const [target, sibling] = application.get('DbService').withWriteTx((tx) => [
+        agentWorkspaceEnvironmentService.createTx(tx, {
+          workspaceId: ws.id,
+          path: `/tmp/cherry-plugin-env-target-${randomUUID()}`,
+          name: 'target-env',
+          pluginId: PLUGIN_ID,
+          provisionerId: 'worktree'
+        }),
+        agentWorkspaceEnvironmentService.createTx(tx, {
+          workspaceId: ws.id,
+          path: `/tmp/cherry-plugin-env-sibling-${randomUUID()}`,
+          name: 'sibling-env',
+          pluginId: PLUGIN_ID,
+          provisionerId: 'worktree'
+        })
+      ])
+      return { targetId: target.id, siblingId: sibling.id }
+    },
+    permanentDelete(id) {
+      agentWorkspaceEnvironmentService.deleteById(id)
     }
   }
 } satisfies Record<EntityType, CascadeTestSpec>
