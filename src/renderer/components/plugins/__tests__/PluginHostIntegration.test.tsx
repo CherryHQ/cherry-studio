@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { createInstance } from 'i18next'
+import i18n, { createInstance } from 'i18next'
 import type { ReactNode } from 'react'
+import { useState } from 'react'
+import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
@@ -11,7 +13,8 @@ import {
   PluginScopeProvider,
   UiPluginRegistry,
   usePluginContextKey,
-  usePluginRpcClient
+  usePluginRpcClient,
+  usePluginTranslation
 } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentRightPanelSlot,
@@ -265,6 +268,132 @@ describe('Renderer plugin host bridges', () => {
     registry.disablePlugin('fixture.alpha')
     expect(testI18n.hasResourceBundle('en-US', getPluginI18nNamespace('fixture.alpha'))).toBe(false)
     expect(testI18n.hasResourceBundle('zh-CN', getPluginI18nNamespace('fixture.alpha'))).toBe(false)
+    bridgeDisposable.dispose()
+  })
+
+  it('preserves mounted plugin right-panel local state when toSessionScope updates', () => {
+    const registry = new UiPluginRegistry()
+    function StatefulPanel({ scope }: { readonly scope: AgentSessionScope }) {
+      const [count, setCount] = useState(0)
+      return (
+        <div>
+          <span data-testid="streaming-flag">{String(scope.isStreaming)}</span>
+          <span data-testid="local-count">{count}</span>
+          <button type="button" onClick={() => setCount((c) => c + 1)}>
+            inc
+          </button>
+        </div>
+      )
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.stateful',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'fixture.stateful.panel',
+            resolve: (s) => ({
+              instanceKey: `stateful:${s.sessionId}`,
+              title: 'Stateful Panel',
+              readiness: 'ready',
+              headerMode: 'content'
+            }),
+            component: StatefulPanel
+          })
+        }
+      })
+    )
+
+    function Harness({ streaming }: { readonly streaming: boolean }) {
+      const scope: AgentSessionScope = {
+        sessionId: 'sess-1',
+        workspaceId: 'ws-1',
+        workspacePath: '/workspace',
+        isStreaming: streaming
+      }
+      const capabilities = usePluginRightPanelCapabilities<AgentSessionScope>(
+        (s) => ({ ...s, isStreaming: streaming }),
+        registry
+      )
+      return (
+        <CherryPluginUiHostProvider>
+          <AgentSessionPluginProvider scope={scope}>
+            <RightPanelProvider
+              capabilities={capabilities}
+              scope={scope}
+              defaultPanelId="fixture.stateful.panel"
+              defaultOpen>
+              <RightPanelViewport />
+            </RightPanelProvider>
+          </AgentSessionPluginProvider>
+        </CherryPluginUiHostProvider>
+      )
+    }
+
+    const { rerender } = render(<Harness streaming={false} />)
+    fireEvent.click(screen.getByText('inc'))
+    expect(screen.getByTestId('local-count')).toHaveTextContent('1')
+    expect(screen.getByTestId('streaming-flag')).toHaveTextContent('false')
+
+    rerender(<Harness streaming />)
+    expect(screen.getByTestId('local-count')).toHaveTextContent('1')
+    expect(screen.getByTestId('streaming-flag')).toHaveTextContent('true')
+  })
+
+  it('refreshes mounted plugin translations on lazy bundle arrival and falls back to host keys', async () => {
+    const pluginId = 'fixture.lazy.i18n'
+    const registry = new UiPluginRegistry()
+    const bridgeDisposable = attachPluginI18nBridge(registry, i18n)
+
+    let resolveBundle!: (bundle: Record<string, string>) => void
+    const deferredBundle = new Promise<Record<string, string>>((resolve) => {
+      resolveBundle = resolve
+    })
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        setup(ctx) {
+          ctx.i18n.registerLoaders({
+            'en-us': () => deferredBundle
+          })
+        }
+      })
+    )
+
+    function PluginTextView() {
+      const { t } = usePluginTranslation()
+      return (
+        <div>
+          <span data-testid="plugin-key">{t('panel.greeting')}</span>
+          <span data-testid="host-fallback">{t('common.cancel')}</span>
+        </div>
+      )
+    }
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <CherryPluginUiHostProvider>
+          <PluginScopeProvider pluginId={pluginId}>
+            <PluginTextView />
+          </PluginScopeProvider>
+        </CherryPluginUiHostProvider>
+      </I18nextProvider>
+    )
+
+    expect(screen.getByTestId('plugin-key')).toHaveTextContent('panel.greeting')
+    expect(screen.getByTestId('host-fallback')).not.toHaveTextContent('common.cancel')
+
+    await act(async () => {
+      resolveBundle({ 'panel.greeting': 'Loaded Greeting' })
+      await deferredBundle
+    })
+
+    await waitFor(() => {
+      expect(screen.getByTestId('plugin-key')).toHaveTextContent('Loaded Greeting')
+    })
+
+    registry.disablePlugin(pluginId)
     bridgeDisposable.dispose()
   })
 })

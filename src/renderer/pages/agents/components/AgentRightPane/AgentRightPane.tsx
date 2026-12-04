@@ -1056,7 +1056,7 @@ function AgentRightPaneStateProvider({
         sessionId: panelScope.meta.sessionId,
         workspaceId: panelScope.meta.workspaceId ?? null,
         workspacePath: panelScope.meta.workspacePath ?? null,
-        isStreaming: Boolean(streamingLayers)
+        isStreaming: Boolean(streamingLayers && streamingLayers.liveMessageIds.length > 0)
       }
     },
     [streamingLayers]

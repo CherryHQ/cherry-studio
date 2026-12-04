@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { type RefObject, useMemo, useRef } from 'react'
 
 import {
   PluginScopeProvider,
@@ -17,12 +17,12 @@ import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 function createPluginRightPanelCapability<TScope>(
   entry: RegisteredSlotEntry<AgentRightPanelSlotContribution>,
-  toSessionScope: (scope: TScope) => AgentSessionScope | null
+  toSessionScopeRef: RefObject<(scope: TScope) => AgentSessionScope | null>
 ): RightPanelCapability<TScope> {
   const PluginComponent = entry.contribution.component
 
   function PluginRightPanelSlotWrapper({ active, panelId, scope }: RightPanelComponentProps<TScope>) {
-    const sessionScope = toSessionScope(scope)
+    const sessionScope = toSessionScopeRef.current(scope)
     if (!sessionScope) return null
     return (
       <ErrorBoundary>
@@ -37,7 +37,7 @@ function createPluginRightPanelCapability<TScope>(
     component: PluginRightPanelSlotWrapper,
     widthPreset: entry.contribution.widthPreset,
     resolve: (scope) => {
-      const sessionScope = toSessionScope(scope)
+      const sessionScope = toSessionScopeRef.current(scope)
       if (!sessionScope) return null
       const resolved = entry.contribution.resolve(sessionScope)
       if (!resolved) return null
@@ -58,10 +58,12 @@ export function usePluginRightPanelCapabilities<TScope>(
   registry: UiPluginRegistry = uiPluginRegistry
 ): readonly RightPanelCapability<TScope>[] {
   const snapshot = useUiPluginRegistrySnapshot(registry)
+  const toSessionScopeRef = useRef(toSessionScope)
+  toSessionScopeRef.current = toSessionScope
   return useMemo(() => {
     void snapshot.version
     return registry
       .getSlotEntries(agentRightPanelSlot)
-      .map((entry) => createPluginRightPanelCapability(entry, toSessionScope))
-  }, [registry, snapshot.version, toSessionScope])
+      .map((entry) => createPluginRightPanelCapability(entry, toSessionScopeRef))
+  }, [registry, snapshot.version])
 }
