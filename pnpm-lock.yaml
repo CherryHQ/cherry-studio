@@ -655,6 +655,9 @@ importers:
       '@cherrystudio/openai':
         specifier: 6.15.0
         version: 6.15.0(ws@8.23.1)(zod@4.6.6)
+      '@cherrystudio/plugin-github':
+        specifier: workspace:*
+        version: link:plugins/github
       '@cherrystudio/plugin-sdk':
         specifier: workspace:*
         version: link:packages/plugin-sdk
@@ -3255,6 +3258,37 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.10.4)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@26.1.0(supports-color@10.2.2))(msw@2.12.7(@types/node@24.10.4)(@typescript/typescript6@6.0.2))(vite@8.2.2(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
+
+  plugins/github:
+    dependencies:
+      '@cherrystudio/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@cherrystudio/plugin-vcs':
+        specifier: workspace:*
+        version: link:../vcs
+      '@cherrystudio/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      lucide-react:
+        specifier: ^0.545.0
+        version: 0.545.0(react@19.3.1)
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@types/node':
+        specifier: 24.10.4
+        version: 24.10.4
+      '@types/react':
+        specifier: ^19.2.7
+        version: 19.2.7
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
 
   plugins/vcs:
     dependencies:
