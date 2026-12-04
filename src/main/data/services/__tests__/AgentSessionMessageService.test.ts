@@ -2817,6 +2817,8 @@ describe('AgentSessionMessageService', () => {
           input_tokens: 1,
           output_tokens: 1,
           cache_creation: null,
+          fallback_credit: null,
+          output_tokens_details: { thinking_tokens: 0 },
           cache_creation_input_tokens: null,
           cache_read_input_tokens: null,
           inference_geo: null,
