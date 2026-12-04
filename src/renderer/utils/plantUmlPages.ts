@@ -51,7 +51,17 @@ export function splitPlantUmlPages(source: string): string[] {
   let nextStart = -1
   let continued = false
   let inComment = false
+  let paused = false
   for (const line of source.split(/(?<=\n)/)) {
+    if (paused) {
+      if (OPEN_DIRECTIVE.test(line) || CLOSE_DIRECTIVE.test(line)) {
+        paused = false
+      } else {
+        lines[lines.length - 1] += line
+        paused = !/^[ \t]*[@\\]unpause/.test(line)
+        continue
+      }
+    }
     if (inComment) {
       lines[lines.length - 1] += line
       inComment = !line.includes("'/")
@@ -60,6 +70,11 @@ export function splitPlantUmlPages(source: string): string[] {
     if (!continued && line.trimStart().startsWith("/'")) {
       inComment = !line.trimStart().slice(2).includes("'/")
       lines.push(line)
+      continue
+    }
+    if (!continued && /^[ \t]*[@\\]pause/.test(line)) {
+      lines.push(line)
+      paused = true
       continue
     }
     if (continued) {

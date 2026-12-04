@@ -42,6 +42,19 @@ ${body}
 @enduml`
 
 describe('plantUml.worker', () => {
+  it.each(['newpage', '@enduml\n@startuml'])('renders both sides of %s after a pause', async (boundary) => {
+    const result = await renderInWorker(`@startuml
+Alice -> Bob: First page
+@pause
+/' ignored source text
+newpage
+@unpause
+${boundary}
+Bob -> Alice: Second page
+@enduml`)
+    expect(result).toEqual({ svgs: [expect.stringContaining('First page'), expect.stringContaining('Second page')] })
+  })
+
   it.each(["/'\n@startuml draft\n'/", '@startuml draft'])('keeps the rendered diagram before %j', async (tail) => {
     const result = await renderInWorker(`@startuml\nAlice -> Bob: active\n@end\n${tail}`)
     expect(result).toEqual({ svgs: [expect.stringContaining('active')] })
