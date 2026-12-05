@@ -118,8 +118,12 @@ export function LocalAgentLogin({
   const signature = accountSignature(config, agent)
   const preset = getLocalAgentPreset(config.presetId)
   const account = preset?.account
-  const methods: readonly LocalAgentAuthMethod[] | undefined =
-    account?.methods ?? authMethods ?? (discovered?.signature === signature ? discovered.methods : undefined)
+  const authFailed = !!authenticationError && classifyLocalAgentError(authenticationError).kind === 'authentication'
+  const shouldDiscoverAuthMethods = authMethods === undefined || (authFailed && authMethods.length === 0)
+  const discoveredMatches = discovered?.signature === signature ? discovered : undefined
+  const discoveredMethods =
+    authMethods && (authMethods.length > 0 || !authFailed) ? authMethods : (discoveredMatches?.methods ?? authMethods)
+  const methods: readonly LocalAgentAuthMethod[] | undefined = account?.methods ?? discoveredMethods
   const methodNames: Record<string, Record<string, string>> = {
     'codebuddy-code': {
       iOA: 'iOA',
@@ -159,16 +163,13 @@ export function LocalAgentLogin({
   const hasCliLoginFlow = Boolean(cliOptions?.length || providerLogin)
   const hasFallbackTerminalLogin = Boolean(hiddenTerminalMethod || onTerminalLogin)
   const canAuthenticate = Boolean(usableMethods?.length || terminalMethods?.length || hasCliLoginFlow)
-  const supportsLogout = Boolean(
-    onLogout && (canLogout || (discovered?.signature === signature && discovered.canLogout))
-  )
+  const supportsLogout = Boolean(onLogout && (canLogout || discoveredMatches?.canLogout))
   const hasLoginAction = Boolean(canAuthenticate || hasFallbackTerminalLogin || onConfigureCredentials)
   const [provider, setProvider] = useState('')
   const [accountRead, setAccountRead] = useState<{
     signature: string
     result: AccountResult
   }>()
-  const authFailed = !!authenticationError && classifyLocalAgentError(authenticationError).kind === 'authentication'
   const canReadAccount = account?.canReadAccount || !!preset?.accountProbe
   const currentAccount = accountRead?.signature === signature ? accountRead.result : cachedAccounts.get(signature)
   const status = authFailed && !canReadAccount ? 'signed-out' : (currentAccount?.status ?? 'unknown')
@@ -231,7 +232,7 @@ export function LocalAgentLogin({
     }
   }, [available, canReadAccount, busy, signature, authenticationError, onRefresh])
   useEffect(() => {
-    if (!available || modelsLoading || authMethods !== undefined) return
+    if (!available || modelsLoading || !shouldDiscoverAuthMethods) return
     let active = true
     void ipcApi
       .request('ai.local_agents.check', JSON.parse(signature)[1])
@@ -253,7 +254,7 @@ export function LocalAgentLogin({
     return () => {
       active = false
     }
-  }, [available, modelsLoading, authMethods, signature])
+  }, [available, modelsLoading, shouldDiscoverAuthMethods, signature])
 
   const [method, setMethod] = useState<string>()
   const [apiKey, setApiKey] = useState('')
@@ -532,7 +533,10 @@ export function LocalAgentLogin({
       </Badge>
     )
   }
-  if (!hasLoginAction && !(signedIn && supportsLogout)) {
+  const showUnknownStatusLogout = Boolean(
+    !signedIn && supportsLogout && status === 'unknown' && !canReadAccount && !authFailed && freshCatalog
+  )
+  if (!hasLoginAction && !(signedIn && supportsLogout) && !showUnknownStatusLogout) {
     return signedIn ? (
       <Badge variant="outline" role="status" className="h-8 gap-1.5 rounded-lg border-border-subtle px-2.5 text-xs">
         <CheckCircle2 className="size-3.5 text-muted-foreground" />
@@ -621,15 +625,30 @@ export function LocalAgentLogin({
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (
-        <Button
-          variant="default"
-          size="sm"
-          className="h-8 shrink-0 gap-1.5 rounded-lg border border-transparent text-xs shadow-none"
-          disabled={disabled || busy}
-          onClick={triggerLogin}>
-          <LogIn className="size-3.5" />
-          {t('local_agents.sign_in')}
-        </Button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {hasLoginAction && (
+            <Button
+              variant="default"
+              size="sm"
+              className="h-8 shrink-0 gap-1.5 rounded-lg border border-transparent text-xs shadow-none"
+              disabled={disabled || busy}
+              onClick={triggerLogin}>
+              <LogIn className="size-3.5" />
+              {t('local_agents.sign_in')}
+            </Button>
+          )}
+          {showUnknownStatusLogout && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 shrink-0 gap-1.5 rounded-lg border-border-subtle text-xs shadow-none"
+              disabled={disabled || busy}
+              onClick={() => void handleLogout()}>
+              <LogOut className="size-3.5" />
+              {t('local_agents.sign_out')}
+            </Button>
+          )}
+        </div>
       )}
       <Dialog
         open={open}

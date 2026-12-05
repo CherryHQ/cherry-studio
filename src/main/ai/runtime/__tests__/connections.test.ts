@@ -265,8 +265,7 @@ describe('local protocol processes', () => {
           id: 'oauth-personal',
           name: 'Google',
           type: 'terminal',
-          ...(scenario === 'auth-legacy-terminal' ? { legacy: true } : {}),
-          ...(scenario === 'auth-terminal' ? { args: ['--login'] } : {})
+          ...(scenario === 'auth-legacy-terminal' ? { legacy: true } : {})
         }
       ])
       await expect(
@@ -311,16 +310,23 @@ describe('local protocol processes', () => {
     expect((await readWire())[0]?.params?.clientCapabilities?.auth?.terminal).toBeUndefined()
   })
 
-  it('preserves AuthMethodTerminal description, args, and env and negotiates logout in AcpManagement', async () => {
+  it('sanitizes AuthMethodTerminal launch args and env from renderer-facing metadata while negotiating logout in AcpManagement', async () => {
     const richInfo = await checkLocalAgent(fixtureConfig('acp', 'auth-terminal-metadata'))
     expect(richInfo.protocolInfo?.authMethods).toEqual([
       {
         id: 'oauth-personal',
         name: 'Google',
         type: 'terminal',
-        description: 'Authenticate via interactive terminal',
-        args: ['auth', '--sso'],
-        env: { ACP_ENV: 'prod' }
+        description: 'Authenticate via interactive terminal'
+      }
+    ])
+    const richCatalog = await listAcpModels(fixtureConfig('acp', 'auth-terminal-metadata'))
+    expect(richCatalog.authMethods).toEqual([
+      {
+        id: 'oauth-personal',
+        name: 'Google',
+        type: 'terminal',
+        description: 'Authenticate via interactive terminal'
       }
     ])
 
