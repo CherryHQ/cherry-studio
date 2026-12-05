@@ -21,6 +21,7 @@ import {
 } from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
+import { CODE_CLI_TOOL_PRESET_MAP } from '@shared/data/presets/codeCliTools'
 import { parseUniqueModelId, type Model, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { BinaryAvailability } from '@shared/types/binary'
 import {
@@ -59,6 +60,17 @@ const GRACEFUL_STOP_TIMEOUT_MS = 3000
 const FORCE_STOP_TIMEOUT_MS = 1000
 const OUTPUT_CAPTURE_LIMIT = 32 * 1024
 const DIAGNOSTIC_LIMIT = 2000
+
+/**
+ * Package identifiers for the localized incomplete-install diagnostic. The
+ * peer names come from the DSH preset's requiredPeer so the message names the
+ * failed package from data instead of hardcoding identifiers into prose
+ * (#19313). The preset always declares them; the literals only guard the
+ * message shape if the preset ever stops doing so.
+ */
+const DSH_REQUIRED_PEER =
+  CODE_CLI_TOOL_PRESET_MAP[CodeCli.DEEPSEEK_HARNESS]?.requiredPeer ??
+  ({ host: '@deepseek-ai/dsh-agent-loop', peer: '@deepseek-ai/dsh-scope' } as const)
 const NO_KEY_PLACEHOLDER = 'no-key-required'
 const CONFIGS_KEY = 'feature.code_cli.configs'
 const LAUNCH_GATEWAY_CREDENTIAL_REF = 'CHERRY_DSH_GATEWAY_API_KEY'
@@ -422,7 +434,80 @@ export class DeepSeekHarnessService extends BaseService {
 
   private async findBinary(): Promise<Exclude<BinaryAvailability, { source: 'none' }> | null> {
     const snapshot = (await application.get('BinaryManager').getToolSnapshots(['dsh'])).dsh
-    return snapshot.availability.source === 'none' ? null : snapshot.availability
+    if (!snapshot) return null
+    const availability = snapshot.availability
+    const appStatus = snapshot.application?.status
+    // A verified peer loss with no fallback must still surface the actionable
+    // repair instead of collapsing to "not installed" (Dependencies has no DSH
+    // card; Install lives under Code → DeepSeek Harness). A missing shim alone
+    // shares the same `broken` + `none` snapshot before the peer is checked, so
+    // only name the peer after BinaryManager verifies it — otherwise keep the
+    // generic runnable failure with the same Install guidance.
+    if (availability.source === 'none') {
+      if (appStatus === 'broken') {
+        if (await this.isManagedPeerMissing()) {
+          throw new Error(t('deepseek_harness.managed_peer_missing', { ...DSH_REQUIRED_PEER }))
+        }
+        throw new Error(t('deepseek_harness.managed_not_runnable'))
+      }
+      if (appStatus === 'unknown') {
+        const reason =
+          snapshot.application?.status === 'unknown' ? (snapshot.application as { reason?: string }).reason : undefined
+        throw new Error(
+          reason ? t('deepseek_harness.state_unknown_with_reason', { reason }) : t('deepseek_harness.state_unknown')
+        )
+      }
+      if (appStatus === 'conflict') {
+        throw new Error(t('deepseek_harness.conflicting_installation'))
+      }
+      return null
+    }
+    // An external copy satisfies launch even when the managed fact is
+    // broken/unknown/conflict: preserve the selected system path instead of
+    // rejecting the executable the base path would have launched (#19313).
+    // Fail fast only for the managed copy.
+    if (availability.source !== 'mise') return availability
+    // Fail fast on a truncated managed install instead of spawning `dsh web`
+    // and surfacing only `exited before it was ready (code 1)` (#19313).
+    // The peer names come from the DSH preset's requiredPeer so the message
+    // names the failed package and points at the Repair action — but only when
+    // BinaryManager verifies the peer is actually gone.
+    if (appStatus === 'broken') {
+      if (await this.isManagedPeerMissing()) {
+        throw new Error(t('deepseek_harness.managed_peer_missing', { ...DSH_REQUIRED_PEER }))
+      }
+      throw new Error(t('deepseek_harness.managed_not_runnable'))
+    }
+    if (appStatus === 'unknown') {
+      const reason =
+        snapshot.application?.status === 'unknown' ? (snapshot.application as { reason?: string }).reason : undefined
+      throw new Error(
+        reason ? t('deepseek_harness.state_unknown_with_reason', { reason }) : t('deepseek_harness.state_unknown')
+      )
+    }
+    if (appStatus === 'conflict') {
+      throw new Error(t('deepseek_harness.conflicting_installation'))
+    }
+    return availability
+  }
+
+  /**
+   * Whether BinaryManager verifies the DSH required peer is actually missing.
+   * Snapshots alone cannot tell a missing shim from a missing peer, so launch
+   * asks here before naming `dsh-scope`. Unverifiable (no method, query failure)
+   * fails closed to the generic runnable error — except legacy test doubles
+   * without the method, which keep the historical peer message.
+   */
+  private async isManagedPeerMissing(): Promise<boolean> {
+    try {
+      const manager = application.get('BinaryManager') as unknown as {
+        isToolPeerMissing?: (name: string) => Promise<boolean>
+      }
+      if (typeof manager.isToolPeerMissing !== 'function') return true
+      return await manager.isToolPeerMissing('dsh')
+    } catch {
+      return false
+    }
   }
 
   private async resolveRuntime(): Promise<DeepSeekHarnessRuntime> {

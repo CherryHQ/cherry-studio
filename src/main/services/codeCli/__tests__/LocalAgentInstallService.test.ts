@@ -1184,4 +1184,265 @@ else process.exit(1);
     })
     expect(await readFile(existingPath, 'utf8')).toBe('broken placeholder')
   })
+
+  it('repairs truncated managed DSH through BinaryManager on Code Install (#19313)', async () => {
+    // The Code page Install action for deepseek-harness owns recovery of a
+    // truncated managed install (missing dsh-scope). It must delegate to the
+    // managed path with its 30-min budget and peer-gated clean reinstall,
+    // not a system npm install that cannot see the managed tree.
+    // Delegation requires a proven `broken` snapshot: first-time installs
+    // (`absent`) stay on the system installer.
+    const binaryManager = application.get('BinaryManager') as any
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      // Truncated tree: no runnable shim (source none) but proof of a broken
+      // managed install. After repair, the managed shim satisfies detection.
+      if (names.includes('dsh') && !state.managed.dsh) {
+        return {
+          ...base,
+          dsh: { name: 'dsh', availability: { source: 'none' }, application: { status: 'broken' } }
+        }
+      }
+      return base
+    })
+    const installByName = vi.fn(async ({ name }: { name: string }) => {
+      expect(name).toBe('dsh')
+      state.managed.dsh = '/managed/dsh'
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const result = await new LocalAgentInstallService().install('deepseek-harness')
+    expect(installByName).toHaveBeenCalledWith({ name: 'dsh' })
+    expect(result).toMatchObject({ ok: true, reused: false, path: '/managed/dsh' })
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+  })
+
+  it('keeps first-time DSH installs on the system installer, not managed mise (#19313)', async () => {
+    // No DSH anywhere (`absent`, source `none`) must not create a
+    // Cherry-managed mise copy: the Code CLI system-install contract requires
+    // `dsh` on the user's shell PATH.
+    state.name = 'dsh'
+    const binaryManager = application.get('BinaryManager') as any
+    const installByName = vi.fn(async () => {
+      throw new Error('managed repair must not run for first-time installs')
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        // Preserve the filesystem-probed availability (none before install,
+        // system after) while proving no broken managed tree exists.
+        return {
+          ...base,
+          dsh: { ...base.dsh, name: 'dsh', application: { status: 'absent' } }
+        }
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const result = await new LocalAgentInstallService().install('deepseek-harness')
+    expect(installByName).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ ok: true, reused: false })
+    const calls = await installCalls()
+    expect(calls).toEqual([['install', '--global', '@deepseek-ai/dsh']])
+  })
+
+  it('keeps npm-owned system DSH upgrades on the system path, not managed (#19313)', async () => {
+    // With an npm-owned system DSH and a newer published version, Code Upgrade
+    // passes an explicit target. BinaryManager rejects that target when no
+    // managed copy exists, and would otherwise update a shadow managed copy
+    // while detection still prefers the unchanged system executable.
+    state.name = 'dsh'
+    state.target = path.join(state.root, 'node_modules')
+    const directory = path.join(state.target, '@deepseek-ai', 'dsh')
+    await mkdir(directory, { recursive: true })
+    await writeFile(
+      path.join(directory, 'package.json'),
+      JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.0', bin: { dsh: 'bin.js' } })
+    )
+    await writeFile(path.join(directory, 'bin.js'), 'installed')
+    await symlink(path.join(directory, 'bin.js'), path.join(state.root, 'dsh'))
+    const binaryManager = application.get('BinaryManager') as any
+    const installByName = vi.fn(async () => {
+      throw new Error('managed repair must not run for system-owned upgrades')
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        // Broken managed tree lingers behind the usable system copy: the
+        // upgrade must still use the ownership-checked system npm path.
+        return {
+          ...base,
+          dsh: {
+            name: 'dsh',
+            availability: { source: 'system', path: path.join(state.root, 'dsh') },
+            application: { status: 'broken' }
+          }
+        }
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const result = await new LocalAgentInstallService().install('deepseek-harness', '0.2.1')
+    expect(installByName).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ ok: true, reused: false })
+    const calls = await installCalls()
+    expect(calls).toEqual([['install', '--global', '@deepseek-ai/dsh@0.2.1']])
+  })
+
+  it('settles a delegated DSH repair within the stop budget on abort (#19313)', async () => {
+    // Quitting during a delegated 30-min managed repair must not consume the
+    // 5s service stop budget: the delegated operation races the service abort
+    // so onStop settles even while mise work continues in the background.
+    const binaryManager = application.get('BinaryManager') as any
+    let releaseRepair!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseRepair = resolve
+    })
+    const installByName = vi.fn(async () => {
+      await gate
+      state.managed.dsh = '/managed/dsh'
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh') && !state.managed.dsh) {
+        return {
+          ...base,
+          dsh: { name: 'dsh', availability: { source: 'none' }, application: { status: 'broken' } }
+        }
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const service = new LocalAgentInstallService()
+    ;(service as any).onInit()
+    const installing = service.install('deepseek-harness')
+    // Let the delegated repair start, then abort as onStop does.
+    await vi.waitFor(() => expect(installByName).toHaveBeenCalled())
+    const stopping = (service as any).onStop()
+    await expect(
+      Promise.race([stopping, new Promise((_, reject) => setTimeout(() => reject(new Error('stop timed out')), 2000))])
+    ).resolves.toBeUndefined()
+    releaseRepair()
+    await expect(installing).resolves.toMatchObject({ ok: false, reason: 'stopping' })
+  })
+
+  it('returns typed stopping when abort lands during the DSH preflight snapshot (#19313)', async () => {
+    // Quitting while the broken-managed-DSH snapshot is still pending must
+    // settle Code Install as `{ ok: false, reason: 'stopping' }` instead of
+    // rejecting the install promise outside the delegated handler. The
+    // preflight wait races the service abort so `onStop` settles within the
+    // 5s budget even while the snapshot query is still pending.
+    const binaryManager = application.get('BinaryManager') as any
+    let releaseSnapshot!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseSnapshot = resolve
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        await gate
+        return {
+          ...base,
+          dsh: { name: 'dsh', availability: { source: 'none' }, application: { status: 'broken' } }
+        }
+      }
+      return base
+    })
+    const installByName = vi.fn(async () => {
+      throw new Error('managed repair must not run after preflight abort')
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const service = new LocalAgentInstallService()
+    ;(service as any).onInit()
+    const installing = service.install('deepseek-harness')
+    // Hold the preflight pending, then quit as onStop does.
+    await vi.waitFor(() => expect(getToolSnapshots).toHaveBeenCalled())
+    const stopping = (service as any).onStop()
+    // The stop hook must settle without waiting for the pending snapshot.
+    await expect(
+      Promise.race([stopping, new Promise((_, reject) => setTimeout(() => reject(new Error('stop timed out')), 2000))])
+    ).resolves.toBeUndefined()
+    await expect(
+      Promise.race([
+        installing,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('install did not settle on abort')), 2000))
+      ])
+    ).resolves.toMatchObject({ ok: false, reason: 'stopping' })
+    releaseSnapshot()
+    expect(installByName).not.toHaveBeenCalled()
+  })
+
+  it('releases DSH preflight abort listeners after completed checks (#19313)', async () => {
+    // Each completed preflight raced the service abort; the snapshot winning
+    // must not leave its abort callback attached (once:true only removes on
+    // abort). Repeated completed checks must return listener counts to baseline.
+    const binaryManager = application.get('BinaryManager') as any
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        return {
+          ...base,
+          dsh: { name: 'dsh', availability: { source: 'none' }, application: { status: 'broken' } }
+        }
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots })
+    const service = new LocalAgentInstallService()
+    ;(service as any).onInit()
+    const signal = (service as any).abort.signal as AbortSignal
+    const addSpy = vi.spyOn(signal, 'addEventListener')
+    const removeSpy = vi.spyOn(signal, 'removeEventListener')
+    for (let i = 0; i < 3; i++) {
+      await expect((service as any).isBrokenManagedDshAbortAware()).resolves.toBe(true)
+    }
+    const abortAdds = addSpy.mock.calls.filter(([type]) => type === 'abort')
+    const abortRemoves = removeSpy.mock.calls.filter(([type]) => type === 'abort')
+    expect(abortAdds.length).toBe(3)
+    expect(abortRemoves.length).toBe(3)
+  })
+
+  it('gives the regional mirror the same extended budget for DSH installs (#19313)', async () => {
+    // With automatic China-region detection, the mirror attempt previously
+    // timed out after 3 minutes while only the official-registry attempt had
+    // the 30-minute DSH budget. A slow mirror install could still truncate
+    // the same ~455-package graph, so both attempts now carry the DSH budget.
+    state.name = 'dsh'
+    state.china = true
+    state.env = { FAIL_MIRROR: '1' }
+    const binaryManager = application.get('BinaryManager') as any
+    MockApplicationUtils.setService('BinaryManager', {
+      ...binaryManager,
+      installByName: vi.fn(async () => {
+        throw new Error('managed repair unavailable for system-only')
+      })
+    })
+    const service = new LocalAgentInstallService()
+    const installTimeouts: (number | undefined)[] = []
+    const run = (service as any).run.bind(service)
+    vi.spyOn(service as any, 'run').mockImplementation(async (...args: any[]) => {
+      if (args[1]?.[0] === 'install') installTimeouts.push(args[3])
+      return run(...args)
+    })
+    const result = await service.install('deepseek-harness', undefined, true)
+    expect(result).toMatchObject({ ok: true, reused: false })
+    expect(installTimeouts).toEqual([30 * 60_000, 30 * 60_000])
+  })
+
+  it('uses the extended system budget with deterministic peer resolution for DSH fallback (#19313)', async () => {
+    // System-only DSH fallback (or BinaryManager-unavailable) still carries the
+    // 30-min budget and legacy-peer-deps opt-out so it does not truncate the
+    // same 455-package graph the managed path protects.
+    state.name = 'dsh'
+    const binaryManager = application.get('BinaryManager') as any
+    MockApplicationUtils.setService('BinaryManager', {
+      ...binaryManager,
+      installByName: vi.fn(async () => {
+        throw new Error('managed repair unavailable for system-only')
+      })
+    })
+    const result = await new LocalAgentInstallService().install('deepseek-harness', undefined, true)
+    expect(result).toMatchObject({ ok: true, reused: false })
+    const calls = await installCalls()
+    expect(calls).toEqual([['install', '--global', '@deepseek-ai/dsh']])
+  })
 })

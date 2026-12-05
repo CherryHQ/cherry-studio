@@ -144,6 +144,14 @@ export function formatInstallErrorDetail(raw: string): string {
   return filtered.join('\n').trim().slice(-2000)
 }
 
+// DSH's 455-package graph needs ~12 min for resolution alone; the shared 15-min
+// system budget truncates downloads on Windows + AV and drops dsh-scope.
+// Managed repair uses BinaryManager's 30-minute budget, so system fallback for
+// DSH also gets the extended budget (#19313).
+const DSH_SYSTEM_INSTALL_TIMEOUT_MS = 30 * 60_000
+const isDshTarget = (preset: Pick<InstallTarget, 'id' | 'executable'>) =>
+  preset.id === 'deepseek-harness' || preset.executable === 'dsh'
+
 @Injectable('LocalAgentInstallService')
 @ServicePhase(Phase.Background)
 @DependsOn(['BinaryManager'])
@@ -594,6 +602,72 @@ export class LocalAgentInstallService extends BaseService {
   ): Promise<LocalAgentInstallResult> {
     const presetId = preset.id
     if (targetVersion && cliInstallers.has(preset.executable)) return { ok: false, reason: 'unsupported' }
+    // A truncated managed DSH install (missing dsh-scope) reports an active
+    // version, so a plain system reinstall cannot see it and the Code page
+    // Install button would never execute the managed repair it promises.
+    // Delegate ONLY when snapshots prove a broken managed install exists:
+    // first-time installs (absent, not broken) stay on the Code CLI
+    // system-install contract so `dsh` lands on the user's shell PATH, and
+    // upgrades of an npm-owned system copy stay on the ownership-checked
+    // system npm path instead of shadowing/rejecting via BinaryManager
+    // (#19313).
+    if (isDshTarget(preset) && !systemOnly) {
+      let brokenManagedDsh = false
+      try {
+        brokenManagedDsh = await this.isBrokenManagedDshAbortAware()
+      } catch {
+        // Abort during the pending snapshot settles as typed `stopping` so
+        // `onStop` does not wait out the 5s service budget; snapshot
+        // failures fail closed to the system path.
+        if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
+        brokenManagedDsh = false
+      }
+      if (brokenManagedDsh) {
+        await refreshShellEnv()
+        const existing = await this.detect(preset, { systemOnly, includeIncompatible: !!targetVersion })
+        if (!targetVersion) {
+          // Repair path: only a broken tree with nothing usable repairs via
+          // managed. Anything already runnable reuses through the system flow
+          // below (system preferred, healthy managed reused).
+          if (existing.source === 'none') {
+            try {
+              this.abort.signal.throwIfAborted()
+              return await this.performManagedDshInstall(preset, targetVersion)
+            } catch (error) {
+              if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
+              const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
+              logger.warn('Managed DSH installation failed', { presetId, detail })
+              return { ok: false, reason: 'failed', detail }
+            }
+          }
+        } else {
+          // Upgrade path: an npm-owned system copy upgrades via system npm.
+          // Only a non-system-owned target (broken managed, no usable system)
+          // repairs/upgrades via managed.
+          let systemOwnsUpgrade = false
+          if (existing.source === 'system') {
+            try {
+              const upgradeRecipe = await this.recipe(preset, targetVersion)
+              systemOwnsUpgrade =
+                !!upgradeRecipe && (await this.canUpgradeInstallation(upgradeRecipe, preset.executable, existing.path))
+            } catch {
+              systemOwnsUpgrade = false
+            }
+          }
+          if (!systemOwnsUpgrade) {
+            try {
+              this.abort.signal.throwIfAborted()
+              return await this.performManagedDshInstall(preset, targetVersion)
+            } catch (error) {
+              if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
+              const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
+              logger.warn('Managed DSH installation failed', { presetId, detail })
+              return { ok: false, reason: 'failed', detail }
+            }
+          }
+        }
+      }
+    }
     try {
       this.abort.signal.throwIfAborted()
       await refreshShellEnv()
@@ -755,6 +829,111 @@ export class LocalAgentInstallService extends BaseService {
     }
   }
 
+  /**
+   * Whether BinaryManager proves a broken managed DSH install exists. Only a
+   * `broken` application fact authorizes the managed repair path: first-time
+   * installs (`absent`, source `none`) stay on the system installer so `dsh`
+   * lands on the user's shell PATH (#19313). Snapshot failures fail closed to
+   * the system path.
+   */
+  private async isBrokenManagedDsh(): Promise<boolean> {
+    try {
+      const snapshot = (await application.get('BinaryManager').getToolSnapshots(['dsh']))['dsh']
+      return snapshot?.application?.status === 'broken'
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Abort-aware preflight for the broken-managed-DSH check. Quitting while
+   * the snapshot is still pending must settle Code Install as typed
+   * `stopping` without waiting out the 5s service stop budget (#19313).
+   * An abort that lands after a `broken` result also settles as `stopping`
+   * instead of rejecting outside the delegated handler.
+   */
+  private async isBrokenManagedDshAbortAware(): Promise<boolean> {
+    this.abort.signal.throwIfAborted()
+    const pending = this.isBrokenManagedDsh()
+    // The snapshot query receives no abort signal and keeps running; avoid
+    // an unhandled rejection when the abort race below wins first.
+    void pending.catch(() => undefined)
+    const abortSignal = this.abort.signal
+    let onAbort: (() => void) | undefined
+    try {
+      await Promise.race([
+        pending,
+        new Promise<never>((_, reject) => {
+          if (abortSignal.aborted) {
+            reject(abortSignal.reason ?? new Error('Aborted'))
+            return
+          }
+          onAbort = () => reject(abortSignal.reason ?? new Error('Aborted'))
+          abortSignal.addEventListener('abort', onAbort, { once: true })
+        })
+      ])
+      abortSignal.throwIfAborted()
+      return await pending
+    } finally {
+      if (onAbort) abortSignal.removeEventListener('abort', onAbort)
+    }
+  }
+
+  /**
+   * Repair a truncated managed DSH install through BinaryManager. The Code page
+   * Install button owns this action only when a broken managed tree exists, so
+   * it must execute the managed repair (30-min budget, peer-gated clean
+   * reinstall) rather than a system npm install that cannot see the managed
+   * tree (#19313). The delegated repair races the service abort so quitting
+   * during a 30-min reinstall settles within the 5s stop budget instead of
+   * blocking shutdown; the BinaryManager mutation continues in the background
+   * but no longer holds this service's stop hook.
+   */
+  private async performManagedDshInstall(
+    preset: InstallTarget,
+    targetVersion: string | undefined
+  ): Promise<LocalAgentInstallResult> {
+    this.abort.signal.throwIfAborted()
+    const abortSignal = this.abort.signal
+    const installPromise = application
+      .get('BinaryManager')
+      .installByName({ name: 'dsh', ...(targetVersion ? { targetVersion } : {}) })
+    // Avoid an unhandled rejection when the abort race wins but mise later
+    // fails in the background.
+    void installPromise.catch(() => undefined)
+    let onAbort: (() => void) | undefined
+    try {
+      if (abortSignal.aborted) throw abortSignal.reason ?? new Error('Aborted')
+      await Promise.race([
+        installPromise,
+        new Promise<never>((_, reject) => {
+          if (abortSignal.aborted) {
+            reject(abortSignal.reason ?? new Error('Aborted'))
+            return
+          }
+          onAbort = () => reject(abortSignal.reason ?? new Error('Aborted'))
+          abortSignal.addEventListener('abort', onAbort, { once: true })
+        })
+      ])
+    } catch (error) {
+      if (abortSignal.aborted) return { ok: false, reason: 'stopping' }
+      const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
+      logger.warn('Managed DSH repair failed', { presetId: preset.id, detail })
+      return { ok: false, reason: 'failed', detail }
+    } finally {
+      if (onAbort) abortSignal.removeEventListener('abort', onAbort)
+    }
+    abortSignal.throwIfAborted()
+    await refreshShellEnv()
+    const detected = await this.detect(preset, {})
+    application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
+    if (detected.source === 'none') return { ok: false, reason: 'not_detected', manager: 'npm' }
+    const env = await getRawShellEnv(abortSignal)
+    const dependencyFailure = await this.ensureModelDependencies(preset, detected.path, env)
+    if (dependencyFailure) return dependencyFailure
+    return { ok: true, reused: false, path: detected.path }
+  }
+
   private async ensureModelDependencies(preset: InstallTarget, executable: string, env: Record<string, string>) {
     const packages = preset.modelDependencies
     if (!packages?.length) return
@@ -801,10 +980,31 @@ export class LocalAgentInstallService extends BaseService {
       manager: recipe.manager,
       package: recipe.package
     })
+    // DSH resolves ~455 packages (~12 min for resolution alone); a 15-min budget
+    // truncates downloads on Windows + AV and drops dsh-scope. The system
+    // fallback carries the same 30-min budget as the managed path, with
+    // deterministic peer resolution (the isolated HOME already blocks user
+    // .npmrc, but an explicit opt-out keeps future npm config from reintroducing
+    // legacy peer semantics) (#19313).
+    const isDsh = recipe.package.includes('@deepseek-ai/dsh')
+    const primaryTimeoutMs = isDsh ? DSH_SYSTEM_INSTALL_TIMEOUT_MS : 15 * 60_000
     const environments = await this.installEnvironments(recipe.manager, command, env)
     for (const [index, installEnv] of environments.entries()) {
       try {
-        await this.run(command, recipe.args, installEnv, installEnv === env ? 15 * 60_000 : 3 * 60_000)
+        const dshEnv =
+          isDsh && recipe.manager === 'npm'
+            ? {
+                ...installEnv,
+                NPM_CONFIG_LEGACY_PEER_DEPS: 'false',
+                NPM_CONFIG_FUND: 'false',
+                NPM_CONFIG_AUDIT: 'false'
+              }
+            : installEnv
+        // A slow mirror install can still truncate DSH's ~455-package graph, so
+        // the regional-mirror attempt carries the same 30-minute DSH budget as
+        // the official-registry attempt; other tools keep the 3-minute mirror
+        // budget as a fast failure signal (#19313).
+        await this.run(command, recipe.args, dshEnv, installEnv === env || isDsh ? primaryTimeoutMs : 3 * 60_000)
         break
       } catch (error) {
         this.abort.signal.throwIfAborted()
