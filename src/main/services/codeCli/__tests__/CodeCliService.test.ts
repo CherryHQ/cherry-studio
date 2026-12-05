@@ -793,6 +793,18 @@ describe('CodeCliService', () => {
       ).rejects.toThrow('Unsupported terminal argument')
     })
 
+    it.each(['BAD;rm -rf /', '1INVALID', 'A=B', 'BAD KEY'])('refuses invalid env variable key %s', async (badKey) => {
+      const { codeCliService } = await loadModules()
+      await expect(
+        codeCliService.openTerminal({
+          executable: '/usr/local/bin/agent',
+          args: [],
+          env: { [badKey]: 'value' },
+          usesCherryExecutionEnv: false
+        })
+      ).rejects.toThrow('Unsupported terminal environment variable')
+    })
+
     it('refuses a deleted working directory without opening a terminal', async () => {
       const fs = (await import('node:fs')).default
       vi.mocked(fs.statSync).mockReturnValueOnce(undefined)

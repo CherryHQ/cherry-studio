@@ -1313,6 +1313,18 @@ export function LocalAgentDetails({
                         disabled={busy || archived}
                         helpUrl={preset?.helpUrl}
                         onConfigureCredentials={preset?.credentialEnvironment?.length ? openEditor : undefined}
+                        onAcpTerminalLogin={
+                          protocol === 'acp'
+                            ? async (acpMethodId) => {
+                                const response = await ipcApi.request('ai.local_agents.open_terminal', {
+                                  ...initial,
+                                  ...(agent && { agentId: agent.id }),
+                                  login: { acpMethodId }
+                                })
+                                if (!response.success) throw new Error(response.message ?? t('common.error'))
+                              }
+                            : undefined
+                        }
                         onTerminalLogin={
                           preset?.loginArgs
                             ? async (provider) => {

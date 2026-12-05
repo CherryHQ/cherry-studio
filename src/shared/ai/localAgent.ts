@@ -149,6 +149,7 @@ export const LocalAgentAuthMethodSchema = z.object({
   id: z.string(),
   name: z.string(),
   type: z.enum(['agent', 'terminal']).default('agent'),
+  legacy: z.literal(true).optional(),
   description: z.string().optional(),
   args: z.array(z.string()).optional(),
   env: z.record(z.string(), z.string()).optional()

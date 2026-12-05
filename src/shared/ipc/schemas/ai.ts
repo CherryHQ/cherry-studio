@@ -728,7 +728,11 @@ export const aiRequestSchemas = {
   'ai.local_agents.open_terminal': defineRoute({
     input: localAgentRequestConfigSchema.extend({
       login: z
-        .union([z.boolean(), z.strictObject({ provider: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) })])
+        .union([
+          z.boolean(),
+          z.strictObject({ provider: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) }),
+          z.strictObject({ acpMethodId: z.string().min(1) })
+        ])
         .optional(),
       directory: AbsoluteFilePathSchema.optional(),
       terminal: z.string().optional()

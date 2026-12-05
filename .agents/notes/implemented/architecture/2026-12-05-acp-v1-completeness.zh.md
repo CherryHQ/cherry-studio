@@ -45,8 +45,9 @@ Status: implemented
 
 ### (e) 认证终端能力、元数据与登出
 
-- `connectAcpClient.initialize()` 接收调用方传入的 `authCapabilities`；在 `LocalAgentLogin` 尚未实现终端登录启动前，默认桌面与管理连接不主动宣告 `auth.terminal: true`。
-- `client.ts` 中的 `acpAuthMethods` 与 `src/shared/ai/localAgent.ts` 中的 `LocalAgentAuthMethodSchema` 一并保留 `AuthMethodTerminal` 的 `description`、`args` 与 `env` 字段。
+- `connectAcpClient.initialize()` 接收调用方传入的 `authCapabilities`；交互式 `AcpManagement` 与非无头 `AcpConnection` 握手声明 `auth.terminal: true`，通用/无头调用方则继续默认省略，直到其自身支持终端启动。
+- `client.ts` 中的 `acpAuthMethods` 与 `src/shared/ai/localAgent.ts` 中的 `LocalAgentAuthMethodSchema` 区分标准 `AuthMethodTerminal`（保留 `description`、`args` 与 `env`）与旧版 `_meta['terminal-auth']`（标记 `legacy: true`）。
+- 通过 `open_terminal`（`login: { acpMethodId }`）、`acpDriver.ts` / `AcpManagement.ts` 的 `resolveAcpTerminalAuth`、`localAgentCli.ts` 的 `openLocalAgentTerminal`、`CodeCliService.openTerminal` 的环境变量名合法性校验以及 `LocalAgentDirectory` / `LocalAgentLogin` 完成标准 `AuthMethodTerminal` 端到端接线（在已解析 ACP 启动参数后追加 `method.args` 并用 `method.env` 覆盖同名环境变量），同时保留 `cliLogin`、旧版 `_meta` 与 `preset.loginArgs` 兜底。
 - `client.ts`、`host.ts`、`runtime.ts`、`AcpConnection.ts` 与 `AcpManagement.ts` 均受 `agentCapabilities?.auth?.logout` 门控暴露 `logout()`。
 
 ### (f) Elicitation 与上下文压缩对齐
@@ -76,7 +77,7 @@ Status: implemented
 ## Consequences
 
 - ACP 客户端与 Cherry Studio 桌面运行时全链路遵循基于 `@agentclientprotocol/sdk@2.12.1` 的稳定 ACP v1.35 协议与严格类型穷尽检查。
-- 多计划状态（`items` 与 `markdown`）、子智能体子会话路由、会话级 URL elicitation、压缩摘要分片累积、请求级取消、提示词模板变量解析与安全文件路径解析在运行时与 UI 层统一落地，且 `@cherrystudio/agent-runtime-acp` 保持无 Electron 依赖、默认不误报未实现的 `auth.terminal` 或无用的 `session/list`/`session/delete`。
+- 多计划状态（`items` 与 `markdown`）、子智能体子会话路由、会话级 URL elicitation、压缩摘要分片累积、请求级取消、提示词模板变量解析、安全文件路径解析以及标准 `AuthMethodTerminal` 终端登录协商与启动在运行时与 UI 层统一落地，且 `@cherrystudio/agent-runtime-acp` 保持无 Electron 依赖、默认不声明无用的 `session/list`/`session/delete`。
 - 仍处于上游草案阶段的能力（`session/fork`、`session/archive`、`session/status`、`auth/status`、`providers/*`、`proxy/*`）继续留在稳定 v1.35 边界之外。
 
 ## Verification
@@ -85,7 +86,7 @@ Status: implemented
 - AC2 — 通过 `pnpm test:agent-runtime-acp`（3 文件 66/66 通过）验证 `Projection` 非破坏性合并 `tool_call_update`、chunk 去重与携带 `providerMetadata.acp` 来源元数据的 `resource`/`resource_link` 投影。
 - AC3 — 通过 `pnpm test:main`（`connections.test.ts`、`AgentSessionRuntimeService.projection.test.ts` 与 `LocalAgent.test.ts`：3 文件 315/315 通过）与 `pnpm i18n:check`（138,070 条翻译通过）验证 `AcpConnection` 按接收顺序合并权限 `toolCall`、迟到工具终态补全、`line <= 0` 校验与写前创建父目录（基于 `#26387`/`#26390`）、`content`/`diff` 与 `rawOutput` 并存、`contextUsageModel` 失效、`session_info_update` 清除数据库标题与推进 `lastActivityAt` 及交互式 `refusal` 提示。
 - AC4 — 通过 `packages/agent-runtime-acp/tests/desktopWire.test.ts`（3 文件 66/66 通过）验证 `client.ts` 将 `{ cancellationSignal: signal }` 传入 `agent.request(...)` 并在中止时发出出站 `$/cancel_request`。
-- AC5 — 通过 `runtime.test.ts`、`desktopWire.test.ts`（3 文件 66/66 通过）与 `connections.test.ts`（3 文件 315/315 通过）验证默认不宣告 `auth.terminal: true`、`AuthMethodTerminal` 元数据保留及受 `agentCapabilities.auth.logout` 门控的 `logout()`。
+- AC5 — 通过 `desktopWire.test.ts`（3 文件 67/67 通过）、`connections.test.ts`、`CodeCliService.test.ts`、`launch.test.ts`、`LocalAgentLogin.test.tsx` 与 `LocalAgentDirectory.test.tsx` 验证交互式 `auth.terminal: true` 协商（与无头模式省略）、标准与旧版 `AuthMethodTerminal` 元数据区分、`openLocalAgentTerminal` 的 `acpMethodId` 与环境变量名安全校验、`LocalAgentLogin`/`LocalAgentDirectory` 终端登录 UI 及受 `agentCapabilities.auth.logout` 门控的 `logout()`。
 - AC6 — 通过 `runtime.test.ts`、`desktopWire.test.ts`、`connections.test.ts` 与 `pnpm docs:check` 验证 `elicitation/complete` 通知处理、活跃聊天中的会话级 URL elicitation 与无头拒绝，以及 `docs/dev/references/ai/local-agent-runtime.md` 文档同步。
 - AC7 — 通过 `runtime.test.ts`、`desktopWire.test.ts`（3 文件 66/66 通过）、`connections.test.ts` 与 `CompactionAnchorBlock.test.tsx`（6/6 通过，属于 5 个渲染测试文件 88/88 通过）验证 `Projection` 对 `compaction_summary_chunk` 元数据的累积保留以及与 `#26309` 桌面压缩逻辑的无回归协同。
 - AC8 — 通过 `LocalAgent.test.ts`（`replacePromptVariables` 解析模板变量）、`connections.test.ts`（3 文件 315/315 通过，验证对未宣告 `systemPrompt`/`additionalDirectories` 的显式拒绝）与 `runtime.test.ts`（66/66）完成验证。

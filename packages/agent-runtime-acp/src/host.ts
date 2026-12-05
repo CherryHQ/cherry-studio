@@ -47,13 +47,15 @@ export function connectAcpManagementStdio(
   stdin: Writable,
   stdout: Readable,
   clientInfo: AcpClientOptions['clientInfo'],
-  confirmLoginInBrowser?: AcpClientOptions['confirmLoginInBrowser']
+  confirmLoginInBrowser?: AcpClientOptions['confirmLoginInBrowser'],
+  options?: { authCapabilities?: AcpClientOptions['authCapabilities'] }
 ) {
   let optionsBySession: Map<string, AcpSessionConfiguration['configOptions']> | undefined
   const client = connectAcpClient(stdioStream(stdin, stdout), {
     clientInfo,
     callbacks: {},
     confirmLoginInBrowser,
+    ...(options?.authCapabilities && { authCapabilities: options.authCapabilities }),
     sessionCapabilities: { configOptions: { boolean: {} } },
     update({ sessionId, update }) {
       if (update.sessionUpdate === 'config_option_update') optionsBySession?.set(sessionId, update.configOptions)
