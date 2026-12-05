@@ -4967,6 +4967,7 @@
   "settings.data.notion.check.empty_database_id": "Не настроен Database ID",
   "settings.data.notion.check.error": "Аномалия в подключении, пожалуйста, проверьте настройки сети, а также правильность API key и Database ID",
   "settings.data.notion.check.fail": "Не удалось подключиться, пожалуйста, проверьте сеть и правильность API key и Database ID",
+  "settings.data.notion.check.single_data_source_required": "Выберите базу данных Notion с одним источником данных.",
   "settings.data.notion.check.success": "Подключение успешно",
   "settings.data.notion.database_id": "ID базы данных Notion",
   "settings.data.notion.database_id_placeholder": "Введите ID базы данных Notion",

@@ -4915,6 +4915,7 @@
   "settings.data.notion.check.empty_database_id": "未配置 Database ID",
   "settings.data.notion.check.error": "连接异常，请检查网络及 API key 和 Database ID 是否正确",
   "settings.data.notion.check.fail": "连接失败，请检查网络及 API key 和 Database ID 是否正确",
+  "settings.data.notion.check.single_data_source_required": "请选择仅包含一个数据源的 Notion 数据库。",
   "settings.data.notion.check.success": "连接成功",
   "settings.data.notion.database_id": "Notion 数据库 ID",
   "settings.data.notion.database_id_placeholder": "请输入 Notion 数据库 ID",

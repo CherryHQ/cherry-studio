@@ -4919,6 +4919,7 @@
   "settings.data.notion.check.empty_database_id": "ID-ul bazei de date nu este configurat",
   "settings.data.notion.check.error": "Eroare de conexiune, te rugăm să verifici configurația rețelei și cheia API și ID-ul bazei de date",
   "settings.data.notion.check.fail": "Conexiune eșuată, te rugăm să verifici rețeaua și cheia API și ID-ul bazei de date",
+  "settings.data.notion.check.single_data_source_required": "Selectați o bază de date Notion cu o singură sursă de date.",
   "settings.data.notion.check.success": "Conexiune reușită",
   "settings.data.notion.database_id": "ID bază de date Notion",
   "settings.data.notion.database_id_placeholder": "Introdu ID-ul bazei de date Notion",

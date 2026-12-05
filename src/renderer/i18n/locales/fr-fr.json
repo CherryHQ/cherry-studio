@@ -4915,6 +4915,7 @@
   "settings.data.notion.check.empty_database_id": "ID de la base de données non configuré",
   "settings.data.notion.check.error": "Anomalie de connexion, veuillez vérifier votre réseau et si la clé API et l'ID de la base de données sont corrects",
   "settings.data.notion.check.fail": "Échec de la connexion, veuillez vérifier votre réseau et si la clé API et l'ID de la base de données sont corrects",
+  "settings.data.notion.check.single_data_source_required": "Sélectionnez une base de données Notion qui contient une seule source de données.",
   "settings.data.notion.check.success": "Connexion réussie",
   "settings.data.notion.database_id": "ID de la base de données Notion",
   "settings.data.notion.database_id_placeholder": "Veuillez entrer l'ID de la base de données Notion",

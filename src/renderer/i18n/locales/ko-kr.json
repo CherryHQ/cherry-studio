@@ -4915,6 +4915,7 @@
   "settings.data.notion.check.empty_database_id": "데이터베이스 ID가 설정되지 않았습니다",
   "settings.data.notion.check.error": "연결 오류입니다. 네트워크 설정, API 키, 데이터베이스 ID를 확인하세요",
   "settings.data.notion.check.fail": "연결에 실패했습니다. 네트워크, API 키, 데이터베이스 ID를 확인하세요",
+  "settings.data.notion.check.single_data_source_required": "데이터 소스가 하나인 Notion 데이터베이스를 선택하세요.",
   "settings.data.notion.check.success": "연결되었습니다",
   "settings.data.notion.database_id": "Notion 데이터베이스 ID",
   "settings.data.notion.database_id_placeholder": "Notion 데이터베이스 ID 입력",

@@ -4915,6 +4915,7 @@
   "settings.data.notion.check.empty_database_id": "ID cơ sở dữ liệu chưa được cấu hình",
   "settings.data.notion.check.error": "Lỗi kết nối, vui lòng kiểm tra cấu hình mạng, khóa API và ID cơ sở dữ liệu",
   "settings.data.notion.check.fail": "Kết nối thất bại, vui lòng kiểm tra mạng, khóa API và ID cơ sở dữ liệu",
+  "settings.data.notion.check.single_data_source_required": "Chọn cơ sở dữ liệu Notion chỉ có một nguồn dữ liệu.",
   "settings.data.notion.check.success": "Kết nối thành công",
   "settings.data.notion.database_id": "ID Cơ sở dữ liệu Notion",
   "settings.data.notion.database_id_placeholder": "Nhập ID cơ sở dữ liệu Notion",
