@@ -5,6 +5,7 @@ import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { rtkRewrite } from '@main/utils/rtk'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { isUniqueModelId } from '@shared/data/types/model'
@@ -62,6 +63,7 @@ export async function prepareDurableDesktop(
     native,
     tools,
     { NodeExecutionEnv },
+    { BACKGROUND_CONTEXT },
     { createCodemodeExtension },
     { createToolSearchExtension },
     { CodemodeSandbox },
@@ -72,6 +74,7 @@ export async function prepareDurableDesktop(
     import('@earendil-works/pi-durable'),
     import('@earendil-works/pi-durable/tools'),
     import('@earendil-works/pi-durable/env/node'),
+    import('@earendil-works/chord/context'),
     import('@earendil-works/pi-durable/codemode'),
     import('@earendil-works/pi-durable/tool-search'),
     import('@earendil-works/pi-codemode'),
@@ -109,9 +112,8 @@ export async function prepareDurableDesktop(
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
-    const bash = tools.createBashTool({
-      commandPrefix: buildPiLoginPathPrefix(getPathFromEnvironment(env))
-    })
+    const commandPrefix = buildPiLoginPathPrefix(getPathFromEnvironment(env))
+    const bash = tools.createBashTool({ commandPrefix })
     registry.install(
       native.defineExtension({
         ...coding,
@@ -166,6 +168,23 @@ export async function prepareDurableDesktop(
         getPermissionMode: () => permissionMode,
         builtinRole: agent.configuration?.builtin_role,
         isDisabled,
+        async rewriteBashCommand(command: string): Promise<string | null> {
+          // The tool argument can replace PATH after Bash has started.
+          if (/(?:^|[\s;&|()'"])PATH=/.test(command)) return null
+          try {
+            const candidate = await rtkRewrite(command)
+            if (candidate === null) return null
+            const lookup = commandPrefix ? `${commandPrefix}\ncommand -v rtk` : 'command -v rtk'
+            const result = await environment.exec(
+              lookup,
+              { cwd, env: {}, inheritEnv: true, timeout: 2 },
+              BACKGROUND_CONTEXT
+            )
+            return result.ok && result.value.exitCode === 0 ? candidate : null
+          } catch {
+            return null
+          }
+        },
         additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
         autoApprovedTools: policies('auto'),
         approvalRequiredTools: policies('required'),
@@ -190,7 +209,7 @@ export async function prepareDurableDesktop(
       },
       async close() {
         await mcp.close()
-        await environment.cleanup((await import('@earendil-works/chord/context')).BACKGROUND_CONTEXT)
+        await environment.cleanup(BACKGROUND_CONTEXT)
       }
     }
   } catch (error) {
