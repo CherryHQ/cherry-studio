@@ -85,8 +85,8 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
   it('keeps prior MCP descriptors when a later server listing fails', async () => {
     mocks.listMcpTools.mockReturnValueOnce([{ name: 'search_docs', description: 'Search docs' }])
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))
-    expect(snapshot.resolve('mcp__server__searchDocs')).toMatchObject({
-      id: 'mcp__server__searchDocs',
+    expect(snapshot.resolve('mcp__mcp-1__search_docs')).toMatchObject({
+      id: 'mcp__mcp-1__search_docs',
       name: 'search_docs'
     })
 
@@ -96,8 +96,8 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     })
     await snapshot.update(makeAgent([], ['mcp-1']))
 
-    expect(snapshot.resolve('mcp__server__searchDocs')).toMatchObject({
-      id: 'mcp__server__searchDocs',
+    expect(snapshot.resolve('mcp__mcp-1__search_docs')).toMatchObject({
+      id: 'mcp__mcp-1__search_docs',
       name: 'search_docs'
     })
   })
@@ -113,20 +113,20 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['server']))
 
     expect(mocks.findMcpServer).toHaveBeenCalledWith('server')
-    expect(snapshot.resolve('mcp__server__searchDocs')).toMatchObject({ name: 'search_docs' })
+    expect(snapshot.resolve('mcp__server__search_docs')).toMatchObject({ name: 'search_docs' })
   })
 
   it('drops a server that becomes unknown on a later update instead of carrying it forward', async () => {
     mocks.listMcpTools.mockReturnValueOnce([{ name: 'search_docs', description: 'Search docs' }])
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))
-    expect(snapshot.resolve('mcp__server__searchDocs')).toMatchObject({ name: 'search_docs' })
+    expect(snapshot.resolve('mcp__mcp-1__search_docs')).toMatchObject({ name: 'search_docs' })
 
     // Server deleted → resolver returns undefined. Unlike a transient listTools failure, a genuinely
     // missing server must drop its descriptor, not resurrect it via the carry-forward path.
     mocks.findMcpServer.mockReturnValue(undefined)
     await snapshot.update(makeAgent([], ['mcp-1']))
 
-    expect(snapshot.resolve('mcp__server__searchDocs')).toBeUndefined()
+    expect(snapshot.resolve('mcp__mcp-1__search_docs')).toBeUndefined()
   })
 
   it('preserves prior descriptors of a name-referenced server on a transient failure', async () => {
@@ -137,7 +137,7 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     )
     mocks.listMcpTools.mockReturnValueOnce([{ name: 'search_docs', description: 'Search docs' }])
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['docs']))
-    expect(snapshot.resolve('mcp__docs__searchDocs')).toMatchObject({ name: 'search_docs' })
+    expect(snapshot.resolve('mcp__docs__search_docs')).toMatchObject({ name: 'search_docs' })
 
     // Transient catalog failure on the same (name-referenced) server must not drop its descriptor.
     mocks.listMcpTools.mockImplementationOnce(() => {
@@ -145,7 +145,41 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     })
     await snapshot.update(makeAgent([], ['docs']))
 
-    expect(snapshot.resolve('mcp__docs__searchDocs')).toMatchObject({ name: 'search_docs' })
+    expect(snapshot.resolve('mcp__docs__search_docs')).toMatchObject({ name: 'search_docs' })
+  })
+
+  describe('two attached servers sharing one display name', () => {
+    const docsA = { id: 'mcp-a', name: 'docs', disabledAutoApproveTools: ['mcp__docs__search'] }
+    const docsB = { id: 'mcp-b', name: 'docs' }
+
+    beforeEach(() => {
+      mocks.findMcpServer.mockImplementation((id: string) => ({ 'mcp-a': docsA, 'mcp-b': docsB })[id])
+      mocks.listMcpTools.mockReturnValue([{ name: 'search', description: 'Search' }])
+    })
+
+    it("applies one server's legacy name-form approval rule to that server only", async () => {
+      const snapshot = await createClaudeAgentToolPolicySnapshot({
+        ...makeAgent([], ['mcp-a', 'mcp-b']),
+        configuration: { permission_mode: 'bypassPermissions' }
+      } as unknown as AgentEntity)
+
+      expect(snapshot.resolve('mcp__mcp-a__search')).toMatchObject({ sourceId: 'mcp-a', approval: 'prompt' })
+      expect(snapshot.resolve('mcp__mcp-b__search')).toMatchObject({ sourceId: 'mcp-b', approval: 'auto' })
+    })
+
+    it("disables one server's tool without disabling its namesake", async () => {
+      const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent(['mcp__mcp-a__search'], ['mcp-a', 'mcp-b']))
+
+      expect(snapshot.isDisabled('mcp__mcp-a__search')).toBe(true)
+      expect(snapshot.isDisabled('mcp__mcp-b__search')).toBe(false)
+    })
+  })
+
+  it('resolves the runtime name Claude Code derives from the SDK server key', async () => {
+    mocks.listMcpTools.mockReturnValueOnce([{ name: 'docs.search', description: 'Search docs' }])
+    const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))
+
+    expect(snapshot.resolve('mcp__mcp-1__docs_search')).toMatchObject({ sourceId: 'mcp-1', name: 'docs.search' })
   })
 
   it('keeps the newest policy when an older rebuild completes late', async () => {

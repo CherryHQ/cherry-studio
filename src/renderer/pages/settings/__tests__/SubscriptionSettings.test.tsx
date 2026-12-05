@@ -138,7 +138,7 @@ vi.mock('@renderer/ipc', () => ({
     }
   }
 }))
-vi.mock('@renderer/utils/appEdition', () => ({ getAppEdition: () => 'global' }))
+vi.mock('@renderer/hooks/useAppEdition', () => ({ useAppEdition: () => 'global' }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, values?: Record<string, string | number>) => {
@@ -253,7 +253,7 @@ describe('SubscriptionSettings', () => {
 
     expect(await screen.findByText('30-day limit')).toBeInTheDocument()
     expect(screen.queryByText('Flash quota')).not.toBeInTheDocument()
-    expect(screen.getByText('100.00% remaining')).toBeInTheDocument()
+    expect(screen.getByText('100% remaining')).toBeInTheDocument()
     expect(screen.getByText('settings.subscription.next_recovery')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: '30-day limit' })).toHaveAttribute('aria-valuenow', '100')
     expect(screen.queryByText('US$8.00')).not.toBeInTheDocument()
@@ -325,7 +325,7 @@ describe('SubscriptionSettings', () => {
     expect(
       await screen.findByRole('progressbar', { name: 'settings.subscription.limit_subscription_month' })
     ).toHaveAttribute('aria-valuenow', '57')
-    expect(screen.getByText('57.00% remaining')).toBeInTheDocument()
+    expect(screen.getByText('57% remaining')).toBeInTheDocument()
     expect(screen.getByText('settings.subscription.subscription_month_ends')).toBeInTheDocument()
     expect(screen.queryByText('settings.subscription.next_recovery')).not.toBeInTheDocument()
   })

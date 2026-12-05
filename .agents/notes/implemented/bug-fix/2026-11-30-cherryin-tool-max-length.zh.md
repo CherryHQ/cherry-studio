@@ -23,4 +23,4 @@ CherryIN Chat Completions 对包含超过 10000 的 `maxLength` 的工具声明�
 ## 验证
 
 - 回归 — `toolSchemaCompatibility.test.ts` 使用实际 CherryIN SDK adapter 发起流式请求并模拟 HTTP 400 上限，同时覆盖 MCP 原始校验、无效值、无法安全移除的情况和其他服务商的 Schema。
-- 回归 — `gatewayIntegration.test.ts` 通过生产对象网关向本地 Chat Completions 服务发送显式非严格工具声明，由测试服务应用报告中的上限。
+- 回归 — `anthropicAgent.integration.test.ts` 通过生产对象网关向模拟的 CherryIN Chat Completions 上游发送显式非严格工具声明，由模拟上游应用报告中的上限。

@@ -23,4 +23,4 @@ The provider can generate a string beyond the original limit. MCP's original sch
 ## Verification
 
 - Regression — `toolSchemaCompatibility.test.ts` exercises streaming through the CherryIN SDK adapter against a simulated HTTP 400 ceiling, preserves MCP validation, and covers malformed values, unsafe removal, and another provider's schema.
-- Regression — `gatewayIntegration.test.ts` sends an explicit non-strict declaration through the production object gateway to a local Chat Completions server that enforces the reported ceiling.
+- Regression — `anthropicAgent.integration.test.ts` sends an explicit non-strict declaration through the production object gateway to a simulated CherryIN Chat Completions upstream that enforces the reported ceiling.

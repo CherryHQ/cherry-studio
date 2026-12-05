@@ -74,6 +74,13 @@ describe('file', () => {
       expect(result).toBe('.')
     })
 
+    it.each(['/work/v2.1/README', 'C:\\work\\v2.1\\README'])(
+      'treats %s as extensionless even when its parent directory contains a dot',
+      (filePath) => {
+        expect(getFileExtension(filePath)).toBe('.')
+      }
+    )
+
     it('should handle hidden files with extension', () => {
       // 验证带有扩展名的隐藏文件
       const filePath = '.config.json'
@@ -132,6 +139,12 @@ describe('file', () => {
       expect(formatFileSize(1024 * 1024)).toBe('1.0 MB')
       expect(formatFileSize(15.3 * 1024 * 1024)).toBe('15 MB')
       expect(formatFileSize(2.5 * 1024 ** 3)).toBe('2.5 GB')
+    })
+
+    it('carries a rounded size into the next unit', () => {
+      expect(formatFileSize(1024 ** 2 - 513)).toBe('1023 KB')
+      expect(formatFileSize(1024 ** 2 - 512)).toBe('1.0 MB')
+      expect(formatFileSize(1024 ** 3 - 1)).toBe('1.0 GB')
     })
 
     it('caps the unit at TB', () => {
