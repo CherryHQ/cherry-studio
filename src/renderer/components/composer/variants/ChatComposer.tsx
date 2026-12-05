@@ -76,7 +76,11 @@ import { imageExts } from '@shared/utils/file'
 import { isGPT5SeriesReasoningModel, isVisionModel } from '@shared/utils/model'
 
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
-import { createComposerUserMessageParts, trimComposerDraftBoundaryBlankLines } from '../composerDraft'
+import {
+  createComposerUserMessageParts,
+  excludeComposerDraftTokens,
+  trimComposerDraftBoundaryBlankLines
+} from '../composerDraft'
 import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
@@ -97,7 +101,12 @@ import {
   renderChatInputControls,
   renderChatToolbarControls
 } from './chat/chatComposerControls'
-import { type ChatComposerDraftCache, readChatDraftCache, writeChatDraftCache } from './chat/chatDraftCache'
+import {
+  type ChatComposerDraftCache,
+  createChatDraftOwner,
+  readChatDraftCache,
+  writeChatDraftCache
+} from './chat/chatDraftCache'
 import {
   createEditableMessageDraft,
   getEditableKnowledgeBases,
@@ -119,6 +128,7 @@ import {
   hasUnsyncedComposerAttachments
 } from './shared/composerQueuedPayload'
 import { useComposerQuoteInsertion } from './shared/composerQuote'
+import { composerKnowledgeBaseTokenId } from './shared/composerTokens'
 import { type ComposerToolbarCustomTool, ComposerToolbarShortcuts } from './shared/ComposerToolbarShortcuts'
 import { useComposerFileCapabilities } from './shared/useComposerFileCapabilities'
 import { useComposerKnowledgeBaseScope } from './shared/useComposerKnowledgeBaseScope'
@@ -376,6 +386,49 @@ interface ChatComposerInnerProps extends Omit<ChatComposerProps, 'scopeKey'>, Ch
   renderControls: ChatComposerControlsRenderer
   forceNarrowLayout?: boolean
   deferQuickPanel?: boolean
+}
+
+/**
+ * Comparable form of a draft payload for telling "the editor settled the restored content"
+ * apart from "the user edited". Token offsets and a quote's restored text suffix are editor
+ * normalization, so they are left out.
+ */
+const toRestoredDraftSnapshot = (
+  draft: {
+    text: string
+    tokens: ComposerSerializedDraft['tokens']
+    files: unknown
+    mentionedModelIds: ReadonlyArray<string>
+    modelMultiSelectMode: boolean
+  },
+  availableKnowledgeTokenIds?: ReadonlySet<string>,
+  ignoreChipSeparatorSpace = false
+): string => {
+  // The editor drops a knowledge chip whose base is no longer available, and it takes the chip's
+  // prompt sentence out of the text with it. That removal is reconciliation, not a user edit, so
+  // when availability is known the same exclusion is applied here, text included.
+  const reconciled = availableKnowledgeTokenIds
+    ? excludeComposerDraftTokens(
+        { text: draft.text, tokens: draft.tokens },
+        (token) => token.kind === 'knowledge' && !availableKnowledgeTokenIds.has(token.id)
+      )
+    : { text: draft.text, tokens: draft.tokens }
+  return JSON.stringify({
+    // Dropping a chip leaves the separator space the editor put after it, while the exclusion above
+    // swallows it. Only the space at that seam differs, so compare with it normalized away.
+    text: ignoreChipSeparatorSpace ? reconciled.text.replace(/ {2,}/g, ' ').trim() : reconciled.text,
+    tokens: reconciled.tokens.map((token) => {
+      const { payload, ...rest } = { ...(token as unknown as Record<string, unknown>) }
+      delete rest.textOffset
+      if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return { ...rest, payload }
+      const payloadRest = { ...(payload as Record<string, unknown>) }
+      delete payloadRest.restoredTextSuffix
+      return { ...rest, payload: payloadRest }
+    }),
+    files: draft.files,
+    mentionedModelIds: [...draft.mentionedModelIds],
+    modelMultiSelectMode: draft.modelMultiSelectMode
+  })
 }
 
 const ChatComposerInner = ({
@@ -764,13 +817,17 @@ const ChatComposerInner = ({
     if (!historyPreview.draft) return
 
     const visibleDraft = actionsRef.current.getDraft()
-    writeChatDraftCache(draftCacheScopeKey, {
-      text: visibleDraft.text,
-      tokens: visibleDraft.tokens,
-      files: filesRef.current,
-      knowledgeBaseIds: knowledgeBaseIdsRef.current,
-      ...mentionedModelDraftRef.current
-    })
+    writeChatDraftCache(
+      draftCacheScopeKey,
+      {
+        text: visibleDraft.text,
+        tokens: visibleDraft.tokens,
+        files: filesRef.current,
+        knowledgeBaseIds: knowledgeBaseIdsRef.current,
+        ...mentionedModelDraftRef.current
+      },
+      { owner: draftOwnerRef.current }
+    )
   }, [actionsRef, draftCacheScopeKey, exitInputHistoryPreview, filesRef, knowledgeBaseIdsRef])
   const handleMentionedModelsSelect = useCallback(
     (nextModels: Model[]) => {
@@ -979,9 +1036,25 @@ const ChatComposerInner = ({
   // editor to the current text, so getDraft() serializes the live tokens consistently. Every
   // persistable change is observed through text, files, knowledge bases, model selection, or the editor token revision.
   // The revision covers token-only edits whose serialized text stays unchanged.
+  const draftOwnerRef = useRef(createChatDraftOwner(draftCacheScopeKey, initialDraft))
   const activeDraftScopeKeyRef = useRef(draftCacheScopeKey)
   const composerMountedRef = useRef(true)
   const persistedOnceRef = useRef(false)
+  // Snapshot of what the last in-place scope switch restored. Restored-but-untouched
+  // content already lives in the cache; writing it back would push a stale memory-tier
+  // snapshot over another window's newer shared draft and refresh its expiry.
+  // `snapshot` is the restored cache content in comparable form. The first persistence run
+  // after the restore adopts the editor's settled representation as the baseline only when it
+  // still matches that snapshot; anything else is the user's first edit and must be saved.
+  const restoredDraftRef = useRef<{
+    scopeKey: string
+    serialized: string | null
+    draft: Parameters<typeof toRestoredDraftSnapshot>[0]
+  } | null>(null)
+  const availableKnowledgeTokenIdsRef = useRef<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    availableKnowledgeTokenIdsRef.current = new Set(selectableKnowledgeBases.map(composerKnowledgeBaseTokenId))
+  }, [selectableKnowledgeBases])
   useEffect(() => {
     if (activeDraftScopeKeyRef.current !== draftCacheScopeKey) return
     if (isInputHistoryActive || !isKnowledgeBaseDraftHydrated || !isMentionedModelDraftHydrated) return
@@ -996,13 +1069,40 @@ const ChatComposerInner = ({
     if (editingMessage) return
     syncKnowledgeBaseIds()
     const draft = actionsRef.current.getDraft()
-    writeChatDraftCache(draftCacheScopeKey, {
+    const payload = {
       text: draft.text,
       tokens: draft.tokens,
       files,
       knowledgeBaseIds: knowledgeBaseIdsRef.current,
       ...mentionedModelDraftRef.current
-    })
+    }
+    const restored = restoredDraftRef.current
+    if (restored && restored.scopeKey === draftCacheScopeKey) {
+      const serialized = JSON.stringify(payload)
+      if (restored.serialized === null) {
+        // First run after the restore: adopt the editor's settled representation as the
+        // baseline, but only if it is the restored content. Restoration alone must never take
+        // the ordinary edit-write path, yet a first edit that lands before this run (for
+        // example after a knowledge-base chip finishes hydrating) is not a baseline.
+        const availableKnowledgeTokenIds = availableKnowledgeTokenIdsRef.current
+        const droppedUnavailableChip = restored.draft.tokens.some(
+          (token) => token.kind === 'knowledge' && !availableKnowledgeTokenIds.has(token.id)
+        )
+        if (
+          toRestoredDraftSnapshot(payload, availableKnowledgeTokenIds, droppedUnavailableChip) ===
+          toRestoredDraftSnapshot(restored.draft, availableKnowledgeTokenIds, droppedUnavailableChip)
+        ) {
+          restored.serialized = serialized
+          return
+        }
+        restoredDraftRef.current = null
+        writeChatDraftCache(draftCacheScopeKey, payload, { owner: draftOwnerRef.current })
+        return
+      }
+      if (restored.serialized === serialized) return
+      restoredDraftRef.current = null
+    }
+    writeChatDraftCache(draftCacheScopeKey, payload, { owner: draftOwnerRef.current })
   }, [
     actionsRef,
     draftCacheScopeKey,
@@ -1024,16 +1124,20 @@ const ChatComposerInner = ({
     const savedDraft = savedDraftBeforeEditingRef.current
     if (editingMessage && !savedDraft) return
     const draft = savedDraft ? { text: savedDraft.text, tokens: savedDraft.draftTokens } : surfaceGetDraftRef.current()
-    writeChatDraftCache(targetScopeKey, {
-      text: draft.text,
-      tokens: draft.tokens,
-      files: savedDraft?.files ?? filesRef.current,
-      knowledgeBaseIds: savedDraft?.knowledgeBaseIds ?? knowledgeBaseIdsRef.current,
-      mentionedModelIds:
-        savedDraft?.mentionedModels.map((model) => model.id) ?? mentionedModelDraftRef.current.mentionedModelIds,
-      modelMultiSelectMode:
-        savedDraft?.mentionedModelMultiSelectMode ?? mentionedModelDraftRef.current.modelMultiSelectMode
-    })
+    writeChatDraftCache(
+      targetScopeKey,
+      {
+        text: draft.text,
+        tokens: draft.tokens,
+        files: savedDraft?.files ?? filesRef.current,
+        knowledgeBaseIds: savedDraft?.knowledgeBaseIds ?? knowledgeBaseIdsRef.current,
+        mentionedModelIds:
+          savedDraft?.mentionedModels.map((model) => model.id) ?? mentionedModelDraftRef.current.mentionedModelIds,
+        modelMultiSelectMode:
+          savedDraft?.mentionedModelMultiSelectMode ?? mentionedModelDraftRef.current.modelMultiSelectMode
+      },
+      { owner: draftOwnerRef.current, onlyIfOwned: true }
+    )
   })
   useEffect(() => {
     composerMountedRef.current = true
@@ -1064,6 +1168,21 @@ const ChatComposerInner = ({
     setFastMode(false)
 
     const nextDraft = readChatDraftCache(nextScopeKey)
+    // Ownership is per scope and binds to the restored snapshot's revision, never the
+    // latest shared revision: when the memory-first read returns content older than
+    // another window's write, the stale revision stays paired with it so onlyIfOwned
+    // cleanup is rejected instead of erasing the newer shared draft.
+    draftOwnerRef.current = createChatDraftOwner(nextScopeKey, nextDraft)
+    // Baseline is captured lazily from the editor's POST-RESTORE representation (first
+    // persistence-effect run below), not from the cache-read snapshot: the editor can
+    // normalize restored content (e.g. folding a quote's trailing space into a
+    // restoredTextSuffix), and comparing against the pre-restore snapshot would treat
+    // that normalization as an edit and write the stale restore over a newer shared draft.
+    restoredDraftRef.current = {
+      scopeKey: nextScopeKey,
+      serialized: null,
+      draft: nextDraft
+    }
     resetKnowledgeBaseDraftScope(nextDraft.knowledgeBaseIds)
     mentionedModelDraftRef.current = {
       mentionedModelIds: [...nextDraft.mentionedModelIds],
