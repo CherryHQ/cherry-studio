@@ -28,3 +28,5 @@ Add task-level consumption controls shared by the chat and agent runtimes: (1) a
 ## Risks
 
 Heuristic estimates can mislead; UI copy must label them estimates. Forcing approval changes existing auto-run behavior for web/MCP users — mitigated by default-on confirm with per-assistant and global opt-outs. Deferred-tool exposition interplay: forced-prompt tools stay inline so the SDK native gate fires, and `tool_invoke` refuses approval-gated tools as a backstop. Preference additions are manual edits pending generator sync.
+
+Scope limits (intentional non-goals for this layer): caller-owned requests (Pi Agent, API gateway) keep their existing permission rules and never enter this policy; temporary topics (Quick Assistant) are exempt because an approval pause there cannot resume via `continue-conversation`; when task confirm withholds a provider-native route on a model without function-call support, the request runs without that capability (fail closed) rather than looking anything up pre-approval.
