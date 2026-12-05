@@ -10,6 +10,7 @@ import * as z from 'zod'
 import { t } from '@main/i18n'
 import type { FileAttachment, ImageAttachment } from '@main/utils/downloadAsBase64'
 import { fetchRemoteBytes } from '@main/utils/remoteFetch'
+import { SequencerByKey } from '@shared/utils/async'
 import { sanitizeFilename } from '@shared/utils/file'
 
 import {
@@ -60,6 +61,7 @@ export class DingTalkAdapter extends ChannelAdapter {
   private readonly cfg: ChannelAdapterConfig<'dingtalk'>['channelConfig']
   private readonly seen = new LRUCache<string, true>({ max: 1000, ttl: 10 * 60_000 })
   private readonly replies = new Map<string, ReplyContext>()
+  private textDeliveries = new SequencerByKey<string>()
   private readonly downloads = new PQueue({ concurrency: 4 })
   private pending = 0
   private reconnectTimer?: ReturnType<typeof setTimeout>
@@ -151,6 +153,7 @@ export class DingTalkAdapter extends ChannelAdapter {
     this.stopConnectWatch?.()
     this.stopConnectWatch = undefined
     this.lifetime.abort()
+    this.textDeliveries = new SequencerByKey<string>()
     this.client?.disconnect()
     this.client?.removeAllListeners()
     this.client = undefined
@@ -348,17 +351,28 @@ export class DingTalkAdapter extends ChannelAdapter {
 
   async sendMessage(chatId: string, text: string, opts?: SendMessageOptions): Promise<void> {
     this.requireSend(chatId)
-    const context = this.replies.get(this.key(chatId, opts?.replyToMessageId))
-    // Keep UTF-8 code points intact; 1800 bytes leaves room under the text API's 2 KB limit.
-    let chunk = ''
-    for (const character of text) {
-      if (Buffer.byteLength(chunk + character) > 1800) {
-        await this.api.sendText(chatId, chunk, context?.webhook)
-        chunk = ''
-      }
-      chunk += character
+    if (!text) {
+      return
     }
-    if (chunk) await this.api.sendText(chatId, chunk, context?.webhook)
+
+    const webhook = this.replies.get(this.key(chatId, opts?.replyToMessageId))?.webhook
+    const api = this.api
+    const signal = this.lifetime.signal
+    await this.textDeliveries.queue(chatId, async () => {
+      signal.throwIfAborted()
+      // Keep UTF-8 code points intact; 1800 bytes leaves room under the text API's 2 KB limit.
+      let chunk = ''
+      for (const character of text) {
+        if (Buffer.byteLength(chunk + character) > 1800) {
+          await api.sendText(chatId, chunk, webhook)
+          chunk = ''
+        }
+        chunk += character
+      }
+      if (chunk) {
+        await api.sendText(chatId, chunk, webhook)
+      }
+    })
   }
 
   override async sendFile(chatId: string, file: FileAttachment): Promise<void> {

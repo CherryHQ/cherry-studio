@@ -245,6 +245,112 @@ describe('DingTalk channel contract', () => {
     })
   })
 
+  it('sends all parts of a reply before the next reply in that chat while other chats can send', async () => {
+    const { instance, client } = await adapter()
+    for (const id of ['first', 'second']) {
+      client.callback(frame(id, { conversationType: '2', conversationId: 'team', isInAtList: true }))
+    }
+    client.callback(frame('other-chat'))
+    await tick()
+
+    const firstPart = Promise.withResolvers<void>()
+    const releaseFirstPart = Promise.withResolvers<void>()
+    const fetch = vi.mocked(net.fetch).getMockImplementation()!
+    let firstPartPending = true
+    vi.mocked(net.fetch).mockImplementation(async (input, init) => {
+      const result = await fetch(input, init)
+      if (String(input).endsWith('session=first') && firstPartPending) {
+        firstPartPending = false
+        firstPart.resolve()
+        await releaseFirstPart.promise
+      }
+      return result
+    })
+
+    const first = instance.onStreamComplete('group:team', 'first '.repeat(350), reply('first'))
+    await firstPart.promise
+    const second = instance.onStreamComplete('group:team', 'second '.repeat(350), reply('second'))
+    const other = instance.onStreamComplete('dm:alice', 'other reply', reply('other-chat'))
+    await tick()
+    const deliveredWhileWaiting = requests.filter(({ url }) => url.endsWith('session=other-chat'))
+    releaseFirstPart.resolve()
+    await Promise.all([first, second, other])
+
+    expect(deliveredWhileWaiting.map(({ body }) => body.text.content)).toEqual(['other reply'])
+    expect(
+      requests
+        .filter(({ url }) => /session=(first|second)$/.test(url))
+        .map(({ url }) => new URL(url).searchParams.get('session'))
+    ).toEqual(['first', 'first', 'second', 'second'])
+  })
+
+  it('runs the next queued reply without resending any part of the failed reply', async () => {
+    const { instance, client } = await adapter()
+    for (const id of ['failed', 'next']) {
+      client.callback(frame(id, { conversationType: '2', conversationId: 'team', isInAtList: true }))
+    }
+    await tick()
+
+    const fetch = vi.mocked(net.fetch).getMockImplementation()!
+    let failedAttempts = 0
+    vi.mocked(net.fetch).mockImplementation(async (input, init) => {
+      const result = await fetch(input, init)
+      if (String(input).endsWith('session=failed') && ++failedAttempts === 2) {
+        return response({ errcode: 1 })
+      }
+      return result
+    })
+
+    const failed = instance.onStreamComplete('group:team', 'failed '.repeat(650), reply('failed'))
+    const next = instance.onStreamComplete('group:team', 'next reply', reply('next'))
+    const outcomes = await Promise.allSettled([failed, next])
+
+    expect(outcomes.map(({ status }) => status)).toEqual(['rejected', 'fulfilled'])
+    expect(
+      requests
+        .filter(({ url }) => url.includes('sendBySession'))
+        .map(({ url }) => new URL(url).searchParams.get('session'))
+    ).toEqual(['failed', 'failed', 'next'])
+  })
+
+  it('does not send a queued reply from a previous connection', async () => {
+    const { instance, client } = await adapter()
+    client.callback(frame('in-flight'))
+    client.callback(frame('queued'))
+    await tick()
+
+    const started = Promise.withResolvers<void>()
+    const fetch = vi.mocked(net.fetch).getMockImplementation()!
+    vi.mocked(net.fetch).mockImplementation(async (input, init) => {
+      const result = await fetch(input, init)
+      if (!String(input).endsWith('session=in-flight')) {
+        return result
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+        started.resolve()
+      })
+    })
+
+    const inFlight = instance.sendMessage('dm:alice', 'in flight', reply('in-flight'))
+    await started.promise
+    const queued = instance.sendMessage('dm:alice', 'queued reply', reply('queued'))
+    const outcomes = Promise.allSettled([inFlight, queued])
+
+    await instance.disconnect()
+    await instance.connect()
+    sdk.clients.at(-1).callback(frame('new'))
+    await tick()
+    await instance.sendMessage('dm:alice', 'current reply', reply('new'))
+
+    expect((await outcomes).map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+    expect(
+      requests
+        .filter(({ url }) => url.includes('sendBySession'))
+        .map(({ url }) => new URL(url).searchParams.get('session'))
+    ).toEqual(['in-flight', 'new'])
+  })
+
   it('refuses signed reply URLs outside the trusted endpoint without leaking credentials', async () => {
     const { instance, client } = await adapter()
     client.callback(frame('1', { sessionWebhook: 'https://attacker.example/robot/sendBySession?session=secret' }))
