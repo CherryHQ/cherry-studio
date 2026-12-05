@@ -4027,6 +4027,7 @@
   "provider.qwenlm": "QwenLM",
   "provider.radeon-cloud": "AMD GPU Cloud",
   "provider.rapid-mlx": "Rapid-MLX",
+  "provider.seb-ai": "Seb AI",
   "provider.silicon": "SiliconFlow",
   "provider.sophnet": "SophNet",
   "provider.stepfun": "StepFun",
