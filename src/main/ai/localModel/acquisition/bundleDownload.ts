@@ -4,6 +4,7 @@ import type { BundleFile, ModelBundle } from '../catalog/types'
 import { applyDerivation } from './derivations'
 import { fetchTextVerified, streamToFileVerified, withMirrorFallback, writeFileAtomic } from './downloadEngine'
 import { type ModelSourceId, orderDownloadUrls, resolveModelFileUrl } from './modelSource'
+import { rankGgufSources } from './rankGgufSources'
 
 /**
  * Fetching a bundle: one mirror decision for the whole run, one weighted progress bar
@@ -31,7 +32,11 @@ export async function downloadBundleFiles(
   files: readonly BundleFile[],
   options: BundleDownloadOptions
 ): Promise<void> {
-  const { sourceOrder, signal, installDir, onProgress } = options
+  const { signal, installDir, onProgress } = options
+  const probeFile = files.find((file) => file.sources && file.relPath.endsWith('.gguf'))
+  const sourceOrder = probeFile?.sources
+    ? await rankGgufSources(probeFile.sources, options.sourceOrder, signal)
+    : options.sourceOrder
   const totalWeight = files.reduce((sum, file) => sum + file.weight, 0)
   let doneWeight = 0
 
