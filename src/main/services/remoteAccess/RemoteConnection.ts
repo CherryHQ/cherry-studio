@@ -8,6 +8,7 @@ import {
   uploadTransferLimits,
   type UploadChunk,
   type DirectEndpoint,
+  type RelayEndpoint,
   type RemoteAuthorization,
   type RemoteCapability
 } from '@cherrystudio/remote-protocol'
@@ -43,7 +44,8 @@ export class RemoteConnection {
     tokens: RemoteTokens,
     onClaim: () => void,
     private readonly hub: RemoteAgentHub,
-    getEndpoints: () => Promise<{ desktopIdentity: string; endpoints: DirectEndpoint[] }>
+    getEndpoints: () => Promise<{ desktopIdentity: string; endpoints: DirectEndpoint[]; relay?: RelayEndpoint | null }>,
+    canUpgrade = false
   ) {
     this.subscriptions = new AgentSubscriptions(hub, (notification) => this.send(notification))
     // The reply is queued on the write chain in a microtask; setImmediate runs after it, keeping events behind the response.
@@ -68,10 +70,13 @@ export class RemoteConnection {
         protocolVersion: channel.protocolVersion,
         agentFailureVersion: 1,
         agentMessageSummariesVersion: 1,
+        agentInteractionFormsVersion: 1,
         agentUploadsVersion: 1,
         agentUploadChecksum: 'sha256' as const,
+        agentSessionModelSelection: true,
         agentAttachmentSelections: true,
         connectionEndpointsVersion: 1,
+        ...(canUpgrade ? { connectionP2PVersion: 1 as const } : {}),
         limits: {
           ...remoteLimits,
           agentUploadFileBytes: agentUploadLimits.fileBytes,
@@ -209,7 +214,7 @@ export class RemoteConnection {
     if (!this.hello) throw new RemoteRpcError('INVALID_CONNECTION_STATE', 'Hello is required')
   }
 
-  private requireAuthentication(refresh = false) {
+  requireAuthentication(refresh = false) {
     this.requireHello()
     const auth = this.authentication
     if (!auth) throw new RemoteRpcError('UNAUTHENTICATED', 'Device authentication is required')

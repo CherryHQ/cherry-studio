@@ -7,17 +7,18 @@ import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
+import { isUniqueModelId } from '@shared/data/types/model'
 
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
-import { capturePiConnectionSnapshot } from '../pi/piConnectionSignature'
-import { buildPiMcpToolName, isPiToolDisabled } from '../pi/piMcpExtension'
-import { loadPiSdk } from '../pi/piSdk'
-import { buildPiLoginPathPrefix, mergePiShellExecutionEnv, resolvePiShellPath } from '../pi/piShell'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createDurableMcp } from './durableMcp'
 import { buildDurablePrompt } from './durablePrompt'
 import { withDurableShellTimeout } from './durableShellTimeout'
+import { capturePiConnectionSnapshot } from './piConnectionSignature'
+import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
+import { loadPiSdk } from './piSdk'
+import { buildPiLoginPathPrefix, mergePiShellExecutionEnv, resolvePiShellPath } from './piShell'
 
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
@@ -25,6 +26,7 @@ export async function prepareDurableDesktop(
   root?: { contextId: string; namespace: string }
 ) {
   const namespace = root?.namespace
+  if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
   const discovery = await capturePiConnectionSnapshot(
     input.sessionId,
     input.agentId,
@@ -103,6 +105,7 @@ export async function prepareDurableDesktop(
     )
   )
   try {
+    disabled = resolvePiDisabledTools(agent.disabledTools ?? [], mcp.metadata)
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
@@ -163,25 +166,26 @@ export async function prepareDurableDesktop(
         getPermissionMode: () => permissionMode,
         builtinRole: agent.configuration?.builtin_role,
         isDisabled,
-        additionalReadOnlyRoots: [...snapshot.additionalSkillPaths, application.getPath('feature.agents.outputs')],
+        additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
         autoApprovedTools: policies('auto'),
         approvalRequiredTools: policies('required'),
         nonBypassableApprovalTools: policies('required', true),
         delegationTools: policies('delegation')
       },
       async reconcile(next: AgentRuntimeConnectInput, active: boolean) {
+        if (!isUniqueModelId(next.modelId)) throw new Error('Provider model required')
         const current = await capturePiConnectionSnapshot(
           next.sessionId,
           next.agentId,
           next.modelId,
           next.knowledgeBaseIds
         )
+        const names = resolvePiDisabledTools(current.agent.disabledTools ?? [], mcp.metadata)
         const mode = next.permissionModeOverride ?? current.agent.configuration?.permission_mode ?? 'default'
         // The approval gate reads the mode per tool call, so a change applies mid-turn from the next call.
         const permissionChanged = mode !== permissionMode
         permissionMode = mode
-        const names = (current.agent.disabledTools ?? []).map(normalizePiDisabledToolId)
-        disabled = active ? new Set([...disabled, ...names]) : new Set(names)
+        disabled = active ? new Set([...disabled, ...names]) : names
         return { signature: current.signature, permissionChanged }
       },
       async close() {
