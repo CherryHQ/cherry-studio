@@ -46,4 +46,20 @@ describe('createCustomParamsFetch u32 guard (#26372)', () => {
     )('https://example.com', { method: 'POST', body: JSON.stringify({ model: 'm', messages: [] }) })
     expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).not.toHaveProperty('max_tokens')
   })
+
+  it('clamps a raw custom max_tokens to the model ceiling when known', async () => {
+    const innerFetch = createInnerFetch()
+    await createCustomParamsFetch(
+      innerFetch,
+      { max_tokens: 500000 },
+      true,
+      393216
+    )('https://example.com', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'deepseek-flash', messages: [] })
+    })
+    expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toMatchObject({
+      max_tokens: 393216
+    })
+  })
 })
