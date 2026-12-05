@@ -66,7 +66,7 @@ export class CodexSessionHost extends LocalConnection {
         { ...launch, env },
         {
           restore: typeof restore === 'string' ? { threadId: restore, kind: 'required' } : restore,
-          model: this.config.nativeModel,
+          model: modelBinding?.model ?? this.config.nativeModel,
           headless: this.headless,
           signal,
           mcp: this.browser && {
