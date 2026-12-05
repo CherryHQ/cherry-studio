@@ -159,7 +159,14 @@ const MessageErrorInfo: React.FC<{
   const errorProviderId = (error as Record<string, unknown> | undefined)?.providerId as string | undefined
   const errorI18nKey = (error as Record<string, unknown> | undefined)?.i18nKey
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
-  const appOwnedErrorKey = typeof errorI18nKey === 'string' ? `error.${errorI18nKey}` : ''
+  const isOutputTruncation =
+    errorI18nKey === 'output_token_limit_reached' ||
+    (!errorI18nKey && errorMessage === 'Durable response ended: length')
+  const appOwnedErrorKey = isOutputTruncation
+    ? 'error.output_token_limit_reached'
+    : typeof errorI18nKey === 'string'
+      ? `error.${errorI18nKey}`
+      : ''
   const hasAppOwnedI18nKey = appOwnedErrorKey !== '' && i18n.exists(appOwnedErrorKey)
 
   const authentication = getProviderAuthenticationFailure(error)
@@ -192,7 +199,7 @@ const MessageErrorInfo: React.FC<{
   // would render the raw tags, and the provider branch needs the <Trans> link form.
   const localizedErrorMessage = useMemo(() => {
     if (cherryCloudQuotaRejection) return t('models.detail.quota_insufficient_for_request')
-    if (hasAppOwnedI18nKey && !providerId) return t(appOwnedErrorKey)
+    if (hasAppOwnedI18nKey && (!providerId || isOutputTruncation)) return t(appOwnedErrorKey)
     if (localModelFailure) {
       const { providerId: failedProviderId, modelId } = localModelFailure
       if (modelId) {
@@ -219,6 +226,7 @@ const MessageErrorInfo: React.FC<{
   }, [
     cherryCloudQuotaRejection,
     hasAppOwnedI18nKey,
+    isOutputTruncation,
     appOwnedErrorKey,
     classification.i18nKey,
     creditReservation,
@@ -324,11 +332,13 @@ const MessageErrorInfo: React.FC<{
       </div>
 
       {/* Description */}
-      <div
-        className="ml-5.75 line-clamp-3 text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
-        style={{ color: ERROR_DESCRIPTION_COLOR }}>
-        {cherryCloudQuotaText || <ErrorMessage error={error} category={classification.category} />}
-      </div>
+      {!(isOutputTruncation && hasAppOwnedI18nKey) && (
+        <div
+          className="ml-5.75 line-clamp-3 text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
+          style={{ color: ERROR_DESCRIPTION_COLOR }}>
+          {cherryCloudQuotaText || <ErrorMessage error={error} category={classification.category} />}
+        </div>
+      )}
 
       {canDiagnose && diagnosisError && (
         <p role="status" className="mt-2 ml-5.75 text-xs text-muted-foreground">
