@@ -16,7 +16,7 @@ Agent 会话将完整工具结果逐字存入消息 parts。某普通安装实�
 
 - `AgentSessionMessageBackend.persistAssistant` 改为异步，在 `saveMessage` 前调用 `trimOversizedToolOutputs(parts, contextSettingsOverride)`（无按助手覆盖时取全局默认，阈值 50k）。`AgentSessionRuntimeService` 中的调用方（`settleFromNativeOutcome`、`closeEntry`）改为等待。
 - 在 `trimToolOutputs.ts` 新增通用 `text` 字段裁剪通道，覆盖无注册 codec 的输出（原生 `Read`、`FsReadOutput { kind:'text', text }`）：超限 `text` 移入 FileManager 条目，骨架保留有界摘要（`entities` 形态，键为 `/text`）。已有 codec 通道与全文通道保持不变。
-- `agentSessionMessageRoles` 新增 `'tool_output'`，配套迁移 `0045_mushy_squadron_supreme.sql`（重建 `agent_session_message_file_ref` 检查约束）。`replaceAgentSessionMessageFileRefsTx` 从 `$persistedToolOutput` 提取 blob 引用并写入 `tool_output` 引用，使裁剪后的 blob 不被 `delete_when_unreferenced` 清理——与 chat 的 `extractChatMessageFileRefs` 对齐。
+- `agentSessionMessageRoles` 新增 `'tool_output'`，配套迁移 `0052_stormy_maria_hill.sql`（重建 `agent_session_message_file_ref` 检查约束）。`replaceAgentSessionMessageFileRefsTx` 从 `$persistedToolOutput` 提取 blob 引用并写入 `tool_output` 引用，使裁剪后的 blob 不被 `delete_when_unreferenced` 清理——与 chat 的 `extractChatMessageFileRefs` 对齐。
 
 本决策部分取代 [2026-11-08-agent-session-tool-output-storage](./2026-11-08-agent-session-tool-output-storage.md) 中“Agent-runtime 不用 FileManager blob”的结论。#24555 的实测数据（10–15 MB 消息、303 MB 会话）使持久化通道的权衡反转：传输旁路（`$deferredToolResult` + `agent_session_tool_output`）不变，裁剪信封仍经既有 `persistedToolOutput` + `toolResultRead` 路径膨胀。
 
