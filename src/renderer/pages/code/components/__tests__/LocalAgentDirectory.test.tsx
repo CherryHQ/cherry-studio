@@ -394,6 +394,7 @@ describe('local agent settings navigation', () => {
       vi.mocked(ipcApi.request).mockImplementation(async (method) => {
         if (method === 'ai.local_agents.detect') return [{ presetId, path: '/test/cli' }] as never
         if (method === route) return { status: 'running', owned: true, url } as never
+        if (method === 'ai.local_agents.web_open') return url as never
         return { models: [] } as never
       })
       const { rerender } = render(<LocalAgentDirectory />)
