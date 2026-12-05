@@ -676,6 +676,33 @@ required service tier.`
     }
   )
 
+  it.each([
+    {
+      rejection: 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES=715827880 (717357620 bytes).',
+      hasStatus: true
+    },
+    { rejection: 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES.', hasStatus: true },
+    { rejection: 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES.', hasStatus: false }
+  ])('shows media size guidance for $rejection (has status: $hasStatus)', ({ rejection, hasStatus }) => {
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'Error',
+          message: hasStatus
+            ? `400: ${JSON.stringify({ error: { message: rejection, code: 'bad_request' } })}`
+            : rejection,
+          stack: null,
+          streamStage: 'response-stream'
+        }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText('error.diagnosis.payload')).toBeVisible()
+    expect(screen.getByText(rejection)).toBeVisible()
+  })
+
   it('keeps response body size failures eligible for diagnosis without request-size guidance', () => {
     mocks.actions = { diagnoseMessageError: vi.fn() }
     render(
