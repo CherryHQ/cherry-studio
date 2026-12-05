@@ -80,6 +80,7 @@ import type {
   AgentRuntimeInput,
   AgentRuntimeReconcileResult,
   AgentRuntimeUserInput,
+  LocalRuntimeConnectInput,
   RuntimeSlashCommand
 } from '../types'
 import { acpContent } from './acpContent'
@@ -128,6 +129,16 @@ function selectedQuestionAnswer(input?: Record<string, unknown>): string | undef
   return Object.values(answers)
     .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
     ?.trim()
+}
+
+type AcpStartOptions = Pick<LocalRuntimeConnectInput, 'systemPrompt' | 'additionalDirectories'>
+
+function buildAcpSystemPrompt(prompt: LocalRuntimeConnectInput['systemPrompt']) {
+  if (!prompt) return undefined
+  const mode = typeof prompt === 'string' ? ('append' as const) : prompt.mode
+  const text = typeof prompt === 'string' ? prompt : prompt.text
+  if (!text.trim()) return undefined
+  return { mode, content: [{ type: 'text' as const, text }] }
 }
 
 function describeAcpSelection(option: Extract<LocalAgentConfigOption, { type: 'select' }>) {
@@ -348,9 +359,15 @@ export class AcpConnection extends LocalConnection {
     return 'rebuild'
   }
 
-  async start(cwd: string, resume?: string, launchBypass = false, permissionMode?: AgentPermissionMode): Promise<this> {
+  async start(
+    cwd: string,
+    resume?: string,
+    launchBypass = false,
+    permissionMode?: AgentPermissionMode,
+    options?: AcpStartOptions
+  ): Promise<this> {
     try {
-      return await this.startConnection(cwd, resume, launchBypass, permissionMode)
+      return await this.startConnection(cwd, resume, launchBypass, permissionMode, options)
     } catch (error) {
       throw acpError(error, this.process.stderr)
     }
@@ -359,7 +376,8 @@ export class AcpConnection extends LocalConnection {
     cwd: string,
     resume: string | undefined,
     launchBypass: boolean,
-    permissionMode?: AgentPermissionMode
+    permissionMode?: AgentPermissionMode,
+    options?: AcpStartOptions
   ): Promise<this> {
     this.launchBypass = !this.headless && launchBypass && !!getAcpLaunchBypassArgs(this.config)
     const preset = acpPreset(this.config.presetId)
@@ -492,6 +510,16 @@ export class AcpConnection extends LocalConnection {
       })
     }
     const mcpServers = this.buildBrowserMcpServers(response.agentCapabilities?.mcpCapabilities?.http === true)
+    const additionalDirectories = options?.additionalDirectories?.length
+      ? [...options.additionalDirectories]
+      : undefined
+    const systemPrompt = buildAcpSystemPrompt(options?.systemPrompt)
+    const sessionConfig = {
+      cwd,
+      mcpServers,
+      ...(additionalDirectories && { additionalDirectories }),
+      ...(systemPrompt && { systemPrompt })
+    }
     const configure = async (session: AcpThreadHandle<true>) => {
       const selection = acpModelSelection(this.config, launch)
       if (
@@ -515,7 +543,7 @@ export class AcpConnection extends LocalConnection {
     if (resume && !agent.restore)
       throw new LocalAgentSessionRestoreError('This agent cannot restore the previous conversation')
     if (resume && agent.restore) {
-      await agent.restore({ cwd, sessionId: resume, mcpServers }, configure).catch((error: unknown) => {
+      await agent.restore({ ...sessionConfig, sessionId: resume }, configure).catch((error: unknown) => {
         const failure = acpError(error)
         if (
           failure instanceof Error &&
@@ -528,7 +556,7 @@ export class AcpConnection extends LocalConnection {
           throw new LocalAgentSessionRestoreError(failure.message)
         throw error
       })
-    } else await agent.create({ cwd, mcpServers }, configure)
+    } else await agent.create(sessionConfig, configure)
     if (!receivedCommands && declaration?.source === 'cli' && declaration.invocation === 'skill-tool')
       publishSkillCatalog?.([])
     if (this.launchBypass && selectedPermissionMode(this.localSessionInfo.mode) === 'plan') {
@@ -1146,9 +1174,11 @@ export class AcpConnection extends LocalConnection {
         )
         .map((option) => {
           const { id, name, description, category } = option
-          const control = acpPermissionControl(option, this.permissionModes)
-          const role =
-            option === mode
+          const isGeneralCategory = category === 'speed' || category === 'model_config'
+          const control = isGeneralCategory ? undefined : acpPermissionControl(option, this.permissionModes)
+          const role = isGeneralCategory
+            ? undefined
+            : option === mode
               ? ('mode' as const)
               : option === thought
                 ? ('reasoning' as const)

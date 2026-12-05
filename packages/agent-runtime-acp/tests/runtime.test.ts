@@ -1045,3 +1045,115 @@ describe('projection and observation', () => {
     ])
   })
 })
+
+describe('session lifecycle negotiation (systemPrompt, additionalDirectories)', () => {
+  it('validates and forwards systemPrompt and additionalDirectories on create and open', async () => {
+    const appendOnly = setup({
+      initialize: () => ({
+        protocolVersion: 1,
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { systemPrompt: {} }
+        },
+        authMethods: []
+      })
+    })
+    expect(
+      await appendOnly.runtime.create({
+        ...configuration,
+        systemPrompt: { mode: 'override', content: [{ type: 'text', text: 'Replace' }] }
+      })
+    ).toMatchObject({ status: 'rejected', error: { message: 'Agent does not support override system prompt mode' } })
+    expect(
+      await appendOnly.runtime.create({
+        ...configuration,
+        systemPrompt: { mode: 'append', content: [] }
+      })
+    ).toMatchObject({ status: 'rejected', error: { message: 'System prompt content cannot be empty' } })
+    expect(
+      await appendOnly.runtime.create({
+        ...configuration,
+        additionalDirectories: ['/fixture/extra']
+      })
+    ).toMatchObject({ status: 'rejected', error: { message: 'Agent does not support additional directories' } })
+
+    const noPrompt = setup(
+      {
+        initialize: () => ({
+          protocolVersion: 1,
+          agentCapabilities: { loadSession: true, sessionCapabilities: {} },
+          authMethods: []
+        })
+      },
+      {
+        loadConfiguration: async () => ({
+          ...configuration,
+          systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Append' }] }
+        })
+      }
+    )
+    expect(
+      await noPrompt.runtime.open({ backendId: runtimeId<'backend'>('fixture'), id: runtimeId<'thread'>('saved') })
+    ).toMatchObject({ status: 'rejected', error: { message: 'Agent does not support system prompt' } })
+
+    const createdParams: unknown[] = []
+    const loadedParams: unknown[] = []
+    const full = setup(
+      {
+        initialize: () => ({
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            sessionCapabilities: {
+              additionalDirectories: {},
+              systemPrompt: { mode: { override: {} } }
+            }
+          },
+          authMethods: []
+        }),
+        'session/new': ({ params }) => {
+          createdParams.push(params)
+          return { sessionId: 'new-session' }
+        },
+        'session/load': ({ params }) => {
+          loadedParams.push(params)
+          return {}
+        }
+      },
+      {
+        loadConfiguration: async () => ({
+          ...configuration,
+          additionalDirectories: ['/fixture/shared'],
+          systemPrompt: { mode: 'override', content: [{ type: 'text', text: 'Override prompt' }] }
+        })
+      }
+    )
+    const created = confirmed(
+      await full.runtime.create({
+        ...configuration,
+        additionalDirectories: ['/fixture/extra'],
+        systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Append prompt' }] }
+      })
+    )
+    expect(created.thread.id).toBe('new-session')
+    expect(createdParams).toEqual([
+      {
+        cwd: '/fixture/workspace',
+        mcpServers: [],
+        additionalDirectories: ['/fixture/extra'],
+        systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Append prompt' }] }
+      }
+    ])
+
+    await full.runtime.open({ backendId: runtimeId<'backend'>('fixture'), id: runtimeId<'thread'>('existing') })
+    expect(loadedParams).toEqual([
+      {
+        sessionId: 'existing',
+        cwd: '/fixture/workspace',
+        mcpServers: [],
+        additionalDirectories: ['/fixture/shared'],
+        systemPrompt: { mode: 'override', content: [{ type: 'text', text: 'Override prompt' }] }
+      }
+    ])
+  })
+})

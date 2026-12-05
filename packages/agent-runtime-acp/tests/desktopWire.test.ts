@@ -950,3 +950,176 @@ it('accumulates compaction_summary_chunk across agent-initiated and compact() fl
     await client.shutdown()
   }
 })
+
+it('preserves speed and model_config categories across desktop config updates', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const request = z.object({
+    id: z.union([z.string(), z.number()]),
+    method: z.string(),
+    params: z
+      .object({ configId: z.string().optional(), value: z.union([z.string(), z.boolean()]).optional() })
+      .optional()
+  })
+  const makeOptions = (speed: string, fast: boolean, contextSize: string) => [
+    {
+      id: 'speed',
+      name: 'Speed',
+      category: 'speed',
+      type: 'select',
+      currentValue: speed,
+      options: [
+        { value: 'standard', name: 'Standard' },
+        { value: 'fast', name: 'Fast' }
+      ]
+    },
+    { id: 'fast-toggle', name: 'Fast toggle', category: 'speed', type: 'boolean', currentValue: fast },
+    {
+      id: 'context-size',
+      name: 'Context size',
+      category: 'model_config',
+      type: 'select',
+      currentValue: contextSize,
+      options: [
+        { value: 'small', name: 'Small' },
+        { value: 'large', name: 'Large' }
+      ]
+    }
+  ]
+  let speed = 'standard'
+  let fast = false
+  let contextSize = 'small'
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const { id, method, params } = request.parse(JSON.parse(line))
+      if (method === 'session/set_config_option') {
+        if (params?.configId === 'speed' && typeof params.value === 'string') speed = params.value
+        if (params?.configId === 'fast-toggle' && typeof params.value === 'boolean') fast = params.value
+        if (params?.configId === 'context-size' && typeof params.value === 'string') contextSize = params.value
+      }
+      const result =
+        method === 'initialize'
+          ? { protocolVersion: 1, agentCapabilities: {} }
+          : method === 'session/new'
+            ? { sessionId: 'session', configOptions: makeOptions(speed, fast, contextSize) }
+            : { configOptions: makeOptions(speed, fast, contextSize) }
+      stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n')
+    }
+  })
+
+  const delivered: unknown[] = []
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: () => {},
+    callbacks: {},
+    events: {
+      opened(_session, configuration) {
+        delivered.push(configuration.configOptions)
+      },
+      options(options) {
+        delivered.push(options)
+      },
+      content() {},
+      tool() {},
+      plan() {},
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      compaction() {}
+    }
+  })
+  try {
+    const agent = await client.initialize()
+    const session = await agent.create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+    expect(delivered[0]).toEqual(makeOptions('standard', false, 'small'))
+    expect(await session.acp.setConfigOption('speed', 'fast')).toEqual({ status: 'confirmed', value: undefined })
+    expect(await session.acp.setConfigOption('fast-toggle', true)).toEqual({ status: 'confirmed', value: undefined })
+    expect(await session.acp.setConfigOption('context-size', 'large')).toEqual({
+      status: 'confirmed',
+      value: undefined
+    })
+    expect(delivered.at(-1)).toEqual(makeOptions('fast', true, 'large'))
+  } finally {
+    await client.shutdown()
+  }
+})
+
+it('attaches session effort options to the active model without leaking onto unselected models', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const request = z.object({ id: z.union([z.string(), z.number()]), method: z.string() })
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const { id, method } = request.parse(JSON.parse(line))
+      const result =
+        method === 'initialize'
+          ? { protocolVersion: 1, agentCapabilities: {} }
+          : method === 'session/new'
+            ? {
+                sessionId: 'discover',
+                configOptions: [
+                  {
+                    id: 'model',
+                    name: 'Model',
+                    category: 'model',
+                    type: 'select',
+                    currentValue: 'm1',
+                    options: [
+                      { value: 'm1', name: 'Model 1' },
+                      { value: 'm2', name: 'Model 2' }
+                    ]
+                  },
+                  {
+                    id: 'thought',
+                    name: 'Effort',
+                    category: 'thought_level',
+                    type: 'select',
+                    currentValue: 'medium',
+                    options: [
+                      {
+                        group: 'standard',
+                        name: 'Standard',
+                        options: [
+                          { value: 'low', name: 'Low' },
+                          { value: 'medium', name: 'Medium', description: 'Balanced' }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            : {}
+      stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n')
+    }
+  })
+
+  const client = connectAcpManagementStdio(stdin, stdout, { name: 'fixture', version: '0.0.0' })
+  try {
+    const agent = await client.initialize()
+    const catalog = await agent.readModels('/fixture')
+    expect(catalog.activeModel).toEqual({ id: 'm1' })
+    expect(catalog.models).toEqual([
+      {
+        id: 'm1',
+        name: 'Model 1',
+        effort: {
+          options: [
+            { value: 'low', name: 'Low', description: undefined },
+            { value: 'medium', name: 'Medium', description: 'Balanced' }
+          ]
+        }
+      },
+      { id: 'm2', name: 'Model 2' }
+    ])
+  } finally {
+    client.close()
+    stdin.destroy()
+    stdout.destroy()
+  }
+})
