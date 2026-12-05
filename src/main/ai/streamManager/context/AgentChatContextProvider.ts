@@ -22,7 +22,6 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
-import { reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
@@ -449,9 +448,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
             'edit'
           )
           let reserved: { id?: string } | undefined
-          if (validated.agentType === 'pi')
-            reserved = reservePiBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId)
-          else if (validated.agentType === 'claude-code')
+          if (validated.agentType === 'claude-code')
             reserved = reserveClaudeBranchTx(
               tx,
               validated.sessionId,

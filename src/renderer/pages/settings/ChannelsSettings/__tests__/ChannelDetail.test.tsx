@@ -532,7 +532,7 @@ describe('ChannelDetail', () => {
 
   // Pi has no Plan mode; a saved Plan override made every inbound turn on the channel fail.
   it('offers only the permission modes the bound Agent runtime can run', async () => {
-    agentMocks.agents = [{ id: 'agent-1', name: 'Agent One', type: 'pi', configuration: {} }]
+    agentMocks.agents = [{ id: 'agent-1', name: 'Agent One', type: 'pi-durable', configuration: {} }]
     channelMocks.channels = [{ ...channelMocks.channels[0], permissionMode: 'default' }]
     render(<ChannelDetail channelDef={channelDef} />)
 

@@ -1,5 +1,5 @@
 import { CircleAlert } from 'lucide-react'
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState, Skeleton } from '@cherrystudio/ui'
@@ -56,6 +56,7 @@ interface UsageDistributionChartProps {
   dateFormatter: Intl.DateTimeFormat
   monthFormatter: Intl.DateTimeFormat
   getBucketLabel: (bucket: AiUsageRecordGroupIdentity) => string
+  sortLegendOnHover?: boolean
   onSelectPoint?: (selection: UsageChartPointSelection) => void
 }
 
@@ -71,7 +72,7 @@ function makeUniqueNames(labels: string[]): string[] {
   })
 }
 
-export function UsageDistributionChart({
+export const UsageDistributionChart = memo(function UsageDistributionChart({
   range,
   timelineBuckets,
   exploreTimelineRows,
@@ -89,6 +90,7 @@ export function UsageDistributionChart({
   dateFormatter,
   monthFormatter,
   getBucketLabel,
+  sortLegendOnHover,
   onSelectPoint
 }: UsageDistributionChartProps) {
   const { t, i18n } = useTranslation()
@@ -341,6 +343,7 @@ export function UsageDistributionChart({
           loadingLabel={t('settings.usage.explore.loading')}
           onDataPointClick={chartClickHandler}
           series={series}
+          sortLegendOnHover={sortLegendOnHover}
           stack="total"
           visibleCategoryCount={rollup === 'daily' ? 30 : 16}
           option={{
@@ -356,4 +359,4 @@ export function UsageDistributionChart({
       </Suspense>
     </div>
   )
-}
+})
