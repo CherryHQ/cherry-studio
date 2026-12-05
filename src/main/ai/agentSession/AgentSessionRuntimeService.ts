@@ -531,7 +531,12 @@ export class AgentSessionRuntimeService extends BaseService {
       async () => {
         this.assertSessionEditable(sessionId, true)
         const entry = this.entries.get(sessionId)
-        if (entry) await this.closeRuntimeConnection(this.closeConnection(entry), entry, true)
+        if (entry) {
+          this.invalidateContextUsage(entry)
+          await this.closeRuntimeConnection(this.closeConnection(entry), entry, true)
+        } else {
+          application.get('CacheService').deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(sessionId))
+        }
         await this.closeSession(sessionId)
       },
       persist
@@ -966,6 +971,11 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private selectBranchStream(sessionId: string, head: string): void {
     const selected = this.entries.get(sessionId)
+    if (selected?.branchHead && !agentSessionMessageService.sharesBranch(sessionId, selected.branchHead, head)) {
+      this.invalidateContextUsage(selected)
+    } else {
+      this.invalidateContextUsageIfBranchChanged(sessionId, head)
+    }
     if (!this.secondaryRoots.size && !(selected && extractAgentContextId(selected.topicId))) {
       this.setBranchStream(sessionId)
       return
@@ -986,7 +996,10 @@ export class AgentSessionRuntimeService extends BaseService {
     const entry = this.entries.get(sessionId)
     if (entry?.branchHead && !agentSessionMessageService.sharesBranch(sessionId, entry.branchHead, messageId)) {
       this.assertSessionEditable(sessionId)
+      this.invalidateContextUsage(entry)
       await this.closeSession(sessionId)
+    } else {
+      this.invalidateContextUsageIfBranchChanged(sessionId, messageId)
     }
     this.selectRecoveredRoot(sessionId, messageId)
   }
@@ -1036,7 +1049,10 @@ export class AgentSessionRuntimeService extends BaseService {
       existing.sessionTraceId = input.traceId ?? existing.sessionTraceId
       existing.agentId = input.agentId
       existing.agentType = input.agentType
-      existing.modelId = input.modelId
+      if (existing.modelId !== input.modelId) {
+        existing.modelId = input.modelId
+        this.invalidateContextUsage(existing)
+      }
       existing.interactionWindowId = undefined
       existing.messageSnapshot = messageSnapshot
       existing.branchHead = input.assistantMessageId
@@ -1053,7 +1069,15 @@ export class AgentSessionRuntimeService extends BaseService {
       }
     }
 
-    if (existing) void this.closeSession(input.sessionId)
+    if (existing) {
+      if (
+        existing.branchHead &&
+        !agentSessionMessageService.sharesBranch(input.sessionId, existing.branchHead, input.assistantMessageId)
+      ) {
+        this.invalidateContextUsage(existing)
+      }
+      void this.closeSession(input.sessionId)
+    }
 
     const entry: AgentSessionRuntimeEntry = {
       sessionId: input.sessionId,
@@ -1068,6 +1092,7 @@ export class AgentSessionRuntimeService extends BaseService {
       pendingInputs: existing?.pendingInputs
     }
     this.entries.set(input.sessionId, entry)
+    this.invalidateContextUsageIfBranchChanged(input.sessionId, entry.branchHead)
     this.setBranchStream(input.sessionId, entry.topicId)
     this.syncRuntimeActivity()
 
@@ -3985,6 +4010,50 @@ export class AgentSessionRuntimeService extends BaseService {
       })
   }
 
+  private sharesCachedBranch(
+    sessionId: string,
+    cachedBranchHead: string | undefined,
+    targetBranchHead: string | undefined
+  ): boolean {
+    return (
+      !cachedBranchHead ||
+      !targetBranchHead ||
+      agentSessionMessageService.sharesBranch(sessionId, cachedBranchHead, targetBranchHead)
+    )
+  }
+
+  private invalidateContextUsageIfBranchChanged(sessionId: string, branchHead: string | undefined): void {
+    if (!branchHead) return
+    const cache = application.get('CacheService')
+    const key = AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(sessionId)
+    const cachedUsage = cache.getShared(key)
+    if (
+      cachedUsage?.branchHead &&
+      !agentSessionMessageService.sharesBranch(sessionId, cachedUsage.branchHead, branchHead)
+    ) {
+      cache.deleteShared(key)
+    }
+  }
+
+  private markContextUsageStale(entry: AgentSessionRuntimeEntry, cache = application.get('CacheService')): void {
+    if (this.entries.get(entry.sessionId) !== entry) return
+    const usageKey = AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId)
+    const cachedUsage = cache.getShared(usageKey)
+    if (!cachedUsage) return
+    if (
+      (cachedUsage.modelId && cachedUsage.modelId !== entry.modelId) ||
+      !this.sharesCachedBranch(entry.sessionId, cachedUsage.branchHead, entry.branchHead)
+    ) {
+      cache.deleteShared(usageKey)
+    } else if (cachedUsage.result.status === 'confirmed' && cachedUsage.result.value.used && !cachedUsage.stale) {
+      cache.setShared(usageKey, {
+        ...cachedUsage,
+        stale: true,
+        measuredAt: cachedUsage.measuredAt ?? Date.now()
+      })
+    }
+  }
+
   private invalidateContextUsage(entry: AgentSessionRuntimeEntry): void {
     entry.prediction?.controller.abort()
     entry.contextUsageEpoch = (entry.contextUsageEpoch ?? 0) + 1
@@ -4002,11 +4071,51 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private persistContextUsage(entry: AgentSessionRuntimeEntry, result: AgentSessionContextUsage['result']): void {
-    if (!this.isCurrentEntry(entry)) return
+    if (this.entries.get(entry.sessionId) !== entry) return
     if (entry.contextUsageModel !== entry.modelId) return
-    application
-      .get('CacheService')
-      .setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), { modelId: entry.modelId, result })
+    const cache = application.get('CacheService')
+    const key = AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId)
+    const branchHead = entry.branchHead
+    if (result.status === 'confirmed') {
+      const measuredAt = result.value.used ? Date.now() : undefined
+      cache.setShared(key, {
+        modelId: entry.modelId,
+        ...(branchHead ? { branchHead } : {}),
+        result,
+        ...(measuredAt !== undefined ? { measuredAt } : {})
+      })
+      return
+    }
+    const invalidatesPrior =
+      result.status === 'unsupported' ||
+      result.error.code === 'compacted' ||
+      result.error.code === 'reset' ||
+      result.error.code === 'model-changed'
+    if (!invalidatesPrior) {
+      const existing = cache.getShared(key)
+      if (
+        existing?.modelId === entry.modelId &&
+        this.sharesCachedBranch(entry.sessionId, existing.branchHead, branchHead) &&
+        existing.result.status === 'confirmed' &&
+        existing.result.value.used
+      ) {
+        if (!existing.stale || existing.measuredAt === undefined) {
+          cache.setShared(key, {
+            modelId: entry.modelId,
+            ...((existing.branchHead ?? branchHead) ? { branchHead: existing.branchHead ?? branchHead } : {}),
+            result: existing.result,
+            stale: true,
+            measuredAt: existing.measuredAt ?? Date.now()
+          })
+        }
+        return
+      }
+    }
+    cache.setShared(key, {
+      modelId: entry.modelId,
+      ...(branchHead ? { branchHead } : {}),
+      result
+    })
   }
 
   /**
@@ -4137,6 +4246,7 @@ export class AgentSessionRuntimeService extends BaseService {
   ): void {
     if (!this.isCurrentEntry(entry) || (connection && this.currentConnection(entry) !== connection)) return
     this.applyRuntimeStateEvent(entry, { type: 'autonomous-turn-finished' })
+    this.refreshContextUsage(entry, connection)
     this.refreshIdleTimer(entry)
   }
 
@@ -4304,12 +4414,14 @@ export class AgentSessionRuntimeService extends BaseService {
   private resetConnectionRuntimeState(entry: AgentSessionRuntimeEntry, connection: AgentRuntimeConnection): void {
     if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return
     delete entry.goal
-    this.invalidateContextUsage(entry)
+    entry.prediction?.controller.abort()
+    entry.contextUsageEpoch = (entry.contextUsageEpoch ?? 0) + 1
+    const cache = application.get('CacheService')
+    this.markContextUsageStale(entry, cache)
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'background', active: false })
     if (entry.runtimeState.execution.kind === 'autonomous-turn') {
       this.applyRuntimeStateEvent(entry, { type: 'autonomous-turn-finished' })
     }
-    const cache = application.get('CacheService')
     if (this.entries.get(entry.sessionId) === entry) {
       const key = AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId)
       const goal = cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(entry.sessionId))
@@ -5393,6 +5505,7 @@ export class AgentSessionRuntimeService extends BaseService {
       try {
         this.clearApiRetry(entry)
         const cache = application.get('CacheService')
+        this.markContextUsageStale(entry, cache)
         const commandsKey = AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId)
         const goalKey = AGENT_SESSION_GOAL_CACHE_KEY(entry.sessionId)
         const retainedGoal = reason === 'idle' && cache.getShared(goalKey)
