@@ -312,9 +312,7 @@ export async function createMemoryBackup(
     reservedBatchBytes(batch) -
     (reverse?.reservedBytes ?? 0)
   let count = existing.length + (reverse ? 0 : 1)
-  const removable = existing.filter(
-    (item) => item.batch.steps.every((step) => step.outcome !== 'pending') && !protectedIds.has(item.batch.id)
-  )
+  const removable = existing.filter((item) => item.batch.status === 'completed' && !protectedIds.has(item.batch.id))
   const prune: StoredBatch[] = []
   let replaced: StoredBatch | undefined
   for (const item of removable) {

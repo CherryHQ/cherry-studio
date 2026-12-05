@@ -1214,6 +1214,61 @@ describe('limits, access, and recovery', () => {
     expect((await store.read(caller, 'MEMORY.md')).content).toBe('Keep this undo')
   })
 
+  it('retains a partial desktop backup when the first save after upgrade exceeds five batches', async () => {
+    const directory = path.join(fixture, 'ExistingMemory')
+    const history = path.join(fixture, 'ExistingBackups')
+    await fs.mkdir(path.join(directory, '.memories'), { recursive: true })
+    await fs.mkdir(history)
+
+    const original = Buffer.from('原始内容\r\n')
+    const changed = Buffer.from('Updated')
+    const target = '.memories/partial.md'
+    const conflict = '.memories/conflict.md'
+    const partial = await createMemoryBackup(
+      history,
+      [
+        { path: target, before: original, after: changed },
+        { path: conflict, before: null, after: changed }
+      ],
+      'controlled'
+    )
+    await memoryBackups.saveMemoryBackup(history, {
+      ...partial,
+      version: 1,
+      status: 'partial',
+      steps: partial.steps.map((step) => ({ ...step, outcome: step.path === target ? 'applied' : 'conflict' }))
+    })
+    await writeFile(path.join(directory, target), changed)
+    await writeFile(path.join(directory, conflict), 'Independent edit')
+
+    const completedIds: string[] = []
+    for (let i = 1; i <= 4; i++) {
+      const before = i === 1 ? null : Buffer.from(String(i - 1))
+      const batch = await createMemoryBackup(
+        history,
+        [{ path: 'MEMORY.md', before, after: Buffer.from(String(i)) }],
+        'controlled'
+      )
+      await memoryBackups.saveMemoryBackup(history, {
+        ...batch,
+        version: 1,
+        status: 'completed',
+        steps: batch.steps.map((step) => ({ ...step, outcome: 'applied' }))
+      })
+      completedIds.push(batch.id)
+    }
+    await writeFile(path.join(directory, 'MEMORY.md'), '4')
+
+    store = new MemoryStore(directory, history)
+    await store.initialize()
+    await save('MEMORY.md', 'First save after upgrade')
+    expect(await readFile(path.join(directory, 'MEMORY.md'), 'utf8')).toBe('First save after upgrade')
+    const retained = await memoryBackups.latestMemoryBackup(history, partial.id)
+    expect(retained).toMatchObject({ id: partial.id, status: 'partial' })
+    expect(Buffer.from(retained!.steps[0].before!, 'base64')).toEqual(original)
+    expect(await memoryBackups.latestMemoryBackup(history, completedIds[0])).toBeUndefined()
+  })
+
   it.each(['save', 'clear'] as const)(
     'reclaims completed manifests of a superseded partial recovery before %s',
     async (operation) => {
