@@ -195,6 +195,7 @@ function specToField(key: string, spec: SupportSpec, allSupports: Record<string,
     }
     case 'enum': {
       const renderAsChips = spec.render === 'chips'
+      const initialValue = key === 'size' && spec.options.includes('auto') ? 'auto' : spec.default
       // A sibling `size`-type spec lets the user pick arbitrary width × height.
       // Append the `'custom'` chip to whichever enum that widget gates on —
       // its `pairedEnumKey` (default `'size'`), the same key the size arm reads.
@@ -214,11 +215,11 @@ function specToField(key: string, spec: SupportSpec, allSupports: Record<string,
           key,
           ...labels,
           options,
-          initialValue: spec.default,
+          initialValue,
           columns: spec.columns ?? 3
         }
       }
-      return { type: 'select', key, ...labels, options, initialValue: spec.default }
+      return { type: 'select', key, ...labels, options, initialValue }
     }
     case 'size': {
       const pairedKey = spec.pairedEnumKey
