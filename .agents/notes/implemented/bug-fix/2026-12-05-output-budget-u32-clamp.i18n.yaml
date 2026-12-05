@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-output-budget-u32-clamp.md
+2026-12-05-output-budget-u32-clamp.md: e2ea624029d3d758e4a48c8bda3895ec19ab3cf1
+2026-12-05-output-budget-u32-clamp.zh.md: e7fdaf9a0dfa7a11bfd8dfe0496e7f65541a7cc7

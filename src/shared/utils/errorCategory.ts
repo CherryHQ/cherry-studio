@@ -470,5 +470,9 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
 
   // A provider's validation type marks a rejected request when no structured status survived
   // (`Unexpected role "tool"` — #24238), so it must not fall through to the stream-interruption label.
-  return status === 400 || (status === undefined && msg.includes('invalid_request_error')) ? 'bad_request' : 'unknown'
+  // HTTP 422 deserialization failures (e.g. `max_tokens ... expected u32` — #26372) are the same
+  // class: the request was malformed, and the provider body carries the actionable detail.
+  return status === 400 || status === 422 || (status === undefined && msg.includes('invalid_request_error'))
+    ? 'bad_request'
+    : 'unknown'
 }
