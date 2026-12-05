@@ -61,6 +61,7 @@ export async function createPiGatewayModelBinding(
   const api = mapEndpointToPiApi(endpointType, adapterFamily) ?? 'openai-completions'
   const gateway = application.get('ApiGatewayService')
   const { nativeProviders, transportFailures } = bindingOptions ?? {}
+  const { maxOutputTokens } = model
   const modelId = formatGatewayModelId(provider.id, getRawModelId(model))
   const modalities: ('text' | 'image')[] = ['text']
   if (
@@ -105,7 +106,7 @@ export async function createPiGatewayModelBinding(
         input: modalities,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: resolveAgentContextWindow(model),
-        maxTokens: model.maxOutputTokens ?? 8_192,
+        maxTokens: maxOutputTokens ?? 8_192,
         ...(Object.keys(compat).length > 0 ? { compat } : {})
       }
     ],
@@ -149,26 +150,42 @@ export async function createPiGatewayModelBinding(
           const routeId = await resolveReplayRouteId(current.provider, current.model, endpoint)
           if (pending && pending.cherryReplayRouteId !== routeId) throw new ToolContinuationRouteError()
           options?.signal?.throwIfAborted()
+          const objectTransports = gateway.createAgentObjectTransports({
+            ...input,
+            replayRouteId: routeId,
+            ...(model.api === 'google-generative-ai' && {
+              omitGeminiSignaturesFor: getForeignPiToolOrdinals(context, routeId)
+            }),
+            headers: options?.headers,
+            traceContext: getPiTraceContext(options?.telemetry),
+            onRetryEvent: (event) => {
+              if (options?.sessionId && !options.readOnlyFork) onRetry?.(event, options.sessionId)
+            },
+            ...(transportFailures &&
+              !options?.readOnlyFork && {
+                onModelTransportFailure: (failure) => {
+                  transportFailure = failure
+                }
+              })
+          })
+          // Pi requires an internal model budget even when the endpoint can choose its own.
+          if (
+            model.api === 'openai-completions' &&
+            endpoint.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+            maxOutputTokens == null &&
+            options?.maxTokens === undefined
+          ) {
+            const send = objectTransports['openai-completions']
+            objectTransports['openai-completions'] = (params, requestOptions) => {
+              const request = { ...params }
+              delete request.max_tokens
+              delete request.max_completion_tokens
+              return send(request, requestOptions)
+            }
+          }
           const stream = streamSimple(model, preparePiReplay(context, model, routeId), {
             ...options,
-            objectTransports: gateway.createAgentObjectTransports({
-              ...input,
-              replayRouteId: routeId,
-              ...(model.api === 'google-generative-ai' && {
-                omitGeminiSignaturesFor: getForeignPiToolOrdinals(context, routeId)
-              }),
-              headers: options?.headers,
-              traceContext: getPiTraceContext(options?.telemetry),
-              onRetryEvent: (event) => {
-                if (options?.sessionId && !options.readOnlyFork) onRetry?.(event, options.sessionId)
-              },
-              ...(transportFailures &&
-                !options?.readOnlyFork && {
-                  onModelTransportFailure: (failure) => {
-                    transportFailure = failure
-                  }
-                })
-            }),
+            objectTransports,
             disableContinuation: true,
             reasoning: undefined,
             maxRetries: 0
