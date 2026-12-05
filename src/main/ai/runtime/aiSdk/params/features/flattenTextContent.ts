@@ -42,6 +42,10 @@ const createFlattenTextContentPlugin = () =>
 
 export const flattenTextContentFeature: RequestFeature = {
   name: 'flatten-text-content',
-  applies: (scope) => scope.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+  // Trusted-caller (apiGateway relay) requests own their payload shape: #25910 pins
+  // Claude Code runtime reminders reaching the upstream as separate text parts, so
+  // the relay's chat-completions requests are never flattened.
+  applies: (scope) =>
+    scope.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS && scope.request.contextOwner !== 'caller',
   contributeModelAdapters: () => [createFlattenTextContentPlugin()]
 }

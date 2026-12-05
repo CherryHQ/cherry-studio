@@ -14,9 +14,18 @@ const run = async (prompt: LanguageModelV3Prompt) => {
 
 describe('flattenTextContentFeature.applies', () => {
   it('applies to chat-completions endpoints only', () => {
-    const scope = (endpointType: string) => ({ endpointType }) as unknown as RequestScope
+    const scope = (endpointType: string) => ({ endpointType, request: {} }) as unknown as RequestScope
     expect(flattenTextContentFeature.applies!(scope(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS))).toBe(true)
     expect(flattenTextContentFeature.applies!(scope(ENDPOINT_TYPE.ANTHROPIC_MESSAGES))).toBe(false)
+  })
+
+  it('never applies to trusted-caller (apiGateway relay) requests', () => {
+    // #25910: the relay must forward Claude Code runtime reminders as separate text parts.
+    const scope = {
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      request: { contextOwner: 'caller' }
+    } as unknown as RequestScope
+    expect(flattenTextContentFeature.applies!(scope)).toBe(false)
   })
 })
 
