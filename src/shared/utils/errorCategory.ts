@@ -306,6 +306,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('"safety"') ||
     msg.includes('recitation') ||
     msg.includes('blocked by safety') ||
+    /\bcontent exists risk\b/.test(msg) ||
     /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(msg)
   ) {
     return 'content'
