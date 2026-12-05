@@ -74,8 +74,16 @@
       "sources": ["src/main/ai/agentSession/ChildThreadProjection.ts","src/main/ai/messages/AcceptedToolResults.ts","src/main/ai/messages/MessageProjection.ts","src/main/ai/messages/ProjectionSubscriptions.ts","src/main/ai/streamManager/TopicMessageProjection.ts","src/renderer/hooks/agent/useAgentChildProjection.ts","src/renderer/hooks/useHistoryReplies.ts","src/renderer/hooks/useStreamCommands.ts","src/renderer/hooks/useTopicCompletion.ts","src/renderer/hooks/useTopicSpeech.ts","src/renderer/services/aiTransport/MessageProjectionService.ts","src/shared/ai/messageProjection.ts"]
     },
     {
+      "path": "docs/dev/references/ai/image-generation-audit.md",
+      "sources": ["packages/provider-registry/data/models.json","packages/provider-registry/data/provider-models.json","src/main/ai/provider/custom","src/main/data/services/PaintingService.ts"]
+    },
+    {
+      "path": "docs/dev/references/ai/image-generation-contract.md",
+      "sources": ["packages/provider-registry/src/providers","packages/provider-registry/src/schemas/imageParamCatalog.ts","packages/provider-registry/src/schemas/model.ts","src/main/ai/AiService.ts","src/main/ai/provider/custom/tasks/imageGenerationJobHandler.ts","src/main/data/services/PaintingService.ts"]
+    },
+    {
       "path": "docs/dev/references/ai/image-generation-parameters.md",
-      "sources": ["packages/provider-registry/src/creators/bytedance.ts","packages/provider-registry/src/schemas/imageParamCatalog.ts","src/main/ai/AiService.ts","src/main/ai/provider/custom/tasks/imageGenerationJobHandler.ts","src/main/ai/provider/custom/wire/wireProfile.ts","src/renderer/pages/paintings","src/shared/ai/seedreamImageContract.ts"]
+      "sources": ["packages/provider-registry/scripts/upstream.ts","packages/provider-registry/src/creators/bytedance.ts","packages/provider-registry/src/schemas/imageParamCatalog.ts","src/main/ai/AiService.ts","src/main/ai/provider/custom/tasks/imageGenerationJobHandler.ts","src/main/ai/provider/custom/wire/wireProfile.ts","src/renderer/pages/paintings","src/shared/ai/seedreamImageContract.ts"]
     },
     {
       "path": "docs/dev/references/ai/ipc-transport.md",

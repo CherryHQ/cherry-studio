@@ -44,6 +44,8 @@
 | [Chat Attachments](./references/ai/chat-attachments.md) | Per-attachment routing to native file parts or capped extracted text, with read_file paging for truncated overflow |
 | [Core Architecture](./references/ai/core-architecture.md) | End-to-end chat turn flow from renderer IPC transport through AiStreamManager and Agent loop to persistence |
 | [Execution Overlay](./references/ai/execution-overlay.md) | Shared root and child message projections, bounded attachment recovery, and root overlay handoff |
+| [Image Generation Protocol Audit](./references/ai/image-generation-audit.md) | Enumerated served image capabilities, terminal consumers, protocol gaps and pending acceptance evidence |
+| [Image Generation Contract](./references/ai/image-generation-contract.md) | Image capability, request preparation, execution and delivery contracts for the staged generation refactor |
 | [Image-Generation Parameterized Architecture](./references/ai/image-generation-parameters.md) | Data-driven image-generation params — registry supports to form fields, canonical bag to vendor wire via WireProfile |
 | [IPC Transport](./references/ai/ipc-transport.md) | Desktop AI commands and shared root/child message projection subscriptions over IpcApi |
 | [Local Agent Runtime](./references/ai/local-agent-runtime.md) | Local CLI agent configuration, native model ownership, protocol drivers, installation reuse, and compatibility verification |
