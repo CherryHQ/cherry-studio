@@ -10,7 +10,7 @@ Pi Durable 用 RTK 生成的命令替换了原命令，重写结果包含未限�
 
 ## Decision
 
-桌面端在 `PiApprovalContext` 上绑定的 `rewriteBashCommand` 仅在原始工具参数通过字面 `PATH=` 标记检查，且 Bash 将 `rtk` 解析为可执行的普通文件时采用重写结果。探测使用工具的工作目录和登录路径前缀，继承 shell 环境并显式清空 `BASH_ENV`，在探测期间抑制该启动钩子。如果实际生效的 `BASH_ENV` 非空，桌面端会跳过探测，因为钩子可能改变获批后启动的 shell 的解析结果。发现标记、没有候选结果、配置了启动钩子、查找失败、超时或启动失败时，逐字节保留原始命令。
+桌面端在 `PiApprovalContext` 上绑定的 `rewriteBashCommand` 仅在原始工具参数没有匹配到 `PATH` 赋值标记，且 Bash 将 `rtk` 解析为绝对路径下可执行的普通文件时采用重写结果。赋值标记覆盖带引号和不带引号的 `PATH` 变量名，以及 `=` 和 `+=` 两种操作符。探测使用工具的工作目录和登录路径前缀，继承 shell 环境并显式清空 `BASH_ENV`，在探测期间抑制该启动钩子。如果实际生效的 `BASH_ENV` 非空，桌面端会跳过探测，因为钩子可能改变获批后启动的 shell 的解析结果。发现标记、没有候选结果、配置了启动钩子、查找失败、超时或启动失败时，逐字节保留原始命令。
 
 ## Alternatives considered
 
@@ -20,11 +20,11 @@ Pi Durable 用 RTK 生成的命令替换了原命令，重写结果包含未限�
 
 ## Consequences
 
-通过可执行文件检查时，Bash 调用保留压缩。缺少 `rtk` 或找到的文件不可执行时，回退到普通 Bash 输出，避免退出码 127 或 126。`BASH_ENV` 只要非空会静默停用压缩。查找检查反映 Bash 启动时的可用性。审批卡片打开期间 RTK 仍可能消失，脚本也可能稍后通过 `source`、`eval` 或 `unset PATH` 更改自己的搜索路径。数据中的字面 `PATH=` 标记也可能跳过压缩，例如 `printf` 字符串中的标记。检查标记可以省去解析 shell 语法。
+通过可执行文件检查时，Bash 调用保留压缩。找不到 `rtk`、文件不可执行或仅解析到相对路径时，回退到普通 Bash 输出。即使 `PATH` 的值没有变化，后续的 `cd` 也可能让相对路径失效。`BASH_ENV` 只要非空会静默停用压缩。查找检查反映 Bash 启动时的可用性。审批卡片打开期间 RTK 仍可能消失，脚本也可能稍后通过 `source`、`eval` 或 `unset PATH` 更改自己的搜索路径。数据中匹配到的 `PATH` 赋值标记也可能跳过压缩，例如 `printf` 字符串中的标记。检查标记可以省去解析 shell 语法。
 
 ## Verification
 
-- Regression — `pnpm test:main src/main/ai/runtime/piDurable/durableDesktop.test.ts src/main/ai/runtime/piDurable/piApprovalFacts.test.ts src/main/ai/runtime/piDurable/piShell.test.ts` 通过 124 项测试，覆盖可执行文件检查、回退到原始命令、拒绝前阻止启动钩子执行、仅含空白字符的 `BASH_ENV` 以及审批参数。
+- Regression — `pnpm test:main src/main/ai/runtime/piDurable/durableDesktop.test.ts src/main/ai/runtime/piDurable/piApprovalFacts.test.ts src/main/ai/runtime/piDurable/piShell.test.ts src/main/utils/__tests__/rtk.test.ts` 通过 148 项测试，覆盖可执行文件检查、带引号的 `PATH` 赋值与追加赋值回退、`cd` 前的相对路径查找、拒绝前阻止启动钩子执行、仅含空白字符的 `BASH_ENV` 以及审批参数。
 - Regression — `pnpm test:main src/main/utils/__tests__/rtk.test.ts src/main/ai/runtime/claudeCode/__tests__/settingsBuilder.test.ts src/main/ai/runtime/claudeCode/__tests__/bashOutcomeRecording.test.ts src/main/ai/runtime/claudeCode/__tests__/guardRules.test.ts` 通过 360 项测试，覆盖共享 RTK 和 Claude Code 的行为。
 
 探测会抑制 `BASH_ENV`，但 Bash 3.2 仍可能通过远程 shell 启动流程加载 `.bashrc`。实际测得的情形是 `SSH_CLIENT` 搭配 `SHLVL=0`；Bash 同样识别 `SSH2_CLIENT`，而未设置的 `SHLVL` 也能满足同一判断，因此这是一类启动条件而不仅是一个变量。Cherry Studio 自身的启动流程不会产生其中任何一种。

@@ -10,7 +10,7 @@ Pi Durable substituted RTK's rewrite, which contained a bare `rtk` token. In the
 
 ## Decision
 
-The desktop-bound `rewriteBashCommand` on `PiApprovalContext` accepts an RTK rewrite only if the original tool argument passes the literal `PATH=` marker check and Bash resolves `rtk` to an executable regular file. The probe uses the tool's working directory and login-path prefix. It inherits the shell environment with `BASH_ENV` explicitly cleared to suppress that startup hook during discovery. If the effective `BASH_ENV` is nonempty, the desktop skips the probe because the hook can change what the approved shell resolves. A detected marker, missing candidate, configured hook, failed lookup, timeout, or launch error keeps the original command byte for byte.
+The desktop-bound `rewriteBashCommand` on `PiApprovalContext` accepts an RTK rewrite only if the original tool argument contains no recognized `PATH` assignment marker and Bash resolves `rtk` to an executable regular file at an absolute path. The marker check covers bare and quoted `PATH` names with `=` or `+=`. The probe uses the tool's working directory and login-path prefix. It inherits the shell environment with `BASH_ENV` explicitly cleared to suppress that startup hook during discovery. If the effective `BASH_ENV` is nonempty, the desktop skips the probe because the hook can change what the approved shell resolves. A detected marker, missing candidate, configured hook, failed lookup, timeout, or launch error keeps the original command byte for byte.
 
 ## Alternatives considered
 
@@ -20,11 +20,11 @@ The desktop-bound `rewriteBashCommand` on `PiApprovalContext` accepts an RTK rew
 
 ## Consequences
 
-Bash calls retain compression when the executable-file check succeeds. A missing or non-executable `rtk` falls back to plain Bash output, avoiding exit 127 or 126. Any nonempty `BASH_ENV` silently disables compression. The lookup checks discovery at shell startup. RTK can still disappear while an approval card is open, and a script can change its own search path later through `source`, `eval`, or `unset PATH`. A literal `PATH=` marker in data, such as a `printf` string, can also skip compression. The marker check avoids parsing shell syntax.
+Bash calls retain compression when the executable-file check succeeds. A missing, non-executable, or relatively resolved `rtk` falls back to plain Bash output. A later `cd` can invalidate a relative lookup even when `PATH` itself stays the same. Any nonempty `BASH_ENV` silently disables compression. The lookup checks discovery at shell startup. RTK can still disappear while an approval card is open, and a script can change its own search path later through `source`, `eval`, or `unset PATH`. A recognized `PATH` assignment marker in data, such as a `printf` string, can also skip compression. The marker check avoids parsing shell syntax.
 
 ## Verification
 
-- Regression — `pnpm test:main src/main/ai/runtime/piDurable/durableDesktop.test.ts src/main/ai/runtime/piDurable/piApprovalFacts.test.ts src/main/ai/runtime/piDurable/piShell.test.ts` passed 124 tests covering the executable-file check, original command fallback, startup-hook suppression before denial, whitespace-only `BASH_ENV`, and approval arguments.
+- Regression — `pnpm test:main src/main/ai/runtime/piDurable/durableDesktop.test.ts src/main/ai/runtime/piDurable/piApprovalFacts.test.ts src/main/ai/runtime/piDurable/piShell.test.ts src/main/utils/__tests__/rtk.test.ts` passed 148 tests covering the executable-file check, original command fallback for quoted and appended `PATH` assignments, relative lookup before `cd`, startup-hook suppression before denial, whitespace-only `BASH_ENV`, and approval arguments.
 - Regression — `pnpm test:main src/main/utils/__tests__/rtk.test.ts src/main/ai/runtime/claudeCode/__tests__/settingsBuilder.test.ts src/main/ai/runtime/claudeCode/__tests__/bashOutcomeRecording.test.ts src/main/ai/runtime/claudeCode/__tests__/guardRules.test.ts` passed 360 tests for shared RTK and Claude Code behavior.
 
 The probe suppresses `BASH_ENV`, but Bash 3.2 can still source `.bashrc` through its remote-shell startup path. The case that was measured is `SSH_CLIENT` with `SHLVL=0`; Bash also recognizes `SSH2_CLIENT`, and an unset `SHLVL` can satisfy the same check, so this is a class of launch conditions rather than one variable. Cherry Studio's own launch does not produce any of them.

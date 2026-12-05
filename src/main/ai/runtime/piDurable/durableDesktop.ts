@@ -170,13 +170,16 @@ export async function prepareDurableDesktop(
         isDisabled,
         async rewriteBashCommand(command: string): Promise<string | null> {
           // The tool argument can replace PATH after Bash has started.
-          if (/(?:^|[\s;&|()'"])PATH=/.test(command)) return null
+          if (/(?:^|[\s;&|()'"])(?:PATH|'PATH'|"PATH")\+?=/.test(command)) return null
           try {
             const candidate = await rtkRewrite(command)
             if (candidate === null) return null
             // A startup hook can change what the approved Bash would resolve.
             if (env.BASH_ENV ?? process.env.BASH_ENV) return null
-            const probe = 'rtk_path=$(command -v rtk) && [[ "$rtk_path" == */* && -f "$rtk_path" && -x "$rtk_path" ]]'
+            // A relative lookup can stop resolving after the command changes directories.
+            const absolutePath =
+              process.platform === 'win32' ? '( "$rtk_path" == /* || "$rtk_path" == [a-zA-Z]:/* )' : '"$rtk_path" == /*'
+            const probe = `rtk_path=$(command -v rtk) && [[ ${absolutePath} && -f "$rtk_path" && -x "$rtk_path" ]]`
             const lookup = commandPrefix ? `${commandPrefix}\n${probe}` : probe
             const result = await environment.exec(
               lookup,
