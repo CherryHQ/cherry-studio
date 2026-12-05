@@ -51,6 +51,7 @@ import { useTopicAwaitingApproval, useTopicStreamStatus } from '@renderer/hooks/
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
 import { type Topic, TopicType } from '@renderer/types/topic'
+import { isComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
 import { removeFileExtension, removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import { buildFilePartsForAttachments, withComposerFilePartMeta } from '@renderer/utils/file/buildFileParts'
 import { getImageBlobFromSource } from '@renderer/utils/image'
@@ -977,8 +978,9 @@ const ChatComposerInner = ({
 
   // Single owner of the topic draft cache. Runs after ComposerSurface's effects have synced the
   // editor to the current text, so getDraft() serializes the live tokens consistently. Every
-  // persistable change is observed through text, files, knowledge bases, model selection, or the editor token revision.
-  // The revision covers token-only edits whose serialized text stays unchanged.
+  // persistable change is observed through text, files, knowledge bases, model selection, the editor
+  // token revision, or the live restore seed. The revision covers token-only edits whose serialized
+  // text stays unchanged; the seed keeps the Activity hide/show rebuild paired with its text.
   const activeDraftScopeKeyRef = useRef(draftCacheScopeKey)
   const composerMountedRef = useRef(true)
   const persistedOnceRef = useRef(false)
@@ -1007,6 +1009,7 @@ const ChatComposerInner = ({
     actionsRef,
     draftCacheScopeKey,
     draftTokenRevision,
+    draftTokens,
     editingMessage,
     files,
     isInputHistoryActive,
@@ -1208,10 +1211,16 @@ const ChatComposerInner = ({
 
   // Editor→state reconciliation owned by the tools: attachmentTool prunes+dedupes files,
   // knowledgeBaseTool prunes+re-adds knowledge bases (against the injected selectableKnowledgeBases).
+  // The restore seed is also kept paired with the text it was serialized with: a chip inserted
+  // after mount (quote, reference, link, …) lives only in the editor until the next rebuild, and
+  // `resolveComposerRestoreTokens` would otherwise fall back to the managed-only `tokens` prop and
+  // materialize its folded prompt text as plain prose (see #26416, #25845).
   const reconcileTokens = useComposerTokenReconcile({ scope, assistant: displayAssistant, model: runtimeModel })
   const handleTokensChange = useCallback(
     (nextDraftTokens: readonly ComposerSerializedToken[]) => {
       reconcileTokens(nextDraftTokens)
+      const restorableTokens = nextDraftTokens.filter((token) => isComposerInputTokenKind(token.kind))
+      setDraftTokens(restorableTokens.length ? [...restorableTokens] : undefined)
       setDraftTokenRevision((revision) => revision + 1)
     },
     [reconcileTokens]
