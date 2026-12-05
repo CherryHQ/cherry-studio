@@ -117,7 +117,7 @@ it('leaves nested calls uncounted by the admission budget', async () => {
             replay: 'safe',
             async execute(_args, api, callContext) {
               const result = await api.executeTool('echo', {}, callContext)
-              return { output: result.output }
+              return { output: [{ type: 'text', text: JSON.stringify(result.structuredOutput ?? null) }] }
             }
           })
         ]
@@ -162,7 +162,12 @@ it('settles a run-limit refusal as failed with the run-limit code', () => {
     type: 'input',
     status: 'done'
   } as SubmissionRecord
-  const entry = { id: 2, conversationId: record.conversationId, kind: 'cherry.answer', model: [refused] } as EntryRecord
+  const entry = {
+    id: 2,
+    conversationId: record.conversationId,
+    kind: 'cherry.answer',
+    model: [refused]
+  } as unknown as EntryRecord
   const state = submissionState({ backendId: 'pi-durable', id: '1' } as unknown as Thread, record, entry)
   expect(state).toMatchObject({
     outcome: 'failed',

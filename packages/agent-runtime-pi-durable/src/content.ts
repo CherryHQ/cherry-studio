@@ -97,11 +97,14 @@ export class ContentProjection {
       } else {
         if (responseIds && message.responseId) responseIds.set(message.responseId, id)
         if (message.stopReason === 'error')
-          metadata.error = {
-            operation: 'input',
-            code: 'model-error',
-            message: message.errorMessage ?? 'Durable response ended: error'
-          }
+          metadata.error =
+            message.errorMessage === PI_RUN_LIMIT_MESSAGE
+              ? { operation: 'input', code: 'run-limit', message: PI_RUN_LIMIT_MESSAGE }
+              : {
+                  operation: 'input',
+                  code: 'model-error',
+                  message: message.errorMessage ?? 'Durable response ended: error'
+                }
       }
       this.append(message, id, metadata)
     }
