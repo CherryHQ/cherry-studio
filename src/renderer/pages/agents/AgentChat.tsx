@@ -248,6 +248,7 @@ const AgentChat = ({
   const [modelSwitchTarget, setModelSwitchTarget] = useState<ModelSwitchTarget>()
   const [modelSwitchConfirmOpen, setModelSwitchConfirmOpen] = useState(false)
   const [skipModelSwitchConfirmation, setSkipModelSwitchConfirmation] = useState(false)
+  const [workspaceChangeConfirm, setWorkspaceChangeConfirm] = useState<{ workspaceId: string | null }>()
   const [sessionAgentChanging, setSessionAgentChanging] = useState(false)
 
   const sessionSnapshot = conversationBootstrap.session
@@ -349,7 +350,10 @@ const AgentChat = ({
     !runtime.hasOlder &&
     runtime.uiMessages.length === 0
   )
-  const canChangeWorkspace = Boolean(onSessionWorkspaceChange && isEmptyConversation)
+  const conversationSettled = Boolean(
+    sessionSnapshot && sessionMessagesEnabled && !runtime.isLoading && !runtime.isPending && !runtime.hasOlder
+  )
+  const canChangeWorkspace = Boolean(onSessionWorkspaceChange && conversationSettled)
   const runAfterFileNavigation = useCallback(
     (transition: () => void) => {
       if (requestFileNavigation) {
@@ -400,13 +404,23 @@ const AgentChat = ({
       skipModelSwitchConfirmationsForAppRun
     ]
   )
-  const handleSessionWorkspaceChange = useCallback(
+  const applySessionWorkspaceChange = useCallback(
     (workspaceId: string | null) => {
       runAfterFileNavigation(() => {
         void onSessionWorkspaceChange?.(workspaceId)
       })
     },
     [onSessionWorkspaceChange, runAfterFileNavigation]
+  )
+  const handleSessionWorkspaceChange = useCallback(
+    (workspaceId: string | null) => {
+      if (!isEmptyConversation) {
+        setWorkspaceChangeConfirm({ workspaceId })
+        return
+      }
+      applySessionWorkspaceChange(workspaceId)
+    },
+    [applySessionWorkspaceChange, isEmptyConversation]
   )
   const handleCreateEmptySession = useCallback(() => {
     if (!sessionSnapshot || !onCreateEmptySession) return
@@ -631,6 +645,19 @@ const AgentChat = ({
     <>
       <AgentChatLayout {...layoutProps} />
       <ResourceEditDialogEventHost />
+      <ConfirmDialog
+        open={workspaceChangeConfirm !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setWorkspaceChangeConfirm(undefined)
+        }}
+        title={t('agent.session.workspace_change_confirm.title')}
+        description={t('agent.session.workspace_change_confirm.description')}
+        confirmText={t('agent.session.workspace_change_confirm.confirm')}
+        cancelText={t('common.cancel')}
+        onConfirm={() => {
+          if (workspaceChangeConfirm) applySessionWorkspaceChange(workspaceChangeConfirm.workspaceId)
+        }}
+      />
       <ConfirmDialog
         open={modelSwitchConfirmOpen}
         onOpenChange={setModelSwitchConfirmOpen}

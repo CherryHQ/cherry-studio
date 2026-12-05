@@ -181,13 +181,15 @@ export type AgentSessionSchemas = {
 
   '/agent-sessions/:sessionId/workspace': {
     /**
-     * Replace the session's workspace. Only permitted while the session has no
-     * messages — once a conversation has started the binding is permanent
-     * (NOT_FOUND if the session is missing, INVALID_OPERATION if it already has
-     * messages).
+     * Replace the session's workspace. Allowed at any time, including after
+     * the conversation has started; the agent works in the new directory from
+     * its next reply (NOT_FOUND if the session is missing).
      *
      * Side effects: switching away from a system workspace deletes that backing
-     * row; switching to `{ type: 'system' }` creates a fresh system workspace.
+     * row while the session is empty and keeps it once messages exist, so a
+     * switch back reattaches it; switching to `{ type: 'system' }` reuses that
+     * row or creates a fresh system workspace. Local-agent root contexts are
+     * superseded so the next turn starts a native session in the new directory.
      */
     PUT: {
       params: { sessionId: string }
