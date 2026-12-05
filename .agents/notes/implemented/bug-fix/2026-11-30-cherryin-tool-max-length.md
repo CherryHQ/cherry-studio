@@ -10,7 +10,7 @@ CherryIN Chat Completions rejects a tool declaration containing `maxLength` abov
 
 ## Decision
 
-On the resolved CherryIN Chat Completions route, remove an oversized `maxLength` from the outgoing non-strict tool schema when removal can safely relax the constraint. Name the tool and keyword when the value is invalid or removal could change the meaning of a negation, conditional test, exclusive union, or reference.
+On the resolved CherryIN Chat Completions route, remove an oversized `maxLength` from the outgoing non-strict tool schema when removal can safely relax the constraint. Name the tool and keyword when the value is invalid or removal could change the meaning of a negation, conditional test, exclusive union, reference, or `contains` subschema bounded by `maxContains`.
 
 ## Alternatives considered
 

@@ -10,7 +10,7 @@ CherryIN Chat Completions 对包含超过 10000 的 `maxLength` 的工具声明�
 
 ## 决策
 
-在解析出的 CherryIN Chat Completions 路线上，如果移除超过上限的 `maxLength` 可以安全放宽约束，就从发出的非严格工具 Schema 中移除它。值无效，或移除可能改变否定、条件判断、互斥联合或引用的含义时，错误会指明工具及关键字。
+在解析出的 CherryIN Chat Completions 路线上，如果移除超过上限的 `maxLength` 可以安全放宽约束，就从发出的非严格工具 Schema 中移除它。值无效，或移除可能改变否定、条件判断、互斥联合、引用或受 `maxContains` 限制的 `contains` 子 Schema 的含义时，错误会指明工具及关键字。
 
 ## 备选方案
 

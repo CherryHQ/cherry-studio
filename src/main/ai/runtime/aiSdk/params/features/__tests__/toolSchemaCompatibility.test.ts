@@ -291,6 +291,7 @@ describe('toolSchemaCompatibilityFeature', () => {
     { not: { maxLength: 12_000 } },
     { if: { maxLength: 12_000 }, then: { const: 'short' } },
     { oneOf: [{ maxLength: 12_000 }, { const: 'long' }] },
+    { type: 'array', contains: { type: 'string', maxLength: 12_000 }, maxContains: 1 } as JSONSchema7,
     { definitions: { short: { maxLength: 12_000 } }, not: { $ref: '#/properties/script/definitions/short' } }
   ] satisfies JSONSchema7[])(
     'identifies maxLength under a constraint that cannot safely be removed: %j',
@@ -306,6 +307,35 @@ describe('toolSchemaCompatibilityFeature', () => {
       ).rejects.toThrow(/workflow.*maxLength.*cannot be removed safely/)
     }
   )
+
+  it('preserves a bounded contains schema when removing an unrelated maxLength', async () => {
+    const boundedArray = {
+      type: 'array',
+      contains: { type: 'string', maxLength: 2_000 },
+      maxContains: 1
+    } as JSONSchema7
+    const result = await transform(
+      {
+        prompt: [],
+        tools: [
+          {
+            type: 'function',
+            name: 'workflow',
+            inputSchema: {
+              type: 'object',
+              properties: { values: boundedArray, script: { type: 'string', maxLength: 12_000 } }
+            }
+          }
+        ]
+      },
+      { runtimeProviderId: 'cherryin-chat', endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }
+    )
+
+    expect(result.tools?.[0]).toMatchObject({
+      inputSchema: { type: 'object', properties: { values: boundedArray, script: { type: 'string' } } }
+    })
+    expect(result.tools?.[0]).not.toHaveProperty('inputSchema.properties.script.maxLength')
+  })
 
   it.each([
     { runtimeProviderId: 'openai-compatible', endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS },

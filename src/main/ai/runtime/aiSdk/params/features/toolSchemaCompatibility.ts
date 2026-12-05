@@ -365,10 +365,16 @@ function normalizeCherryInToolMaxLength(schema: JSONSchema7Definition, toolName:
   let hasReference = false
   const normalized = mapSchemas(schema, (node, original) => {
     hasReference ||= node.$ref !== undefined
-    if (node.not !== original.not || node.if !== original.if || node.oneOf !== original.oneOf) {
+    const changesBoundedContains = 'maxContains' in original && node.contains !== original.contains
+    if (
+      node.not !== original.not ||
+      node.if !== original.if ||
+      node.oneOf !== original.oneOf ||
+      changesBoundedContains
+    ) {
       throw new InvalidArgumentError({
         argument: 'maxLength',
-        message: `Tool "${toolName}" has a maxLength above 10000 inside not, if, or oneOf that cannot be removed safely.`
+        message: `Tool "${toolName}" has a maxLength above 10000 inside not, if, oneOf, or a contains subschema limited by maxContains that cannot be removed safely.`
       })
     }
     const { maxLength, ...rest } = node
