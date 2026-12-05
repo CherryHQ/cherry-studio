@@ -6,7 +6,12 @@ import type { NotesSortType, NotesTreeNode } from '@renderer/types/note'
 import { getFileDirectory } from '@renderer/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { TreeDirRoot, TreeNode } from '@shared/utils/file'
-import { decodeMarkdownNote, isMarkdownNote } from '@shared/utils/markdownNotes'
+import {
+  decodeMarkdownNote,
+  isMarkdownNote,
+  MarkdownNoteEncodingError,
+  type MarkdownNoteLegacyEncoding
+} from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('NotesService')
 
@@ -223,7 +228,32 @@ export async function renameNode(node: NotesTreeNode, newName: string): Promise<
   return { path: `${parentDir}/${safeName}`, name: safeName }
 }
 
-export async function uploadNotes(files: File[], targetPath: string): Promise<UploadResult> {
+export interface PendingEncodingNote {
+  name: string
+  bytes: Uint8Array
+}
+
+export async function findNotesNeedingEncoding(files: File[]): Promise<PendingEncodingNote[]> {
+  const pending: PendingEncodingNote[] = []
+  for (const file of files) {
+    if (!isMarkdownNote(file.name) || typeof file.arrayBuffer !== 'function') continue
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    try {
+      decodeMarkdownNote(bytes)
+    } catch (error) {
+      if (error instanceof MarkdownNoteEncodingError) {
+        pending.push({ name: file.webkitRelativePath || file.name, bytes })
+      }
+    }
+  }
+  return pending
+}
+
+export async function uploadNotes(
+  files: File[],
+  targetPath: string,
+  fallbackEncoding?: MarkdownNoteLegacyEncoding
+): Promise<UploadResult> {
   const basePath = normalizePath(targetPath)
   const totalFiles = files.length
 
@@ -253,7 +283,7 @@ export async function uploadNotes(files: File[], targetPath: string): Promise<Up
         // For browser File API, we'd need to use FileReader and create temp files
         // For now, fall back to the old method for these cases
         logger.warn('File without path detected, using fallback method')
-        return uploadNotesLegacy(files, targetPath)
+        return uploadNotesLegacy(files, targetPath, fallbackEncoding)
       }
     }
 
@@ -262,7 +292,7 @@ export async function uploadNotes(files: File[], targetPath: string): Promise<Up
     // gone with the FileStorage chokidar singleton. The new per-tree
     // chokidar instance still fires N `add` events; the renderer's
     // projection effect debounces them implicitly via React batching.
-    const result = await window.api.file.batchUploadMarkdown(filePaths, basePath)
+    const result = await window.api.file.batchUploadMarkdown(filePaths, basePath, fallbackEncoding)
 
     return {
       uploadedNodes: [],
@@ -282,7 +312,11 @@ export async function uploadNotes(files: File[], targetPath: string): Promise<Up
  * Legacy upload method using Renderer process
  * Kept as fallback for browser File API files without paths
  */
-async function uploadNotesLegacy(files: File[], targetPath: string): Promise<UploadResult> {
+async function uploadNotesLegacy(
+  files: File[],
+  targetPath: string,
+  fallbackEncoding?: MarkdownNoteLegacyEncoding
+): Promise<UploadResult> {
   const basePath = normalizePath(targetPath)
   const markdownFiles = files.filter((file) => isMarkdownNote(file.name))
   const skippedFiles = files.length - markdownFiles.length
@@ -313,7 +347,7 @@ async function uploadNotesLegacy(files: File[], targetPath: string): Promise<Upl
     const results = await Promise.allSettled(
       batch.map(async (file) => {
         const { dir, name } = resolveFileTarget(file, basePath)
-        const content = await decodeMarkdownNote(new Uint8Array(await file.arrayBuffer()))
+        const content = decodeMarkdownNote(new Uint8Array(await file.arrayBuffer()), fallbackEncoding)
         // Two accepted extensions can map to the same note. Let the next name check see this write.
         await importWriteLock.runExclusive(async () => {
           const { safeName } = await window.api.file.checkFileName(dir, name, true)

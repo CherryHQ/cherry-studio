@@ -36,7 +36,7 @@ import type { FileMetadata } from '@shared/data/types/legacyFile'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 import { documentExts } from '@shared/utils/file'
-import { decodeMarkdownNote, isMarkdownNote } from '@shared/utils/markdownNotes'
+import { decodeMarkdownNote, isMarkdownNote, type MarkdownNoteLegacyEncoding } from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('FileStorage')
 
@@ -551,7 +551,8 @@ class FileStorage {
   public batchUploadMarkdownFiles = async (
     _: Electron.IpcMainInvokeEvent,
     filePaths: string[],
-    targetPath: string
+    targetPath: string,
+    fallbackEncoding?: MarkdownNoteLegacyEncoding
   ): Promise<{
     fileCount: number
     folderCount: number
@@ -631,7 +632,7 @@ class FileStorage {
         const results = await Promise.allSettled(
           batch.map(async (op) => {
             // Read from source and write to target in Main process
-            const content = await decodeMarkdownNote(await fs.promises.readFile(op.sourcePath))
+            const content = decodeMarkdownNote(await fs.promises.readFile(op.sourcePath), fallbackEncoding)
             await this.noteImportWriteLock.runExclusive(async () => {
               const { safeName } = await this.fileNameGuard(_, op.targetDir, op.name, true)
               await fs.promises.writeFile(path.join(op.targetDir, safeName + '.md'), content, { flag: 'wx' })

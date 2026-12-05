@@ -3,13 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ResolvedNotesPath } from '../NotesService'
 
 const mocks = vi.hoisted(() => ({
+  error: vi.fn(),
   request: vi.fn(),
   warn: vi.fn()
 }))
 
 vi.mock('@logger', () => ({
   loggerService: {
-    withContext: () => ({ warn: mocks.warn })
+    withContext: () => ({ error: mocks.error, warn: mocks.warn })
   }
 }))
 
@@ -113,6 +114,51 @@ describe('uploadNotes', () => {
     )
     expect(saved.get('/notes/guide/CHANGELOG.md')).toBe('guide/CHANGELOG.MD')
     expect(saved.get('/notes/guide/FAQ.md')).toBe('guide/FAQ.MarkDown')
+  })
+
+  it('rejects unverified GBK notes before writing and decodes them when an explicit encoding is given', async () => {
+    const saved = new Map<string, string>()
+    const file = {
+      mkdir: vi.fn(),
+      checkFileName: async (_dir: string, name: string) => ({ safeName: name }),
+      write: async (path: string, content: string) => saved.set(path, content)
+    }
+    vi.stubGlobal('api', { file })
+
+    const makeFile = (name: string, bytes: Uint8Array) => {
+      const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+      return Object.assign(new File([data], name), {
+        arrayBuffer: async () => data,
+        webkitRelativePath: ''
+      })
+    }
+
+    const shortGbk = makeFile('short.md', Uint8Array.from([0x23, 0x20, 0xcf, 0xee, 0xc4, 0xbf, 0x0a]))
+    const mixedGbk = makeFile(
+      'mixed.md',
+      Uint8Array.from([
+        0x23, 0x23, 0x20, 0x52, 0x65, 0x6e, 0x64, 0x65, 0x72, 0x65, 0x72, 0x20, 0xcf, 0xfb, 0xb7, 0xd1, 0xd5, 0xdf
+      ])
+    )
+    const { findNotesNeedingEncoding, uploadNotes } = await import('../NotesService')
+
+    const pending = await findNotesNeedingEncoding([shortGbk, mixedGbk])
+    expect(pending.map((item) => item.name)).toEqual(['short.md', 'mixed.md'])
+
+    await expect(uploadNotes([shortGbk, mixedGbk], '/notes')).resolves.toMatchObject({
+      fileCount: 0,
+      failedFiles: 2,
+      skippedFiles: 0
+    })
+    expect(saved.size).toBe(0)
+
+    await expect(uploadNotes([shortGbk, mixedGbk], '/notes', 'gb18030')).resolves.toMatchObject({
+      fileCount: 2,
+      failedFiles: 0,
+      skippedFiles: 0
+    })
+    expect(saved.get('/notes/short.md')).toBe('# 项目\n')
+    expect(saved.get('/notes/mixed.md')).toBe('## Renderer 消费者')
   })
 })
 
