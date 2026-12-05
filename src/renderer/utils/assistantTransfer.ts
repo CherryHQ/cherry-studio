@@ -81,10 +81,10 @@ function normalizeRecord(record: unknown): ImportedAssistantDraft {
   }
 
   const name = readString(record.name)
-  const prompt = readString(record.prompt)
+  const prompt = record.prompt
 
-  // Match the legacy import popup: both fields must exist and be truthy.
-  if (!name || !prompt) {
+  // The prompt field is required, but assistants can have an empty system prompt.
+  if (!name || typeof prompt !== 'string') {
     throw new AssistantTransferError('invalid_format')
   }
 

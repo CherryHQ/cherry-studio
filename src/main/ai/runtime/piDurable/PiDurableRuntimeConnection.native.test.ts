@@ -24,6 +24,17 @@ import { BasicTracerProvider } from '@opentelemetry/sdk-trace-base'
 import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import {
+  assistantReply,
+  createTestBinding,
+  gate,
+  MODEL,
+  respondingModel,
+  scriptedModel,
+  subagentCall,
+  tempDir,
+  toolCallPart
+} from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
@@ -49,8 +60,10 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
+import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
+import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
@@ -83,26 +96,19 @@ import type { SpanEntity } from '@shared/data/types/trace'
 import { withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
-import {
-  assistantReply,
-  createTestBinding,
-  MODEL,
-  scriptedModel,
-  respondingModel,
-  tempDir
-} from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
-import { subagentCall, gate, toolCallPart } from '../../../../../packages/agent-runtime-pi/tests/subagentSupport'
 import type * as AgentMcpServers from '../agentMcpServers'
+import { prepareClaudeBranch } from '../claudeCode/claudeContext'
 import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
-import type * as GatewayBinding from '../pi/gatewayModelBinding'
-import { listPiSkillCommands } from '../pi/piCommandCatalog'
-import type * as PiConnectionSources from '../pi/piConnectionSignature'
-import type { PiConnectionSnapshot } from '../pi/piConnectionSignature'
+import { registerRuntimeDrivers } from '../registerDrivers'
 import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
 import { prepareDurableDesktop } from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
+import type * as GatewayBinding from './gatewayModelBinding'
+import { listPiSkillCommands } from './piCommandCatalog'
+import type * as PiConnectionSources from './piConnectionSignature'
+import type { PiConnectionSnapshot } from './piConnectionSignature'
 import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 
@@ -153,7 +159,7 @@ vi.mock('@application', async () => {
   }
   return mockApplicationFactory(overrides)
 })
-vi.mock('../pi/piConnectionSignature', async (importOriginal) => ({
+vi.mock('./piConnectionSignature', async (importOriginal) => ({
   ...(await importOriginal<typeof PiConnectionSources>()),
   capturePiConnectionSnapshot: mocks.capture,
   PiInvalidConnectionSnapshotError: class extends Error {}
@@ -177,7 +183,7 @@ vi.mock('@cherrystudio/agent-runtime-pi-durable', async (importOriginal) => {
     }
   }
 })
-vi.mock('../pi/gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
+vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   ...(await importOriginal<typeof AgentMcpServers>()),
@@ -216,7 +222,11 @@ describe('desktop Pi Durable connection', () => {
     directory = await realpath(tempDir('desktop-pi'))
     vi.mocked(application.getPath).mockImplementation((key, file) => {
       const dir = join(directory, key)
-      if (key !== 'external.pi.settings_file' && key !== 'feature.agents.pi.sessions')
+      if (
+        key !== 'external.pi.settings_file' &&
+        key !== 'feature.agents.pi.sessions' &&
+        key !== 'feature.backup.restore.file'
+      )
         mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
@@ -281,6 +291,79 @@ describe('desktop Pi Durable connection', () => {
     for (const connection of connections.splice(0)) await connection.close()
     vi.restoreAllMocks()
   })
+
+  function useDoctorAgent() {
+    vi.mocked(application.getPath).mockReturnValueOnce(join('resources', 'builtin-agents'))
+    const defaults = loadBuiltinAgentDefaults('doctor', 'en-US')
+    snapshot.agent = { ...snapshot.agent, ...defaults, disabledTools: [...(defaults.disabledTools ?? [])] }
+    dbh.db.update(agentSessionTable).set({ type: 'background' }).where(eq(agentSessionTable.id, input.sessionId)).run()
+    input.headless = true
+    mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+  }
+
+  it('runs a headless Doctor turn with a real report tool and no native file or execution tools', async () => {
+    useDoctorAgent()
+    const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
+    mocks.mcpServers.mockImplementation(buildAgentMcpServers)
+    MockApplicationUtils.setService('DoctorAgentService', {
+      reportBindingForSession: (sessionId: string) => {
+        if (sessionId !== input.sessionId) throw new Error('Wrong Doctor session')
+        return { scope: 'global', reportRunId: 'doctor-report' }
+      },
+      reportForSession: () => ({ checks: ['diagnostic-marker'] })
+    })
+    onTestFinished(() => MockApplicationUtils.resetServices())
+    setScript([
+      assistantReply([toolCallPart('search', 'tool_search', { query: 'mcp__doctor__report', limit: 1 })], 'toolUse'),
+      assistantReply([toolCallPart('report', 'mcp__doctor__report', {})], 'toolUse'),
+      assistantReply('Diagnosis complete')
+    ])
+
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Analyze this report') })
+    await done(events, 5000)
+
+    const offeredTools = script.calls[0].tools.map(({ name }) => name)
+    expect(offeredTools).toContain('tool_search')
+    for (const name of ['read', 'write', 'edit', 'bash', 'powershell', 'codemode']) {
+      expect(offeredTools).not.toContain(name)
+    }
+    expect(script.calls[1].tools.map(({ name }) => name)).toContain('mcp__doctor__report')
+    expect(script.calls[2].messages).toContainEqual(
+      expect.objectContaining({
+        role: 'toolResult',
+        toolName: 'mcp__doctor__report',
+        isError: false,
+        content: [expect.objectContaining({ text: expect.stringContaining('diagnostic-marker') })]
+      })
+    )
+    expect(text(events)).toContain('Diagnosis complete')
+    const completion = events.find((event) => event.type === 'turn-complete')
+    expect(completion).toBeDefined()
+    expect(completion?.status).toBeUndefined()
+  })
+
+  it('stops a recovered Doctor analysis before repeating the model request', async () => {
+    useDoctorAgent()
+    holdResponse('Diagnosis in progress')
+    const { connection, events } = await connect()
+    const user = message('Analyze this report')
+    await connection.send({ message: user })
+    await expect.poll(() => text(events), APPROVAL_WAIT).toContain('Diagnosis in progress')
+    const contextId = connection.contextId!
+    await connection.close()
+
+    setScript([assistantReply('Restarted analysis')])
+    const restarted = new PiDurableRuntimeDriver((_root, recovered) => {
+      connections.push(recovered)
+    })
+    await restarted.recoverWork()
+    await expect
+      .poll(() => lookupNativeInput(input.sessionId, contextId, user.id), APPROVAL_WAIT)
+      .toMatchObject({ status: 'confirmed', value: { found: true, input: { outcome: 'aborted' } } })
+    expect(script.calls).toHaveLength(0)
+  })
+
   it.each([10, 90])('honors Stop while the task context reading is pending (%i%% used)', async (used) => {
     snapshot.model.contextWindow = 100
     snapshot.compactionPercent = 60
@@ -449,10 +532,10 @@ describe('desktop Pi Durable connection', () => {
   it.each(['store', 'conversation', 'binding'])(
     'continues from product history after losing the native %s',
     async (missing) => {
+      runtimeDriverRegistry.register(driver)
       const reserved = prepareDurableBranch(input.sessionId)
-      const backend = await createDurableBackend(reserved.backendId)
-      if (backend.locator.kind !== 'pi-durable') throw new Error('Expected Durable backend')
-      const path = application.getPath('feature.agents.durable.stores', backend.locator.fileName)
+      const backend = await createDurableBackend(reserved.durableStoreId!)
+      const path = application.getPath('feature.agents.durable.stores', backend.fileName)
       const emptyStore = readFileSync(path)
 
       const first = await connect()
@@ -494,6 +577,15 @@ describe('desktop Pi Durable connection', () => {
       if (missing === 'conversation') expect(readFileSync(path)).toEqual(emptyStore)
 
       await recovered.connection.close()
+      const rebuiltFork = await new AgentSessionForkOperations().fork(input.sessionId, recoveredAnswer.id)
+      expect(messages.listSessionMessages(rebuiltFork).items).toHaveLength(4)
+      expect(prepareDurableBranch(rebuiltFork)).toMatchObject({
+        durableStoreId: contexts.context(recovered.connection.contextId!).durableStoreId,
+        nativeThreadId: expect.any(String)
+      })
+      expect(prepareDurableBranch(rebuiltFork).nativeThreadId).not.toBe(
+        contexts.context(recovered.connection.contextId!).nativeThreadId
+      )
       input.branchHead = recoveredAnswer.id
       const reopened = await connect()
       expect(reopened.connection.contextId).toBe(recovered.connection.contextId)
@@ -715,7 +807,7 @@ describe('desktop Pi Durable connection', () => {
     return messages.saveMessage({
       sessionId: input.sessionId,
       nativeContextId: current.connection.contextId,
-      runtimeResumeToken: current.handle.thread.id,
+      nativeThreadId: current.handle.thread.id,
       runtimeAnchor: complete.forkAnchor,
       message: {
         id: uuid(),
@@ -740,8 +832,8 @@ describe('desktop Pi Durable connection', () => {
           sessionId: input.sessionId,
           messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: replacement }] } }]
         })
-        reserveDurableBranchTx(tx, input.sessionId, row.id, nativeId, contextId)
-        if (contextId) messages.setEditRuntimeTx(tx, input.sessionId, row.id, nativeId)
+        const reserved = reserveDurableBranchTx(tx, input.sessionId, row.id, nativeId, contextId)
+        if (contextId) messages.stampMessageContextTx(tx, input.sessionId, [row.id], reserved.id)
         if (fail === 'commit') throw new Error('product commit failed')
         return row
       }
@@ -760,7 +852,7 @@ describe('desktop Pi Durable connection', () => {
     const calls = script.calls.length
     const edited = await editInput(old.id, 'replacement first input')
     const target = prepareDurableBranch(input.sessionId, edited.id)
-    expect(target.backendId).not.toBe(original.backendId)
+    expect(target.durableStoreId).not.toBe(original.durableStoreId)
     expect(target.nativeThreadId).toBeNull()
     expect(messages.readEditSnapshotTx(dbh.db, input.sessionId, edited.id).user.data.nativeSessionId).toBeUndefined()
     expect(script.calls).toHaveLength(calls)
@@ -804,7 +896,7 @@ describe('desktop Pi Durable connection', () => {
     input = { ...input, branchHead: edited.id }
     const first = await connect()
     const firstContext = contexts.context(first.connection.contextId!)
-    expect(firstContext.backendId).toBe(original.backendId)
+    expect(firstContext.durableStoreId).toBe(original.durableStoreId)
     expect(first.handle.thread.id).not.toBe(original.nativeThreadId)
     setScript([assistantReply('edited later answer')])
     await first.connection.send({ message: edited })
@@ -824,6 +916,18 @@ describe('desktop Pi Durable connection', () => {
     const calls = script.calls.length
     const fork = await new AgentSessionForkOperations().fork(input.sessionId, final.id)
     expect(messages.listSessionMessages(fork).items).toHaveLength(4)
+    expect(script.calls).toHaveLength(calls)
+    const forkedShared = messages
+      .listSessionMessages(fork)
+      .items.filter((row) => row.role === 'assistant')
+      .at(-1)!
+    const grandchild = await new AgentSessionForkOperations().fork(fork, forkedShared.id)
+    expect(messages.listSessionMessages(grandchild).items).toHaveLength(2)
+    expect(prepareDurableBranch(grandchild)).toMatchObject({
+      durableStoreId: original.durableStoreId,
+      nativeThreadId: expect.any(String)
+    })
+    expect(prepareDurableBranch(grandchild).nativeThreadId).not.toBe(prepareDurableBranch(fork).nativeThreadId)
     expect(script.calls).toHaveLength(calls)
     await second.connection.close()
     expect(() => messages.getSessionMessage(input.sessionId, old.id)).toThrow()
@@ -858,11 +962,12 @@ describe('desktop Pi Durable connection', () => {
       })
       const collision = contexts.reserveBranchTx(dbh.db, {
         sessionId: input.sessionId,
-        backendId: allocateDurableBackendTx(dbh.db).id,
-        anchorMessageId: other.id,
+        runtimeKind: 'pi-durable',
+        durableStoreId: allocateDurableBackendTx(dbh.db).id,
+        handoffCutoffMessageId: other.id,
         nativeThreadId: '2'
       })
-      contexts.bindContext(collision.id, '2')
+      contexts.activateContext(collision.id, '2', { supersedeSession: false })
       messages.selectBranch(input.sessionId, answer.id)
       const before = messages.listSessionMessages(input.sessionId).items
       if (fail === 'receipt') {
@@ -903,7 +1008,7 @@ describe('desktop Pi Durable connection', () => {
     const answer = await savedAnswer(parent)
     const forkId = await new AgentSessionForkOperations().fork(sourceId, answer.id)
     const forkContext = prepareDurableBranch(forkId)
-    expect(forkContext.backendId).toBe(prepareDurableBranch(sourceId).backendId)
+    expect(forkContext.durableStoreId).toBe(prepareDurableBranch(sourceId).durableStoreId)
     expect(forkContext.nativeThreadId).not.toBe(parent.handle.thread.id)
     const runtime = parent.connection['runtime']!
     setScript([assistantReply('later source answer')])
@@ -941,7 +1046,7 @@ describe('desktop Pi Durable connection', () => {
     expect(text(reopened.events)).toContain('surviving fork answer')
     const older = messages.listSessionMessages(forkId).items.find((row) => row.role === 'assistant')!
     const secondFork = await new AgentSessionForkOperations().fork(forkId, older.id)
-    expect(prepareDurableBranch(secondFork).backendId).toBe(forkContext.backendId)
+    expect(prepareDurableBranch(secondFork).durableStoreId).toBe(forkContext.durableStoreId)
     expect(reopened.events.filter((event) => event.type === 'error')).toEqual([])
   })
 
@@ -965,7 +1070,7 @@ describe('desktop Pi Durable connection', () => {
     await parent.connection.close()
     dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, sourceId)).run()
     const { recoveryIndex } = await import('@cherrystudio/agent-runtime-pi-durable')
-    const native = createSession(await openDurableStorage(contexts.backend(root.backendId)))
+    const native = createSession(await openDurableStorage(contexts.durableStore(root.durableStoreId!)))
     try {
       await native.commit(async (tx) => {
         Object.assign(await tx.doc(recoveryIndex), { initialized: false, behavior: {}, archives: {} })
@@ -1053,8 +1158,10 @@ describe('desktop Pi Durable connection', () => {
     const next = application.get('DbService').withWriteTx((tx) =>
       contexts.reserveBranchTx(tx, {
         sessionId: input.sessionId,
-        backendId: allocateDurableBackendTx(tx).id,
-        anchorMessageId: nextInput.id
+        runtimeKind: 'pi-durable',
+        durableStoreId: allocateDurableBackendTx(tx).id,
+        handoffCutoffMessageId: nextInput.id,
+        handoffStatus: 'pending'
       })
     )
     input = { ...input, branchHead: nextInput.id }
@@ -1062,12 +1169,12 @@ describe('desktop Pi Durable connection', () => {
     await current.connection.send({ message: nextInput })
     const answer = await savedAnswer(current)
     expect(current.handle.thread.id).toBe(old.nativeThreadId)
-    expect(next.backendId).not.toBe(old.backendId)
+    expect(next.durableStoreId).not.toBe(old.durableStoreId)
     const calls = script.calls.length
     const fork = await new AgentSessionForkOperations().fork(input.sessionId, answer.id)
     expect(messages.listSessionMessages(fork).items).toHaveLength(4)
-    expect(contexts.roots(old.backendId).some((context) => context.sessionId === fork)).toBe(true)
-    expect(contexts.roots(next.backendId).some((context) => context.sessionId === fork)).toBe(true)
+    expect(contexts.roots(old.durableStoreId!).some((context) => context.sessionId === fork)).toBe(true)
+    expect(contexts.roots(next.durableStoreId!).some((context) => context.sessionId === fork)).toBe(true)
     expect(script.calls).toHaveLength(calls)
   })
 
@@ -1086,7 +1193,7 @@ describe('desktop Pi Durable connection', () => {
     await parent.connection.close()
     const request = {
       sourceSessionId: input.sessionId,
-      sourceBackendId: prepareDurableBranch(input.sessionId).backendId,
+      sourceBackendId: prepareDurableBranch(input.sessionId).durableStoreId!,
       checkpoint: checkpoint.forkAnchor!.checkpoint,
       checkpoints: [checkpoint.forkAnchor!.checkpoint],
       targetSessionId: uuid(),
@@ -1098,7 +1205,7 @@ describe('desktop Pi Durable connection', () => {
     const [first, repeated] = await Promise.all([driver.fork(request), driver.fork(request)])
     expect(repeated.resumeToken).toBe(first.resumeToken)
     expect(script.calls).toHaveLength(calls)
-    const native = createSession(await openDurableStorage(contexts.backend(request.sourceBackendId)))
+    const native = createSession(await openDurableStorage(contexts.durableStore(request.sourceBackendId)))
     try {
       expect(
         (await native.snapshot(AgentDoc, Number(first.resumeToken) as ConversationId, BACKGROUND_CONTEXT))?.instructions
@@ -1127,7 +1234,7 @@ describe('desktop Pi Durable connection', () => {
     const checkpoint = complete.forkAnchor!.checkpoint
     const request = {
       sourceSessionId: input.sessionId,
-      sourceBackendId: prepareDurableBranch(input.sessionId).backendId,
+      sourceBackendId: prepareDurableBranch(input.sessionId).durableStoreId!,
       checkpoint,
       checkpoints: [checkpoint],
       targetSessionId: uuid(),
@@ -1170,7 +1277,7 @@ describe('desktop Pi Durable connection', () => {
     const root = contexts.context(initial.connection.contextId!)
     await initial.connection.close()
     const { recoveryIndex } = await import('@cherrystudio/agent-runtime-pi-durable')
-    const native = createSession(await openDurableStorage(contexts.backend(root.backendId)))
+    const native = createSession(await openDurableStorage(contexts.durableStore(root.durableStoreId!)))
     try {
       await native.commit(async (tx) => {
         ;(await tx.doc(recoveryIndex)).behavior[root.nativeThreadId!] = true
@@ -1206,8 +1313,9 @@ describe('desktop Pi Durable connection', () => {
     })
     contexts.reserveBranchTx(dbh.db, {
       sessionId: input.sessionId,
-      backendId: root.backendId,
-      anchorMessageId: sibling.id
+      runtimeKind: 'pi-durable',
+      durableStoreId: root.durableStoreId!,
+      handoffCutoffMessageId: sibling.id
     })
     messages.selectBranch(input.sessionId, sibling.id)
     BaseService.resetInstances()
@@ -1395,7 +1503,9 @@ describe('desktop Pi Durable connection', () => {
     expect(records).toEqual([
       expect.objectContaining({
         nativeDisposition: 'retained',
-        nativePreparations: [expect.objectContaining({ backendId: prepareDurableBranch(input.sessionId).backendId })]
+        nativePreparations: [
+          expect.objectContaining({ backendId: prepareDurableBranch(input.sessionId).durableStoreId })
+        ]
       })
     ])
     const calls = script.calls.length
@@ -1478,7 +1588,7 @@ describe('desktop Pi Durable connection', () => {
 
   it('restores concurrent roots using the provider names committed in their native checkpoints', async () => {
     sharedHosts()
-    const gateway = await vi.importActual<typeof GatewayBinding>('../pi/gatewayModelBinding')
+    const gateway = await vi.importActual<typeof GatewayBinding>('./gatewayModelBinding')
     const aliases: string[] = []
     const requests: { sessionId: string; prompt: string; effort?: string; fast?: boolean }[] = []
     const held = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>()
@@ -1886,6 +1996,7 @@ describe('desktop Pi Durable connection', () => {
     try {
       await service._doInit()
       sharedHosts()
+      message('Short saved conversation')
       const head = messages.captureHead(input.sessionId)
 
       await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
@@ -1897,6 +2008,67 @@ describe('desktop Pi Durable connection', () => {
       expect(script.calls).toHaveLength(0)
     } finally {
       await service._doDestroy()
+    }
+  })
+
+  it('keeps a prior Claude transcript claimed during post-/clear standalone /compact until Pi Durable admits input', async () => {
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    try {
+      await service._doInit()
+      registerRuntimeDrivers()
+      sharedHosts()
+
+      const claudeProjectsDir = application.getPath('feature.agents.claude.projects')
+      const projDir = join(claudeProjectsDir, 'proj-clear')
+      mkdirSync(projDir, { recursive: true })
+      const transcriptPath = join(projDir, 'cc-before-compact.jsonl')
+      writeFileSync(transcriptPath, '{"type":"user"}\n')
+
+      const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, input.sessionId))
+      const hClaude = contexts.activateContext(
+        prepareClaudeBranch(input.sessionId, '', 'cc-before-compact', rootId).id,
+        'cc-before-compact',
+        { supersedeSession: false }
+      ).activated
+      const u1 = messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: rootId,
+        contextId: hClaude.id,
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'claude turn before clear' }] } }
+      })
+      const a1 = messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: u1.id,
+        contextId: hClaude.id,
+        message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'claude reply' }] } }
+      })
+      const clearMsg = messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: a1.id,
+        message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+      })
+      messages.selectBranch(input.sessionId, clearMsg.id)
+
+      await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({ accepted: true })
+      expect(contexts.context(hClaude.id).status).toBe('active')
+      expect(contexts.isNativeThreadClaimed('claude-code', 'cc-before-compact')).toBe(true)
+      await runScopedAutoGc([contexts.context(hClaude.id)])
+      expect(existsSync(transcriptPath)).toBe(true)
+
+      await service._doDestroy()
+      input = { ...input, branchHead: clearMsg.id }
+      const reopened = await connect()
+      setScript([assistantReply('First durable answer after clear')])
+      await reopened.connection.send({ message: message('first durable turn after clear') })
+      await savedAnswer(reopened)
+
+      expect(contexts.context(hClaude.id).status).toBe('reclaimable')
+      expect(contexts.isNativeThreadClaimed('claude-code', 'cc-before-compact')).toBe(false)
+      await runScopedAutoGc([contexts.context(hClaude.id)])
+      expect(existsSync(transcriptPath)).toBe(false)
+    } finally {
+      if (service.isReady) await service._doDestroy()
     }
   })
 
@@ -1912,7 +2084,10 @@ describe('desktop Pi Durable connection', () => {
     await connection.send({ message: message('Recent context '.repeat(8000)) })
     await done(events)
 
-    await expect(connection.compact!()).resolves.toEqual({ status: 'confirmed', value: { compacted: true } })
+    await expect(connection.compact!()).resolves.toEqual({
+      status: 'confirmed',
+      value: { compacted: true, summary: 'Compacted history' }
+    })
     expect(script.calls).toHaveLength(3)
   })
 
@@ -2048,7 +2223,8 @@ describe('desktop Pi Durable connection', () => {
       expect(messages.hasContextModelInput(input.sessionId, first.connection.contextId!)).toBe(false)
       const notice = messages.saveMessage({
         sessionId: input.sessionId,
-        runtimeResumeToken: first.handle.thread.id,
+        nativeContextId: first.connection.contextId,
+        nativeThreadId: first.handle.thread.id,
         message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: text(first.events) }] } }
       })
       await first.connection.close()
@@ -3262,11 +3438,11 @@ describe('desktop Pi Durable connection', () => {
       expect(prefix.map((row) => row.id)).toContain(original.id)
       const recovered = prefix.find((row) => row.id === run.id)!
       if (reason === 'stop') {
-        expect(recovered.data.runtimeAnchor).toMatchObject({
+        expect(recovered.forkAnchor).toMatchObject({
           checkpoint: { runtime: 'pi-durable', entryId: expect.any(String) }
         })
-        expect(recovered.runtimeResumeToken).toBeTruthy()
-      } else expect(recovered.data.runtimeAnchor).toBeUndefined()
+        expect(messages.getLastRuntimeResumeToken(input.sessionId)).toBeTruthy()
+      } else expect(recovered.forkAnchor).toBeUndefined()
       expect(row.data.parts?.[0]).toMatchObject({
         type: 'text',
         text: reason === 'aborted' ? 'partial' : 'Complete native text'
@@ -3480,7 +3656,7 @@ describe('desktop Pi Durable connection', () => {
         import('./recoverDurableReplies')
       ])
       const context = contexts.context(connection.contextId!)
-      const backend = contexts.backend(context.backendId)
+      const backend = contexts.durableStore(context.durableStoreId!)
       const thread = Number(context.nativeThreadId) as ConversationId
       const stored = async <T>(read: (storage: Awaited<ReturnType<typeof openDurableStorage>>) => Promise<T>) => {
         const storage = await openDurableStorage(backend, 'ro')
@@ -3508,7 +3684,7 @@ describe('desktop Pi Durable connection', () => {
         )
         .toBe('done')
       await connection.close()
-      expect(contexts.backend(backend.id).needsRecoveryCheck).toBe(true)
+      expect(contexts.durableStore(backend.id).needsRecoveryCheck).toBe(true)
       if (state === 'edited') {
         expect(messages.getSessionMessage(sessionId, queued.id).data.parts).toEqual(previousParts)
       }
@@ -3527,7 +3703,7 @@ describe('desktop Pi Durable connection', () => {
         expect(managedRefs()).toEqual([expect.objectContaining({ sourceId: queued.id })])
       }
       expect(await stored(readFollowupProjections)).toEqual([])
-      expect(contexts.backend(backend.id).needsRecoveryCheck).toBe(false)
+      expect(contexts.durableStore(backend.id).needsRecoveryCheck).toBe(false)
       await restarted.recoverWork()
       if (state === 'edited') expect(messages.getSessionMessage(sessionId, queued.id).data.parts).toEqual(editParts)
       expect(
@@ -4200,7 +4376,7 @@ describe('desktop Pi Durable connection', () => {
       await connection.close()
 
       // Settle the held turn so recovery can inspect a store without active work.
-      const backend = contexts.backend(context.backendId)
+      const backend = contexts.durableStore(context.durableStoreId!)
       const harness = await Harness.open(
         await openDurableStorage(backend),
         {
@@ -4220,21 +4396,21 @@ describe('desktop Pi Durable connection', () => {
         await harness.close(BACKGROUND_CONTEXT)
       }
       if (!discarded) expect(messages.getSessionMessage(input.sessionId, queued.id).status).toBe('success')
-      expect(contexts.backend(backend.id).needsRecoveryCheck).toBe(true)
+      expect(contexts.durableStore(backend.id).needsRecoveryCheck).toBe(true)
 
       const reopened = new PiDurableRuntimeDriver()
       await reopened.recoverWork()
       if (removed) {
         expect(() => messages.getSessionMessage(input.sessionId, queued.id)).toThrow()
         expect(messages.getSessionMessage(input.sessionId, active.id).status).toBe('success')
-        expect(contexts.backend(backend.id).needsRecoveryCheck).toBe(false)
+        expect(contexts.durableStore(backend.id).needsRecoveryCheck).toBe(false)
         return
       }
       const restored = messages.getSessionMessage(input.sessionId, queued.id)
       expect(restored).toMatchObject({ status: 'paused', data: { parts: [{ type: 'text', text: 'second' }] } })
       expect(messages.replyTo(input.sessionId, queued.id)).toBeUndefined()
       expect(messages.getSessionMessage(input.sessionId, active.id).status).toBe('success')
-      contexts.markRecoveryCheck(backend.id, true)
+      contexts.markDurableStoreRecoveryCheck(backend.id, true)
       await reopened.recoverWork()
       expect(messages.getSessionMessage(input.sessionId, queued.id).updatedAt).toBe(restored.updatedAt)
     }

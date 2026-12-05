@@ -10,8 +10,11 @@ shell configuration and tool rendering. Each native provider call passes protoco
 gateway in process, which owns upstream credentials and billing without an internal HTTP/JSON/SSE round trip. Root and child bindings share
 the backend model registry and are restored before native execution resumes. Each binding uses its own native provider registration, preserving other models' routes,
 request options and usage callbacks even when their Cherry Provider is the same.
-For roots and children, the [gateway binding](../pi/README.md#model-requests) relays typed
-transport failures from Cherry's AI execution layer. That layer sets the retry budget and delay for
+For roots and children, the gateway binding (`gatewayModelBinding.ts`) relays typed
+transport failures from Cherry's AI execution layer (using `ProviderConfig`-compatible protocols:
+`anthropic-messages`, `openai-completions`, `openai-responses`, and `google-generative-ai` over in-process
+object transports, while recording the serving route so signed thinking blocks survive reopening and
+foreign history strips stale replay state). That layer sets the retry budget and delay for
 resets and interruptions, and keeps planning attempts while the network is explicitly offline or
 suspended. Other eligible upstream failures use `ai-retry` before content. The Harness persists each
 retry plan, handles cancellation, and resumes the original run with its committed tool results. Partial
@@ -45,7 +48,7 @@ transaction, without opening native storage. `durableNativeContext.ts` resolves
 backend files through the central path registry. Its strict loader verifies native
 identity without changing Cherry's binding state; explicit recovery confirms the
 corresponding database binding.
-`agent_runtime_backend` and `agent_session_context` bind product sessions to native
+`agent_durable_store` and `agent_session_context` bind product sessions to native
 SQLite storage and conversations. Native backend and conversation markers repair an
 interrupted association write without guessing by history or replacing a missing store.
 Creation initializes and closes a private staging store before exclusively publishing

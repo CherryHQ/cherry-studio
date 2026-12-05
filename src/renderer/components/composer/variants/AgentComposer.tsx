@@ -30,6 +30,7 @@ import {
 } from '@renderer/components/composer/quickPanel'
 import type { ComposerToolFooterAction, ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
 import { isMcpToolbarActive } from '@renderer/components/composer/tools/definitions/mcpToolbarState'
+import { getBuiltinSlashCommandDescriptionKey } from '@renderer/components/composer/tools/definitions/slashCommandsTool'
 import { getComposerToolConfig } from '@renderer/components/composer/tools/registry'
 import type { ToolContext } from '@renderer/components/composer/tools/types'
 import NewConversationIcon from '@renderer/components/icons/NewConversationIcon'
@@ -63,7 +64,6 @@ import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useLatest } from '@renderer/hooks/useLatest'
 import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
 import { useAvailableSkills } from '@renderer/hooks/useSkills'
-import { useTimer } from '@renderer/hooks/useTimer'
 import { ipcApi } from '@renderer/ipc'
 import { subscribeAgentDraftHandoff, takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -72,6 +72,7 @@ import type { ThinkingOption } from '@renderer/types/reasoning'
 import { TopicType } from '@renderer/types/topic'
 import { findLocalPlanModeOption, isUnifiedLocalPermissionMode } from '@renderer/utils/agent/localAgentLabels'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
+import { isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
 import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
 import {
   getComposerShortcutLabel,
@@ -84,7 +85,12 @@ import { resolveReasoningEffortForModel } from '@renderer/utils/model'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
-import { isAgentSkillName, parseAgentSlashCommand, type AgentCommandIntent } from '@shared/ai/agentSessionSlashCommands'
+import {
+  findAgentSlashCommand,
+  isAgentSkillName,
+  parseAgentSlashCommand,
+  type AgentCommandIntent
+} from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, type ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
 import { getLocalAgentProtocol, getLocalSessionPermission } from '@shared/ai/localAgent'
@@ -110,6 +116,7 @@ import { NativeQueuedFollowups } from '../NativeQueuedFollowups'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
 import {
+  createComposerSkillCommandToken,
   isSameComposerSerializedDraft,
   type ComposerDraftToken,
   type ComposerSerializedDraft,
@@ -356,7 +363,10 @@ const AgentComposerRoot = ({
     if (agent?.type === 'local') {
       draft = {
         ...draft,
-        ...excludeComposerDraftTokens(draft, (token) => token.kind === 'skill' || token.kind === 'knowledge'),
+        ...excludeComposerDraftTokens(
+          draft,
+          (token) => token.kind === 'knowledge' || (token.kind === 'skill' && !isComposerSkillCommandToken(token))
+        ),
         knowledgeBaseIds: []
       }
     }
@@ -427,9 +437,14 @@ const AgentComposerRoot = ({
         catalog = [...catalog, goal]
       }
     }
-    catalog = catalog.map((command) =>
-      command.goalStatus ? { ...command, description: t('chat.input.slash_commands.commands.goal') } : command
-    )
+    catalog = catalog.map((command) => {
+      if (command.goalStatus) return { ...command, description: t('chat.input.slash_commands.commands.goal') }
+      const descriptionKey =
+        command.builtin === true && agent && agent.type !== 'local'
+          ? getBuiltinSlashCommandDescriptionKey(command.command)
+          : undefined
+      return descriptionKey ? { ...command, description: t(descriptionKey, command.description || '') } : command
+    })
     if (!compact || catalog.some(({ command }) => command === '/compact')) return catalog
     return [
       ...catalog,
@@ -575,7 +590,7 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
   const cost = useAgentSessionCost(sessionId)
   const compaction = useAgentSessionCompaction(sessionId)
   const [contextUsageFormat] = usePreference('chat.input.context_usage_format')
-  const isCompacting = compaction.status === 'compacting'
+  const isCompacting = compaction.status === 'compacting' && !compaction.part
   if (isCompacting)
     return (
       <Badge variant="secondary" role="status" aria-live="polite" className="gap-1.5 font-normal text-muted-foreground">
@@ -583,8 +598,7 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
         {t('chat.compaction.compacting')}
       </Badge>
     )
-  // Keep the adjacent controls in place while the runtime provides its first reading.
-  if (percentage === null || !usage) return <span aria-hidden="true" className="size-5 shrink-0" />
+  if (percentage === null || !usage) return null
 
   const label = t('agent.right_pane.info.context_usage')
 
@@ -710,7 +724,6 @@ const AgentComposerInner = ({
       : isModelUnavailable
         ? t('code.model_required')
         : undefined
-  const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
   const pinnedLauncherIds = useMemo(
     () => pinnedToolIds.map((id) => (id === 'skills' ? AGENT_SKILLS_LAUNCHER_ID : id)),
     [pinnedToolIds]
@@ -851,7 +864,7 @@ const AgentComposerInner = ({
   const skillsDataEnabled =
     supportsCherrySkills &&
     (selectedSkills.length > 0 ||
-      getAgentComposerTokenIds(draftTokens, 'skill').size > 0 ||
+      getCachedSkillTokens(draftTokens).length > 0 ||
       rootPanelVisible ||
       skillsPanelVisible)
   const knowledgeBasesDataEnabled =
@@ -911,10 +924,10 @@ const AgentComposerInner = ({
       const invocation = parseAgentSlashCommand(value)
       if (!invocation || isAgentSkillName(invocation.name)) return
       if (commandIntentRef.current?.textName === invocation.name) return commandIntentRef.current
-      const item = (sessionData?.slashCommands ?? capabilities?.slashCommands)?.find(
-        (item) =>
-          item.command === `/${invocation.name}` ||
-          ('aliases' in item && Array.isArray(item.aliases) && item.aliases.includes(invocation.name))
+      const item = findAgentSlashCommand(
+        sessionData?.slashCommands ?? capabilities?.slashCommands,
+        invocation.name,
+        ({ command }) => command.slice(1)
       )
       if (!item) return
       return { name: item.command.slice(1), textName: invocation.name, generation: runtimeControls?.generation }
@@ -928,11 +941,10 @@ const AgentComposerInner = ({
 
   const setText = useCallback(
     (nextText: string) => {
-      clearTimeoutTimer('agentComposerSendMessage')
       commandIntentRef.current = commandIntentFor(nextText)
       setTextState(nextText)
     },
-    [clearTimeoutTimer, commandIntentFor]
+    [commandIntentFor]
   )
 
   useEffect(() => {
@@ -940,7 +952,7 @@ const AgentComposerInner = ({
 
     const draft = { text, tokens: draftTokens }
     const validatedDraft = excludeComposerDraftTokens(draft, (token) => {
-      if (token.kind !== 'skill') return false
+      if (token.kind !== 'skill' || isComposerSkillCommandToken(token)) return false
       return !skillByFilename.has(getSkillFromCachedToken(token).filename)
     })
     if (validatedDraft !== draft) {
@@ -1112,10 +1124,14 @@ const AgentComposerInner = ({
   )
   const resolveSkillMarker = useCallback(
     (marker: string): ComposerDraftToken | null => {
+      if (marker.startsWith('/')) {
+        const command = agentSlashCommands?.find((item) => item.skill && item.command === marker)
+        return command ? createComposerSkillCommandToken(command.command, command.description) : null
+      }
       const skill = skillByFilename.get(marker)
       return skill ? agentSkillToComposerToken(skill) : null
     },
-    [skillByFilename]
+    [agentSlashCommands, skillByFilename]
   )
 
   const handleSurfaceActionsChange = useCallback(
@@ -1549,8 +1565,8 @@ const AgentComposerInner = ({
       draftTokensRef.current = nextDraftTokens
       reconcileTokens(draftTokens)
 
-      const skillTokenIds = getAgentComposerTokenIds(draftTokens, 'skill')
-      const skillTokens = draftTokens.filter((token) => token.kind === 'skill')
+      const skillTokens = getCachedSkillTokens(draftTokens)
+      const skillTokenIds = getAgentComposerTokenIds(skillTokens)
       setSelectedSkills((prev) => {
         const next = prev.filter((skill) => skillTokenIds.has(agentComposerTokenId.skill(skill)))
         const nextIds = new Set(next.map(agentComposerTokenId.skill))
@@ -1594,7 +1610,8 @@ const AgentComposerInner = ({
       const supportedDraft = excludeComposerDraftTokens(
         draft,
         (token) =>
-          (!supportsCherrySkills && token.kind === 'skill') || (!supportsKnowledgeBases && token.kind === 'knowledge')
+          (!supportsCherrySkills && token.kind === 'skill' && !isComposerSkillCommandToken(token)) ||
+          (!supportsKnowledgeBases && token.kind === 'knowledge')
       )
       const payload = buildComposerQueuedPayload(supportedDraft, {
         files,
@@ -1752,7 +1769,6 @@ const AgentComposerInner = ({
           agentId
         })
       }
-      setTimeoutTimer('agentComposerSendMessage', () => setText(''), 500)
     }
     // Drop the input-history nav state so a recalled draft that gets sent/queued
     // does not leave useInputHistory pointing at it; otherwise the next
@@ -1768,7 +1784,6 @@ const AgentComposerInner = ({
     resetHistoryIndex,
     setFiles,
     setText,
-    setTimeoutTimer,
     workspaceKey
   ])
 
@@ -1804,11 +1819,10 @@ const AgentComposerInner = ({
       if (resolution === 'restore-ordinary') {
         if (draftPersistenceEnabled) writeAgentDraftCache(draftCacheKey, ownership.ordinaryDraft)
         applyOrdinaryDraft(ownership.ordinaryDraft)
-        setTimeoutTimer('agentComposerSendMessage', () => setText(ownership.ordinaryDraft.text), 500)
       }
       return true
     },
-    [applyOrdinaryDraft, draftCacheKey, draftPersistenceEnabled, setText, setTimeoutTimer]
+    [applyOrdinaryDraft, draftCacheKey, draftPersistenceEnabled]
   )
   const setQueuedEditConsumptionPending = useCallback((pending: boolean) => {
     const ownership = queuedEditOwnershipRef.current
@@ -1967,7 +1981,7 @@ const AgentComposerInner = ({
             generation: command?.generation,
             commandName: command?.name
           })
-          if (command || !result.unrecognized) {
+          if (!result.submitAsMessage && (command || !result.unrecognized)) {
             if (!command && result.commandName) {
               commandIntentRef.current = {
                 name: result.commandName,
