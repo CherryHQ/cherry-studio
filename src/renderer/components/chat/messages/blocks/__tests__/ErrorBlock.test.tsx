@@ -293,7 +293,20 @@ required service tier.`
     expect(diagnostic).toHaveTextContent(copy.recovery)
   })
 
-  it.each([enUS, zhCN])('explains output truncation without blaming the network', (catalog) => {
+  it.each([
+    [
+      'current',
+      enUS,
+      {
+        streamStage: 'response-stream',
+        reason: 'output-truncated',
+        finishReason: 'length',
+        i18nKey: 'output_token_limit_reached'
+      }
+    ],
+    ['saved', zhCN, {}]
+  ])('explains %s output truncation without blaming the network', (_, catalog, metadata) => {
+    mocks.actions = { diagnoseMessageError: vi.fn(), navigateErrorTarget: vi.fn() }
     mocks.translations = new Map(Object.entries(catalog))
     mocks.i18nKeys.add('error.output_token_limit_reached')
 
@@ -304,10 +317,7 @@ required service tier.`
           name: 'Error',
           message: 'Durable response ended: length',
           stack: null,
-          streamStage: 'response-stream',
-          reason: 'output-truncated',
-          finishReason: 'length',
-          i18nKey: 'output_token_limit_reached'
+          ...metadata
         }}
         message={message}
       />
@@ -315,7 +325,10 @@ required service tier.`
 
     expect(screen.getByText(catalog['error.output_token_limit_reached'])).toBeInTheDocument()
     expect(screen.queryByText(catalog['error.diagnosis.stream'])).not.toBeInTheDocument()
-    expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
+    expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+    expect(screen.queryByText('Durable response ended: length')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.ai_button'] })).not.toBeInTheDocument()
   })
 
   it('renders a known app-owned i18nKey without AI diagnosis', () => {
