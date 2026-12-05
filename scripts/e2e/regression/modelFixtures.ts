@@ -154,8 +154,8 @@ function modelResponse(request: ChatCompletionRequest): FixtureResponse {
     if (discovered) return call('tool_invoke', { name: discovered, params: { a: 31415, b: 27182 } })
     return call('tool_search', { query: 'get-sum', verbose: true })
   }
-  if (KNOWLEDGE_RECALL_PROMPT.test(prompt) || prompt.startsWith(NOTE_RECALL_PROMPT)) {
-    const { title, marker, query, caseId } = prompt.startsWith(NOTE_RECALL_PROMPT)
+  if (KNOWLEDGE_RECALL_PROMPT.test(prompt) || prompt.includes(NOTE_RECALL_PROMPT)) {
+    const { title, marker, query, caseId } = prompt.includes(NOTE_RECALL_PROMPT)
       ? {
           title: /^MP79 Observatory \d+$/,
           marker: /\bORCHID-\d+-731\b/,
@@ -410,7 +410,7 @@ export function addModelFixtures(mock: LLMock): void {
           prompt === 'MP144 preserve queued original A' ||
           Boolean(plan(prompt)) ||
           KNOWLEDGE_RECALL_PROMPT.test(prompt) ||
-          prompt.startsWith(NOTE_RECALL_PROMPT) ||
+          prompt.includes(NOTE_RECALL_PROMPT) ||
           prompt.includes(NEWS_SEARCH_PROMPT) ||
           prompt.startsWith(TOOL_SETTINGS_PROMPT) ||
           prompt.includes(FILE_PROCESSING_PROMPT) ||
