@@ -2420,6 +2420,49 @@ describe('BinaryManager', () => {
       expect(mockPreferenceService.set).not.toHaveBeenCalled()
     })
 
+    it('rejects a versioned node-provided alias without mutating node', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') return { stdout: JSON.stringify({}), stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect((service as any).applyDefinition({ name: 'npm', tool: 'npm' }, '10.8.2', [])).rejects.toThrow(
+        'Cannot satisfy npm@10.8.2'
+      )
+      await expect(
+        (service as any).applyDefinition({ name: 'npx', tool: 'npx', requestedVersion: '10.8.2' }, undefined, [])
+      ).rejects.toThrow('Cannot satisfy npx@10.8.2')
+
+      const miseArgs = mockExecFileAsync.mock.calls.map((call: any[]) => call[1])
+      expect(miseArgs.some((args: string[]) => args[0] === 'use')).toBe(false)
+    })
+
+    it('honors a versioned install for a directly installed npm entry', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      const npmInstall = '/mock/mise/installs/npm/10.8.2'
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls')
+          return {
+            stdout: JSON.stringify({ npm: [{ version: '10.8.2', active: true, install_path: npmInstall }] }),
+            stderr: ''
+          }
+        if (args[0] === 'which') return { stdout: `${npmInstall}/bin/npm\n`, stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect(
+        (service as any).applyDefinition({ name: 'npm', tool: 'npm' }, '10.8.2', [])
+      ).resolves.toBeUndefined()
+
+      const miseArgs = mockExecFileAsync.mock.calls.map((call: any[]) => call[1])
+      expect(miseArgs).toContainEqual(['use', '-g', 'node@22', 'npm@10.8.2'])
+    })
+
     it('passes a fixed npm lifecycle allowlist as typed mise tool options', async () => {
       const service = new BinaryManager()
       ;(service as any).miseBin = '/mock/mise'
