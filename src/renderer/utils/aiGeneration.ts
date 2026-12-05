@@ -21,8 +21,10 @@ import { normalizeGeneratedNoteName, removeSpecialCharactersForTopicName } from 
 import { replacePromptVariables } from '@renderer/utils/prompt'
 import { containsSupportedVariables } from '@shared/ai/promptVariables'
 import type { Model } from '@shared/data/types/model'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const logger = loggerService.withContext('aiGeneration')
+const SUMMARY_MESSAGE_TEXT_LIMIT = 2000
 
 export async function fetchMessagesSummary({
   messages
@@ -47,9 +49,10 @@ export async function fetchMessagesSummary({
       .filter((p) => !p.mediaType?.startsWith('image/'))
       .map((p) => p.filename)
       .filter((name): name is string => Boolean(name))
+    const text = purifyMarkdownImages(getNamingTextContent(message))
     return {
       role: message.role,
-      mainText: purifyMarkdownImages(getNamingTextContent(message)),
+      mainText: text.slice(0, clampSurrogateBoundary(text, SUMMARY_MESSAGE_TEXT_LIMIT)),
       files: fileList.length > 0 ? fileList : undefined
     }
   })
@@ -58,6 +61,7 @@ export async function fetchMessagesSummary({
   try {
     const { text } = await ipcApi.request('ai.text.generate', {
       uniqueModelId: model.id,
+      utilityTask: true,
       reasoningEffort: 'none',
       system: prompt,
       prompt: conversation
@@ -94,6 +98,7 @@ export async function fetchNoteSummary({
   try {
     const { text } = await ipcApi.request('ai.text.generate', {
       uniqueModelId: model.id,
+      utilityTask: true,
       reasoningEffort: 'none',
       system: prompt,
       prompt: purifiedContent
@@ -110,13 +115,16 @@ export async function fetchGenerate({
   model,
   throwOnError = false,
   signal,
-  onTextDelta
+  onTextDelta,
+  utilityTask
 }: {
   prompt: string
   content: string
   model?: Model
   throwOnError?: boolean
   signal?: AbortSignal
+  /** Marks a utility task (prompt helpers), not a conversation turn. */
+  utilityTask?: boolean
   /** Streams the reply: each text delta as it arrives; the returned text is still the whole reply. */
   onTextDelta?: (delta: string) => void
 }): Promise<string> {
@@ -152,6 +160,7 @@ export async function fetchGenerate({
       ...(requestId ? { requestId } : {}),
       ...(onTextDelta ? { streamDeltas: true } : {}),
       uniqueModelId: resolvedModel.id,
+      ...(utilityTask ? { utilityTask: true } : {}),
       reasoningEffort: 'none',
       system: prompt,
       prompt: content

@@ -9,8 +9,13 @@ export { default as CustomTag, type CustomTagProps } from './primitives/custom-t
 export { Divider, type DividerProps } from './primitives/divider'
 export { default as DividerWithText } from './primitives/divider-with-text'
 export { default as EmojiIcon } from './primitives/emoji-icon'
-export type { CustomFallbackProps, ErrorBoundaryCustomizedProps } from './primitives/error-boundary'
-export { ErrorBoundary } from './primitives/error-boundary'
+export type {
+  ErrorBoundaryProps,
+  ErrorDetailsProps,
+  ErrorFallbackProps,
+  FallbackProps
+} from './primitives/error-boundary'
+export { ErrorBoundary, ErrorDetails, ErrorFallback } from './primitives/error-boundary'
 export { default as IndicatorLight } from './primitives/indicator-light'
 export {
   DialogPortalContainerProvider,
@@ -207,4 +212,5 @@ export * from './primitives/table'
 export * from './primitives/tabs'
 export * as Textarea from './primitives/textarea'
 export * from './primitives/toast'
+export * from './primitives/toggle-group'
 export * from './primitives/tree-select'
