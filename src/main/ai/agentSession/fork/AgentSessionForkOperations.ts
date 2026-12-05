@@ -125,12 +125,12 @@ export class AgentSessionForkOperations {
     let orphanedContexts: AgentSessionContextRow[] = []
     let remappedGroupRowIds: Set<string> | undefined
     try {
-      const canForkPrefix =
-        prefix.length > 0 && source.boundary && resolveForkBoundary(driver, source.boundary).reason === null
+      // A root boundary means no native history precedes the edit, including when only handoffs do.
+      const row = source.boundary?.role === 'root' ? undefined : source.boundary
+      const canForkPrefix = prefix.length > 0 && row && resolveForkBoundary(driver, row).reason === null
       const isSegmentHandoffEdit =
         prefix.length > 0 && Boolean(source.user.contextId) && source.user.contextId !== source.boundary?.contextId
-      if (prefix.length && (canForkPrefix || !isSegmentHandoffEdit)) {
-        const row = source.boundary!
+      if (row && (canForkPrefix || !isSegmentHandoffEdit)) {
         const boundary = resolveForkBoundary(driver, row)
         if (boundary.reason) throw new AgentSessionEditError('checkpoint_unsupported')
         const { anchor } = boundary

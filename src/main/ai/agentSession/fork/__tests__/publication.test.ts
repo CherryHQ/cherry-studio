@@ -454,124 +454,147 @@ describe('Agent fork publication', () => {
   })
 
   // Editing must never append the replacement to the old native prompt or partially delete a turn.
-  it.each(['commit', 'after steer', 'first message', 'history changed', 'close failed', 'write failed'] as const)(
-    'edits a native prefix: %s',
-    async (outcome) => {
-      if (outcome === 'first message') agentSessionMessageService.deleteSessionMessage(sessionId, messageId)
-      const steer =
-        outcome === 'after steer'
-          ? agentSessionMessageService.saveMessage({
-              sessionId,
-              message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Steer' }] } }
-            })
-          : undefined
-      if (steer) agentSessionMessageService.linkReply(sessionId, [steer.id], messageId)
-      const tail = dbh.db.transaction((tx) =>
-        agentSessionMessageService.saveMessagesTx(tx, {
-          sessionId,
-          messages: [
-            { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Old question' }] } },
-            { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Old answer' }] } },
-            { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Later question' }] } },
-            { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Later answer' }] } }
-          ]
-        })
-      )
-      const target = {
-        messageId: tail[0].id,
-        version: agentSessionMessageService.readEditSnapshotTx(dbh.db, sessionId, tail[0].id).version
-      }
-      beforeForkResult = async (input) => {
-        if (outcome === 'first message') throw new Error('Empty history must not fork the old native session')
-        expect(input.targetCwd).toBe(directory)
-        expect(input.checkpoint).toMatchObject({ entryId: '1' })
-        if (outcome === 'history changed')
-          tail.push(
-            ...dbh.db.transaction((tx) =>
-              agentSessionMessageService.saveMessagesTx(tx, {
-                sessionId,
-                messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'New input' }] } }]
-              })
-            )
-          )
-      }
-      const operation = new AgentSessionForkOperations().edit(
-        sessionId,
-        target,
-        async () => {
-          if (outcome === 'close failed') throw new Error('close failed')
-        },
-        (tx, nativeSessionId) => {
-          const saved = agentSessionMessageService.saveMessagesTx(tx, {
+  it.each([
+    'commit',
+    'handoff',
+    'after steer',
+    'first message',
+    'history changed',
+    'close failed',
+    'write failed'
+  ] as const)('edits a native prefix: %s', async (outcome) => {
+    if (outcome === 'first message') agentSessionMessageService.deleteSessionMessage(sessionId, messageId)
+    const steer =
+      outcome === 'after steer'
+        ? agentSessionMessageService.saveMessage({
             sessionId,
-            messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'New question' }] } }]
+            message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Steer' }] } }
           })
-          const reserved = reserveEditBranchTx(tx, saved[0].id, nativeSessionId)
-          agentSessionMessageService.stampMessageContextTx(tx, sessionId, [saved[0].id], reserved.id)
-          if (outcome === 'write failed') throw new Error('write failed')
-          return saved[0].id
-        }
-      )
-      if (outcome === 'commit' || outcome === 'after steer' || outcome === 'first message') {
-        const newId = await operation
-        const rows = agentSessionMessageService.listSessionMessages(sessionId).items.toReversed()
-        expect(rows.map((row) => row.id)).toEqual(
-          outcome === 'first message' ? [newId] : [messageId, ...(steer ? [steer.id] : []), newId]
-        )
-        expect(rows.at(-1)?.data).toEqual({ parts: [{ type: 'text', text: 'New question' }] })
-        if (outcome === 'commit' || outcome === 'after steer') {
-          expect(agentSessionMessageService.getNativeSessionId(sessionId)).toBe('native-child')
-          expect(
-            agentSessionMessageService
-              .readEditSnapshotTx(dbh.db, sessionId, newId)
-              .prefix.filter((row) => row.role === 'assistant')
-              .map((row) => row.forkAnchor)
-          ).toEqual([{ checkpoint: expect.objectContaining({ backendId: CHILD_BACKEND_ID }) }])
-        } else expect(agentSessionMessageService.getNativeSessionId(sessionId)).toMatch(/^[\da-f-]{36}$/)
-        expect(agentSessionMessageService.getNativeSessionId(sessionId)).not.toBe(sessionId)
-        expect(
-          agentSessionContextService.resolveBranchContextTx(dbh.db, sessionId, newId).branchContext?.row?.status
-        ).toBe(outcome === 'commit' || outcome === 'after steer' ? 'active' : 'pending')
-        if (outcome === 'commit' || outcome === 'after steer') {
-          expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe('native-child')
-        }
-        expect(agentSessionService.getById(sessionId).workspace.path).toBe(directory)
-        await new AgentSessionForkOperations().recover()
-        if (outcome === 'commit' || outcome === 'after steer') {
-          expect(rows[0].data.parts).toEqual([{ type: 'text', text: 'Preserved answer' }])
-          expect(await readFile(publishedFile, 'utf8')).toBe('native child history')
-        } else {
-          expect(await readForkResources()).toEqual([])
-        }
-        await expect(
-          new AgentSessionForkOperations().edit(
+        : undefined
+    if (steer) agentSessionMessageService.linkReply(sessionId, [steer.id], messageId)
+    // A reviewed model-switch handoff stays in product history but is not native history.
+    const handoffId =
+      outcome === 'handoff'
+        ? agentSessionMessageService.saveMessage({
             sessionId,
-            target,
-            async () => {},
-            () => {}
+            message: {
+              role: 'system',
+              status: 'success',
+              data: {
+                parts: [{ type: 'text', text: 'Reviewed handoff' }],
+                modelSwitchHandoff: { previousModel: 'fixture::old', nextModel: 'fixture::new', sourceHead: messageId }
+              }
+            }
+          }).id
+        : undefined
+    const isCommit = outcome === 'commit' || outcome === 'handoff' || outcome === 'after steer'
+    const tail = dbh.db.transaction((tx) =>
+      agentSessionMessageService.saveMessagesTx(tx, {
+        sessionId,
+        messages: [
+          { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Old question' }] } },
+          { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Old answer' }] } },
+          { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Later question' }] } },
+          { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Later answer' }] } }
+        ]
+      })
+    )
+    const target = {
+      messageId: tail[0].id,
+      version: agentSessionMessageService.readEditSnapshotTx(dbh.db, sessionId, tail[0].id).version
+    }
+    beforeForkResult = async (input) => {
+      if (outcome === 'first message') throw new Error('Empty history must not fork the old native session')
+      expect(input.targetCwd).toBe(directory)
+      expect(input.checkpoint).toMatchObject({ entryId: '1' })
+      if (outcome === 'history changed')
+        tail.push(
+          ...dbh.db.transaction((tx) =>
+            agentSessionMessageService.saveMessagesTx(tx, {
+              sessionId,
+              messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'New input' }] } }]
+            })
           )
-        ).rejects.toMatchObject({ reason: 'invalid_target' })
-        for (const row of tail) expect(() => agentSessionMessageService.getSessionMessage(sessionId, row.id)).toThrow()
-        expect(rows.at(-1)?.siblings).toEqual([newId])
-        expect(
-          agentSessionContextService.resolveBranchContextTx(dbh.db, sessionId, newId).branchContext?.row?.status
-        ).toBe(outcome === 'commit' || outcome === 'after steer' ? 'active' : 'pending')
-        if (outcome === 'commit' || outcome === 'after steer') {
-          expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe('native-child')
-        }
-      } else {
-        await expect(operation).rejects.toThrow()
+        )
+    }
+    const operation = new AgentSessionForkOperations().edit(
+      sessionId,
+      target,
+      async () => {
+        if (outcome === 'close failed') throw new Error('close failed')
+      },
+      (tx, nativeSessionId) => {
+        const saved = agentSessionMessageService.saveMessagesTx(tx, {
+          sessionId,
+          messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'New question' }] } }]
+        })
+        const reserved = reserveEditBranchTx(tx, saved[0].id, nativeSessionId)
+        agentSessionMessageService.stampMessageContextTx(tx, sessionId, [saved[0].id], reserved.id)
+        if (outcome === 'write failed') throw new Error('write failed')
+        return saved[0].id
+      }
+    )
+    if (isCommit || outcome === 'first message') {
+      const newId = await operation
+      const rows = agentSessionMessageService.listSessionMessages(sessionId).items.toReversed()
+      expect(rows.map((row) => row.id)).toEqual(
+        outcome === 'first message'
+          ? [newId]
+          : [messageId, ...(steer ? [steer.id] : []), ...(handoffId ? [handoffId] : []), newId]
+      )
+      expect(rows.at(-1)?.data).toEqual({ parts: [{ type: 'text', text: 'New question' }] })
+      if (isCommit) {
+        expect(agentSessionMessageService.getNativeSessionId(sessionId)).toBe('native-child')
         expect(
           agentSessionMessageService
-            .listSessionMessages(sessionId)
-            .items.toReversed()
-            .map((row) => row.id)
-        ).toEqual([messageId, ...tail.map((row) => row.id)])
-        expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe('native-parent')
+            .readEditSnapshotTx(dbh.db, sessionId, newId)
+            .prefix.filter((row) => row.role === 'assistant')
+            .map((row) => row.forkAnchor)
+        ).toEqual([{ checkpoint: expect.objectContaining({ backendId: CHILD_BACKEND_ID }) }])
+      } else expect(agentSessionMessageService.getNativeSessionId(sessionId)).toMatch(/^[\da-f-]{36}$/)
+      expect(agentSessionMessageService.getNativeSessionId(sessionId)).not.toBe(sessionId)
+      expect(
+        agentSessionContextService.resolveBranchContextTx(dbh.db, sessionId, newId).branchContext?.row?.status
+      ).toBe(isCommit ? 'active' : 'pending')
+      if (isCommit) {
+        expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe('native-child')
+      }
+      expect(agentSessionService.getById(sessionId).workspace.path).toBe(directory)
+      await new AgentSessionForkOperations().recover()
+      if (isCommit) {
+        expect(rows[0].data.parts).toEqual([{ type: 'text', text: 'Preserved answer' }])
+        expect(await readFile(publishedFile, 'utf8')).toBe('native child history')
+      } else {
         expect(await readForkResources()).toEqual([])
       }
+      await expect(
+        new AgentSessionForkOperations().edit(
+          sessionId,
+          target,
+          async () => {},
+          () => {}
+        )
+      ).rejects.toMatchObject({ reason: 'invalid_target' })
+      for (const row of tail) expect(() => agentSessionMessageService.getSessionMessage(sessionId, row.id)).toThrow()
+      expect(rows.at(-1)?.siblings).toEqual([newId])
+      expect(
+        agentSessionContextService.resolveBranchContextTx(dbh.db, sessionId, newId).branchContext?.row?.status
+      ).toBe(isCommit ? 'active' : 'pending')
+      if (isCommit) {
+        expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe('native-child')
+      }
+    } else {
+      await expect(operation).rejects.toThrow()
+      expect(
+        agentSessionMessageService
+          .listSessionMessages(sessionId)
+          .items.toReversed()
+          .map((row) => row.id)
+      ).toEqual([messageId, ...tail.map((row) => row.id)])
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe('native-parent')
+      expect(await readForkResources()).toEqual([])
     }
-  )
+  })
 
   it.each(['missing', 'assistant'] as const)('rejects an invalid edit target: %s', (target) => {
     expect(() =>
