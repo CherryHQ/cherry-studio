@@ -116,4 +116,18 @@ describe('ACP tool details', () => {
     expect(screen.getByText('report://summary')).toBeInTheDocument()
     expect(screen.queryByText('message.tools.sections.output')).not.toBeInTheDocument()
   })
+
+  it('renders linked subagent session references without falling back to raw output tables', () => {
+    render(
+      <Tool
+        tool={{
+          title: 'Delegate task',
+          content: [{ type: 'session', sessionId: 'subagent-session-42' }]
+        }}
+      />
+    )
+    expect(screen.getByText('agent.toolPermission.subagent')).toBeInTheDocument()
+    expect(screen.getByText('subagent-session-42')).toBeInTheDocument()
+    expect(screen.queryByText('message.tools.sections.output')).not.toBeInTheDocument()
+  })
 })

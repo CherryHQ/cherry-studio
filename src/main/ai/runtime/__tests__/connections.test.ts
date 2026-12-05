@@ -4371,4 +4371,50 @@ describe('local protocol processes', () => {
       { type: 'session-info', updatedAt: '2026-12-05T00:00:00.000Z' }
     ])
   })
+
+  it('tracks concurrent multi-plan updates and removals, routes child callbacks, and isolates child traffic', async () => {
+    await writeFile(path.join(cwd, 'child.txt'), 'from-child-fs')
+    const { connection, events, text, closeAndDrain } = create('acp', 'plans-and-subagents')
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+
+    const wire = await readWire()
+    expect(wire[0].params.clientCapabilities).toMatchObject({ plan: {}, subagents: {} })
+
+    const chunks = observedParts(events)
+    const plans = chunks.flatMap((chunk) => (chunk.type === 'data-agent-plan' && 'data' in chunk ? [chunk] : []))
+    // plan-a created, plan-b created, plan-a updated in place, plan-b marked removed
+    expect(plans).toHaveLength(4)
+    expect(plans[0].id).not.toBe(plans[1].id)
+    expect(plans[2].id).toBe(plans[0].id)
+    expect(plans[2].data).toEqual({
+      entries: [{ content: 'Step A', priority: 'high', status: 'completed' }]
+    })
+    expect(plans[1].data).toEqual({
+      markdown: { content: '- Markdown plan', path: path.join(cwd, 'plan.md') }
+    })
+    expect(plans[3].id).toBe(plans[1].id)
+    expect(plans[3].data).toEqual({ removed: true })
+
+    expect(text()).toBe('turn 1: child-read:from-child-fs|foreign-code:-32602')
+    const completedTool = chunks.findLast(
+      (chunk) =>
+        chunk.type === 'dynamic-tool' && chunk.toolCallId === 'delegate-1' && chunk.state === 'output-available'
+    )
+    expect(completedTool).toMatchObject({
+      output: [{ type: 'session', sessionId: 'child-session' }],
+      input: { localAcpTool: { resultField: 'content' } }
+    })
+
+    const taskSnapshots = events.filter((event) => event.type === 'background-tasks')
+    expect(taskSnapshots.at(0)?.tasks).toEqual([
+      { id: 'child-session', type: 'subagent', description: 'Research helper' }
+    ])
+    expect(taskSnapshots.at(-1)?.tasks).toEqual([])
+    expect(events.filter((event) => event.type === 'background-task-event').map((event) => event.data.status)).toEqual([
+      'in_progress',
+      'completed'
+    ])
+  })
 })

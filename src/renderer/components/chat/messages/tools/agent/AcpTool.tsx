@@ -5,6 +5,7 @@ import {
   FileSymlink,
   FileText,
   FileX2,
+  GitBranchPlus,
   Globe,
   Route,
   Terminal,
@@ -26,7 +27,8 @@ import { TerminalOutput } from './TerminalOutput'
 const ContentSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('content'), content: z.unknown() }),
   z.object({ type: z.literal('diff'), path: z.string(), oldText: z.string().nullish(), newText: z.string() }),
-  z.object({ type: z.literal('terminal'), terminalId: z.string() })
+  z.object({ type: z.literal('terminal'), terminalId: z.string() }),
+  z.object({ type: z.literal('session'), sessionId: z.string() })
 ])
 const icons = {
   read: FileText,
@@ -145,6 +147,18 @@ function AcpToolDetails({
             </div>
           )
         if (item.type === 'content') return <AcpContentBlock key={index} content={item.content} />
+        if (item.type === 'session')
+          return (
+            <div
+              key={index}
+              className="flex min-w-0 items-center gap-2 rounded-md border border-border-subtle bg-muted/50 px-2.5 py-1.5">
+              <GitBranchPlus aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="shrink-0 text-muted-foreground">{t('agent.toolPermission.subagent')}</span>
+              <code className="selectable min-w-0 flex-1 truncate font-mono text-foreground" title={item.sessionId}>
+                {item.sessionId}
+              </code>
+            </div>
+          )
         const details = tool.terminalDetails?.[item.terminalId]
         return (
           <div key={index} className="space-y-1">

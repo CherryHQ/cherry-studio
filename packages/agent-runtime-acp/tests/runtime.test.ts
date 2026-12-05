@@ -1,6 +1,7 @@
 import {
   methods,
   RequestError,
+  type InitializeRequest,
   type SessionConfigOption,
   type SessionUpdate,
   type RequestPermissionResponse
@@ -1155,5 +1156,183 @@ describe('session lifecycle negotiation (systemPrompt, additionalDirectories)', 
         systemPrompt: { mode: 'override', content: [{ type: 'text', text: 'Override prompt' }] }
       }
     ])
+  })
+})
+
+describe('plans and subagents', () => {
+  it('advertises plan and subagents capabilities and manages multi-plan updates and removals', async () => {
+    let init: InitializeRequest | undefined
+    const { runtime, peer } = setup({
+      initialize: ({ params }) => {
+        init = params
+        return { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] }
+      }
+    })
+    const handle = confirmed(await runtime.create(configuration))
+    expect(init?.clientCapabilities).toMatchObject({ plan: {}, subagents: {} })
+
+    const emit = (update: SessionUpdate) =>
+      peer.client.notify(methods.client.session.update, { sessionId: handle.thread.id, update })
+
+    await emit({
+      sessionUpdate: 'plan_update',
+      plan: {
+        type: 'items',
+        planId: 'plan-1',
+        entries: [{ content: 'Step 1', priority: 'high', status: 'in_progress' }]
+      }
+    })
+    await emit({
+      sessionUpdate: 'plan_update',
+      plan: { type: 'markdown', planId: 'plan-2', content: '# Second plan', path: '/tmp/plan-2.md' }
+    })
+    await emit({
+      sessionUpdate: 'plan_update',
+      plan: { type: 'markdown', planId: 'plan-1', content: '# Replaced plan' }
+    })
+    await emit({ sessionUpdate: 'plan_removed', planId: 'plan-2' })
+    await emit({ sessionUpdate: 'plan_removed', planId: 'missing-plan' })
+    await emit({
+      sessionUpdate: 'plan',
+      entries: [{ content: 'Legacy step', priority: 'low', status: 'pending' }]
+    })
+
+    await expect.poll(() => handle.acp.state().metadata).toHaveLength(1)
+    expect(handle.acp.state().plans).toEqual([{ type: 'markdown', planId: 'plan-1', content: '# Replaced plan' }])
+    expect(handle.acp.state().metadata).toEqual([
+      { sessionUpdate: 'plan', entries: [{ content: 'Legacy step', priority: 'low', status: 'pending' }] }
+    ])
+  })
+
+  it('routes announced subagent updates and host callbacks to the parent without leaking into parent messages', async () => {
+    const readSessions: string[] = []
+    const f = setup(
+      {
+        'session/prompt': async ({ client, params }) => {
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'child-1',
+              title: 'Explorer',
+              description: 'Read repository',
+              state: { state: 'running' }
+            }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'child-1',
+              description: null,
+              state: { state: 'idle', stopReason: 'end_turn' }
+            }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: 'child-1',
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              messageId: 'c-msg',
+              content: { type: 'text', text: 'child text' }
+            }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: 'child-1',
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'child-tool',
+              title: 'Child Read',
+              status: 'completed'
+            }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'session_message',
+              messageId: 'inter-1',
+              senderSessionId: params.sessionId,
+              recipientSessionId: 'child-1'
+            }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'session_message_chunk',
+              messageId: 'inter-1',
+              content: { type: 'text', text: 'delegate task' }
+            }
+          })
+          const file = await client.request(methods.client.fs.readTextFile, {
+            sessionId: 'child-1',
+            path: '/child.txt'
+          })
+          const perm = await client.request(methods.client.session.requestPermission, {
+            sessionId: 'child-1',
+            toolCall: { toolCallId: 'child-tool', title: 'Child Read' },
+            options: [{ optionId: 'once', name: 'Once', kind: 'allow_once' }]
+          })
+          expect(perm).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `parent:${file.content}` } }
+          })
+          return { stopReason: 'end_turn' }
+        }
+      },
+      {
+        callbacks: {
+          readTextFile: async (params, context) => {
+            readSessions.push(`${context.thread.id}:${params.sessionId}`)
+            return { content: 'child-ok' }
+          },
+          permission: async (_params, context) => {
+            expect(context.thread.id).toBe('session-1')
+            return { outcome: { outcome: 'selected', optionId: 'once' } }
+          }
+        }
+      }
+    )
+    const handle = confirmed(await f.runtime.create(configuration))
+    await handle.input.submit(input())
+    await finished(handle, 'hello')
+
+    expect(f.errors).toEqual([])
+    expect(readSessions).toEqual(['session-1:child-1'])
+    await expect(
+      f.peer.client.request(methods.client.fs.readTextFile, { sessionId: 'stranger', path: '/nope' })
+    ).rejects.toMatchObject({ code: -32002 })
+
+    const snapshot = (await collect(handle)).events[0] as ThreadSnapshot
+    expect(snapshot.messages).toHaveLength(1)
+    expect(snapshot.messages[0].parts).toMatchObject([{ type: 'text', text: 'parent:child-ok' }])
+    expect(snapshot.subagents).toMatchObject([
+      { id: 'child-1', parent: handle.thread, child: { backendId: handle.thread.backendId, id: 'child-1' } }
+    ])
+
+    const state = handle.acp.state()
+    expect(state.subagents).toMatchObject([
+      {
+        sessionId: 'child-1',
+        parentSessionId: 'session-1',
+        title: 'Explorer',
+        state: { state: 'idle', stopReason: 'end_turn' },
+        messages: [{ chunks: [{ content: { type: 'text', text: 'child text' } }] }],
+        tools: [{ toolCallId: 'child-tool', title: 'Child Read', status: 'completed' }]
+      }
+    ])
+    expect(state.subagents[0].description).toBeUndefined()
+    expect(state.sessionMessages).toEqual([
+      {
+        messageId: 'inter-1',
+        senderSessionId: 'session-1',
+        recipientSessionId: 'child-1',
+        content: [{ type: 'text', text: 'delegate task' }]
+      }
+    ])
+
+    await f.runtime.shutdown()
+    await expect(
+      f.peer.client.request(methods.client.fs.readTextFile, { sessionId: 'child-1', path: '/after-shutdown' })
+    ).rejects.toBeDefined()
   })
 })
