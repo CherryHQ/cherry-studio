@@ -29,6 +29,8 @@ export type RunBudget = {
   charged?: Record<string, string[]>
   /** Reserved native task ids awaiting their gate decision; a parallel refusal never outlives them. */
   reserved?: Record<string, string[]>
+  /** A sibling refusal deferred while reservations were pending; resolved when they settle. */
+  deferredRefusal?: Record<string, string>
   /** The refusal that ended a run, by run id; the request meter replays it so the run ends. */
   exhausted?: Record<string, string>
 }
@@ -73,7 +75,13 @@ export function admitToolCall(budget: RunBudget, run: string, taskId?: string): 
     return undefined
   if (budget.exhausted?.[run] !== undefined) return budget.exhausted[run]
   if ((budget.admissions?.[run] ?? 0) >= PI_RUN_LIMIT) {
-    if ((budget.reserved?.[run] ?? []).length > 0) return PI_RUN_LIMIT_MESSAGE
+    if ((budget.reserved?.[run] ?? []).length > 0) {
+      // Defer the decision: the refusal stands for this call, and exhaustion resolves when the
+      // pending reservations settle (approval spends the slot, denial releases it).
+      budget.deferredRefusal ??= {}
+      budget.deferredRefusal[run] ??= PI_RUN_LIMIT_MESSAGE
+      return PI_RUN_LIMIT_MESSAGE
+    }
     return refuseAdmission(budget, run)
   }
   budget.admissions ??= {}
@@ -85,6 +93,18 @@ export function admitToolCall(budget: RunBudget, run: string, taskId?: string): 
   return undefined
 }
 
+/** Resolve a deferred sibling refusal once no reservation is pending. */
+function settleDeferredRefusal(budget: RunBudget, run: string): void {
+  const deferred = budget.deferredRefusal?.[run]
+  if (deferred === undefined) return
+  if ((budget.reserved?.[run] ?? []).length > 0) return
+  if ((budget.admissions?.[run] ?? 0) >= PI_RUN_LIMIT) {
+    budget.exhausted ??= {}
+    budget.exhausted[run] ??= deferred
+  }
+  delete budget.deferredRefusal![run]
+}
+
 /** Settle a reservation after the gate approves the call. */
 export function approveAdmission(budget: RunBudget, run: string, taskId?: string): void {
   if (taskId === undefined) return
@@ -93,6 +113,7 @@ export function approveAdmission(budget: RunBudget, run: string, taskId?: string
   budget.reserved![run] = pending.filter((id) => id !== taskId)
   budget.charged ??= {}
   budget.charged[run] = [...(budget.charged[run] ?? []), taskId]
+  settleDeferredRefusal(budget, run)
 }
 
 /** Release a reservation when policy denies the call after it was reserved. */
@@ -106,4 +127,5 @@ export function releaseAdmission(budget: RunBudget, run: string, taskId?: string
     if (pending.includes(taskId)) budget.reserved![run] = pending.filter((id) => id !== taskId)
     if (approved.includes(taskId)) budget.charged![run] = approved.filter((id) => id !== taskId)
   }
+  settleDeferredRefusal(budget, run)
 }

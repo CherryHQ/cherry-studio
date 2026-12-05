@@ -553,6 +553,18 @@ export async function createPiDurableRuntime(
                 committed.scanTasks({ conversationId, kind: ToolTask.definition.name }, 256, next, context)
               ))
                 fold.addTask(task)
+            // ConversationView.docs never carries cherry.request-meter: seed it from committed storage
+            // and track later revisions from raw publications for the live observer (#23227).
+            const meterAddress = await committedStorage.findDocument(
+              {
+                scope: { kind: 'conversation', conversationId: conversation.id },
+                kind: requestMeterDoc.definition.kind
+              },
+              'current',
+              context
+            )
+            let meterValue = (meterAddress && (await committedStorage.document(meterAddress.id, 'current', context)))
+              ?.value as RunBudget | undefined
             const activeInputIds = new Map<number, InputId>()
             function rememberInput(record: SubmissionRecord, inputId: InputId | undefined) {
               if (record.status === 'done' || record.status === 'unanswered') activeInputIds.delete(record.id)
@@ -597,7 +609,7 @@ export async function createPiDurableRuntime(
                   record,
                   answer,
                   logicalId,
-                  runLimitRefusalFor(view.docs[requestMeterDoc.definition.kind] as RunBudget | undefined, record.runId)
+                  runLimitRefusalFor(meterValue, record.runId)
                 )
                 states.push(state)
                 if (logicalId && state.outcome === 'completed' && record.status === 'done')
@@ -643,6 +655,14 @@ export async function createPiDurableRuntime(
                 ) {
                   publishFollowups(after)
                 }
+                for (const change of publication.changes)
+                  if (
+                    change.type === 'document' &&
+                    change.kind === 'change' &&
+                    change.conversationId === conversation.id &&
+                    change.record.kind === requestMeterDoc.definition.kind
+                  )
+                    meterValue = change.value as RunBudget
                 const changed: InputState[] = []
                 const answers: { inputId: InputId; entryId: string }[] = []
                 const records = publication.changes.flatMap((change) => (change.type === 'entry' ? [change.value] : []))
@@ -680,10 +700,7 @@ export async function createPiDurableRuntime(
                     record,
                     answer,
                     logicalId,
-                    runLimitRefusalFor(
-                      after.docs[requestMeterDoc.definition.kind] as RunBudget | undefined,
-                      record.runId
-                    )
+                    runLimitRefusalFor(meterValue, record.runId)
                   )
                   changed.push(state)
                   if (logicalId && state.outcome === 'completed' && record.status === 'done')

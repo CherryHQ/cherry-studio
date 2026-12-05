@@ -284,11 +284,15 @@ it('does not persist exhaustion while a parallel reservation is still pending', 
   const budget: RunBudget = {}
   const run = '1'
   for (let i = 0; i < PI_RUN_LIMIT; i++) expect(admitToolCall(budget, run, `task-${i}`)).toBeUndefined()
-  // A parallel sibling is refused while task-19 still awaits its gate decision: no exhaustion is persisted.
+  // Only task-19 is still awaiting its gate decision.
+  for (let i = 0; i < PI_RUN_LIMIT - 1; i++) approveAdmission(budget, run, `task-${i}`)
+  // A parallel sibling is refused while task-19 still awaits its gate decision: exhaustion is deferred.
   expect(admitToolCall(budget, run, 'task-sibling')).toBe(PI_RUN_LIMIT_MESSAGE)
   expect(budget.exhausted?.[run]).toBeUndefined()
-  // The pending call is denied: its slot opens and the run can spend it.
+  expect(budget.deferredRefusal?.[run]).toBe(PI_RUN_LIMIT_MESSAGE)
+  // The pending call is denied: its slot opens, the deferred refusal lapses, and the run can spend it.
   releaseAdmission(budget, run, `task-${PI_RUN_LIMIT - 1}`)
+  expect(budget.deferredRefusal?.[run]).toBeUndefined()
   expect(admitToolCall(budget, run, 'task-after-denial')).toBeUndefined()
   // Once every admission is approved, the next refusal ends the run.
   for (let i = 0; i < PI_RUN_LIMIT; i++) approveAdmission(budget, run, `task-${i}`)
@@ -362,4 +366,35 @@ it('keeps a later run failure native when only an earlier run was capped', async
     outcome: 'failed',
     error: { operation: 'input', code: 'no_model', message: 'No model configured' }
   })
+})
+
+it('ends the run when an approved parallel batch already spent the last slot', async () => {
+  const parallel = (run: ToolDefinition['run']): ToolDefinition => ({ ...tool(run), executionMode: 'parallel' })
+  const execute = vi.fn(async () => ({ text: 'echo', isError: false }))
+  let prompts = 0
+  const h = await openDurableHarness((ports) => {
+    ports.tools.register(parallel(execute))
+    ports.toolGate.register({
+      before: async () => {
+        prompts += 1
+        if (prompts <= PI_RUN_LIMIT - 1) return {}
+        // The last-slot call waits for the user; the user approves it. Its sibling was refused meanwhile,
+        // so the settled batch has already spent the budget: the run must end, not complete.
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        return {}
+      },
+      after: async () => undefined
+    })
+  })
+  const t = await h.harness.createThread()
+  h.harness.script(t, [
+    { text: '', toolCalls: Array.from({ length: PI_RUN_LIMIT - 1 }, () => call) },
+    { text: '', toolCalls: [call, call] },
+    { text: 'done' }
+  ])
+  await h.harness.sendUser(t, 'go')
+  await h.harness.settle()
+  expect(execute).toHaveBeenCalledTimes(PI_RUN_LIMIT)
+  expect((await read(h, t)).live.runEnd?.outcome).toBe('error')
+  expect(h.errors).toEqual([])
 })

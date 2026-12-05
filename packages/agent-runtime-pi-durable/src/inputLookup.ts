@@ -21,8 +21,7 @@ import {
   isRunLimitRefusal,
   PI_RUN_LIMIT_MESSAGE,
   requestMeterDoc,
-  runLimitRefusalFor,
-  type RunBudget
+  runLimitRefusalFor
 } from './behavior/runBudget'
 
 export const childInputRoute = defineDocFamily({
@@ -108,7 +107,7 @@ export async function readDurableInput(
     )
     const meter = meterAddress && (await storage.document(meterAddress.id, 'current', BACKGROUND_CONTEXT))
     // Keyed by the submission's own run: an earlier run's cap never explains a later failure.
-    runRefusal = runLimitRefusalFor(meter?.value as RunBudget | undefined, record.runId)
+    runRefusal = runLimitRefusalFor(meter?.value, record.runId)
   }
   return { ...submissionState(thread, record, answer, inputId, runRefusal), inputId }
 }
