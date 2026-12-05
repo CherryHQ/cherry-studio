@@ -209,6 +209,9 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
         <button type="button" onClick={() => void props.onModelSelect?.({ id: 'provider::model-2', name: 'Model 2' })}>
           change topbar model
         </button>
+        <button type="button" onClick={() => void props.onModelSelect?.(props.model)}>
+          reselect topbar model
+        </button>
       </div>
     )
   }
@@ -641,6 +644,25 @@ describe('AgentChat settings panel', () => {
         { showSuccessToast: false }
       )
     )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('syncs the Agent default when reselecting the current model in the top bar', async () => {
+    activeAgentMock.value = { id: 'agent-1', model: 'provider::model-2' }
+    partsByMessageIdMock.value = {
+      'message-1': [{ type: 'text', text: 'hello' }]
+    }
+    renderAgentChat({
+      conversationBootstrap: createConversationBootstrap({ ...defaultSession, model: 'provider::model-1' })
+    })
+
+    await userEvent.click(screen.getByRole('button', { name: 'reselect topbar model' }))
+
+    expect(updateAgentMock.updateAgent).toHaveBeenCalledWith(
+      { id: 'agent-1', model: 'provider::model-1' },
+      { showSuccessToast: false }
+    )
+    expect(updateSessionMock.updateSession).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
