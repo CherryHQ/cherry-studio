@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CherryStudioUI from '@cherrystudio/ui'
 import { ipcApi } from '@renderer/ipc'
 import { toolResultService } from '@renderer/services/aiTransport'
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
@@ -10,6 +11,8 @@ import type { AiToolResultResponse } from '@shared/ai/transport'
 import { MessagePartsScopeProvider } from '../../../blocks/MessagePartsContext'
 
 const navigateToRoute = vi.hoisted(() => vi.fn())
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUI>())
 
 vi.mock('../../../MessageListProvider', () => ({
   useOptionalMessageListActions: () => ({ navigateToRoute }),
@@ -59,6 +62,20 @@ describe('SessionResultCards', () => {
   afterEach(() => {
     toolResultService.invalidateTopic('topic-1')
     vi.restoreAllMocks()
+  })
+
+  it('reveals a session title from the keyboard before the open action', async () => {
+    const user = userEvent.setup()
+    const sessionName = 'A long session title that may be truncated in a narrow message pane'
+    renderCards([toolResponse('session_create', { ok: true, sessionId: 'session-created' }, { title: sessionName })])
+
+    const title = screen.getByText(sessionName)
+    await user.tab()
+    expect(title).toHaveFocus()
+    expect(await screen.findByRole('tooltip', { name: sessionName })).toBeInTheDocument()
+
+    await user.tab()
+    expect(screen.getByRole('button', { name: `Open session: ${sessionName}` })).toHaveFocus()
   })
 
   it('opens completed create and send targets directly', async () => {
