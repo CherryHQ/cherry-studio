@@ -302,6 +302,13 @@ export function createGrokAcpAdapter(host: GrokInteractionHost): AcpHarnessAdapt
       let generation = 0
       let unavailable = false
       return {
+        describeCommand: ({ _meta }) =>
+          typeof _meta?.path === 'string' &&
+          typeof _meta.bareName === 'string' &&
+          typeof _meta.qualifiedName === 'string' &&
+          _meta.workflowSource === undefined
+            ? { skill: true }
+            : undefined,
         legacyEffort: bindLegacyEffort(input),
         ...bindGrokControls(input),
         async predictPrompt(signal) {

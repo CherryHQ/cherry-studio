@@ -17,6 +17,16 @@ import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
+import {
+  assistantReply,
+  createTestBinding,
+  MODEL,
+  respondingModel,
+  scriptedModel,
+  subagentCall,
+  tempDir,
+  toolCallPart
+} from '@test-helpers/piTestSupport'
 import { v7 as uuid } from 'uuid'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
@@ -40,22 +50,13 @@ import { getShellEnv } from '@main/utils/shellEnv'
 import { ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 
-import {
-  assistantReply,
-  createTestBinding,
-  MODEL,
-  respondingModel,
-  scriptedModel,
-  tempDir
-} from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
-import { subagentCall, toolCallPart } from '../../../../../packages/agent-runtime-pi/tests/subagentSupport'
 import type * as AgentMcpServers from '../agentMcpServers'
-import type { PiConnectionSnapshot } from '../pi/piConnectionSignature'
 import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import type { DurableBackend } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
 import * as durableDesktopModule from './durableDesktop'
+import type { PiConnectionSnapshot } from './piConnectionSignature'
 import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 
@@ -97,12 +98,12 @@ vi.mock('@application', async () => {
   return mockApplicationFactory(overrides)
 })
 
-vi.mock('../pi/piConnectionSignature', () => ({
+vi.mock('./piConnectionSignature', () => ({
   capturePiConnectionSnapshot: mocks.capture,
   PiInvalidConnectionSnapshotError: class extends Error {}
 }))
 
-vi.mock('../pi/gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
+vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', () => ({
   warmAgentMcpToolCatalogs: async () => {},
@@ -336,7 +337,7 @@ describe('DurableBackend retired resource reclamation', () => {
     return messages.saveMessage({
       sessionId,
       nativeContextId: current.connection.contextId,
-      runtimeResumeToken: current.connection['handle']!.thread.id,
+      nativeThreadId: current.connection['handle']!.thread.id,
       runtimeAnchor: complete.forkAnchor,
       message: { id: uuid(), role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'done' }] } }
     })
@@ -355,7 +356,7 @@ describe('DurableBackend retired resource reclamation', () => {
     const siblingInput: AgentRuntimeConnectInput = { ...input, sessionId: siblingId }
     const sibling = await connectFor(siblingInput)
     const primaryContext = contexts.context(primary.connection.contextId!)
-    const owner = backendOf(primaryContext.backendId)
+    const owner = backendOf(primaryContext.durableStoreId!)
     return { primaryId, primary, siblingId, siblingInput, sibling, owner, primaryContext }
   }
 
@@ -471,7 +472,7 @@ describe('DurableBackend retired resource reclamation', () => {
     const childContext = contexts.children(primary.connection.contextId!)[0]
     const childConvId = Number(childContext.nativeThreadId!) as ConversationId
     const owner = backendOf(
-      primary.connection.contextId ? contexts.context(primary.connection.contextId).backendId : ''
+      primary.connection.contextId ? contexts.context(primary.connection.contextId).durableStoreId! : ''
     )
 
     // Wait for child to be completely idle before creating grandchild under child.
