@@ -1,6 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-
 import { generateText } from 'ai'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createExecutor } from '@cherrystudio/ai-core'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
@@ -31,8 +30,7 @@ beforeEach(() => {
   getAuthConfigMock.mockReturnValue(null)
 })
 
-const PNG_1X1 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAAhQGAhKmMIQAAAABJRU5ErkJggg=='
+const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAAhQGAhKmMIQAAAABJRU5ErkJggg=='
 
 function createVllmProvider(id = 'vllm-local') {
   return makeProvider({
