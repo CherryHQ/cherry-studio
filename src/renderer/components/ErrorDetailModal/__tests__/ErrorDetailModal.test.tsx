@@ -890,7 +890,7 @@ describe('ErrorDetailContent diagnostics', () => {
     await act(async () => {})
     expect(mocks.showDoctor).toHaveBeenCalledWith({
       initialPanel: 'report',
-      chatTopicId: 'errored-conversation',
+      incident: { topicId: 'errored-conversation', messageId: 'errored-message' },
       initialDescription: expect.stringContaining('Location: Home conversation')
     })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

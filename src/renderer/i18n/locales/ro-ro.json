@@ -4492,7 +4492,7 @@
   "settings.about.diagnostics.report.failure_reasons.submission_rejected": "Serverul a refuzat această raportare a problemei. Folosește feedbackul manual și atașează fișierul de diagnosticare salvat, dacă este necesar.",
   "settings.about.diagnostics.report.feedback_id": "ID feedback",
   "settings.about.diagnostics.report.history_save_failed": "Raportul a fost trimis, dar nu a putut fi salvat în istoricul acestui dispozitiv. Păstrează ID-ul de feedback sau linkul de stare.",
-  "settings.about.diagnostics.report.include_chat_history": "Include istoricul acestei conversații (ultimele 24 de ore) pentru a ne ajuta să identificăm cauza și să remediem problema.",
+  "settings.about.diagnostics.report.include_incident_context": "Atașează istoricul acestei conversații și, dacă sunt disponibile, solicitările și răspunsurile modelului din runda eșuată.",
   "settings.about.diagnostics.report.open_failed": "Pagina cu starea diagnosticului nu a putut fi deschisă.",
   "settings.about.diagnostics.report.open_location": "Deschide locația",
   "settings.about.diagnostics.report.open_manual_form": "Feedback manual",

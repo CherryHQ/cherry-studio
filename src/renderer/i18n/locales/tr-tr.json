@@ -4488,7 +4488,7 @@
   "settings.about.diagnostics.report.failure_reasons.submission_rejected": "Sunucu bu sorun bildirimini reddetti. Manuel geri bildirimi kullanın ve gerekirse kaydedilmiş tanılama paketini ekleyin.",
   "settings.about.diagnostics.report.feedback_id": "Geri bildirim kimliği",
   "settings.about.diagnostics.report.history_save_failed": "Rapor gönderildi ancak bu cihazın geçmişine kaydedilemedi. Geri bildirim kimliğini veya durum bağlantısını saklayın.",
-  "settings.about.diagnostics.report.include_chat_history": "Bu sohbetin geçmişini ekle (son 24 saat). Bu, sorunu teşhis edip düzeltmemize yardımcı olur.",
+  "settings.about.diagnostics.report.include_incident_context": "Bu sohbetin geçmişini ve varsa başarısız tura ait model isteklerini ve yanıtlarını ekle.",
   "settings.about.diagnostics.report.open_failed": "Tanılama durum sayfası açılamadı.",
   "settings.about.diagnostics.report.open_location": "Konumu aç",
   "settings.about.diagnostics.report.open_manual_form": "Manuel geri bildirim",

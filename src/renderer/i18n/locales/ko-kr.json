@@ -4488,7 +4488,7 @@
   "settings.about.diagnostics.report.failure_reasons.submission_rejected": "서버에서 이 문제 보고서를 거부했습니다. 수동 피드백을 사용하고 필요하면 저장한 진단 파일을 첨부하세요.",
   "settings.about.diagnostics.report.feedback_id": "피드백 ID",
   "settings.about.diagnostics.report.history_save_failed": "보고서를 제출했지만 이 기기의 기록에 저장하지 못했습니다. 피드백 ID 또는 상태 링크를 보관하세요.",
-  "settings.about.diagnostics.report.include_chat_history": "이 대화의 채팅 기록 포함(최근 24시간)은 문제의 원인을 파악하고 해결하는 데 도움이 됩니다.",
+  "settings.about.diagnostics.report.include_incident_context": "이 대화의 기록과, 사용 가능한 경우 실패한 턴의 모델 요청 및 응답을 첨부합니다.",
   "settings.about.diagnostics.report.open_failed": "진단 상태 페이지를 열 수 없습니다.",
   "settings.about.diagnostics.report.open_location": "위치 열기",
   "settings.about.diagnostics.report.open_manual_form": "수동 피드백",

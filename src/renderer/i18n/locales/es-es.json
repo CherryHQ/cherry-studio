@@ -4488,7 +4488,7 @@
   "settings.about.diagnostics.report.failure_reasons.submission_rejected": "El servidor ha rechazado esta notificación del problema. Usa los comentarios manuales y adjunta la información de diagnóstico guardada si es necesario.",
   "settings.about.diagnostics.report.feedback_id": "ID de comentarios",
   "settings.about.diagnostics.report.history_save_failed": "El informe se envió, pero no se pudo guardar en el historial de este dispositivo. Conserva el ID de comentarios o el enlace de estado.",
-  "settings.about.diagnostics.report.include_chat_history": "Incluir el historial de esta conversación (últimas 24 horas) para ayudarnos a diagnosticar y resolver el problema.",
+  "settings.about.diagnostics.report.include_incident_context": "Adjuntar el historial de esta conversación y, si están disponibles, las solicitudes y respuestas del modelo del turno fallido.",
   "settings.about.diagnostics.report.open_failed": "No se pudo abrir la página de estado del diagnóstico.",
   "settings.about.diagnostics.report.open_location": "Abrir ubicación",
   "settings.about.diagnostics.report.open_manual_form": "Comentarios manuales",
