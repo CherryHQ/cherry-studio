@@ -161,7 +161,7 @@ export function isInlineLayoutPart(part: CherryMessagePart): boolean {
 function projectOrderedMessageParts(
   entries: readonly PartEntry[],
   keepIntermediateAssistantText: boolean,
-  visibleAnswerPosition = -1
+  visibleAnswer?: { start: number; end: number }
 ): MessagePartLayoutItem[] {
   const lastProcessIndex = entries.findLastIndex(({ part }) => isVisibleProcessPart(part))
   const items: MessagePartLayoutItem[] = []
@@ -180,7 +180,7 @@ function projectOrderedMessageParts(
     inlineValue = associated || (part.type !== 'text' && isSubstantiveAnswerPart(part))
     if (
       (position > lastProcessIndex && !(part.type === 'data-error' && process.length)) ||
-      position === visibleAnswerPosition ||
+      (visibleAnswer && position >= visibleAnswer.start && position <= visibleAnswer.end) ||
       associated ||
       isInlineLayoutPart(part) ||
       (keepIntermediateAssistantText && part.type === 'text')
@@ -293,12 +293,14 @@ export function projectCompletedMessageParts(
     ({ part }) => part.type !== 'reasoning' && part.type !== 'data-agent-session-fork'
   )
   const lastNonReasoningPart = content[lastNonReasoningPosition]?.part
-  const visibleAnswerPosition =
-    lastNonReasoningPart?.type === 'text' && isSubstantiveAnswerPart(lastNonReasoningPart)
-      ? lastNonReasoningPosition
-      : -1
+  let visibleAnswer: { start: number; end: number } | undefined
+  if (lastNonReasoningPart?.type === 'text' && isSubstantiveAnswerPart(lastNonReasoningPart)) {
+    let start = lastNonReasoningPosition
+    while (content[start - 1]?.part.type === 'text') start--
+    visibleAnswer = { start, end: lastNonReasoningPosition }
+  }
   return {
-    items: projectOrderedMessageParts(content, keepIntermediateAssistantText, visibleAnswerPosition),
+    items: projectOrderedMessageParts(content, keepIntermediateAssistantText, visibleAnswer),
     reportEntries
   }
 }
