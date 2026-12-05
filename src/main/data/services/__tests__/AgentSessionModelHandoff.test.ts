@@ -172,6 +172,21 @@ describe('model-switch handoff persistence and generation', () => {
     expect(publish).toHaveBeenCalledOnce()
   })
 
+  it('keeps the shared reasoning effort when the Agent default model is unchanged', () => {
+    dbh.db
+      .update(agentTable)
+      .set({ configuration: { avatar: 'kept', reasoning_effort: 'high' } })
+      .where(eq(agentTable.id, 'handoff-agent'))
+      .run()
+    // The conversation overrides the model; switching back to the Agent default leaves the Agent model unchanged.
+    agentSessionService.update(sessionId, { model: nextModel })
+    const input = { ...draft(), nextModel: previousModel, updateAgentDefault: { agentId: 'handoff-agent' } }
+    agentSessionService.switchModelWithHandoff(sessionId, input)
+    expect(
+      dbh.db.select().from(agentTable).where(eq(agentTable.id, 'handoff-agent')).get()?.configuration
+    ).toMatchObject({ avatar: 'kept', reasoning_effort: 'high' })
+  })
+
   it('rejects a different Agent owner before changing the session or history', () => {
     dbh.db
       .insert(agentTable)

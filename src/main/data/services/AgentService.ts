@@ -1151,7 +1151,8 @@ export class AgentService {
     if (session.agentId !== id)
       throw DataApiErrorFactory.invalidOperation('update agent', 'Conversation belongs to another agent')
     const configuration = removeUntrustedSupportRole(current.id, current.configuration)
-    const nextModel = modelService.findByIdTx(tx, model)
+    // Like updateAgent, only a changed model renormalizes reasoning; the unchanged default keeps its effort.
+    const nextModel = model === current.model ? undefined : modelService.findByIdTx(tx, model)
     if (nextModel) {
       const effort = parseConfiguration(configuration, current.id)?.reasoning_effort ?? 'default'
       configuration.reasoning_effort = resolveReasoningEffortForModel(nextModel, effort) ?? 'default'
