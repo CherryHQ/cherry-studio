@@ -225,6 +225,7 @@ function GatewayModels({ theme }: { theme?: ThemeMode }) {
                   <ModelListRow
                     model={model}
                     detail={owned_by}
+                    identifier={id}
                     className="relative h-full px-4 after:pointer-events-none after:absolute after:inset-x-4 after:bottom-0 after:border-b after:border-border-subtle">
                     <Button variant="ghost" size="icon-sm" className="text-muted-foreground" asChild>
                       <CopyButton textToCopy={id} aria-label={`${t('common.copy')} · ${id}`} successFeedback="icon" />

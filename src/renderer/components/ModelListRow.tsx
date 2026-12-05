@@ -9,6 +9,7 @@ interface ModelListRowProps {
   ref?: Ref<HTMLDivElement>
   model: NonNullable<Parameters<typeof getModelLogoRef>[0]>
   detail?: string
+  identifier?: string
   children: ReactNode
   className?: string
 }
@@ -16,7 +17,7 @@ interface ModelListRowProps {
 const avatarClassName =
   'inline-flex size-6.5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border [&_*]:overflow-hidden [&_*]:rounded-[inherit] [&_img]:rounded-[inherit] [&_svg]:rounded-[inherit]'
 
-export default function ModelListRow({ ref, model, detail, children, className }: ModelListRowProps) {
+export default function ModelListRow({ ref, model, detail, identifier, children, className }: ModelListRowProps) {
   const Icon = useIcon(getModelLogoRef(model))
 
   return (
@@ -36,14 +37,23 @@ export default function ModelListRow({ ref, model, detail, children, className }
             <AvatarFallback className="rounded-[inherit]">{model.name[0]?.toUpperCase()}</AvatarFallback>
           </Avatar>
         )}
-        <span className="min-w-0 truncate text-sm font-normal select-text" title={model.name}>
-          {model.name}
-        </span>
-        {detail && (
-          <span className="max-w-[40%] min-w-0 truncate text-xs text-muted-foreground" title={detail}>
-            {detail}
-          </span>
-        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="min-w-0 truncate text-sm font-normal select-text" title={model.name}>
+              {model.name}
+            </span>
+            {detail && (
+              <span className="max-w-[40%] min-w-0 truncate text-xs text-muted-foreground" title={detail}>
+                {detail}
+              </span>
+            )}
+          </div>
+          {identifier && (
+            <code className="mt-1 block truncate text-xs text-muted-foreground select-text" title={identifier}>
+              {identifier}
+            </code>
+          )}
+        </div>
       </RowFlex>
       <RowFlex className="ml-auto min-w-0 shrink-0 items-center gap-2 self-center">{children}</RowFlex>
     </div>
