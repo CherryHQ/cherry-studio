@@ -180,6 +180,25 @@ function normalizeApiKeyEntry(entry: ApiKeyEntry): ApiKeyEntry {
   }
 }
 
+/**
+ * Read a row's stored API keys as an array.
+ *
+ * The column is a JSON text column typed as `ApiKeyEntry[]`, but nothing validates the parsed
+ * value at runtime. A row written by external tooling can hold an object or a scalar, which
+ * `?? []` lets through. Treat any non-array as "no keys" and log the provider id so one bad
+ * row cannot take down the whole provider list.
+ */
+function readStoredApiKeys(row: Pick<UserProviderRow, 'providerId' | 'apiKeys'>): ApiKeyEntry[] {
+  if (Array.isArray(row.apiKeys)) return row.apiKeys
+  if (row.apiKeys != null) {
+    logger.warn('Ignoring malformed stored apiKeys (expected an array)', {
+      providerId: row.providerId,
+      type: typeof row.apiKeys
+    })
+  }
+  return []
+}
+
 function normalizeApiKeyEntries(apiKeys: ApiKeyEntry[]): ApiKeyEntry[] {
   const seenKeys = new Set<string>()
   const seenIds = new Set<string>()
@@ -281,7 +300,7 @@ function rowToRuntimeProvider(row: UserProviderRow, metadata?: ProviderDisplayMe
 
   // Process API keys (strip actual key values for security)
   // oxlint-disable-next-line no-unused-vars
-  const apiKeys = (row.apiKeys ?? []).map(({ key: _key, ...rest }) => rest)
+  const apiKeys = readStoredApiKeys(row).map(({ key: _key, ...rest }) => rest)
 
   // Determine auth type
   let authType: AuthType = 'api-key'
@@ -647,7 +666,7 @@ class ProviderService {
 
     assertProviderAvailable(row, providerId)
 
-    const allKeys = row.apiKeys ?? []
+    const allKeys = readStoredApiKeys(row)
     if (override !== undefined) {
       const matched = allKeys.find((entry) => entry.key === override)
       return matched ? toResolvedProviderApiKey(override, 'matched', matched) : unknownCredential(override)
@@ -702,7 +721,7 @@ class ProviderService {
 
     assertProviderAvailable(row, providerId)
 
-    const apiKeys = row.apiKeys ?? []
+    const apiKeys = readStoredApiKeys(row)
     return options.enabled ? apiKeys.filter((k) => k.isEnabled) : apiKeys
   }
 
@@ -736,7 +755,7 @@ class ProviderService {
 
       assertProviderAvailable(row, providerId)
 
-      const existingKeys = row.apiKeys ?? []
+      const existingKeys = readStoredApiKeys(row)
 
       // Skip if key value already exists
       if (existingKeys.some((k) => k.key === key)) {
@@ -833,7 +852,7 @@ class ProviderService {
 
       assertProviderAvailable(row, providerId)
 
-      const existingKeys = row.apiKeys ?? []
+      const existingKeys = readStoredApiKeys(row)
       const keyIndex = existingKeys.findIndex((entry) => entry.id === keyId)
 
       if (keyIndex === -1) {
@@ -903,7 +922,7 @@ class ProviderService {
 
       assertProviderAvailable(row, providerId)
 
-      const existingKeys = row.apiKeys ?? []
+      const existingKeys = readStoredApiKeys(row)
       const updatedKeys = existingKeys.filter((entry) => entry.id !== keyId)
 
       if (updatedKeys.length === existingKeys.length) {
