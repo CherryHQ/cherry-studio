@@ -43,12 +43,19 @@ const getDashScopeRerankBaseURL = (baseURL: string) => {
     : normalized
 }
 
-function serializeQwenLongTextContent(body: Record<string, unknown>): Record<string, unknown> {
-  const messages = body.messages as { role: string; content?: string | { type: string; text?: string }[] }[]
+function serializeQwenLongMessages(body: Record<string, unknown>): Record<string, unknown> {
+  const messages = body.messages as {
+    role: string
+    content?: string | null | { type: string; text?: string }[]
+    tool_calls?: unknown[]
+  }[]
   return {
     ...body,
     messages: messages.map((message) => {
       const { content } = message
+      if (message.role === 'assistant' && content === null && message.tool_calls?.length) {
+        return { ...message, content: '' }
+      }
       if (
         message.role !== 'user' ||
         !Array.isArray(content) ||
@@ -125,7 +132,7 @@ export function createDashScopeProvider(settings: DashScopeProviderSettings = {}
       headers: authHeaders,
       fetch: customFetch,
       includeUsage: settings.includeUsage,
-      transformRequestBody: modelId === 'qwen-long' ? serializeQwenLongTextContent : undefined
+      transformRequestBody: modelId === 'qwen-long' ? serializeQwenLongMessages : undefined
     })
 
   const transport = buildDashScopeTransport(settings)

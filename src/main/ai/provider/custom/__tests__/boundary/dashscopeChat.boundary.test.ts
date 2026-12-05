@@ -62,4 +62,44 @@ describe('DashScope chat request', () => {
     const { stream } = await provider.languageModel(model).doStream({ prompt })
     await stream.cancel()
   })
+
+  it.each([
+    { model: 'qwen-long', assistantContent: '' },
+    { model: 'qwen-plus', assistantContent: null }
+  ])('serializes a tool continuation for $model', async ({ model, assistantContent }) => {
+    const prompt: LanguageModelV3Prompt = [
+      { role: 'user', content: [{ type: 'text', text: 'Read the verification code.' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'tool-call', toolCallId: 'call_1', toolName: 'read_code', input: {} }]
+      },
+      {
+        role: 'tool',
+        content: [
+          { type: 'tool-result', toolCallId: 'call_1', toolName: 'read_code', output: { type: 'text', value: '25990' } }
+        ]
+      }
+    ]
+    const provider = createDashScopeProvider({
+      baseURL,
+      apiKey: 'test-key',
+      fetch: async (_url, init) => {
+        expect(JSON.parse(init?.body as string)).toMatchObject({
+          model,
+          messages: [
+            { role: 'user', content: 'Read the verification code.' },
+            {
+              role: 'assistant',
+              content: assistantContent,
+              tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_code', arguments: '{}' } }]
+            },
+            { role: 'tool', tool_call_id: 'call_1', content: '25990' }
+          ]
+        })
+        return new Response('data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
+      }
+    })
+    const { stream } = await provider.languageModel(model).doStream({ prompt })
+    await stream.cancel()
+  })
 })
