@@ -58,8 +58,6 @@ export interface CompactionAnchorData {
   durationMs?: number
   /** Messages folded behind the boundary (persistent-chat paths). */
   foldedCount?: number
-  /** Summary text accumulated during compaction, when reported by the runtime. */
-  summary?: string
 }
 
 /**

@@ -232,7 +232,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
           (desktop?.harness?.hostMutations === 'disabled'
             ? () => RequestError.invalidParams(undefined, 'Host writes and terminals are disabled')
             : undefined),
-        authCapabilities: desktop ? (desktop.authCapabilities ?? { terminal: true }) : options.authCapabilities,
+        authCapabilities: desktop ? desktop.authCapabilities : options.authCapabilities,
         sessionCapabilities: desktop ? { configOptions: { boolean: {} }, notices: {}, compaction: {} } : undefined,
         callbacks: desktop?.callbacks ?? {
           permission: (params, { signal }) => permission(params, signal),

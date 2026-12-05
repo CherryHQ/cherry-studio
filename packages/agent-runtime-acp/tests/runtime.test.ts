@@ -1010,4 +1010,38 @@ describe('projection and observation', () => {
     await f.peer.client.notify(methods.client.elicitation.complete, { elicitationId: 'elicit-1' })
     await expect.poll(() => completed).toEqual(['elicit-1'])
   })
+
+  it('retains accumulated compaction_summary_chunk metadata alongside compaction_update', async () => {
+    const f = setup({
+      'session/prompt': async ({ client, params }) => {
+        const emit = (update: SessionUpdate) =>
+          client.notify(methods.client.session.update, { sessionId: params.sessionId, update })
+        await emit({ sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'in_progress' })
+        await emit({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'c1',
+          content: { type: 'text', text: 'First ' }
+        })
+        await emit({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'c1',
+          content: { type: 'text', text: 'Second' }
+        })
+        await emit({ sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'completed' })
+        return { stopReason: 'end_turn' }
+      }
+    })
+    const handle = confirmed(await f.runtime.create(configuration))
+    await handle.input.submit(input())
+    await finished(handle, 'hello')
+
+    expect(handle.acp.state().metadata).toEqual([
+      { sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'completed' },
+      {
+        sessionUpdate: 'compaction_summary_chunk',
+        compactionId: 'c1',
+        content: { type: 'text', text: 'First Second' }
+      }
+    ])
+  })
 })

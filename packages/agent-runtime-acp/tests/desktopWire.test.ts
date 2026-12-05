@@ -667,7 +667,7 @@ it('preserves _meta on non-metadata-only tool patches, forwards sessionInfo titl
   expect(sessionInfos).toEqual([{ title: 'Initial' }, { title: null }, { updatedAt: '2026-12-05T00:00:00Z' }])
 })
 
-it('advertises auth.terminal, preserves AuthMethodTerminal metadata, and gates logout on agentCapabilities.auth.logout', async () => {
+it('does not advertise auth.terminal by default, preserves AuthMethodTerminal metadata, and gates logout on agentCapabilities.auth.logout', async () => {
   for (const advertiseLogout of [false, true]) {
     const stdin = new PassThrough()
     const stdout = new PassThrough()
@@ -711,9 +711,10 @@ it('advertises auth.terminal, preserves AuthMethodTerminal metadata, and gates l
     const client = connectAcpManagementStdio(stdin, stdout, { name: 'fixture', version: '0.0.0' })
     try {
       const agent = await client.initialize()
-      expect((sent[0]?.params as { clientCapabilities?: unknown })?.clientCapabilities).toMatchObject({
-        auth: { terminal: true }
-      })
+      expect(
+        (sent[0]?.params as { clientCapabilities?: { auth?: { terminal?: boolean } } })?.clientCapabilities?.auth
+          ?.terminal
+      ).toBeUndefined()
       expect(acpAuthMethods(agent.response)).toEqual([
         {
           id: 'terminal-auth',
@@ -818,7 +819,8 @@ it('handles session-scoped URL elicitation during active chat and forwards elici
 
   try {
     const agent = await client.initialize()
-    expect(initCapabilities[0]).toMatchObject({ elicitation: { url: {} }, auth: { terminal: true } })
+    expect(initCapabilities[0]).toMatchObject({ elicitation: { url: {} } })
+    expect((initCapabilities[0] as { auth?: { terminal?: boolean } })?.auth?.terminal).toBeUndefined()
     const session = await agent.create({ cwd: '/fixture', mcpServers: [] }, async () => {})
     const runningPrompt = session.acp.runPrompt({
       inputId: runtimeId<'input'>('turn-1'),
@@ -937,13 +939,13 @@ it('accumulates compaction_summary_chunk across agent-initiated and compact() fl
     await expect.poll(() => compactionEvents.length).toBe(2)
     expect(compactionEvents).toEqual([
       { type: 'compaction-start' },
-      { type: 'compaction-complete', summary: 'Part 1 + Part 2' }
+      { type: 'compaction-complete', compacted: true, summary: 'Part 1 + Part 2' }
     ])
 
     compactionEvents.length = 0
-    expect(await session.compact?.()).toMatchObject({ status: 'confirmed' })
+    expect(await session.compact?.()).toMatchObject({ status: 'confirmed', value: { summary: 'Manual summary' } })
     expect(compactCall).toBe(1)
-    expect(compactionEvents).toEqual([{ type: 'compaction-complete', summary: 'Manual summary' }])
+    expect(compactionEvents).toEqual([])
   } finally {
     await client.shutdown()
   }
