@@ -975,7 +975,10 @@ export class BinaryManager extends BaseService {
   /**
    * Return a live Agent-facing CLI inventory without the Dependencies panel's
    * per-tool `mise which` verification. One `mise ls` and one shims listing are
-   * sufficient for this read-only managed-tool surface.
+   * sufficient for this read-only managed-tool surface — except for
+   * provider-backed aliases (npm/npx inside node), whose shim alone proves
+   * nothing: each such alias costs one `mise which` target check so a stale
+   * shim cannot advertise `ready` through `cli_list` (#26505).
    */
   public async getToolInventory(signal?: AbortSignal): Promise<readonly ManagedCliInventoryEntry[]> {
     signal?.throwIfAborted()
@@ -1079,6 +1082,24 @@ export class BinaryManager extends BaseService {
       ).filter((name): name is string => name !== null)
     )
 
+    // Provider-backed aliases (npm/npx inside node) have no independent entry:
+    // a present shim alone does not prove runnability. Verify the target the
+    // way the snapshot does — `mise which` must resolve inside the provider
+    // install — so a stale shim cannot advertise `ready` through `cli_list`.
+    // Bounded to these aliases (at most two `which` calls, only for aliases
+    // with an active provider entry and a present shim).
+    const providerTargetVerified = new Map<string, boolean>()
+    for (const name of names) {
+      const tool = definitions.get(name)?.tool
+      if (!tool || !providerSpecForTool(tool) || hasDirectInstall(tool)) continue
+      const providerActive = installedFor(tool)?.find((entry) => entry.active)
+      if (providerActive === undefined) continue
+      if (!shimNames.has(toShimStem(name)) && !exposedNames.has(name)) continue
+      signal?.throwIfAborted()
+      const canonical = await this.resolveManagedBinaryPath(name).catch(() => null)
+      providerTargetVerified.set(name, canonical !== null && (await this.isWithinInstall(providerActive, canonical)))
+    }
+
     const entries = [...names].map((name): ManagedCliInventoryEntry => {
       const definition = definitions.get(name)
       const installs = definition ? installedFor(definition.tool) : undefined
@@ -1092,7 +1113,10 @@ export class BinaryManager extends BaseService {
         ? (bundled[name] ?? undefined)
         : (bundled[name] ?? active?.version ?? installs?.at(-1)?.version)
       const runnable =
-        name in bundled || (active !== undefined && (shimNames.has(toShimStem(name)) || exposedNames.has(name)))
+        name in bundled ||
+        (active !== undefined &&
+          (shimNames.has(toShimStem(name)) || exposedNames.has(name)) &&
+          (!isProviderBacked || (providerTargetVerified.get(name) ?? false)))
       const operation = operations[name]
       const staleInFlight = this.isStaleInFlightOperation(name, operation?.status)
       const statusRules: ReadonlyArray<readonly [matches: boolean, status: ManagedCliStatus]> = [
@@ -1503,6 +1527,25 @@ export class BinaryManager extends BaseService {
   private async isRecipeRunnable(name: string, tool: string): Promise<boolean> {
     const providerSpec = providerSpecForTool(tool)
     if (providerSpec) {
+      // A directly installed entry (standalone npm) is proven against its own
+      // install — not the provider — so a versioned update that moves the shim
+      // out of node's install still verifies after mise applies it (#26505).
+      try {
+        const { stdout } = await this.runMise(['ls', '--json', tool])
+        const directActive = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>)
+          .flat()
+          .find((entry) => entry.active)
+        if (directActive) {
+          const runnable = await this.resolveRunnableShim(name, tool)
+          return (
+            runnable !== null &&
+            (await this.isWithinInstall(directActive, runnable.canonical)) &&
+            this.hasRequiredRuntimeDependencies(tool, runnable.canonical)
+          )
+        }
+      } catch {
+        // No direct entry (or an unreadable one): fall through to the provider proof.
+      }
       // npm/npx have no independent `mise ls` entry when provided by node.
       // Prove them against the provider install instead of failing closed.
       const { stdout } = await this.runMise(['ls', '--json', providerSpec])
