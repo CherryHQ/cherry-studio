@@ -23,6 +23,7 @@ import { generateProfileStarters } from '@main/ai/profileStarters'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { checkLocalAgent, listLocalAgentModels, readLocalAgentAccount } from '@main/ai/runtime/LocalRuntimeDriver'
 import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/codeCli'
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
@@ -73,6 +74,19 @@ async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
     }
     if (error instanceof AiStreamAdmissionError) {
       throw new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, error.reason, { reason: error.reason })
+    }
+    // Admission-time runtime failures (e.g. `ClaudeCodeRuntimeUnavailableError` from
+    // `validateSession`/`ensureExecutable`) carry renderer-facing recovery copy via
+    // `i18nKey`/`detailI18nKey`. `IpcError.from` would keep only `message`, so wrap them as
+    // `AI_REQUEST_FAILED` with the full `serializeError` payload — the same contract as
+    // `exposeAiError` — while filesystem paths stay in the main-process log only.
+    if (
+      error instanceof Error &&
+      'i18nKey' in error &&
+      typeof (error as unknown as Record<string, unknown>).i18nKey === 'string'
+    ) {
+      const serialized = serializeError(error)
+      throw new IpcError(aiErrorCodes.AI_REQUEST_FAILED, serialized.message ?? error.message, serialized)
     }
     throw error
   }
