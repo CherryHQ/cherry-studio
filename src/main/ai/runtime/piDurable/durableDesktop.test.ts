@@ -10,7 +10,8 @@ import {
   fauxToolCall,
   getSystemMessageText
 } from '@earendil-works/pi-ai'
-import { Harness } from '@earendil-works/pi-durable'
+import { Harness, type ToolExecutionApi } from '@earendil-works/pi-durable'
+import { ExecutionError } from '@earendil-works/pi-durable/env'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -18,6 +19,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import type { JsonValue } from '@cherrystudio/agent-runtime'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -26,6 +28,8 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { t } from '@main/i18n'
+import { rtkRewrite } from '@main/utils/rtk'
+import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import type { AgentRuntimeConnectInput } from '../types'
@@ -34,8 +38,10 @@ import { readPiApprovalFacts } from './piApprovalFacts'
 
 vi.mock('@main/utils/shellEnv', () => ({
   getShellEnv: vi.fn(async (): Promise<Record<string, string>> => ({})),
-  getPathFromEnvironment: () => undefined
+  getPathFromEnvironment: vi.fn(() => undefined)
 }))
+
+vi.mock('@main/utils/rtk', () => ({ rtkRewrite: vi.fn() }))
 
 const MODEL = 'wire::default-model'
 
@@ -47,6 +53,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-durable-desktop-'))
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
     vi.spyOn(application, 'getPath').mockImplementation((key, file) => {
+      if (key === 'feature.agents.command_parser_assets') return getPath(key, file)
       if (key.startsWith('feature.agents.')) return path.join(root, key, file ?? '')
       if (key === 'feature.provider_registry.data') return path.resolve('packages/provider-registry/data', file ?? '')
       return getPath(key, file)
@@ -90,6 +97,214 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     fs.rmSync(root, { recursive: true, force: true })
     MockApplicationUtils.resetServices()
     vi.restoreAllMocks()
+  })
+
+  describe.runIf(fs.existsSync('/bin/bash') && fs.existsSync('/bin/ls'))('Bash RTK rewrites', () => {
+    const candidate = 'pwd && rtk ls -la'
+    const input = { command: 'pwd && ls -la' }
+    const hostRewrite = vi.mocked(rtkRewrite)
+    let desktop: Awaited<ReturnType<typeof prepareDurableDesktop>>
+
+    beforeEach(() => {
+      hostRewrite.mockReset().mockResolvedValue(candidate)
+    })
+
+    async function openDesktop(rtkLocation?: 'login-path' | 'relative-path', bashEnv = '') {
+      const bin = path.join(root, 'bin')
+      fs.mkdirSync(bin)
+      fs.symlinkSync('/bin/ls', path.join(bin, 'ls'))
+      fs.writeFileSync(path.join(root, 'listing-marker.txt'), '')
+      const shellPath = rtkLocation === 'relative-path' ? `${bin}:relative-bin` : bin
+      vi.mocked(getShellEnv).mockResolvedValueOnce({ PATH: shellPath, BASH_ENV: bashEnv })
+      if (rtkLocation) {
+        const rtkDir = path.join(root, rtkLocation === 'relative-path' ? 'relative-bin' : 'login bin')
+        fs.mkdirSync(rtkDir)
+        fs.writeFileSync(path.join(rtkDir, 'rtk'), '#!/bin/bash\nprintf "fixture RTK output\\n"\n', { mode: 0o755 })
+        if (rtkLocation === 'login-path') vi.mocked(getPathFromEnvironment).mockReturnValueOnce(rtkDir)
+      }
+      const agent = agentService.createAgentWithId('bash-agent', {
+        type: 'pi-durable',
+        name: 'Bash agent',
+        model: MODEL
+      })
+      const workspace = agentWorkspaceService.findOrCreateByPath(root)
+      const session = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Session',
+        workspace: { type: 'user', workspaceId: workspace.id }
+      })
+      desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    }
+
+    afterEach(async () => {
+      await desktop?.close()
+    })
+
+    function runBash(args: JsonValue) {
+      const bash = desktop.registry
+        .snapshot()
+        .installed()
+        .flatMap((extension) => extension.tools ?? [])
+        .find((tool) => tool.name === 'bash')!
+      let output = ''
+      const api: Pick<ToolExecutionApi, 'env' | 'output' | 'retainedOutput'> = {
+        env: desktop.environment,
+        output: (chunk) => {
+          output += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString()
+        },
+        retainedOutput: () => ({ text: output, truncated: false })
+      }
+      return bash.execute(args, api as ToolExecutionApi, BACKGROUND_CONTEXT)
+    }
+
+    it('keeps the original command when missing rtk in target Bash', async () => {
+      await openDesktop()
+      expect(await runBash({ command: 'command -v rtk' })).toMatchObject({ structuredOutput: { exitCode: 1 } })
+      const pathBefore = await runBash({ command: 'printf "%s\\n" "$PATH"' })
+      const facts = await readPiApprovalFacts(desktop.approval, 'bash', input)
+      const selected = facts.rewrittenArgs ?? input
+      const result = await runBash(selected)
+      const pathAfter = await runBash({ command: 'printf "%s\\n" "$PATH"' })
+
+      expect(hostRewrite).toHaveBeenCalledExactlyOnceWith(input.command)
+      expect(result.structuredOutput, `Selected args: ${JSON.stringify(selected)}`).toMatchObject({
+        exitCode: 0,
+        output: expect.stringContaining(fs.realpathSync(root))
+      })
+      expect(result.structuredOutput).toMatchObject({ output: expect.stringContaining('listing-marker.txt') })
+      expect(facts).not.toHaveProperty('rewrittenArgs')
+      expect(pathAfter).toEqual(pathBefore)
+    })
+
+    it('keeps the original command when target Bash finds a non-executable rtk', async () => {
+      await openDesktop()
+      fs.writeFileSync(path.join(root, 'bin', 'rtk'), '#!/bin/bash\nexit 126\n', { mode: 0o644 })
+
+      const facts = await readPiApprovalFacts(desktop.approval, 'bash', input)
+      const selected = facts.rewrittenArgs ?? input
+
+      expect(hostRewrite).toHaveBeenCalledExactlyOnceWith(input.command)
+      expect(facts).not.toHaveProperty('rewrittenArgs')
+      expect(selected).toEqual(input)
+      expect(await runBash(selected)).toMatchObject({
+        structuredOutput: { exitCode: 0, output: expect.stringContaining('listing-marker.txt') }
+      })
+    })
+
+    it('skips discovery shell startup hooks before a Bash command is denied', async () => {
+      const hook = path.join(root, 'bash-env')
+      const marker = path.join(root, 'hook-ran.txt')
+      fs.writeFileSync(hook, ': > hook-ran.txt\n')
+      await openDesktop('login-path', hook)
+      const lookup = vi.spyOn(desktop.environment, 'exec')
+      const command = `${input.command} && rm -rf build`
+      hostRewrite.mockResolvedValueOnce(`${candidate} && rm -rf build`)
+
+      const facts = await readPiApprovalFacts({ ...desktop.approval, builtinRole: 'assistant' }, 'bash', { command })
+
+      expect(hostRewrite).toHaveBeenCalledExactlyOnceWith(command)
+      expect(facts).toMatchObject({
+        mandatoryBlock: expect.any(String),
+        commandPolicy: {
+          details: {
+            rules: expect.arrayContaining([expect.objectContaining({ ruleId: 'builtin-destructive-command' })])
+          }
+        }
+      })
+      expect(fs.existsSync(marker)).toBe(false)
+      expect(lookup).not.toHaveBeenCalled()
+      expect(facts).not.toHaveProperty('rewrittenArgs')
+    })
+
+    it('keeps the original command when BASH_ENV contains only whitespace', async () => {
+      await openDesktop('login-path', ' ')
+      const lookup = vi.spyOn(desktop.environment, 'exec')
+
+      const facts = await readPiApprovalFacts(desktop.approval, 'bash', input)
+
+      expect(hostRewrite).toHaveBeenCalledExactlyOnceWith(input.command)
+      expect(facts).not.toHaveProperty('rewrittenArgs')
+      expect(lookup).not.toHaveBeenCalled()
+    })
+
+    it.each([input.command, 'printf "%s\\n" "$PATH" && ls -la'])(
+      'keeps the rewrite when the Bash prefix makes rtk visible for %s',
+      async (command) => {
+        await openDesktop('login-path')
+        const rewritten = command.replace('ls -la', 'rtk ls -la')
+        hostRewrite.mockResolvedValueOnce(rewritten)
+        const facts = await readPiApprovalFacts(desktop.approval, 'bash', { command })
+
+        expect(facts.rewrittenArgs).toEqual({ command: rewritten })
+        expect(await runBash(facts.rewrittenArgs!)).toMatchObject({
+          structuredOutput: { exitCode: 0, output: expect.stringContaining('fixture RTK output') }
+        })
+      }
+    )
+
+    it('keeps the original command when changing directories would lose a relative rtk path', async () => {
+      await openDesktop('relative-path')
+      fs.mkdirSync(path.join(root, 'subdir'))
+      fs.writeFileSync(path.join(root, 'subdir', 'subdir-marker.txt'), '')
+      const original = { command: 'cd subdir && ls -la' }
+      hostRewrite.mockResolvedValueOnce('cd subdir && rtk ls -la')
+      expect(await runBash({ command: 'command -v rtk' })).toMatchObject({
+        structuredOutput: { exitCode: 0, output: expect.stringContaining('relative-bin/rtk') }
+      })
+
+      const facts = await readPiApprovalFacts(desktop.approval, 'bash', original)
+      expect(await runBash(facts.rewrittenArgs ?? original)).toMatchObject({
+        structuredOutput: { exitCode: 0, output: expect.stringContaining('subdir-marker.txt') }
+      })
+      expect(facts).not.toHaveProperty('rewrittenArgs')
+    })
+
+    it.each([
+      ['PATH=/usr/bin:/bin ls -la', true],
+      ['env PATH=/usr/bin:/bin ls -la', false],
+      ['export PATH=/usr/bin:/bin; pwd && ls -la', true],
+      ['export "PATH"=/usr/bin:/bin; ls -la', true],
+      ["export 'PATH'=/usr/bin:/bin; ls -la", true],
+      ['PATH+=-missing; ls -la', true],
+      ['bash -c "PATH=/usr/bin:/bin ls -la"', false]
+    ])('skips the rewrite for %s even when rtk is visible at startup', async (command, execute) => {
+      await openDesktop('login-path')
+      expect(await runBash({ command: 'command -v rtk' })).toMatchObject({ structuredOutput: { exitCode: 0 } })
+      hostRewrite.mockResolvedValueOnce(command.replace('ls -la', 'rtk ls -la'))
+      const original = { command }
+      const facts = await readPiApprovalFacts(desktop.approval, 'bash', original)
+      const selected = facts.rewrittenArgs ?? original
+
+      if (execute) expect(await runBash(selected)).toMatchObject({ structuredOutput: { exitCode: 0 } })
+      expect(hostRewrite).not.toHaveBeenCalled()
+      expect(facts).not.toHaveProperty('rewrittenArgs')
+    })
+
+    it('does not look up rtk when the host supplies no rewrite', async () => {
+      await openDesktop()
+      hostRewrite.mockResolvedValueOnce(null)
+      const lookup = vi.spyOn(desktop.environment, 'exec')
+
+      expect(await readPiApprovalFacts(desktop.approval, 'bash', input)).not.toHaveProperty('rewrittenArgs')
+      expect(hostRewrite).toHaveBeenCalledExactlyOnceWith(input.command)
+      expect(lookup).not.toHaveBeenCalled()
+    })
+
+    it.each(['timeout', 'rejection'])('keeps the original command on lookup %s', async (failure) => {
+      await openDesktop()
+      const lookup = vi.spyOn(desktop.environment, 'exec')
+      if (failure === 'timeout') {
+        lookup.mockResolvedValueOnce({ ok: false, error: new ExecutionError('timeout', 'fixture timeout') })
+      } else {
+        lookup.mockRejectedValueOnce(new Error('fixture lookup failure'))
+      }
+
+      const facts = await readPiApprovalFacts(desktop.approval, 'bash', input)
+      expect(await runBash(facts.rewrittenArgs ?? input)).toMatchObject({
+        structuredOutput: { exitCode: 0, output: expect.stringContaining('listing-marker.txt') }
+      })
+      expect(facts).not.toHaveProperty('rewrittenArgs')
+    })
   })
 
   it('removes knowledge reads at startup and retains their restriction during active work', async () => {
