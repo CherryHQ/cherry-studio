@@ -2061,6 +2061,7 @@ const AgentComposerInner = ({
       }
     },
     [
+      actionsRef,
       agent,
       buildQueuedPayload,
       clearCurrentDraft,

@@ -89,6 +89,28 @@ const BAN_WEB_SEARCH_INTERNALS = {
   message: 'Use the public @cherrystudio/web-search entries instead of importing package internals.'
 }
 
+export const workspaceImportPatterns = [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS]
+export const rendererImportPatterns = [
+  ...workspaceImportPatterns,
+  {
+    group: ['@shared/ipc/schemas', '@shared/ipc/schemas/*'],
+    allowTypeImports: true,
+    message:
+      'Renderer may only `import type` from @shared/ipc/schemas — a value import pulls the entire zod schema set into the renderer bundle.'
+  }
+]
+export const mainImportPatterns = [...workspaceImportPatterns, BAN_RENDERER_FROM_MAIN, BAN_DRIZZLE_MIGRATOR]
+export const utilityImportPatterns = [BAN_WEB_SEARCH_INTERNALS, BAN_RENDERER_FROM_MAIN, BAN_DRIZZLE_MIGRATOR]
+
+const structuredCloneMessage =
+  'Avoid synchronous deep copies. Prefer explicit construction or structural sharing; exceptions need a call-site lint suppression with a reason.'
+export const structuredCloneGlobal = { name: 'structuredClone', message: structuredCloneMessage }
+export const structuredCloneProperties = ['globalThis', 'window', 'self', 'global'].map((object) => ({
+  object,
+  property: 'structuredClone',
+  message: structuredCloneMessage
+}))
+
 // File preview is a portable package: host-app modules are off-limits to its source.
 const FILE_PREVIEW_HOST_IMPORTS = [
   '@renderer',
@@ -194,10 +216,13 @@ const AGENT_BEHAVIOR_TIMERS = [
 // child bundle. A resolved-path zone, so relative and aliased specifiers are judged alike;
 // the smoke build's entry-graph guard (scripts/utility-process-smoke/hermeticEntryGuardPlugin.ts)
 // is the transitive backstop (docs/dev/references/utility-process/README.md).
-const UTILITY_CHILD_FILES = [
+export const MAIN_UTILITY_CHILD_FILES = [
   'src/main/core/utilityProcess/protocol/**/*.ts',
   'src/main/core/utilityProcess/runtime/**/*.ts',
-  'src/main/**/utilityEntries/**/*.ts',
+  'src/main/**/utilityEntries/**/*.ts'
+]
+const UTILITY_CHILD_FILES = [
+  ...MAIN_UTILITY_CHILD_FILES,
   'scripts/utility-process-smoke/harness/utilityEntries/**/*.ts'
 ]
 const UTILITY_CHILD_ZONE = {
@@ -708,16 +733,7 @@ export const overrides = [
       'eslint/no-restricted-imports': [
         'error',
         {
-          patterns: [
-            BAN_MCP_SDK_V1,
-            BAN_WEB_SEARCH_INTERNALS,
-            {
-              group: ['@shared/ipc/schemas', '@shared/ipc/schemas/*'],
-              allowTypeImports: true,
-              message:
-                'Renderer may only `import type` from @shared/ipc/schemas — a value import pulls the entire zod schema set into the renderer bundle.'
-            }
-          ]
+          patterns: rendererImportPatterns
         }
       ]
     }
@@ -758,7 +774,7 @@ export const overrides = [
       'eslint/no-restricted-imports': [
         'error',
         {
-          patterns: [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS, BAN_RENDERER_FROM_MAIN, BAN_DRIZZLE_MIGRATOR]
+          patterns: mainImportPatterns
         }
       ]
     }
@@ -769,10 +785,7 @@ export const overrides = [
     // repeated here; the child-only fence is the resolved-path zone.
     files: UTILITY_CHILD_FILES,
     rules: {
-      'eslint/no-restricted-imports': [
-        'error',
-        { patterns: [BAN_WEB_SEARCH_INTERNALS, BAN_RENDERER_FROM_MAIN, BAN_DRIZZLE_MIGRATOR] }
-      ],
+      'eslint/no-restricted-imports': ['error', { patterns: utilityImportPatterns }],
       'repository/import-x-no-restricted-paths': ['error', { basePath: RENDERER_DIRNAME, zones: [UTILITY_CHILD_ZONE] }]
     }
   },
@@ -897,7 +910,7 @@ export const overrides = [
           ]
         }
       ],
-      'no-restricted-globals': ['error', 'window', 'document', 'Worker']
+      'no-restricted-globals': ['error', structuredCloneGlobal, 'window', 'document', 'Worker']
     }
   },
   {
@@ -926,6 +939,7 @@ export const overrides = [
       ],
       'no-restricted-globals': [
         'error',
+        structuredCloneGlobal,
         ...['Date', 'Intl', 'crypto', 'performance', 'process', 'fetch', 'globalThis', ...AGENT_BEHAVIOR_TIMERS].map(
           (name) => ({
             name,
@@ -933,7 +947,11 @@ export const overrides = [
           })
         )
       ],
-      'no-restricted-properties': ['error', { object: 'Math', property: 'random', message: CORE_ENVIRONMENT }]
+      'no-restricted-properties': [
+        'error',
+        ...structuredCloneProperties,
+        { object: 'Math', property: 'random', message: CORE_ENVIRONMENT }
+      ]
     }
   },
   {
@@ -988,6 +1006,7 @@ export const overrides = [
       ],
       'no-restricted-globals': [
         'error',
+        structuredCloneGlobal,
         ...AGENT_BEHAVIOR_TIMERS.map((name) => ({ name, message: 'Orchestration waits only through ports.' }))
       ]
     }

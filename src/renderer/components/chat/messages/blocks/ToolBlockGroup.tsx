@@ -139,14 +139,25 @@ interface McpToolGroupPresentation {
 }
 
 const MCP_LABEL_KEYS_BY_ACTION: Record<McpActivityAction, [inactive: string, active: string]> = {
-  analyze: ['analyze', 'analyzing'],
-  create: ['create', 'creating'],
-  delete: ['delete', 'deleting'],
-  execute: ['executeCommand', 'executingCommand'],
-  modify: ['modify', 'modifying'],
-  search: ['search', 'searching'],
-  send: ['send', 'sending'],
-  view: ['view', 'viewing']
+  analyze: ['message.tools.activity.analyze', 'message.tools.activity.analyzing'],
+  create: ['message.tools.activity.create', 'message.tools.activity.creating'],
+  delete: ['message.tools.activity.delete', 'message.tools.activity.deleting'],
+  execute: ['message.tools.activity.executeCommand', 'message.tools.activity.executingCommand'],
+  modify: ['message.tools.activity.modify', 'message.tools.activity.modifying'],
+  search: ['message.tools.activity.search', 'message.tools.activity.searching'],
+  send: ['message.tools.activity.send', 'message.tools.activity.sending'],
+  view: ['message.tools.activity.view', 'message.tools.activity.viewing']
+}
+const mcpTargetKeys: Record<McpActivityTarget, string> = {
+  calendar: 'message.tools.activity.calendar',
+  data: 'message.tools.activity.data',
+  documentFiles: 'message.tools.activity.documentFiles',
+  email: 'message.tools.activity.email',
+  imageFiles: 'message.tools.activity.imageFiles',
+  relatedContent: 'message.tools.activity.relatedContent',
+  taskList: 'message.tools.activity.taskList',
+  webPage: 'message.tools.activity.webPage',
+  webSearch: 'message.tools.activity.webSearch'
 }
 const MCP_ANALYZE_PATTERN = /_(?:analyze|inspect|summarize)_/
 const MCP_CALENDAR_PATTERN = /_(?:calendar|event|schedule)_/
@@ -298,13 +309,13 @@ function getMcpToolGroupActivity(
   t: ReturnType<typeof useTranslation>['t']
 ) {
   if (!presentation.action) {
-    return { label: t(`message.tools.activity.${isActive ? 'usingExtension' : 'usedExtension'}`) }
+    return { label: t(isActive ? 'message.tools.activity.usingExtension' : 'message.tools.activity.usedExtension') }
   }
 
   const [inactiveLabelKey, activeLabelKey] = MCP_LABEL_KEYS_BY_ACTION[presentation.action]
   return {
-    label: t(`message.tools.activity.${isActive ? activeLabelKey : inactiveLabelKey}`),
-    description: presentation.target ? t(`message.tools.activity.${presentation.target}`) : undefined
+    label: t(isActive ? activeLabelKey : inactiveLabelKey),
+    description: presentation.target ? t(mcpTargetKeys[presentation.target]) : undefined
   }
 }
 
@@ -439,7 +450,7 @@ const DynamicToolBlockGroupHeaderContent = React.memo(
       shouldBypass: shouldBypassHeaderStabilization
     })
     const renderWithElapsed = (content: React.ReactNode, icon?: React.ReactNode) => (
-      <div className="flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden text-[13px]">
+      <div className="flex max-w-full min-w-0 items-center gap-1.5 overflow-hidden text-[13px]">
         {icon && (
           <span
             aria-hidden="true"
@@ -463,7 +474,7 @@ const DynamicToolBlockGroupHeaderContent = React.memo(
     )
     const renderSemanticTitle = (title: React.ReactNode, icon?: React.ReactNode, key?: React.Key) =>
       renderWithElapsed(
-        <div className="flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden text-[13px]" key={key}>
+        <div className="flex max-w-full min-w-0 items-center gap-1.5 overflow-hidden text-[13px]" key={key}>
           <span className="block truncate font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
             {title}
           </span>
@@ -484,7 +495,7 @@ const DynamicToolBlockGroupHeaderContent = React.memo(
     if (displayCandidate.kind === 'summary') {
       return renderWithElapsed(
         <div className="flex items-center text-[13px]">
-          <span className="whitespace-nowrap font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
+          <span className="font-normal whitespace-nowrap text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
             {displayCandidate.label}
           </span>
         </div>,
@@ -516,7 +527,7 @@ const DynamicToolBlockGroupHeaderContent = React.memo(
     }
 
     return renderWithElapsed(
-      <div className="min-w-0 max-w-full overflow-hidden" key={displayCandidate.item.id}>
+      <div className="max-w-full min-w-0 overflow-hidden" key={displayCandidate.item.id}>
         <ToolHeader
           toolResponse={displayCandidate.item.toolResponse}
           variant="collapse-label"
@@ -547,7 +558,7 @@ export const ToolBlockGroupHeaderContent = React.memo((props: ToolBlockGroupHead
 
   if (preferSummary || (allCompleted && !showLatestWhenComplete && !activityLabel)) {
     return (
-      <div className="flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden text-[13px]">
+      <div className="flex max-w-full min-w-0 items-center gap-1.5 overflow-hidden text-[13px]">
         {(summaryIcon || showContentIcon) && (
           <span
             aria-hidden="true"
@@ -563,7 +574,7 @@ export const ToolBlockGroupHeaderContent = React.memo((props: ToolBlockGroupHead
         )}
         <div className="min-w-0 overflow-hidden">
           <div className="flex items-center text-[13px]">
-            <span className="whitespace-nowrap font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
+            <span className="font-normal whitespace-nowrap text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
               {fallbackLabel}
             </span>
           </div>
@@ -718,7 +729,7 @@ export const ToolBlockGroup = React.memo(
             })
           }}>
           <AccordionItem value="tools" className="border-0 first:border-t-0">
-            <AccordionTrigger className="group/tool-group-trigger [&>svg]:-rotate-90 h-auto min-h-7 w-fit max-w-full flex-none select-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none hover:no-underline focus-visible:bg-accent/50 focus-visible:outline-none [&>svg]:size-3.5 [&>svg]:opacity-0 [&>svg]:transition-[transform,opacity] hover:[&>svg]:opacity-60 focus-visible:[&>svg]:opacity-60 [&[data-state=open]>svg]:rotate-0 [&[data-state=open]>svg]:opacity-60">
+            <AccordionTrigger className="group/tool-group-trigger h-auto min-h-7 w-fit max-w-full flex-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none select-none hover:no-underline focus-visible:bg-accent/50 focus-visible:outline-none [&>svg]:size-3.5 [&>svg]:-rotate-90 [&>svg]:opacity-0 [&>svg]:transition-[transform,opacity] hover:[&>svg]:opacity-60 focus-visible:[&>svg]:opacity-60 [&[data-state=open]>svg]:rotate-0 [&[data-state=open]>svg]:opacity-60">
               <div className="min-w-0 overflow-hidden">
                 <ToolBlockGroupHeaderContent
                   items={items}

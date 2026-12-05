@@ -77,7 +77,7 @@ Run `pnpm install` first (Node and pnpm versions are pinned in `package.json` �
 - `pnpm change:scope --base <ref>` — versioned committed/staged/unstaged/untracked path report against an explicit merge base.
 - `pnpm docs:affected --base <ref>` — candidate docs whose `sources` prefixes intersect that change scope; candidates require semantic inspection, not automatic edits.
 - `pnpm check:all` / `pnpm build:check` — full checks and tests; leave these to CI unless the user explicitly requests a full local run. Format changed files with `pnpm exec oxfmt --write <files>`; sync and translate locale keys with `pnpm i18n:sync`.
-- `pnpm test:lint` — the CI-equivalent lint gate: The main Oxlint pass blocks on warnings. The repository-rule pass blocks on errors and reports its advisory warnings.
+- `pnpm test:lint` — the CI-equivalent lint gate. Oxlint warnings and errors block CI, followed by the filename case-collision check.
 
 ### Testing
 

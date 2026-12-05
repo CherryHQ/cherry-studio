@@ -153,5 +153,5 @@ Child code is bundled for a process with no lifecycle container, no logger, and 
 The rule checks direct imports. Both the production entries build and the smoke harness use `scripts/utilityProcessEntryGuard.ts` to check transitive imports. Run Oxlint against the source file to check its direct imports.
 
 ```bash
-pnpm exec oxlint -c oxlint.repository.config.mjs src/main/core/utilityProcess/runtime/probe.ts
+pnpm exec oxlint src/main/core/utilityProcess/runtime/probe.ts
 ```

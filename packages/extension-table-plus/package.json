@@ -73,7 +73,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "lint": "pnpm --workspace-root exec oxfmt --write packages/extension-table-plus/src && pnpm --workspace-root exec oxlint -c oxlint.repository.config.mjs --fix packages/extension-table-plus/src",
+    "lint": "pnpm --workspace-root exec oxfmt --write packages/extension-table-plus/src && pnpm --workspace-root exec oxlint --fix packages/extension-table-plus/src",
     "prepublishOnly": "pnpm build"
   },
   "devDependencies": {
