@@ -262,6 +262,7 @@
   "local_agent.configuration_required": "Настройте модель и ключ API в терминале агента, затем повторите попытку.",
   "local_agent.host_required": "Для {{agent}} требуется установить {{host}} и добавить его в PATH.",
   "local_agent.host_required_with_env": "Для {{agent}} требуется установить {{host}} (или указать путь через {{envVar}}).",
+  "local_agent.refusal": "Агент ACP отказался завершить ответ.",
   "local_agent.runtime_required": "Требуется {{runtime}} {{version}} или новее.",
   "local_agent.scheduled_output_limit": "Агент ACP достиг лимита вывода или запросов, не успев завершить запланированную задачу.",
   "local_agent.scheduled_refusal": "Агент ACP отказался выполнять запланированную задачу.",

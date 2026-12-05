@@ -262,6 +262,7 @@
   "local_agent.configuration_required": "Konfigurieren Sie im Agent-Terminal ein Modell und einen API-Schlüssel und versuchen Sie es erneut.",
   "local_agent.host_required": "Für {{agent}} muss {{host}} installiert und in PATH verfügbar sein.",
   "local_agent.host_required_with_env": "Für {{agent}} muss {{host}} installiert sein (oder über {{envVar}} konfiguriert werden).",
+  "local_agent.refusal": "Der ACP-Agent hat die Vervollständigung der Antwort abgelehnt.",
   "local_agent.runtime_required": "{{runtime}} {{version}} oder neuer ist erforderlich.",
   "local_agent.scheduled_output_limit": "Der ACP-Agent hat das Ausgabe- oder Anfragelimit erreicht, bevor die geplante Aufgabe abgeschlossen war.",
   "local_agent.scheduled_refusal": "Der ACP-Agent hat die Ausführung der geplanten Aufgabe abgelehnt.",

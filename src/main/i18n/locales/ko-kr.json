@@ -262,6 +262,7 @@
   "local_agent.configuration_required": "에이전트 터미널에서 모델과 API 키를 먼저 설정한 후 다시 시도하세요.",
   "local_agent.host_required": "{{agent}}을(를) 사용하려면 {{host}}을(를) 설치하고 PATH에서 사용할 수 있어야 합니다.",
   "local_agent.host_required_with_env": "{{agent}}을(를) 사용하려면 {{host}}을(를) 설치하거나 {{envVar}} 환경 변수로 설정해야 합니다.",
+  "local_agent.refusal": "ACP 에이전트가 응답 완료를 거부했습니다.",
   "local_agent.runtime_required": "{{runtime}} {{version}} 이상이 필요합니다.",
   "local_agent.scheduled_output_limit": "ACP 에이전트가 예약 작업을 완료하기 전에 출력 또는 요청 한도에 도달했습니다.",
   "local_agent.scheduled_refusal": "ACP 에이전트가 예약된 작업의 수행을 거부했습니다.",
