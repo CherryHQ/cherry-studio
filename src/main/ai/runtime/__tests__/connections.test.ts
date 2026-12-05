@@ -2312,13 +2312,16 @@ describe('local protocol processes', () => {
     ])
   })
 
-  it('forwards systemPrompt and additionalDirectories on create and restore only when advertised', async () => {
+  it('forwards advertised systemPrompt and additionalDirectories on create and restore, and rejects unadvertised capabilities', async () => {
     const extraDir = path.join(cwd, 'extra-workspace')
     let runIndex = 0
     const run = async (
       scenario: string,
-      systemPrompt: string | { mode: 'append' | 'override'; text: string },
-      resumeToken?: string
+      opts: {
+        systemPrompt?: string | { mode: 'append' | 'override'; text: string }
+        additionalDirectories?: string[]
+        resumeToken?: string
+      }
     ) => {
       const logFile = `wire-${++runIndex}.jsonl`
       const base = fixtureConfig('acp', scenario)
@@ -2332,34 +2335,44 @@ describe('local protocol processes', () => {
           agentId: 'agent',
           modelId: 'runtime:agent',
           localTarget: target,
-          resumeToken,
-          systemPrompt,
-          additionalDirectories: [extraDir]
+          ...opts
         },
         config,
         cwd
       )
       connections.push(connection)
       const wire = await readWire(logFile)
-      return wire.find((message) => message.method === (resumeToken ? 'session/resume' : 'session/new'))
+      return wire.find((message) => message.method === (opts.resumeToken ? 'session/resume' : 'session/new'))
     }
 
-    const unadvertised = await run('session-caps-none', 'Append instructions')
-    expect(unadvertised.params).not.toHaveProperty('systemPrompt')
-    expect(unadvertised.params).not.toHaveProperty('additionalDirectories')
+    await expect(run('session-caps-none', { systemPrompt: 'Append instructions' })).rejects.toThrow(
+      'Agent does not support system prompt'
+    )
+    await expect(run('session-caps-none', { additionalDirectories: [extraDir] })).rejects.toThrow(
+      'Agent does not support additional directories'
+    )
+    await expect(
+      run('session-caps-append', {
+        systemPrompt: { mode: 'override', text: 'Replace' },
+        additionalDirectories: [extraDir]
+      })
+    ).rejects.toThrow('Agent does not support override system prompt mode')
 
-    const appendOnlyRejectedOverride = await run('session-caps-append', { mode: 'override', text: 'Replace' })
-    expect(appendOnlyRejectedOverride.params).not.toHaveProperty('systemPrompt')
-    expect(appendOnlyRejectedOverride.params.additionalDirectories).toEqual([extraDir])
-
-    const appendCreate = await run('session-caps-append', 'Append instructions')
+    const appendCreate = await run('session-caps-append', {
+      systemPrompt: 'Append instructions',
+      additionalDirectories: [extraDir]
+    })
     expect(appendCreate.params.systemPrompt).toEqual({
       mode: 'append',
       content: [{ type: 'text', text: 'Append instructions' }]
     })
     expect(appendCreate.params.additionalDirectories).toEqual([extraDir])
 
-    const overrideRestore = await run('session-caps-override', { mode: 'override', text: 'Replace' }, 'native-session')
+    const overrideRestore = await run('session-caps-override', {
+      systemPrompt: { mode: 'override', text: 'Replace' },
+      additionalDirectories: [extraDir],
+      resumeToken: 'native-session'
+    })
     expect(overrideRestore.params.systemPrompt).toEqual({
       mode: 'override',
       content: [{ type: 'text', text: 'Replace' }]

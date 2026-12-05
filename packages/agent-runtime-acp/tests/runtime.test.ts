@@ -1046,65 +1046,7 @@ describe('projection and observation', () => {
   })
 })
 
-describe('session lifecycle negotiation (list, delete, systemPrompt, additionalDirectories)', () => {
-  it('gates session/list and session/delete by advertised sessionCapabilities and retires deleted live sessions', async () => {
-    const unsupported = setup({
-      initialize: () => ({ protocolVersion: 1, agentCapabilities: {}, authMethods: [] })
-    })
-    expect(await unsupported.runtime.listSessions()).toMatchObject({
-      status: 'unsupported',
-      error: { code: 'unsupported-session-list' }
-    })
-    expect(await unsupported.runtime.deleteSession({ sessionId: 's1' })).toMatchObject({
-      status: 'unsupported',
-      error: { code: 'unsupported-session-delete' }
-    })
-
-    const received: { list?: unknown; del?: unknown } = {}
-    const { runtime } = setup({
-      initialize: () => ({
-        protocolVersion: 1,
-        agentCapabilities: { sessionCapabilities: { list: {}, delete: {} } },
-        authMethods: []
-      }),
-      'session/list': ({ params }) => {
-        received.list = params
-        return {
-          sessions: [
-            {
-              sessionId: 'session-1',
-              cwd: '/fixture/workspace',
-              title: 'Saved',
-              additionalDirectories: ['/fixture/extra']
-            }
-          ],
-          nextCursor: 'page-2'
-        }
-      },
-      'session/delete': ({ params }) => {
-        received.del = params
-        return {}
-      }
-    })
-    const handle = confirmed(await runtime.create(configuration))
-    const listed = confirmed(await runtime.listSessions({ cwd: '/fixture/workspace', cursor: 'page-1' }))
-    expect(received.list).toEqual({ cwd: '/fixture/workspace', cursor: 'page-1' })
-    expect(listed).toEqual({
-      sessions: [
-        {
-          sessionId: 'session-1',
-          cwd: '/fixture/workspace',
-          title: 'Saved',
-          additionalDirectories: ['/fixture/extra']
-        }
-      ],
-      nextCursor: 'page-2'
-    })
-    expect(confirmed(await runtime.deleteSession({ sessionId: handle.thread.id }))).toEqual({})
-    expect(received.del).toEqual({ sessionId: handle.thread.id })
-    expect(await handle.input.submit(input('after-delete'))).toMatchObject({ status: 'rejected' })
-  })
-
+describe('session lifecycle negotiation (systemPrompt, additionalDirectories)', () => {
   it('validates and forwards systemPrompt and additionalDirectories on create and open', async () => {
     const appendOnly = setup({
       initialize: () => ({

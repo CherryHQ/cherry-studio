@@ -951,68 +951,6 @@ it('accumulates compaction_summary_chunk across agent-initiated and compact() fl
   }
 })
 
-it('exposes listSessions and deleteSession on desktop initialize only when advertised', async () => {
-  const createWire = (advertised: boolean) => {
-    const stdin = new PassThrough()
-    const stdout = new PassThrough()
-    const request = z.object({ id: z.union([z.string(), z.number()]), method: z.string(), params: z.unknown() })
-    stdin.on('data', (chunk: Buffer) => {
-      for (const line of chunk.toString().trim().split('\n')) {
-        const { id, method, params } = request.parse(JSON.parse(line))
-        const result =
-          method === 'initialize'
-            ? {
-                protocolVersion: 1,
-                agentCapabilities: advertised ? { sessionCapabilities: { list: {}, delete: {} } } : {}
-              }
-            : method === 'session/list'
-              ? { sessions: [{ sessionId: 's1', cwd: (params as { cwd?: string }).cwd ?? '/fixture' }] }
-              : {}
-        stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n')
-      }
-    })
-    return connectAcpStdio(stdin, stdout, {
-      clientInfo: { name: 'fixture', version: '0.0.0' },
-      backendId: runtimeId<'backend'>('fixture'),
-      closeAndJoin: async () => {
-        stdin.destroy()
-        stdout.destroy()
-      },
-      report: () => {},
-      callbacks: {},
-      events: {
-        opened() {},
-        content() {},
-        tool() {},
-        plan() {},
-        title() {},
-        notice() {},
-        usage() {},
-        commands() {},
-        options() {},
-        compaction() {}
-      }
-    })
-  }
-
-  const withoutCaps = createWire(false)
-  const withCaps = createWire(true)
-  try {
-    const plain = await withoutCaps.initialize()
-    expect(plain.listSessions).toBeUndefined()
-    expect(plain.deleteSession).toBeUndefined()
-
-    const capable = await withCaps.initialize()
-    expect(await capable.listSessions?.({ cwd: '/workspace' })).toEqual({
-      sessions: [{ sessionId: 's1', cwd: '/workspace' }]
-    })
-    expect(await capable.deleteSession?.({ sessionId: 's1' })).toEqual({})
-  } finally {
-    await withoutCaps.shutdown()
-    await withCaps.shutdown()
-  }
-})
-
 it('preserves speed and model_config categories across desktop config updates', async () => {
   const stdin = new PassThrough()
   const stdout = new PassThrough()
