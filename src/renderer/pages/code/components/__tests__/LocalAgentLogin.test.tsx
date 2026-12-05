@@ -821,4 +821,79 @@ describe('external authentication', () => {
     expect(onAcpTerminalLogin).toHaveBeenCalledWith('minimax-code-login')
     expect(onTerminalLogin).not.toHaveBeenCalled()
   })
+
+  it('exposes capability-gated sign out for terminal-only custom ACP agents when status is unknown', async () => {
+    const onLogout = vi.fn().mockResolvedValue(undefined)
+    const onAcpTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    const terminalMethods = [{ id: 'terminal-login', name: 'Terminal login', type: 'terminal' as const }]
+
+    const { rerender } = render(
+      <LocalAgentLogin
+        {...props}
+        config={{ ...config, executableOverride: '/usr/local/bin/custom-acp' }}
+        authMethods={terminalMethods}
+        canLogout={false}
+        freshCatalog={{ models: [] }}
+        onLogout={onLogout}
+        onAcpTerminalLogin={onAcpTerminalLogin}
+      />
+    )
+    expect(screen.queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument()
+
+    rerender(
+      <LocalAgentLogin
+        {...props}
+        config={{ ...config, executableOverride: '/usr/local/bin/custom-acp' }}
+        authMethods={terminalMethods}
+        canLogout={true}
+        onLogout={onLogout}
+        onAcpTerminalLogin={onAcpTerminalLogin}
+      />
+    )
+    expect(screen.queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument()
+
+    rerender(
+      <LocalAgentLogin
+        {...props}
+        config={{ ...config, executableOverride: '/usr/local/bin/custom-acp' }}
+        authMethods={terminalMethods}
+        canLogout={true}
+        freshCatalog={{ models: [], logout: true }}
+        onLogout={onLogout}
+        onAcpTerminalLogin={onAcpTerminalLogin}
+      />
+    )
+    const signOutButton = screen.getByRole('button', { name: '退出登录' })
+    expect(signOutButton).toBeVisible()
+    await userEvent.click(signOutButton)
+    expect(onLogout).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument())
+  })
+
+  it('rediscovers authMethods when authentication fails with an empty cached authMethods list', async () => {
+    const onAcpTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    request.mockResolvedValueOnce({
+      ok: true,
+      status: 'ready',
+      protocolInfo: {
+        authMethods: [{ id: 'terminal-login', name: 'Terminal login', type: 'terminal' }],
+        capabilities: { auth: { logout: {} } }
+      }
+    })
+
+    render(
+      <LocalAgentLogin
+        {...props}
+        config={{ ...config, executableOverride: '/usr/local/bin/custom-acp' }}
+        authMethods={[]}
+        authenticationError="401 Authentication required"
+        onAcpTerminalLogin={onAcpTerminalLogin}
+      />
+    )
+
+    const signInButton = await screen.findByRole('button', { name: '登录' })
+    expect(request).toHaveBeenCalledTimes(1)
+    await userEvent.click(signInButton)
+    expect(onAcpTerminalLogin).toHaveBeenCalledWith('terminal-login')
+  })
 })

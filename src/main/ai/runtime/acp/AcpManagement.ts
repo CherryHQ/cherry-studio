@@ -13,7 +13,7 @@ import { acpError } from './acpError'
 import { acpModelSelection, resolveAcpLaunch, resolveAcpModelLaunch } from './acpLaunch'
 import { acpPreset } from './acpPresets'
 import { AcpProcess } from './AcpProcess'
-import { acpProtocolInfo } from './acpSessionInfo'
+import { acpProtocolInfo, acpPublicAuthMethods } from './acpSessionInfo'
 
 const connectManagementStdio = (
   stdin: Parameters<typeof connectAcpManagementStdio>[0],
@@ -74,7 +74,7 @@ export class AcpManagement {
       return {
         models,
         activeModel: activeModel ?? (implicit ? { id: implicit } : undefined),
-        authMethods: acpAuthMethods(agent.response),
+        authMethods: acpPublicAuthMethods(agent.response),
         ...(agent.response.agentCapabilities?.auth?.logout != null && { logout: true as const }),
         ...(preset?.subscriptionUsage !== 'unsupported' &&
           advertisesAcpSubscriptionUsage(agent.response) && { subscriptionUsage: true })
