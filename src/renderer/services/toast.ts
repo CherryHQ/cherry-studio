@@ -68,10 +68,9 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     ...context.actions
   }
   const actionKind = presentation.action
-  const diagnosisKey =
-    context.category && context.category !== classification.category
-      ? `error.diagnosis.${context.category}`
-      : classification.i18nKey
+  const categoryOverridden = Boolean(context.category && context.category !== classification.category)
+  const diagnosisKey = categoryOverridden ? `error.diagnosis.${context.category}` : classification.i18nKey
+  const classificationDescription = !planQuota && !categoryOverridden ? classification.description : undefined
   const actionLabelKey = `toast.error.${actionKind}`
   const run = actionKind ? actions[actionKind] : undefined
   let running = false
@@ -83,7 +82,8 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
         ? details || i18n.t('error.unknown')
         : i18n.t(diagnosisKey),
     description:
-      [
+      classificationDescription ??
+      ([
         context.mcpServer?.name ?? provider?.name,
         context.modelName,
         category === 'rate_limit' && context.retryAfterSeconds !== undefined
@@ -91,7 +91,8 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
           : undefined
       ]
         .filter(Boolean)
-        .join(' · ') || undefined,
+        .join(' · ') ||
+        undefined),
     details: category === 'unknown' ? undefined : details,
     action:
       run && actionKind

@@ -327,7 +327,9 @@ const MessageErrorInfo: React.FC<{
       <div
         className="ml-5.75 line-clamp-3 text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
         style={{ color: ERROR_DESCRIPTION_COLOR }}>
-        {cherryCloudQuotaText || <ErrorMessage error={error} category={classification.category} />}
+        {cherryCloudQuotaText || classification.description || (
+          <ErrorMessage error={error} category={classification.category} />
+        )}
       </div>
 
       {canDiagnose && diagnosisError && (
