@@ -493,3 +493,171 @@ it('omits _meta when registerProtocol omits metadata, always calls read(response
   }
   expect(closeCalls).toBe(1)
 })
+
+it('emits $/cancel_request on the wire when request AbortSignals abort', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const wire: Array<{ id?: string | number; method?: string; params?: unknown }> = []
+  const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+  const pending = new Map<string, string | number>()
+
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const msg = JSON.parse(line) as { id?: string | number; method?: string; params?: unknown }
+      wire.push(msg)
+      if (msg.method === 'initialize' && msg.id !== undefined) {
+        emit({
+          id: msg.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, close: {} } }
+          }
+        })
+      } else if (msg.method === 'session/new' && msg.id !== undefined) {
+        emit({
+          id: msg.id,
+          result: {
+            sessionId: 's1',
+            models: { currentModelId: 'm1', availableModels: [{ modelId: 'm1', name: 'M1' }] }
+          }
+        })
+      } else if (msg.method && msg.id !== undefined) {
+        pending.set(msg.method, msg.id)
+      } else if (msg.method === '$/cancel_request') {
+        const requestId = (msg.params as { requestId: string | number }).requestId
+        emit({ id: requestId, error: { code: -32800, message: 'Cancelled' } })
+      }
+    }
+  })
+
+  const client = connectAcpClient(
+    ndJsonStream(Writable.toWeb(stdin), Readable.toWeb(stdout) as ReadableStream<Uint8Array>),
+    {
+      clientInfo: { name: 'fixture', version: '0.0.0' },
+      callbacks: {},
+      update: () => {}
+    }
+  )
+
+  try {
+    const agent = await client.initialize()
+    const { session } = await agent.create({ cwd: '/fixture', mcpServers: [] })
+
+    const calls: Array<{ method: string; run: (signal: AbortSignal) => Promise<unknown> }> = [
+      { method: 'authenticate', run: (signal) => agent.authenticate('oauth', signal) },
+      {
+        method: 'session/load',
+        run: (signal) => agent.load!({ sessionId: 's1', cwd: '/fixture', mcpServers: [] }, signal)
+      },
+      {
+        method: 'session/resume',
+        run: (signal) => agent.resume!({ sessionId: 's1', cwd: '/fixture', mcpServers: [] }, signal)
+      },
+      { method: 'session/prompt', run: (signal) => session.prompt([{ type: 'text', text: 'hi' }], undefined, signal) },
+      { method: 'session/set_mode', run: (signal) => session.setMode('plan', signal) },
+      { method: 'session/set_config_option', run: (signal) => session.setConfigOption('opt', 'val', signal) },
+      { method: 'session/set_model', run: (signal) => session.legacyModels!.select('m1', signal) },
+      { method: 'session/close', run: (signal) => session.close!(signal) }
+    ]
+
+    for (const { method, run } of calls) {
+      const controller = new AbortController()
+      const promise = run(controller.signal)
+      await expect.poll(() => pending.has(method)).toBe(true)
+      const requestId = pending.get(method)!
+      controller.abort()
+      await expect(promise).rejects.toThrow()
+      expect(wire).toContainEqual({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId } })
+    }
+  } finally {
+    client.close()
+  }
+})
+
+it('preserves _meta on non-metadata-only tool patches, forwards sessionInfo title null/updatedAt, and accepts late tracked tool completion', () => {
+  const toolCalls: Array<Parameters<AcpDesktopEvents['tool']>> = []
+  const titles: string[] = []
+  const sessionInfos: Array<{ title?: string | null; updatedAt?: string | null }> = []
+  let activePrompt = true
+
+  const stubSession = {
+    id: 's1',
+    prompt: async () => {
+      throw new Error('unused')
+    },
+    cancel: async () => {},
+    close: undefined,
+    setMode: async () => ({}),
+    setConfigOption: async () => ({ configOptions: [] }),
+    legacyModels: undefined,
+    bindHarness: () => undefined
+  }
+  const controls = new AcpSessionControls()
+  controls.initialize({}, undefined)
+
+  const updates = bindDesktopUpdates(
+    stubSession,
+    controls,
+    {
+      opened() {},
+      content() {},
+      tool(id, patch) {
+        toolCalls.push([id, patch])
+      },
+      plan() {},
+      title(title) {
+        titles.push(title)
+      },
+      sessionInfo(info) {
+        sessionInfos.push(info)
+      },
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    },
+    () => activePrompt
+  )
+
+  updates.receive({
+    sessionUpdate: 'tool_call',
+    toolCallId: 'tracked',
+    title: 'Run',
+    status: 'in_progress',
+    _meta: { traceId: 'abc' }
+  })
+  // Metadata-only update still stays out of desktop tool timeline.
+  updates.receive({ sessionUpdate: 'tool_call_update', toolCallId: 'tracked', _meta: { heartbeat: 1 } })
+
+  // Prompt completes before late terminal tool_call_update arrives.
+  activePrompt = false
+  updates.finish()
+
+  updates.receive({
+    sessionUpdate: 'tool_call_update',
+    toolCallId: 'tracked',
+    status: 'completed',
+    rawOutput: 'done',
+    _meta: { durationMs: 42 }
+  })
+  // Stray update for an untracked tool outside a turn is still ignored.
+  updates.receive({
+    sessionUpdate: 'tool_call_update',
+    toolCallId: 'stray',
+    status: 'completed',
+    rawOutput: 'ignored'
+  })
+
+  expect(toolCalls).toEqual([
+    ['tracked', { title: 'Run', status: 'in_progress', _meta: { traceId: 'abc' } }],
+    ['tracked', { status: 'completed', rawOutput: 'done', _meta: { durationMs: 42 } }]
+  ])
+
+  updates.receive({ sessionUpdate: 'session_info_update', title: 'Initial' })
+  updates.receive({ sessionUpdate: 'session_info_update', title: null })
+  updates.receive({ sessionUpdate: 'session_info_update', updatedAt: '2026-12-05T00:00:00Z' })
+
+  expect(titles).toEqual(['Initial'])
+  expect(sessionInfos).toEqual([{ title: 'Initial' }, { title: null }, { updatedAt: '2026-12-05T00:00:00Z' }])
+})

@@ -262,6 +262,7 @@
   "local_agent.configuration_required": "請先在智慧體終端中設定模型和 API 金鑰，然後重試。",
   "local_agent.host_required": "{{agent}} 需要先安裝 {{host}} 並確保其在 PATH 中可用。",
   "local_agent.host_required_with_env": "{{agent}} 需要先安裝 {{host}}（或透過 {{envVar}} 環境變數指定路徑）。",
+  "local_agent.refusal": "ACP 智慧體拒絕完成此回覆。",
   "local_agent.runtime_required": "需要 {{runtime}} {{version}} 或更新版本。",
   "local_agent.scheduled_output_limit": "ACP 智慧體在完成排程任務前已達到輸出量或請求次數上限。",
   "local_agent.scheduled_refusal": "ACP 智慧體拒絕執行排程任務。",
