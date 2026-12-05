@@ -1,6 +1,7 @@
 import path from 'path'
 
-import { and, asc, count, desc, eq, exists, ne, notExists, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, inArray, ne, notExists, or, sql } from 'drizzle-orm'
+import { chunk } from 'es-toolkit'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
@@ -60,6 +61,8 @@ function normalizeWorkspaceName(rawName: string): string {
   }
   return trimmed
 }
+
+const SQLITE_INARRAY_CHUNK = 500
 
 export class AgentWorkspaceService {
   relocateSystemWorkspaceTx(tx: DbOrTx, id: string, oldPath: string, newPath: string): void {
@@ -308,14 +311,39 @@ export class AgentWorkspaceService {
     return rowToAgentWorkspace(row)
   }
 
-  /** Deterministic app-managed workspace path of a session, as `createSystemWorkspaceForSessionTx` registers it. */
-  systemWorkspacePathForSession(input: { sessionId: string; createdAt: number }): string {
-    return this.normalizeWorkspacePath(
-      this.buildSystemWorkspacePath(
-        application.getPath('feature.agents.system_workspaces'),
-        input.sessionId,
-        input.createdAt
-      )
+  /**
+   * System workspace rows registered for the given sessions, matched by each
+   * session's deterministic path. Sessions without a registered row are omitted.
+   */
+  findSystemWorkspacesForSessionsTx(
+    tx: DbOrTx,
+    sessions: ReadonlyArray<{ sessionId: string; createdAt: number }>
+  ): Array<{ sessionId: string; workspace: AgentWorkspaceEntity }> {
+    const sessionByPath = new Map(
+      sessions.map((session) => [
+        this.normalizeWorkspacePath(
+          this.buildSystemWorkspacePath(
+            application.getPath('feature.agents.system_workspaces'),
+            session.sessionId,
+            session.createdAt
+          )
+        ),
+        session.sessionId
+      ])
+    )
+    if (sessionByPath.size === 0) return []
+    return chunk([...sessionByPath.keys()], SQLITE_INARRAY_CHUNK).flatMap((pathChunk) =>
+      tx
+        .select()
+        .from(agentWorkspaceTable)
+        .where(
+          and(eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM), inArray(agentWorkspaceTable.path, pathChunk))
+        )
+        .all()
+        .flatMap((row) => {
+          const sessionId = sessionByPath.get(row.path)
+          return sessionId ? [{ sessionId, workspace: rowToAgentWorkspace(row) }] : []
+        })
     )
   }
 

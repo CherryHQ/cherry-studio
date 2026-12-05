@@ -1726,7 +1726,9 @@ export class AgentSessionService {
     return { deletedIds: result.deletedIds }
   }
 
-  deleteWorkspaceCascadeWithImpact(workspaceId: string): AgentSessionDeletionOutcome {
+  deleteWorkspaceCascadeWithImpact(workspaceId: string): AgentSessionDeletionOutcome & {
+    purgedSystemWorkspaces: Array<{ id: string; path: string }>
+  } {
     const result = application.get('DbService').withWriteTx((tx) => {
       agentWorkspaceService.getRowByIdTx(tx, workspaceId)
       const channelReferences = agentChannelService.resetWorkspaceReferencesTx(tx, workspaceId)
@@ -1739,9 +1741,13 @@ export class AgentSessionService {
         .all()
         .map((session) => session.id)
       const deliveryResults = getDataService('AgentSessionMessageService').prepareSessionDeletionTx(tx, sessionIds)
+      // Rebound sessions keep their app-managed workspace row for switch-back; it
+      // goes with the sessions, or it would outlive them on disk.
+      const detached = this.detachedSystemWorkspacesTx(tx, sessionIds)
       const deletedIds = this.deleteByWorkspaceTx(tx, workspaceId)
       agentWorkspaceService.deleteByIdTx(tx, workspaceId)
-      return { deletedIds, taskScheduleIds, channelReferences, taskReferences, deliveryResults }
+      for (const row of detached) agentWorkspaceService.deleteByIdTx(tx, row.workspaceId)
+      return { deletedIds, taskScheduleIds, channelReferences, taskReferences, deliveryResults, detached }
     })
     publishTaskReadModelChanges([...result.taskScheduleIds, ...result.taskReferences.map((task) => task.id)])
     this.notifyReadModelChange(result.deletedIds, 'membership')
@@ -1756,7 +1762,8 @@ export class AgentSessionService {
     return {
       deletedIds: result.deletedIds,
       taskScheduleIds: result.taskScheduleIds,
-      deliveryResults: result.deliveryResults
+      deliveryResults: result.deliveryResults,
+      purgedSystemWorkspaces: result.detached.map(({ id, path }) => ({ id, path }))
     }
   }
 
@@ -1887,36 +1894,23 @@ export class AgentSessionService {
         )
         .all()
     )
-    const byPath = new Map(
-      sessions.map((session) => [
-        agentWorkspaceService.systemWorkspacePathForSession({ sessionId: session.id, createdAt: session.createdAt }),
-        session
-      ])
-    )
-    if (byPath.size === 0) return []
-    return chunk([...byPath.keys()], SQLITE_INARRAY_CHUNK)
-      .flatMap((pathChunk) =>
-        tx
-          .select({ workspaceId: agentWorkspaceTable.id, path: agentWorkspaceTable.path })
-          .from(agentWorkspaceTable)
-          .where(
-            and(eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM), inArray(agentWorkspaceTable.path, pathChunk))
-          )
-          .all()
+    const bySession = new Map(sessions.map((session) => [session.id, session]))
+    return agentWorkspaceService
+      .findSystemWorkspacesForSessionsTx(
+        tx,
+        sessions.map((session) => ({ sessionId: session.id, createdAt: session.createdAt }))
       )
-      .flatMap((row) => {
-        const session = byPath.get(row.path)
-        return session
-          ? [
-              {
-                id: session.id,
-                workspaceId: row.workspaceId,
-                path: row.path,
-                deletedAt: session.deletedAt,
-                agentDeletedAt: session.agentDeletedAt
-              }
-            ]
-          : []
+      .flatMap(({ sessionId, workspace }) => {
+        const session = bySession.get(sessionId)!
+        return [
+          {
+            id: sessionId,
+            workspaceId: workspace.id,
+            path: workspace.path,
+            deletedAt: session.deletedAt,
+            agentDeletedAt: session.agentDeletedAt
+          }
+        ]
       })
   }
 

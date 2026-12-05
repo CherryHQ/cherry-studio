@@ -1998,6 +1998,24 @@ describe('AgentSessionService', () => {
     ).toHaveLength(1)
   })
 
+  it('releases the detached system workspace when the user workspace of a rebound session is deleted', async () => {
+    const userWorkspace = await createWorkspace('detached-user-workspace-delete')
+    const session = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: 'Rebound then workspace deleted',
+      workspace: { type: 'system' }
+    })
+    const systemPath = session.workspace.path
+    await insertSessionMessage(session.id, 'message-before-workspace-delete')
+    agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: userWorkspace.id })
+
+    const result = agentSessionService.deleteWorkspaceCascadeWithImpact(userWorkspace.id)
+
+    expect(result.deletedIds).toEqual([session.id])
+    expect(result.purgedSystemWorkspaces).toEqual([{ id: session.id, path: systemPath }])
+    expect(await dbh.db.select().from(agentWorkspaceTable)).toEqual([])
+  })
+
   it('releases the detached system workspace when an expired trashed rebound session is purged', async () => {
     const userWorkspace = await createWorkspace('detached-expiry-target')
     const session = agentSessionService.create({

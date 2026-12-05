@@ -812,6 +812,7 @@ export class AgentLifecycleService extends BaseService {
           .cancelOwnedBy(agentSessionService.listIdsByWorkspace(workspaceId))
         const result = agentSessionService.deleteWorkspaceCascadeWithImpact(workspaceId)
         await this.finishDeletion(result.deletedIds, result.deliveryResults)
+        await this.removePurgedSystemWorkspaces(result.purgedSystemWorkspaces)
         return { deletedIds: result.deletedIds }
       },
       true
