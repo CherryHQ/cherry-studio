@@ -4,7 +4,8 @@ import {
   classifyErrorCategory,
   extractProviderRequestStatus,
   isProxyErrorMessage,
-  isQuotaErrorMessage
+  isQuotaErrorMessage,
+  parseInsufficientCreditMaxTokens
 } from '../errorCategory'
 
 describe('classifyErrorCategory unusable API responses', () => {
@@ -601,6 +602,16 @@ describe('credit-balance rejection classification', () => {
     const text = 'Too many requests to the credit balance endpoint; retry later'
     expect(classifyErrorCategory({ text, status: 429 })).toBe('rate_limit')
     expect(isQuotaErrorMessage(text)).toBe(false)
+  })
+
+  it('classifies an OpenRouter max_tokens reservation as quota and parses the budgets (#25536)', () => {
+    const text =
+      'This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 64571.'
+    expect(classifyErrorCategory({ text, status: 402 })).toBe('quota')
+    expect(classifyErrorCategory({ text })).toBe('quota')
+    expect(isQuotaErrorMessage(text)).toBe(true)
+    expect(parseInsufficientCreditMaxTokens(text)).toEqual({ requested: 65536, affordable: 64571 })
+    expect(parseInsufficientCreditMaxTokens('Payment Required')).toBeUndefined()
   })
 })
 

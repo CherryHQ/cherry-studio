@@ -14,7 +14,6 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { type AgentSessionMessageRecord, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
-import { getRetiredAgentSessionMigration } from '@data/services/retiredAgentRuntimeMigration'
 import { loggerService } from '@logger'
 import { type RuntimeForkCheckpoint, type RuntimeForkResult, RuntimeForkAnchorSchema } from '@main/ai/runtime/fork'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
@@ -23,7 +22,6 @@ import { isOutsidePath } from '@main/utils/file'
 import type { AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
 import { Sequencer } from '@shared/utils/async'
 
-import { ensureRetiredSessionHistory } from '../../runtime/pi/retiredSessionHistory'
 import { runtimeDriverRegistry } from '../../runtime/registry'
 import type { AgentSessionRuntimeDriver } from '../../runtime/types'
 import { isLiveRuntimeKind } from '../threadOwnership'
@@ -100,7 +98,6 @@ export class AgentSessionForkOperations {
     closeSource: () => Promise<void>,
     persist: (tx: DbOrTx, nativeSessionId: string, nativeContextId?: string, sourceBackendId?: string) => T
   ): Promise<T> {
-    await ensureRetiredSessionHistory(sessionId)
     const database = application.get('DbService')
     const source = database.withWriteTx((tx) =>
       agentSessionMessageService.readEditSnapshotTx(tx, sessionId, target.messageId)
@@ -258,9 +255,6 @@ export class AgentSessionForkOperations {
       if ([...this.pending.values()].some((operation) => operation.operationId === resources.operationId)) continue
       if ([...this.edits.values()].some((operation) => operation.operationId === resources.operationId)) continue
       if (this.hasPublishedResources(resources)) {
-        // Retire the journal before migration replaces its durable native token.
-        if (getRetiredAgentSessionMigration(application.get('DbService').getDb(), resources.targetSessionId))
-          await removeForkResources(resources.operationId)
         continue
       }
       try {
@@ -278,7 +272,6 @@ export class AgentSessionForkOperations {
     signal: AbortSignal
   ): Promise<string> {
     signal.throwIfAborted()
-    await ensureRetiredSessionHistory(sourceSessionId)
     const preliminary = agentSessionForkService.read(sourceSessionId, messageId)
     const selected = preliminary.messages.find((row) => row.id === messageId)!
     const agent = agentService.getAgent(preliminary.agent.id)

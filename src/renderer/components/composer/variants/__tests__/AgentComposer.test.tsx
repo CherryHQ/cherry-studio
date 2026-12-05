@@ -2788,7 +2788,6 @@ describe('AgentComposer', () => {
   )
 
   it.each([
-    { runtime: 'pi', cataloged: true },
     { runtime: 'pi-durable', cataloged: false },
     { runtime: 'pi-durable', cataloged: true },
     { runtime: 'local', cataloged: true }
@@ -2937,7 +2936,7 @@ describe('AgentComposer', () => {
     })
 
     it('localizes the Pi builtin fallback before the session catalog arrives', () => {
-      render(<AgentComposer {...props} resolvedAgent={{ ...createControlledAgent(), type: 'pi' }} />)
+      render(<AgentComposer {...props} resolvedAgent={{ ...createControlledAgent(), type: 'pi-durable' }} />)
 
       expect(mocks.surfaceProps?.agentSlashCommands).toContainEqual(
         expect.objectContaining({
@@ -2947,32 +2946,35 @@ describe('AgentComposer', () => {
       )
     })
 
-    it.each(['pi', 'claude-code'] as const)('localizes mapped %s builtins and keeps custom descriptions', (type) => {
-      const customCommands = [
-        { name: 'deploy', description: 'Deploy the app', argumentHint: '' },
-        { name: 'clear', description: 'Clear project files', argumentHint: '' },
-        { name: 'clear', description: 'Clear local build output', argumentHint: '', builtin: false }
-      ]
-      MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('session-1'), [
-        usage,
-        securityReview,
-        ...customCommands
-      ])
-      render(<AgentComposer {...props} resolvedAgent={{ ...createControlledAgent(), type }} />)
-
-      expect(mocks.surfaceProps?.agentSlashCommands).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ command: '/usage', description: '显示会话成本、套餐用量上限与活动统计' }),
-          expect.objectContaining({
-            command: '/security-review',
-            description: zhCn['chat.input.slash_commands.commands.security_review']
-          }),
-          ...customCommands.map(({ name, description }) =>
-            expect.objectContaining({ command: `/${name}`, description })
-          )
+    it.each(['pi-durable', 'claude-code'] as const)(
+      'localizes mapped %s builtins and keeps custom descriptions',
+      (type) => {
+        const customCommands = [
+          { name: 'deploy', description: 'Deploy the app', argumentHint: '' },
+          { name: 'clear', description: 'Clear project files', argumentHint: '' },
+          { name: 'clear', description: 'Clear local build output', argumentHint: '', builtin: false }
+        ]
+        MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('session-1'), [
+          usage,
+          securityReview,
+          ...customCommands
         ])
-      )
-    })
+        render(<AgentComposer {...props} resolvedAgent={{ ...createControlledAgent(), type }} />)
+
+        expect(mocks.surfaceProps?.agentSlashCommands).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ command: '/usage', description: '显示会话成本、套餐用量上限与活动统计' }),
+            expect.objectContaining({
+              command: '/security-review',
+              description: zhCn['chat.input.slash_commands.commands.security_review']
+            }),
+            ...customCommands.map(({ name, description }) =>
+              expect.objectContaining({ command: `/${name}`, description })
+            )
+          ])
+        )
+      }
+    )
 
     it.each(['local', undefined] as const)('keeps builtin catalog text when the runtime is %s', (type) => {
       MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('session-1'), [usage])

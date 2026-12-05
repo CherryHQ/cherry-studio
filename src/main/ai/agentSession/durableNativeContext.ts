@@ -1,4 +1,4 @@
-import { linkSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
+import { linkSync, lstatSync, mkdirSync, mkdtempSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
@@ -12,6 +12,8 @@ import type { AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { loggerService } from '@logger'
 import { unavailableNativeContext } from '@main/ai/runtime/types'
+import { removeDir } from '@main/utils/file'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const PRODUCT_CONTEXT_KIND = 'cherry.product-context'
 const DURABLE_STORAGE_ERROR_I18N_KEY = 'durable_storage_failed'
@@ -63,7 +65,6 @@ export async function createDurableBackend(backendId: string) {
   let operation = 'mkdir'
   let attempt: 'initial' | 'retry' = 'initial'
   let initialCollision: unknown
-  let cleanupError: unknown
   try {
     mkdirSync(dirname(path), { recursive: true })
     operation = 'staging'
@@ -128,27 +129,25 @@ export async function createDurableBackend(backendId: string) {
   } finally {
     if (staging) {
       try {
-        rmSync(staging, { recursive: true, force: true })
+        await removeDir(AbsoluteFilePathSchema.parse(staging))
       } catch (error) {
-        Object.assign(error as Error, { i18nKey: DURABLE_STORAGE_ERROR_I18N_KEY })
-        logger.error('Failed to clean up durable store staging', {
+        logger.warn('Failed to clean up durable store staging', {
           backendId,
           operation: 'cleanup',
           attempt,
           code: (error as NodeJS.ErrnoException).code,
           errno: (error as NodeJS.ErrnoException).errno,
           syscall: (error as NodeJS.ErrnoException).syscall,
+          stagingPath: staging,
           sourcePath: stagedPath,
           destinationPath: path,
           quarantinePath,
           error,
           initialCollision
         })
-        cleanupError = error
       }
     }
   }
-  if (cleanupError) throw cleanupError
   contexts.bindDurableStore(store.id)
   return contexts.durableStore(store.id)
 }
