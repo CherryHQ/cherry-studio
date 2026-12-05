@@ -28,6 +28,7 @@ const providerKeyMap = {
   'azure-openai': 'provider.azure-openai',
   baichuan: 'provider.baichuan',
   'baidu-cloud': 'provider.baidu-cloud',
+  brocoding: 'provider.brocoding',
   burncloud: 'provider.burncloud',
   cherryai: 'provider.cherryai',
   cherryin: 'provider.cherryin',
