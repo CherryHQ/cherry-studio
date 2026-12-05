@@ -119,10 +119,15 @@ async function hasDeletedQueueModel(
   const scope = { kind: 'conversation' as const, conversationId }
   const liveAddress = await storage.findDocument({ scope, kind: LiveDoc.definition.kind }, 'current', ctx)
   const live = liveAddress && (await storage.document(liveAddress.id, 'current', ctx))
+  if (live?.value.run) return false
   const failure = live?.value.runFailure
-  if (live?.value.run || !failure || typeof failure !== 'object' || Array.isArray(failure)) return false
-  if (failure.reason !== 'no_model' || typeof failure.taskId !== 'number') return false
-  const task = await storage.task(failure.taskId as TaskId, ctx)
+  const taskId =
+    live?.value.catalogFailureTaskId ??
+    (failure && typeof failure === 'object' && !Array.isArray(failure) && failure.reason === 'no_model'
+      ? failure.taskId
+      : undefined)
+  if (typeof taskId !== 'number') return false
+  const task = await storage.task(taskId as TaskId, ctx)
   if (
     task?.conversationId !== conversationId ||
     task.kind !== GenerationTask.definition.name ||

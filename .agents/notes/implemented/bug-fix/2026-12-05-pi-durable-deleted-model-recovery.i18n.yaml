@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-pi-durable-deleted-model-recovery.md
+2026-12-05-pi-durable-deleted-model-recovery.md: 412fca91d63d35f31f1272f61e60426d094a5e28
+2026-12-05-pi-durable-deleted-model-recovery.zh.md: aa77680fd6a4b5b05d1b2f2b07932dd3fe939316

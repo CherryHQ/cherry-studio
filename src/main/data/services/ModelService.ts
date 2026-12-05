@@ -52,7 +52,8 @@ import type {
   ModelCapability,
   RuntimeModelPricing,
   RuntimeParameterSupport,
-  RuntimeReasoning
+  RuntimeReasoning,
+  UniqueModelId
 } from '@shared/data/types/model'
 import { createUniqueModelId, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
 import { projectModelParameterSupport } from '@shared/utils/model'
@@ -890,6 +891,19 @@ class ModelService {
     if (!row) return null
 
     return this.enrichRowsFromRegistryTx(tx, [row.model])[0] ?? null
+  }
+
+  /** Check whether the stored model row exists independently of provider availability. */
+  hasCatalogRow(id: UniqueModelId): boolean {
+    return (
+      application
+        .get('DbService')
+        .getDb()
+        .select({ id: userModelTable.id })
+        .from(userModelTable)
+        .where(eq(userModelTable.id, id))
+        .get() !== undefined
+    )
   }
 
   /** Check model existence under an available provider. */

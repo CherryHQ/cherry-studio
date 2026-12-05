@@ -368,7 +368,7 @@ index cb9461c..d9121e5 100644
  }
  /**
   * Start a run for `inputs`, placed input submissions, whose first entry is `first` (`LiveRun.first`): a new generation
-@@ -1081,18 +1103,21 @@ async function appendAssistant(tx, conversationId, message) {
+@@ -1081,18 +1103,22 @@ async function appendAssistant(tx, conversationId, message) {
   */
  export async function startRun(tx, conversationId, live, run, options) {
      const { inputs, first } = run;
@@ -377,6 +377,7 @@ index cb9461c..d9121e5 100644
 +    const taskId = await createGeneration(tx, conversationId, undefined, { submissionIds: inputs });
 +    live.run = { id: taskId, taskId, inputs, turns: 0, ...(first === undefined ? {} : { first }) };
 +    for (const id of inputs) tx.bindSubmissionRun(id, taskId);
++    delete live.catalogFailureTaskId;
      if (options?.keepFailure !== true)
          delete live.runFailure;
  }
@@ -621,6 +622,14 @@ index e3b8d23..051a57c 100644
          };
          /** Provider-side deferred response being polled. */
          deferred?: {
+@@ -179,6 +184,7 @@ export type LiveState = {
+      * `afterFailedRun: "continue"` or after a reset, keeps it.
+      */
+     runFailure?: RunFailure;
++    catalogFailureTaskId?: TaskId;
+ };
+ export declare const LiveDoc: import("../types.ts").ConversationDocToken<LiveState>;
+ /**
 diff --git a/dist/harness/prompt.js b/dist/harness/prompt.js
 index d9433a8..fb0690c 100644
 --- a/dist/harness/prompt.js
@@ -706,7 +715,7 @@ index 64e6e6e..1da60cb 100644
      const { abortReason: _reason, restarts: _restarts, ...rest } = record;
      return { ...rest, abortRequested: true, ...(reason === undefined ? {} : { abortReason: reason }) };
  }
-@@ -2999,6 +3002,60 @@ function withState(record, state) {
+@@ -2999,6 +3002,61 @@ function withState(record, state) {
      const { memos: _memos, restarts: _restarts, ...rest } = record;
      return { ...rest, state };
  }
@@ -762,6 +771,7 @@ index 64e6e6e..1da60cb 100644
 +        await convertPartial(tx, live, conversationId);
 +        endRun(tx, live, expectedTaskId, { status: "unanswered", reason: "no_model", detail: message });
 +    }
++    live.catalogFailureTaskId = expectedTaskId;
 +    return true;
 +}
  /** Whether a definition can take the task at reservation: same version, or newer with a migration. */

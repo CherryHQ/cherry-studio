@@ -64,6 +64,7 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
@@ -1716,13 +1717,18 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
-  it.each([false, true])('recovers a deleted-model fork and its sibling (legacy input: %s)', async (legacy) => {
+  it.each(['model', 'legacy', 'provider'])('recovers a deleted-model fork and its sibling (%s)', async (deletion) => {
+    const legacy = deletion === 'legacy'
+    const deleteProvider = deletion === 'provider'
     sharedHosts()
     const primaryInput = input
-    const deleted = createUniqueModelId('test', 'removed-model')
+    const forkProviderId = deleteProvider ? 'fork-provider' : 'test'
+    if (deleteProvider)
+      dbh.db.insert(userProviderTable).values({ providerId: forkProviderId, name: 'Fork', orderKey: 'a1' }).run()
+    const deleted = createUniqueModelId(forkProviderId, 'removed-model')
     const removable = {
       id: deleted,
-      providerId: 'test',
+      providerId: forkProviderId,
       modelId: 'removed-model',
       name: 'Removable',
       capabilities: ['function-call'],
@@ -1876,6 +1882,7 @@ describe('desktop Pi Durable connection', () => {
           : storage.submissionByRequest(thread, forkUser.id, context)
       )
     const placed = await submission()
+    expect(placed?.status).toBe('placed')
     if (legacy) expect(placed?.requestId).toBeUndefined()
     const storedIndex = () =>
       stored(async (storage) => {
@@ -1903,34 +1910,51 @@ describe('desktop Pi Durable connection', () => {
     expect(queue.map((record) => [record?.requestId, record?.id])).toEqual(pairs)
     expect(queue.map((record) => record?.status)).toEqual(['queued', 'queued'])
 
-    const getByKey = modelService.getByKey.bind(modelService)
-    const failure = vi.spyOn(modelService, 'getByKey')
-    for (const error of [
-      DataApiErrorFactory.notFound('Provider', 'test'),
-      new Error('database temporarily unavailable')
-    ]) {
-      failure.mockImplementation((provider, id) => {
-        if (id === 'removed-model') throw error
-        return getByKey(provider, id)
+    if (deleteProvider) {
+      const catalogRow = () =>
+        dbh.db.select({ id: userModelTable.id }).from(userModelTable).where(eq(userModelTable.id, deleted)).get()
+      const { readDurableRequest } = await import('./durableRequest')
+      expect(await stored((storage) => readDurableRequest(storage, String(thread)))).toMatchObject({
+        modelId: deleted
       })
+      expect(catalogRow()).toEqual({ id: deleted })
+      dbh.db
+        .update(userProviderTable)
+        .set({ presetProviderId: 'github' })
+        .where(eq(userProviderTable.providerId, forkProviderId))
+        .run()
+      expect(() => modelService.getByKey(forkProviderId, removable.modelId)).toThrow(
+        DataApiErrorFactory.notFound('Provider', forkProviderId)
+      )
       await new PiDurableRuntimeDriver().recoverWork()
+      expect(catalogRow()).toEqual({ id: deleted })
       expect(await submission()).toEqual(placed)
       expect(messages.getSessionMessage(forkId, forkReply.id).status).toBe('pending')
       expect(contexts.durableStore(backend.id).needsRecoveryCheck).toBe(true)
+      dbh.db
+        .update(userProviderTable)
+        .set({ presetProviderId: null })
+        .where(eq(userProviderTable.providerId, forkProviderId))
+        .run()
+      providerService.delete(forkProviderId)
+      expect(catalogRow()).toBeUndefined()
+      const hasCatalogRow = modelService.hasCatalogRow.bind(modelService)
+      const readCatalog = vi.spyOn(modelService, 'hasCatalogRow').mockImplementation((id) => {
+        if (id === deleted) throw new Error('database temporarily unavailable')
+        return hasCatalogRow(id)
+      })
+      try {
+        await new PiDurableRuntimeDriver().recoverWork()
+      } finally {
+        readCatalog.mockRestore()
+      }
+      expect(await submission()).toEqual(placed)
+      expect(messages.getSessionMessage(forkId, forkReply.id).status).toBe('pending')
+      expect(contexts.durableStore(backend.id).needsRecoveryCheck).toBe(true)
+    } else {
+      modelService.delete(forkProviderId, removable.modelId)
     }
-    failure.mockRestore()
-    modelService.delete('test', 'removed-model')
-    let confirmedDeletion = false
-    const removedProvider = legacy
-      ? undefined
-      : vi.spyOn(modelService, 'getByKey').mockImplementation((provider, id) => {
-          if (provider === 'test' && id === 'removed-model') {
-            if (confirmedDeletion) throw DataApiErrorFactory.notFound('Provider', provider)
-            confirmedDeletion = true
-          }
-          return getByKey(provider, id)
-        })
-    const detail = "Model with id 'test/removed-model' not found"
+    const detail = `Model with id '${forkProviderId}/removed-model' not found`
     setScript([assistantReply('healthy sibling answer')])
     const requests = () => script.calls.map(({ model }) => [model.provider, model.id])
 
@@ -1977,16 +2001,6 @@ describe('desktop Pi Durable connection', () => {
       return service
     }
     const first = await startup()
-    await expect
-      .poll(() => messages.getSessionMessage(primaryInput.sessionId, primaryReply.id))
-      .toMatchObject({
-        status: 'success',
-        data: {
-          parts: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'healthy sibling answer' })])
-        }
-      })
-    expect(starts).toEqual([primaryReply.id])
-    expect(requests()).toEqual([[primaryInput.sessionId, modelId]])
     expect(contexts.context(forkContext.id).nativeThreadId).toBe(String(thread))
     expect(messages.replyTo(forkId, forkUser.id)?.id).toBe(forkReply.id)
     expect(await submission()).toMatchObject({
@@ -2010,6 +2024,16 @@ describe('desktop Pi Durable connection', () => {
     expect(await nativeQueue()).toEqual(queue)
     expect(await archivePending()).toBe(true)
     for (const id of queueIds) expect(messages.replyTo(forkId, id)).toBeUndefined()
+    await expect
+      .poll(() => messages.getSessionMessage(primaryInput.sessionId, primaryReply.id))
+      .toMatchObject({
+        status: 'success',
+        data: {
+          parts: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'healthy sibling answer' })])
+        }
+      })
+    expect(starts).toEqual([primaryReply.id])
+    expect(requests()).toEqual([[primaryInput.sessionId, modelId]])
     await first._doDestroy()
 
     if (legacy) {
@@ -2049,7 +2073,6 @@ describe('desktop Pi Durable connection', () => {
       pairs
     )
     await replacement.connection.close()
-    removedProvider?.mockRestore()
     expect(await archivePending()).toBeUndefined()
     const cache = application.get('CacheService')
     const key = AGENT_SESSION_FOLLOWUPS_CACHE_KEY(`agent-session:${forkId}`)

@@ -197,7 +197,10 @@ it.each([false, true])('settles a handed-over generation and keeps committed wor
     )
     const first = await conversation.submit({ type: 'input', content: 'start' }, context)
     await reached.promise
-    const followup = await conversation.submit({ type: 'input', content: 'next', whenBusy: 'followUp' }, context)
+    const followups = [
+      await conversation.submit({ type: 'input', content: 'next', whenBusy: 'followUp' }, context),
+      await conversation.submit({ type: 'input', content: 'later', whenBusy: 'followUp' }, context)
+    ]
     const { run } = (await harness.snapshot(LiveDoc, conversation.id, context))!
     expect(run!.taskId).not.toBe(run!.id)
     const history = (await conversation.entries({ order: 'ascending' }, 100, undefined, context)).items
@@ -208,8 +211,8 @@ it.each([false, true])('settles a handed-over generation and keeps committed wor
       expect(history.find(({ id }) => id === run!.yield?.answer)?.model).toEqual([
         expect.objectContaining({ content: [{ type: 'text', text: 'committed answer' }] })
       ])
-    const pending = await followup.status(context)
-    expect(pending.status).toBe('queued')
+    const pending = await Promise.all(followups.map((followup) => followup.status(context)))
+    expect(pending.map(({ status }) => status)).toEqual(['queued', 'queued'])
     const [child] = await harness.commit(async (tx) => (await tx.scanTasks({ kind: 'await-host' }, 10)).items, context)
     expect(child.owner).toBe(run!.taskId)
     await harness.close(context)
@@ -251,34 +254,87 @@ it.each([false, true])('settles a handed-over generation and keeps committed wor
           ? { status: 'done', answer: run!.yield!.answer }
           : { status: 'unanswered', reason: 'no_model', detail: cause.message }
       )
-      expect(await storage.submission(followup.id, context)).toEqual(pending)
       expect(
         (await storage.scanEntries({ conversationId: conversation.id, order: 'ascending' }, 100, undefined, context))
           .items
       ).toEqual(history)
-      if (!answered) {
-        const request = defineDoc({
-          kind: 'cherry.desktop-request',
-          version: 1,
-          scope: 'conversation',
-          history: 'latest',
-          fork: 'initial',
-          checkpointWhen: () => false,
-          initial: (): { request: { modelId: string } | null } => ({ request: null })
+      const request = defineDoc({
+        kind: 'cherry.desktop-request',
+        version: 1,
+        scope: 'conversation',
+        history: 'latest',
+        fork: 'initial',
+        checkpointWhen: () => false,
+        initial: (): { request: { modelId: string } | null } => ({ request: null })
+      })
+      await session.commit(async (tx) => {
+        ;(await tx.doc(request, conversation.id)).request = { modelId: cause.modelId }
+        const index = await tx.doc(recoveryIndex)
+        index.initialized = true
+        index.behavior[conversation.id] = true
+      }, context)
+      const reopened = await openNodeSqliteStorage(path)
+      try {
+        const root = String(conversation.id)
+        const submitted = await reopened.submission(first.id, context)
+        expect(submitted).toMatchObject(
+          answered
+            ? { status: 'done', answer: run!.yield!.answer }
+            : { status: 'unanswered', reason: 'no_model', detail: cause.message }
+        )
+        const scope = { kind: 'conversation' as const, conversationId: conversation.id }
+        const inbox = (await reopened.findDocument({ scope, kind: InboxDoc.definition.kind }, 'current', context))!
+        const queue = (await reopened.document(inbox.id, 'current', context))!.value as ReturnType<
+          typeof InboxDoc.definition.initial
+        >
+        expect(queue.items.map(({ id }) => id)).toEqual(followups.map(({ id }) => id))
+        expect(await Promise.all(queue.items.map(({ id }) => reopened.submission(id, context)))).toEqual(pending)
+        const checkedKeys: string[] = []
+        const unavailable = await readDurableWork(reopened, undefined, (key) => {
+          checkedKeys.push(key)
+          return key !== cause.modelId
         })
-        await session.commit(async (tx) => {
-          ;(await tx.doc(request, conversation.id)).request = { modelId: cause.modelId }
-          const index = await tx.doc(recoveryIndex)
-          index.initialized = true
-          index.behavior[conversation.id] = true
-          const inbox = await tx.doc(InboxDoc, conversation.id)
-          inbox.items = []
-          tx.settleSubmission(followup.id, { status: 'unanswered', reason: 'withdrawn' })
-        }, context)
-        expect((await readDurableWork(storage, undefined, () => false)).roots.size).toBe(0)
+        expect([...unavailable.roots.keys()]).not.toContain(root)
+        expect(unavailable.hasSuppressedWork).toBe(true)
+        expect(checkedKeys).toContain(cause.modelId)
+        expect([...(await readDurableWork(reopened, undefined, () => true)).roots.keys()]).toContain(root)
+        expect(await Promise.all(queue.items.map(({ id }) => reopened.submission(id, context)))).toEqual(pending)
+      } finally {
+        await reopened.close(context)
       }
+      if (!answered) {
+        await session.commit(async (tx) => {
+          delete (await tx.doc(LiveDoc, conversation.id)).catalogFailureTaskId
+        }, context)
+        const legacy = await readDurableWork(storage, undefined, (key) => key !== cause.modelId)
+        expect([...legacy.roots.keys()]).not.toContain(String(conversation.id))
+        expect(legacy.hasSuppressedWork).toBe(true)
+      }
+      await session.commit(async (tx) => {
+        const inbox = await tx.doc(InboxDoc, conversation.id)
+        inbox.items = []
+        for (const followup of followups)
+          tx.settleSubmission(followup.id, { status: 'unanswered', reason: 'withdrawn' })
+      }, context)
+      if (!answered) expect((await readDurableWork(storage, undefined, () => false)).roots.size).toBe(0)
     } finally {
       await session.close(context)
+    }
+    if (answered) {
+      faux.setResponses([fauxAssistantMessage('normal answer')])
+      const reopened = await Harness.open(
+        await openNodeSqliteStorage(path),
+        { models, registry: createRegistry() },
+        context
+      )
+      try {
+        const resumed = (await reopened.conversation(conversation.id, context))!
+        const next = await resumed.submit({ type: 'input', content: 'same saved model' }, context)
+        expect(await next.wait(context)).toMatchObject({ status: 'done' })
+        expect(await reopened.snapshot(LiveDoc, conversation.id, context)).not.toHaveProperty('catalogFailureTaskId')
+      } finally {
+        await reopened.close(context)
+      }
     }
   } finally {
     await harness.close(context)

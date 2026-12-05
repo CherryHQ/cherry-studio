@@ -17,7 +17,7 @@ import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCa
 import { matchesDurableContext, openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
 import { asDurableStoreId } from '@main/ai/agentSession/threadOwnership'
 import { mintVerifiedStorageReclaim, unlinkVerifiedStorage } from '@main/ai/runtime/verifiedStorageUnlink'
-import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
+import { DataApiErrorFactory, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import { SequencerByKey } from '@shared/utils/async'
@@ -172,33 +172,23 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       if (!(await matchesDurableContext(storage, conversationId, root.id, ctx)))
         throw new Error('Durable generation does not match its product context')
       const saved = await readDurableRequest(storage, String(conversationId))
-      if (!saved) continue
+      if (!saved || modelService.hasCatalogRow(saved.modelId)) continue
       const { providerId, modelId } = parseUniqueModelId(saved.modelId)
+      const detail = DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`).message
+      await DurableBackend.restoredInput(root, storage)
+      if (!canWrite()) break
+      const session = createSession(await openDurableStorage(store))
       try {
-        modelService.getByKey(providerId, modelId)
-        continue
-      } catch (error) {
-        if (!isDataApiResourceNotFoundError(error, 'Model') || error.details?.id !== `${providerId}/${modelId}`)
-          throw error
-        await DurableBackend.restoredInput(root, storage)
-        if (!canWrite()) break
-        const session = createSession(await openDurableStorage(store))
-        try {
-          if (
-            !canWrite() ||
-            !(await session.commit(
-              (tx) =>
-                settleMissingModelRun(tx, conversationId, run.taskId, {
-                  modelId: saved.modelId,
-                  message: error.message
-                }),
-              ctx
-            ))
-          )
-            continue
-        } finally {
-          await session.close(ctx)
-        }
+        if (
+          !canWrite() ||
+          !(await session.commit(
+            (tx) => settleMissingModelRun(tx, conversationId, run.taskId, { modelId: saved.modelId, message: detail }),
+            ctx
+          ))
+        )
+          continue
+      } finally {
+        await session.close(ctx)
       }
       settled = true
       const pending = messages.pendingReplyInputs({ sessionId: root.sessionId, contextId: root.id })
