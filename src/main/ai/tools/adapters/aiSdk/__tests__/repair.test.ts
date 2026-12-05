@@ -1,5 +1,6 @@
 import type { JSONSchema7, LanguageModelV3ToolCall } from '@ai-sdk/provider'
-import { InvalidToolInputError, jsonSchema, NoSuchToolError } from 'ai'
+import { generateText as sdkGenerateText, InvalidToolInputError, jsonSchema, NoSuchToolError } from 'ai'
+import { MockLanguageModelV3 } from 'ai/test'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -57,6 +58,7 @@ describe('createAiRepair', () => {
   beforeEach(() => {
     createExecutor.mockClear()
     generateText.mockReset()
+    createExecutor.mockReset().mockResolvedValue({ generateText })
   })
 
   it('asks ai-core generateText with Output.object and returns the structured repair', async () => {
@@ -66,6 +68,7 @@ describe('createAiRepair', () => {
 
     expect(repaired).not.toBeNull()
     expect(JSON.parse(repaired!.input)).toEqual({ query: 'hello world' })
+    expect(generateText).toHaveBeenCalledTimes(1)
     expect(createExecutor).toHaveBeenCalledWith('openai', { apiKey: 'test' }, undefined)
     const [params] = generateText.mock.calls[0]
     expect(params.model).toBe('gpt-4o-mini')
@@ -185,6 +188,50 @@ describe('createAiRepair', () => {
 
     expect(repaired).not.toBeNull()
     expect(JSON.parse(repaired!.input)).toEqual({ arguments: { query: 'hello world' } })
+  })
+
+  it('disables SDK retries so one bad tool call cannot multiply repair requests', async () => {
+    generateText.mockResolvedValue({ output: { query: 'hello world' } })
+
+    await callRepair(makeToolCall(KB_SEARCH_TOOL_NAME, { q: 'hello world' }))
+
+    expect(generateText.mock.calls[0][0].maxRetries).toBe(0)
+  })
+
+  it('makes only one model request when a repair response is schema-invalid', async () => {
+    const model = new MockLanguageModelV3({
+      doGenerate: {
+        content: [{ type: 'text', text: '{"query":42}' }],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: {
+          inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+          outputTokens: { total: 5, text: 5, reasoning: undefined }
+        },
+        warnings: []
+      }
+    })
+    generateText.mockImplementation((options, transform) =>
+      sdkGenerateText({ ...options, model: transform ? transform(model) : model })
+    )
+    const chatRepairContext = {
+      providerId: 'openai' as const,
+      providerSettings: { apiKey: 'test' },
+      modelId: 'gpt-4o-mini',
+      retryInvalidOutput: true
+    }
+    const repairWithRetry = createAiRepair(chatRepairContext)
+    const repaired = await repairWithRetry({
+      system: undefined,
+      messages: [],
+      toolCall: makeToolCall(KB_SEARCH_TOOL_NAME, { q: 'hello' }),
+      tools: { [KB_SEARCH_TOOL_NAME]: { inputSchema: querySchema } },
+      inputSchema: async () => z.toJSONSchema(querySchema) as never,
+      error: inputErr
+    })
+
+    expect(repaired).toBeNull()
+    expect(model.doGenerateCalls).toHaveLength(1)
+    expect(generateText).toHaveBeenCalledTimes(1)
   })
 
   it('returns null when generateText returns no structured output', async () => {

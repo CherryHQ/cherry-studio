@@ -190,10 +190,10 @@ see [Pi code mode](./agent-session-runtime.md#pi-code-mode).
   `experimental_repairToolCall`. When the model emits **malformed args**
   (`InvalidToolInputError`), repair first tries to normalize the input locally.
   A follow-up generation uses the same model and validates the result against
-  the tool's input schema. An invalid result from a normally completed
-  generation allows one additional attempt unless the Chat request sets
-  `maxRetries: 0`. Other failures, such as an unknown tool name, are returned
-  unrepaired.
+  the tool's input schema. A schema-invalid result is returned unrepaired,
+  regardless of the Chat request's retry setting. Other failures, such as an
+  unknown tool name, are also returned unrepaired. The follow-up call passes
+  `maxRetries: 0`, so one bad tool call cannot become more than one repair request.
 
 ## Where to read more
 
