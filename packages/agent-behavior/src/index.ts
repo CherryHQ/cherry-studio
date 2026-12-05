@@ -50,6 +50,7 @@ export type {
   HostSettingsSnapshot
 } from './core/hostFacts'
 export type { EncodedEntry, RawEntry } from './core/entryCodec'
+export { needsReopen } from './core/driver/lifecycle'
 export { decodeEntry, encodeEntry } from './core/entryCodec'
 export type {
   TurnInput,
@@ -58,14 +59,17 @@ export type {
   JobKind,
   JobSpec,
   SubagentView,
+  GoalStatus,
   BehaviorEvent,
   TxOp,
   Effect,
   Step
 } from './core/decisions'
 export type { Key } from './core/keys'
-export { nativeSummaryKey } from './core/keys'
+export { nativeSummaryKey, subagentMessageKey } from './core/keys'
+export { goalCommandDescriptor } from './core/goal/goalCommand'
 export { goalForRequest, turnOrigin } from './core/goal/goalHistory'
+export { projectGoalStatus } from './core/goal/goalStatus'
 export { delegationStatus, subagentViews, subagentResults } from './core/subagents/subagentLedger'
 export type { DelegationStatus, SubagentResults } from './core/subagents/subagentLedger'
 export { DEFAULT_MAX_BACKGROUND, FORK_PLACEHOLDER_RESULT, INTERRUPTED_CALL_RESULT } from './core/subagents/subagentText'
@@ -128,16 +132,3 @@ export type { IntentTool } from './orchestration/toolIntent'
 export type { Installation } from './orchestration/install'
 export type { Entries } from './orchestration/entries'
 export type { SubagentMessageReceipt } from './orchestration/tools/subagents'
-export { harnessContract } from './contract/cases'
-export type {
-  ContractCase,
-  ContractHarness,
-  ContractNeed,
-  OpenContractHarness,
-  ScriptedReply,
-  ScriptedToolCall
-} from './contract/harness'
-export { createFakeHarness } from './fake/fakeHarness'
-export type { FakeHarness, FakeHarnessOptions } from './fake/fakeHarness'
-export { createScriptedHost } from './fake/scriptedHost'
-export type { ScriptedHost, ScriptedHostOptions } from './fake/scriptedHost'

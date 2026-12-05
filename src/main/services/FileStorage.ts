@@ -18,6 +18,7 @@ import { writeFileSync } from 'fs'
 import { readFile } from 'fs/promises'
 import * as path from 'path'
 
+import { Mutex } from 'async-mutex'
 import type { OpenDialogOptions, OpenDialogReturnValue, SaveDialogOptions, SaveDialogReturnValue } from 'electron'
 import { BrowserWindow, dialog, shell } from 'electron'
 import { v4 as uuidv4 } from 'uuid'
@@ -30,10 +31,12 @@ import { validateNotesDirectory as validateNotesDirectoryPath } from '@main/serv
 import { getFileType } from '@main/utils/file'
 import { extractLegacyDocText } from '@main/utils/legacyDoc'
 import { checkName, getName, readTextFileWithAutoEncoding, sanitizeFilename } from '@main/utils/legacyFile'
+import { tryExtractLegacyXlsText } from '@main/utils/legacyXls'
 import type { FileMetadata } from '@shared/data/types/legacyFile'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 import { documentExts } from '@shared/utils/file'
+import { isMarkdownNote } from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('FileStorage')
 
@@ -48,6 +51,8 @@ function resolveSaveDialogParent(event: Electron.IpcMainInvokeEvent): Electron.B
 }
 
 class FileStorage {
+  private readonly noteImportWriteLock = new Mutex()
+
   // TODO(v2): Lazy getter is a workaround, not a fix.
   //
   // The real problem is that `FileStorage` is exported as a top-level
@@ -318,12 +323,14 @@ class FileStorage {
           // document read here; returning the promise would settle it outside.
           return await extractLegacyDocText(filePath)
         }
+        if (fileExtension === '.xls') {
+          const text = await tryExtractLegacyXlsText(await readFile(filePath))
+          if (text !== null) return text
+        }
 
         // Delayed loading: officeparser (and the pdf stack it drags in) stays out of the boot path.
         const { default: officeParser } = await import('officeparser')
-        const data = await officeParser.parseOfficeAsync(filePath, {
-          tempFilesLocation: this.tempDir
-        })
+        const data = await officeParser.parseOfficeAsync(filePath)
         return data
       } catch (error) {
         logger.error('Failed to read document file:', error as Error)
@@ -556,13 +563,7 @@ class FileStorage {
 
       const basePath = path.resolve(targetPath)
       await assertOutsideManagedStorageMutation(basePath)
-      const MARKDOWN_EXTS = ['.md', '.markdown']
-
-      // Filter markdown files
-      const markdownFiles = filePaths.filter((filePath) => {
-        const ext = path.extname(filePath).toLowerCase()
-        return MARKDOWN_EXTS.includes(ext)
-      })
+      const markdownFiles = filePaths.filter((filePath) => isMarkdownNote(path.basename(filePath)))
 
       const skippedFiles = filePaths.length - markdownFiles.length
 
@@ -572,7 +573,7 @@ class FileStorage {
 
       // Collect unique folders needed
       const foldersSet = new Set<string>()
-      const fileOperations: Array<{ sourcePath: string; targetPath: string }> = []
+      const fileOperations: Array<{ sourcePath: string; targetDir: string; name: string }> = []
       let failedFiles = 0
 
       for (const filePath of markdownFiles) {
@@ -601,16 +602,7 @@ class FileStorage {
           }
 
           // Determine final file name
-          const nameWithoutExt = fileName.endsWith('.md')
-            ? fileName.slice(0, -3)
-            : fileName.endsWith('.markdown')
-              ? fileName.slice(0, -9)
-              : fileName
-
-          const { safeName } = await this.fileNameGuard(_, targetDir, nameWithoutExt, true)
-          const finalPath = path.join(targetDir, safeName + '.md')
-
-          fileOperations.push({ sourcePath: filePath, targetPath: finalPath })
+          fileOperations.push({ sourcePath: filePath, targetDir, name: fileName.slice(0, fileName.lastIndexOf('.')) })
         } catch (error) {
           failedFiles += 1
           logger.error('Failed to prepare file operation:', error as Error, { filePath })
@@ -640,8 +632,10 @@ class FileStorage {
           batch.map(async (op) => {
             // Read from source and write to target in Main process
             const content = await fs.promises.readFile(op.sourcePath, 'utf-8')
-            await fs.promises.writeFile(op.targetPath, content, 'utf-8')
-            return true
+            await this.noteImportWriteLock.runExclusive(async () => {
+              const { safeName } = await this.fileNameGuard(_, op.targetDir, op.name, true)
+              await fs.promises.writeFile(path.join(op.targetDir, safeName + '.md'), content, { flag: 'wx' })
+            })
           })
         )
 
