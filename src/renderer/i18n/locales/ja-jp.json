@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "QRコードのスキャンを待っています...",
   "agent.channels.feishu.qrScanHint": "スマートフォンでFeishuを開き、QRコードをスキャンしてボットアプリを作成してください。",
   "agent.channels.feishu.qrTitle": "Feishu QR登録",
+  "agent.channels.feishu.replyInThreadHint": "有効にすると、グループメッセージへの返信はメインチャットではなく元のメッセージのスレッド内に投稿されます。スレッド内の追加の質問も同じスレッドで返信されます。",
+  "agent.channels.feishu.replyInThreadLabel": "グループでスレッド返信する",
   "agent.channels.feishu.setup": "接続方法",
   "agent.channels.feishu.setupManual": "手動で入力",
   "agent.channels.feishu.setupQr": "スキャンして登録",
