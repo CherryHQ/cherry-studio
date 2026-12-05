@@ -2611,7 +2611,13 @@ describe('remote agent access', () => {
       messageId: assistantId
     })
     const interaction = projection.interactions['approval-1']
-    expect(interaction).toMatchObject({ status: 'pending', executionId: receipt.executionId, toolCallId: 'call-1' })
+    expect(interaction).toMatchObject({
+      status: 'pending',
+      executionId: receipt.executionId,
+      toolCallId: 'call-1',
+      // the title stays a short operation label; raw arguments live only in the input resource
+      summary: 'read'
+    })
     expect(
       (await call('agent.interactions.get', { sessionId, interactionId: 'approval-1' })).interaction.input
     ).toEqual({ text: '{"path":"a.txt"}' })
@@ -2666,6 +2672,8 @@ describe('remote agent access', () => {
       interactionId: 'approval-1',
       status: 'approved',
       executionId: assistantId,
+      // the title stays a short operation label; raw arguments live only in the input resource
+      summary: 'read',
       input: { text: '{"path":"a.txt"}' }
     })
     expect((await call('agent.interactions.get', { sessionId, interactionId: 'approval-1' })).interaction).toEqual(
