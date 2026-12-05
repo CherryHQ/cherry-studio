@@ -56,7 +56,7 @@ Pi Durable、内建 Pi、Claude 和 Codex 的既有原生能力走同一组桌�
 
 | 记录 | 字段与归属 |
 | --- | --- |
-| `agent_provider` | 一份已配置的连接，保存 UUID、类型化的预设或自定义 ACP 启动目标、覆盖项和可选的账号引用。预设声明协议和静态能力。替换启动目标或原生配置档案时创建新的 provider ID。登录更新原 provider 上的账号和凭据。 |
+| `agent_provider` | 一份已配置的连接，保存 UUID、类型化的预设或自定义 ACP 启动目标、覆盖项和可选的账号引用。预设声明协议和静态能力。替换启动目标或原生配置档案时创建新的 provider ID。兼容的登录依据[连接授权 Spec](./2026-12-04-agent-provider-authorization.md)更新已有连接。 |
 | `agent_provider_binding` | 每个本机 Agent 一行，以 Agent ID 为主键，provider 外键带索引。保存启用状态、浏览器策略和模型选择。多个 Agent 可共用 provider 并独立选模。 |
 | `agent_runtime_backend` | 本机 backend 通过唯一且限制删除的外键关联 provider。[会话上下文](../../../../src/main/data/db/schemas/agentSessionContext.ts) 保存 backend 引用、原生线程 ID 和恢复需要的本机启动模型选择。 |
 
@@ -123,7 +123,7 @@ Agent 服务在同一事务中保存 Agent 和绑定，提交后发布类型化�
 - AC41 — 会话详情沿用现有上下文用量展示。打开详情或刷新时读取受支持的本机 Agent 订阅额度，显示原生窗口和余额。查询结果只显示在对应 Agent 的会话详情里。Cursor 使用当前 SDK 凭据，按原生计划展示独立额度池，并以只读方式访问 SDK 凭据。(verification: renderer and Electron)
 - AC42 — Muse 使用支持额度查询的原生版本。Kiro 通过只读接口查询当前登录账号的 Credits。MiniMax 仅为当前会话中使用官方 API Key 路由的模型查询 Token Plan。读取额度保持本机凭据和会话历史原样。(verification: unit and Electron)
 - AC43 — 新建和编辑本机 Agent 时，启动配置和账号保存在 provider 上，启用状态、浏览器策略和模型选择保存在绑定上。共用一个 provider 的两个 Agent 可以分别选择模型。(verification: unit and renderer)
-- AC44 — Agent 从 provider A 切到 B 后，已有上下文继续使用 A，新上下文使用 B。在 A 上登录不同账号时沿用 provider ID，并用新的登录尝试恢复原线程。接收输入时检查实际启动配置。确认原生线程丢失或无法恢复时，可在同一个 Cherry 会话通过新线程继续，参考历史仅附一次。启动失败时保留已有分支。(verification: unit and Electron)
+- AC44 — Agent 从 provider A 切到 B 后，已有上下文继续使用 A，新上下文使用 B。登录不同账号，或无法确认与已保存账号为同一账号时，创建新连接；下一回合在新连接上启动新的原生线程，并接收一次所选分支的参考历史，不恢复历史线程。[连接授权 Spec](./2026-12-04-agent-provider-authorization.md) 修订了这项账号切换行为。接收输入时检查实际启动配置。确认原生线程丢失或无法恢复时，可在同一个 Cherry 会话通过新线程继续，参考历史仅附一次。启动失败时保留已有分支。(verification: unit and Electron)
 - AC45 — 额度结果发布时，生效路由和账号或席位绑定必须匹配。变更凭据或账号会让在途结果失效。(verification: unit and Electron)
 - AC46 — 追加的结构迁移可在已有数据的 main 数据库执行。新建本机 Agent、配置账号和打开会话使用类型化记录作为存储契约。(verification: unit and Electron)
 
