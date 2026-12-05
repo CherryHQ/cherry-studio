@@ -3,7 +3,6 @@ import { useRef } from 'react'
 import { useCommandHandler } from '@renderer/hooks/command'
 
 import {
-  getResourceListOptionDomId,
   type ResourceListItemBase,
   useResourceListItemAccessors,
   useResourceListUiStore,
@@ -77,7 +76,7 @@ export function useResourceListPermanentDelete<T extends ResourceListItemBase>({
 
     // A present descendant id that misses the visible rows is no target. activeId applies only before that attribute exists.
     const item = domId
-      ? visibleItems.find((candidate) => getResourceListOptionDomId(accessors.getItemId(candidate)) === domId)
+      ? visibleItems.find((candidate) => accessors.getOptionDomId(accessors.getItemId(candidate)) === domId)
       : visibleItems.find((candidate) => accessors.getItemId(candidate) === snapshot.activeId)
     if (!item || (isItemEligibleRef.current && !isItemEligibleRef.current(item))) return null
     return item
