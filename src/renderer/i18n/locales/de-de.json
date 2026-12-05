@@ -1744,6 +1744,7 @@
   "error.diagnosis.parse": "Die KI hat eine ungültige Antwort zurückgegeben, bitte versuchen Sie es erneut oder wechseln Sie das Modell.",
   "error.diagnosis.payload": "Anfrageinhalt zu groß, bitte verringern Sie die Datei- oder Textgröße",
   "error.diagnosis.permission": "Der Anbieter hat diese Anfrage abgelehnt. Überprüfen Sie die Fehlerdetails, Ihren Account-Plan, die API-Schlüsselberechtigungen oder den Zugriff auf diese Ressource.",
+  "error.diagnosis.pi_durable_subagent_model": "Ein Subagenten-Modell ist in dieser Sitzung nicht verfügbar. Überprüfe es in den Einstellungen der Modellanbieter.",
   "error.diagnosis.prefill_memory": "Nicht genug Speicher für diese Anfrage. Kürzen Sie den Gesprächsverlauf oder verwenden Sie ein kleineres Modell.",
   "error.diagnosis.provider_unavailable": "Der Anbieter {{provider}} ist in dieser App nicht mehr vorhanden. Wählen Sie für diese Unterhaltung ein Modell eines anderen Anbieters.",
   "error.diagnosis.proxy": "Proxy- oder SSL-Zertifikatsfehler, überprüfen Sie die Proxy- und Netzwerkeinstellungen",

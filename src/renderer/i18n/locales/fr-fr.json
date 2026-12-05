@@ -1744,6 +1744,7 @@
   "error.diagnosis.parse": "L'IA a renvoyé une réponse invalide, veuillez réessayer ou changer de modèle",
   "error.diagnosis.payload": "Contenu de la requête trop volumineux, veuillez réduire la taille du fichier ou du texte",
   "error.diagnosis.permission": "Le fournisseur a refusé cette demande. Vérifiez les détails de l'erreur, votre plan de compte, les autorisations de clé API ou l'accès à cette ressource.",
+  "error.diagnosis.pi_durable_subagent_model": "Un modèle de sous-agent est indisponible dans cette session. Vérifiez-le dans les paramètres des fournisseurs de modèles.",
   "error.diagnosis.prefill_memory": "Mémoire insuffisante pour traiter cette requête. Raccourcissez la conversation ou utilisez un modèle plus petit.",
   "error.diagnosis.provider_unavailable": "Le fournisseur {{provider}} n’existe plus dans cette application. Choisissez un modèle d’un autre fournisseur pour cette conversation.",
   "error.diagnosis.proxy": "Erreur de proxy ou de certificat SSL, vérifiez les paramètres proxy et réseau",

@@ -1746,6 +1746,7 @@
   "error.diagnosis.parse": "AI vrátila neplatnou odpověď, zkuste to znovu nebo přepněte model",
   "error.diagnosis.payload": "Obsah požadavku je příliš velký, zmenšete soubor nebo text",
   "error.diagnosis.permission": "Poskytovatel tento požadavek odmítl. Zkontrolujte podrobnosti chyby, svůj tarif, oprávnění klíče API nebo přístup k tomuto zdroji",
+  "error.diagnosis.pi_durable_subagent_model": "Model podřízeného agenta není v této relaci dostupný. Zkontrolujte jej v nastavení poskytovatelů modelů.",
   "error.diagnosis.prefill_memory": "K zpracování tohoto požadavku není dostatek paměti. Zkraťte konverzaci nebo použijte menší model.",
   "error.diagnosis.provider_unavailable": "Poskytovatel {{provider}} už v této aplikaci neexistuje. V této konverzaci vyberte model od jiného poskytovatele.",
   "error.diagnosis.proxy": "Chyba proxy nebo certifikátu SSL, zkontrolujte nastavení proxy a sítě",
