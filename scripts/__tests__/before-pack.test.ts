@@ -83,6 +83,22 @@ describe('assertPrebuiltPackages', () => {
     expect(() => assertPrebuiltPackages(hostPlatform, arch)).not.toThrow()
   })
 
+  it('keeps the target DataChannel binding and rejects a missing target package', () => {
+    const targetName =
+      hostPlatform === 'linux'
+        ? '@node-datachannel/linux-x64-gnu'
+        : hostPlatform === 'win32'
+          ? '@node-datachannel/win32-x64-msvc'
+          : '@node-datachannel/darwin-x64'
+    const foreignName =
+      foreignPlatform === 'darwin' ? '@node-datachannel/darwin-x64' : '@node-datachannel/win32-x64-msvc'
+    const filters = getNativeModuleFilters(hostPlatform, 'x64')
+
+    expect(filters).not.toContain(`!**/node_modules/${targetName}/**`)
+    expect(filters).toContain(`!**/node_modules/${foreignName}/**`)
+    expect(() => assertPrebuiltPackages(foreignPlatform, 'x64')).toThrow(foreignName)
+  })
+
   it('reports the missing packages by name', () => {
     // Only the host OS's binaries are installed (supportedArchitectures.os is `current`),
     // so another platform stands in for an install that skipped an architecture.

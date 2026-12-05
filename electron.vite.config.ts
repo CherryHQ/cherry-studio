@@ -264,6 +264,7 @@ export default defineConfig({
         // preload requires explicit entry point configuration for multiple scripts
         input: {
           preload: resolve(__dirname, 'src/preload/preload.ts'),
+          databaseUpgrade: resolve(__dirname, 'src/preload/databaseUpgrade.ts'),
           simplest: resolve(__dirname, 'src/preload/simplest.ts'), // Minimal preload
           webview: resolve(__dirname, 'src/preload/webview.ts'), // Site `<webview>` guests
           miniAppBridge: resolve(__dirname, 'src/preload/miniAppBridge.ts'), // Local mini app guests (`window.cherry`)
@@ -365,6 +366,7 @@ export default defineConfig({
           selectionAction: resolve(__dirname, 'src/renderer/windows/selection/action/index.html'),
           selectionAgent: resolve(__dirname, 'src/renderer/windows/selection/agent/index.html'),
           selectionCapsule: resolve(__dirname, 'src/renderer/windows/selection/capsule/index.html'),
+          databaseUpgrade: resolve(__dirname, 'src/renderer/windows/databaseUpgrade/index.html'),
           legacyUpgrade: resolve(__dirname, 'src/renderer/windows/legacyUpgrade/index.html'),
           userDataRelocation: resolve(__dirname, 'src/renderer/windows/userDataRelocation/index.html'),
           subWindow: resolve(__dirname, 'src/renderer/windows/subWindow/index.html'),

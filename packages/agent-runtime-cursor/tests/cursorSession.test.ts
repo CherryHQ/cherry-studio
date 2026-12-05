@@ -4,6 +4,7 @@ import { Agent, Cursor, type AgentOptions } from '@cursor/sdk'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import {
+  completeCursorCompaction,
   cursorCommandCatalog,
   listCursorModels,
   openCursorSession,
@@ -16,6 +17,22 @@ const readShellEnv = async () => ({})
 const signal = new AbortController().signal
 
 afterEach(() => vi.restoreAllMocks())
+
+it.each([false, true])('keeps the completed Cursor summary only when fallback is %s', async (fallback) => {
+  const outcome = await completeCursorCompaction({
+    id: 'compact',
+    async *stream() {
+      yield { type: 'summary', agent_id: 'agent', run_id: 'compact', status: 'completed', fallback }
+    },
+    async wait() {
+      return { id: 'compact', status: 'finished', result: '## Continue from the retained plan' }
+    }
+  })
+  expect(outcome).toEqual({
+    status: 'confirmed',
+    value: fallback ? undefined : { summary: '## Continue from the retained plan' }
+  })
+})
 
 it('uses the workspace Skill when an enabled user directory contains the same name', async () => {
   const workspace = path.resolve('project')

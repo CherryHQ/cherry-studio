@@ -46,7 +46,8 @@ import {
   sha256,
   toSessionSummary,
   toMessageModel,
-  utf8
+  utf8,
+  wireToolName
 } from './agentQueries'
 import { toMessageUsage } from './agentUsage'
 import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
@@ -558,7 +559,7 @@ export class SessionJournal {
           executionId: execution.executionId,
           toolCallId: chunk.toolCallId,
           kind: 'tool-input',
-          toolName: chunk.toolName,
+          toolName: wireToolName(chunk.toolName),
           content: { text: '' },
           state: 'streaming'
         })
@@ -915,10 +916,11 @@ export class SessionJournal {
     if (text.length > INLINE_TEXT_LIMIT) this.pins.set(`${partId}:${revision}`, utf8(text))
     const content = contentOf(partId, revision, text)
     const executionId = this.execution?.executionId
+    const wireName = wireToolName(toolName)
     const part: AgentPart =
       kind === 'tool-input'
-        ? { partId, revision, executionId, toolCallId, kind, toolName, content, state: 'completed' }
-        : { partId, revision, executionId, toolCallId, kind, toolName, content, state }
+        ? { partId, revision, executionId, toolCallId, kind, toolName: wireName, content, state: 'completed' }
+        : { partId, revision, executionId, toolCallId, kind, toolName: wireName, content, state }
     const existing = this.projection.parts[partId]
     if (existing) this.append({ kind: 'part.replaced', payload: { messageId, baseRevision: existing.revision, part } })
     else this.createPart(messageId, part)

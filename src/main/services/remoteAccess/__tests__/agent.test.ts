@@ -2475,6 +2475,25 @@ describe('remote agent access', () => {
     expect(() => agentSessionService.getConversationById(sessionId)).toThrow()
   })
 
+  it('keeps the live journal readable when a runtime emits a long tool title', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const epoch = journal.epoch
+    const toolName = `Run ${'x'.repeat(8000)}`
+    emit({ type: 'tool-input-start', toolCallId: 'call', toolName }, 'answer')
+    emit({ type: 'tool-input-available', toolCallId: 'call', toolName, input: { command: 'pwd' } }, 'answer')
+    emit({ type: 'tool-output-available', toolCallId: 'call', output: '/workspace' }, 'answer')
+    expect(journal.epoch).toBe(epoch)
+    expect(journal.projection.parts['answer:tool:call:in']).toMatchObject({
+      toolName: 'Run ' + 'x'.repeat(252),
+      content: { text: '{"command":"pwd"}' }
+    })
+    expect(journal.projection.parts['answer:tool:call:out']).toMatchObject({
+      toolName: 'Run ' + 'x'.repeat(252),
+      content: { text: '"/workspace"' }
+    })
+  })
+
   it('flushes reasoning and tool input before changing parts or replacing input', async () => {
     const journal = hub.journal(sessionId)
     await journal.startRun('hi', 'agent-1', () => {})
