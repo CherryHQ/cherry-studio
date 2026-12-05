@@ -576,10 +576,21 @@ describe('projection and observation', () => {
     const baseline = (await collect(handle)).events[0] as ThreadSnapshot
     expect(baseline.messages[0].parts).toMatchObject([{ type: 'reasoning', text: 'think' }])
     expect(baseline.messages[2].parts).toMatchObject([
-      { type: 'dynamic-tool', state: 'output-available', input: { path: '/a' }, output: 'done' }
+      {
+        type: 'dynamic-tool',
+        state: 'output-available',
+        input: { path: '/a' },
+        output: { rawOutput: 'done', content: [{ type: 'diff', path: '/a', oldText: '', newText: 'new' }] }
+      }
     ])
     expect(baseline.messages[3].parts).toEqual([
-      { type: 'source-url', sourceId: 'file:///private', url: 'file:///private', title: 'reference' }
+      {
+        type: 'source-url',
+        sourceId: 'file:///private',
+        url: 'file:///private',
+        title: 'reference',
+        providerMetadata: { acp: { name: 'reference' } }
+      }
     ])
   })
 
@@ -847,7 +858,9 @@ describe('projection and observation', () => {
               type: 'resource_link',
               uri: 'https://example.com/spec',
               name: 'spec',
-              title: 'ACP Spec'
+              title: 'ACP Spec',
+              description: 'ACP specification',
+              mimeType: 'text/html'
             }
           })
           return { stopReason: 'end_turn' }
@@ -881,24 +894,46 @@ describe('projection and observation', () => {
       ])
 
       const baseline = (await collect(handle)).events[0] as ThreadSnapshot
+      expect(baseline.messages[0].parts).toEqual([
+        {
+          type: 'dynamic-tool',
+          toolCallId: 't1',
+          toolName: 'apply_edit',
+          state: 'output-available',
+          input: { path: '/b' },
+          output: {
+            rawOutput: 'ok',
+            content: [{ type: 'diff', path: '/a', oldText: 'old', newText: 'new' }]
+          }
+        }
+      ])
       expect(baseline.messages[1].parts).toEqual([
         {
           type: 'file',
           mediaType: 'text/markdown',
           filename: 'note.txt',
-          url: `data:text/markdown;base64,${Buffer.from('# Hello', 'utf8').toString('base64')}`
+          url: `data:text/markdown;base64,${Buffer.from('# Hello', 'utf8').toString('base64')}`,
+          providerMetadata: { acp: { uri: 'file:///docs/note.txt' } }
         },
         {
           type: 'file',
           mediaType: 'application/octet-stream',
           filename: 'blob.bin',
-          url: 'data:application/octet-stream;base64,AQID'
+          url: 'data:application/octet-stream;base64,AQID',
+          providerMetadata: { acp: { uri: 'file:///docs/blob.bin' } }
         },
         {
           type: 'source-url',
           sourceId: 'https://example.com/spec',
           url: 'https://example.com/spec',
-          title: 'ACP Spec'
+          title: 'ACP Spec',
+          providerMetadata: {
+            acp: {
+              name: 'spec',
+              description: 'ACP specification',
+              mimeType: 'text/html'
+            }
+          }
         }
       ])
     } finally {

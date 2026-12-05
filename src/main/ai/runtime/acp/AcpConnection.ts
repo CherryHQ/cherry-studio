@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import type { FinishReason } from 'ai'
+import type { DynamicToolUIPart, FinishReason } from 'ai'
 
 import {
   runtimeId,
@@ -73,7 +73,7 @@ import {
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
-import { LocalConnection } from '../LocalConnection'
+import { LocalConnection, type LocalSource } from '../LocalConnection'
 import { spawnLocalAgentStdio, stopLocalAgentProcess } from '../stdioProcess'
 import type {
   AgentRuntimeInput,
@@ -206,7 +206,9 @@ export class AcpConnection extends LocalConnection {
   private readonly approvedWrites: Array<{ path: string; content: string }> = []
   private readonly permissionGrants = createAcpSessionPermissionGrants()
   private readonly toolInputs = new Map<string, LocalAcpTool>()
+  private readonly lateTools = new Map<string, { part: number; source: LocalSource; tool: LocalAcpTool }>()
   private hasContextUsageReading = false
+  private contextUsageModel?: string
   private usageRevision = 0
   private gatewayContextWindow?: number
   private resumeTokenPublished = false
@@ -612,6 +614,11 @@ export class AcpConnection extends LocalConnection {
         const previousTool = this.toolInputs.get(id)
         const mergedTool = mergeAcpTool(previousTool, params.toolCall)
         const tool = this.applyToolContentTerminals(id, previousTool, mergedTool, params.toolCall.content ?? undefined)
+        if (this.active) {
+          // Merge permission toolCall once in receive order so mid-approval updates are not overwritten later.
+          this.toolInputs.set(id, tool)
+          if (knownTool || previousTool) this.publishTool(id, tool)
+        }
         const policyDecision =
           this.browserLease &&
           isHostBrowserControlAllowed(this.config) &&
@@ -694,15 +701,9 @@ export class AcpConnection extends LocalConnection {
           }
         }
         if (this.active && (knownTool || previousTool)) {
-          const latest = this.toolInputs.get(id)
-          const mergedLatest = latest && latest !== previousTool ? mergeAcpTool(latest, params.toolCall) : tool
-          const finalTool =
-            latest && latest !== previousTool
-              ? this.applyToolContentTerminals(id, latest, mergedLatest, params.toolCall.content ?? undefined)
-              : tool
-          this.toolInputs.set(id, finalTool)
-          this.publishTool(id, finalTool)
-        } else if (!autoSelected && !knownTool && this.active) {
+          const currentTool = this.toolInputs.get(id) ?? tool
+          this.publishTool(id, currentTool)
+        } else if (!autoSelected && !knownTool && this.active && this.toolInputs.get(id) === tool) {
           this.result(id, outcome)
         }
         return { outcome }
@@ -1190,10 +1191,14 @@ export class AcpConnection extends LocalConnection {
         ? getAcpLaunchPermission(this.localSessionInfo.hostPermission ?? this.localSessionInfo.mode, this.launchBypass)
         : undefined
     const thoughtOption = configOptions?.find((option) => option.role === 'reasoning')
-    const previousModel = this.localSessionInfo.activeModel?.id
     const model = this.session?.acp.model
     this.localSessionInfo.activeModel = model?.activeModel
-    if (previousModel !== undefined && model?.activeModel?.id !== previousModel && this.hasContextUsageReading) {
+    if (
+      this.contextUsageModel !== undefined &&
+      model?.activeModel?.id !== undefined &&
+      model.activeModel.id !== this.contextUsageModel
+    ) {
+      this.contextUsageModel = undefined
       this.hasContextUsageReading = false
       this.events.push({
         type: 'context-usage',
@@ -1295,6 +1300,15 @@ export class AcpConnection extends LocalConnection {
       if (!isLocalAgentPlaceholderTitle(title, () => this.config.presetId))
         this.events.push({ type: 'session-title', title })
     },
+    sessionInfo: (info) => {
+      if (info.title === null || info.updatedAt !== undefined) {
+        this.events.push({
+          type: 'session-info',
+          ...(info.title === null && { title: null }),
+          ...(info.updatedAt !== undefined && { updatedAt: info.updatedAt })
+        })
+      }
+    },
     options: (configOptions, modes) => this.readConfigOptions({ configOptions, modes }),
     commands: (commands) => this.publishCommands(commands),
     usage: ({ used, size, cost }) => {
@@ -1315,6 +1329,7 @@ export class AcpConnection extends LocalConnection {
             ? this.gatewayContextWindow
             : undefined
       this.hasContextUsageReading = true
+      this.contextUsageModel = model
       this.events.push({
         type: 'context-usage',
         result: {
@@ -1351,11 +1366,14 @@ export class AcpConnection extends LocalConnection {
       this.planPart = this.putData({ type: 'data-agent-plan', id: this.planId, data: { entries } }, this.planPart)
     },
     tool: (id, patch) => {
-      this.openCommandReply()
-      const owner = this.tools.get(id)?.name
-      if (owner === 'AskUserQuestion' || owner === 'ExitPlanMode') return
-      this.endContent()
-      const previous = this.toolInputs.get(id)
+      if (this.active) {
+        this.openCommandReply()
+        const owner = this.tools.get(id)?.name
+        if (owner === 'AskUserQuestion' || owner === 'ExitPlanMode') return
+        this.endContent()
+      }
+      const previous = this.toolInputs.get(id) ?? this.lateTools.get(id)?.tool
+      if (!this.active && !previous) return
       const tool = this.applyToolContentTerminals(id, previous, mergeAcpTool(previous, patch), patch.content)
       this.publishTool(id, tool)
     }
@@ -1402,9 +1420,7 @@ export class AcpConnection extends LocalConnection {
     }
   }
 
-  private publishTool(id: string, tool: LocalAcpTool) {
-    if (!this.active) return
-    this.toolInputs.set(id, tool)
+  private buildToolPart(id: string, tool: LocalAcpTool): DynamicToolUIPart {
     const identity = { type: 'dynamic-tool' as const, toolCallId: id, toolName: `ACP: ${tool.title}` }
     if (tool.status === 'completed' || tool.status === 'failed') {
       const { rawOutput, content, ...metadata } = tool
@@ -1433,19 +1449,30 @@ export class AcpConnection extends LocalConnection {
             ...(diffPaths?.length ? { diffPaths } : {})
           }
       const input = { localAcpTool }
-      this.publishToolPart(
-        tool.status === 'failed'
-          ? {
-              ...identity,
-              state: 'output-error',
-              input,
-              errorText: typeof output === 'string' ? output : JSON.stringify(output)
-            }
-          : { ...identity, state: 'output-available', input, output }
-      )
-    } else {
-      this.publishToolPart({ ...identity, state: 'input-available', input: { localAcpTool: tool } })
+      return tool.status === 'failed'
+        ? {
+            ...identity,
+            state: 'output-error',
+            input,
+            errorText: typeof output === 'string' ? output : JSON.stringify(output)
+          }
+        : { ...identity, state: 'output-available', input, output }
     }
+    return { ...identity, state: 'input-available', input: { localAcpTool: tool } }
+  }
+
+  private publishTool(id: string, tool: LocalAcpTool) {
+    if (this.active) {
+      this.toolInputs.set(id, tool)
+      if (tool.status === 'completed' || tool.status === 'failed') this.lateTools.delete(id)
+      this.publishToolPart(this.buildToolPart(id, tool))
+      return
+    }
+    if (tool.status !== 'completed' && tool.status !== 'failed') return
+    const late = this.lateTools.get(id)
+    if (!late) return
+    this.lateTools.delete(id)
+    this.editPart({ type: 'put', part: late.part, value: this.buildToolPart(id, tool) }, late.source)
   }
 
   private publishTerminal(terminalId: string, delta?: Pick<ToolTerminalDelta, 'append' | 'drop' | 'truncated'>) {
@@ -1550,6 +1577,7 @@ export class AcpConnection extends LocalConnection {
         : this.session.acp.executeCommand(draft))
       if (context) {
         this.hasContextUsageReading = true
+        this.contextUsageModel = model ?? ''
         this.events.push({ type: 'context-usage', result: { status: 'confirmed', value: context } })
       } else if (!this.hasContextUsageReading) {
         this.hasContextUsageReading = true
@@ -1648,6 +1676,8 @@ export class AcpConnection extends LocalConnection {
         }
         if (tool.status !== 'completed' && tool.status !== 'failed') {
           this.publishTool(id, { ...final, turnEnded: true })
+          const slot = this.tools.get(id)
+          if (slot) this.lateTools.set(id, { part: slot.part, source: slot.source, tool: final })
         } else if (final !== tool) this.publishTool(id, final)
       }
       this.toolInputs.clear()
@@ -1655,6 +1685,7 @@ export class AcpConnection extends LocalConnection {
     super.finish(acpError(error, this.process.stderr), finishReason, publish)
   }
   protected override dispose() {
+    this.lateTools.clear()
     void this.browserLease?.dispose().catch(() => {})
     this.browserLease = undefined
     void this.gatewayLease?.dispose()
