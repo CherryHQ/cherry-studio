@@ -160,7 +160,8 @@
         "defaultBinding": [
           "CommandOrControl",
           "P"
-        ]
+        ],
+        "when": "!agent.workspace.active"
       }
     },
     {
@@ -386,6 +387,19 @@
           "0"
         ],
         "editable": false
+      }
+    },
+    {
+      "id": "agent.workspace.quick_open",
+      "titleKey": "settings.shortcuts.quick_open_file",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "P"
+        ],
+        "when": "agent.workspace.active && !webview.focused"
       }
     },
     {
