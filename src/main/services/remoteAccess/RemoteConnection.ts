@@ -47,7 +47,11 @@ export class RemoteConnection {
     getEndpoints: () => Promise<{ desktopIdentity: string; endpoints: DirectEndpoint[]; relay?: RelayEndpoint | null }>,
     canUpgrade = false
   ) {
-    this.subscriptions = new AgentSubscriptions(hub, (notification) => this.send(notification))
+    this.subscriptions = new AgentSubscriptions(
+      hub,
+      (notification) => this.send(notification),
+      () => this.hasFreshToken()
+    )
     // The reply is queued on the write chain in a microtask; setImmediate runs after it, keeping events behind the response.
     this.disposeAgentMethods = registerAgentMethods(
       this.rpc,
@@ -237,6 +241,9 @@ export class RemoteConnection {
   }
   isAuthenticated(): boolean {
     return this.authentication !== undefined
+  }
+  hasFreshToken(): boolean {
+    return !this.authentication || this.authentication.expiresAt > Date.now()
   }
   send(value: unknown): Promise<void> {
     const write = this.writes.then(() => {

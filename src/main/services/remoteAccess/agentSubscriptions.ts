@@ -18,6 +18,7 @@ interface Subscription {
   phase: 'prepared' | 'active' | 'reset'
   cursorSeq: number
   lastSent: number
+  inFlightSeq?: number
   lastAck: number
   sent: Map<number, number>
   unackedBytes: number
@@ -33,7 +34,8 @@ export class AgentSubscriptions {
 
   constructor(
     private readonly hub: RemoteAgentHub,
-    private readonly send: (notification: unknown) => Promise<void>
+    private readonly send: (notification: unknown) => Promise<void>,
+    private readonly canDeliver: () => boolean = () => true
   ) {}
 
   subscribe(input: AgentParams<'agent.sessions.subscribe'>): AgentResult<'agent.sessions.subscribe'> {
@@ -188,7 +190,8 @@ export class AgentSubscriptions {
   sweep(): void {
     for (const subscription of this.subscriptions.values()) {
       if (subscription.phase === 'prepared' && subscription.expiresAt <= Date.now()) this.close(subscription.id)
-      else if (subscription.phase === 'active' && !this.intact(subscription)) this.reset(subscription, 'RESET_REQUIRED')
+      else if (subscription.phase === 'active' && !this.intact(subscription, true))
+        this.reset(subscription, 'RESET_REQUIRED')
     }
   }
 
@@ -208,8 +211,13 @@ export class AgentSubscriptions {
     return subscription
   }
 
-  private intact(subscription: Subscription): boolean {
-    const from = subscription.phase === 'active' ? subscription.lastSent : subscription.cursorSeq
+  private intact(subscription: Subscription, includeInFlight = false): boolean {
+    const from =
+      subscription.phase === 'active'
+        ? includeInFlight && subscription.inFlightSeq !== undefined
+          ? Math.max(subscription.lastSent, subscription.inFlightSeq)
+          : subscription.lastSent
+        : subscription.cursorSeq
     return subscription.journal.epoch === subscription.epoch && subscription.journal.firstRetainedSeq <= from + 1
   }
 
@@ -233,6 +241,7 @@ export class AgentSubscriptions {
 
   private async pump(subscription: Subscription): Promise<void> {
     while (subscription.phase === 'active' && subscription.unackedBytes < remoteLimits.unackedBytes) {
+      if (!this.canDeliver()) return
       if (!this.intact(subscription)) {
         this.reset(subscription, 'RESET_REQUIRED')
         return
@@ -247,7 +256,12 @@ export class AgentSubscriptions {
       }
       const bytes = Buffer.byteLength(JSON.stringify(params))
       const lastSeq = Number(events[events.length - 1].seq)
-      await this.send({ jsonrpc: '2.0', method: 'agent.events', params })
+      subscription.inFlightSeq = lastSeq
+      try {
+        await this.send({ jsonrpc: '2.0', method: 'agent.events', params })
+      } finally {
+        subscription.inFlightSeq = undefined
+      }
       if (subscription.phase !== 'active') return
       subscription.lastSent = lastSeq
       subscription.sent.set(lastSeq, bytes)

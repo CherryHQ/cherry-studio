@@ -282,7 +282,7 @@ describe('remote agent reliability regressions', () => {
     vi.useRealTimers()
   })
 
-  it('delivers TOKEN_EXPIRED RPC replies and live events during refreshGraceMs, then enforces revocation and hard expiry', async () => {
+  it('delivers TOKEN_EXPIRED RPC replies and pauses domain events during refreshGraceMs, then resumes on refresh and enforces revocation/expiry', async () => {
     const subscribed = await call('agent.sessions.subscribe', { sessionId })
     let projection = (await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)).projection
     await call('agent.subscriptions.activate', {
@@ -313,21 +313,16 @@ describe('remote agent reliability regressions', () => {
       await expect(connection.send(errorResponse)).resolves.toBeUndefined()
       expect(notifications.pop()).toEqual(errorResponse)
 
-      // Live streaming deltas continue delivering cleanly during the grace window.
+      // Domain delivery pauses during the grace window (per remote-agent-access spec) without advancing lastSent.
       emit({ type: 'text-delta', id: 't1', delta: 'grace-window text' }, anchor)
       await settleDeltas()
-      const graceBatches = notifications.splice(0) as Array<{ method: string; params: AgentEventBatch }>
-      expect(graceBatches.length).toBeGreaterThan(0)
-      for (const batch of graceBatches) {
-        const applied = applyAgentEvents(projection, batch.params, {}, integrity)
-        if (!applied.ok) throw new Error(applied.reason)
-        projection = applied.projection
-      }
-      expect(projection.parts[`${anchor}:text:t1`]).toMatchObject({ content: { text: 'grace-window text' } })
+      expect(notifications).toHaveLength(0)
 
-      // Refresh succeeds within grace window and extends authorization.
+      // Refresh succeeds within grace window, extends authorization, and resumes buffered domain delivery immediately.
       const refreshed = await call('connection.refresh', {})
       expect(refreshed.accessToken).toEqual(expect.any(String))
+      projection = await drain(projection)
+      expect(projection.parts[`${anchor}:text:t1`]).toMatchObject({ content: { text: 'grace-window text' } })
       await expect(call('agent.sessions.get', { sessionId })).resolves.toMatchObject({ session: { sessionId } })
 
       // Past expiresAt + refreshGraceMs, connection.send() rejects with TOKEN_EXPIRED.
@@ -380,12 +375,16 @@ describe('remote agent reliability regressions', () => {
     // Failed batch must NOT have been delivered or skipped.
     expect(notifications).toHaveLength(0)
 
-    // Refreshing the connection (or receiving another event) resumes from the exact unsent seq without gaps.
+    // Refreshing the connection resumes from the exact unsent seq without needing another event.
     await call('connection.refresh', {})
+    projection = await drain(projection)
+    expect(Number(projection.cursor.seq)).toBeGreaterThan(seqBeforeDrop)
+    expect(projection.parts[`${anchor}:text:t1`]).toMatchObject({
+      content: { text: 'first-batch ' }
+    })
+
     emit({ type: 'text-delta', id: 't1', delta: 'second-batch' }, anchor)
     projection = await drain(projection)
-
-    expect(Number(projection.cursor.seq)).toBeGreaterThan(seqBeforeDrop)
     expect(projection.parts[`${anchor}:text:t1`]).toMatchObject({
       content: { text: 'first-batch second-batch' }
     })
@@ -456,6 +455,17 @@ describe('remote agent reliability regressions', () => {
       expectedIdleRevision: projection.session.idleRevision
     })
     expect(nextSend).toMatchObject({ status: 'applied', executionId: expect.any(String) })
+
+    // Case 4: Live stream disappears WITHOUT invoking any terminal callback (listener.current stays true).
+    fake.streams.delete(topicId)
+    journal.poll()
+    expect(journal.activeExecutionId).toBeUndefined()
+    projection = await drain(projection)
+    expect(projection.executions[nextSend.executionId!]).toMatchObject({
+      status: 'interrupted',
+      durable: false
+    })
+    expect(projection.session.idleRevision).toBeDefined()
   })
 
   it('coalesces rapid Local Agent part-append deltas and flushes cleanly before part-finish and tool calls', async () => {
@@ -512,6 +522,8 @@ describe('remote agent reliability regressions', () => {
       subscriptionId: subscribed.subscriptionId,
       appliedCursor: installed.cursor
     })
+    // Wait for afterReply(setImmediate) to clear subscription.checkpoint before reading content.
+    await new Promise((resolve) => setImmediate(resolve))
 
     // Force full replay eviction while the turn is still live.
     journal.trimReplay(0)
@@ -852,6 +864,73 @@ describe('remote agent reliability regressions', () => {
 
     projection = await drain(projection)
     expect(Number(projection.session.historyRevision)).toBeGreaterThan(Number(beforeRevision))
+  })
+
+  it('rejects approved undelivered persisted question cards honestly so answers are never silently dropped', async () => {
+    const anchor = randomUUID()
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: {
+        id: anchor,
+        role: 'assistant',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolCallId: 'call-abandoned-question',
+              toolName: 'AskUserQuestion',
+              input: {
+                questions: [
+                  {
+                    question: 'Which environment?',
+                    header: 'Env',
+                    options: [{ label: 'Staging', description: 'Staging env' }],
+                    multiSelect: false
+                  }
+                ]
+              },
+              state: 'approval-requested',
+              approval: { id: 'abandoned-question' }
+            }
+          ]
+        }
+      }
+    })
+    const { interaction } = await call('agent.interactions.get', { sessionId, interactionId: 'abandoned-question' })
+    expect(interaction.kind).toBe('question')
+    expect(interaction.status).toBe('pending')
+
+    await tick()
+    fake.runtime.respondToolApproval.mockImplementationOnce((approvalId, decision, anchorId, topicId) => {
+      expect(topicId).toBe(`agent-session:${sessionId}`)
+      const payload = decision as { approved: boolean; updatedInput?: Record<string, unknown> }
+      agentSessionMessageService.applyToolApprovalDecision(
+        sessionId,
+        anchorId!,
+        { approvalId, approved: payload.approved, updatedInput: payload.updatedInput },
+        'undelivered'
+      )
+      return { ok: false, reason: 'undelivered' }
+    })
+
+    const receipt = await call('agent.interactions.respond', {
+      commandId: randomUUID(),
+      sessionId,
+      interactionId: 'abandoned-question',
+      expectedRevision: interaction.revision,
+      expectedExecutionId: interaction.executionId,
+      inputDigest: interaction.inputDigest,
+      response: { kind: 'answer', answers: { 'Which environment?': 'Staging' } }
+    })
+    expect(receipt).toMatchObject({
+      status: 'rejected',
+      error: { reason: 'NOT_FOUND' }
+    })
+    const listed = await call('agent.interactions.list', { sessionId })
+    expect(listed.items.find((item) => item.interactionId === 'abandoned-question')).toMatchObject({
+      status: 'approved'
+    })
   })
 
   it('inlines medium persisted history parts up to PERSISTED_INLINE_TEXT_LIMIT while safely externalizing oversized or escaped payloads', async () => {

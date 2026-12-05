@@ -285,18 +285,19 @@ export class SessionJournal {
   poll(): void {
     const manager = application.get('AiStreamManager')
     this.evict()
-    if (this.starting || this.listener?.current) return
+    if (this.starting) return
     if (!manager.hasLiveStream(this.topicId)) {
       if (
         this.execution &&
         this.listener &&
-        !this.listener.current &&
         !application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
       ) {
+        this.listener.dispose()
         this.abandonExecution(this.execution.executionId, new Error('Live stream ended without terminal event'))
       }
       return
     }
+    if (this.listener?.current) return
     const listener = new RemoteAgentListener(this, randomUUID())
     this.listener = listener
     let attached = false
@@ -1010,15 +1011,13 @@ export class SessionJournal {
     const text = textOf(part)
     if (!part || text === undefined || !('state' in part) || part.state !== 'streaming') return
     const bytes = utf8(text)
-    const revision = this.next()
-    if (text.length > INLINE_TEXT_LIMIT) this.pins.set(`${partId}:${revision}`, bytes)
     this.append({
       kind: 'part.completed',
       payload: {
         messageId,
         partId,
         baseRevision: part.revision,
-        revision,
+        revision: this.next(),
         byteLength: String(bytes.length),
         sha256: sha256(bytes)
       }
@@ -1051,13 +1050,7 @@ export class SessionJournal {
     const event: AgentEvent = { ...pending, seq: String(this.seq + 1) }
     const part = pending.kind === 'part.created' || pending.kind === 'part.replaced' ? pending.payload.part : undefined
     const ref = part && part.kind !== 'file' && 'ref' in part.content ? part.content.ref : undefined
-    const completedKey =
-      pending.kind === 'part.completed' ? `${pending.payload.partId}:${pending.payload.revision}` : undefined
-    const key = ref
-      ? `${ref.contentId}:${ref.revision}`
-      : completedKey && this.pins.has(completedKey)
-        ? completedKey
-        : undefined
+    const key = ref ? `${ref.contentId}:${ref.revision}` : undefined
     const bytes = key ? this.pins.get(key) : undefined
     const reason = this.writeEvent(event, ref && key && bytes ? { [key]: bytes } : {})
     if (reason) {

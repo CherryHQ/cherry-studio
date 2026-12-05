@@ -349,6 +349,13 @@ export function registerAgentMethods(
       if (!settled.ok && settled.reason !== 'undelivered') {
         return { status: 'rejected', error: { reason: 'NOT_FOUND', message: 'Interaction is no longer pending' } }
       }
+      if (!settled.ok && settled.reason === 'undelivered' && interaction.kind === 'question' && decision.approved) {
+        if (!journal.liveInteraction(params.interactionId)) journal.publishSession()
+        return {
+          status: 'rejected',
+          error: { reason: 'NOT_FOUND', message: 'The session stopped before receiving your answer' }
+        }
+      }
       const appliedApproval = decision.approved && (!settled.ok || settled.approved !== false)
       journal.markInteraction(params.interactionId, appliedApproval ? 'approved' : 'denied')
       if (!journal.liveInteraction(params.interactionId)) journal.publishSession()
