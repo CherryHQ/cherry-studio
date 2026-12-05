@@ -28,7 +28,7 @@ import {
   type SheetDataAccessor,
   type SheetLayoutAccessor
 } from './chartXmlParser'
-import { createFormulaEvaluator, type EvalContext, type FormulaCellRef } from './formulaEvaluator'
+import { createFormulaEvaluator, type EvalContext, type FormulaCellRef, workbookFormulaError } from './formulaEvaluator'
 import { dateToExcelSerial, formatCellValue } from './numberFormat'
 import { parseTheme, resolveColor, type ResolvedTheme } from './themeResolver'
 
@@ -688,8 +688,7 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
 
           if (result !== undefined) {
             const errorStr = errorResultToString(result)
-            if (errorStr !== undefined)
-              formulaErrors.set(`${sheetKey}!${key}`, new FormulaParser.FormulaError(errorStr))
+            if (errorStr !== undefined) formulaErrors.set(`${sheetKey}!${key}`, workbookFormulaError(errorStr))
             const dateResult = result instanceof Date ? result : null
             const rawResult: string | number | boolean | null =
               errorStr !== undefined
@@ -728,7 +727,7 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         }
 
         if (isErrorValue(value)) {
-          formulaErrors.set(`${sheetKey}!${key}`, new FormulaParser.FormulaError(value.error))
+          formulaErrors.set(`${sheetKey}!${key}`, workbookFormulaError(value.error))
           cellModel.raw = value.error
           cellModel.text = value.error
           cells[key] = cellModel

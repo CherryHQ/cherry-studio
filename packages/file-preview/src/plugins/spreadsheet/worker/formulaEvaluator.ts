@@ -9,9 +9,7 @@
  *   callbacks are wrapped as FormulaError('#ERROR!', ...) and thrown instead of returning #NAME?.
  *   Therefore unknown function -> unevaluated is covered by the fallback rule that any parse() throw is unevaluated;
  *   it does not depend on the thrown object's error code.
- * - The boundary between throwing and legitimate returned error codes matches the semantics in doc 03 section 2.
- *   #NAME? may come from either a returned value or a wrapped throw in the library; both are classified as
- *   unevaluated here, matching the documented result.
+ * - A workbook can also store #NAME? as a known cell value. Preserve it through references so IFERROR can handle it.
  */
 import type { FormulaErrorClass, ParserCellRef, ParserRangeRef } from 'fast-formula-parser'
 import FormulaParser from 'fast-formula-parser'
@@ -50,10 +48,14 @@ const MAX_RANGE_CELLS = 100_000
 /** In-loop deadline check interval for onRange, in cells. */
 const RANGE_DEADLINE_CHECK_INTERVAL = 1024
 
-/** Legitimate Excel error codes returned by parse() that mean unsupported/unresolvable, not a valid result. */
-const UNEVALUATED_ERROR_CODES = new Set(['#NAME?'])
+// The parser interns errors constructed with just a code. A message gives stored #NAME? its own identity.
+const STORED_NAME_ERROR = new FormulaParser.FormulaError('#NAME?', 'Stored workbook error')
 
 const UNEVALUATED_OUTCOME: EvalOutcome = { state: 'unevaluated' }
+
+export function workbookFormulaError(code: string): FormulaErrorClass {
+  return code === STORED_NAME_ERROR.error ? STORED_NAME_ERROR : new FormulaParser.FormulaError(code)
+}
 
 function makeKey(ref: FormulaCellRef): string {
   return `${ref.sheet}!${ref.row}:${ref.col}`
@@ -133,7 +135,7 @@ export function createFormulaEvaluator(ctx: EvalContext, budgetMs: number): Form
 
   function classifyParseResult(result: unknown): EvalOutcome {
     if (result instanceof FormulaParser.FormulaError) {
-      if (UNEVALUATED_ERROR_CODES.has(result.error)) {
+      if (result.error === STORED_NAME_ERROR.error && result !== STORED_NAME_ERROR) {
         return UNEVALUATED_OUTCOME
       }
       return { state: 'evaluated', value: result }

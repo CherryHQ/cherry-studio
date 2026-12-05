@@ -41,6 +41,27 @@ describe('parseWorkbook — sheets, values, hidden', () => {
     expect(cells['1:3'].raw).toBe(7)
   })
 
+  it('preserves stored #NAME? errors through references and leaves unresolved names unevaluated', async () => {
+    const wb = new ExcelJS.Workbook()
+    const sheet = wb.addWorksheet('Report')
+    sheet.getCell('A1').value = { error: '#NAME?' }
+    sheet.getCell('A2').value = { formula: 'MissingName', result: { error: '#NAME?' } }
+    sheet.getCell('A3').value = { formula: 'MissingName' }
+    for (const row of [1, 2, 3]) {
+      sheet.getCell(`B${row}`).value = { formula: `A${row}` }
+      sheet.getCell(`C${row}`).value = { formula: `IFERROR(B${row},0)` }
+    }
+
+    const { sheets } = await parseWorkbook(await toArrayBuffer(wb), 'names.xlsx')
+    const { cells } = sheets[0]
+    for (const row of [1, 2]) {
+      expect(cells[`${row}:2`]).toMatchObject({ text: '#NAME?', formulaState: 'evaluated' })
+      expect(cells[`${row}:3`]).toMatchObject({ raw: 0, formulaState: 'evaluated' })
+    }
+    expect(cells['3:1']).toMatchObject({ text: '=MissingName', formulaState: 'unevaluated' })
+    expect(cells['3:3']).toMatchObject({ text: '=IFERROR(B3,0)', formulaState: 'unevaluated' })
+  })
+
   beforeAll(async () => {
     const wb = new ExcelJS.Workbook()
 
