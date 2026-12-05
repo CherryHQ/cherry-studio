@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.5.7
+
+### Patch Changes
+
+- [#26399](https://github.com/CherryHQ/cherry-studio/pull/26399) [`9a1031e`](https://github.com/CherryHQ/cherry-studio/commit/9a1031e55bb1006c4e56536cc472e3d699e3b43b) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Preserve Excel errors when spreadsheet formulas reference other cells, so functions such as IFERROR return the correct fallback.
+
 ## 0.5.6
 
 ### Patch Changes
