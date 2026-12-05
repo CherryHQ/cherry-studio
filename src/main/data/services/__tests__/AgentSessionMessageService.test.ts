@@ -2602,6 +2602,54 @@ describe('AgentSessionMessageService', () => {
       })
     })
 
+    it('denies retry for a restored legacy session-deletion interruption without pre-admission proof', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      agentSessionMessageService.transitionSessionDelivery('target', request.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: 'assistant-turn'
+      })
+
+      agentSessionService.delete('target')
+      // Simulate a row persisted before admittedBeforeFailure existed: the
+      // interruption may have happened after admission, so provenance is gone.
+      const [stored] = await dbh.db
+        .select({ delivery: agentSessionMessageTable.delivery })
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.id, request.id))
+      const legacyDelivery = { ...stored.delivery! }
+      delete legacyDelivery.admittedBeforeFailure
+      await dbh.db
+        .update(agentSessionMessageTable)
+        .set({ delivery: legacyDelivery })
+        .where(eq(agentSessionMessageTable.id, request.id))
+
+      agentSessionService.restore('target')
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed',
+        outcome: 'interrupted',
+        error: { code: 'TARGET_SESSION_DELETED' }
+      })
+      expect(
+        'admittedBeforeFailure' in (agentSessionMessageService.getSessionMessage('target', request.id).delivery ?? {})
+      ).toBe(false)
+      // Without proof the failure predates admission, retry must not requeue
+      // the already-admitted input once the target is back.
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed'
+      })
+    })
+
     it('interrupts an active completion before deleting its Agent while retaining the target Session', async () => {
       await seedAgent('agent-a', 'Agent A')
       await seedAgent('agent-b', 'Agent B')
@@ -2650,6 +2698,51 @@ describe('AgentSessionMessageService', () => {
         admittedBeforeFailure: true
       })
       expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+    })
+
+    it('denies retry for a restored legacy agent-deletion interruption without pre-admission proof', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      agentSessionMessageService.transitionSessionDelivery('target', request.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: 'assistant-turn'
+      })
+
+      agentService.deleteAgent('agent-b', { deleteSessions: false })
+      // Simulate a row persisted before admittedBeforeFailure existed: the
+      // interruption may have happened after admission, so provenance is gone.
+      const [stored] = await dbh.db
+        .select({ delivery: agentSessionMessageTable.delivery })
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.id, request.id))
+      const legacyDelivery = { ...stored.delivery! }
+      delete legacyDelivery.admittedBeforeFailure
+      await dbh.db
+        .update(agentSessionMessageTable)
+        .set({ delivery: legacyDelivery })
+        .where(eq(agentSessionMessageTable.id, request.id))
+
+      agentService.restoreAgent('agent-b')
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed',
+        outcome: 'interrupted',
+        error: { code: 'TARGET_AGENT_DELETED' }
+      })
+      // Without proof the failure predates admission, retry must not requeue
+      // the already-admitted input once the agent is back.
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed'
+      })
     })
 
     it('does not write an interruption result to a trashed caller when retaining a deleted Agent Session', async () => {

@@ -49,8 +49,9 @@ export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   /**
    * Set when the failure was recorded after the request had already been
    * admitted by the runtime. Retrying such a row would run the input twice,
-   * so the service refuses it. Absent for pre-admission failures, which stay
-   * eligible for retry.
+   * so the service refuses it. Explicit `false` marks a proven pre-admission
+   * failure, which stays eligible for retry. Rows persisted before this flag
+   * existed carry no provenance: see `hasPreAdmissionFailureProof`.
    */
   admittedBeforeFailure: z.boolean().optional(),
   statusAt: z.iso.datetime()
@@ -109,6 +110,37 @@ export const NON_RETRYABLE_DELIVERY_ERROR_CODES = [
 export function isDeliveryErrorRetryable(code: string | null | undefined): boolean {
   if (!code) return true
   return !(NON_RETRYABLE_DELIVERY_ERROR_CODES as readonly string[]).includes(code)
+}
+
+/**
+ * Interruption codes the service can record on either side of admission:
+ * deleting a target Session/Agent (while retaining the row) interrupts both
+ * queued and already-running requests. Rows persisted before
+ * `admittedBeforeFailure` existed therefore carry no proof either way.
+ */
+export const DELIVERY_ERROR_CODES_REQUIRING_PRE_ADMISSION_PROOF = [
+  'TARGET_SESSION_DELETED',
+  'TARGET_AGENT_DELETED'
+] as const
+
+/**
+ * Whether a failed delivery carries proof it never ran past admission, so a
+ * retry cannot execute the input twice. New rows record `admittedBeforeFailure`
+ * explicitly; legacy rows without provenance only carry implicit proof when
+ * their error code can solely occur before admission.
+ */
+export function hasPreAdmissionFailureProof(
+  delivery?: {
+    error?: { code?: string | null } | null
+    admittedBeforeFailure?: boolean | null
+  } | null
+): boolean {
+  if (!delivery) return false
+  if (delivery.admittedBeforeFailure) return false
+  if (delivery.admittedBeforeFailure === false) return true
+  const code = delivery.error?.code ?? null
+  if (!code) return true
+  return !(DELIVERY_ERROR_CODES_REQUIRING_PRE_ADMISSION_PROOF as readonly string[]).includes(code)
 }
 
 export const AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES = ['accepted', 'delivering'] as const
