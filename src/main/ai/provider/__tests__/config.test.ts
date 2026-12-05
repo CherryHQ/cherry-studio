@@ -4,6 +4,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { embedMany, rerank } from '@cherrystudio/ai-core'
 import { type CherryInProviderSettings, createCherryIn } from '@cherrystudio/ai-sdk-provider'
 import { readProviderRegistry, RegistryLoader } from '@cherrystudio/provider-registry/node'
 import { mergePresetModel } from '@data/services/ProviderRegistryService'
@@ -27,6 +28,7 @@ import type { AuthConfig } from '@shared/data/types/provider'
 
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
+import type { AppProviderSettingsMap } from '../../types'
 import { customFetch } from '../../utils/customFetch'
 import { splitParamValues } from '../../utils/imageOptions'
 import { resolveImageTransport } from '../custom/imageTransportRegistry'
@@ -95,6 +97,71 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+describe('oMLX retrieval routing', () => {
+  const baseUrl = 'http://127.0.0.1:8123'
+  const provider = makeProvider({
+    id: 'omlx',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl, adapterFamily: 'open-responses' }
+    }
+  })
+
+  it('embeds with the configured oMLX host and model ID when no key is configured', async () => {
+    resolveApiKeyMock.mockReturnValueOnce({ value: '', apiKeySelection: { attribution: 'unknown' } })
+    const model = makeModel({
+      providerId: provider.id,
+      apiModelId: 'bge-m3-mlx-fp16',
+      capabilities: [MODEL_CAPABILITY.EMBEDDING],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+    })
+    vi.mocked(net.fetch).mockImplementationOnce(async (url, init) => {
+      expect(url).toBe(`${baseUrl}/v1/embeddings`)
+      expect(new Headers(init?.headers).has('authorization')).toBe(false)
+      expect(JSON.parse(String(init?.body))).toMatchObject({ model: 'bge-m3-mlx-fp16', input: ['sample'] })
+      return Response.json({ data: [{ embedding: [0.25, 0.75], index: 0 }], usage: { prompt_tokens: 1 } })
+    })
+
+    const { sdkConfig } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
+    const result = await embedMany<AppProviderSettingsMap>(sdkConfig.providerId, sdkConfig.providerSettings, {
+      model: sdkConfig.modelId,
+      values: ['sample'],
+      maxRetries: 0
+    })
+    expect(result.embeddings).toEqual([[0.25, 0.75]])
+  })
+
+  it('reranks with the configured oMLX host and the discovered model ID', async () => {
+    const model = makeModel({
+      providerId: provider.id,
+      apiModelId: 'bge-reranker-v2-m3',
+      capabilities: [MODEL_CAPABILITY.RERANK],
+      endpointTypes: [ENDPOINT_TYPE.JINA_RERANK]
+    })
+    vi.mocked(net.fetch).mockImplementationOnce(async (url, init) => {
+      expect(url).toBe(`${baseUrl}/v1/rerank`)
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sk-test-key')
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        model: 'bge-reranker-v2-m3',
+        query: 'sample',
+        documents: ['first', 'second'],
+        top_n: 1
+      })
+      return Response.json({ results: [{ index: 1, relevance_score: 0.9 }] })
+    })
+
+    const { sdkConfig } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
+    const result = await rerank<AppProviderSettingsMap>(sdkConfig.providerId, sdkConfig.providerSettings, {
+      model: sdkConfig.modelId,
+      query: 'sample',
+      documents: ['first', 'second'],
+      topN: 1,
+      maxRetries: 0
+    })
+    expect(result.ranking).toMatchObject([{ originalIndex: 1, score: 0.9 }])
+  })
 })
 
 describe('providerToAiSdkConfig — builder dispatch matrix', () => {
