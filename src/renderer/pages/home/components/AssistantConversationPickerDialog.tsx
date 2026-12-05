@@ -1,9 +1,17 @@
-import { Bot, Check, Filter, Plus } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { Bot, Filter, Plus } from 'lucide-react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { EmojiIcon, MenuItem, MenuList, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+  EmojiIcon
+} from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import {
   getResourceCreateDefaultAvatar,
   ResourceCreateWizard,
@@ -13,8 +21,8 @@ import { ConversationPickerDialog, type ConversationPickerItem } from '@renderer
 import { useMutation } from '@renderer/data/hooks/useDataApi'
 import { type AssistantCatalogPreset, useAssistantCatalogPresets } from '@renderer/hooks/useAssistantCatalogPresets'
 import type { Assistant } from '@renderer/types/assistant'
-import { buildCreateAssistantDto } from '@renderer/utils/resourceCatalog'
 import { cn } from '@renderer/utils/style'
+import { buildCreateAssistantDto } from '@shared/ai/assistantCreateDto'
 import { isNonChatModel } from '@shared/utils/model'
 
 const logger = loggerService.withContext('AssistantConversationPickerDialog')
@@ -65,12 +73,21 @@ export function AssistantConversationPickerDialog({
       assistants.map((assistant) => ({
         id: `assistant:${assistant.id}`,
         name: assistant.name,
-        icon: assistant.emoji ? (
-          <EmojiIcon emoji={assistant.emoji} size={24} />
-        ) : (
-          <span className="flex size-6 items-center justify-center rounded-full bg-sidebar-accent">
-            <Bot size={14} />
-          </span>
+        icon: (
+          <AssistantAvatarImage
+            src={assistant.avatarSrc}
+            alt={assistant.name}
+            className="size-6 rounded-full object-cover"
+            fallback={
+              assistant.emoji ? (
+                <EmojiIcon emoji={assistant.emoji} size={24} />
+              ) : (
+                <span className="flex size-6 items-center justify-center rounded-full bg-sidebar-accent">
+                  <Bot size={14} />
+                </span>
+              )
+            }
+          />
         ),
         searchText: assistant.description,
         selection: { type: 'assistant' as const, assistantId: assistant.id }
@@ -112,22 +129,39 @@ export function AssistantConversationPickerDialog({
     [onOpenChange]
   )
 
+  const createdIdRef = useRef<string | null>(null)
   const handleSubmitCreate = useCallback(
     async (values: ResourceCreateWizardValues) => {
       try {
         const created = await createAssistant({
           body: buildCreateAssistantDto(values)
         })
-        setCreateDialogOpen(false)
-        // Start a conversation with the new assistant so it surfaces in the rail (a fresh assistant
-        // has no topic yet), mirroring picking an existing one.
-        await onSelect({ type: 'assistant', assistantId: created.id })
+        createdIdRef.current = created.id
+        return created.id
       } catch (error) {
         logger.error('Failed to create assistant from conversation picker', error as Error)
         throw error
       }
     },
-    [createAssistant, onSelect]
+    [createAssistant]
+  )
+
+  // Start a conversation with the new assistant so it surfaces in the rail (a fresh assistant
+  // has no topic yet), mirroring picking an existing one. Closing the result page does it too.
+  const handleStartConversation = useCallback(
+    (assistantId: string) => {
+      if (createdIdRef.current !== assistantId) return
+      createdIdRef.current = null
+      void onSelect({ type: 'assistant', assistantId })
+    },
+    [onSelect]
+  )
+  const handleCreateDialogOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      setCreateDialogOpen(nextOpen)
+      if (!nextOpen && createdIdRef.current) handleStartConversation(createdIdRef.current)
+    },
+    [handleStartConversation]
   )
 
   // null = combined 资源库 + 助手库 (the default "全部" view).
@@ -137,8 +171,8 @@ export function AssistantConversationPickerDialog({
     { value: 'catalog', label: t('assistants.presets.title') }
   ]
   const toolbar = (
-    <Popover open={filterOpen} onOpenChange={setFilterOpen}>
-      <PopoverTrigger asChild>
+    <DropdownMenu open={filterOpen} onOpenChange={setFilterOpen}>
+      <DropdownMenuTrigger asChild>
         <button
           type="button"
           aria-label={t('selector.assistant.filter')}
@@ -151,24 +185,21 @@ export function AssistantConversationPickerDialog({
             )}
           />
         </button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-fit min-w-32 rounded-xl p-1.5">
-        <MenuList className="gap-1">
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-32">
+        <DropdownMenuRadioGroup
+          value={activeTab ?? 'all'}
+          onValueChange={(value) => {
+            setActiveTab(value === 'all' ? null : (value as AssistantPickerTab))
+          }}>
           {filterOptions.map((option) => (
-            <MenuItem
-              key={option.value ?? 'all'}
-              label={option.label}
-              className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check className={cn('size-3.5', activeTab === option.value ? 'opacity-100' : 'opacity-0')} />}
-              onClick={() => {
-                setActiveTab(option.value)
-                setFilterOpen(false)
-              }}
-            />
+            <DropdownMenuRadioItem key={option.value ?? 'all'} value={option.value ?? 'all'}>
+              {option.label}
+            </DropdownMenuRadioItem>
           ))}
-        </MenuList>
-      </PopoverContent>
-    </Popover>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 
   return (
@@ -219,8 +250,9 @@ export function AssistantConversationPickerDialog({
         open={createDialogOpen}
         initialName={createInitialName}
         isSubmitting={isCreatingAssistant}
-        onOpenChange={setCreateDialogOpen}
+        onOpenChange={handleCreateDialogOpenChange}
         onSubmit={handleSubmitCreate}
+        onStartConversation={handleStartConversation}
         modelFilter={(candidate) => !isNonChatModel(candidate)}
       />
     </>

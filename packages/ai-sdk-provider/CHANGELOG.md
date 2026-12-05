@@ -1,5 +1,23 @@
 # @cherrystudio/ai-sdk-provider
 
+## Unreleased
+
+### Patch Changes
+
+- Include a package-local MIT license file.
+
+## 0.1.13
+
+### Patch Changes
+
+- [#25726](https://github.com/CherryHQ/cherry-studio/pull/25726) [`740b341`](https://github.com/CherryHQ/cherry-studio/commit/740b341497b48fc0ce400ea812cbd7fad3ba1550) Thanks [@DeJeune](https://github.com/DeJeune)! - Recognize OpenAI-prefixed reasoning model aliases when serializing Chat Completions output limits on compatible gateways.
+
+## 0.1.12
+
+### Patch Changes
+
+- [#24234](https://github.com/CherryHQ/cherry-studio/pull/24234) [`2e65759`](https://github.com/CherryHQ/cherry-studio/commit/2e6575901a59e6edb5748a2df18713f48635f658) Thanks [@DeJeune](https://github.com/DeJeune)! - Standardize public libraries on MIT and include package-local license files.
+
 ## 0.1.11
 
 ### Patch Changes

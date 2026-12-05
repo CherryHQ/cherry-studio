@@ -11,6 +11,7 @@ import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
 import type { MessageExportView } from '@renderer/types/messageExport'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
+import type { NotesTreeNode } from '@shared/types/note'
 
 const mocks = vi.hoisted(() => ({
   getMessageTitle: vi.fn(),
@@ -160,6 +161,25 @@ function renderPopup(source: MessageExportView) {
   return { promise }
 }
 
+async function saveNote(readExternal: ReturnType<typeof vi.fn>) {
+  Object.assign(window, { api: { file: { readExternal } } })
+  const note = { id: 'note-1', name: 'My note', externalPath: '/notes/my-note.md' } as NotesTreeNode
+
+  render(<PopupHost />)
+  let promise!: ReturnType<typeof SaveToKnowledgePopup.showForNote>
+  act(() => {
+    promise = SaveToKnowledgePopup.showForNote(note)
+  })
+
+  await waitFor(() => expect(screen.getByRole('button', { name: 'common.save' })).not.toBeDisabled())
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    await promise
+  })
+
+  return promise
+}
+
 function createFile(path: string, id: string): FileMetadata {
   return {
     id,
@@ -244,19 +264,6 @@ describe('SaveToKnowledgePopup', () => {
     }
     vi.advanceTimersByTime(POPUP_EXIT_MS)
     vi.useRealTimers()
-  })
-
-  it('keeps the dialog title separate from the message group source title', async () => {
-    const message = createMessageWithFiles([])
-
-    render(<PopupHost />)
-    act(() => {
-      void SaveToKnowledgePopup.showForMessages([message], 'Session title')
-    })
-
-    expect(await screen.findByRole('heading', { name: 'chat.save.topic.knowledge.title' })).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Session title' })).not.toBeInTheDocument()
-    expect(await screen.findByText('chat.save.topic.knowledge.empty.no_content')).toBeInTheDocument()
   })
 
   it('uses the translated conversation fallback for blank message group source titles', async () => {
@@ -585,6 +592,45 @@ describe('SaveToKnowledgePopup', () => {
     expect(mocks.submitKnowledgeItems).not.toHaveBeenCalled()
     expect(toast.error).toHaveBeenCalledWith('chat.save.knowledge.error.save_failed')
     expect(toast.warning).not.toHaveBeenCalled()
+    await expect(promise).resolves.toEqual({ success: false, savedCount: 0 })
+  })
+  it('shows a translated error instead of raw English when the note is empty', async () => {
+    const result = await saveNote(vi.fn().mockResolvedValue('   \n'))
+
+    expect(toast.error).toHaveBeenCalledWith('chat.save.knowledge.error.note_empty')
+    expect(mocks.submitKnowledgeItems).not.toHaveBeenCalled()
+    expect(result).toEqual({ success: false, savedCount: 0 })
+  })
+
+  it('shows a translated error instead of raw English when the note file cannot be read', async () => {
+    const result = await saveNote(vi.fn().mockRejectedValue(new Error('ENOENT: no such file or directory')))
+
+    expect(toast.error).toHaveBeenCalledWith('chat.save.knowledge.error.note_read_failed')
+    expect(mocks.submitKnowledgeItems).not.toHaveBeenCalled()
+    expect(result).toEqual({ success: false, savedCount: 0 })
+  })
+
+  it('does not surface raw error messages that happen to contain "empty"', async () => {
+    mocks.submitKnowledgeItems.mockRejectedValue(new Error('Request body is empty'))
+    const message = {
+      ...createMessageWithFiles([]),
+      parts: [{ type: 'text', text: 'All tools are working' }]
+    } as MessageExportView
+    mocks.processMessageContent.mockReturnValue({ text: 'All tools are working', files: [] })
+
+    render(<PopupHost />)
+    let promise!: ReturnType<typeof SaveToKnowledgePopup.showForMessage>
+    act(() => {
+      promise = SaveToKnowledgePopup.showForMessage(message)
+    })
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'common.save' })).not.toBeDisabled())
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+      await promise
+    })
+
+    expect(toast.error).toHaveBeenCalledWith('chat.save.knowledge.error.save_failed')
     await expect(promise).resolves.toEqual({ success: false, savedCount: 0 })
   })
 })

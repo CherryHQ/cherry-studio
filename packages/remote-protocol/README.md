@@ -25,7 +25,11 @@ for atomic recovery; their weakly held cache entries disappear with those object
 `connection.hello.connectionEndpointsVersion: 1` advertises `connection.endpoints`.
 The request names an already approved domain; the desktop rechecks its current grant
 before and after preparing the response. The result contains the desktop identity and
-at most 32 direct endpoints, with no invitation or VPN credentials. Clients pin the
+at most 32 direct endpoints plus optional `relay: { origin, targetId } | null`, with no
+invitation, Relay host key or VPN credentials. An omitted Relay field preserves the saved
+value when talking to an older peer; explicit null clears it. QR v4 carries direct endpoints
+and/or a Relay address; v2/v3 remain accepted. Relay origins are canonical HTTPS origins,
+without credentials, paths, queries or fragments. Clients pin the
 identity, keep suggestions ephemeral, and persist only explicitly verified selections.
 Peers without this optional capability retain existing pairing and manual-address flows.
 
@@ -45,10 +49,10 @@ versioned reason vocabulary without rewriting bytes used by checkpoint digests.
 
 ## Interaction and workspace additions
 
-- Interaction summaries may declare `kind: question`; full questions stay in the versioned input
-  resource and use `questionInputSchema`. Responses are explicit approve, deny-with-optional-reason,
-  or answer-with-question-keyed-values. Validate completeness against the current interaction at
-  the host; the schema validates shape and bounds. Question text keys must be unique.
+- Interaction summaries may declare `kind: question`. Legacy clients use `questionInputSchema`
+  to read questions from the versioned input resource and can send approve, deny with an
+  optional reason, or answer with question-keyed values. The host validates completeness
+  against the current interaction. Question text keys must be unique.
 - Workspace catalogs advertise `systemWorkspace`; creation accepts an explicit system or registered
   selection. The host owns directory resolution and returns the real workspace ID and kind.
 - Legacy plain `decision` and `workspaceId` mutations remain accepted, including journal recovery.
@@ -60,6 +64,47 @@ versioned reason vocabulary without rewriting bytes used by checkpoint digests.
 Agent catalogs optionally include `emoji` (nonempty Unicode text, at most 64 UTF-16 units).
 It is display metadata, not a file path or URL. Omission remains compatible with older hosts;
 clients keep their normal fallback. Image transfer is outside this field's contract.
+
+### Declarative interaction forms
+
+Desktop advertises `agentInteractionFormsVersion: 1` on `connection.hello`. Live events and
+checkpoints carry the compact `toolName` and `hasForm` summary fields. Fetch a pending
+interaction through `agent.interactions.get` to read its `form`; `agent.interactions.list`
+returns compact entries with `hasForm` and `inputDigest` to stay within page byte budgets.
+It is either an inline `InteractionForm` or `{ ref: ContentRef }`. For a reference, read all
+pages of `agent.content.read` using its content ID and revision, verify the length and SHA-256,
+then decode the UTF-8 JSON. The existing `input` field still carries the legacy tool input.
+
+Render notices, preview blocks, fields, and actions in their supplied order. A stepper's
+`steps` associate field IDs with each step. Use `labelKey` and any `labelParams` for known
+translations, with `label` as fallback. Submit the form's `dismissActionId` when dismissal
+is supported. `always` actions can run with empty or incomplete fields. `validate-required`
+actions require the current form's required values and constraints to pass on Desktop.
+
+Use `{ kind: 'submit', actionId, values? }` with the interaction's revision, execution ID,
+and input digest. Field keys come from `fields[].id`. Text, numbers, and booleans use JSON
+primitives. A single select uses an option value and a multiple select uses an array of
+option values. A select with custom text also accepts `{ selected: string[], text?: string }`.
+In `note` mode, text supplements selected options or supplies an answer by itself. In
+`fallback` mode, text supplies an alternative to a selection. Send displayed defaults as
+field values when accepting them.
+
+Desktop verifies that the action belongs to the pending interaction and maps it to the
+runtime's decision. Unknown actions, invalid values, and stale interaction preconditions
+return a rejected command receipt with `CONFLICT`. Retrying a command ID with a changed
+action or field value conflicts with its recorded identity. When the capability or form is
+absent, clients can use the existing approval and question responses.
+
+### Choosing a model at Session creation
+
+A desktop advertising `connection.hello.agentSessionModelSelection` accepts `agent.models.list`
+under the Agent grant. Supply the Agent ID, optional search text, and page parameters. Each choice
+carries model and provider IDs and display names. The desktop applies its Agent model picker rules.
+Pass the selected `{ providerId, modelId }` as `model` on `agent.sessions.create`. Creation rechecks
+availability, rejecting a stale choice with `MODEL_UNAVAILABLE`, and commits the selection with the
+Session. Omitting it follows the Agent default.
+A changed selection requires a new command ID. Hosts without the capability support the existing
+default creation flow.
 
 ### Message usage
 
@@ -82,6 +127,64 @@ Mobile's lightweight startup schema. Keep the fixture copy aligned when changing
 `parseDirectEndpoint` accepts HTTP(S) input as an alias for WS(S), preserving TLS and explicit ports.
 The fixed route remains `/v1/remote/connect`; advertised endpoints use `advertisedEndpointSchema`
 to reject loopback and wildcard destinations.
+
+## Task queries
+
+The Agent export defines five read-only methods under the existing Agent grant:
+`agent.tasks.list`, `agent.tasks.get`, `agent.tasks.runs.list`,
+`agent.tasks.runs.get`, and `agent.tasks.content.read`. Types derive from the
+public schemas; desktop task and Job services own their values. No additional
+hello capability or stored task state is introduced. A host without these methods
+returns method-not-found; clients must show unsupported access instead of an empty list.
+
+Task lists accept an optional Agent and a nonempty `statuses` filter (`active`,
+`paused`, `completed`, `missed`). Heartbeats and tasks with archived or missing
+Agents are excluded before paging. Omission selects all statuses. Unknown Agent
+filters return an empty page; hidden or missing task/run identities return `NOT_FOUND`.
+Task status describes scheduling; a completed one-shot task does not imply successful execution.
+Both list and detail include the configured `trigger` and the business task's
+`updatedAt` timestamp. The latter is not limited to user edits or a new revision counter.
+
+Run IDs identify Jobs across retries. Runs expose `queued`, `running`, `completed`,
+`failed`, or `cancelled`; a cancellation request remains a separate flag until the
+Job settles. Timestamps are persisted facts and remain null when absent, never
+substituted with queue or cancellation-request time. Completed runs distinguish
+structured `executed`, `skipped`, and legacy `unknown` outcomes. A result location
+is `none`, a readable `session` belonging to the task's Agent, or `unavailable`.
+Reused sessions do not promise an exact reply position. Existing session/message
+methods read the result; job retention can expire independently of conversation history.
+`summary` is a nullable excerpt of structured task output, capped at 200 UTF-16
+units without splitting surrogate pairs. Malformed legacy Unicode is replaced;
+absent or non-text results return null, never raw output serialized as JSON.
+The excerpt does not determine the outcome; read the linked session for the full reply.
+
+Pages default to 20 items, accept at most 100, and may be shortened for the wire
+byte budget. Follow `nextCursor` until null. Cursors bind offsets to the method and
+normalized filters; concurrent changes require a refresh and client deduplication.
+Task and run ordering is `createdAt DESC, id DESC`.
+
+Task detail retains the configured trigger, timeout, workspace selection and reuse
+mode. `timeoutMinutes` is a nonnegative number of minutes; `0` means no timeout.
+An omitted cron timezone means the host scheduler's timezone; clients use
+`nextRunAt` rather than calculating a schedule. Prompts over 4,096 UTF-16 units use
+`ContentRef`. Read at most 24,576 UTF-8 bytes per request, reassemble bytes before
+decoding text, and verify the complete SHA-256. Both revision and content identity
+must match the current prompt. On `REVISION_EXPIRED`, reload detail and restart.
+
+Remote `agent.sessions.list` includes ordinary and scheduled-task conversations,
+preserving existing mobile discovery without changing existing requests. Background
+and trashed conversations remain excluded. Desktop ordinary topic lists retain
+their own scope. Refresh from page one after a host upgrade to discover newly visible results.
+
+Pass optional `taskId` to `agent.sessions.list` to page through a task's associated
+conversations directly, including fresh and reused sessions after execution history
+has been collected. `agentId` and `workspaceId` intersect with this filter. Missing,
+hidden or non-Agent tasks and conflicting Agent filters return an empty page.
+Only readable conversations belonging to the task's Agent are returned, with the
+existing pinned-first ordering and byte budget. Restart pagination when changing
+filters. This collection is independent of each run's `resultLocation` and the
+task's current reuse target. Old hosts may reject `taskId`; do not silently drop
+the filter and present unrelated sessions.
 
 ## Paged message summaries
 

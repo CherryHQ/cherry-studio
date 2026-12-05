@@ -1,4 +1,5 @@
 import '@cherrystudio/ui/components/composites/markdown/styles'
+import '@renderer/assets/styles/vendor/katex.css'
 import { use, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Components } from 'streamdown'
@@ -99,6 +100,7 @@ function MarkdownContent({
       {hasStreamed || isStreaming ? (
         <StreamingMarkdown
           {...commonProps}
+          preserveRelativeImageSrcs={Boolean(resolveImageSrc)}
           animated={isStreaming && content.length <= MAX_ANIMATED_CONTENT_LENGTH ? undefined : false}
           parseIncompleteMarkdown={isStreaming}
           parseMarkdownIntoBlocksFn={parseMarkdownBlocks}>

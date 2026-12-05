@@ -77,10 +77,10 @@ describe('AiSdkToOpenAiSse', () => {
       const contentDeltas = events.filter((e) => typeof e.choices[0].delta.content === 'string')
       expect(contentDeltas.map((e) => e.choices[0].delta.content)).toEqual(['Hello', ' world'])
 
-      // Terminal chunk: finish_reason + usage.
+      // Usage is opt-in for streaming.
       const final = events.at(-1)!
       expect(final.choices[0].finish_reason).toBe('stop')
-      expect(final.usage).toBeDefined()
+      expect(final).not.toHaveProperty('usage')
     })
 
     it('does not emit a chunk for empty text deltas', async () => {
@@ -174,12 +174,15 @@ describe('AiSdkToOpenAiSse', () => {
 
   describe('Usage Tracking', () => {
     it('projects cached prompt tokens onto the terminal usage without adding them to totals', async () => {
-      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4' })
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4', includeUsage: true })
       const stream = createMockStream([
         createTextDelta('hi'),
         createFinish('stop', { inputTokens: 12, outputTokens: 7, cacheReadTokens: 9 })
       ])
       const events = await collectEvents(adapter.transform(stream))
+      expect(events.at(-2)).toMatchObject({ choices: [{ finish_reason: 'stop' }], usage: null })
+      expect(events.at(-1)?.choices).toEqual([])
+      expect(events.slice(0, -1).every((chunk) => chunk.usage === null)).toBe(true)
       expect(events.at(-1)!.usage).toEqual({
         prompt_tokens: 12,
         completion_tokens: 7,
@@ -189,7 +192,7 @@ describe('AiSdkToOpenAiSse', () => {
     })
 
     it('omits prompt token details when the provider does not report cache usage', async () => {
-      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4' })
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4', includeUsage: true })
       const events = await collectEvents(
         adapter.transform(createMockStream([createFinish('stop', { inputTokens: 12, outputTokens: 7 })]))
       )
@@ -198,7 +201,7 @@ describe('AiSdkToOpenAiSse', () => {
     })
 
     it('projects reasoning tokens onto the terminal usage alongside the reasoning-inclusive total', async () => {
-      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4' })
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4', includeUsage: true })
       const stream = createMockStream([
         createTextDelta('hi'),
         createFinish('stop', { inputTokens: 10, outputTokens: 20, reasoningTokens: 5 })
@@ -214,7 +217,7 @@ describe('AiSdkToOpenAiSse', () => {
     })
 
     it('omits completion token details when the provider does not report reasoning tokens', async () => {
-      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4' })
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4', includeUsage: true })
       const events = await collectEvents(
         adapter.transform(createMockStream([createFinish('stop', { inputTokens: 10, outputTokens: 20 })]))
       )
@@ -353,3 +356,40 @@ it.each([null, undefined, [], true, 42, 'invalid json'])(
     ).toThrow('Invalid tool arguments')
   }
 )
+
+it('completes an other finish reason successfully', async () => {
+  const adapter = new AiSdkToOpenAiSse({ model: 'test:model' })
+  const events = await collectEvents(adapter.transform(createMockStream([{ type: 'finish', finishReason: 'other' }])))
+  expect(events.at(-1)?.choices[0].finish_reason).toBe('stop')
+  for (const event of events) expect(event).not.toHaveProperty('error')
+})
+
+describe('terminal failure reasons', () => {
+  it.each(['error'] as const)('rejects %s while reading after a tool call', async (reason) => {
+    const adapter = new AiSdkToOpenAiSse({ model: 'test:model' })
+    const stream = new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        controller.enqueue({ type: 'tool-input-available', toolCallId: 'call', toolName: 'read', input: {} })
+        controller.enqueue({ type: 'finish', finishReason: reason })
+        controller.close()
+      }
+    })
+    const read = async () => {
+      const events: unknown[] = []
+      for await (const event of adapter.transform(stream)) events.push(event)
+      return events
+    }
+    await expect(read()).rejects.toMatchObject({ statusCode: 502 })
+  })
+
+  it.each(['error'] as const)('rejects %s with 502, including after a tool call', (reason) => {
+    for (const withTool of [false, true]) {
+      const adapter = new AiSdkToOpenAiSse({ model: 'test:model' })
+      if (withTool)
+        adapter.transformChunk({ type: 'tool-input-available', toolCallId: 'call', toolName: 'read', input: {} })
+      expect(() => adapter.transformChunk({ type: 'finish', finishReason: reason })).toThrow(
+        expect.objectContaining({ statusCode: 502 })
+      )
+    }
+  })
+})

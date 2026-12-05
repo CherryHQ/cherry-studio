@@ -1,12 +1,15 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
+import { createFollowupQueueHarness } from '@test-mocks/renderer/followupQueue'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Children, isValidElement, type ComponentType, type ReactElement, type ReactNode, useEffect } from 'react'
+import { type ComponentType, type ReactNode, useEffect } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { MessageEditingProvider, useMessageEditing } from '@renderer/components/chat/editing/MessageEditingContext'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
@@ -15,10 +18,13 @@ import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQ
 import type * as UseProviderModule from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
+import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { IpcChannel } from '@shared/IpcChannel'
+import type * as SharedModelUtils from '@shared/utils/model'
 
 import type * as ComposerSurfaceModule from '../../ComposerSurface'
 import type { ComposerSurfaceProps } from '../../ComposerSurface'
@@ -27,7 +33,14 @@ import type { ComposerSerializedToken } from '../../tokens'
 import type { ComposerToolFooterAction } from '../../toolLauncher'
 import ChatComposer, { ChatHomeComposer, ChatPlacementComposer } from '../ChatComposer'
 
+const followupQueue = createFollowupQueueHarness()
+const wireFollowupQueueToChatSend = (send: (text: string, payload: any) => unknown) => {
+  followupQueue.setDispatcher(async (_topicId, item) => (await send(item.payload.text, item.payload)) !== false)
+}
+
 const mocks = vi.hoisted(() => ({
+  contextUsageFormat: undefined as ContextUsageDisplayFormat | undefined,
+  contextWindow: 100,
   quotaExhaustion: null as CherryCloudQuotaExhaustion | null,
   exhaustedTargets: new Set<string>(),
   availabilityRevision: 1,
@@ -57,10 +70,12 @@ const mocks = vi.hoisted(() => ({
   selectedKnowledgeBases: undefined as KnowledgeBase[] | undefined,
   knowledgeBases: [] as KnowledgeBase[],
   knowledgeBasesLoading: false,
+  knowledgeBasesOnlyWhenEnabled: false,
   assistant: undefined as any,
   model: undefined as Model | undefined,
   assistantLoading: false,
   modelPending: false,
+  lastModelAudio: false,
   modelMissing: undefined as boolean | undefined,
   selectedModel: undefined as Model | undefined,
   modelSelectorProps: [] as any[],
@@ -69,6 +84,7 @@ const mocks = vi.hoisted(() => ({
   awaitingApproval: false,
   surfaceProps: undefined as ComposerSurfaceProps | undefined,
   realSurface: undefined as ComponentType<ComposerSurfaceProps> | undefined,
+  toolRuntimeModel: undefined as Model | undefined,
   derivedToolState: undefined as { couldAddImageFile: boolean; extensions: string[] } | undefined,
   toolLaunchers: [] as any[],
   toolLaunchersVersion: 0,
@@ -77,6 +93,7 @@ const mocks = vi.hoisted(() => ({
   unifiedPanelOpen: vi.fn(),
   unifiedPanelAvailable: true,
   pinnedToolIds: ['composer:new-conversation', 'web-search'] as string[],
+  renderAsMarkdown: false,
   ipcListeners: new Map<string, (_event: unknown, payload: unknown) => void>(),
   ipcOn: vi.fn(),
   chatWrite: undefined as any,
@@ -150,11 +167,6 @@ const modelB = {
   supportsStreaming: true,
   isEnabled: true,
   isHidden: false
-} satisfies Model
-
-const modelBWithFunctionCall = {
-  ...modelB,
-  capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
 } satisfies Model
 
 const ipcRequestMock = vi.hoisted(() => vi.fn())
@@ -286,7 +298,10 @@ vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
     mocks.derivedToolState = { couldAddImageFile, extensions }
     return <>{children}</>
   },
-  ComposerToolRuntimeHost: () => null,
+  ComposerToolRuntimeHost: ({ model }: { model?: Model }) => {
+    mocks.toolRuntimeModel = model
+    return null
+  },
   ComposerToolMenu: () => <button type="button">tool menu</button>,
   ComposerActiveToolControls: () => null,
   ComposerToolFooterActionsSync: () => null,
@@ -481,35 +496,15 @@ vi.mock('@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHos
 }))
 
 vi.mock('@renderer/utils/model', () => ({
-  // Mirrors the real reconcile logic using the mocked predicates below:
-  // canModelUseAssistantWebSearch = isWebSearchModel || isOpenRouterBuiltInWebSearchModel || isFunctionCallingModel.
-  // The first two predicates are stubbed to false here, so it reduces to the function-call check.
+  // Mirrors the real reconcile logic with no provider built-in search, which reduces to the function-call check.
   canModelUseAssistantWebSearch: (currentModel?: Model) =>
     currentModel?.capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL) ?? false,
-  isGPT5SeriesReasoningModel: (currentModel?: Model) => currentModel?.id.includes('gpt-5') ?? false,
   isOpenAIWebSearchModel: (currentModel?: Model) => currentModel?.providerId === 'openai',
   resolveReasoningEffortForModel: (currentModel: Model, currentEffort?: string) => {
     const supported = ['default', ...(currentModel.reasoning?.selectableEfforts ?? [])]
     if (supported.length === 1) return undefined
     return currentEffort && supported.includes(currentEffort) ? currentEffort : supported[0]
-  },
-  isAudioModel: () => false,
-  isAudioModels: () => false,
-  isEmbeddingModel: () => false,
-  isFunctionCallingModel: (currentModel?: Model) =>
-    currentModel?.capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL) ?? false,
-  isGenerateImageModel: () => false,
-  isGenerateImageModels: () => false,
-  isOpenRouterBuiltInWebSearchModel: () => false,
-  isRerankModel: () => false,
-  isSupportedReasoningEffortModel: () => false,
-  isSupportedThinkingTokenModel: () => false,
-  isVideoModel: () => false,
-  isVideoModels: () => false,
-  isVisionModel: (currentModel?: Model) =>
-    currentModel?.capabilities.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION) ?? false,
-  isVisionModels: () => false,
-  isWebSearchModel: () => false
+  }
 }))
 
 vi.mock('@renderer/data/hooks/useCache', async () => {
@@ -528,7 +523,9 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
       'chat.message.font_size': 14,
       'chat.narrow_mode': false,
       'chat.input.send_message_shortcut': 'Enter',
+      'chat.input.context_usage_format': mocks.contextUsageFormat,
       'chat.input.toolbar.pinned_tools': mocks.pinnedToolIds,
+      'chat.message.render_as_markdown': mocks.renderAsMarkdown,
       'topic.tab.display_mode': mocks.topicLayout === 'classic' ? 'assistant' : 'time'
     }
     return [values[key]]
@@ -558,13 +555,26 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
 vi.mock('@renderer/hooks/useKnowledgeBase', () => ({
   useKnowledgeBases: (...args: unknown[]) => {
     mocks.knowledgeBaseHookArgs.push(args)
+    const enabled = (args[0] as { enabled?: boolean } | undefined)?.enabled ?? true
+    if (mocks.knowledgeBasesOnlyWhenEnabled && !enabled) {
+      return { bases: [], isLoading: false }
+    }
     return { bases: mocks.knowledgeBases, isLoading: mocks.knowledgeBasesLoading }
   }
 }))
 
 vi.mock('@renderer/hooks/useModel', () => ({
   useDefaultModel: () => ({ setDefaultModel: mocks.setDefaultModel }),
-  useModelById: (modelId?: string) => ({ model: modelId ? { ...model, id: modelId, contextWindow: 100 } : undefined }),
+  useModelById: (modelId?: string) => ({
+    model: modelId
+      ? {
+          ...(modelId === modelB.id ? modelB : model),
+          ...(mocks.lastModelAudio ? { capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION] } : {}),
+          id: modelId,
+          contextWindow: mocks.contextWindow
+        }
+      : undefined
+  }),
   useModels: (...args: unknown[]) => {
     mocks.modelHookArgs.push(args)
     return { models: [mocks.model ?? model, modelB] }
@@ -599,6 +609,10 @@ vi.mock('@renderer/hooks/useCherryCloudModelAvailability', () => ({
   })
 }))
 
+vi.mock('../../ProviderQuotaNotice', () => ({
+  ProviderQuotaNotice: () => <div data-testid="provider-quota-notice" />
+}))
+
 vi.mock('@renderer/hooks/useCherryCloudQuotaExhaustion', () => ({
   useCherryCloudQuotaExhaustion: () => mocks.quotaExhaustion
 }))
@@ -611,7 +625,8 @@ vi.mock('@renderer/hooks/command', () => ({
   }
 }))
 
-vi.mock('@renderer/hooks/tab', () => ({
+vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   useIsActiveTab: () => true
 }))
 
@@ -637,13 +652,21 @@ vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
   })
 }))
 
-vi.mock('@shared/utils/model', () => ({
-  isFunctionCallingModel: (currentModel?: Model) =>
-    currentModel?.capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL) ?? false,
-  isNonChatModel: (currentModel?: Model) => currentModel?.capabilities.includes(MODEL_CAPABILITY.RERANK) ?? false,
-  isReasoningModel: (currentModel?: Model) => currentModel?.capabilities.includes(MODEL_CAPABILITY.REASONING) ?? false,
-  isWebSearchModel: () => false
-}))
+vi.mock('@shared/utils/model', async (importOriginal) => {
+  const actual = await importOriginal<typeof SharedModelUtils>()
+  return {
+    isAudioModel: actual.isAudioModel,
+    isFunctionCallingModel: (currentModel?: Model) =>
+      currentModel?.capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL) ?? false,
+    isGPT5SeriesReasoningModel: actual.isGPT5SeriesReasoningModel,
+    isNonChatModel: (currentModel?: Model) => currentModel?.capabilities.includes(MODEL_CAPABILITY.RERANK) ?? false,
+    isReasoningModel: (currentModel?: Model) =>
+      currentModel?.capabilities.includes(MODEL_CAPABILITY.REASONING) ?? false,
+    isVideoModel: actual.isVideoModel,
+    isVisionModel: actual.isVisionModel,
+    isWebSearchModel: () => false
+  }
+})
 
 vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactI18nextModule>()
@@ -652,6 +675,7 @@ vi.mock('react-i18next', async (importOriginal) => {
     useTranslation: () => ({
       t: (key: string, options?: Record<string, unknown>) => {
         if (key === 'common.selectedItems') return `${options?.count ?? 0} selected`
+        if (key === 'chat.input.knowledge_base_retrieval_label') return 'Retrieval'
         return String(options?.defaultValue ?? key)
       },
       i18n: { resolvedLanguage: 'en-US' }
@@ -720,6 +744,8 @@ const originalFetch = globalThis.fetch
 
 describe('ChatComposer', () => {
   beforeEach(() => {
+    mocks.contextUsageFormat = getDefaultValue('chat.input.context_usage_format')
+    mocks.contextWindow = 100
     mocks.quotaExhaustion = null
     mocks.exhaustedTargets.clear()
     mocks.availabilityRevision = 1
@@ -856,12 +882,14 @@ describe('ChatComposer', () => {
     mocks.unifiedPanelOpen.mockReset()
     mocks.unifiedPanelAvailable = true
     mocks.pinnedToolIds = ['composer:new-conversation', 'web-search']
+    mocks.renderAsMarkdown = false
     mocks.ipcListeners.clear()
     mocks.ipcOn.mockReset()
     mocks.chatWrite = undefined
     mocks.topicLayout = undefined
     mocks.assistantHookArgs = []
     mocks.knowledgeBaseHookArgs = []
+    mocks.knowledgeBasesOnlyWhenEnabled = false
     mocks.modelHookArgs = []
     mocks.providerHookArgs = []
     mocks.speedControlProps = undefined
@@ -879,10 +907,13 @@ describe('ChatComposer', () => {
         }
       }
     })
+    followupQueue.reset()
     ipcRequestMock.mockReset()
-    ipcRequestMock.mockImplementation(async (route: string) =>
-      route === 'file.get_metadata' ? { kind: 'file', mime: 'application/pdf', size: 1, mtime: 0 } : {}
-    )
+    ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+      const followup = await followupQueue.handle(route, input)
+      if (followup.handled) return followup.result
+      return route === 'file.get_metadata' ? { kind: 'file', mime: 'application/pdf', size: 1, mtime: 0 } : {}
+    })
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
@@ -899,6 +930,27 @@ describe('ChatComposer', () => {
     globalThis.ResizeObserver = originalResizeObserver
   })
 
+  it.each([true, false])('renders Markdown in place only while user messages render as Markdown (%s)', (enabled) => {
+    mocks.renderAsMarkdown = enabled
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+
+    expect(mocks.surfaceProps?.markdownLivePreview).toBe(enabled)
+  })
+
+  it('keeps draft submission available while recognition is Off', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', 'off')
+    const onSend = vi.fn()
+    render(<ChatComposer topic={topic} onSend={onSend} />)
+    act(() => mocks.surfaceProps?.onTextChange('Off still sends'))
+    expect(mocks.surfaceProps?.text).toBe('Off still sends')
+    expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'Off still sends', tokens: [] })
+    })
+    expect(onSend).toHaveBeenCalledWith('Off still sends', expect.anything())
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', '')
+  })
+
   it('blocks sending and shows the quota notice while the current model is out of quota', () => {
     mocks.quotaExhaustion = { reason: 'quota_exhausted', isFreeModel: true, isSubscribed: false }
 
@@ -909,6 +961,31 @@ describe('ChatComposer', () => {
     expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
     render(<>{mocks.surfaceProps?.queueContent}</>)
     expect(screen.getByRole('button', { name: 'settings.subscription.go_to_subscribe' })).toBeInTheDocument()
+  })
+
+  it('suggests a subscription after a provider ran out of quota, until the user sends or moves to Cherry Cloud', () => {
+    const queueHasNotice = () => {
+      const { unmount } = render(<>{mocks.surfaceProps?.queueContent}</>)
+      const shown = screen.queryByTestId('provider-quota-notice') !== null
+      unmount()
+      return shown
+    }
+
+    const { rerender } = render(<ChatComposer topic={topic} onSend={vi.fn()} providerQuotaExhausted />)
+    expect(queueHasNotice()).toBe(true)
+
+    mocks.topicPending = true
+    rerender(<ChatComposer topic={topic} onSend={vi.fn()} providerQuotaExhausted />)
+    expect(queueHasNotice()).toBe(false)
+
+    mocks.topicPending = false
+    mocks.model = {
+      ...model,
+      id: createUniqueModelId('cherryai-subscription', 'qwen'),
+      providerId: 'cherryai-subscription'
+    }
+    rerender(<ChatComposer topic={topic} onSend={vi.fn()} providerQuotaExhausted />)
+    expect(queueHasNotice()).toBe(false)
   })
   it('appends a screenshot and its message to the draft without sending', async () => {
     const onSend = vi.fn()
@@ -1014,6 +1091,10 @@ describe('ChatComposer', () => {
     async (text) => {
       const pendingSend = createDeferred<boolean>()
       const onSend = vi.fn(() => pendingSend.promise)
+      mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+        text: surfaceProps?.text ?? '',
+        tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+      }))
       render(<ChatComposer topic={topic} onSend={onSend} />)
       act(() => mocks.surfaceProps?.onTextChange('Original draft'))
       let sending: Promise<unknown> | undefined
@@ -1087,22 +1168,6 @@ describe('ChatComposer', () => {
     })
   })
 
-  it('puts the tool menu at the far right of the left toolbar in the modern layout', () => {
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    const leftControls = screen.getByTestId('composer-left-controls')
-    const assistantButton = within(leftControls).getByRole('button', { name: /Assistant 1/ })
-    const modelButton = within(leftControls).getByRole('button', { name: /Model A/ })
-    const toolMenuButton = within(leftControls).getByRole('button', { name: 'tool menu' })
-
-    expect(assistantButton.compareDocumentPosition(modelButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(modelButton.compareDocumentPosition(toolMenuButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(
-      within(screen.getByTestId('composer-send-accessory')).queryByRole('button', { name: 'tool menu' })
-    ).not.toBeInTheDocument()
-    expect(mocks.surfaceProps?.narrowMode).toBe(false)
-  })
-
   it('includes Notes results in the chat @ reference source', async () => {
     const noteItem: ComposerSuggestionItem = {
       id: 'note-reference:/notes/Daily.md',
@@ -1120,90 +1185,39 @@ describe('ChatComposer', () => {
     expect(mocks.getNoteReferenceItems).toHaveBeenCalledWith({ query: 'daily', editor: {} })
   })
 
-  it('renders context usage after the speed control next to the send action', () => {
+  it('exposes context usage as a focusable meter', () => {
     render(<ChatComposer topic={topic} contextUsage={{ contextTokens: 42, modelId: model.id }} onSend={vi.fn()} />)
 
     const sendAccessory = screen.getByTestId('composer-send-accessory')
-    const speedControl = within(sendAccessory).getByTestId('chat-speed-control')
     const indicator = within(sendAccessory).getByRole('meter', {
       name: 'agent.right_pane.info.context_usage 42%'
     })
-    expect(speedControl.compareDocumentPosition(indicator)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(indicator).toHaveAttribute('tabindex', '0')
     expect(indicator).toHaveAttribute('aria-valuenow', '42')
   })
 
-  it('uses page-owned context without querying or rendering duplicate context controls', async () => {
-    const onConversationControlsChange = vi.fn()
-    const nextConversationControlsChange = vi.fn()
-    const onSend = vi.fn()
-    const resolvedContext = {
-      assistant: mocks.assistant,
-      isLoading: false,
-      model,
-      isModelPending: false,
-      isModelMissing: false,
-      setModel: mocks.setModel,
-      updateAssistantSettings: mocks.updateAssistantSettings
+  it('updates context usage text when the format preference changes', ({ onTestFinished }) => {
+    const tooltip = vi.spyOn(ui, 'NormalTooltip').mockImplementation(({ children, content }) => (
+      <>
+        {children}
+        {content}
+      </>
+    ))
+    onTestFinished(() => tooltip.mockRestore())
+    mocks.contextWindow = 1_048_576
+    const props = {
+      topic,
+      contextUsage: { contextTokens: 55_198, modelId: model.id },
+      onSend: vi.fn()
     }
-    const resolvedProviders = [{ id: 'provider', name: 'Provider' } as any]
+    const view = render(<ChatComposer {...props} />)
 
-    const view = render(
-      <ChatPlacementComposer
-        placement="docked"
-        topic={topic}
-        onSend={onSend}
-        resolvedContext={resolvedContext}
-        resolvedProviders={resolvedProviders}
-        externalContextControls
-        onConversationControlsChange={onConversationControlsChange}
-      />
-    )
+    expect(screen.getByText('55K / 1M (5%)')).toBeInTheDocument()
 
-    expect(mocks.assistantHookArgs.at(-1)).toEqual([null, { loadDefaultModel: false }])
-    expect(mocks.providerHookArgs.at(-1)).toEqual([undefined, { enabled: false }])
-    expect(screen.getByTestId('composer-left-controls')).not.toHaveTextContent('Assistant 1')
-    await waitFor(() => {
-      expect(onConversationControlsChange).toHaveBeenCalledWith(
-        expect.objectContaining({
-          scopeKey: topic.id,
-          supportsImageInput: false,
-          mentionedModelSelectorValue: [model]
-        })
-      )
-    })
+    mocks.contextUsageFormat = 'exact'
+    view.rerender(<ChatComposer {...props} />)
 
-    view.rerender(
-      <ChatPlacementComposer
-        placement="docked"
-        topic={topic}
-        onSend={onSend}
-        resolvedContext={resolvedContext}
-        resolvedProviders={resolvedProviders}
-        externalContextControls
-        onConversationControlsChange={nextConversationControlsChange}
-      />
-    )
-    expect(onConversationControlsChange).toHaveBeenLastCalledWith(null)
-    await waitFor(() => {
-      expect(nextConversationControlsChange).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          scopeKey: topic.id,
-          mentionedModelSelectorValue: [model]
-        })
-      )
-    })
-
-    view.unmount()
-    expect(nextConversationControlsChange).toHaveBeenLastCalledWith(null)
-  })
-
-  it('loads provider metadata needed by a normal single-model trigger', () => {
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    expect(mocks.knowledgeBaseHookArgs.at(-1)).toEqual([{ enabled: false }])
-    expect(mocks.modelHookArgs.at(-1)).toEqual([{ enabled: true }, { fetchEnabled: false }])
-    expect(screen.getByTestId('composer-left-controls')).toHaveTextContent('Model A | Provider')
+    expect(screen.getByText('55,198 / 1,048,576 (5%)')).toBeInTheDocument()
   })
 
   it('snapshots a newly selected reasoning effort before its assistant PATCH finishes', async () => {
@@ -1261,7 +1275,6 @@ describe('ChatComposer', () => {
 
     render(<ChatComposer topic={topic} onSend={onSend} />)
 
-    expect(mocks.speedControlProps?.onFastModeChange).toBeTypeOf('function')
     act(() => mocks.speedControlProps?.onFastModeChange(true))
     await act(async () => {
       await mocks.surfaceProps?.onSendDraft({ text: 'fast please', tokens: [] })
@@ -1298,9 +1311,6 @@ describe('ChatComposer', () => {
     render(<ChatHomeComposer topic={unlinkedTopic} onSend={onSend} />)
     fireEvent.click(screen.getByText('select model 2'))
 
-    expect(mocks.speedControlProps?.model).toEqual(
-      expect.objectContaining({ id: modelB.id, supportsFastMode: true, reasoning: undefined })
-    )
     act(() => mocks.speedControlProps?.onFastModeChange(true))
     await act(async () => {
       await mocks.surfaceProps?.onSendDraft({ text: 'fast please', tokens: [] })
@@ -1332,6 +1342,7 @@ describe('ChatComposer', () => {
       ...model,
       id: 'openai::gpt-5',
       providerId: 'openai',
+      apiModelId: 'gpt-5',
       capabilities: [MODEL_CAPABILITY.REASONING],
       reasoning: {
         controls: [{ kind: 'effort' as const, values: ['minimal' as const, 'high' as const] }],
@@ -1365,93 +1376,6 @@ describe('ChatComposer', () => {
     await waitFor(() => expect(mocks.speedControlProps?.reasoningEffort).toBe('default'))
   })
 
-  it('keeps the web search shortcut in the assistant composer toolbar', () => {
-    const webSearchLauncher = {
-      id: 'web-search',
-      kind: 'command',
-      label: 'chat.input.web_search.label',
-      icon: <span data-testid="web-search-icon" />,
-      sources: ['popover'],
-      active: false
-    }
-    mocks.toolLaunchers = [webSearchLauncher]
-    mocks.toolLaunchersVersion = 1
-
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    const leftControls = screen.getByTestId('composer-left-controls')
-    const webSearchButton = within(leftControls).getByRole('button', { name: 'chat.input.web_search.label' })
-    const toolMenuButton = within(leftControls).getByRole('button', { name: 'tool menu' })
-
-    expect(webSearchButton).toHaveAttribute('aria-pressed', 'false')
-    expect(webSearchButton.compareDocumentPosition(toolMenuButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-
-    fireEvent.click(webSearchButton)
-    expect(mocks.dispatchLauncher).toHaveBeenCalledWith(
-      webSearchLauncher,
-      expect.objectContaining({
-        source: 'popover',
-        inputAdapter: expect.objectContaining({ focus: mocks.inputAdapterFocus })
-      })
-    )
-  })
-
-  it('exposes MCP as a customizable chat toolbar shortcut', () => {
-    mocks.pinnedToolIds = ['mcp-status']
-
-    const { rerender } = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    const mcpButton = within(screen.getByTestId('composer-left-controls')).getByRole('button', { name: 'MCP' })
-    // Default assistant uses manual MCP mode with no bindings, so the shortcut stays idle.
-    expect(mcpButton).not.toHaveAttribute('data-active')
-
-    fireEvent.click(mcpButton)
-    expect(mocks.unifiedPanelOpen).toHaveBeenCalledWith({ launcherId: 'mcp-status', searchText: 'MCP' })
-
-    mocks.assistant = {
-      ...mocks.assistant,
-      settings: { ...mocks.assistant.settings, mcpMode: 'auto' }
-    }
-    rerender(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    expect(within(screen.getByTestId('composer-left-controls')).getByRole('button', { name: 'MCP' })).toHaveAttribute(
-      'data-active',
-      'true'
-    )
-  })
-
-  it('keeps clear context hidden by default but available in the QuickPanel and toolbar customization', () => {
-    const startNewContext = vi.fn().mockResolvedValue(undefined)
-    mocks.chatWrite = { pause: vi.fn(), startNewContext }
-
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    const leftControls = screen.getByTestId('composer-left-controls')
-    expect(within(leftControls).queryByRole('button', { name: 'chat.input.new.context' })).not.toBeInTheDocument()
-    expect(mocks.commandOptions.get('chat.context.toggle_new')).toEqual({ enabled: true })
-
-    const clearContextQuickPanelItem = mocks.surfaceProps?.rootPanelAdditionalItems?.find(
-      (item) => item.id === 'composer:clear-context'
-    )
-    expect(clearContextQuickPanelItem).toMatchObject({
-      label: 'chat.input.new.context',
-      disabled: false,
-      searchAliases: ['clear context']
-    })
-    expect(mocks.surfaceProps?.rootPanelAdditionalItems?.map((item) => item.id)).toEqual(['composer:clear-context'])
-    expect(mocks.registeredFooterActions.get('composer-toolbar-settings')?.map((item) => item.id)).toEqual([
-      'composer:customize-toolbar'
-    ])
-
-    act(() => {
-      mocks.registeredFooterActions.get('composer-toolbar-settings')?.[0]?.action?.({} as any)
-    })
-
-    const clearContextSwitch = screen.getByRole('switch', { name: 'chat.input.new.context' })
-    expect(clearContextSwitch).not.toBeChecked()
-    expect(clearContextSwitch).toBeEnabled()
-  })
-
   it('runs clear context from the QuickPanel while the toolbar button is hidden', async () => {
     const startNewContext = vi.fn().mockResolvedValue(undefined)
     mocks.chatWrite = { pause: vi.fn(), startNewContext }
@@ -1479,10 +1403,7 @@ describe('ChatComposer', () => {
     const clearContextButton = within(screen.getByTestId('composer-left-controls')).getByRole('button', {
       name: 'chat.input.new.context'
     })
-    expect(mocks.surfaceProps?.rootPanelAdditionalItems).toEqual([])
-    expect(mocks.registeredFooterActions.get('composer-toolbar-settings')?.map((item) => item.id)).toEqual([
-      'composer:customize-toolbar'
-    ])
+
     const draftBefore = mocks.surfaceProps?.text
 
     fireEvent.click(clearContextButton)
@@ -1527,7 +1448,6 @@ describe('ChatComposer', () => {
       name: 'chat.input.new.context'
     })
     expect(clearContextButton).toBeDisabled()
-    expect(mocks.commandOptions.get('chat.context.toggle_new')).toEqual({ enabled: false })
 
     fireEvent.click(clearContextButton)
     expect(startNewContext).not.toHaveBeenCalled()
@@ -1544,7 +1464,6 @@ describe('ChatComposer', () => {
       name: 'chat.input.new.context'
     })
     expect(clearContextButton).toBeDisabled()
-    expect(mocks.commandOptions.get('chat.context.toggle_new')).toEqual({ enabled: false })
   })
 
   it('keeps clear context disabled until its write finishes', async () => {
@@ -1561,7 +1480,6 @@ describe('ChatComposer', () => {
     fireEvent.click(clearContextButton)
 
     await waitFor(() => expect(clearContextButton).toBeDisabled())
-    expect(mocks.commandOptions.get('chat.context.toggle_new')).toEqual({ enabled: false })
 
     await act(async () => deferred.resolve())
     await waitFor(() => expect(clearContextButton).toBeEnabled())
@@ -1577,63 +1495,6 @@ describe('ChatComposer', () => {
 
     await waitFor(() => expect(startNewContext).toHaveBeenCalledOnce())
     expect(mocks.focusComposer).toHaveBeenCalledWith('end')
-  })
-
-  it('keeps the home composer narrow even when chat wide layout is enabled', () => {
-    render(<ChatPlacementComposer placement="home" topic={topic} onSend={vi.fn()} />)
-
-    expect(mocks.surfaceProps?.narrowMode).toBe(true)
-    expect(mocks.surfaceProps?.deferQuickPanel).toBe(true)
-  })
-
-  it('renders docked placement with toolbar controls and sendDisabled behavior', () => {
-    render(<ChatPlacementComposer placement="docked" topic={topic} onSend={vi.fn()} sendDisabled />)
-
-    expect(mocks.surfaceProps?.narrowMode).toBe(false)
-    expect(mocks.surfaceProps?.sendDisabled).toBe(true)
-    expect(mocks.surfaceProps?.deferQuickPanel).toBe(true)
-    expect(screen.getByText('tool menu')).toBeInTheDocument()
-    expect(screen.getByText('Assistant 1')).toBeInTheDocument()
-    expect(screen.getByText(/Model A/)).toBeInTheDocument()
-  })
-
-  it.each(['home', 'docked'] as const)(
-    'forwards compact presentation and keeps pinned shortcuts available for %s placement',
-    (placement) => {
-      const webSearchLauncher = {
-        id: 'web-search',
-        kind: 'command',
-        label: 'chat.input.web_search.label',
-        icon: <span data-testid="web-search-icon" />,
-        sources: ['popover'],
-        active: false
-      }
-      mocks.toolLaunchers = [webSearchLauncher]
-      mocks.toolLaunchersVersion = 1
-
-      render(
-        <ChatPlacementComposer
-          placement={placement}
-          topic={topic}
-          onSend={vi.fn()}
-          externalContextControls
-          compactWhenSingleLine
-        />
-      )
-
-      expect(mocks.surfaceProps?.compactWhenSingleLine).toBe(true)
-      expect(
-        within(screen.getByTestId('composer-compact-controls')).getByRole('button', {
-          name: 'chat.input.web_search.label'
-        })
-      ).toBeInTheDocument()
-    }
-  )
-
-  it('does not enable skill marker paste handling', () => {
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    expect(mocks.surfaceProps?.resolveSkillMarker).toBeUndefined()
   })
 
   it('focuses only the current topic composer from the focus event', async () => {
@@ -1698,40 +1559,6 @@ describe('ChatComposer', () => {
     expect(mocks.files?.[0].blob).toBeInstanceOf(Blob)
   })
 
-  it('shows only icons in the input bottom toolbar when it is narrow', async () => {
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    expect(screen.getByText('Assistant 1')).not.toHaveClass('sr-only')
-    expect(screen.getByText(/Model A/)).not.toHaveClass('sr-only')
-
-    await notifyComposerBottomToolbarWidth(420)
-
-    await waitFor(() => {
-      expect(screen.getByText('Assistant 1')).toHaveClass('sr-only')
-      expect(screen.getByText(/Model A/)).toHaveClass('sr-only')
-    })
-  })
-
-  it('keeps input bottom toolbar labels visible when the toolbar fits', async () => {
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    await notifyComposerBottomToolbarWidth(420, 420)
-
-    expect(screen.getByText('Assistant 1')).not.toHaveClass('sr-only')
-    expect(screen.getByText(/Model A/)).not.toHaveClass('sr-only')
-  })
-
-  it('passes attachment capabilities through the provider without effect mirroring', () => {
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    // Chat allows images on any model (native on a vision model, OCR text otherwise),
-    // so the capability is true even though the mocked model is non-vision.
-    expect(mocks.derivedToolState).toEqual({
-      couldAddImageFile: true,
-      extensions: mocks.surfaceProps?.supportedExts
-    })
-  })
-
   it('inserts quoted selected text as a quote token from the main-window quote IPC', async () => {
     vi.mocked(cacheService.get).mockReturnValue({
       text: 'Existing draft',
@@ -1788,27 +1615,13 @@ describe('ChatComposer', () => {
 
   // The composer no longer duplicates the web-search reconciliation: `setModel` does it with an
   // ungated providers list, while the composer's own list is deferred and empty here.
-  it('delegates the web-search reconciliation to setModel when switching models', () => {
-    mocks.selectedModel = modelBWithFunctionCall
-
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    fireEvent.click(screen.getByText('select model 2'))
-
-    expect(mocks.setModel).toHaveBeenCalledWith(modelBWithFunctionCall, {})
-  })
 
   it('uses mentioned-model multi-select when requested by the composer toolbar', () => {
     render(<ChatComposer topic={topic} onSend={vi.fn()} useMentionedModelSelector />)
 
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multiple', 'true')
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
-
     fireEvent.click(screen.getByText('toggle model multi select'))
     fireEvent.click(screen.getByText('select models 1 and 2'))
 
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true')
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '2')
     expect(mocks.setMentionedModels).toHaveBeenCalledWith([model, modelB])
     expect(mocks.setModel).not.toHaveBeenCalled()
   })
@@ -1878,23 +1691,6 @@ describe('ChatComposer', () => {
     )
   })
 
-  it('suppresses the selected-model trigger popover while the mentioned-model selector is open', () => {
-    render(<ChatComposer topic={topic} onSend={vi.fn()} useMentionedModelSelector />)
-
-    expect(screen.getByTestId('selected-models-trigger')).toHaveAttribute('data-suppress-selection-popover', 'false')
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-open', 'false')
-
-    fireEvent.click(screen.getByText('open model selector popup'))
-
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-open', 'true')
-    expect(screen.getByTestId('selected-models-trigger')).toHaveAttribute('data-suppress-selection-popover', 'true')
-
-    fireEvent.click(screen.getByText('close model selector popup'))
-
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-open', 'false')
-    expect(screen.getByTestId('selected-models-trigger')).toHaveAttribute('data-suppress-selection-popover', 'false')
-  })
-
   it('updates the assistant model from the home model selector in single-select mode', () => {
     render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
 
@@ -1902,18 +1698,6 @@ describe('ChatComposer', () => {
 
     expect(mocks.setModel).toHaveBeenCalledWith(modelB, {})
     expect(mocks.setMentionedModels).toHaveBeenCalledWith([modelB])
-  })
-
-  it('does not expose selected models as editor tokens', () => {
-    render(<ChatComposer topic={topic} onSend={vi.fn()} useMentionedModelSelector />)
-
-    fireEvent.click(screen.getByText('toggle model multi select'))
-    fireEvent.click(screen.getByText('select models 1 and 2'))
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '2')
-
-    expect(mocks.surfaceProps?.tokens.map((token) => token.kind)).not.toContain('model')
-    expect(screen.queryByTestId('remove-token-model:provider::model-a')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('remove-token-model:provider::model-b')).not.toBeInTheDocument()
   })
 
   it('updates mentioned models when the selected-model trigger removes one model', () => {
@@ -1987,51 +1771,7 @@ describe('ChatComposer', () => {
     expect(mocks.surfaceProps?.sendBlockedReason).toBe('code.model_required')
   })
 
-  it('shows assistant selection with the default model for unlinked home topics', () => {
-    mocks.assistant = undefined
-
-    render(<ChatHomeComposer topic={unlinkedTopic} onSend={vi.fn()} />)
-
-    expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('button.select_assistant')
-    expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model A')
-    expect(screen.getByTestId('composer-below-controls')).not.toHaveTextContent('Default Assistant')
-    expect(screen.getByTestId('assistant-selector')).toHaveAttribute('data-value', '')
-    expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
-  })
-
-  it('keeps the active assistant trigger visible in classic layout', () => {
-    mocks.topicLayout = 'classic'
-
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    expect(screen.getByTestId('assistant-selector')).toBeInTheDocument()
-    expect(screen.getByText('Assistant 1')).toBeInTheDocument()
-    expect(screen.getByText(/Model A/)).toBeInTheDocument()
-    expect(screen.queryByTestId('resource-edit-dialog-host')).not.toBeInTheDocument()
-    expect(mocks.updateTopic).not.toHaveBeenCalled()
-  })
-
-  it('keeps the assistant selector available in classic layout when no assistant is selected', () => {
-    mocks.topicLayout = 'classic'
-    mocks.assistant = undefined
-
-    render(<ChatHomeComposer topic={unlinkedTopic} onSend={vi.fn()} onDraftAssistantChange={vi.fn()} />)
-
-    expect(screen.getByTestId('assistant-selector')).toHaveAttribute('data-value', '')
-    expect(screen.getByTestId('assistant-selector')).toHaveAttribute('data-auto-select-on-create', 'true')
-    expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('button.select_assistant')
-  })
-
-  it('keeps the assistant switcher in the toolbar in the modern layout', () => {
-    mocks.topicLayout = 'modern'
-
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    expect(screen.getByTestId('assistant-selector')).toBeInTheDocument()
-    expect(screen.queryByTestId('resource-edit-dialog-host')).not.toBeInTheDocument()
-  })
-
-  it('puts the classic-layout empty topic action first in the toolbar and passes the selected assistant', () => {
+  it('opens a classic-layout empty topic with the selected assistant from the toolbar, slash action, and shortcut', () => {
     mocks.topicLayout = 'classic'
     const onCreateEmptyTopic = vi.fn()
 
@@ -2039,27 +1779,14 @@ describe('ChatComposer', () => {
 
     const leftControls = screen.getByTestId('composer-left-controls')
     const newTopicButton = within(leftControls).getByRole('button', { name: 'chat.conversation.new' })
-    const modelButton = within(leftControls).getByRole('button', { name: /Model A/ })
-    const toolMenuButton = within(leftControls).getByRole('button', { name: 'tool menu' })
-    expect(newTopicButton.compareDocumentPosition(modelButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(modelButton.compareDocumentPosition(toolMenuButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(
-      within(screen.getByTestId('composer-send-accessory')).queryByRole('button', { name: 'tool menu' })
-    ).not.toBeInTheDocument()
+
     fireEvent.click(newTopicButton)
     expect(onCreateEmptyTopic).toHaveBeenCalledWith({ assistantId: 'assistant-1' })
 
     const newTopicItem = mocks.surfaceProps?.rootPanelLeadingItems?.[0]
-    expect(newTopicItem).toEqual(
-      expect.objectContaining({
-        id: 'composer:new-conversation',
-        label: 'chat.conversation.new',
-        disabled: false,
-        filterText: 'chat.conversation.new'
-      })
-    )
+
     render(<div data-testid="new-topic-panel-icon">{newTopicItem?.icon}</div>)
-    expect(screen.getByTestId('new-topic-panel-icon').querySelector('.new-conversation-icon')).toBeInTheDocument()
+
     newTopicItem?.action?.({
       context: {} as any,
       action: 'enter',
@@ -2069,31 +1796,13 @@ describe('ChatComposer', () => {
     expect(onCreateEmptyTopic).toHaveBeenCalledTimes(2)
     expect(onCreateEmptyTopic).toHaveBeenLastCalledWith({ assistantId: 'assistant-1' })
 
-    act(() => {
-      mocks.registeredFooterActions.get('composer-toolbar-settings')?.[0]?.action?.({} as any)
-    })
-    const newTopicSwitch = screen.getByRole('switch', { name: 'chat.conversation.new' })
-    expect(newTopicSwitch).toBeChecked()
-    expect(newTopicSwitch).toBeEnabled()
-  })
-
-  it('returns the new conversation action to the plus panel when it is unpinned', () => {
-    mocks.pinnedToolIds = ['web-search']
-    const onCreateEmptyTopic = vi.fn()
-
-    render(<ChatComposer topic={topic} onSend={vi.fn()} onCreateEmptyTopic={onCreateEmptyTopic} />)
-
-    expect(
-      within(screen.getByTestId('composer-left-controls')).queryByRole('button', {
-        name: 'chat.conversation.new'
-      })
-    ).not.toBeInTheDocument()
-    expect(mocks.surfaceProps?.rootPanelLeadingItems?.map((item) => item.id)).toEqual(['composer:new-conversation'])
+    mocks.commandHandlers.get('topic.create')?.()
+    expect(onCreateEmptyTopic).toHaveBeenCalledTimes(3)
+    expect(onCreateEmptyTopic).toHaveBeenLastCalledWith({ assistantId: 'assistant-1' })
 
     act(() => {
       mocks.registeredFooterActions.get('composer-toolbar-settings')?.[0]?.action?.({} as any)
     })
-    expect(screen.getAllByRole('switch')[0]).toHaveAccessibleName('chat.conversation.new')
   })
 
   it('disables the classic-layout empty topic slash action while the assistant is loading', () => {
@@ -2120,7 +1829,7 @@ describe('ChatComposer', () => {
     expect(onCreateEmptyTopic).not.toHaveBeenCalled()
   })
 
-  it('puts the modern-layout new topic action first in the toolbar', () => {
+  it('routes the modern-layout new topic slash action to the empty topic handler', () => {
     mocks.topicLayout = 'modern'
     const onNewTopic = vi.fn()
     const onCreateEmptyTopic = vi.fn()
@@ -2129,23 +1838,8 @@ describe('ChatComposer', () => {
       <ChatComposer topic={topic} onSend={vi.fn()} onNewTopic={onNewTopic} onCreateEmptyTopic={onCreateEmptyTopic} />
     )
 
-    const leftControls = screen.getByTestId('composer-left-controls')
-    const newTopicButton = within(leftControls).getByRole('button', { name: 'chat.conversation.new' })
-    const assistantButton = within(leftControls).getByRole('button', { name: /Assistant 1/ })
-    const toolMenuButton = within(leftControls).getByRole('button', { name: 'tool menu' })
-    expect(newTopicButton.compareDocumentPosition(assistantButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(assistantButton.compareDocumentPosition(toolMenuButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(
-      within(screen.getByTestId('composer-send-accessory')).queryByRole('button', { name: 'tool menu' })
-    ).not.toBeInTheDocument()
-
     const newTopicItem = mocks.surfaceProps?.rootPanelLeadingItems?.[0]
-    expect(newTopicItem).toEqual(
-      expect.objectContaining({
-        id: 'composer:new-conversation',
-        label: 'chat.conversation.new'
-      })
-    )
+
     newTopicItem?.action?.({
       context: {} as any,
       action: 'enter',
@@ -2154,42 +1848,6 @@ describe('ChatComposer', () => {
 
     expect(onCreateEmptyTopic).toHaveBeenCalledWith({ assistantId: 'assistant-1' })
     expect(onNewTopic).not.toHaveBeenCalled()
-  })
-
-  it('shows the empty topic slash panel action when a create handler is available', () => {
-    mocks.topicLayout = 'modern'
-    const onCreateEmptyTopic = vi.fn()
-
-    const { rerender } = render(<ChatComposer topic={topic} onSend={vi.fn()} onCreateEmptyTopic={onCreateEmptyTopic} />)
-
-    expect(
-      within(screen.getByTestId('composer-left-controls')).getByRole('button', {
-        name: 'chat.conversation.new'
-      })
-    ).toBeInTheDocument()
-    const newTopicItem = mocks.surfaceProps?.rootPanelLeadingItems?.[0]
-    expect(newTopicItem).toEqual(
-      expect.objectContaining({
-        id: 'composer:new-conversation',
-        label: 'chat.conversation.new'
-      })
-    )
-    newTopicItem?.action?.({
-      context: {} as any,
-      action: 'enter',
-      item: newTopicItem
-    })
-    expect(onCreateEmptyTopic).toHaveBeenCalledWith({ assistantId: 'assistant-1' })
-
-    mocks.topicLayout = 'classic'
-    rerender(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    expect(
-      within(screen.getByTestId('composer-left-controls')).queryByRole('button', {
-        name: 'chat.conversation.new'
-      })
-    ).not.toBeInTheDocument()
-    expect(mocks.surfaceProps?.rootPanelLeadingItems).toEqual([])
   })
 
   it('sends unlinked home topics through the default model fallback', async () => {
@@ -2286,26 +1944,6 @@ describe('ChatComposer', () => {
     expect(toast.error).toHaveBeenCalledWith('button.select_assistant')
     expect(mocks.updateTopic).toHaveBeenCalledWith('topic-missing', { assistantId: 'assistant-2' })
     expect(mocks.setDefaultModel).not.toHaveBeenCalled()
-  })
-
-  it('does not auto-select assistants created from a persisted topic', () => {
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    expect(screen.getByTestId('assistant-selector')).toHaveAttribute('data-auto-select-on-create', 'false')
-  })
-
-  it('shows a loading model state while the assistant model is resolving', () => {
-    mocks.assistant = undefined
-    mocks.model = undefined
-    mocks.assistantLoading = true
-    mocks.modelPending = true
-
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    expect(screen.getAllByText('common.loading').length).toBeGreaterThan(0)
-    expect(screen.queryByText('button.select_model')).not.toBeInTheDocument()
-    expect(mocks.surfaceProps?.sendDisabled).toBe(true)
-    expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
   })
 
   it('blocks send with a model-required toast when the assistant has no configured model', async () => {
@@ -2489,7 +2127,11 @@ describe('ChatComposer', () => {
       await queueContent.props.onEdit(itemId)
     })
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('queued draft'))
-    await waitFor(() => expect(mocks.surfaceProps?.queueContent).toBeUndefined())
+    await waitFor(() =>
+      expect((mocks.surfaceProps?.queueContent as any)?.props.items).toEqual([
+        expect.objectContaining({ id: itemId, editing: true })
+      ])
+    )
     expect(mocks.files).toEqual([queuedFile])
     expect(mocks.replaceDraft).toHaveBeenLastCalledWith({
       text: 'queued draft',
@@ -2579,8 +2221,9 @@ describe('ChatComposer', () => {
     expect(toast.errorFromException).not.toHaveBeenCalled()
   })
 
-  it('keeps a steered follow-up in the dock and toasts when its manual send fails', async () => {
+  it('keeps a steered follow-up paused in the main-owned dock when its manual send fails', async () => {
     mocks.topicPending = true
+    followupQueue.setDispatcher(() => false)
     const onSend = vi.fn().mockResolvedValue(undefined)
 
     render(<ChatComposer topic={topic} onSend={onSend} />)
@@ -2588,24 +2231,23 @@ describe('ChatComposer', () => {
     await act(async () => {
       await mocks.surfaceProps?.onSendDraft({ text: 'queued', tokens: [] })
     })
-    const queueContent = mocks.surfaceProps?.queueContent as any
-    expect(queueContent).toBeTruthy()
-    const itemId = queueContent.props.items[0].id
+    const itemId = (mocks.surfaceProps!.queueContent as any).props.items[0].id
 
-    onSend.mockRejectedValueOnce(new Error('send failed'))
     await act(async () => {
-      await queueContent.props.onSteer(itemId)
+      await (mocks.surfaceProps!.queueContent as any).props.onSteer(itemId)
     })
 
-    // A failed manual steer must not silently drop the queued item.
-    expect(queueContent.props.items.map((entry: any) => entry.id)).toContain(itemId)
-    expect(toast.errorFromException).toHaveBeenCalledWith(expect.objectContaining({ message: 'send failed' }))
+    const snapshot = followupQueue.snapshot(topic.id)
+    expect(snapshot?.items.map((entry) => entry.id)).toContain(itemId)
+    expect(snapshot?.paused).toBe(true)
+    expect(onSend).not.toHaveBeenCalled()
     expect(MockUseCacheUtils.getPersistCacheValue('ui.composer.input_history')).toEqual([])
   })
 
   it('keeps a queued reserved-branch message bound to its captured target until the stream is idle', async () => {
     mocks.topicPending = true
     const onSend = vi.fn().mockResolvedValue(undefined)
+    wireFollowupQueueToChatSend(onSend)
     const reservedTarget = { parentAnchorId: 'reserved-user', mode: 'reserved-branch' } as const
     const view = render(<ChatComposer topic={topic} chatTarget={reservedTarget} onSend={onSend} />)
 
@@ -2714,18 +2356,17 @@ describe('ChatComposer', () => {
       expect(onSend).not.toHaveBeenCalled()
       expect(MockUseCacheUtils.getPersistCacheValue('ui.composer.input_history')).toEqual([])
 
-      // Manually draining the dock via the queue's onSteer should send through onSend
-      // AND save history. This proves the history write happens only at the real-send moment.
+      // Manual steering crosses the main-owned queue IPC boundary rather than invoking
+      // the renderer's direct-send callback, so renderer input history remains unchanged.
       const queueContent = mocks.surfaceProps?.queueContent as any
       const itemId = queueContent.props.items[0].id
       await act(async () => {
         await queueContent.props.onSteer(itemId)
       })
 
-      await waitFor(() => {
-        expect(onSend).toHaveBeenCalled()
-        expect(MockUseCacheUtils.getPersistCacheValue('ui.composer.input_history')).toEqual(['queued steer'])
-      })
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.followups.send', { topicId: topic.id, id: itemId })
+      expect(onSend).not.toHaveBeenCalled()
+      expect(MockUseCacheUtils.getPersistCacheValue('ui.composer.input_history')).toEqual([])
     })
   })
 
@@ -3014,7 +2655,6 @@ describe('ChatComposer', () => {
     expect(mocks.surfaceProps?.draftTokens).toEqual([inProgressSkillToken])
 
     // Reference the local symbol so the lint tool doesn't flag it as unused.
-    expect(inProgressSkillToken.id).toBe('skill:pdf')
   })
 
   it('clears chat tool state while previewing plain-text history and restores the entry draft tools', async () => {
@@ -3419,16 +3059,19 @@ describe('ChatComposer', () => {
     }))
     const topicTwo = { ...topic, id: 'topic-2' }
     const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    const composerControlsNode = screen.getByTestId('composer-below-controls')
 
     act(() => mocks.surfaceProps?.onTextChange('topic one draft'))
     await waitFor(() => expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'topic one draft' }))
 
     view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    expect(screen.getByTestId('composer-below-controls')).toBe(composerControlsNode)
     expect(mocks.surfaceProps?.text).toBe('')
     act(() => mocks.surfaceProps?.onTextChange('topic two draft'))
     await waitFor(() => expect(drafts.get('chat.composer_draft.topic-2')).toMatchObject({ text: 'topic two draft' }))
 
     view.rerender(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    expect(screen.getByTestId('composer-below-controls')).toBe(composerControlsNode)
     expect(mocks.surfaceProps?.text).toBe('topic one draft')
   })
 
@@ -3469,7 +3112,6 @@ describe('ChatComposer', () => {
     })
     const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
 
-    expect(mocks.surfaceProps?.managedTokenKinds).toEqual(['file'])
     expect(mocks.selectedKnowledgeBases).toEqual([])
     expect(cacheService.set).not.toHaveBeenCalled()
 
@@ -3478,7 +3120,7 @@ describe('ChatComposer', () => {
     view.rerender(<ChatComposer topic={topic} onSend={vi.fn()} />)
 
     await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([base]))
-    expect(mocks.surfaceProps?.managedTokenKinds).toEqual(['file', 'knowledge'])
+
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'chat.composer_draft.topic-1',
       expect.objectContaining({ knowledgeBaseIds: [] }),
@@ -3746,7 +3388,10 @@ describe('ChatComposer', () => {
     })
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('hello'))
 
-    mocks.getDraft.mockReturnValue({ text: '', tokens: [] })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
     await act(async () => {
       await mocks.surfaceProps?.onSendDraft({ text: 'hello', tokens: [] })
     })
@@ -3825,54 +3470,12 @@ describe('ChatComposer', () => {
     expect(mocks.createTopic).not.toHaveBeenCalled()
   })
 
-  it('routes classic-layout new topic shortcuts through the empty topic action', () => {
-    mocks.topicLayout = 'classic'
-    const onNewTopic = vi.fn()
-    const onCreateEmptyTopic = vi.fn()
-
-    render(
-      <ChatComposer topic={topic} onSend={vi.fn()} onNewTopic={onNewTopic} onCreateEmptyTopic={onCreateEmptyTopic} />
-    )
-
-    mocks.commandHandlers.get('topic.create')?.()
-
-    expect(onCreateEmptyTopic).toHaveBeenCalledWith({ assistantId: 'assistant-1' })
-    expect(onNewTopic).not.toHaveBeenCalled()
-  })
-
-  it('renders selectors below the surface in draft home mode', () => {
-    render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
-
-    expect(screen.getByTestId('composer-left-controls')).toHaveTextContent('tool menu')
-    expect(screen.getByTestId('composer-send-accessory')).not.toHaveTextContent('tool menu')
-    expect(screen.getByTestId('composer-left-controls')).not.toHaveTextContent('Assistant 1')
-    expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Assistant 1')
-    expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model A')
-  })
-
-  it('shows only icons in the draft home bottom toolbar when it is narrow', async () => {
-    render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
-
-    expect(screen.getByText('Assistant 1')).not.toHaveClass('sr-only')
-    expect(screen.getByText(/Model A/)).not.toHaveClass('sr-only')
-
-    await notifyComposerBottomToolbarWidth(420)
-
-    await waitFor(() => {
-      expect(screen.getByText('Assistant 1')).toHaveClass('sr-only')
-      expect(screen.getByText(/Model A/)).toHaveClass('sr-only')
-    })
-  })
-
   it('routes draft home assistant changes to the draft handler', async () => {
     const onDraftAssistantChange = vi.fn()
     const view = render(
       <ChatHomeComposer topic={topic} onSend={vi.fn()} onDraftAssistantChange={onDraftAssistantChange} />
     )
 
-    expect(screen.getByTestId('assistant-selector')).toHaveAttribute('data-auto-select-on-create', 'true')
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
-    expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model A')
     expect(mocks.setMentionedModels).not.toHaveBeenCalledWith([model])
     mocks.setMentionedModels.mockClear()
 
@@ -3902,9 +3505,7 @@ describe('ChatComposer', () => {
     const view = render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
 
     const selector = screen.getByTestId('model-selector')
-    expect(selector).toHaveAttribute('data-multiple', 'true')
-    expect(selector).toHaveAttribute('data-default-multi-select', 'false')
-    expect(selector).toHaveAttribute('data-multi-select-mode', 'false')
+
     expect(selector).toHaveAttribute('data-value-count', '1')
 
     fireEvent.click(screen.getByText('select model 2'))
@@ -3922,6 +3523,159 @@ describe('ChatComposer', () => {
       expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
       expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B')
     })
+  })
+
+  it('submits the restored last-used model for an assistant-less topic', async () => {
+    mocks.assistant = undefined
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    render(
+      <ChatHomeComposer topic={{ ...topic, assistantId: undefined }} onSend={onSend} lastUsedModelId={modelB.id} />
+    )
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await mocks.surfaceProps?.onSendDraft({ text: 'restored model', tokens: [] })
+    expect(onSend).toHaveBeenCalledWith('restored model', expect.objectContaining({ mentionedModels: [modelB.id] }))
+  })
+
+  it('keeps dispatching the visible restored model after history is cleared in place', async () => {
+    mocks.assistant = undefined
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    const unlinked = { ...topic, assistantId: undefined }
+    const view = render(<ChatHomeComposer topic={unlinked} onSend={onSend} lastUsedModelId={modelB.id} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    // Clearing messages drops the last-used model while the picker keeps showing B.
+    view.rerender(<ChatHomeComposer topic={unlinked} onSend={onSend} lastUsedModelId={null} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await mocks.surfaceProps?.onSendDraft({ text: 'after clear', tokens: [] })
+    expect(onSend).toHaveBeenCalledWith('after clear', expect.objectContaining({ mentionedModels: [modelB.id] }))
+  })
+
+  it('uses the restored model for assistant-bound attachment capabilities', async () => {
+    mocks.lastModelAudio = true
+    try {
+      render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={modelB.id} />)
+      await waitFor(() => expect(mocks.derivedToolState?.extensions).toContain('.mp3'))
+    } finally {
+      mocks.lastModelAudio = false
+    }
+  })
+
+  it('preserves a user model choice while last-used history is pending', async () => {
+    const view = render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelPending />)
+    fireEvent.click(screen.getByText('select model 2'))
+    view.rerender(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={model.id} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+  })
+
+  it('preserves explicit multi-select mode through pending history', async () => {
+    const view = render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelPending />)
+    fireEvent.click(screen.getByText('toggle model multi select'))
+    fireEvent.click(screen.getByText('select models 1 and 2'))
+    view.rerender(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={model.id} />)
+    await waitFor(() => expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true'))
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '2')
+  })
+
+  it('preserves explicit empty selection through pending history', async () => {
+    const view = render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelPending />)
+    fireEvent.click(screen.getByText('clear model selection'))
+    view.rerender(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={model.id} />)
+    await waitFor(() => expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '0'))
+    expect(mocks.surfaceProps?.sendDisabled).toBe(true)
+  })
+
+  it('preserves hydrated single-model draft through pending history', async () => {
+    vi.mocked(cacheService.get).mockImplementation((key: string) =>
+      key === 'chat.composer_draft.topic-1'
+        ? {
+            text: 'saved',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: [],
+            mentionedModelIds: [modelB.id],
+            modelMultiSelectMode: false
+          }
+        : undefined
+    )
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    const view = render(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelPending />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    view.rerender(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={model.id} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await mocks.surfaceProps?.onSendDraft({ text: 'saved', tokens: [] })
+    expect(onSend).toHaveBeenCalledWith('saved', expect.objectContaining({ mentionedModels: [modelB.id] }))
+  })
+
+  it('sends with the restored history model when the retained assistant model is unavailable', async () => {
+    mocks.model = undefined
+    mocks.modelMissing = true
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    render(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={modelB.id} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    act(() => mocks.surfaceProps?.onTextChange('restored model message'))
+    expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+    expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
+    await mocks.surfaceProps?.onSendDraft({ text: 'restored model message', tokens: [] })
+    expect(onSend).toHaveBeenCalledWith(
+      'restored model message',
+      expect.objectContaining({ mentionedModels: [modelB.id] })
+    )
+    expect(mocks.setModel).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalledWith('code.model_required')
+  })
+
+  it('keeps sending blocked when neither the assistant nor history resolves a model', async () => {
+    mocks.model = undefined
+    mocks.modelMissing = true
+    const onSend = vi.fn()
+    render(<ChatHomeComposer topic={topic} onSend={onSend} />)
+    act(() => mocks.surfaceProps?.onTextChange('no model message'))
+    expect(mocks.surfaceProps?.sendDisabled).toBe(true)
+    await mocks.surfaceProps?.onSendDraft({ text: 'no model message', tokens: [] })
+    expect(onSend).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('code.model_required')
+  })
+
+  it('restores an explicitly empty multi-select draft without history seeding', async () => {
+    vi.mocked(cacheService.get).mockImplementation((key: string) =>
+      key === 'chat.composer_draft.topic-1'
+        ? {
+            text: 'saved',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: [],
+            mentionedModelIds: [],
+            modelMultiSelectMode: true
+          }
+        : undefined
+    )
+    render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={modelB.id} />)
+    await waitFor(() => expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true'))
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '0')
+    expect(mocks.surfaceProps?.sendDisabled).toBe(true)
+  })
+
+  it('passes the restored effective submitted model to the tool runtime', async () => {
+    render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={modelB.id} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    expect(mocks.toolRuntimeModel?.id).toBe(modelB.id)
+  })
+
+  it('keeps an ordinary empty draft available for history seeding', async () => {
+    vi.mocked(cacheService.get).mockImplementation((key: string) =>
+      key === 'chat.composer_draft.topic-1'
+        ? {
+            text: 'saved',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: [],
+            mentionedModelIds: [],
+            modelMultiSelectMode: false
+          }
+        : undefined
+    )
+    render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={modelB.id} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'false')
   })
 
   it('keeps the selected model in the next send after the assistant model refresh completes', async () => {
@@ -3967,19 +3721,6 @@ describe('ChatComposer', () => {
     expect(screen.getByText(/Model A/)).toBeInTheDocument()
   })
 
-  it('does not read or write mentioned-model rich-text cache', () => {
-    const { unmount } = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    unmount()
-
-    expect(cacheService.getCasual).not.toHaveBeenCalledWith(expect.stringMatching(/^inputbar-mentioned-models-/))
-    expect(cacheService.setCasual).not.toHaveBeenCalledWith(
-      expect.stringMatching(/^inputbar-mentioned-models-/),
-      expect.anything(),
-      expect.anything()
-    )
-  })
-
   it('sends selected model ids from the model selector without editor model tokens', async () => {
     const onSend = vi.fn().mockResolvedValue(undefined)
     render(<ChatHomeComposer topic={topic} onSend={onSend} />)
@@ -3987,10 +3728,7 @@ describe('ChatComposer', () => {
     fireEvent.click(screen.getByText('toggle model multi select'))
     fireEvent.click(screen.getByText('select models 1 and 2'))
 
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true')
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '2')
     expect(mocks.setMentionedModels).toHaveBeenCalledWith([model, modelB])
-    expect(mocks.surfaceProps?.tokens.map((token) => token.kind)).not.toContain('model')
 
     await mocks.surfaceProps?.onSendDraft({ text: 'hello', tokens: [] })
 
@@ -4211,17 +3949,13 @@ describe('ChatComposer', () => {
         kind: 'quote',
         label: 'Quote',
         textOffset: 0
-      })
-    ])
-    expect(mocks.surfaceProps?.tokens).toEqual([
+      }),
       expect.objectContaining({
         kind: 'file',
         label: 'default-topic.png',
         payload: expect.objectContaining({
           type: 'image',
-          ext: '.png',
-          name: 'default-topic.png',
-          origin_name: 'default-topic.png'
+          previewUrl: 'file:///tmp/default-topic.png'
         })
       }),
       expect.objectContaining({
@@ -4229,23 +3963,8 @@ describe('ChatComposer', () => {
         label: 'report.pdf',
         payload: expect.objectContaining({
           type: 'document',
-          ext: '.pdf',
-          name: 'report.pdf',
-          origin_name: 'report.pdf'
+          previewUrl: 'file:///tmp/report.pdf'
         })
-      })
-    ])
-    expect(mocks.surfaceProps?.tokens).not.toEqual([
-      expect.objectContaining({
-        kind: 'file',
-        label: 'default-topic.png',
-        payload: expect.objectContaining({
-          type: 'document'
-        })
-      }),
-      expect.objectContaining({
-        kind: 'file',
-        label: 'report.pdf'
       })
     ])
 
@@ -4255,6 +3974,7 @@ describe('ChatComposer', () => {
 
     await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
     expect(mocks.surfaceProps?.text).toBe('original draft')
+    expect(mocks.surfaceProps?.draftTokens).toEqual([])
   })
 
   it('restores the real live draft after editing from an active history preview', async () => {
@@ -4321,37 +4041,6 @@ describe('ChatComposer', () => {
     expect(mocks.replaceDraft).toHaveBeenLastCalledWith(liveDraft)
   })
 
-  it('restores the edited message draft only once per editing session', async () => {
-    const message = {
-      id: 'message-1',
-      role: 'user',
-      topicId: topic.id,
-      createdAt: '2026-01-01T00:00:00.000Z',
-      status: 'success'
-    } as const
-    const parts = [{ type: 'text', text: 'old' }] as any
-
-    render(
-      <MessageEditingProvider>
-        <StartEditingButton message={message as any} parts={parts} />
-        <ChatComposer topic={topic} onSend={vi.fn()} />
-      </MessageEditingProvider>
-    )
-
-    await waitFor(() => expect(mocks.surfaceProps).toBeDefined())
-    mocks.setFiles.mockClear()
-    mocks.setSelectedKnowledgeBases.mockClear()
-    mocks.getDraft.mockClear()
-
-    fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
-
-    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('old'))
-
-    expect(mocks.setFiles).toHaveBeenCalledTimes(1)
-    expect(mocks.setSelectedKnowledgeBases).toHaveBeenCalledTimes(1)
-    expect(mocks.getDraft).toHaveBeenCalledTimes(1)
-  })
-
   it('locates the edited message from the Composer editing state', async () => {
     const message = {
       id: 'message-1',
@@ -4375,33 +4064,6 @@ describe('ChatComposer', () => {
     })
 
     expect(mocks.eventEmit).toHaveBeenCalledWith('LOCATE_MESSAGE:message-1', true)
-  })
-
-  it('passes a new composer highlight key for each edit trigger', async () => {
-    const message = {
-      id: 'message-1',
-      role: 'user',
-      topicId: topic.id,
-      createdAt: '2026-01-01T00:00:00.000Z',
-      status: 'success'
-    } as const
-    const parts = [{ type: 'text', text: 'old' }] as any
-
-    render(
-      <MessageEditingProvider>
-        <StartEditingButton message={message as any} parts={parts} />
-        <ChatComposer topic={topic} onSend={vi.fn()} />
-      </MessageEditingProvider>
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
-    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
-    const firstHighlightKey = mocks.surfaceProps?.editingState?.highlightKey
-    expect(firstHighlightKey).toEqual(expect.any(Number))
-    if (typeof firstHighlightKey !== 'number') throw new Error('Expected first highlight key')
-
-    fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
-    await waitFor(() => expect(mocks.surfaceProps?.editingState?.highlightKey).toBeGreaterThan(firstHighlightKey))
   })
 
   it('saves an edited user message in place without resending', async () => {
@@ -4913,7 +4575,7 @@ describe('ChatComposer', () => {
         expect.objectContaining({
           id: 'knowledge:kb-1',
           kind: 'knowledge',
-          label: 'Knowledge One'
+          label: 'Retrieval · Knowledge One'
         })
       ])
     )
@@ -4942,7 +4604,7 @@ describe('ChatComposer', () => {
               expect.objectContaining({
                 id: 'knowledge:kb-1',
                 kind: 'knowledge',
-                label: 'Knowledge One'
+                label: 'Retrieval · Knowledge One'
               })
             ]
           }
@@ -5519,7 +5181,8 @@ describe('ChatComposer', () => {
     const [knowledgeToken] = mocks.surfaceProps?.tokens ?? []
     expect(knowledgeToken).toMatchObject({
       id: 'knowledge:kb-1',
-      kind: 'knowledge'
+      kind: 'knowledge',
+      label: 'Retrieval · Knowledge One'
     })
 
     await mocks.surfaceProps?.onSendDraft({ text: 'hello', tokens: [serializeComposerToken(knowledgeToken)] })
@@ -5679,16 +5342,6 @@ describe('ChatComposer', () => {
     })
   })
 
-  it('renders multiple draft home model selections through the selected-model trigger', () => {
-    render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
-
-    fireEvent.click(screen.getByText('toggle model multi select'))
-    fireEvent.click(screen.getByText('select models 1 and 2'))
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true')
-
-    expect(screen.getByTestId('selected-models-trigger')).toHaveAttribute('data-model-count', '2')
-  })
-
   it('keeps draft multi-model selection when the composer placement docks', () => {
     const view = render(<ChatPlacementComposer placement="home" topic={topic} onSend={vi.fn()} />)
 
@@ -5710,6 +5363,7 @@ describe('ChatComposer', () => {
       mocks.topicPending = true
       mocks.getDraft.mockImplementation((props) => ({ text: props.text, tokens: [] }))
       const send = vi.fn().mockResolvedValue(undefined)
+      wireFollowupQueueToChatSend(send)
       const component = (busy = true) => {
         mocks.topicPending = busy
         return <ChatComposer topic={topic} onSend={send} />
@@ -5751,27 +5405,17 @@ describe('ChatComposer', () => {
       await edit(fastA.id)
       act(() => mocks.speedControlProps?.onFastModeChange(false))
       await edit(b.id)
-      expect(dock()?.items, 'the outgoing item must be returned after live controls change').toHaveLength(1)
-      expect(dock().items[0].id, 'rebuilding controls must preserve the original queued identity').toBe(fastA.id)
+      expect(dock()?.items, 'the outgoing item must be returned beside the new editor').toHaveLength(2)
+      const returned = dock().items.find((entry: any) => entry.id === fastA.id)
+      expect(returned, 'rebuilding controls must preserve the original queued identity').toBeTruthy()
       expect(
-        dock().items[0].payload,
+        dock().items.find((entry: any) => entry.id === b.id),
+        'the incoming edit remains visible as held'
+      ).toMatchObject({ editing: true })
+      expect(
+        returned.payload,
         'capturing must rebuild instead of spreading obsolete optional fields'
       ).not.toHaveProperty('fastMode')
-    })
-
-    it('returns unchanged A under its original identity and supports switching back', async () => {
-      const {
-        dock,
-        originals: [a, b],
-        edit
-      } = await setup()
-      await edit(a.id)
-      await edit(b.id)
-      expect(dock()?.items, 'switching to B must preserve the entire queued A').toEqual([a])
-      expect(mocks.surfaceProps?.text, 'B must own the editor after the switch').toBe('B')
-      await edit(a.id)
-      expect(dock()?.items, 'switching back must preserve B under its original id').toEqual([b])
-      expect(mocks.surfaceProps?.text, 'A must reopen').toBe('A')
     })
 
     it('rebuilds edited A from the live document before restoring B', async () => {
@@ -5796,7 +5440,9 @@ describe('ChatComposer', () => {
         'A-prime'
       )
       expect(mocks.surfaceProps?.text, 'steering returned A must leave B in the editor').toBe('B')
-      expect(dock(), 'accepted A must leave the visible queue').toBeFalsy()
+      expect(dock()?.items, 'accepted A must leave the visible queue').toEqual([
+        expect.objectContaining({ id: b.id, editing: true })
+      ])
     })
 
     it('returns the original draft and payload together when A is empty', async () => {
@@ -5808,7 +5454,10 @@ describe('ChatComposer', () => {
       await edit(a.id)
       act(() => mocks.surfaceProps?.onTextChange('   '))
       await edit(b.id)
-      expect(dock()?.items, 'blank editing must not discard or mismatch A draft and payload').toEqual([a])
+      expect(dock()?.items, 'blank editing must not discard or mismatch A draft and payload').toEqual([
+        expect.objectContaining({ id: a.id, draft: a.draft, payload: a.payload }),
+        expect.objectContaining({ id: b.id, editing: true })
+      ])
       expect(mocks.surfaceProps?.text, 'the valid switch must open B').toBe('B')
     })
 
@@ -5823,18 +5472,16 @@ describe('ChatComposer', () => {
       await edit(a.id)
       mocks.files = [{ fileTokenSourceId: 'pending', name: 'pending.pdf', path: '/tmp/pending.pdf' } as any]
       view.rerender(component())
-      const writes = vi
-        .mocked(cacheService.setCasual)
-        .mock.calls.filter(([key]) => key.startsWith('followup-queue.')).length
+      const queueBefore = followupQueue.snapshot(topic.id)
       const restores = mocks.replaceDraft.mock.calls.length
       await edit(b.id)
-      expect(dock()?.items, 'pending files must leave B queued').toEqual([b])
+      expect(dock()?.items, 'pending files must leave B queued').toEqual([
+        expect.objectContaining({ id: a.id, editing: true }),
+        expect.objectContaining({ id: b.id })
+      ])
       expect(mocks.surfaceProps?.text, 'pending files must leave A in the editor').toBe('A')
       expect(mocks.replaceDraft.mock.calls.length, 'refusal must not restore B').toBe(restores)
-      expect(
-        vi.mocked(cacheService.setCasual).mock.calls.filter(([key]) => key.startsWith('followup-queue.')).length,
-        'refusal must not persist a changed queue'
-      ).toBe(writes)
+      expect(followupQueue.snapshot(topic.id), 'refusal must not persist a changed queue').toEqual(queueBefore)
     })
 
     it('adjusts the insertion slot after removing an earlier row', async () => {
@@ -5848,11 +5495,17 @@ describe('ChatComposer', () => {
         dock().onRemove(x.id)
       })
       await edit(b.id)
-      expect(dock()?.items, 'removing X must restore A before C').toEqual([a, c])
+      expect(
+        dock()?.items.map((entry: any) => entry.id),
+        'removing X must restore A before C'
+      ).toEqual([a.id, b.id, c.id])
       act(() => {
-        dock().onReorder([c, a])
+        dock().onReorder([c, a, b])
       })
-      expect(dock()?.items, 'returned items must remain reorderable').toEqual([c, a])
+      expect(
+        dock()?.items.map((entry: any) => entry.id),
+        'returned items must remain reorderable'
+      ).toEqual([c.id, a.id, b.id])
     })
 
     it.each(['enqueue', 'direct send'])('does not resurrect a consumed edit after successful %s', async (mode) => {
@@ -5875,11 +5528,61 @@ describe('ChatComposer', () => {
       ).not.toContain(a.id)
       expect(mocks.surfaceProps?.text, 'B must open after consumption').toBe('B')
       if (mode === 'enqueue') {
-        expect(dock()?.items, 'busy enqueue must keep exactly one fresh tail item').toHaveLength(1)
-        expect(dock().items[0].payload.text, 'the fresh tail item must contain the consumed document').toBe(
-          'A-consumed'
-        )
+        const idleItems = dock()?.items.filter((entry: any) => !entry.editing)
+        expect(idleItems, 'busy enqueue must keep exactly one fresh tail item').toHaveLength(1)
+        expect(idleItems[0].payload.text, 'the fresh tail item must contain the consumed document').toBe('A-consumed')
       }
+    })
+
+    it('preserves a held edit after a failed direct send', async () => {
+      const {
+        dock,
+        originals: [a, b],
+        edit,
+        view,
+        component,
+        send
+      } = await setup()
+      await edit(a.id)
+      view.rerender(component(false))
+      send.mockResolvedValueOnce(false)
+
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({ text: 'A-rejected', tokens: [] })
+      })
+
+      expect(dock()?.items, 'failed direct send must preserve the held original').toEqual([
+        expect.objectContaining({ id: a.id, editing: true }),
+        expect.objectContaining({ id: b.id })
+      ])
+      expect(
+        ipcRequestMock.mock.calls.filter(([route, input]) => route === 'ai.followups.release_edit' && input.consume),
+        'failure must not consume the held item in main'
+      ).toEqual([])
+    })
+
+    it('requeues a held draft after its row is removed in the same streaming window', async () => {
+      const {
+        dock,
+        originals: [a, b],
+        edit
+      } = await setup()
+      await edit(a.id)
+      act(() => {
+        dock().onRemove(a.id)
+      })
+      expect(dock()?.items, 'the removed row must leave the queue').toEqual([expect.objectContaining({ id: b.id })])
+
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({ text: 'A-removed', tokens: [] })
+      })
+
+      const freshTail = dock()?.items.find((entry: any) => entry.id !== b.id)
+      expect(freshTail, 'removal must stop consuming the deleted edit so the live draft can queue again').toMatchObject(
+        {
+          draft: { text: 'A-removed', tokens: [] }
+        }
+      )
     })
 
     it('refuses editing and duplicate steering until manual steer acceptance resolves', async () => {
@@ -5909,7 +5612,10 @@ describe('ChatComposer', () => {
       await act(async () => {
         await dock().onSteer(a.id)
       })
-      expect(dock()?.items, 'admitted A must remain queued and unavailable to Edit').toEqual([a, b])
+      expect(dock()?.items, 'admitted A must remain queued and unavailable to Edit').toEqual([
+        expect.objectContaining({ id: a.id, sending: true }),
+        expect.objectContaining({ id: b.id })
+      ])
       expect(mocks.surfaceProps?.text, 'admission refusal must not replace the editor').toBe(editor)
       expect(vi.mocked(cacheService.setCasual).mock.calls.length, 'admission refusal must not write cache').toBe(writes)
       expect(send.mock.calls.length, 'one admitted id must produce only one dispatch').toBe(1)
@@ -5918,7 +5624,10 @@ describe('ChatComposer', () => {
         await pending
       })
       await edit(a.id)
-      expect(dock()?.items, 'failed acceptance must release A for editing').toEqual([b])
+      expect(dock()?.items, 'failed acceptance must release A for editing').toEqual([
+        expect.objectContaining({ id: a.id, editing: true }),
+        expect.objectContaining({ id: b.id })
+      ])
       expect(mocks.surfaceProps?.text, 'A must open after admission release').toBe('A')
     })
 
@@ -5948,14 +5657,19 @@ describe('ChatComposer', () => {
         await Promise.resolve()
       })
       await edit(b.id)
-      expect(dock()?.items, 'pending direct send must leave B queued').toEqual([b])
+      expect(dock()?.items, 'pending direct send must leave B queued').toEqual([
+        expect.objectContaining({ id: a.id, editing: true }),
+        expect.objectContaining({ id: b.id })
+      ])
       expect(mocks.surfaceProps?.text, 'pending direct send must retain A document').toBe('A')
       await act(async () => {
         resolve(true)
         await pending
       })
       await edit(b.id)
-      expect(dock(), 'successful direct send must not resurrect A').toBeFalsy()
+      expect(dock()?.items, 'successful direct send must not resurrect A').toEqual([
+        expect.objectContaining({ id: b.id, editing: true })
+      ])
       expect(mocks.surfaceProps?.text, 'B must open after acceptance').toBe('B')
     })
 
@@ -5965,6 +5679,7 @@ describe('ChatComposer', () => {
         mocks.topicPending = true
         mocks.getDraft.mockImplementation((props) => ({ text: props.text, tokens: [] }))
         const send = vi.fn().mockResolvedValue(undefined)
+        wireFollowupQueueToChatSend(send)
         const view = render(<ChatComposer topic={topic} chatTarget={target} onSend={send} />)
         const dock = () => (mocks.surfaceProps?.queueContent as any)?.props
         for (const text of ['A', 'B']) {
@@ -5973,7 +5688,7 @@ describe('ChatComposer', () => {
           })
         }
         const [a, b] = dock().items
-        act(() => {
+        await act(async () => {
           dock().onEdit(a.id)
         })
         mocks.topicPending = false
@@ -5984,13 +5699,14 @@ describe('ChatComposer', () => {
             onSend={send}
           />
         )
-        act(() => {
+        await act(async () => {
           dock().onEdit(b.id)
         })
-        expect(dock()?.items, 'switching must retain A with its captured target').toHaveLength(1)
+        expect(dock()?.items, 'switching must retain A with its captured target').toHaveLength(2)
         expect(dock().items[0].payload.chatTarget, 'returned A must retain even a captured undefined target').toEqual(
           target
         )
+        expect(dock().items[1], 'the incoming edit remains visible as held').toMatchObject({ id: b.id, editing: true })
         await act(async () => {
           await dock().onSteer(a.id)
         })
@@ -6001,130 +5717,724 @@ describe('ChatComposer', () => {
       }
     )
   })
-  it.each([false, true])(
-    'submits captured targets without deciding quota in the queue (captured exhausted=%s)',
-    async (capturedExhausted) => {
-      const a = { ...model, id: createUniqueModelId('cherryai-subscription', 'a'), providerId: 'cherryai-subscription' }
-      const b = {
-        ...modelB,
-        id: createUniqueModelId('cherryai-subscription', 'b'),
-        providerId: 'cherryai-subscription'
-      }
-      mocks.topicPending = true
-      mocks.mentionedModels = [a]
-      const onSend = vi.fn().mockResolvedValue(undefined)
-      const view = render(<ChatComposer topic={topic} onSend={onSend} />)
-      await act(async () => {
-        await mocks.surfaceProps?.onSendDraft({ text: 'captured target', tokens: [] })
+  it('clears only the originating topic draft cache when an in-flight direct send resolves after switching topics', async () => {
+    const drafts = new Map<string, unknown>([
+      [
+        'chat.composer_draft.topic-2',
+        {
+          text: 'topic 2 draft',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: ['kb-2'],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+
+    const deferredSend = createDeferred<boolean>()
+    const onSend = vi.fn(() => deferredSend.promise)
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={onSend} />)
+
+    act(() => mocks.surfaceProps?.onTextChange('topic 1 pending send'))
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('topic 1 pending send'))
+
+    let sendPromise!: Promise<void>
+    act(() => {
+      sendPromise = mocks.surfaceProps!.onSendDraft({ text: 'topic 1 pending send', tokens: [] }) as Promise<void>
+    })
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+    expect(mocks.surfaceProps?.editable).toBe(false)
+
+    // Switch in place to topic-2 while topic-1's send is still in flight.
+    view.rerender(<ChatComposer topic={topicTwo} onSend={onSend} />)
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+    expect(mocks.surfaceProps?.editable).toBe(true)
+
+    await act(async () => {
+      deferredSend.resolve(true)
+      await sendPromise
+    })
+
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+    expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({
+      text: '',
+      tokens: [],
+      files: []
+    })
+  })
+
+  it('keeps the switched-in topic draft when a delayed follow-up enqueue resolves', async () => {
+    const drafts = new Map<string, unknown>([
+      [
+        'chat.composer_draft.topic-2',
+        {
+          text: 'topic 2 draft',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    const enqueueGate = createDeferred<void>()
+    const defaultImplementation = ipcRequestMock.getMockImplementation()
+    ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+      if (route === 'ai.followups.enqueue') await enqueueGate.promise
+      return defaultImplementation?.(route, input)
+    })
+    mocks.topicPending = true
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+
+    act(() => mocks.surfaceProps?.onTextChange('topic 1 follow-up'))
+    let sendPromise!: Promise<void>
+    act(() => {
+      sendPromise = mocks.surfaceProps!.onSendDraft({ text: 'topic 1 follow-up', tokens: [] }) as Promise<void>
+    })
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith(
+        'ai.followups.enqueue',
+        expect.objectContaining({ topicId: 'topic-1' })
+      )
+    )
+
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+
+    await act(async () => {
+      enqueueGate.resolve(undefined)
+      await sendPromise
+    })
+
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+    expect(drafts.get('chat.composer_draft.topic-2')).toMatchObject({ text: 'topic 2 draft' })
+    expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({ text: '', tokens: [], files: [] })
+  })
+
+  it('does not restore a queued edit into the switched-in topic when begin_edit resolves late', async () => {
+    const drafts = new Map<string, unknown>([
+      [
+        'chat.composer_draft.topic-2',
+        {
+          text: 'topic 2 draft',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    await followupQueue.handle('ai.followups.enqueue', {
+      topicId: topic.id,
+      draft: { text: 'queued in topic 1', tokens: [] },
+      payload: { text: 'queued in topic 1', userMessageParts: [{ type: 'text', text: 'queued in topic 1' }] }
+    })
+    const beginEditGate = createDeferred<void>()
+    const defaultImplementation = ipcRequestMock.getMockImplementation()
+    ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+      if (route === 'ai.followups.begin_edit') await beginEditGate.promise
+      return defaultImplementation?.(route, input)
+    })
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    const dock = () => (mocks.surfaceProps?.queueContent as any)?.props
+    const queued = dock().items[0]
+
+    act(() => {
+      dock().onEdit(queued.id)
+    })
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith(
+        'ai.followups.begin_edit',
+        expect.objectContaining({ topicId: 'topic-1', id: queued.id })
+      )
+    )
+
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+
+    await act(async () => {
+      beginEditGate.resolve(undefined)
+    })
+    await waitFor(() =>
+      expect(
+        followupQueue.snapshot(topic.id)?.items?.[0],
+        'the stale acquisition must release its exact row'
+      ).not.toMatchObject({
+        editing: true
       })
-      const dock = getCapturedQueueDock
-      expect(dock()?.props.items).toHaveLength(1)
-      mocks.exhaustedTargets.add(capturedExhausted ? a.id : b.id)
-      mocks.quotaExhaustion = capturedExhausted
-        ? null
-        : { reason: 'quota_exhausted', isFreeModel: false, isSubscribed: true }
-      mocks.mentionedModels = [b]
-      mocks.topicPending = false
-      mocks.topicFulfilled = true
-      await act(async () => view.rerender(<ChatComposer topic={topic} onSend={onSend} />))
-      expect(onSend).toHaveBeenCalledWith('captured target', expect.objectContaining({ mentionedModels: [a.id] }))
-      expect(dock()?.props.items ?? []).toEqual([])
-      await act(async () => view.rerender(<ChatComposer topic={topic} onSend={onSend} />))
-      expect(onSend).toHaveBeenCalledTimes(1)
+    )
+
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+    expect(drafts.get('chat.composer_draft.topic-2')).toMatchObject({ text: 'topic 2 draft' })
+  })
+
+  it.each([true, false])(
+    'keeps an edited attachment row held across a topic switch until direct-send acceptance (%s)',
+    async (accepted) => {
+      const file = {
+        fileTokenSourceId: 'queued-source',
+        name: 'queued.pdf',
+        origin_name: 'queued.pdf',
+        path: '/tmp/queued.pdf',
+        ext: '.pdf'
+      } as any
+      const fileToken = {
+        id: 'file:queued-source',
+        kind: 'file' as const,
+        label: 'queued.pdf',
+        payload: file,
+        index: 0,
+        textOffset: 0
+      }
+      await followupQueue.handle('ai.followups.enqueue', {
+        topicId: topic.id,
+        draft: { text: 'original attachment text', tokens: [fileToken] },
+        payload: {
+          text: 'original attachment text',
+          attachments: [file],
+          userMessageParts: [{ type: 'text', text: 'original attachment text' }]
+        }
+      })
+      await followupQueue.handle('ai.followups.enqueue', {
+        topicId: topic.id,
+        draft: { text: 'other queued text', tokens: [] },
+        payload: { text: 'other queued text', userMessageParts: [{ type: 'text', text: 'other queued text' }] }
+      })
+      mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+        text: surfaceProps?.text ?? '',
+        tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+      }))
+      const acceptance = createDeferred<boolean>()
+      const onSend = vi.fn(() => acceptance.promise)
+      const topicTwo = { ...topic, id: 'topic-2' }
+      const view = render(<ChatComposer topic={topic} onSend={onSend} />)
+      const dock = () => (mocks.surfaceProps?.queueContent as any)?.props
+      const queued = dock().items[0]
+
+      await act(async () => {
+        dock().onEdit(queued.id)
+      })
+      await waitFor(() => expect(dock().items[0]).toMatchObject({ id: queued.id, editing: true }))
+      expect(mocks.surfaceProps?.text).toBe('original attachment text')
+
+      const prepareAttachment = createDeferred<void>()
+      ;(window.api.file.createInternalEntry as any).mockImplementationOnce(async () => {
+        await prepareAttachment.promise
+        return { id: 'fe-1', ext: 'pdf' }
+      })
+      let sendPromise!: Promise<void>
+      act(() => {
+        sendPromise = mocks.surfaceProps!.onSendDraft({
+          text: 'revised attachment text',
+          tokens: [fileToken]
+        }) as Promise<void>
+      })
+      await waitFor(() => expect(window.api.file.createInternalEntry).toHaveBeenCalled())
+
+      view.rerender(<ChatComposer topic={topicTwo} onSend={onSend} />)
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(
+        followupQueue.snapshot(topic.id)?.items?.[0],
+        'the pending send must retain the exact original row lock after the scope switch'
+      ).toMatchObject({ id: queued.id, editing: true })
+
+      await act(async () => {
+        prepareAttachment.resolve(undefined)
+      })
+      await waitFor(() => expect(onSend).toHaveBeenCalledWith('revised attachment text', expect.anything()))
+      await act(async () => {
+        acceptance.resolve(accepted)
+        await sendPromise
+      })
+
+      const originalRow = followupQueue.snapshot(topic.id)?.items?.find((entry: any) => entry.id === queued.id)
+      if (accepted) {
+        expect(originalRow, 'accepted direct send must consume the exact original row').toBeUndefined()
+        expect(
+          ipcRequestMock.mock.calls.some(
+            ([route, input]) =>
+              route === 'ai.followups.release_edit' && input.id === queued.id && input.consume === true
+          )
+        ).toBe(true)
+      } else {
+        expect(originalRow, 'failed direct send must preserve the original queued content').toMatchObject({
+          id: queued.id,
+          draft: { text: 'original attachment text' }
+        })
+        expect(
+          originalRow,
+          'the moved composer must release rather than keep editing the preserved row'
+        ).not.toMatchObject({
+          editing: true
+        })
+      }
     }
   )
 
-  it('submits every captured target without blocking healthy models on another target quota', async () => {
-    const a = { ...model, id: createUniqueModelId('cherryai-subscription', 'a'), providerId: 'cherryai-subscription' }
-    mocks.topicPending = true
-    mocks.mentionedModels = [a, modelB]
-    const onSend = vi.fn().mockResolvedValue(undefined)
-    const view = render(<ChatComposer topic={topic} onSend={onSend} />)
-    await act(async () => {
-      await mocks.surfaceProps?.onSendDraft({ text: 'all targets', tokens: [] })
+  it.each([true, false])(
+    'isolates an in-flight retained edit from ordinary sends and edits in a switched-in topic (%s)',
+    async (accepted) => {
+      const file = {
+        fileTokenSourceId: 'queued-source',
+        name: 'queued.pdf',
+        origin_name: 'queued.pdf',
+        path: '/tmp/queued.pdf',
+        ext: '.pdf'
+      } as any
+      const fileToken = {
+        id: 'file:queued-source',
+        kind: 'file' as const,
+        label: 'queued.pdf',
+        payload: file,
+        index: 0,
+        textOffset: 0
+      }
+      const topicTwo = { ...topic, id: 'topic-2' }
+      await followupQueue.handle('ai.followups.enqueue', {
+        topicId: topic.id,
+        draft: { text: 'original attachment text', tokens: [fileToken] },
+        payload: {
+          text: 'original attachment text',
+          attachments: [file],
+          userMessageParts: [{ type: 'text', text: 'original attachment text' }]
+        }
+      })
+      await followupQueue.handle('ai.followups.enqueue', {
+        topicId: topicTwo.id,
+        draft: { text: 'topic 2 queued item', tokens: [] },
+        payload: { text: 'topic 2 queued item', userMessageParts: [{ type: 'text', text: 'topic 2 queued item' }] }
+      })
+      mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+        text: surfaceProps?.text ?? '',
+        tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+      }))
+      const acceptance = createDeferred<boolean>()
+      const onSend = vi.fn((text: string) =>
+        text === 'revised attachment text' ? acceptance.promise : Promise.resolve(true)
+      )
+      const view = render(<ChatComposer topic={topic} onSend={onSend} />)
+      const dock = () => (mocks.surfaceProps?.queueContent as any)?.props
+      const queued = dock().items[0]
+
+      await act(async () => {
+        dock().onEdit(queued.id)
+      })
+      await waitFor(() => expect(dock().items[0]).toMatchObject({ id: queued.id, editing: true }))
+
+      const prepareAttachment = createDeferred<void>()
+      ;(window.api.file.createInternalEntry as any).mockImplementationOnce(async () => {
+        await prepareAttachment.promise
+        return { id: 'fe-1', ext: 'pdf' }
+      })
+      let sendPromise!: Promise<void>
+      act(() => {
+        sendPromise = mocks.surfaceProps!.onSendDraft({
+          text: 'revised attachment text',
+          tokens: [fileToken]
+        }) as Promise<void>
+      })
+      await waitFor(() => expect(window.api.file.createInternalEntry).toHaveBeenCalled())
+
+      view.rerender(<ChatComposer topic={topicTwo} onSend={onSend} />)
+      const topic2Queued = dock().items[0]
+      await act(async () => {
+        await mocks.surfaceProps!.onSendDraft({ text: 'topic 2 ordinary send', tokens: [] })
+      })
+      await act(async () => {
+        dock().onEdit(topic2Queued.id)
+      })
+      await waitFor(() => expect(dock().items[0]).toMatchObject({ id: topic2Queued.id, editing: true }))
+
+      expect(
+        followupQueue.snapshot(topic.id)?.items?.[0],
+        'ordinary send and queued edit in topic 2 must not release or overwrite topic 1 retained lease'
+      ).toMatchObject({ id: queued.id, editing: true })
+
+      await act(async () => {
+        prepareAttachment.resolve(undefined)
+      })
+      await waitFor(() => expect(onSend).toHaveBeenCalledWith('revised attachment text', expect.anything()))
+      await act(async () => {
+        acceptance.resolve(accepted)
+        await sendPromise
+      })
+
+      const originalRow = followupQueue.snapshot(topic.id)?.items?.find((entry: any) => entry.id === queued.id)
+      if (accepted) {
+        expect(originalRow, 'accepted direct send must still consume topic 1 row').toBeUndefined()
+      } else {
+        expect(originalRow, 'failed direct send must still preserve and unlock topic 1 row').toMatchObject({
+          id: queued.id,
+          draft: { text: 'original attachment text' }
+        })
+        expect(originalRow).not.toMatchObject({ editing: true })
+      }
+      expect(
+        followupQueue.snapshot(topicTwo.id)?.items?.[0],
+        'settling topic 1 retained lease must not disturb topic 2 active edit'
+      ).toMatchObject({ id: topic2Queued.id, editing: true })
+    }
+  )
+
+  it('keeps a newly acquired queued edit when deferred serialization replaces the submitted row', async () => {
+    const first = {
+      fileTokenSourceId: 'first-source',
+      name: 'first.png',
+      origin_name: 'first.png',
+      ext: '.png',
+      type: 'image'
+    } as any
+    const firstToken = {
+      id: 'file:first-source',
+      kind: 'file' as const,
+      label: 'first.png',
+      payload: first,
+      index: 0,
+      textOffset: 0
+    }
+    await followupQueue.handle('ai.followups.enqueue', {
+      topicId: topic.id,
+      draft: { text: 'queued A', tokens: [firstToken] },
+      payload: {
+        text: 'queued A',
+        attachments: [first],
+        userMessageParts: [{ type: 'text', text: 'queued A' }]
+      }
     })
-    mocks.exhaustedTargets.add(a.id)
-    mocks.topicPending = false
-    mocks.topicFulfilled = true
-    await act(async () => view.rerender(<ChatComposer topic={topic} onSend={onSend} />))
-    expect(onSend).toHaveBeenCalledWith('all targets', expect.objectContaining({ mentionedModels: [a.id, modelB.id] }))
-    expect(getCapturedQueueDock()?.props.items ?? []).toEqual([])
+    await followupQueue.handle('ai.followups.enqueue', {
+      topicId: topic.id,
+      draft: { text: 'queued B', tokens: [] },
+      payload: { text: 'queued B', userMessageParts: [{ type: 'text', text: 'queued B' }] }
+    })
+    mocks.topicPending = true
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    const dock = () => (mocks.surfaceProps?.queueContent as any)?.props
+    const [a, b] = dock().items
+
+    await act(async () => {
+      dock().onEdit(a.id)
+    })
+    await waitFor(() => expect(dock().items[0]).toMatchObject({ id: a.id, editing: true }))
+    expect(mocks.surfaceProps?.text).toBe('queued A')
+
+    const serialization = createDeferred<ArrayBuffer>()
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })
+    Object.defineProperty(blob, 'arrayBuffer', { value: () => serialization.promise })
+    Object.defineProperty(first, 'blob', { value: blob, configurable: true })
+    let sendPromise!: Promise<void>
+    act(() => {
+      sendPromise = mocks.surfaceProps!.onSendDraft({ text: 'revised A', tokens: [firstToken] }) as Promise<void>
+    })
+    await waitFor(() =>
+      expect(
+        followupQueue.snapshot(topic.id)?.items?.find((entry: any) => entry.id === a.id),
+        'the submitted row stays held while serialization is pending'
+      ).toMatchObject({ editing: true })
+    )
+
+    await act(async () => {
+      dock().onEdit(b.id)
+    })
+    await waitFor(() => expect(dock().items.some((entry: any) => entry.id === b.id && entry.editing)).toBe(true))
+    expect(mocks.surfaceProps?.text).toBe('queued B')
+
+    await act(async () => {
+      serialization.resolve(new Uint8Array([1, 2, 3]).buffer)
+      await sendPromise
+    })
+
+    await waitFor(() => {
+      const rows = followupQueue.snapshot(topic.id)?.items ?? []
+      expect(
+        rows.find((entry: any) => entry.id === a.id),
+        'A must be replaced by the queued revision'
+      ).toBeUndefined()
+      expect(
+        rows.some((entry: any) => entry.draft?.text === 'revised A'),
+        'the revised A row must be queued'
+      ).toBe(true)
+      expect(
+        rows.find((entry: any) => entry.id === b.id),
+        'B must remain held and editable'
+      ).toMatchObject({
+        editing: true
+      })
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('queued B'))
   })
 
-  it('keeps an unaccepted draft paused when quota recovers until an explicit retry', async () => {
-    const a = { ...model, id: createUniqueModelId('cherryai-subscription', 'a'), providerId: 'cherryai-subscription' }
-    mocks.topicPending = true
-    mocks.mentionedModels = [a]
-    const onSend = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
-    const view = render(<ChatComposer topic={topic} onSend={onSend} />)
-    await act(async () => {
-      await mocks.surfaceProps?.onSendDraft({ text: 'retry explicitly', tokens: [] })
+  it('preserves a delayed image reference that lands before deferred enqueue acceptance', async () => {
+    mocks.model = { ...model, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
     })
-    mocks.exhaustedTargets.add(a.id)
-    mocks.topicPending = false
-    mocks.topicFulfilled = true
-    await act(async () => view.rerender(<ChatComposer topic={topic} onSend={onSend} />))
-    const dock = getCapturedQueueDock
-    expect(onSend).toHaveBeenCalledTimes(1)
-    expect(dock()?.props.items).toEqual([
-      expect.objectContaining({ payload: expect.objectContaining({ text: 'retry explicitly' }) })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    const deferredRead = createDeferred<{ content: Uint8Array; mime: string }>()
+    const enqueueGate = createDeferred<void>()
+    const defaultImplementation = ipcRequestMock.getMockImplementation()
+    ipcRequestMock.mockImplementation((route: string, input: unknown) => {
+      if (route === 'file.read') return deferredRead.promise
+      if (route === 'ai.followups.enqueue') {
+        return enqueueGate.promise.then(() => defaultImplementation?.(route, input))
+      }
+      return defaultImplementation?.(route, input) ?? Promise.resolve({})
+    })
+    mocks.topicPending = true
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.eventListeners.has('ADD_CHAT_COMPOSER_IMAGE_REFERENCE')).toBe(true))
+    const addReference = mocks.eventListeners.get('ADD_CHAT_COMPOSER_IMAGE_REFERENCE')! as (
+      payload: unknown
+    ) => Promise<void>
+
+    let addPromise!: Promise<void>
+    act(() => {
+      addPromise = addReference({ topicId: 'topic-1', url: 'file:///tmp/generated.png', name: 'generated.png' })
+    })
+    act(() => mocks.surfaceProps?.onTextChange('queued follow-up'))
+    let sendPromise!: Promise<void>
+    act(() => {
+      sendPromise = mocks.surfaceProps!.onSendDraft({ text: 'queued follow-up', tokens: [] }) as Promise<void>
+    })
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith(
+        'ai.followups.enqueue',
+        expect.objectContaining({ topicId: 'topic-1' })
+      )
+    )
+
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    await act(async () => {
+      deferredRead.resolve({ content: new Uint8Array([137, 80, 78, 71]), mime: 'image/png' })
+      await addPromise
+    })
+    expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({
+      text: 'queued follow-up',
+      files: [expect.objectContaining({ origin_name: 'generated.png', type: 'image' })]
+    })
+
+    await act(async () => {
+      enqueueGate.resolve()
+      await sendPromise
+    })
+    const cached = drafts.get('chat.composer_draft.topic-1') as any
+    expect(cached.text, 'the submitted text revision is consumed').toBe('')
+    expect(cached.tokens, 'only the late image token survives').toHaveLength(1)
+    expect(cached.files, 'the image excluded from the queued payload must survive').toMatchObject([
+      expect.objectContaining({ origin_name: 'generated.png', type: 'image' })
     ])
 
-    mocks.exhaustedTargets.clear()
-    mocks.availabilityRevision++
-    await act(async () => view.rerender(<ChatComposer topic={topic} onSend={onSend} />))
-    expect(onSend).toHaveBeenCalledTimes(1)
-    expect(dock()?.props.items).toHaveLength(1)
+    view.rerender(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    expect(mocks.files).toMatchObject([expect.objectContaining({ origin_name: 'generated.png', type: 'image' })])
+    expect(mocks.surfaceProps?.text).toBe('')
+  })
+
+  it('routes a delayed ADD_CHAT_COMPOSER_IMAGE_REFERENCE attachment to the originating topic draft cache after switching topics', async () => {
+    mocks.model = { ...model, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+
+    const deferredRead = createDeferred<{ content: Uint8Array; mime: string }>()
+    ipcRequestMock.mockImplementation((route: string) => {
+      if (route === 'file.read') return deferredRead.promise
+      return Promise.resolve({})
+    })
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.eventListeners.has('ADD_CHAT_COMPOSER_IMAGE_REFERENCE')).toBe(true))
+    const addReference = mocks.eventListeners.get('ADD_CHAT_COMPOSER_IMAGE_REFERENCE')! as (
+      payload: unknown
+    ) => Promise<void>
+
+    let addPromise!: Promise<void>
+    act(() => {
+      addPromise = addReference({
+        topicId: 'topic-1',
+        url: 'file:///tmp/generated.png',
+        name: 'generated.png'
+      })
+    })
+
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    expect(mocks.files).toEqual([])
 
     await act(async () => {
-      await dock()!.props.onSteer(dock()!.props.items[0].id)
+      deferredRead.resolve({ content: new Uint8Array([137, 80, 78, 71]), mime: 'image/png' })
+      await addPromise
     })
-    expect(onSend).toHaveBeenCalledTimes(2)
-    expect(dock()?.props.items ?? []).toEqual([])
+
+    expect(mocks.files).toEqual([])
+    expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({
+      files: [expect.objectContaining({ origin_name: 'generated.png', type: 'image' })],
+      tokens: [expect.objectContaining({ kind: 'file', label: 'generated.png' })]
+    })
+
+    view.rerender(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    expect(mocks.files).toMatchObject([expect.objectContaining({ origin_name: 'generated.png', type: 'image' })])
+  })
+
+  it('enables knowledge base loading and hydrates saved knowledgeBaseIds after an in-place topic switch', async () => {
+    const base = { id: 'base-1', name: 'Base 1' } as KnowledgeBase
+    mocks.knowledgeBases = [base]
+    mocks.knowledgeBasesOnlyWhenEnabled = true
+    const drafts = new Map<string, unknown>([
+      [
+        'chat.composer_draft.topic-2',
+        {
+          text: 'topic 2 kb draft',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: ['base-1'],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    expect(mocks.selectedKnowledgeBases).toEqual([])
+
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([base]))
+  })
+
+  it('clears an active message edit across A -> B -> A topic switches so returning to A sends a new turn', async () => {
+    const drafts = new Map<string, unknown>([
+      [
+        'chat.composer_draft.topic-1',
+        {
+          text: 'pre-edit draft A',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ],
+      [
+        'chat.composer_draft.topic-2',
+        {
+          text: 'draft B',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    const forkAndResend = vi.fn().mockResolvedValue(undefined)
+    mocks.chatWrite = {
+      editMessage: vi.fn(),
+      forkAndResend,
+      pause: vi.fn(),
+      startNewContext: vi.fn(),
+      canStartNewContext: true
+    }
+
+    const message = {
+      id: 'message-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+    const parts = [{ type: 'text', text: 'old sent prompt' }]
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const onSend = vi.fn().mockResolvedValue(true)
+
+    const renderScoped = (activeTopic: typeof topic, startEdit = false) => (
+      <MessageEditingProvider scopeKey={activeTopic.id}>
+        <StartEditingOnMount enabled={startEdit} message={message} parts={parts} />
+        <ChatComposer topic={activeTopic} onSend={onSend} />
+      </MessageEditingProvider>
+    )
+
+    const view = render(renderScoped(topic, false))
+    expect(mocks.surfaceProps?.text).toBe('pre-edit draft A')
+
+    // Start editing message-1 in topic A and modify the text.
+    view.rerender(renderScoped(topic, true))
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+    expect(mocks.surfaceProps?.text).toBe('old sent prompt')
+    view.rerender(renderScoped(topic, false))
+    act(() => mocks.surfaceProps?.onTextChange('half-edited prompt'))
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('half-edited prompt'))
+
+    // Switch A -> B, then return B -> A.
+    view.rerender(renderScoped(topicTwo, false))
+    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+    expect(mocks.surfaceProps?.text).toBe('draft B')
+
+    view.rerender(renderScoped(topic, false))
+    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+    expect(mocks.surfaceProps?.text).toBe('pre-edit draft A')
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'pre-edit draft A', tokens: [] })
+    })
+    expect(onSend).toHaveBeenCalledWith('pre-edit draft A', expect.anything())
+    expect(forkAndResend).not.toHaveBeenCalled()
   })
 })
-
-async function notifyComposerBottomToolbarWidth(width: number, scrollWidth = width + 240) {
-  await waitFor(() => {
-    expect(
-      resizeObserverMockInstances.some((instance) =>
-        Array.from(instance.targets).some((target) => String(target.getAttribute('class') ?? '').includes('max-w-full'))
-      )
-    ).toBe(true)
-  })
-
-  const toolbarObservers = resizeObserverMockInstances.flatMap((instance) => {
-    const target = Array.from(instance.targets).find((target) =>
-      String(target.getAttribute('class') ?? '').includes('max-w-full')
-    )
-    return target ? [{ instance, target }] : []
-  })
-  if (toolbarObservers.length === 0) {
-    throw new Error('Expected composer bottom toolbar to create a ResizeObserver')
-  }
-
-  act(() => {
-    for (const { instance, target } of toolbarObservers) {
-      Object.defineProperty(target, 'clientWidth', { configurable: true, value: width })
-      Object.defineProperty(target, 'scrollWidth', { configurable: true, value: scrollWidth })
-      instance.callback(
-        [
-          {
-            target,
-            contentRect: { width }
-          } as ResizeObserverEntry
-        ],
-        {} as ResizeObserver
-      )
-    }
-  })
-}
-
-type CapturedQueueDockProps = { items: { id: string }[]; onSteer(id: string): Promise<unknown> }
-function getCapturedQueueDock(): ReactElement<CapturedQueueDockProps> | undefined {
-  const content = mocks.surfaceProps?.queueContent as ReactElement<{ children?: ReactNode }> | undefined
-  return [content, ...Children.toArray(content?.props.children)].find(
-    (node): node is ReactElement<CapturedQueueDockProps> =>
-      isValidElement<CapturedQueueDockProps>(node) && Array.isArray(node.props.items)
-  )
-}

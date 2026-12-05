@@ -5,12 +5,11 @@ import { type FC, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { MenuDivider, MenuItem, MenuList, PageHeader, RowFlex, ScrollArea } from '@cherrystudio/ui'
-import { NutstoreIcon } from '@renderer/components/icons/NutstoreIcons'
-import { JoplinIcon, SiyuanIcon } from '@renderer/components/icons/SvgIcon'
 import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import {
   settingsSubmenuDividerClassName,
+  settingsSubmenuHeaderClassName,
   settingsSubmenuItemClassName,
   settingsSubmenuItemLabelClassName,
   settingsSubmenuListClassName,
@@ -20,6 +19,7 @@ import {
 import type { AppRouter } from '@renderer/types/router'
 
 import BasicDataSettings from './BasicDataSettings'
+import { JoplinIcon, NotionIcon, NutstoreIcon, ObsidianIcon, SiyuanIcon } from './DataIntegrationIcons'
 import { DATA_PANEL_KEYS, type DataPanelKey, DEFAULT_DATA_PANEL } from './dataPanels'
 
 const dataRouteApi = getRouteApi('/settings/data')
@@ -58,7 +58,7 @@ const DataSettings: FC = () => {
     { key: 'divider_1', isDivider: true, text: t('settings.data.divider.cloud_storage') },
     { key: 'local_backup', title: t('settings.data.local.title'), icon: <FolderCog size={16} /> },
     { key: 'webdav', title: t('settings.data.webdav.title'), icon: <CloudUpload size={16} /> },
-    { key: 'nutstore', title: t('settings.data.nutstore.title'), icon: <NutstoreIcon /> },
+    { key: 'nutstore', title: t('settings.data.nutstore.title'), icon: <NutstoreIcon size={16} /> },
     { key: 's3', title: t('settings.data.s3.title.label'), icon: <Server size={16} /> },
     { key: 'divider_2', isDivider: true, text: t('settings.data.divider.import_settings') },
     {
@@ -78,18 +78,19 @@ const DataSettings: FC = () => {
       icon: <FileText size={16} />
     },
     { key: 'divider_note_export', isDivider: true, text: t('settings.data.divider.note_export') },
-    { key: 'notion', title: t('settings.data.notion.title'), icon: <i className="iconfont icon-notion" /> },
+    { key: 'notion', title: t('settings.data.notion.title'), icon: <NotionIcon size={16} /> },
     { key: 'yuque', title: t('settings.data.yuque.title'), icon: <BookOpen size={16} /> },
-    { key: 'joplin', title: t('settings.data.joplin.title'), icon: <JoplinIcon /> },
-    { key: 'obsidian', title: t('settings.data.obsidian.title'), icon: <i className="iconfont icon-obsidian" /> },
-    { key: 'siyuan', title: t('settings.data.siyuan.title'), icon: <SiyuanIcon /> }
+    { key: 'joplin', title: t('settings.data.joplin.title'), icon: <JoplinIcon size={16} /> },
+    { key: 'obsidian', title: t('settings.data.obsidian.title'), icon: <ObsidianIcon size={16} /> },
+    { key: 'siyuan', title: t('settings.data.siyuan.title'), icon: <SiyuanIcon size={16} /> }
   ]
 
   return (
     <RowFlex className="flex-1">
-      <div
-        className={`flex flex-col ${settingsSubmenuScrollClassName} [&_.iconfont]:text-current [&_.iconfont]:leading-4`}>
-        <PageHeader title={t('settings.data.title')} />
+      <div className={`flex flex-col ${settingsSubmenuScrollClassName}`}>
+        <div className={settingsSubmenuHeaderClassName}>
+          <PageHeader title={t('settings.data.title')} className="my-0 w-full" />
+        </div>
         <ScrollArea className="min-h-0 flex-1">
           <MenuList className={settingsSubmenuListClassName}>
             {menuItems.map((item, index) =>

@@ -1,12 +1,14 @@
 /**
  * Agent session domain API handlers.
  *
- * Sessions are pure agent instances. Cognitive config (model / instructions /
+ * Sessions are agent instances with a per-session model override (`model`,
+ * null follows the parent agent). Remaining cognitive config (instructions /
  * mcps / disabledTools / configuration) lives on the parent agent and is
  * fetched separately; the selected workspace is exposed as a normalized
  * session relation.
  */
 
+import { application } from '@application'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { toDataApiError } from '@shared/data/api/errors'
 import { OrderBatchRequestSchema, OrderRequestSchema } from '@shared/data/api/schemas/_endpointHelpers'
@@ -26,7 +28,7 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
     GET: async ({ query }) => {
       const parsed = ListAgentSessionsQuerySchema.safeParse(query ?? {})
       if (!parsed.success) throw toDataApiError(parsed.error)
-      return agentSessionService.listByCursor(parsed.data)
+      return agentSessionService.listByCursor({ ...parsed.data, scope: 'ordinary' })
     },
 
     POST: async ({ body }) => {
@@ -56,6 +58,9 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
       agentSessionService.getConversationById(params.sessionId)
       const parsed = UpdateAgentSessionSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
+      if (parsed.data.agentId !== undefined && application.isReady()) {
+        return application.get('AgentLifecycleService').reassignSession(params.sessionId, parsed.data)
+      }
       return agentSessionService.update(params.sessionId, parsed.data)
     }
   },

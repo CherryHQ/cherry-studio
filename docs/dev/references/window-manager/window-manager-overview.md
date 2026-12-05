@@ -130,7 +130,7 @@ See [Warmup Mechanics](./window-manager-warmup-mechanics.md) for the full pool c
 | Feature | Description |
 |---------|-------------|
 | Lifecycle modes | `default`, `singleton`, `pooled` — covers all window patterns |
-| Window lifecycle hooks (`onWindowCreated` / `onWindowDestroyed`, plus type-filtered `onWindowCreatedByType` / `onWindowDestroyedByType`) | Domain services inject behavior at creation and clean up on destruction via typed `Emitter<ManagedWindow>` events |
+| Window lifecycle hooks (`onWindowCreated` / `onWindowDestroyed` / `onWindowReleasedToPool`, plus their type-filtered `*ByType` variants) | Domain services inject behavior at creation and clean up on destruction or pool release via typed `Emitter<ManagedWindow>` events |
 | `broadcast()` / `broadcastToType()` | IPC fan-out to all or type-filtered windows |
 | `open({ initData })` / `create({ initData })` / `setInitData()` / `getInitData()` | Init payload passed atomically on open/create; automatically pushed to renderer via `window.reused` on reuse paths |
 | `suspendPool()` / `resumePool()` | Pause pool tracking without destroying in-use windows |
@@ -144,18 +144,20 @@ Native Dock hiding waits until 1100 milliseconds after the latest show request. 
 The `createWindow()` method follows a strict 5-step execution order:
 
 ```
-1. new BrowserWindow(config)        ── native window exists
+1. Create BrowserWindow             ── native window exists
 2. setupWindowListeners()           ── close/closed/show/hide handlers attached
 3. windows.set() / windowsByType    ── window is queryable
 4. _onWindowCreated.fire()          ── domain services inject behavior (sync)
-5. loadWindowContent()              ── HTML loads, ready-to-show may fire
+5. loadWindowEntry()                ── registered application HTML loads
 ```
+
+A foreground database upgrade that lasts over one second can display a compact panel before WindowManager starts. Main follows steps 1–5 with its saved bounds and native controls. MainWindowService handles the first show, including explicit tray and navigation requests. The panel stays visible until the native window is drawable and the renderer reports its first content paint. A load failure during startup dismisses the panel and offers Restart or Quit. On an ordinary foreground launch, a slow main screen can show its Logo after one second from bootstrap.
 
 ### Why This Order Matters
 
 - **Step 2 before 4**: Internal lifecycle handlers (pool interception, Dock tracking) are in place before any domain code runs.
 - **Step 3 before 4**: Domain services can call `getWindow()`, `getWindowInfo()`, etc. inside the `onWindowCreated` callback.
-- **Step 4 before 5**: Domain services can attach `ready-to-show`, `did-finish-load`, and other content-dependent listeners with the guarantee that content has not started loading yet.
+- **Step 4 before 5**: Domain services can attach `ready-to-show`, `did-finish-load`, and other content-dependent listeners before the application entry starts loading.
 
 ### Guarantees
 

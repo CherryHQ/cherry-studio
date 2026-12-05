@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { app, dialog } from 'electron'
+import { app, type BrowserWindow, dialog } from 'electron'
 import { v4 as uuidv4 } from 'uuid'
 
 import { loggerService } from '@logger'
@@ -16,9 +16,7 @@ import {
 } from '@main/core/lifecycle'
 import { buildPathRegistry, type PathKey, type PathMap, shouldAutoEnsure } from '@main/core/paths/pathRegistry'
 import { isDev, isLinux, isMac, isPortable, isWin } from '@main/core/platform'
-import { handleGuarded } from '@main/core/security/guardedIpc'
 import { bootConfigService } from '@main/data/bootConfig'
-import { IpcChannel } from '@shared/IpcChannel'
 
 import type { ServiceRegistry } from './serviceRegistry'
 
@@ -31,6 +29,8 @@ interface QuitPreventionHold extends Disposable {
 
 type QuitGuard = () => boolean | Promise<boolean>
 
+export const STARTUP_FEEDBACK_DELAY_MS = 1000
+
 /**
  * Application
  * Main application class that orchestrates the entire application lifecycle
@@ -40,6 +40,8 @@ export class Application {
   private static instance: Application | null = null
   private container: ServiceContainer
   private lifecycleManager: LifecycleManager
+  private startupWindow?: BrowserWindow
+  private startupFeedbackDeadline = 0
   private isBootstrapped = false
   private isShuttingDown = false
   private _isQuitting = false
@@ -47,7 +49,6 @@ export class Application {
   private quitGuardsPassed = false
   private readonly quitGuards = new Set<QuitGuard>()
   private quitPreventionHolds = new Map<string, string>()
-  private ipcQuitHolds = new Map<string, QuitPreventionHold>()
 
   /**
    * Frozen path registry. `null` until `bootstrap()` is invoked, after
@@ -82,6 +83,26 @@ export class Application {
       Application.instance = new Application()
     }
     return Application.instance
+  }
+
+  public get startupPanel(): BrowserWindow | undefined {
+    const window = this.startupWindow
+    return window && !window.isDestroyed() ? window : undefined
+  }
+
+  public get remainingStartupFeedbackMs(): number {
+    return Math.max(0, this.startupFeedbackDeadline - performance.now())
+  }
+
+  public showStartupPanel(window: BrowserWindow): void {
+    this.startupWindow = window
+    window.show()
+  }
+
+  public dismissStartupPanel(): void {
+    const window = this.startupPanel
+    this.startupWindow = undefined
+    window?.destroy()
   }
 
   /**
@@ -155,7 +176,7 @@ export class Application {
    * Bootstrap the application
    * Initializes services in three phases with maximum parallelization:
    * 1. Background: fire-and-forget, independent services
-   * 2. BeforeReady: services that don't need Electron API (parallel with app.whenReady)
+   * 2. BeforeReady: database and other core services, in parallel with Electron readiness
    * 3. WhenReady: services that require Electron API
    *
    * Precondition: `initPathRegistry()` must have been called from the
@@ -165,7 +186,7 @@ export class Application {
    * `initPathRegistry()` fails fast with a clear error pointing at the
    * fix location.
    */
-  public async bootstrap(): Promise<void> {
+  public async bootstrap(watchStartupUpgrade?: () => Disposable): Promise<void> {
     if (this.isBootstrapped) {
       logger.warn('Already bootstrapped')
       return
@@ -202,35 +223,32 @@ export class Application {
     }
 
     const bootstrapStart = performance.now()
+    this.startupFeedbackDeadline = bootstrapStart + STARTUP_FEEDBACK_DELAY_MS
 
+    this.setupWindowCloseHandler()
     try {
-      // 1. Background phase - fire-and-forget, does not block BeforeReady/WhenReady
-      const backgroundPromise = this.lifecycleManager.startPhase(Phase.Background)
+      const background = this.lifecycleManager.startPhase(Phase.Background).catch((error: unknown) => {
+        if (error instanceof ServiceInitError) return error
+        logger.error('Background phase failed:', error as Error)
+        return undefined
+      })
 
-      // 2. BeforeReady phase and app.whenReady() in parallel
-      await Promise.all([this.lifecycleManager.startPhase(Phase.BeforeReady), app.whenReady()])
-
-      // Setup Electron event handlers after app is ready
-      this.setupElectronHandlers()
-
-      // 3. WhenReady phase - services requiring Electron API
+      const observer = watchStartupUpgrade?.()
+      try {
+        await Promise.all([this.lifecycleManager.startPhase(Phase.BeforeReady), app.whenReady()])
+      } finally {
+        observer?.dispose()
+      }
       await this.lifecycleManager.startPhase(Phase.WhenReady)
 
       this.isBootstrapped = true
 
-      // 4. Wait for Background to finish, then notify all services.
-      // ServiceInitError = fail-fast service failure → must propagate to
-      // handleFatalServiceError() via the outer catch block.
-      // Non-ServiceInitError = graceful/unexpected failure in a background
-      // service — log and continue, as background services are non-critical.
-      await backgroundPromise.catch((err) => {
-        if (err instanceof ServiceInitError) {
-          throw err
-        }
-        logger.error('Background phase failed:', err)
-      })
+      // A fail-fast background service uses the same startup error dialog as the other phases.
+      const failure = await background
+      if (failure) throw failure
       this.lifecycleManager.allReady()
     } catch (error) {
+      this.dismissStartupPanel()
       if (error instanceof ServiceInitError) {
         await this.handleFatalServiceError(error)
         return
@@ -577,37 +595,11 @@ export class Application {
     }
   }
 
-  /**
-   * Setup Electron app event handlers that require app.whenReady().
-   */
-  private setupElectronHandlers(): void {
-    // Non-macOS: quit through standard before-quit → will-quit flow when all windows close
+  private setupWindowCloseHandler(): void {
+    // Losing the startup renderer must leave bootstrap free to open the main window or show a fatal error.
     app.on('window-all-closed', () => {
-      if (!isMac) {
+      if (this.isBootstrapped && !isMac) {
         this.quit()
-      }
-    })
-
-    // Register Application-scoped IPC handlers (quit, relaunch, preventQuit)
-    this.registerApplicationIpc()
-  }
-
-  /**
-   * Register IPC handlers for the Application_* scope.
-   * All application lifecycle operations exposed to renderer live here.
-   */
-  private registerApplicationIpc(): void {
-    handleGuarded(IpcChannel.Application_PreventQuit, (_, reason: string): string => {
-      const hold = this.preventQuit(reason)
-      this.ipcQuitHolds.set(hold.id, hold)
-      return hold.id
-    })
-
-    handleGuarded(IpcChannel.Application_AllowQuit, (_, holdId: string) => {
-      const hold = this.ipcQuitHolds.get(holdId)
-      if (hold) {
-        hold.dispose()
-        this.ipcQuitHolds.delete(holdId)
       }
     })
   }
@@ -638,7 +630,7 @@ export class Application {
    * @param name - Service name from ServiceRegistry
    */
   public getExisting<K extends keyof ServiceRegistry>(name: K): ServiceRegistry[K] | undefined {
-    return this.container.getInstance(name) as ServiceRegistry[K] | undefined
+    return this.container.getInstance<ServiceRegistry[K]>(name)
   }
 
   /**

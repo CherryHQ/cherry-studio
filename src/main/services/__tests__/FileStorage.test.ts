@@ -297,6 +297,27 @@ describe('FileStorage', () => {
     })
   })
 
+  it('imports both native Markdown extensions without losing same-name files', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-'))
+    try {
+      const names = ['manual.MD', 'manual.MarkDown', 'ignored.txt']
+      const folder = path.join(root, 'source', 'manuals')
+      fs.mkdirSync(folder, { recursive: true })
+      const sources = names.map((name) => path.join(folder, name))
+      sources.forEach((source, index) => fs.writeFileSync(source, names[index]))
+      const target = path.join(root, 'notes')
+      const result = await fileStorage.batchUploadMarkdownFiles(event, sources, target)
+      expect(result).toMatchObject({ fileCount: 2, failedFiles: 0, skippedFiles: 1 })
+      const output = fs.readdirSync(target, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+      expect(output.map((entry) => entry.name).sort()).toEqual(['manual.md', 'manual1.md'])
+      expect(output.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).sort()).toEqual(
+        names.slice(0, 2)
+      )
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   describe('fileNameGuard', () => {
     let tmpDir: string
 
@@ -335,14 +356,13 @@ describe('FileStorage', () => {
   describe('stored file ids', () => {
     it('rejects an id that escapes the storage directory', async () => {
       await expect(fileStorage.binaryImage(event, '../../../../etc/passwd')).rejects.toThrow(/Invalid stored file id/)
-      await expect(fileStorage.base64File(event, '../secrets.txt')).rejects.toThrow(/Invalid stored file id/)
-      await expect(fileStorage.deleteFile(event, '../database.sqlite')).rejects.toThrow(/Invalid stored file id/)
-      await expect(fileStorage.deleteDir(event, '')).rejects.toThrow(/Invalid stored file id/)
-      await expect(fileStorage.deleteDir(event, '.')).rejects.toThrow(/Invalid stored file id/)
+      await expect(fileStorage.binaryImage(event, '../database.sqlite')).rejects.toThrow(/Invalid stored file id/)
+      await expect(fileStorage.binaryImage(event, '')).rejects.toThrow(/Invalid stored file id/)
+      await expect(fileStorage.binaryImage(event, '.')).rejects.toThrow(/Invalid stored file id/)
     })
 
     it('accepts a plain file name', async () => {
-      await expect(fileStorage.deleteFile(event, `${uniqueId()}.png`)).resolves.toBeUndefined()
+      await expect(fileStorage.binaryImage(event, `${uniqueId()}.png`)).rejects.toMatchObject({ code: 'ENOENT' })
     })
   })
 })

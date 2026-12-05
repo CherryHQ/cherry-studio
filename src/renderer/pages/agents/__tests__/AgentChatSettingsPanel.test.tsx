@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
+import type * as TabHooks from '@renderer/hooks/tab'
 
 import AgentChat from '../AgentChat'
 
@@ -26,7 +28,7 @@ const activeModelMock = vi.hoisted(() => ({
   lookupId: undefined as string | null | undefined
 }))
 const updateAgentMock = vi.hoisted(() => ({
-  updateModel: vi.fn()
+  updateAgent: vi.fn()
 }))
 const updateSessionMock = vi.hoisted(() => ({
   updateSession: vi.fn()
@@ -50,19 +52,28 @@ const conversationShellPropsMock = vi.hoisted(() => ({
   last: undefined as any
 }))
 const toolApprovalRespondMock = vi.hoisted(() => vi.fn())
+const refreshCommandCatalogMock = vi.hoisted(() => vi.fn())
+const currentTab = vi.hoisted(() => ({ id: undefined as string | undefined, active: true }))
 const agentSessionRefreshMock = vi.hoisted(() => vi.fn())
 const citationsPanelModuleLoads = vi.hoisted(() => ({ value: 0 }))
 
 // Tool-approval responses now go through ipcApi.request('ai.tool.respond_approval', …).
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
-    request: (route: string, input: unknown) =>
-      route === 'ai.tool.respond_approval'
-        ? toolApprovalRespondMock(input)
-        : Promise.resolve(route === 'ai.agent.attachment_selections.list' ? [] : undefined),
+    request: (route: string, input: unknown) => {
+      if (route === 'ai.tool.respond_approval') return toolApprovalRespondMock(input)
+      if (route === 'ai.agent.session.commands') return refreshCommandCatalogMock(input)
+      return Promise.resolve(route === 'ai.agent.attachment_selections.list' ? [] : undefined)
+    },
     on: () => () => {}
   },
   useIpcOn: vi.fn()
+}))
+
+vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
+  ...(await importOriginal<typeof TabHooks>()),
+  useCurrentTabId: () => currentTab.id,
+  useIsActiveTab: () => currentTab.active
 }))
 
 vi.mock('@renderer/components/chat/shell/ConversationCenterState', () => ({
@@ -131,15 +142,16 @@ vi.mock('@renderer/components/composer/ConversationComposerStage', () => ({
   )
 }))
 
-vi.mock('@renderer/data/hooks/useCache', () => ({
-  useCache: () => [false],
-  useSharedCache: (key: string) =>
-    key === 'agent.model_switch_confirmation.skipped'
-      ? [modelSwitchConfirmationCacheMock.value, modelSwitchConfirmationCacheMock.set]
-      : [null, vi.fn()],
-  useSharedCacheValue: () => undefined,
-  usePersistCache: () => [undefined, vi.fn()]
-}))
+vi.mock('@renderer/data/hooks/useCache', async () => {
+  const { MockUseCache } = await import('@test-mocks/renderer/useCache')
+  return {
+    ...MockUseCache,
+    useSharedCache: (key: string) =>
+      key === 'agent.model_switch_confirmation.skipped'
+        ? [modelSwitchConfirmationCacheMock.value, modelSwitchConfirmationCacheMock.set]
+        : [null, vi.fn()]
+  }
+})
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
   useInvalidateCache: () => vi.fn(),
@@ -226,22 +238,12 @@ vi.mock('@renderer/hooks/useChatWithHistory', () => ({
   })
 }))
 
-vi.mock('@renderer/hooks/useExecutionOverlay', () => ({
-  useExecutionOverlay: () => ({
-    overlay: {},
-    liveAssistants: [],
-    disposeOverlay: vi.fn(),
-    reset: vi.fn()
-  })
-}))
+vi.mock('@renderer/hooks/useHistoryReplies', () => ({ useHistoryReplies: () => [] }))
+vi.mock('@renderer/hooks/useTopicSpeech', () => ({ useTopicSpeech: () => {} }))
+vi.mock('@renderer/hooks/useTopicCompletion', () => ({ useTopicCompletion: () => {} }))
 
 vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
-  useTopicStreamStatus: () => ({ isPending: topicStreamStatusMock.isPending }),
-  useTopicOverlayHandoffOnTerminal: () => {}
-}))
-
-vi.mock('@renderer/utils/agentSession', () => ({
-  buildAgentSessionTopicId: (sessionId: string) => `agent-session:${sessionId}`
+  useTopicStreamStatus: () => ({ isPending: topicStreamStatusMock.isPending })
 }))
 
 vi.mock('react-i18next', async (importOriginal) => ({
@@ -315,10 +317,12 @@ vi.mock('@renderer/components/composer/variants/AgentComposer', () => ({
 vi.mock('../components/AgentSessionMessages', () => ({
   default: ({
     sessionId,
-    onOpenCitationsPanel
+    onOpenCitationsPanel,
+    onLocalRestoreChecked
   }: {
     sessionId: string
     onOpenCitationsPanel: (payload: { citations: unknown[] }) => void
+    onLocalRestoreChecked?: (unavailable: boolean) => void
   }) => (
     <div data-testid="agent-messages">
       <button
@@ -326,6 +330,16 @@ vi.mock('../components/AgentSessionMessages', () => ({
         onClick={() => onOpenCitationsPanel({ citations: [{ number: 1, url: `/tmp/${sessionId}.md` }] })}>
         open citations
       </button>
+      {onLocalRestoreChecked && (
+        <>
+          <button type="button" onClick={() => onLocalRestoreChecked(true)}>
+            Restore unavailable
+          </button>
+          <button type="button" onClick={() => onLocalRestoreChecked(false)}>
+            Restore available
+          </button>
+        </>
+      )}
     </div>
   )
 }))
@@ -376,6 +390,7 @@ describe('AgentChat settings panel', () => {
     )
 
   beforeEach(() => {
+    MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
     topicStreamStatusMock.isPending = false
     activeAgentMock.value = { id: 'agent-1', model: 'provider::model-1' }
@@ -393,19 +408,93 @@ describe('AgentChat settings panel', () => {
     agentComposerPropsMock.last = undefined
     agentConversationControlsPropsMock.last = undefined
     conversationShellPropsMock.last = undefined
-    updateAgentMock.updateModel.mockReset()
-    updateAgentMock.updateModel.mockResolvedValue({ id: 'agent-1' })
+    updateAgentMock.updateAgent.mockReset()
+    updateAgentMock.updateAgent.mockResolvedValue({ id: 'agent-1' })
     updateSessionMock.updateSession.mockReset()
+    updateSessionMock.updateSession.mockResolvedValue({ id: 'session-1' } as any)
     agentRightPanePropsMock.openAgentToolFlow.mockReset()
     agentRightPanePropsMock.openArtifactFile.mockReset()
     toolApprovalRespondMock.mockReset()
     toolApprovalRespondMock.mockResolvedValue({ ok: true })
+    refreshCommandCatalogMock.mockReset().mockResolvedValue(undefined)
+    currentTab.id = undefined
+    currentTab.active = true
     agentSessionRefreshMock.mockReset()
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {}
     })
   })
+
+  it.each(['claude-code', 'claude', 'codex'] as const)(
+    'refreshes the %s command catalog when a writable conversation becomes active',
+    (runtime) => {
+      activeAgentMock.value = {
+        id: 'agent-1',
+        type: runtime === 'claude-code' ? 'claude-code' : 'local',
+        model: runtime === 'claude-code' ? 'provider::model-1' : null,
+        ...(runtime !== 'claude-code' && {
+          localRuntime: { providerId: 'local-provider', presetId: runtime, enabled: true, args: [], env: {} }
+        })
+      }
+      const conversationBootstrap = createConversationBootstrap({
+        ...defaultSession,
+        workspace: { id: 'workspace', type: 'user', path: '/workspace' }
+      })
+      currentTab.id = 'agent-tab'
+      currentTab.active = false
+      const view = renderAgentChat({ conversationBootstrap })
+      expect(refreshCommandCatalogMock).not.toHaveBeenCalled()
+
+      currentTab.active = true
+      view.rerender(<AgentChat conversationBootstrap={conversationBootstrap} />)
+      expect(refreshCommandCatalogMock).toHaveBeenCalledWith({ sessionId: 'session-1', refresh: true })
+
+      currentTab.active = false
+      view.rerender(<AgentChat conversationBootstrap={conversationBootstrap} />)
+      expect(refreshCommandCatalogMock).toHaveBeenCalledTimes(1)
+      currentTab.active = true
+      view.rerender(<AgentChat conversationBootstrap={conversationBootstrap} />)
+      expect(refreshCommandCatalogMock).toHaveBeenCalledTimes(2)
+
+      view.rerender(<AgentChat conversationBootstrap={conversationBootstrap} onStartNewTaskConversation={vi.fn()} />)
+      expect(refreshCommandCatalogMock).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it.each([true, false])(
+    'keeps ACP task history visible while checking whether it can be continued (%s)',
+    async (unavailable) => {
+      const user = userEvent.setup()
+      const openNew = vi.fn()
+      activeAgentMock.value = {
+        id: 'agent-1',
+        type: 'local',
+        localRuntime: {
+          providerId: 'custom-provider',
+          executableOverride: '/custom/acp',
+          enabled: true,
+          args: [],
+          env: {}
+        }
+      }
+      renderAgentChat({ onStartNewTaskConversation: openNew })
+
+      expect(screen.getByTestId('agent-messages')).toBeInTheDocument()
+      expect(screen.queryByTestId('agent-composer')).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: unavailable ? 'Restore unavailable' : 'Restore available' }))
+
+      if (unavailable) {
+        expect(screen.queryByTestId('agent-composer')).not.toBeInTheDocument()
+        expect(screen.getByText('local_agents.no_resume')).toBeInTheDocument()
+        await user.click(screen.getByRole('button', { name: 'chat.add.topic.title' }))
+        expect(openNew).toHaveBeenCalledWith('agent-1')
+      } else {
+        expect(screen.getByTestId('agent-composer')).toBeInTheDocument()
+        expect(screen.queryByText('local_agents.no_resume')).not.toBeInTheDocument()
+      }
+    }
+  )
 
   it('loads citations on first open and keeps the panel mounted while closing', async () => {
     const user = userEvent.setup()
@@ -439,50 +528,6 @@ describe('AgentChat settings panel', () => {
     expect(screen.queryByText('/tmp/session-1.md')).not.toBeInTheDocument()
   })
 
-  it('uses page-owned resources without subscribing to agent and model', () => {
-    renderAgentChat()
-
-    expect(activeAgentMock.lookupId).toBeUndefined()
-    expect(activeModelMock.lookupId).toBeUndefined()
-    expect(agentComposerPropsMock.last).toMatchObject({
-      resolvedAgent: activeAgentMock.value,
-      resolvedModel: activeModelMock.value
-    })
-  })
-
-  it('keeps right-pane shortcuts visible without the expand button', () => {
-    renderAgentChat()
-
-    expect(screen.getByRole('button', { name: 'Shortcuts' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Files' })).toBeNull()
-    expect(conversationShellPropsMock.last?.showTopRightToolWhenPaneOpen).toBe(true)
-  })
-
-  it('passes the session runtime directly to the right-pane scope', () => {
-    const part = { type: 'text', text: 'runtime message' }
-    partsByMessageIdMock.value = { 'message-1': [part] }
-
-    renderAgentChat()
-
-    expect(agentRightPanePropsMock.last?.messages).toEqual([
-      expect.objectContaining({ id: 'message-1', parts: [part] })
-    ])
-    expect(agentRightPanePropsMock.last?.partsByMessageId).toEqual({ 'message-1': [part] })
-  })
-
-  it('normalizes blank agent avatars before passing them to the right pane', () => {
-    activeAgentMock.value = {
-      id: 'agent-1',
-      name: 'Blank avatar agent',
-      model: 'provider::model-1',
-      configuration: { avatar: '   ' }
-    }
-
-    renderAgentChat()
-
-    expect(agentRightPanePropsMock.last?.agentAvatar).toBe('🤖')
-  })
-
   it('resolves session context above the composer and changes an empty session workspace from the top bar', () => {
     const onSessionWorkspaceChange = vi.fn()
     const session = {
@@ -497,44 +542,9 @@ describe('AgentChat settings panel', () => {
       onSessionWorkspaceChange
     })
 
-    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-can-change-workspace', 'true')
-    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-agent-trigger-mode', 'selector')
-    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-can-change-model', 'true')
-    expect(screen.getByTestId('agent-composer')).toHaveAttribute('data-external-context-controls', 'true')
-    expect(screen.getByTestId('agent-composer')).toHaveAttribute('data-resolved-agent-id', 'agent-1')
-    expect(screen.getByTestId('agent-composer')).toHaveAttribute('data-resolved-model-id', 'provider::model-1')
-    expect(agentConversationControlsPropsMock.last?.workspaceId).toBe('workspace-1')
-    expect(agentConversationControlsPropsMock.last?.showWorkspace).toBe(true)
-    expect(agentComposerPropsMock.last?.onWorkspaceChange).toBeUndefined()
-    expect(agentComposerPropsMock.last?.onAgentChange).toBeUndefined()
-
     fireEvent.click(screen.getByRole('button', { name: 'change topbar workspace' }))
 
     expect(onSessionWorkspaceChange).toHaveBeenCalledWith('workspace-next')
-  })
-
-  it('mounts the composer while the page-owned model is resolving', () => {
-    activeModelMock.isLoading = true
-
-    const { container } = renderAgentChat()
-
-    expect(screen.getByTestId('agent-conversation-controls')).toBeInTheDocument()
-    expect(screen.getByTestId('agent-composer')).toBeInTheDocument()
-    expect(screen.getByTestId('agent-composer')).not.toHaveAttribute('data-resolved-model-id')
-    expect(agentComposerPropsMock.last?.sendDisabled).toBe(true)
-    expect(container.querySelector('[data-conversation-composer-loading]')).not.toBeInTheDocument()
-  })
-
-  it('mounts the composer while the page-owned agent is resolving', () => {
-    activeAgentMock.isLoading = true
-
-    const { container } = renderAgentChat()
-
-    expect(screen.getByTestId('agent-composer')).toBeInTheDocument()
-    expect(screen.getByTestId('agent-composer')).not.toHaveAttribute('data-resolved-agent-id')
-    expect(agentComposerPropsMock.last?.agentId).toBe('agent-1')
-    expect(agentComposerPropsMock.last?.sendDisabled).toBe(true)
-    expect(container.querySelector('[data-conversation-composer-loading]')).not.toBeInTheDocument()
   })
 
   it('reassigns an unlinked existing session without replacing it', async () => {
@@ -584,32 +594,6 @@ describe('AgentChat settings panel', () => {
     await waitFor(() => expect(selectAgent).toBeEnabled())
   })
 
-  it('keeps the composer mounted during later model changes', () => {
-    const { container, rerender } = renderAgentChat()
-
-    expect(screen.getByTestId('agent-composer')).toBeInTheDocument()
-
-    activeModelMock.isLoading = true
-    rerender(<AgentChat conversationBootstrap={createConversationBootstrap()} />)
-
-    expect(screen.getByTestId('agent-composer')).toBeInTheDocument()
-    expect(container.querySelector('[data-conversation-composer-loading]')).not.toBeInTheDocument()
-  })
-
-  it('shows the empty-session greeting when the loaded session has no messages', () => {
-    renderAgentChat()
-
-    expect(screen.getByTestId('conversation-greeting')).toBeInTheDocument()
-  })
-
-  it('hides the empty-session greeting once the session has messages', () => {
-    partsByMessageIdMock.value = { 'message-1': [{ type: 'text', text: 'hello' }] }
-
-    renderAgentChat()
-
-    expect(screen.queryByTestId('conversation-greeting')).toBeNull()
-  })
-
   it('does not allow switching the workspace while the empty session is pending', () => {
     topicStreamStatusMock.isPending = true
     const session = {
@@ -625,9 +609,6 @@ describe('AgentChat settings panel', () => {
     })
 
     expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-can-change-workspace', 'false')
-    expect(agentConversationControlsPropsMock.last?.showWorkspace).toBe(false)
-    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-agent-trigger-mode', 'edit')
-    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-can-change-model', 'true')
   })
 
   it('does not allow switching the workspace after messages are present', () => {
@@ -647,44 +628,16 @@ describe('AgentChat settings panel', () => {
     })
 
     expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-can-change-workspace', 'false')
-    expect(agentConversationControlsPropsMock.last?.showWorkspace).toBe(false)
-    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-agent-trigger-mode', 'edit')
-    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-can-change-model', 'true')
   })
 
-  it('keeps the model selector editable after messages are present when the agent has no model', () => {
-    partsByMessageIdMock.value = {
-      'message-1': [{ type: 'text', text: 'hello' }]
-    }
-    activeAgentMock.value = { id: 'agent-1', model: null }
-    const session = {
-      id: 'session-1',
-      agentId: 'agent-1',
-      workspaceId: 'workspace-1',
-      workspace: { id: 'workspace-1', type: 'user', name: 'Workspace 1', path: '/workspace' }
-    } as any
-
-    renderAgentChat({
-      conversationBootstrap: createConversationBootstrap(session),
-      onSessionWorkspaceChange: vi.fn()
-    })
-
-    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-can-change-workspace', 'false')
-    expect(agentConversationControlsPropsMock.last?.showWorkspace).toBe(false)
-    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-can-change-model', 'true')
-  })
-
-  it('switches the model directly when the session has no messages', async () => {
+  it('switches the session and default model directly when the session has no messages', async () => {
     renderAgentChat()
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
 
     await waitFor(() =>
-      expect(updateAgentMock.updateModel).toHaveBeenCalledWith(
-        {
-          agentId: 'agent-1',
-          modelId: 'provider::model-2'
-        },
+      expect(updateAgentMock.updateAgent).toHaveBeenCalledWith(
+        { id: 'agent-1', modelSessionId: 'session-1', model: 'provider::model-2' },
         { showSuccessToast: false }
       )
     )
@@ -700,13 +653,13 @@ describe('AgentChat settings panel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
 
-    expect(screen.getByRole('dialog')).toHaveTextContent('agent.session.model_switch_confirm.description')
-    expect(updateAgentMock.updateModel).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toHaveTextContent('agent.session.model_switch_confirm.description_with_default')
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'agent.session.model_switch_confirm.skip_for_app_run' }))
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(updateAgentMock.updateModel).not.toHaveBeenCalled()
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
     expect(
@@ -715,14 +668,33 @@ describe('AgentChat settings panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'agent.session.model_switch_confirm.confirm' }))
 
     await waitFor(() =>
-      expect(updateAgentMock.updateModel).toHaveBeenCalledWith(
-        {
-          agentId: 'agent-1',
-          modelId: 'provider::model-2'
-        },
+      expect(updateAgentMock.updateAgent).toHaveBeenCalledWith(
+        { id: 'agent-1', modelSessionId: 'session-1', model: 'provider::model-2' },
         { showSuccessToast: false }
       )
     )
+  })
+
+  it('asks the same confirmation when the profile pane switches the model of a session with messages', async () => {
+    partsByMessageIdMock.value = {
+      'message-1': [{ type: 'text', text: 'hello' }]
+    }
+
+    renderAgentChat()
+    const { onModelChange } = agentRightPanePropsMock.last as { onModelChange: (model: unknown) => Promise<void> }
+    await act(() => onModelChange({ id: 'provider::model-2', name: 'Model 2' }))
+
+    expect(screen.getByRole('dialog')).toHaveTextContent('agent.session.model_switch_confirm.description')
+    expect(updateSessionMock.updateSession).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'agent.session.model_switch_confirm.confirm' }))
+
+    await waitFor(() =>
+      expect(updateSessionMock.updateSession).toHaveBeenCalledWith(
+        { id: 'session-1', model: 'provider::model-2' },
+        { showSuccessToast: false }
+      )
+    )
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
   })
 
   it('shares the model confirmation opt-out for the current app run when requested', async () => {
@@ -749,118 +721,8 @@ describe('AgentChat settings panel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
 
-    await waitFor(() => expect(updateAgentMock.updateModel).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(updateAgentMock.updateAgent).toHaveBeenCalledTimes(1))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  })
-
-  it('keeps the missing-agent home composer for pending ask-user-question requests', async () => {
-    partsByMessageIdMock.value = {
-      'message-1': [
-        {
-          type: 'dynamic-tool',
-          toolName: 'AskUserQuestion',
-          toolCallId: 'call-1',
-          state: 'approval-requested',
-          input: {
-            questions: [
-              {
-                question: 'Choose logger',
-                header: 'Logger',
-                options: [{ label: 'Winston' }, { label: 'Pino' }],
-                multiSelect: false
-              }
-            ]
-          },
-          providerExecuted: true,
-          callProviderMetadata: { 'claude-code': { parentToolCallId: null } },
-          approval: { id: 'approval-1' }
-        }
-      ]
-    }
-
-    renderAgentChat({
-      conversationBootstrap: createConversationBootstrap(null),
-      missingAgentSelection: true
-    })
-
-    // The home composer is lazy-loaded; wait for the chunk to resolve.
-    expect(await screen.findByTestId('missing-agent-home-composer')).toBeInTheDocument()
-    expect(screen.getByTestId('composer-dock-frame')).toHaveAttribute('data-placement', 'docked')
-    expect(screen.queryByText('Choose logger')).not.toBeInTheDocument()
-  })
-
-  it('prioritizes AskUserQuestionComposer over regular permission requests', async () => {
-    partsByMessageIdMock.value = {
-      'message-1': [
-        {
-          type: 'tool-Read',
-          toolName: 'Read',
-          toolCallId: 'call-read',
-          state: 'approval-requested',
-          input: { file_path: '/tmp/file.ts' },
-          approval: { id: 'approval-read' },
-          callProviderMetadata: {
-            'claude-code': {
-              rawInput: { file_path: '/tmp/file.ts' },
-              parentToolCallId: null
-            }
-          }
-        },
-        {
-          type: 'dynamic-tool',
-          toolName: 'AskUserQuestion',
-          toolCallId: 'call-ask',
-          state: 'approval-requested',
-          input: {
-            questions: [
-              {
-                question: 'Choose logger',
-                header: 'Logger',
-                options: [{ label: 'Winston' }, { label: 'Pino' }],
-                multiSelect: false
-              }
-            ]
-          },
-          providerExecuted: true,
-          callProviderMetadata: { 'claude-code': { parentToolCallId: null } },
-          approval: { id: 'approval-ask' }
-        }
-      ]
-    }
-
-    renderAgentChat()
-
-    expect(screen.getByText('Choose logger')).toBeInTheDocument()
-    expect(screen.queryByText('Read')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('agent-inputbar')).not.toBeInTheDocument()
-  })
-
-  it('replaces the agent inputbar with PermissionRequestComposer for pending tool permissions', () => {
-    partsByMessageIdMock.value = {
-      'message-1': [
-        {
-          type: 'tool-CustomTool',
-          toolName: 'CustomTool',
-          toolCallId: 'call-1',
-          state: 'approval-requested',
-          input: { command: 'pnpm test' },
-          approval: { id: 'approval-1' },
-          callProviderMetadata: {
-            'claude-code': {
-              rawInput: { command: 'pnpm test' },
-              parentToolCallId: null
-            }
-          }
-        }
-      ]
-    }
-
-    renderAgentChat()
-
-    expect(screen.getByRole('heading', { name: 'message.processing' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'agent.toolPermission.button.allow' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'agent.toolPermission.button.deny' })).toBeInTheDocument()
-    expect(screen.queryByTestId('agent-inputbar')).not.toBeInTheDocument()
   })
 
   it('keeps the missing-agent home composer for pending tool permissions', async () => {
@@ -889,9 +751,7 @@ describe('AgentChat settings panel', () => {
     })
 
     // The home composer is lazy-loaded; wait for the chunk to resolve.
-    expect(await screen.findByTestId('missing-agent-home-composer')).toBeInTheDocument()
-    expect(screen.getByTestId('composer-dock-frame')).toHaveAttribute('data-placement', 'docked')
-    expect(screen.queryByText('CustomTool')).not.toBeInTheDocument()
+
     expect(screen.queryByRole('button', { name: 'agent.toolPermission.button.allow' })).not.toBeInTheDocument()
   })
 

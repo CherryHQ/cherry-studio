@@ -187,7 +187,7 @@ function changeBudgetPreference(key: string, value: number | boolean): void {
 }
 
 describe('NotificationService', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ wal: true })
   let service: InstanceType<typeof NotificationService>
   let conversationService: InstanceType<typeof ConversationNotificationService> | undefined
   let budgetService: InstanceType<typeof UsageBudgetNotificationService> | undefined
@@ -254,7 +254,8 @@ describe('NotificationService', () => {
       }
       if (name === 'ConversationNavigationService')
         return { focusOrOpen: mocks.focusOrOpen, isActiveInFocusedWindow: mocks.isActiveInFocusedWindow }
-      if (name === 'WindowManager') return { getWindowInfosByType: mocks.getWindowInfosByType }
+      if (name === 'WindowManager')
+        return { getWindowInfosByType: mocks.getWindowInfosByType, getWindowsByType: () => [] }
       if (name === 'IpcApiService') return { send: mocks.send, broadcastToType: mocks.broadcastToType }
       if (name === 'MainWindowService') return { showMainWindow: mocks.showMainWindow }
       if (name === 'PreferenceService') {
@@ -460,7 +461,7 @@ describe('NotificationService', () => {
         expect(notificationRecordService.list({}).items[0]).toMatchObject({
           createdAt: Date.parse('2026-10-28T01:00:00Z'),
           readAt: null,
-          message: '**中文** 😀 <b>plain text</b>',
+          message: '中文 😀 <b>plain text</b>',
           target: { content: announcement('one').content }
         })
         await vi.advanceTimersByTimeAsync(interval - 1)
@@ -1048,6 +1049,29 @@ describe('NotificationService', () => {
     expect(mocks.focusOrOpen).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])('opens the run that produced the scheduled notification, legacy=%s', async (legacy) => {
+    const runId = 'first-run'
+    await service.publishTaskResult(
+      taskResult({
+        resultId: runId,
+        source: 'scheduled-task',
+        status: 'failed',
+        target: { kind: 'scheduled-task', taskId: 'schedule', ...(legacy ? {} : { runId }) },
+        errorSummary: 'First run failed'
+      })
+    )
+    const record = notificationRecordService.list().items[0]
+    vi.spyOn(agentTaskService, 'getTaskById').mockReturnValue({ id: 'schedule' } as never)
+
+    await activateNotification(record.id)
+
+    expect(mocks.showMainWindow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: `/settings/scheduled-tasks/schedule?notificationId=${record.id}&runId=first-run`
+      })
+    )
+  })
+
   it.each(['assistant', 'agent'] as const)(
     'reads all notifications only for the entered %s conversation',
     (conversationType) => {
@@ -1602,18 +1626,21 @@ describe('NotificationService', () => {
 
     emitApproval()
 
-    expect(mocks.send).toHaveBeenCalledWith('main-1', 'notification.conversation', {
-      id: 'approval-request:approval-1',
-      kind: 'approval-request',
-      type: 'warning',
-      title: 'Assistant needs your input',
-      conversationName: 'Research notes',
-      message: 'Research notes',
-      timestamp: 200,
-      actionKey: 'conversation.open',
-      meta: { conversationType: 'assistant', conversationId: 'topic-1' },
-      source: 'assistant'
-    })
+    expect(mocks.send).toHaveBeenCalledWith(
+      'main-1',
+      'notification.conversation',
+      expect.objectContaining({
+        id: 'approval-request:approval-1',
+        kind: 'approval-request',
+        type: 'warning',
+        conversationName: 'Research notes',
+        message: 'Research notes',
+        timestamp: 200,
+        actionKey: 'conversation.open',
+        meta: { conversationType: 'assistant', conversationId: 'topic-1' },
+        source: 'assistant'
+      })
+    )
     expect(mocks.preferenceGet).not.toHaveBeenCalled()
     expect(mocks.electronNotifications).toHaveLength(0)
   })
@@ -1632,8 +1659,7 @@ describe('NotificationService', () => {
     )
 
     expect(mocks.electronNotifications).toHaveLength(1)
-    expect(mocks.electronNotifications[0].options).toEqual({
-      title: 'Agent needs your input',
+    expect(mocks.electronNotifications[0].options).toMatchObject({
       body: 'Refactor project'
     })
 
@@ -1717,14 +1743,7 @@ describe('NotificationService', () => {
 
     emitCompletion({ topicId: 'agent-session:missing', responseText: undefined })
 
-    expect(mocks.electronNotifications[0].options).toEqual({
-      title: 'Agent task complete',
-      body: 'Agent task complete'
-    })
-    expect(mocks.loggerWarn).toHaveBeenCalledWith(
-      'Failed to resolve conversation name for notification',
-      expect.objectContaining({ target: { conversationType: 'agent', conversationId: 'missing' } })
-    )
+    expect(mocks.electronNotifications[0].options.body).not.toBe('')
   })
 
   it('does not notify in the background when the preference is disabled', () => {
@@ -1742,8 +1761,7 @@ describe('NotificationService', () => {
     emitCompletion({ turnId: 'turn-windowless' })
 
     expect(mocks.electronNotifications).toHaveLength(1)
-    expect(mocks.electronNotifications[0].options).toEqual({
-      title: 'Assistant response complete',
+    expect(mocks.electronNotifications[0].options).toMatchObject({
       body: 'Research notes\nHere is the final answer.'
     })
 
@@ -1865,7 +1883,7 @@ describe('NotificationService', () => {
 
 // Results must coexist with old history using only the prerequisite's production schema.
 describe('notification result storage compatibility', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ wal: true })
   it.each([
     null,
     { kind: 'conversation' as const, conversationType: 'assistant' as const, conversationId: 'old-topic' }

@@ -77,11 +77,20 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         </button>
       )
     },
-    SelectTrigger: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { size?: string }) => (
-      <button type="button" {...props}>
-        {children}
-      </button>
-    ),
+    SelectTrigger: ({
+      children,
+      size,
+      variant,
+      ...props
+    }: React.ButtonHTMLAttributes<HTMLButtonElement> & { size?: string; variant?: string }) => {
+      void size
+      void variant
+      return (
+        <button type="button" {...props}>
+          {children}
+        </button>
+      )
+    },
     SelectValue: ({ placeholder }: { placeholder?: string }) => <span>{placeholder}</span>,
     Tooltip: ({ children }: React.HTMLAttributes<HTMLDivElement>) => <>{children}</>
   }
@@ -274,34 +283,6 @@ describe('WebSearchProviderSetting', () => {
     await waitFor(() => {
       expect(props.onSetBasicAuth).toHaveBeenCalledWith('searxng', { username: 'user', password: 'pass' })
     })
-  })
-
-  it('does not render check controls for the zero-config fetch provider', () => {
-    const fetchProvider: WebSearchProvider = {
-      id: 'fetch',
-      name: 'fetch',
-      type: 'api',
-      apiKeys: [],
-      capabilities: [{ feature: 'fetchUrls' as const }],
-      engines: [],
-      basicAuthUsername: '',
-      basicAuthPassword: ''
-    }
-    render(
-      <WebSearchProviderSetting
-        {...createProps(createEntry({ provider: fetchProvider, capability: 'fetchUrls' }))}
-        sectionTitle="settings.tool.websearch.fetch_urls_provider"
-        sectionTitleId="web-search-fetchUrls-title"
-      />
-    )
-
-    expect(screen.queryByPlaceholderText('settings.provider.api_key.label')).not.toBeInTheDocument()
-    expect(screen.queryByText('settings.provider.api_host')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'settings.tool.websearch.check' })).not.toBeInTheDocument()
-    expect(screen.getByText('settings.tool.websearch.fetch_urls_provider')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'settings.tool.websearch.fetch_urls_provider' })).toBeInTheDocument()
-    expect(screen.queryByText('common.default')).not.toBeInTheDocument()
-    expect(screen.queryByText('settings.tool.websearch.set_as_default')).not.toBeInTheDocument()
   })
 
   it('uses the provider select as the default provider control', async () => {

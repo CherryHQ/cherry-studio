@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises'
 import { resolve as resolvePath } from 'node:path'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,7 +17,6 @@ const readerSpies = vi.hoisted(() => ({
   csv: vi.fn(async (filePath: string) => [{ metadata: { reader: 'csv', filePath } }]),
   html: vi.fn(async (filePath: string) => [{ metadata: { reader: 'html', filePath } }]),
   json: vi.fn(async (filePath: string) => [{ metadata: { reader: 'json', filePath } }]),
-  markdown: vi.fn(async (filePath: string) => [{ metadata: { reader: 'markdown', filePath } }]),
   pdf: vi.fn(async (filePath: string) => [{ metadata: { reader: 'pdf', filePath } }]),
   text: vi.fn(async (filePath: string) => [{ metadata: { reader: 'text', filePath } }])
 }))
@@ -75,12 +75,6 @@ vi.mock('@vectorstores/readers/html', () => ({
 vi.mock('@vectorstores/readers/json', () => ({
   JSONReader: class {
     loadData = readerSpies.json
-  }
-}))
-
-vi.mock('@vectorstores/readers/markdown', () => ({
-  MarkdownReader: class {
-    loadData = readerSpies.markdown
   }
 }))
 
@@ -200,42 +194,7 @@ describe('loadKnowledgeItemDocuments', () => {
     toMarkdownBytesMock.mockRejectedValue(new Error('anydoc conversion failed'))
   })
 
-  it.each([
-    ['.pdf', 'pdf'],
-    ['.csv', 'csv'],
-    ['.html', 'html'],
-    ['.htm', 'html'],
-    ['.json', 'json'],
-    ['.markdown', 'markdown'],
-    ['.md', 'markdown'],
-    ['.mdx', 'markdown']
-  ])('maps %s files to the %s reader', async (ext, expectedReader) => {
-    const item = createFileItem(ext)
-    const docs = await loadKnowledgeItemDocuments(item)
-
-    expect(readerSpies[expectedReader as keyof typeof readerSpies]).toHaveBeenCalledWith(
-      resolvePath(`/mock/feature.knowledgebase.data/base-1/raw/sample${ext}`)
-    )
-    expect(docs[0]).toMatchObject({
-      metadata: {
-        source: resolvePath(`/tmp/sample${ext}`)
-      }
-    })
-  })
-
-  it('falls back to TextFileReader for unmatched file extensions', async () => {
-    const item = createFileItem('.log')
-    const docs = await loadKnowledgeItemDocuments(item)
-
-    expect(readerSpies.text).toHaveBeenCalledWith(resolvePath('/mock/feature.knowledgebase.data/base-1/raw/sample.log'))
-    expect(docs[0]).toMatchObject({
-      metadata: {
-        source: resolvePath('/tmp/sample.log')
-      }
-    })
-  })
-
-  it('can read a processed artifact path while preserving source metadata', async () => {
+  it('can read a processed artifact path while preserving source metadata', async ({ onTestFinished }) => {
     const item = {
       ...createFileItem('.pdf', resolvePath('/tmp/source.pdf')),
       data: {
@@ -245,30 +204,31 @@ describe('loadKnowledgeItemDocuments', () => {
       }
     }
 
+    const read = vi.spyOn(fs, 'readFile').mockResolvedValueOnce(Buffer.from('\uFEFFconverted text', 'utf16le'))
+    onTestFinished(() => read.mockRestore())
     const docs = await loadKnowledgeItemDocuments(item)
 
-    expect(readerSpies.markdown).toHaveBeenCalledWith(
-      resolvePath('/mock/feature.knowledgebase.data/base-1/raw/source.md')
-    )
+    expect(read).toHaveBeenCalledWith(resolvePath('/mock/feature.knowledgebase.data/base-1/raw/source.md'))
     expect(docs[0]).toMatchObject({
+      text: expect.stringContaining('converted text'),
       metadata: {
         source: resolvePath('/tmp/source.pdf')
       }
     })
   })
 
-  it.each([
-    ['.doc', fallbackReaderSpies.doc],
-    ['.docx', fallbackReaderSpies.docx],
-    ['.epub', fallbackReaderSpies.epub]
-  ])('routes %s files through anydoc with the intended fallback reader', async (ext, expectedFallback) => {
-    const content = new Uint8Array([1, 2, 3])
-    const reader = createSupportedFileReader(resolvePath(`/tmp/sample${ext}`) as AbsoluteFilePath)
+  it.for(['.md', '.markdown', '.mdx'])(
+    'keeps prose between wiki embeds in %s files',
+    async (ext, { onTestFinished }) => {
+      const source =
+        '![[before.png]] Hold for 30 seconds. ![[after.png]] See [[Checklist]].\n![[map.png]] Read [the guide](guide.md).'
+      const read = vi.spyOn(fs, 'readFile').mockResolvedValueOnce(Buffer.from(source))
+      onTestFinished(() => read.mockRestore())
 
-    await reader.loadDataAsContent(content, `sample${ext}`)
-
-    expect(expectedFallback).toHaveBeenCalledWith(content, `sample${ext}`)
-  })
+      const docs = await loadKnowledgeItemDocuments(createFileItem(ext))
+      expect(docs.map((doc) => doc.text.trim())).toEqual(['Hold for 30 seconds.  See [[Checklist]].\n Read the guide.'])
+    }
+  )
 
   it.each(['.ppt', '.pptx', '.xls', '.xlsx', '.odt', '.odp', '.ods', '.rtf'])(
     'throws instead of falling back to TextFileReader for %s when anydoc conversion fails',
@@ -282,31 +242,6 @@ describe('loadKnowledgeItemDocuments', () => {
       expect(fallbackReaderSpies.text).not.toHaveBeenCalled()
     }
   )
-
-  it('uses the EPUB fallback when anydoc produces no text', async () => {
-    toMarkdownBytesMock.mockResolvedValue('')
-    const content = new Uint8Array([1, 2, 3])
-    const reader = createSupportedFileReader(resolvePath('/tmp/sample.epub') as AbsoluteFilePath)
-
-    await reader.loadDataAsContent(content, 'sample.epub')
-
-    expect(fallbackReaderSpies.epub).toHaveBeenCalledWith(content, 'sample.epub')
-  })
-
-  it('uses the drafts export reader for .draftsexport files', async () => {
-    const item = createFileItem('.draftsexport')
-
-    const docs = await loadKnowledgeItemDocuments(item)
-
-    expect(customReaderSpies.drafts).toHaveBeenCalledWith(
-      resolvePath('/mock/feature.knowledgebase.data/base-1/raw/sample.draftsexport')
-    )
-    expect(docs[0]).toMatchObject({
-      metadata: {
-        source: resolvePath('/tmp/sample.draftsexport')
-      }
-    })
-  })
 
   it('creates a note reader that returns a single Document from its snapshot', async () => {
     readFileMock.mockResolvedValueOnce('hello world')

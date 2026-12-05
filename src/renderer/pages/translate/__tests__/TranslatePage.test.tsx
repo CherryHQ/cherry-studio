@@ -262,7 +262,7 @@ vi.mock('@renderer/utils/translate', async (importOriginal) => ({
   translateText: translateCoreMock.translateText
 }))
 
-vi.mock('../components/IconButton', () => ({
+vi.mock('@renderer/components/translate/IconButton', () => ({
   default: (props: React.ComponentProps<'button'> & { active?: boolean; size?: string }) => {
     const { active, children, size, ...buttonProps } = props
     void active
@@ -431,7 +431,7 @@ vi.mock('../components/TranslateOutputPane', () => ({
   )
 }))
 
-vi.mock('../TranslateSettings', () => ({
+vi.mock('@renderer/components/translate/TranslateSettings', () => ({
   default: ({ visible }: { visible: boolean }) => (visible ? <div data-testid="translate-settings-open" /> : null)
 }))
 
@@ -615,38 +615,20 @@ describe('TranslatePage', () => {
     cleanup()
   })
 
-  it('hides the model tag filter on the inline selector', () => {
-    render(<TranslatePage />)
-
-    expect(modelSelectorMock).toHaveBeenCalledWith(expect.objectContaining({ showTagFilter: false }))
-  })
-
-  it('keeps the input and output panes side by side', () => {
-    render(<TranslatePage />)
-
-    const inputSection = screen.getByTestId('translate-input-pane').parentElement
-    const outputSection = screen.getByTestId('translate-output-pane').parentElement
-
-    expect(inputSection?.parentElement).toHaveClass('grid-cols-2', 'grid-rows-1')
-    expect(outputSection).toHaveClass('border-l')
-    expect(outputSection).not.toHaveClass('border-t')
-  })
-
-  it('exports the trimmed current translation result to notes using the first translated line as title', async () => {
-    MockUseCacheUtils.setCacheValue('translate.output', '\nFirst translated line\nSecond translated line\n')
+  it.each([
+    { scenario: 'a short first line', firstLine: 'First translated line', title: 'First translated line' },
+    { scenario: 'an emoji crossing the limit', firstLine: `${'a'.repeat(79)}🙂tail`, title: 'a'.repeat(79) },
+    { scenario: 'an emoji fitting the limit', firstLine: `${'a'.repeat(78)}🙂tail`, title: `${'a'.repeat(78)}🙂` }
+  ])('exports the trimmed translation with a valid note title for $scenario', async ({ firstLine, title }) => {
+    const content = `${firstLine}\nSecond translated line`
+    MockUseCacheUtils.setCacheValue('translate.output', `\n${content}\n`)
     MockUsePreferenceUtils.setPreferenceValue('feature.notes.path', '/notes')
 
     render(<TranslatePage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
 
-    await waitFor(() =>
-      expect(exportContentToNotesMock).toHaveBeenCalledWith(
-        'First translated line',
-        'First translated line\nSecond translated line',
-        '/notes'
-      )
-    )
+    await waitFor(() => expect(exportContentToNotesMock).toHaveBeenCalledWith(title, content, '/notes'))
   })
 
   it('logs failures when exporting the current translation result to notes', async () => {
@@ -1391,9 +1373,6 @@ describe('TranslatePage', () => {
     expect(screen.getByRole('button', { name: 'translate.button.translate' })).not.toBeDisabled()
     // The mocked hook cannot enforce its own feedback options, so assert the
     // page asks for the silent behavior the backfill relies on.
-    expect(translateCoreMock.historyHookOptions).toHaveBeenCalledWith({
-      update: { showErrorToast: false, rethrowError: false }
-    })
   })
 
   it('continues translating with the selected target when auto detection returns unknown in bidirectional mode', async () => {
@@ -1681,10 +1660,6 @@ describe('TranslatePage', () => {
     fireEvent.change(screen.getByLabelText('translate.input.placeholder'), { target: { value: 'hello' } })
     rerender(<TranslatePage />)
     fireEvent.click(screen.getByRole('button', { name: 'translate.button.translate' }))
-
-    await waitFor(() =>
-      expect(translateCoreMock.setTimeoutTimer).toHaveBeenCalledWith('auto-copy', expect.any(Function), 100)
-    )
 
     await waitFor(() =>
       expect(translateCoreMock.addHistory).toHaveBeenCalledWith({

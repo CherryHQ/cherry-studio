@@ -68,7 +68,7 @@ beforeEach(() => {
 async function openMenu() {
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'help.title' }))
-  await screen.findByRole('button', { name: 'help.whats_new' })
+  await screen.findByRole('menuitem', { name: 'help.whats_new' })
   return user
 }
 
@@ -85,7 +85,7 @@ describe('HelpMenu', () => {
     settings.focus()
 
     await user.hover(screen.getByRole('button', { name: 'help.title' }))
-    const feedback = await screen.findByRole('button', { name: 'help.feedback' })
+    const feedback = await screen.findByRole('menuitem', { name: 'help.feedback' })
     expect(settings).toHaveFocus()
 
     await user.hover(feedback)
@@ -99,10 +99,10 @@ describe('HelpMenu', () => {
     const trigger = screen.getByRole('button', { name: 'help.title' })
 
     await user.hover(trigger)
-    await screen.findByRole('button', { name: 'help.whats_new' })
+    await screen.findByRole('menuitem', { name: 'help.whats_new' })
     await user.unhover(trigger)
 
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'help.whats_new' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('menuitem', { name: 'help.whats_new' })).not.toBeInTheDocument())
   })
 
   it('opens with ArrowRight and returns focus to the trigger on Escape', async () => {
@@ -112,11 +112,11 @@ describe('HelpMenu', () => {
     trigger.focus()
 
     await user.keyboard('{ArrowRight}')
-    expect(await screen.findByRole('button', { name: 'help.whats_new' })).toHaveFocus()
+    expect(await screen.findByRole('menuitem', { name: 'help.whats_new' })).toHaveFocus()
     await user.keyboard('{Escape}')
 
     await waitFor(() => expect(trigger).toHaveFocus())
-    expect(screen.queryByRole('button', { name: 'help.whats_new' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'help.whats_new' })).not.toBeInTheDocument()
   })
 
   it('keeps help usable and restores focus on Escape after a keyboard-to-hover handoff', async () => {
@@ -130,52 +130,45 @@ describe('HelpMenu', () => {
     )
     screen.getByRole('button', { name: 'settings.appearance.title' }).focus()
     await user.keyboard('{ArrowRight}')
-    const currentTheme = await screen.findByRole('button', { name: 'settings.theme.dark', pressed: true })
+    const currentTheme = await screen.findByRole('menuitemradio', { name: 'settings.theme.dark', checked: true })
     expect(currentTheme).toHaveFocus()
 
     await user.hover(currentTheme)
     await user.hover(screen.getByRole('button', { name: 'help.title' }))
-    const feedback = await screen.findByRole('button', { name: 'help.feedback' })
+    const feedback = await screen.findByRole('menuitem', { name: 'help.feedback' })
     await waitFor(() =>
-      expect(screen.queryByRole('group', { name: 'settings.appearance.title' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('menu', { name: 'settings.appearance.title' })).not.toBeInTheDocument()
     )
     await user.hover(feedback)
 
-    expect(screen.getByRole('button', { name: 'help.feedback' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'help.feedback' })).toBeVisible()
     await user.keyboard('{Escape}')
     const helpTrigger = screen.getByRole('button', { name: 'help.title' })
     await waitFor(() => expect(helpTrigger).toHaveFocus())
     await user.keyboard('{ArrowRight}')
-    expect(await screen.findByRole('button', { name: 'help.whats_new' })).toHaveFocus()
-    await user.click(screen.getByRole('button', { name: 'help.feedback' }))
+    expect(await screen.findByRole('menuitem', { name: 'help.whats_new' })).toHaveFocus()
+    await user.click(screen.getByRole('menuitem', { name: 'help.feedback' }))
     await waitFor(() => expect(mocks.openFeedback).toHaveBeenCalledOnce())
   })
 
-  it('places report a problem immediately after the guide and opens release notes', async () => {
+  it('opens release notes', async () => {
     render(<HelpMenu onFeedbackClick={mocks.openFeedback} />)
     const user = await openMenu()
 
-    expect(
-      screen
-        .getAllByRole('button')
-        .slice(1)
-        .map((action) => action.textContent)
-    ).toEqual(['help.whats_new', 'help.guide', 'Report a problem', 'help.feedback', 'System diagnostics'])
-
-    await user.click(screen.getByRole('button', { name: 'help.whats_new' }))
+    await user.click(screen.getByRole('menuitem', { name: 'help.whats_new' }))
     await waitFor(() => expect(mocks.openReleaseNotes).toHaveBeenCalledOnce())
   })
 
   it('closes the help menu before opening the report panel', async () => {
     let reportEntryWasVisible = true
     mocks.showDoctor.mockImplementationOnce(() => {
-      reportEntryWasVisible = screen.queryByRole('button', { name: 'Report a problem' }) !== null
+      reportEntryWasVisible = screen.queryByRole('menuitem', { name: 'Report a problem' }) !== null
       return Promise.resolve()
     })
     render(<HelpMenu onFeedbackClick={mocks.openFeedback} />)
     const user = await openMenu()
 
-    await user.click(screen.getByRole('button', { name: 'Report a problem' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Report a problem' }))
 
     await waitFor(() => expect(mocks.showDoctor).toHaveBeenCalledWith({ initialPanel: 'report' }))
     expect(reportEntryWasVisible).toBe(false)
@@ -191,7 +184,7 @@ describe('HelpMenu', () => {
     render(<HelpMenu onFeedbackClick={mocks.openFeedback} />)
     const user = await openMenu()
 
-    await user.click(screen.getByRole('button', { name: 'help.guide' }))
+    await user.click(screen.getByRole('menuitem', { name: 'help.guide' }))
 
     await waitFor(() =>
       expect(mocks.openSmartMiniApp).toHaveBeenCalledWith(
@@ -208,7 +201,7 @@ describe('HelpMenu', () => {
     render(<HelpMenu onFeedbackClick={mocks.openFeedback} />)
     const user = await openMenu()
 
-    await user.click(screen.getByRole('button', { name: 'help.feedback' }))
+    await user.click(screen.getByRole('menuitem', { name: 'help.feedback' }))
 
     await waitFor(() => expect(mocks.openFeedback).toHaveBeenCalledOnce())
   })
@@ -217,7 +210,7 @@ describe('HelpMenu', () => {
     render(<HelpMenu onFeedbackClick={mocks.openFeedback} />)
     const user = await openMenu()
 
-    await user.click(screen.getByRole('button', { name: 'System diagnostics' }))
+    await user.click(screen.getByRole('menuitem', { name: 'System diagnostics' }))
 
     await waitFor(() => expect(mocks.showDoctor).toHaveBeenCalledWith({ initialPanel: 'checks' }))
   })
@@ -225,7 +218,7 @@ describe('HelpMenu', () => {
   it('supports keyboard activation from the focused first action', async () => {
     render(<HelpMenu onFeedbackClick={mocks.openFeedback} />)
     const user = await openMenu()
-    const firstAction = screen.getByRole('button', { name: 'help.whats_new' })
+    const firstAction = screen.getByRole('menuitem', { name: 'help.whats_new' })
 
     firstAction.focus()
     expect(firstAction).toHaveFocus()

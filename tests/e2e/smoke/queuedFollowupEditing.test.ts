@@ -41,6 +41,7 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
           language: UnifiedPreferenceType['app.language']
           onboarding: UnifiedPreferenceType['app.onboarding.provider_setup.status']
           naming: boolean
+          suggestions: boolean
         }
       | undefined
     let captured = false
@@ -48,12 +49,11 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
     const screenshot = async (filename: string) => {
       const output = testInfo.outputPath(filename)
       await page.screenshot({ path: output })
-      const evidence = path.resolve(
-        process.env.TASKS ?? path.join(process.cwd(), '../.tasks/issue-21855'),
-        'round-1/evidence'
-      )
-      await mkdir(evidence, { recursive: true })
-      await copyFile(output, path.join(evidence, `${suffix}-${filename}`))
+      if (process.env.TASKS) {
+        const evidence = path.resolve(process.env.TASKS, 'round-1/evidence')
+        await mkdir(evidence, { recursive: true })
+        await copyFile(output, path.join(evidence, `${suffix}-${filename}`))
+      }
       await testInfo.attach(filename, { path: output, contentType: 'image/png' })
       captured = true
     }
@@ -79,7 +79,8 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
       previous = await page.evaluate(async () => ({
         language: await window.api.preference.get('app.language'),
         onboarding: await window.api.preference.get('app.onboarding.provider_setup.status'),
-        naming: await window.api.preference.get('topic.naming.enabled')
+        naming: await window.api.preference.get('topic.naming.enabled'),
+        suggestions: await window.api.preference.get('agent.input.suggestions.enabled')
       }))
       const languageSelect = page.locator('[data-onboarding-language-select]')
       await expect(uiLocator(page, 'chat.composer').or(languageSelect).filter({ visible: true }).first()).toBeVisible()
@@ -92,6 +93,7 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
         await window.api.preference.set('app.language', 'en-US')
         await window.api.preference.set('app.onboarding.provider_setup.status', 'skipped')
         await window.api.preference.set('topic.naming.enabled', false)
+        await window.api.preference.set('agent.input.suggestions.enabled', false)
       })
       await selectSidebarApp(page, 'Chat')
       const responses = await page.evaluate(
@@ -145,7 +147,7 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
         const created = await page.evaluate(
           ({ name, model }) =>
             window.api.ipcApi.request('ai.agent.create', {
-              type: 'pi',
+              type: 'pi-durable',
               name,
               model,
               instructions: 'Answer briefly without using tools.'
@@ -227,11 +229,12 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
         await expect(list).not.toHaveAttribute('inert', '')
         return list
       }
-      const editRow = async (list: Locator, text: string) => {
+      const rowFor = (list: Locator, text: string) => {
         // Dock rows have no role; the unique preview anchors the nearest div containing Edit.
-        const row = list
-          .getByText(text, { exact: true })
-          .locator('xpath=ancestor::div[.//button[@aria-label="Edit"]][1]')
+        return list.getByText(text, { exact: true }).locator('xpath=ancestor::div[.//button[@aria-label="Edit"]][1]')
+      }
+      const editRow = async (list: Locator, text: string) => {
+        const row = rowFor(list, text)
         await row.hover()
         await row.getByRole('button', { name: 'Edit', exact: true }).click()
       }
@@ -239,19 +242,24 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
       await expect(list.getByText(b, { exact: true })).toBeVisible()
       await editRow(list, oldA)
       await expect(editor).toHaveText(oldA)
-      const remaining = await listFor(1)
-      await expect(remaining.getByText(oldA, { exact: true })).toHaveCount(0)
+      const remaining = await listFor(2)
+      await expect(remaining.getByText(oldA, { exact: true })).toBeVisible()
+      await expect(rowFor(remaining, oldA).getByText('Editing', { exact: true })).toBeVisible()
+      await expect(remaining.getByText(b, { exact: true })).toBeVisible()
+      await expect(rowFor(remaining, b).getByText('Editing', { exact: true })).toHaveCount(0)
       await editor.fill(editedA)
       await expect(editor).toHaveText(editedA)
       await editRow(remaining, b)
       await screenshot('queued-edit-switch.png')
-      const returned = await listFor(1)
+      const returned = await listFor(2)
       await expect(
         returned.getByText(editedA, { exact: true }),
         'Switching Edit must return the latest A draft to the dock'
       ).toBeVisible()
+      await expect(rowFor(returned, editedA).getByText('Editing', { exact: true })).toHaveCount(0)
       await expect(returned.getByText(oldA, { exact: true })).toHaveCount(0)
-      await expect(returned.getByText(b, { exact: true })).toHaveCount(0)
+      await expect(returned.getByText(b, { exact: true })).toBeVisible()
+      await expect(rowFor(returned, b).getByText('Editing', { exact: true })).toBeVisible()
       await expect(editor, 'B must be the new edited document').toHaveText(b)
       expect(heldClosed, 'The initial turn must remain held through both edits').toBe(false)
       held.complete()
@@ -263,7 +271,11 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
       expect(latest).not.toContain(b)
       drained.complete(finalMarker)
       await expect(uiLocator(view, 'chat.message').filter({ hasText: finalMarker })).toBeVisible({ timeout: 30_000 })
-      await expect(view.getByRole('button', { name: /^Queued \(/ })).toHaveCount(0)
+      const afterDrain = await listFor(1)
+      await expect(afterDrain.getByText(editedA, { exact: true })).toHaveCount(0)
+      await expect(afterDrain.getByText(oldA, { exact: true })).toHaveCount(0)
+      await expect(afterDrain.getByText(b, { exact: true })).toBeVisible()
+      await expect(rowFor(afterDrain, b).getByText('Editing', { exact: true })).toBeVisible()
       await expect(editor, 'Draining A must leave B editable').toHaveText(b)
       const extraDeadline = Date.now() + 500
       while (Date.now() < extraDeadline) {
@@ -319,6 +331,7 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
                 await window.api.preference.set('app.language', values.language)
                 await window.api.preference.set('app.onboarding.provider_setup.status', values.onboarding)
                 await window.api.preference.set('topic.naming.enabled', values.naming)
+                await window.api.preference.set('agent.input.suggestions.enabled', values.suggestions)
               }, previous)
           } finally {
             for (const request of controllers) request.disconnect()

@@ -149,11 +149,29 @@ describe('assistantTransfer', () => {
     ])
   })
 
-  it('parses legacy assistant imports with the original defaults', () => {
+  it('reimports assistants with an empty prompt on their own and alongside a non-empty prompt', () => {
+    const empty = createAssistant({ prompt: '' })
+    const configured = createAssistant({ name: 'Editor', prompt: 'Revise the draft.' })
+    const single = serializeAssistantForExport(empty, [])
+    const batch = serializeAssistantsForExport([
+      { assistant: configured, prompts: [] },
+      { assistant: empty, prompts: [] }
+    ])
+
+    expect(parseAssistantImportContent(single)[0].dto.prompt).toBe('')
+    expect(parseAssistantImportContent(batch).map(({ dto }) => dto.prompt)).toEqual([configured.prompt, ''])
+  })
+
+  it.each([null, 42])('rejects a non-string prompt (%s)', (prompt) => {
+    expect(() => parseAssistantImportContent(JSON.stringify({ name: 'Editor', prompt }))).toThrow(
+      AssistantTransferError
+    )
+  })
+
+  it('parses legacy assistant imports', () => {
     const [draft] = parseAssistantImportContent(
       JSON.stringify({
         name: '旧助手',
-        emoji: '🤖',
         prompt: 'legacy prompt',
         description: 'legacy desc',
         group: ['写作', '生产力']
@@ -172,19 +190,7 @@ describe('assistantTransfer', () => {
     expect(draft.groupName).toBe('写作')
   })
 
-  it('uses the default emoji when a legacy import contains an empty emoji', () => {
-    const [draft] = parseAssistantImportContent(
-      JSON.stringify({
-        name: '无图标助手',
-        emoji: '',
-        prompt: 'legacy prompt'
-      })
-    )
-
-    expect(draft.dto.emoji).toBe('🤖')
-  })
-
-  it('ignores v2-only fields from imported content and still uses legacy defaults', () => {
+  it('ignores v2-only fields from imported content', () => {
     const [draft] = parseAssistantImportContent(
       JSON.stringify({
         name: '新助手',
@@ -205,10 +211,6 @@ describe('assistantTransfer', () => {
     expect(draft.dto).not.toHaveProperty('modelId')
     expect(draft.dto).not.toHaveProperty('mcpServerIds')
     expect(draft.dto).not.toHaveProperty('knowledgeBaseIds')
-    expect(draft.dto.settings).toMatchObject({
-      temperature: 1,
-      enableTemperature: false
-    })
     expect(draft.groupName).toBe('编程')
   })
 

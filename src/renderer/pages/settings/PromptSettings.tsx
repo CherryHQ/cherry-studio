@@ -23,7 +23,7 @@ import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { useReorder } from '@data/hooks/useReorder'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { PromptEditDialog } from '@renderer/components/resourceCatalog/dialogs/edit'
-import { SettingsContentBody, SettingTitle } from '@renderer/components/SettingsPrimitives'
+import { SettingsContentBody, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import {
   agentAdapter,
   assistantAdapter,
@@ -242,25 +242,29 @@ export function PromptSettings() {
   }, [refetchAgents, refetchAllBindings, refetchAssistants])
 
   return (
-    <SettingsContentBody className="min-h-0 flex-1 overflow-hidden pt-4" innerClassName="flex min-h-0 flex-1 flex-col">
-      <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <SettingTitle className="m-0 shrink-0">{t('settings.prompts.title')}</SettingTitle>
-          <CollapsibleSearchBar
-            value={search}
-            onSearch={setSearch}
-            placeholder={t('settings.prompts.searchPlaceholder')}
-            tooltip={t('common.search')}
-            clearLabel={t('common.clear')}
-            maxWidth={220}
-            collapsedSize={30}
-            style={{ borderRadius: 8 }}
-          />
-        </div>
-        <Button size="sm" onClick={() => setPromptDialog({ prompt: null })}>
-          <Plus size={12} />
-          {t('settings.prompts.add')}
-        </Button>
+    <SettingsContentBody className="min-h-0 flex-1 overflow-hidden" innerClassName="flex min-h-0 flex-1 flex-col">
+      <SettingsPageHeader
+        title={t('settings.prompts.title')}
+        description={t('settings.prompts.description')}
+        className="mb-4"
+        action={
+          <Button size="sm" onClick={() => setPromptDialog({ prompt: null })}>
+            <Plus size={12} />
+            {t('settings.prompts.add')}
+          </Button>
+        }
+      />
+      <div className="mb-3 flex shrink-0 items-center justify-end gap-1.5 border-b border-border-subtle px-4 pb-2">
+        <CollapsibleSearchBar
+          value={search}
+          onSearch={setSearch}
+          placeholder={t('settings.prompts.searchPlaceholder')}
+          tooltip={t('common.search')}
+          clearLabel={t('common.clear')}
+          maxWidth={220}
+          collapsedSize={28}
+          style={{ borderRadius: 8 }}
+        />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -289,7 +293,7 @@ export function PromptSettings() {
             className="py-14"
           />
         ) : (
-          <ScrollArea viewportProps={{ className: 'pb-3' }} className="min-h-0 flex-1">
+          <ScrollArea contentProps={{ className: 'pb-3' }} className="min-h-0 flex-1">
             <ReorderableList
               items={prompts}
               visibleItems={visiblePrompts}
@@ -434,10 +438,10 @@ function PromptRow({
         variant="ghost"
         aria-label={`${t('common.edit')} ${prompt.title}`}
         onClick={onEdit}
-        className="h-auto min-w-0 flex-1 justify-start whitespace-normal rounded-md p-0 text-left hover:bg-transparent">
+        className="h-auto min-w-0 flex-1 justify-start rounded-md p-0 text-left whitespace-normal hover:bg-transparent">
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium text-foreground text-sm leading-5">{prompt.title}</span>
-          <span className="mt-0.5 block truncate text-muted-foreground text-xs leading-5">{summary}</span>
+          <span className="block truncate text-sm leading-5 font-medium text-foreground">{prompt.title}</span>
+          <span className="mt-0.5 block truncate text-xs leading-5 text-muted-foreground">{summary}</span>
         </span>
       </Button>
       {prompt.visibility === 'global' ? (

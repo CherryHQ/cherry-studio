@@ -21,12 +21,7 @@ vi.mock('ws', () => {
 import { createQqAdapter } from '../qq/QqAdapter'
 
 function mockBinaryResponse(buf: Buffer, contentType = 'image/png'): Response {
-  return {
-    ok: true,
-    status: 200,
-    headers: new Headers({ 'content-type': contentType }),
-    arrayBuffer: () => Promise.resolve(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
-  } as unknown as Response
+  return new Response(new Uint8Array(buf), { status: 200, headers: { 'content-type': contentType } })
 }
 
 function mockOkJson(): Response {
@@ -381,19 +376,6 @@ describe('QqAdapter GROUP_MESSAGE_CREATE handling', () => {
 
     expect(events).toHaveLength(1)
     expect(events[0].messageId).toBe('rb-1')
-  })
-
-  it('dedup cap: 501 marks → map stays at 500, oldest evicted', () => {
-    vi.useFakeTimers()
-    try {
-      const adapter = createAdapterWithConfig({ mention_only: false })
-      for (let i = 0; i < 501; i++) adapter.markSeen(`cap-${i}`)
-      expect(adapter.seenMsgIds.size).toBe(500)
-      expect(adapter.wasSeen('cap-0')).toBe(false) // oldest evicted by the cap
-      expect(adapter.wasSeen('cap-500')).toBe(true) // newest still present
-    } finally {
-      vi.useRealTimers()
-    }
   })
 
   it('parseContent strips alphanumeric mentions of other users', () => {

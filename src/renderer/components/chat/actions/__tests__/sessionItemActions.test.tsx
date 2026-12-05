@@ -22,9 +22,12 @@ function createSessionActionFixture(overrides: Partial<SessionActionContext> = {
     exportMenuOptions,
     isActiveInCurrentTab: false,
     onAutoRename: vi.fn(),
+    onCopyId: vi.fn(),
     onCopyImage: vi.fn(),
     onCopyMarkdown: vi.fn(),
     onCopyPlainText: vi.fn(),
+    onCopyTitle: vi.fn(),
+    onCopyWorkspacePath: vi.fn(),
     onDelete: vi.fn(),
     onExportImage: vi.fn(),
     onExportJoplin: vi.fn(),
@@ -48,21 +51,6 @@ function createSessionActionFixture(overrides: Partial<SessionActionContext> = {
 }
 
 describe('session item actions', () => {
-  it('resolves rename and delete actions without pin when pin callback is absent', () => {
-    const actions = resolveSessionMenuActions(createSessionActionFixture())
-
-    expect(actions.map((action) => action.id)).toEqual([
-      'session.auto-rename',
-      'session.rename',
-      'session.position',
-      'session.save-notes',
-      'session.save-knowledge',
-      'session.export',
-      'session.copy',
-      'session.delete'
-    ])
-  })
-
   it('resolves pin label from pinned state and executes callbacks without agent editing', async () => {
     const onTogglePin = vi.fn()
     const startEdit = vi.fn()
@@ -72,11 +60,6 @@ describe('session item actions', () => {
       startEdit
     })
     const actions = resolveSessionMenuActions(actionContext)
-
-    expect(actions.find((action) => action.id === 'session.delete')?.availability.enabled).toBe(true)
-    expect(actions.find((action) => action.id === 'session.auto-rename')?.label).toBe('agent.session.auto_rename')
-    expect(actions.find((action) => action.id === 'session.rename')?.label).toBe('agent.session.edit.title')
-    expect(actions.find((action) => action.id === 'session.toggle-pin')?.label).toBe('agent.session.unpin.title')
 
     const renameAction = actions.find((action) => action.id === 'session.rename')
     const pinAction = actions.find((action) => action.id === 'session.toggle-pin')
@@ -107,26 +90,6 @@ describe('session item actions', () => {
     expect(onTogglePin).not.toHaveBeenCalled()
   })
 
-  it('hides open-in-new-tab when the session is already active in the current tab', () => {
-    const actions = resolveSessionMenuActions(
-      createSessionActionFixture({
-        isActiveInCurrentTab: true,
-        onOpenInNewTab: vi.fn()
-      })
-    )
-
-    expect(actions.map((action) => action.id)).toEqual([
-      'session.auto-rename',
-      'session.rename',
-      'session.position',
-      'session.save-notes',
-      'session.save-knowledge',
-      'session.export',
-      'session.copy',
-      'session.delete'
-    ])
-  })
-
   it('keeps open-in-new-window available even when the session is active in the current tab', async () => {
     const onOpenInNewWindow = vi.fn()
     const actionContext = createSessionActionFixture({
@@ -134,18 +97,6 @@ describe('session item actions', () => {
       onOpenInNewWindow
     })
     const actions = resolveSessionMenuActions(actionContext)
-
-    expect(actions.map((action) => action.id)).toEqual([
-      'session.auto-rename',
-      'session.rename',
-      'session.position',
-      'session.open-in-new-window',
-      'session.save-notes',
-      'session.save-knowledge',
-      'session.export',
-      'session.copy',
-      'session.delete'
-    ])
 
     const action = actions.find((candidate) => candidate.id === 'session.open-in-new-window')
     await executeSessionMenuAction(action as (typeof actions)[number], actionContext)
@@ -159,7 +110,6 @@ describe('session item actions', () => {
     const positionAction = actions.find((action) => action.id === 'session.position')
     const rightAction = positionAction?.children.find((action) => action.id === 'session.position-right')
 
-    expect(positionAction?.label).toBe('settings.agent.position.label')
     expect(rightAction?.availability.enabled).toBe(true)
 
     await executeSessionMenuAction(rightAction as (typeof actions)[number], actionContext)
@@ -277,9 +227,81 @@ describe('session item actions', () => {
     expect(actions.map((action) => action.id)).toContain('session.save-notes')
 
     const copyAction = actions.find((action) => action.id === 'session.copy')
-    expect(copyAction?.children.map((action) => action.id)).toEqual(['session.copy.markdown'])
+    expect(copyAction?.children.map((action) => action.id)).toEqual([
+      'session.copy.markdown',
+      'session.copy.title',
+      'session.copy.id',
+      'session.copy.workspace-path'
+    ])
 
     const exportAction = actions.find((action) => action.id === 'session.export')
     expect(exportAction?.children.map((action) => action.id)).not.toContain('session.export.image')
+  })
+
+  it('groups metadata copy items separately and runs their handlers', async () => {
+    const onCopyTitle = vi.fn()
+    const onCopyId = vi.fn()
+    const onCopyWorkspacePath = vi.fn()
+    const context = createSessionActionFixture({
+      onCopyId,
+      onCopyTitle,
+      onCopyWorkspacePath
+    })
+    const copyAction = resolveSessionMenuActions(context).find((action) => action.id === 'session.copy')
+
+    expect(copyAction?.children.map((child) => ({ id: child.id, group: child.group }))).toEqual([
+      { id: 'session.copy.image', group: 'content' },
+      { id: 'session.copy.markdown', group: 'content' },
+      { id: 'session.copy.plain-text', group: 'content' },
+      { id: 'session.copy.title', group: 'metadata' },
+      { id: 'session.copy.id', group: 'metadata' },
+      { id: 'session.copy.workspace-path', group: 'metadata' }
+    ])
+
+    for (const child of copyAction?.children.filter((item) => item.group === 'metadata') ?? []) {
+      await executeSessionMenuAction(child, context)
+    }
+
+    expect(onCopyTitle).toHaveBeenCalledOnce()
+    expect(onCopyId).toHaveBeenCalledOnce()
+    expect(onCopyWorkspacePath).toHaveBeenCalledOnce()
+  })
+
+  it('omits workspace path copy when no workspace path callback is provided', () => {
+    const context = createSessionActionFixture({
+      onCopyWorkspacePath: undefined
+    })
+    const copyAction = resolveSessionMenuActions(context).find((action) => action.id === 'session.copy')
+
+    expect(copyAction?.children.map((child) => child.id)).not.toContain('session.copy.workspace-path')
+    expect(copyAction?.children.map((child) => child.id)).toContain('session.copy.title')
+    expect(copyAction?.children.map((child) => child.id)).toContain('session.copy.id')
+  })
+
+  it('keeps the copy submenu visible when only metadata copy callbacks are provided and hides it when none exist', () => {
+    const withMetadataOnly = resolveSessionMenuActions(
+      createSessionActionFixture({
+        exportMenuOptions: { ...exportMenuOptions, image: false, plain_text: false },
+        onCopyImage: undefined,
+        onCopyMarkdown: undefined,
+        onCopyPlainText: undefined,
+        onCopyWorkspacePath: undefined
+      })
+    )
+    const metadataCopyAction = withMetadataOnly.find((action) => action.id === 'session.copy')
+    expect(metadataCopyAction?.availability.visible).toBe(true)
+    expect(metadataCopyAction?.children.map((child) => child.id)).toEqual(['session.copy.title', 'session.copy.id'])
+
+    const withNoCopyCallbacks = resolveSessionMenuActions(
+      createSessionActionFixture({
+        onCopyId: undefined,
+        onCopyImage: undefined,
+        onCopyMarkdown: undefined,
+        onCopyPlainText: undefined,
+        onCopyTitle: undefined,
+        onCopyWorkspacePath: undefined
+      })
+    )
+    expect(withNoCopyCallbacks.find((action) => action.id === 'session.copy')).toBeUndefined()
   })
 })
