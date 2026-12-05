@@ -668,6 +668,24 @@ describe('remarkLatexMath', () => {
     ])
   })
 
+  it.each(['\\tag{1} x=1', 'x'])('promotes dollar math after extra GFM checkbox padding (%s)', (value) => {
+    expect(parse(`- [ ]  $$${value}$$`, true).children).toMatchObject([
+      {
+        type: 'list',
+        children: [
+          {
+            type: 'listItem',
+            checked: false,
+            children: [
+              { type: 'paragraph', children: [{ type: 'text', value: ' ' }] },
+              { type: 'math', value }
+            ]
+          }
+        ]
+      }
+    ])
+  })
+
   it('keeps dollar math inline after literal quote text in a paragraph', () => {
     expect(parse('Intro\n    > $$x$$').children).toMatchObject([
       {
@@ -751,6 +769,96 @@ describe('remarkLatexMath', () => {
     const source = '$$\\tag{1}\nx=1\n$$'
 
     expect(mathNodes(source)).toMatchObject([{ type: 'math', meta: null, value: '\\tag{1}\nx=1' }])
+  })
+
+  it('keeps paragraph-opening multiline dollar text math inline before prose', () => {
+    const value = '\\begin{matrix}\\$\nx\\end{matrix}'
+
+    expect(parse(`$$${value}$$ after`).children).toMatchObject([
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'inlineMath', value },
+          { type: 'text', value: ' after' }
+        ]
+      }
+    ])
+  })
+
+  it('promotes paragraph-opening single-line tagged dollar math before prose', () => {
+    const value = '\\tag{1} x=1'
+
+    expect(parse(`$$${value}$$ after`).children).toMatchObject([
+      { type: 'math', value },
+      { type: 'paragraph', children: [{ type: 'text', value: ' after' }] }
+    ])
+  })
+
+  it.each([
+    ['a paragraph', 'Intro\n$$\\tag{1} x=1$$ after', false],
+    ['a blockquote', '> Intro\n> $$\\tag{1} x=1$$ after', true]
+  ])('promotes tagged dollar math on its own line inside %s before trailing prose', (_label, source, quoted) => {
+    const children = [
+      { type: 'paragraph', children: [{ type: 'text', value: 'Intro\n' }] },
+      { type: 'math', value: '\\tag{1} x=1' },
+      { type: 'paragraph', children: [{ type: 'text', value: ' after' }] }
+    ]
+
+    expect(parse(source).children).toMatchObject(quoted ? [{ type: 'blockquote', children }] : children)
+  })
+
+  it('keeps tagged dollar math inline between prose on the same line', () => {
+    expect(parse('Before $$\\tag{1} x$$ after').children).toMatchObject([
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', value: 'Before ' },
+          { type: 'inlineMath', value: '\\tag{1} x' },
+          { type: 'text', value: ' after' }
+        ]
+      }
+    ])
+  })
+
+  it.each([
+    ['an authored space entity', '&#32;', ' '],
+    ['prose', 'Before ', 'Before ']
+  ])('keeps tagged dollar math inline after %s', (_label, prefix, text) => {
+    const value = '\\tag{1} x=1'
+
+    expect(parse(`${prefix}$$${value}$$ after`).children).toMatchObject([
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', value: text },
+          { type: 'inlineMath', value },
+          { type: 'text', value: ' after' }
+        ]
+      }
+    ])
+  })
+
+  it.each([
+    ['a soft newline', '\n'],
+    ['a hard break', '  \n']
+  ])('omits the separator paragraph between adjacent displays with %s', (_label, separator) => {
+    expect(parse(`$$x$$${separator}$$y$$`).children).toMatchObject([
+      { type: 'math', value: 'x' },
+      { type: 'math', value: 'y' }
+    ])
+  })
+
+  it('preserves hard breaks in prose around a display', () => {
+    expect(parse('before  \n$$x$$  \nafter').children).toMatchObject([
+      { type: 'paragraph', children: [{ type: 'text', value: 'before' }, { type: 'break' }] },
+      { type: 'math', value: 'x' },
+      { type: 'paragraph', children: [{ type: 'break' }, { type: 'text', value: 'after' }] }
+    ])
+    expect(parse('$$x$$  \nprose  \n$$y$$').children).toMatchObject([
+      { type: 'math', value: 'x' },
+      { type: 'paragraph', children: [{ type: 'break' }, { type: 'text', value: 'prose' }, { type: 'break' }] },
+      { type: 'math', value: 'y' }
+    ])
   })
 
   it('promotes single-line dollar math with display-only constructs (issue #20797)', () => {

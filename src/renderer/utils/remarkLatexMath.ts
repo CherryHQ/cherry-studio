@@ -792,10 +792,19 @@ function isDollarDisplayMath(node: InlineMath, source: string, paragraph: Paragr
   if (!source.startsWith('$$', start.offset)) return false
   // A bare $ inside single-line $$ is prose or unbalanced input, not a display formula.
   if (node.value.replace(/\\./g, '').includes('$')) return false
+  if (start.line !== end.line) return false
 
-  const startsParagraph = node === paragraph.children[0]
-  if (startsParagraph && hasUnescapedDisplayCommand(node.value)) return true
-  if (start.line !== end.line || !/^[\t ]*(?:[\r\n]|$)/.test(source.slice(end.offset))) return false
+  const [first, second] = paragraph.children
+  const firstOffset = first?.position?.start.offset
+  const startsParagraph =
+    node === first ||
+    (node === second &&
+      first?.type === 'text' &&
+      firstOffset !== undefined &&
+      /^[\t ]*$/.test(source.slice(firstOffset, start.offset)))
+  const hasDisplayCommand = hasUnescapedDisplayCommand(node.value)
+  if (startsParagraph && hasDisplayCommand) return true
+  if (!hasDisplayCommand && !/^[\t ]*(?:[\r\n]|$)/.test(source.slice(end.offset))) return false
 
   // The parser retains a literal quote marker in the preceding paragraph text.
   const previous = paragraph.children[paragraph.children.indexOf(node) - 1]
@@ -876,8 +885,13 @@ function splitDisplayMath(paragraph: Paragraph, source: string): RootContent[] {
       continue
     }
 
-    const before = createParagraph(phrasing)
-    if (before) result.push(before)
+    const separatesDisplays =
+      result.at(-1)?.type === 'math' &&
+      phrasing.every((node) => node.type === 'break' || (node.type === 'text' && /^[\t \r\n]*$/.test(node.value)))
+    if (!separatesDisplays) {
+      const before = createParagraph(phrasing)
+      if (before) result.push(before)
+    }
     result.push(createDisplayMath(child))
     phrasing = []
   }
