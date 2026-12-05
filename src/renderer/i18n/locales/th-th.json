@@ -351,6 +351,7 @@
   "agent.right_pane.tabs.details": "รายละเอียดเซสชัน",
   "agent.right_pane.tabs.files": "ไฟล์",
   "agent.runtime_download.downloading": "กำลังดาวน์โหลด runtime…",
+  "agent.runtime_download.errors.cancelled": "ยกเลิกการดาวน์โหลดแล้ว",
   "agent.runtime_download.errors.installation": "ติดตั้ง runtime ไม่สำเร็จ โปรดลองอีกครั้ง",
   "agent.runtime_download.errors.integrity": "ตรวจสอบไฟล์ดาวน์โหลดไม่ผ่าน โปรดลองอีกครั้ง",
   "agent.runtime_download.errors.network": "ดาวน์โหลดไม่สำเร็จ โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง",

@@ -351,6 +351,7 @@
   "agent.right_pane.tabs.details": "Detalles de la sesión",
   "agent.right_pane.tabs.files": "Archivos",
   "agent.runtime_download.downloading": "Descargando el entorno…",
+  "agent.runtime_download.errors.cancelled": "Descarga cancelada.",
   "agent.runtime_download.errors.installation": "Error al instalar el entorno. Vuelve a intentarlo.",
   "agent.runtime_download.errors.integrity": "Error al verificar la descarga. Vuelve a intentarlo.",
   "agent.runtime_download.errors.network": "Error de descarga. Comprueba la conexión y vuelve a intentarlo.",
