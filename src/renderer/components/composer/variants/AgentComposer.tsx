@@ -84,7 +84,10 @@ import type { ComposerAttachment } from '@renderer/utils/message/composerAttachm
 import { resolveReasoningEffortForModel } from '@renderer/utils/model'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
-import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
+import {
+  AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY,
+  resolveAgentPromptSuggestionCapability
+} from '@shared/ai/agentSessionRuntimeControls'
 import {
   findAgentSlashCommand,
   isAgentSkillName,
@@ -94,6 +97,7 @@ import {
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, type ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
 import { getLocalAgentProtocol, getLocalSessionPermission } from '@shared/ai/localAgent'
+import { supportsPromptSuggestion } from '@shared/ai/promptSuggestion'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
@@ -1872,11 +1876,18 @@ const AgentComposerInner = ({
     setLocalLaunchQueuedItemId(null)
     launchOnSent?.()
   }, [launchAcceptance, launchOnSent, launchQueuedItemId, launchQueuedItemPending])
+  const promptSuggestionCapability =
+    runtimeControls?.promptSuggestion ??
+    (agent?.type ? resolveAgentPromptSuggestionCapability(agent.type, localPresetId) : undefined)
+  const promptSuggestionSupported = promptSuggestionCapability
+    ? supportsPromptSuggestion(promptSuggestionCapability)
+    : true
   const promptSuggestion = useAgentPromptSuggestion({
     sessionId,
     messages,
     model,
     localModelId: localInfo?.activeModel?.id,
+    supported: promptSuggestionSupported,
     busy: isStreaming,
     blocked:
       !layerActive ||

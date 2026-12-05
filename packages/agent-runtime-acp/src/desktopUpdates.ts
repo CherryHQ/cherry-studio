@@ -293,6 +293,7 @@ export function bindDesktopUpdates(
       return compacting?.promise ?? native?.done.promise
     },
     close() {
+      harness?.close?.()
       native?.done.resolve()
       native = undefined
       compacting?.resolve()

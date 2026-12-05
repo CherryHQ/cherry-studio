@@ -17,6 +17,8 @@ sources:
   - src/main/ai/runtime/claudeCode
   - src/main/ai/runtime/piDurable
   - src/main/ai/agentSession/durableNativeContext.ts
+  - src/shared/ai/agentSessionRuntimeControls.ts
+  - src/shared/ai/promptSuggestion.ts
   - src/shared/ai/piBuiltinTools.ts
   - packages/agent-behavior/src
   - packages/agent-runtime-pi-durable/src
@@ -51,9 +53,13 @@ post-cutover scoped autoGC, see [Agent Session Architecture](./agent-session-arc
 
 ## Next-prompt suggestions
 
-Main starts prediction at the end of an eligible successful interactive root turn.
-`ai.agent.session.predict_prompt` consumes that existing ephemeral result using the
-source reply and model IDs; opening a composer never starts another native prediction.
+Main starts prediction at the end of an eligible successful interactive root turn
+when the runtime's declared `promptSuggestion` capability is `sdk` or `acp` and the live
+connection exposes `predictPrompt`. Active sessions publish the effective declaration in
+`AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId)` so both Main and the composer gate
+predictions without guessing. `ai.agent.session.predict_prompt` consumes that existing
+ephemeral result using the source reply and model IDs; opening a composer never starts another
+native prediction.
 Main checks attached-window focus before starting prediction; losing focus while it
 is running does not invalidate the result. Main validates idle ownership, preference and Plan mode, and
 cancels on input, context invalidation, connection closure or preference changes.
@@ -65,12 +71,18 @@ The CLI chooses the configured `prompt_suggestion` model. The composer reads the
 result by reply ID and native model ID, so a local Agent can show a suggestion
 without a Cherry model record. An empty native result leaves the composer empty.
 
-Claude Code enables the SDK's `promptSuggestions` option for interactive cold and
-warm queries. Its native `prompt_suggestion` arrives after `result` through the existing
+Qwen Code pushes post-turn suggestions asynchronously over ACP extension notification
+`qwen/notify/session/prompt-suggestion` after `end_turn` completes (when follow-up
+suggestions are enabled in CLI settings and not in Plan mode). Its ACP harness buffers
+or awaits the notification per active session until `predictPrompt` resolves, the next
+prompt starts, or the session closes.
+
+Built-in and local Claude Code enable the SDK's `promptSuggestions` option for
+interactive cold and warm queries. Its native `prompt_suggestion` arrives after `result` through the existing
 reader. Native suppression yields no host fallback. A resident native snapshot can seed
 state until the next real user message; an observation gap clears it. This is not a
 promise to restore suggestions from archived transcripts. Disabling the preference
-updates the connection rebuild signature at the next safe idle boundary.
+updates the connection rebuild signature (and local Claude `reconcile`) at the next safe idle boundary.
 
 Pi and Pi Durable use patched native `createQueryFork` APIs on the compacted effective
 context. They append the Claude Code instruction from `src/main/ai/runtime/promptSuggestion.ts`
