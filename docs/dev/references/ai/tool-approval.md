@@ -29,7 +29,7 @@ sources:
   - src/main/ai/toolApproval/dependencyGuard.ts
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
   - src/main/ai/runtime/claudeCode/guardRules.ts
-  - src/main/ai/runtime/pi/piApprovalFacts.ts
+  - src/main/ai/runtime/piDurable/piApprovalFacts.ts
   - src/main/utils/rtk.ts
   - src/main/ai/mcp/createMcpBridgeServer.ts
   - src/main/ai/mcp/McpRuntimeService.ts
@@ -368,7 +368,7 @@ run as user shell hooks.
 
 | Capability | Owner | Claude Code | Pi |
 |---|---|---|---|
-| Global/shared install detection | `toolApproval/dependencyGuard.ts` (`detectGlobalInstall`) | Guard table row in `runtime/claudeCode/guardRules.ts`, enforced by the single PreToolUse guard hook | `runtime/pi/piApprovalFacts.ts` |
+| Global/shared install detection | `toolApproval/dependencyGuard.ts` (`detectGlobalInstall`) | Guard table row in `runtime/claudeCode/guardRules.ts`, enforced by the single PreToolUse guard hook | `runtime/piDurable/piApprovalFacts.ts` |
 | User SQLite write guard | `toolApproval/userDataSqliteGuard.ts` | Guard table row in `guardRules.ts` | `piApprovalFacts.ts` |
 | RTK command rewrite | `utils/rtk.ts` (`rtkRewrite`) | `rtkRewriteHook` in `runtime/claudeCode/hooks.ts`, Bash only | `piApprovalFacts.ts`, `bash` only |
 
