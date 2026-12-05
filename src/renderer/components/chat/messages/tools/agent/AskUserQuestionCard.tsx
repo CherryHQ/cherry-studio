@@ -6,7 +6,11 @@ import { Badge, Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
 
-import { type AskUserQuestionItem, parseAskUserQuestionToolInput } from '../shared/agentToolTypes'
+import {
+  AskUserQuestionAnswerSchema,
+  type AskUserQuestionItem,
+  parseAskUserQuestionToolInput
+} from '../shared/agentToolTypes'
 import { SkeletonValue } from '../shared/GenericTools'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { AgentToolDisclosure, AgentToolDisclosureLabel } from './AgentToolDisclosure'
@@ -79,8 +83,17 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
     const parsedInput = parseAskUserQuestionToolInput(toolResponse.arguments)
     const parsedOutput = parseAskUserQuestionToolInput(toolResponse.response)
     const parsedOptimisticInput = parseAskUserQuestionToolInput(optimisticInput)
+    const fallbackResponseAnswers =
+      !parsedOutput &&
+      toolResponse.response &&
+      typeof toolResponse.response === 'object' &&
+      !Array.isArray(toolResponse.response) &&
+      'answers' in toolResponse.response
+        ? AskUserQuestionAnswerSchema.safeParse((toolResponse.response as Record<string, unknown>).answers).data
+        : undefined
     const questions = parsedInput?.questions ?? parsedOptimisticInput?.questions ?? parsedOutput?.questions ?? []
     const answers = {
+      ...fallbackResponseAnswers,
       ...parsedOutput?.answers,
       ...parsedInput?.answers,
       ...parsedOptimisticInput?.answers

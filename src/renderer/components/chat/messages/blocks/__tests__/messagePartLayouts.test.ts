@@ -731,3 +731,32 @@ it('renders non-empty session messages inline and hides empty ones', () => {
   )
   expect(emptyOnly).toEqual([])
 })
+
+it('keeps persisted ACP AskUserQuestion parts inline instead of folding into process history', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      { type: 'reasoning', text: 'Thinking', state: 'done' },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'acp-ask-inline',
+        toolName: 'ACP: AskUserQuestion',
+        state: 'output-available',
+        input: {
+          localAcpTool: {
+            title: 'AskUserQuestion',
+            name: 'AskUserQuestion',
+            status: 'completed',
+            rawInput: {
+              questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+            }
+          }
+        },
+        output: { answers: { 'Deploy target?': 'Prod' } }
+      },
+      { type: 'text', text: 'Proceeding with Prod.' }
+    ])
+  )
+
+  expect(indexes(historyEntries(layout.items))).toEqual([0])
+  expect(indexes(inlineEntries(layout.items))).toEqual([1, 2])
+})

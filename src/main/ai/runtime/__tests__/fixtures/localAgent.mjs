@@ -1941,6 +1941,92 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       })
       return
     }
+    if (scenario === 'acp-ask-user-tool-call') {
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'ask-tool-1',
+        title: 'AskUserQuestion',
+        name: 'AskUserQuestion',
+        status: 'in_progress',
+        rawInput: {
+          questions: [
+            {
+              id: 'env',
+              question: 'Deploy target?',
+              header: 'Target',
+              options: [{ label: 'Staging' }, { label: 'Production' }]
+            }
+          ]
+        }
+      })
+      update({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'ask-tool-1',
+        status: 'completed',
+        rawOutput: { answers: { 'Deploy target?': 'Production' } }
+      })
+      text('done')
+      finish()
+      return
+    }
+    if (scenario === 'acp-ask-user-elicitation-linked') {
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'ask-elicit-1',
+        title: 'AskUserQuestion',
+        name: 'AskUserQuestion',
+        status: 'in_progress',
+        rawInput: {
+          questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }] }]
+        }
+      })
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          sessionId: 'native-session',
+          toolCallId: 'ask-elicit-1',
+          message: 'Choose target',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              target: { type: 'string', enum: ['Staging', 'Production'] }
+            },
+            required: ['target']
+          }
+        }
+      })
+      return
+    }
+    if (scenario === 'acp-tool-elicitation-linked') {
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'deploy-tool-1',
+        title: 'Deploy service',
+        name: 'deploy_service',
+        status: 'in_progress',
+        rawInput: { service: 'api' }
+      })
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          sessionId: 'native-session',
+          toolCallId: 'deploy-tool-1',
+          message: 'Enter release tag',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              tag: { type: 'string' }
+            },
+            required: ['tag']
+          }
+        }
+      })
+      return
+    }
     if (scenario === 'missing-tool-result') {
       update({ sessionUpdate: 'tool_call', toolCallId: 'incomplete', title: 'Read file', status: 'in_progress' })
       finish()
