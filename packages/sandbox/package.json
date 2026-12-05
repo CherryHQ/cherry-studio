@@ -33,7 +33,7 @@
     "setup:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepareWindows.ps1",
     "test": "pnpm build && vitest run --config vitest.config.ts",
     "test:acceptance": "pnpm build && vitest run --config vitest.acceptance.config.ts",
-    "typecheck": "node ./node_modules/@typescript/native/bin/tsc --noEmit -p tsconfig.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/sandbox/tsconfig.json"
   },
   "dependencies": {
     "@microsoft/mxc-sdk": "1.1.0",
@@ -45,7 +45,6 @@
   },
   "devDependencies": {
     "@types/node": "24.10.4",
-    "@typescript/native": "npm:typescript@7.1.1-rc",
     "tsdown": "0.23.8",
     "typescript": "7.1.1-rc",
     "vitest": "^5.1.2"

@@ -14,7 +14,7 @@ Oxlint loads `oxlint.config.mts` for type-aware lint and repository architecture
 
 Migrated compiler scripts and watch commands use the official TypeScript 7.1.1 RC API and CLI. `i18n:check` uses the native API to scan main-process translation keys. The unused-key and hardcoded-string scanners use `ts-morph@27.0.2` and its bundled TypeScript 5.9.2. Declaration builds use the native generator supported by tsdown 0.23.8 and rolldown-plugin-dts 0.30.4. Package manifests point ESM and CJS consumers at their actual output files.
 
-Standalone application type checks continue to use tsrs. The root classic TypeScript 5.9 dependency supports the lint plugins' legacy peer APIs and the editor SDK. Oxlint loads compatible rule implementations from ESLint plugins. Repository lint, fix, editor lint, and pre-commit lint use Oxlint. The legacy OS sync workflow retains its ESLint command allowance for the maintenance branch.
+Standalone application and sandbox type checks use the workspace tsrs. The root classic TypeScript 5.9 dependency supports the lint plugins' legacy peer APIs and the editor SDK. Oxlint loads compatible rule implementations from ESLint plugins. Oxlint checks static cycles in the renderer. `import-x/no-cycle` uses the TypeScript parser to check cycles through literal dynamic imports. Repository lint, fix, editor lint, and pre-commit lint use Oxlint. The legacy OS sync workflow retains its ESLint command allowance for the maintenance branch.
 
 ## Alternatives considered
 
@@ -25,7 +25,7 @@ Standalone application type checks continue to use tsrs. The root classic TypeSc
 
 ## Consequences
 
-All Oxlint diagnostics block the CI lint gate. Package validation checks actual export paths and compiles from consumer entry points because native declaration emit can change inferred types or chunk layouts independently of an application type check.
+All Oxlint diagnostics block the CI lint gate. Package validation checks actual export paths and compiles from consumer entry points because native declaration emit can change inferred types or chunk layouts independently of an application type check. The UI build bundles eager ESM-only dependencies so its CommonJS entries can load on Node 18.
 
 ## Verification
 

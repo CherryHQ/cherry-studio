@@ -18,8 +18,18 @@ export default defineConfig({
   dts: true,
   tsconfig: 'tsconfig.json',
   deps: {
-    // These packages only declare an import condition in their exports.
-    alwaysBundle: ['remark-mark-highlight', 'streamdown', '@streamdown/cjk', '@streamdown/math'],
-    neverBundle: ['react', 'react-dom', 'motion', 'tailwindcss', 'unist-util-visit']
+    // Bundle eager ESM-only imports for CommonJS consumers on Node 18.
+    alwaysBundle: [
+      'remark-mark-highlight',
+      'remark-definition-list',
+      'remark-github-blockquote-alert',
+      'streamdown',
+      '@streamdown/cjk',
+      '@streamdown/math',
+      '@pierre/highlights/themes/loader',
+      'unified',
+      'unist-util-visit'
+    ],
+    neverBundle: ['react', 'react-dom', 'motion', 'tailwindcss']
   }
 })

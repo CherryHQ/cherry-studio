@@ -3,6 +3,7 @@ import { builtinModules } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import * as typescriptParser from '@typescript-eslint/parser'
 import { createTypeScriptImportResolver } from 'eslint-import-resolver-typescript'
 import importX from 'eslint-plugin-import-x'
 
@@ -58,6 +59,7 @@ const boundarySettings = {
     createTypeScriptImportResolver({ project: path.join(RENDERER_DIRNAME, 'tsconfig.web.json'), alwaysTryTypes: true })
   ]
 }
+const cycleSettings = { ...boundarySettings, 'import-x/extensions': ['.js', '.jsx', '.ts', '.tsx'] }
 // Two independent gates: block1 (layer edges) is enforced as error — Stage 1 cleared it; block2 (sibling pages) stays warn until features-ization.
 const RENDERER_BOUNDARY = 'error'
 const PAGE_SIBLING = process.env.RENDERER_PAGE_SIBLING_ERROR ? 'error' : 'warn'
@@ -1025,6 +1027,7 @@ export const overrides = [
     excludeFiles: RENDERER_IGNORES,
     rules: {
       'import/no-cycle': ['error', { ignoreExternal: true }],
+      'repository/import-x-no-cycle': ['error', { ignoreExternal: true }],
       'import/no-self-import': 'error'
     }
   },
@@ -1569,13 +1572,23 @@ export default {
         }
       },
       'import-x': Object.fromEntries(
-        ['no-restricted-paths', 'no-extraneous-dependencies'].map((name) => {
+        ['no-restricted-paths', 'no-extraneous-dependencies', 'no-cycle'].map((name) => {
           const rule = importX.rules[name]
           return [
             name,
             {
               ...rule,
               create(context) {
+                if (name === 'no-cycle') {
+                  const listeners = rule.create(
+                    Object.create(context, {
+                      settings: { value: cycleSettings },
+                      languageOptions: { value: { ...context.languageOptions, parser: typescriptParser } }
+                    })
+                  )
+                  // Oxlint checks the static graph. Follow the omitted literal dynamic edges here.
+                  return { ImportExpression: listeners.ImportExpression, 'Program:exit': listeners['Program:exit'] }
+                }
                 const settings = context.filename.includes(path.join('src', 'renderer'))
                   ? boundarySettings
                   : mainBoundarySettings

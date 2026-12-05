@@ -14,7 +14,7 @@ Oxlint 通过 `oxlint.config.mts` 执行类型感知 lint 和仓库架构检查�
 
 已迁移的编译器脚本与 watch 命令使用官方 TypeScript 7.1.1 RC API 和 CLI。`i18n:check` 用原生 API 扫描主进程翻译键。未使用翻译键扫描和硬编码字符串扫描使用 `ts-morph@27.0.2` 和它内置的 TypeScript 5.9.2。声明构建使用 tsdown 0.23.8 和 rolldown-plugin-dts 0.30.4 支持的原生生成器。包清单中的 ESM 和 CJS 导出指向实际产物。
 
-应用的独立类型检查继续使用 tsrs。根目录的经典 TypeScript 5.9 为 lint 插件提供旧版 peer API，并作为编辑器 SDK。Oxlint 从 ESLint 插件加载兼容的规则实现。仓库 lint、自动修复、编辑器 lint 和提交前 lint 均使用 Oxlint。旧版系统同步工作流继续允许在维护分支调用 ESLint。
+应用和 sandbox 的独立类型检查使用工作区的 tsrs。根目录的经典 TypeScript 5.9 为 lint 插件提供旧版 peer API，并作为编辑器 SDK。Oxlint 从 ESLint 插件加载兼容的规则实现。渲染进程的静态导入环由 Oxlint 检查。`import-x/no-cycle` 使用 TypeScript 解析器检测经过字面量动态导入的环。仓库 lint、自动修复、编辑器 lint 和提交前 lint 均使用 Oxlint。旧版系统同步工作流继续允许在维护分支调用 ESLint。
 
 ## 考虑过的替代方案
 
@@ -25,7 +25,7 @@ Oxlint 通过 `oxlint.config.mts` 执行类型感知 lint 和仓库架构检查�
 
 ## 后果
 
-所有 Oxlint 诊断都会阻断 CI lint 门禁。包验证检查实际导出路径，并从消费者入口进行编译，因为即使应用类型检查通过，原生声明生成也可能改变推断类型或声明分块布局。
+所有 Oxlint 诊断都会阻断 CI lint 门禁。包验证检查实际导出路径，并从消费者入口进行编译，因为即使应用类型检查通过，原生声明生成也可能改变推断类型或声明分块布局。UI 构建将入口加载时用到的纯 ESM 依赖打入产物，使 CommonJS 入口可在 Node 18 上加载。
 
 ## 验证
 

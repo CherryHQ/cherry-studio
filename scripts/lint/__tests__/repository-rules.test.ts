@@ -2,6 +2,27 @@ import { expect, it } from 'vitest'
 
 import { lintSources } from './lint-fixture'
 
+it('rejects a cycle through a literal dynamic import in the renderer', () => {
+  const a = 'src/renderer/utils/cycle/a.js'
+  const b = 'src/renderer/utils/cycle/b.js'
+  const files = {
+    [a]: "export const value = 1; export const load = () => import('./b.js')",
+    [b]: "import { value } from './a.js'; export const result = value + 1"
+  }
+
+  const cycle = lintSources(files, { denyWarnings: true })
+  expect(cycle.status).toBe(1)
+  expect(cycle.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ filename: a, message: expect.stringMatching(/dependency cycle/i) })
+    ])
+  )
+
+  const acyclic = lintSources({ ...files, [b]: 'export const result = 2' }, { denyWarnings: true })
+  expect(acyclic.status).toBe(0)
+  expect(acyclic.diagnostics).toEqual([])
+})
+
 it('enforces the architecture rules from the unified Oxlint config', () => {
   const files = {
     'src/renderer/pages/first/feature.ts': "export { value } from '../second/feature'",

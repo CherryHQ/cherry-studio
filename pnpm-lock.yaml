@@ -1024,6 +1024,9 @@ importers:
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.1
+      '@typescript-eslint/parser':
+        specifier: 8.51.0
+        version: 8.51.0(eslint@9.39.5(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@5.9.3)
       '@typescript/native':
         specifier: npm:typescript@7.1.1-rc
         version: typescript@7.1.1-rc
@@ -2831,9 +2834,6 @@ importers:
       '@types/node':
         specifier: 24.10.4
         version: 24.10.4
-      '@typescript/native':
-        specifier: npm:typescript@7.1.1-rc
-        version: typescript@7.1.1-rc
       tsdown:
         specifier: 0.23.8
         version: 0.23.8(oxc-resolver@11.21.2)(tsrs@0.25.0-ts7.1.0-beta)(tsx@4.21.0)(typescript@7.1.1-rc)(unrun@0.2.27(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.3))
@@ -24199,7 +24199,6 @@ snapshots:
       typescript: 5.9.3
     transitivePeerDependencies:
       - supports-color
-    optional: true
 
   '@typescript-eslint/project-service@8.51.0(supports-color@8.1.1)(typescript@5.9.3)':
     dependencies:
