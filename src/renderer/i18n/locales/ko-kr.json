@@ -3829,6 +3829,8 @@
   "paintings.inference_steps": "추론 단계",
   "paintings.inference_steps_tip": "수행할 추론 단계 수({{min}}-{{max}})입니다. 단계가 많을수록 품질이 높아지지만 시간이 더 걸립니다.",
   "paintings.input_image_limit_exceeded": "선택한 모델에 참조 이미지가 너무 많습니다. 일부 이미지를 제거하고 다시 시도하세요.",
+  "paintings.iterate_as_input": "입력으로 사용",
+  "paintings.iterate_needs_edit_model": "이 모델은 이미지를 편집할 수 없습니다. 반복하려면 편집 가능한 모델로 전환하세요.",
   "paintings.magic_prompt_option": "매직 프롬프트",
   "paintings.mode.edit": "편집",
   "paintings.mode.generate": "그리기",

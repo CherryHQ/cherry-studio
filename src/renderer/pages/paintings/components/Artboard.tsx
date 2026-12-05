@@ -1,4 +1,14 @@
-import { ImageDown, ImageUp, Palette, RefreshCcw, RotateCcwSquare, RotateCwSquare, ZoomIn, ZoomOut } from 'lucide-react'
+import {
+  ImageDown,
+  ImagePlus,
+  ImageUp,
+  Palette,
+  RefreshCcw,
+  RotateCcwSquare,
+  RotateCwSquare,
+  ZoomIn,
+  ZoomOut
+} from 'lucide-react'
 import {
   type FC,
   type MouseEvent as ReactMouseEvent,
@@ -18,6 +28,7 @@ import { loggerService } from '@logger'
 import CopyButton from '@renderer/components/CopyButton'
 import ImageViewer from '@renderer/components/ImageViewer'
 import { useModels } from '@renderer/hooks/useModel'
+import type { FileMetadata } from '@renderer/types/file'
 
 import { usePaintingSizeInfo } from '../hooks/usePaintingSizeInfo'
 import type { PaintingData } from '../model/types/paintingData'
@@ -65,6 +76,13 @@ export interface ArtboardProps {
   isLoading: boolean
   imageCover?: ReactNode
   outputModel?: { providerId: string; model?: string }
+  /**
+   * One-click iterate: load the displayed output back as the next request's
+   * input (see #16637). When provided, the toolbar shows an iterate action.
+   * The handler owns resolving the FileMetadata to a FileEntry and seeding the
+   * composer; Artboard only reports which file is displayed.
+   */
+  onIterateAsInput?: (file: FileMetadata) => void
 }
 
 /**
@@ -238,7 +256,7 @@ const ArtboardToolButton: FC<{
   )
 }
 
-const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputModel }) => {
+const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputModel, onIterateAsInput }) => {
   const { t } = useTranslation()
   const [currentImageIndex, setCurrentImageIndex] = useState(0)
   const [imageScale, setImageScale] = useState(DEFAULT_IMAGE_SCALE)
@@ -645,6 +663,17 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
               <ArtboardToolButton label={t('preview.reset')} onClick={resetImageTransform}>
                 <RefreshCcw className="size-4" />
               </ArtboardToolButton>
+              {onIterateAsInput && currentFile && (
+                <>
+                  <span className="my-0.5 h-px w-4 bg-border-subtle" aria-hidden />
+                  <ArtboardToolButton
+                    label={t('paintings.iterate_as_input')}
+                    disabled={isLoading}
+                    onClick={() => currentFile && onIterateAsInput(currentFile)}>
+                    <ImagePlus className="size-4" />
+                  </ArtboardToolButton>
+                </>
+              )}
             </div>
             <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full bg-foreground/60 px-2 py-1 text-xs text-background">
               {displayedImageIndex + 1} / {painting.files.length}

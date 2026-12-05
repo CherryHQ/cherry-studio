@@ -3833,6 +3833,8 @@
   "paintings.inference_steps": "Počet kroků inference",
   "paintings.inference_steps_tip": "Počet kroků inference ({{min}}-{{max}}). Více kroků znamená vyšší kvalitu, ale delší dobu zpracování",
   "paintings.input_image_limit_exceeded": "Počet referenčních obrázků přesahuje limit vybraného modelu. Odeberte některé obrázky a zkuste to znovu.",
+  "paintings.iterate_as_input": "Použít jako vstup",
+  "paintings.iterate_needs_edit_model": "Tento model neumí upravovat obrázky. Chcete-li iterovat, přepněte na model s podporou úprav.",
   "paintings.magic_prompt_option": "Vylepšení promptu",
   "paintings.mode.edit": "Upravit",
   "paintings.mode.generate": "Kreslit",

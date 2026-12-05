@@ -3829,6 +3829,8 @@
   "paintings.inference_steps": "Βήματα επεξεργασίας",
   "paintings.inference_steps_tip": "Ο αριθμός βημάτων συμπερασμού ({{min}}-{{max}}). Περισσότερα βήματα προσφέρουν υψηλότερη ποιότητα, αλλά απαιτούν περισσότερο χρόνο.",
   "paintings.input_image_limit_exceeded": "Πάρα πολλές εικόνες αναφοράς για το επιλεγμένο μοντέλο. Αφαιρέστε μερικές εικόνες και προσπαθήστε ξανά.",
+  "paintings.iterate_as_input": "Χρήση ως είσοδος",
+  "paintings.iterate_needs_edit_model": "Αυτό το μοντέλο δεν μπορεί να επεξεργαστεί εικόνες. Μεταβείτε σε μοντέλο με δυνατότητα επεξεργασίας για να συνεχίσετε.",
   "paintings.magic_prompt_option": "Ενίσχυση προτροπής",
   "paintings.mode.edit": "Επεξεργασία",
   "paintings.mode.generate": "Δημιουργία",

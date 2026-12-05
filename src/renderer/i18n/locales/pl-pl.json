@@ -3873,6 +3873,8 @@
   "paintings.inference_steps": "Kroki wnioskowania",
   "paintings.inference_steps_tip": "Liczba kroków wnioskowania do wykonania ({{min}}-{{max}}). Więcej kroków zapewnia wyższą jakość, ale trwa dłużej",
   "paintings.input_image_limit_exceeded": "Zbyt wiele obrazów referencyjnych dla wybranego modelu. Usuń część obrazów i spróbuj ponownie.",
+  "paintings.iterate_as_input": "Użyj jako danych wejściowych",
+  "paintings.iterate_needs_edit_model": "Ten model nie może edytować obrazów. Przełącz się na model obsługujący edycję, aby iterować.",
   "paintings.magic_prompt_option": "Magiczny prompt",
   "paintings.mode.edit": "Edytuj",
   "paintings.mode.generate": "Rysuj",

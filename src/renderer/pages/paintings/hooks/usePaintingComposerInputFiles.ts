@@ -27,6 +27,14 @@ interface Params {
   inputCapability: InputCapability
   /** Provider of the current painting; a change means switchModel reset the context. */
   providerId: string | undefined
+  /**
+   * One-click iterate request from the Artboard. When the nonce changes, the
+   * entry is appended to the composer's files (and primed in the entry cache
+   * so materialization reuses it) without wiping existing draft attachments.
+   * Bound to its originating painting id; signals for other paintings are
+   * ignored so a retained signal never leaks into a fresh draft.
+   */
+  appendSignal?: { entry: FileEntry; nonce: number; paintingId: string } | null
 }
 
 const withDot = (ext: string | null | undefined): string => {
@@ -87,7 +95,8 @@ export function usePaintingComposerInputFiles({
   files,
   setFiles,
   inputCapability,
-  providerId
+  providerId,
+  appendSignal
 }: Params) {
   const { t } = useTranslation()
   const entryCacheRef = useRef(new Map<string, FileEntry>())
@@ -112,6 +121,10 @@ export function usePaintingComposerInputFiles({
   // the last provider, to detect the model-switch transitions that drop the draft.
   const lastCapabilityRef = useRef<'accept' | 'reject' | null>(null)
   const lastProviderIdRef = useRef<string | undefined>(providerId)
+  // Nonces already delivered for this mount. A retained parent signal must
+  // commit each entry once: same-nonce re-renders (React batching, StrictMode
+  // double-effect) and a SEED/APPEND race on the same mount share this guard.
+  const appendSeenRef = useRef(new Set<number>())
 
   // SEED — once per painting.
   useEffect(() => {
@@ -164,6 +177,9 @@ export function usePaintingComposerInputFiles({
   // CLEAR — reconcile a same-painting model switch (which does NOT remount, so SEED
   // never re-runs). See the hook docs. A different painting id remounts this hook
   // fresh, so the refs re-initialize and neither branch fires spuriously on mount.
+  // A provider change alone must not drop an iterate reference that the target can
+  // still accept (generate-only → edit transition): only a positive `reject`
+  // clears. `unknown` (catalog still loading) waits for resolution.
   useEffect(() => {
     const providerChanged = lastProviderIdRef.current !== providerId
     lastProviderIdRef.current = providerId
@@ -173,7 +189,7 @@ export function usePaintingComposerInputFiles({
     // so a load blip between two edit models never looks like a support drop.
     if (inputCapability !== 'unknown') lastCapabilityRef.current = inputCapability
 
-    if (!providerChanged && !droppedImageSupport) return
+    if (!droppedImageSupport && !(providerChanged && inputCapability === 'reject')) return
 
     // Bump first: a SEED still awaiting `getPhysicalPath` must lose the right to
     // write back, or it would undo this clear the moment it resolves.
@@ -182,6 +198,86 @@ export function usePaintingComposerInputFiles({
     unseededEntriesRef.current = []
     setFiles([])
   }, [inputCapability, providerId, setFiles])
+
+  // APPEND — one-click iterate from the Artboard. Appends the resolved entry as
+  // a composer chip without disturbing other draft attachments (SEED only runs
+  // once per painting, so it cannot be reused for same-painting additions).
+  useEffect(() => {
+    if (!appendSignal) return
+    if (appendSignal.paintingId !== paintingId) return
+    const { entry, nonce } = appendSignal
+    if (appendSeenRef.current.has(nonce)) return
+    const epoch = draftEpochRef.current
+    void (async () => {
+      // Reconcile against live attachments, not the raw cache: a removed chip
+      // leaves a stale cache entry behind, and SEED may commit the same entry
+      // while this append awaits IPC. Prune dead mappings first so a re-added
+      // entry is allowed back and an already-present one is skipped.
+      const pruneCacheToLiveFiles = () => {
+        const live = new Set(filesRef.current.map((file) => file.fileTokenSourceId))
+        for (const key of Array.from(entryCacheRef.current.keys())) {
+          if (!live.has(key)) entryCacheRef.current.delete(key)
+        }
+      }
+      const isEntryLive = () => {
+        for (const cached of entryCacheRef.current.values()) {
+          if (cached.id === entry.id) return true
+        }
+        return unseededEntriesRef.current.some((e) => e.id === entry.id)
+      }
+      pruneCacheToLiveFiles()
+      if (isEntryLive()) {
+        appendSeenRef.current.add(nonce)
+        return
+      }
+      try {
+        const path = await window.api.file.getPhysicalPath({ id: entry.id })
+        if (draftEpochRef.current !== epoch) return
+        // SEED may have committed while awaiting IPC (collapsed dock expands on
+        // the same mount with the same entry in `inputFiles`): re-check the
+        // cache before committing so the next request never carries the image
+        // twice. No prune here: the files ref is still pre-commit, so pruning
+        // would drop SEED's fresh mappings before the re-render lands.
+        if (isEntryLive()) {
+          appendSeenRef.current.add(nonce)
+          return
+        }
+        const sourceId = createComposerFileTokenSourceId()
+        entryCacheRef.current.set(sourceId, entry)
+        appendSeenRef.current.add(nonce)
+        setFiles((prev) => {
+          // Final guard inside the updater: another append may have committed
+          // between the post-IPC check and this commit.
+          for (const file of prev) {
+            if (entryCacheRef.current.get(file.fileTokenSourceId)?.id === entry.id) return prev
+          }
+          return [
+            ...prev,
+            {
+              fileTokenSourceId: sourceId,
+              path,
+              name: entry.name,
+              origin_name: entry.name,
+              ext: withDot(entry.ext),
+              size: 'size' in entry ? (entry.size ?? 0) : 0,
+              type: getFileTypeByExt(entry.ext ?? '')
+            }
+          ]
+        })
+      } catch (error) {
+        logger.error('failed to append iterate input to composer', error as Error)
+        // Keep the entry in the painting's inputFiles (set by the caller) so
+        // materialization still carries it via unseededEntries; surface the
+        // missing chip explicitly.
+        if (draftEpochRef.current !== epoch) return
+        if (!unseededEntriesRef.current.some((e) => e.id === entry.id)) {
+          unseededEntriesRef.current = [...unseededEntriesRef.current, entry]
+        }
+        appendSeenRef.current.add(nonce)
+        toast.error(t('paintings.image_file_retry'))
+      }
+    })()
+  }, [appendSignal, paintingId, setFiles, t])
 
   // MATERIALIZE — at generate time. Promote the current composer attachments to
   // FileEntry[]; a cache hit (seeded, or promoted earlier this session) is reused,

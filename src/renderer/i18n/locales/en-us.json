@@ -3829,6 +3829,8 @@
   "paintings.inference_steps": "Inference Steps",
   "paintings.inference_steps_tip": "The number of inference steps to perform ({{min}}-{{max}}). More steps produce higher quality but take longer",
   "paintings.input_image_limit_exceeded": "Too many reference images for the selected model. Remove some images and try again.",
+  "paintings.iterate_as_input": "Use as input",
+  "paintings.iterate_needs_edit_model": "This model can't edit images. Switch to an edit-capable model to iterate.",
   "paintings.magic_prompt_option": "Magic Prompt",
   "paintings.mode.edit": "Edit",
   "paintings.mode.generate": "Draw",
