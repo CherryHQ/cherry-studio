@@ -8,6 +8,7 @@
 import * as z from 'zod'
 
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
+import { MAX_OUTPUT_TOKENS_WIRE_VALUE } from '@shared/utils/outputBudget'
 
 import { AgentLanguageSchema } from './agentLanguage'
 import { ContextSettingsOverrideSchema } from './contextSettings'
@@ -66,8 +67,8 @@ export const AssistantSettingsSchema = z.object({
   enableTemperature: z.boolean(),
   topP: z.number().min(0).max(1),
   enableTopP: z.boolean(),
-  /** from DEFAULT_MAX_TOKENS */
-  maxTokens: z.number().int().positive(),
+  /** from DEFAULT_MAX_TOKENS; capped at the u32 wire maximum (#26372) */
+  maxTokens: z.number().int().positive().max(MAX_OUTPUT_TOKENS_WIRE_VALUE),
   /** disabled = use model's own default */
   enableMaxTokens: z.boolean(),
   /** streaming provides better UX */
