@@ -296,6 +296,7 @@ vi.mock('@renderer/services/NotesService', async (importOriginal) => ({
   addDir: vi.fn(),
   addNote: vi.fn(),
   delNode: vi.fn(),
+  findNotesNeedingEncoding: vi.fn(async () => []),
   renameNode: mocks.renameEntry,
   resolveNotesPath: vi.fn(async (path: string) => ({ path, isFallback: false })),
   uploadNotes: vi.fn()
