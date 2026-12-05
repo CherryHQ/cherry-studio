@@ -2186,6 +2186,9 @@ describe('desktop Pi Durable connection', () => {
         prepareClaudeBranch(input.sessionId, '', 'cc-after-clear', clearMsg.id).id,
         'cc-after-clear'
       )
+      // Retained pre-/clear messages keep hClaude active until explicitly retired for GC.
+      expect(contexts.context(hClaude.id).status).toBe('active')
+      application.get('DbService').withWriteTx((tx) => contexts.markReclaimableTx(tx, hClaude.id))
       expect(contexts.context(hClaude.id).status).toBe('reclaimable')
       expect(contexts.isNativeThreadClaimed('claude-code', 'cc-before-compact')).toBe(false)
       await runScopedAutoGc([contexts.context(hClaude.id)])

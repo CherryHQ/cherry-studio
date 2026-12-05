@@ -503,10 +503,38 @@ class AgentSessionContextService {
     const shouldSupersede = options.supersedeSession ?? row.parentContextId === null
     if (!shouldSupersede) return { activated, superseded: [] }
 
-    return { activated, superseded: this.supersedeSameBackendRootsTx(tx, row, now) }
+    return { activated, superseded: this.supersedeUnreferencedSameBackendRootsTx(tx, row, now) }
   }
 
-  private supersedeSameBackendRootsTx(tx: DbOrTx, row: AgentSessionContextRow, now: number): AgentSessionContextRow[] {
+  private isRootContextReferencedTx(tx: DbOrTx, sessionId: string, contextId: string): boolean {
+    const hasMessages = tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(eq(messages.sessionId, sessionId), eq(messages.contextId, contextId)))
+      .limit(1)
+      .get()
+    if (hasMessages) return true
+    const hasInputs = tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(eq(messages.sessionId, sessionId), eq(messages.inputContextId, contextId)))
+      .limit(1)
+      .get()
+    if (hasInputs) return true
+    const hasActiveChild = tx
+      .select({ id: contexts.id })
+      .from(contexts)
+      .where(and(eq(contexts.parentContextId, contextId), ne(contexts.status, 'reclaimable')))
+      .limit(1)
+      .get()
+    return hasActiveChild !== undefined
+  }
+
+  private supersedeUnreferencedSameBackendRootsTx(
+    tx: DbOrTx,
+    row: AgentSessionContextRow,
+    now: number
+  ): AgentSessionContextRow[] {
     const candidates = tx
       .select()
       .from(contexts)
@@ -524,8 +552,14 @@ class AgentSessionContextService {
       localProviderId: row.localProviderId,
       configDir: row.runtimeMeta?.configDir ?? null
     }
-    const sameBackend = candidates.filter((candidate) => this.matchesBackendTuple(candidate, target))
-    if (sameBackend.length === 0) return []
+    const reclaimableIds = candidates
+      .filter(
+        (candidate) =>
+          this.matchesBackendTuple(candidate, target) &&
+          !this.isRootContextReferencedTx(tx, row.sessionId, candidate.id)
+      )
+      .map((candidate) => candidate.id)
+    if (reclaimableIds.length === 0) return []
 
     return tx
       .update(contexts)
@@ -535,12 +569,7 @@ class AgentSessionContextService {
         handoffCutoffMessageId: null,
         updatedAt: now
       })
-      .where(
-        inArray(
-          contexts.id,
-          sameBackend.map((candidate) => candidate.id)
-        )
-      )
+      .where(inArray(contexts.id, reclaimableIds))
       .returning()
       .all()
   }
@@ -570,27 +599,7 @@ class AgentSessionContextService {
       .all()
     const orphaned: AgentSessionContextRow[] = []
     for (const candidate of candidates) {
-      const hasMessages = tx
-        .select({ id: messages.id })
-        .from(messages)
-        .where(and(eq(messages.sessionId, sessionId), eq(messages.contextId, candidate.id)))
-        .limit(1)
-        .get()
-      if (hasMessages) continue
-      const hasInputs = tx
-        .select({ id: messages.id })
-        .from(messages)
-        .where(and(eq(messages.sessionId, sessionId), eq(messages.inputContextId, candidate.id)))
-        .limit(1)
-        .get()
-      if (hasInputs) continue
-      const hasActiveChild = tx
-        .select({ id: contexts.id })
-        .from(contexts)
-        .where(and(eq(contexts.parentContextId, candidate.id), ne(contexts.status, 'reclaimable')))
-        .limit(1)
-        .get()
-      if (hasActiveChild) continue
+      if (this.isRootContextReferencedTx(tx, sessionId, candidate.id)) continue
       orphaned.push(this.markReclaimableTx(tx, candidate.id))
     }
     return orphaned

@@ -14,18 +14,19 @@ Status: proposed
 4. **急切关闭暖连接、渠道会话粘滞绑定以及子归档缺少改绑校验。** [AgentLifecycleService](../../../../src/main/ai/agents/AgentLifecycleService.ts) 的 `reassignSession` 会无条件调用 `closeSessionForArchive(sessionId)`，导致 `A -> B（未发送）-> A` 丢失暖连接。同时，[AgentSessionService](../../../../src/main/data/services/AgentSessionService.ts) 改绑时会清除定时任务复用（`taskId`），却未将 `agent_channel_session.isActive` 置为 `false`，且 [AgentChannelService](../../../../src/main/data/services/AgentChannelService.ts) 的 `findBySessionId` 未过滤 `isActive = true`，使已改绑的渠道会话仍被后续入站消息劫持；针对子归档会话（`ownerSessionId !== null`）的独立改绑也缺少显式拒绝校验。
 5. **界面禁止非空会话切换且缺少内联状态指示。** [AgentChat](../../../../src/renderer/pages/agents/AgentChat.tsx) 在存在消息后将 `agentTriggerMode` 锁定为 `'edit'`，缺少只读切换预览 IPC，也没有 `afterMessages` 待生效分隔线与持久化在触发用户消息上的 `data-handoff` 时间线标记。
 
-本说明扩展并部分取代[线程与 Harness 归属规范](./2026-12-02-agent-thread-harness-ownership.md)：将第 4 节与 AC4 中整会话粒度的 `supersedeIncompatibleRootsTx` 替换为按后端保留的 `supersedeSameBackendRootsTx`，为 `ExecutionPlan` 新增 `resume_with_delta` 变体，将运行时连接切换延后至实际轮次触发，并补充渠道解绑、切换预览与时间线交接交互。本文同时细化[时间线与上下文迁移提案](./2026-11-19-agent-session-timeline-and-context-transfer.md)第 5 节，使 `A -> B -> A` 通过有上限的增量补齐原生复用 `A1`，而非总是新建 `A2`。
+本说明扩展并部分取代[线程与 Harness 归属规范](./2026-12-02-agent-thread-harness-ownership.md)：将第 4 节与 AC4 中整会话粒度的 `supersedeIncompatibleRootsTx` 替换为按后端保留的 `supersedeUnreferencedSameBackendRootsTx`，为 `ExecutionPlan` 新增 `resume_with_delta` 变体，将运行时连接切换延后至实际轮次触发，并补充渠道解绑、切换预览与时间线交接交互。本文同时细化[时间线与上下文迁移提案](./2026-11-19-agent-session-timeline-and-context-transfer.md)第 5 节，使 `A -> B -> A` 通过有上限的增量补齐原生复用 `A1`，而非总是新建 `A2`。
 
 ## 提案
 
-### 1. 按后端保留活跃上下文（`supersedeSameBackendRootsTx`）
+### 1. 按后端保留活跃上下文（`supersedeUnreferencedSameBackendRootsTx`）
 
-在同一会话的当前分支段中，**每个运行时后端**最多保留一个 `active` 根上下文（`parentContextId IS NULL`），直至 `/clear` 或会话删除/彻底清理：
+在同一会话的当前分支段中，**每个运行时后端**最多保留一个 `active` 根上下文（`parentContextId IS NULL`），同时保留仍有引用消息或子上下文的同后端兄弟分支、尾部编辑与 Fork 根上下文，直至 `/clear` 或会话删除/彻底清理：
 
-1. **将 `supersedeIncompatibleRootsTx` 替换为 `supersedeSameBackendRootsTx`：** 在 `AgentSessionContextService.activateContextTx` 中，当执行会话级取代（`parentContextId === null`）时，仅将同 `sessionId` 下与新激活上下文 `row` 共享**同一后端元组**的旧非回收根上下文转为 `reclaimable`：
+1. **将 `supersedeIncompatibleRootsTx` 替换为 `supersedeUnreferencedSameBackendRootsTx`：** 在 `AgentSessionContextService.activateContextTx` 中，当执行会话级取代（`parentContextId === null`）时，仅将同 `sessionId` 下与新激活上下文 `row` 共享**同一后端元组**、且不再持有 `contextId`/`inputContextId` 消息或非回收子上下文的旧非回收根上下文转为 `reclaimable`：
    - `candidate.runtimeKind === row.runtimeKind`
    - `row.runtimeKind !== 'local' || candidate.localProviderId === row.localProviderId`
    - `row.runtimeKind !== 'claude-code' || (candidate.runtimeMeta?.configDir ?? null) === (row.runtimeMeta?.configDir ?? null)`
+   - `!isRootContextReferencedTx(tx, row.sessionId, candidate.id)`
 2. **保留其他后端的 `active` 上下文与原生文件：** 从 `A` 切到 `B` 并激活 `H_B` 后，`H_A` 保持 `status = 'active'`，其 `nativeThreadId` 与 `durableStoreId` 均不被释放。由于 `agentOrphanSweep` 依据 `agent_session_context` 中的 `pending` 与 `active` 行构建保留集合，`H_A` 对应的 `.sqlite` 存储或 `.jsonl` 记录不会被定向 autoGC 或孤儿清理误删。
 3. **显式回收边界：** 同会话内跨后端保留的所有旧根上下文仅在以下场景统一转为 `reclaimable`（并触发提交后定向 autoGC）：
    - 用户执行 `/clear`（通过 [AgentSessionMessageService](../../../../src/main/data/services/AgentSessionMessageService.ts) 写入 `data-clear` 边界，并在落盘时解绑先前跨后端上下文）；或
@@ -116,7 +117,7 @@ requestId = `cherry.context-sync:${userMessageId}`
 
 ## 验收标准
 
-- AC1 — 在后端 B 上激活根上下文时，`supersedeSameBackendRootsTx` 仅将同会话内同一后端的旧非回收根上下文流转为 `reclaimable`，保留其他后端的 `active` 上下文与原生文件直至 `/clear` 或会话删除/清理，且孤儿清理不会误删保留中的 `active` 存储。（verification: SQLite and orphan sweep integration tests — implementation owner）
+- AC1 — 在后端 B 上激活根上下文时，`supersedeUnreferencedSameBackendRootsTx` 仅将同会话内同一后端且无引用消息或活跃子上下文的旧非回收根上下文流转为 `reclaimable`，保留有引用的同后端兄弟/编辑/Fork 根以及其他后端的 `active` 上下文与原生文件直至 `/clear` 或会话删除/清理，且孤儿清理不会误删保留中的 `active` 存储。（verification: SQLite and orphan sweep integration tests — implementation owner）
 - AC2 — 在 `A -> B -> A` 场景下，当 `A` 的保留 `active` 上下文未在当前分支外分叉时，`planSessionTransitionTx` 与 `resolveBranchContextsTx` 选择 `resume_with_delta`，`readSessionHistory` 仅注入严格位于 `lastSeenMessageId` 之后且不超过 16,000 tokens 的增量轮次；一旦 `hasDivergedOutsideBranch` 检测到分支外轮次或存在 `data-clear` 边界，则回退为 `create_fresh`。（verification: unit and SQLite integration tests — implementation owner）
 - AC3 — `PiDurableRuntime` 的 `initializeContext` 使用 `requestId = cherry.context-sync:<userMessageId>` 提交 `cherry.reference-context` 写入，使同一 Durable 线程上的多次 `A -> B -> A -> B -> A` 增量同步不被去重丢弃，同时单轮重试保持幂等。（verification: Pi Durable runtime unit and native tests — implementation owner）
 - AC4 — `AgentLifecycleService.reassignSession` 保留暖运行时连接直至实际发送切换，使 `A -> B（未发送）-> A` 直接复用 `A` 的暖连接，而在 `B` 发送轮次时在轮次分发阶段对齐并切换活跃连接。（verification: runtime unit and integration tests — implementation owner）

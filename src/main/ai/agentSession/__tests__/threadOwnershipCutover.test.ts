@@ -452,16 +452,18 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     expect(messages.listAllRuntimeResumeTokens().has('1')).toBe(true)
     expect(messages.listAllRuntimeResumeTokens().has('cc-cutover-2')).toBe(true)
 
-    // Superseding H1 with a fresh same-backend Pi Durable root marks H1 reclaimable and drops it from the keep-set.
+    // Referenced same-backend activation keeps H1 active until H1 is explicitly retired.
     const h1Replacement = contexts.reserveBranchTx(dbh.db, {
       sessionId,
       runtimeKind: 'pi-durable',
       durableStoreId: contexts.createDurableStoreTx(dbh.db, 'dur-replacement.sqlite', 'bound').id
     })
-    const h1Reclaimable = application
-      .get('DbService')
-      .withWriteTx((tx) => contexts.activateContextTx(tx, h1Replacement.id, 'dur-replacement-1'))
-      .superseded.find((row) => row.id === h1.id)!
+    expect(
+      application
+        .get('DbService')
+        .withWriteTx((tx) => contexts.activateContextTx(tx, h1Replacement.id, 'dur-replacement-1')).superseded
+    ).toEqual([])
+    const h1Reclaimable = application.get('DbService').withWriteTx((tx) => contexts.markReclaimableTx(tx, h1.id))
     expect(h1Reclaimable.status).toBe('reclaimable')
     expect(readHistoryActions(sessionId, [a1.id]).get(a1.id)?.fork).toBe('legacy_history')
     expect(messages.listAllRuntimeResumeTokens().has('1')).toBe(false)
@@ -1095,7 +1097,11 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     ).toMatchObject({ kind: 'create_fresh', supersedesPriorSessionContexts: false })
 
     const h3 = prepareClaudeBranch(sessionId, tempRoot, 'cc-clear-2', u2.id)
-    application.get('DbService').withWriteTx((tx) => contexts.activateContextTx(tx, h3.id, 'cc-clear-2'))
+    expect(
+      application.get('DbService').withWriteTx((tx) => contexts.activateContextTx(tx, h3.id, 'cc-clear-2')).superseded
+    ).toEqual([])
+    expect(contexts.context(h1.id).status).toBe('active')
+    application.get('DbService').withWriteTx((tx) => contexts.markReclaimableTx(tx, h1.id))
     expect(contexts.context(h1.id).status).toBe('reclaimable')
     expect(contexts.isNativeThreadClaimed('claude-code', 'cc-clear-1')).toBe(false)
     await runScopedAutoGc([contexts.context(h1.id)])

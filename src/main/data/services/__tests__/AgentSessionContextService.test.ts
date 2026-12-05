@@ -207,6 +207,23 @@ describe('native association transactions', () => {
     expect(contexts.activateContext(codex2.id, 'codex-2').superseded.map((c) => c.id)).toEqual([codex1.id])
     expect(contexts.context(codex1.id).status).toBe('reclaimable')
     expect(contexts.context(cursor1.id).status).toBe('active')
+
+    // A same-backend active root with retained messages stays active (sibling branch / tail edit / fork history).
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
+    messages.saveMessage({
+      sessionId: 'session',
+      parentId: rootId,
+      contextId: dur2.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'retained durable branch' }] } }
+    })
+    const store3 = contexts.createDurableStoreTx(dbh.db, 'dur-3.sqlite', 'bound')
+    const dur3 = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'pi-durable',
+      durableStoreId: store3.id
+    })
+    expect(contexts.activateContext(dur3.id, 'dur-thread-3').superseded).toEqual([])
+    expect(contexts.context(dur2.id).status).toBe('active')
   })
 
   it('resolves delta counts, branch divergence, lastCommittedAgent, and /clear isolation via resolveBranchContextsTx', () => {
