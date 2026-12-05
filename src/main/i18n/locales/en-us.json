@@ -322,6 +322,8 @@
   "paintings.generate_failed": "Failed to generate image",
   "paintings.image_download_failed": "The image was generated, but it could not be downloaded.",
   "paintings.image_mix_failed": "Failed to mix images",
+  "provider.moonshot": "Moonshot CN",
+  "provider.moonshot-global": "Moonshot AI",
   "remote.interaction.accept": "Accept",
   "remote.interaction.allow": "Allow",
   "remote.interaction.allow_always": "Always Allow",

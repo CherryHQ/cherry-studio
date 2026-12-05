@@ -322,6 +322,8 @@
   "paintings.generate_failed": "Không thể tạo hình ảnh",
   "paintings.image_download_failed": "Ảnh đã được tạo nhưng không thể tải xuống.",
   "paintings.image_mix_failed": "Không thể trộn các hình ảnh",
+  "provider.moonshot": "Moonshot",
+  "provider.moonshot-global": "Moonshot AI",
   "remote.interaction.accept": "Chấp nhận",
   "remote.interaction.allow": "Cho phép",
   "remote.interaction.allow_always": "Luôn cho phép",

@@ -322,6 +322,8 @@
   "paintings.generate_failed": "이미지 생성에 실패했습니다",
   "paintings.image_download_failed": "이미지가 생성되었지만 다운로드할 수 없습니다.",
   "paintings.image_mix_failed": "이미지 혼합에 실패했습니다",
+  "provider.moonshot": "Moonshot CN",
+  "provider.moonshot-global": "Moonshot AI",
   "remote.interaction.accept": "수락",
   "remote.interaction.allow": "허용",
   "remote.interaction.allow_always": "항상 허용",

@@ -322,6 +322,8 @@
   "paintings.generate_failed": "Generování obrázku selhalo",
   "paintings.image_download_failed": "Obrázek byl vygenerován, ale nepodařilo se ho stáhnout.",
   "paintings.image_mix_failed": "Míchání obrázků selhalo",
+  "provider.moonshot": "Moonshot CN",
+  "provider.moonshot-global": "Moonshot AI",
   "remote.interaction.accept": "Přijmout",
   "remote.interaction.allow": "Povolit",
   "remote.interaction.allow_always": "Povolit vždy",
