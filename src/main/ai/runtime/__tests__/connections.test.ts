@@ -39,6 +39,7 @@ import {
   ACP_NATIVE_PLAN_VALUE,
   isInjectedAcpAutomationTool
 } from '../acp/acpPermissionPolicy'
+import * as codexLaunch from '../codex/codexLaunch'
 import { CodexSessionHost } from '../codex/CodexSessionHost'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
@@ -1553,6 +1554,34 @@ describe('local protocol processes', () => {
       protocol === 'acp' ? { configId: 'model', value: 'fixture-model' } : { model: 'fixture-model' }
     )
   })
+
+  it.each([undefined, 'native-session'])(
+    'uses the bound gateway model in Codex with resume token %s',
+    async (resume) => {
+      const model = 'openai:gpt-6-luna'
+      const dispose = vi.fn(async () => {})
+      const resolveLaunch = codexLaunch.resolveCodexLaunch
+      const launch = vi.spyOn(codexLaunch, 'resolveCodexLaunch').mockImplementationOnce(async (...args) => ({
+        ...(await resolveLaunch(...args)),
+        modelBinding: { model, args: [], env: {}, files: {}, dispose }
+      }))
+
+      try {
+        const { connection, closeAndDrain } = create('codex', 'normal', resume ? 'gpt-6-luna' : undefined)
+        await connection.start(cwd, resume)
+
+        const method = resume ? 'thread/resume' : 'thread/start'
+        const wire = await readWire()
+        expect(wire).toContainEqual(expect.objectContaining({ method, params: expect.objectContaining({ model }) }))
+        expect(connection.localSessionInfo.activeModel?.id).toBe(model)
+
+        await closeAndDrain()
+        expect(dispose).toHaveBeenCalledTimes(1)
+      } finally {
+        launch.mockRestore()
+      }
+    }
+  )
 
   it('sends the advertised ACP model ID for a provider-configured model', async () => {
     const { connection, text, closeAndDrain } = create(
