@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-dingtalk-reply-order.md
+2026-12-05-dingtalk-reply-order.md: a4d941a1b527231e6c66c8a062b4ef539a530724
+2026-12-05-dingtalk-reply-order.zh.md: bfb195f92e125e00f8efdf4fd15e0fed8128c964
