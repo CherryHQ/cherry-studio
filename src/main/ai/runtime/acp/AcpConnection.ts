@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import type { DynamicToolUIPart, FinishReason } from 'ai'
 import { shell } from 'electron'
@@ -28,7 +29,8 @@ import {
   type AcpClientCallbacks,
   type AcpMcpServer,
   type AcpPromptCapabilities,
-  type AcpSessionConfiguration
+  type AcpSessionConfiguration,
+  type AcpSubagentUpdate
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { dshModelAddress } from '@cherrystudio/agent-runtime-deepseek-harness-acp/cli'
 import {
@@ -40,6 +42,7 @@ import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { crossPlatformSpawn } from '@main/utils/processRunner'
+import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import { AgentSessionCostSnapshotSchema } from '@shared/ai/agentSessionCost'
 import { isAgentSkillName, parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import {
@@ -57,6 +60,7 @@ import {
   type AcpHostPermissionMode,
   type LocalAcpTool,
   type LocalAgentConfigOption,
+  type LocalAgentPlan,
   type LocalAgentSelection,
   type LocalPermissionOption
 } from '@shared/ai/localAgent'
@@ -213,8 +217,32 @@ export class AcpConnection extends LocalConnection {
   private launchMode?: LocalAgentSelection & { application: 'reconnect' }
   private launchBypass = false
   private legacyMode?: 'mode' | 'thoughtLevel'
-  private planPart?: number
-  private planId?: string
+  private legacyPlanKey?: string
+  private readonly plans = new Map<string, { part: number; id: string }>()
+  private readonly subagents = new Map<
+    string,
+    {
+      sessionId: string
+      parentSessionId: string
+      title?: string
+      description?: string
+      state?: AcpSubagentUpdate['state']
+    }
+  >()
+  private readonly subagentToolLinks = new Map<string, string>()
+  private publishedBackgroundTasks: AgentSessionBackgroundTask[] = []
+  private readonly sessionMessages = new Map<
+    string,
+    {
+      messageId: string
+      senderSessionId?: string
+      recipientSessionId?: string
+      senderMessageId?: string
+      recipientMessageId?: string
+      content: unknown[]
+      _meta?: Record<string, unknown>
+    }
+  >()
   private readonly approvedWrites: Array<{ path: string; content: string }> = []
   private readonly permissionGrants = createAcpSessionPermissionGrants()
   private readonly toolInputs = new Map<string, LocalAcpTool>()
@@ -579,7 +607,8 @@ export class AcpConnection extends LocalConnection {
         if (
           !this.active ||
           !('sessionId' in params) ||
-          params.sessionId !== this.session?.thread.id ||
+          typeof params.sessionId !== 'string' ||
+          !this.isOwnedSession(params.sessionId) ||
           this.abort.signal.aborted
         )
           return { action: 'cancel' }
@@ -623,8 +652,8 @@ export class AcpConnection extends LocalConnection {
       permission: async (params, { signal: requestSignal }) => {
         if (
           !this.active ||
-          params.sessionId !== this.session?.thread.id ||
-          this.session.acp.awaitingNativeTurn ||
+          !this.isOwnedSession(params.sessionId) ||
+          this.session?.acp.awaitingNativeTurn ||
           this.abort.signal.aborted
         )
           return { outcome: { outcome: 'cancelled' } }
@@ -663,12 +692,15 @@ export class AcpConnection extends LocalConnection {
           if (this.active) this.result(id, outcome)
           return { outcome }
         }
-        const knownTool = this.tools.has(id)
+        const isPrimarySession = params.sessionId === this.session?.thread.id
+        const knownTool = isPrimarySession && this.tools.has(id)
         const options = params.options
-        const previousTool = this.toolInputs.get(id)
+        const previousTool = isPrimarySession ? this.toolInputs.get(id) : undefined
         const mergedTool = mergeAcpTool(previousTool, params.toolCall)
-        const tool = this.applyToolContentTerminals(id, previousTool, mergedTool, params.toolCall.content ?? undefined)
-        if (this.active) {
+        const tool = isPrimarySession
+          ? this.applyToolContentTerminals(id, previousTool, mergedTool, params.toolCall.content ?? undefined)
+          : mergedTool
+        if (this.active && isPrimarySession) {
           // Merge permission toolCall once in receive order so mid-approval updates are not overwritten later.
           this.toolInputs.set(id, tool)
           if (knownTool || previousTool) this.publishTool(id, tool)
@@ -757,7 +789,7 @@ export class AcpConnection extends LocalConnection {
         if (this.active && (knownTool || previousTool)) {
           const currentTool = this.toolInputs.get(id) ?? tool
           this.publishTool(id, currentTool)
-        } else if (!autoSelected && !knownTool && this.active && this.toolInputs.get(id) === tool) {
+        } else if (!autoSelected && !knownTool && this.active && (!isPrimarySession || this.toolInputs.get(id) === tool)) {
           this.result(id, outcome)
         }
         return { outcome }
@@ -1357,9 +1389,38 @@ export class AcpConnection extends LocalConnection {
     // oxlint-disable-next-line no-restricted-globals -- The queued event owns its session snapshot.
     this.events.push({ type: 'local-session-info', info: structuredClone(this.localSessionInfo) })
   }
+  private isOwnedSession(sessionId: string): boolean {
+    return sessionId === this.session?.thread.id || this.subagents.has(sessionId)
+  }
   private requireSession(sessionId: string) {
-    if (sessionId !== this.session?.thread.id || this.closed || this.abort.signal.aborted)
+    if (!this.isOwnedSession(sessionId) || this.closed || this.abort.signal.aborted)
       throw acpHostError.invalidRequest('Inactive ACP session')
+  }
+  private resetPlans() {
+    this.legacyPlanKey = undefined
+    this.plans.clear()
+  }
+  private upsertPlan(planKey: string, data: LocalAgentPlan) {
+    const existing = this.plans.get(planKey)
+    const id = existing?.id ?? randomUUID()
+    const part = this.putData({ type: 'data-agent-plan', id, data }, existing?.part)
+    if (!existing) this.plans.set(planKey, { part, id })
+  }
+  private publishSubagentTasks() {
+    const tasks: AgentSessionBackgroundTask[] = []
+    for (const subagent of this.subagents.values()) {
+      if (subagent.state?.state !== 'running' && subagent.state?.state !== 'requires_action') continue
+      const toolCallId = this.subagentToolLinks.get(subagent.sessionId)
+      tasks.push({
+        id: subagent.sessionId,
+        type: 'subagent',
+        description: subagent.title ?? subagent.description ?? subagent.sessionId,
+        ...(toolCallId && { toolCallId })
+      })
+    }
+    if (isDeepStrictEqual(tasks, this.publishedBackgroundTasks)) return
+    this.publishedBackgroundTasks = tasks
+    this.events.push({ type: 'background-tasks', tasks })
   }
   private terminal(id: string): Terminal {
     const terminal = this.terminals.get(id)
@@ -1369,14 +1430,17 @@ export class AcpConnection extends LocalConnection {
   private readonly liveEvents: AcpDesktopEvents = {
     opened: (session, configuration) => {
       this.session = session
+      this.subagents.clear()
+      this.subagentToolLinks.clear()
+      this.sessionMessages.clear()
+      this.publishedBackgroundTasks = []
       this.readConfigOptions(configuration)
     },
     nativeTurn: (event) => {
       if (event.state === 'started') {
         if (this.headless || this.active || this.closed || !this.attachLocalContext(event.sessionId)) return false
         this.publishSessionResumeToken()
-        this.planPart = undefined
-        this.planId = undefined
+        this.resetPlans()
         this.events.push({ type: 'autonomous-turn-state', state: 'started', origin: { kind: 'native-turn' } })
         this.begin(event.id)
       } else {
@@ -1464,8 +1528,86 @@ export class AcpConnection extends LocalConnection {
     plan: (entries) => {
       this.openCommandReply()
       this.endContent()
-      this.planId ??= randomUUID()
-      this.planPart = this.putData({ type: 'data-agent-plan', id: this.planId, data: { entries } }, this.planPart)
+      this.upsertPlan((this.legacyPlanKey ??= randomUUID()), { entries })
+    },
+    planUpdate: (plan) => {
+      this.openCommandReply()
+      this.endContent()
+      this.upsertPlan(
+        plan.planId,
+        plan.type === 'items'
+          ? { entries: plan.entries }
+          : { markdown: { content: plan.content, ...(plan.path != null && { path: plan.path }) } }
+      )
+    },
+    planRemoved: (planId) => {
+      const existing = this.plans.get(planId)
+      if (!existing) return
+      this.plans.delete(planId)
+      this.putData({ type: 'data-agent-plan', id: existing.id, data: { removed: true } }, existing.part)
+    },
+    subagent: (update, parentSessionId) => {
+      const existing = this.subagents.get(update.sessionId)
+      const entry = existing ?? { sessionId: update.sessionId, parentSessionId }
+      entry.parentSessionId = parentSessionId
+      if (update.title !== undefined) entry.title = update.title ?? undefined
+      if (update.description !== undefined) entry.description = update.description ?? undefined
+      if (update.state !== undefined) entry.state = update.state ?? undefined
+      this.subagents.set(update.sessionId, entry)
+      this.publishSubagentTasks()
+      if (update.state !== undefined) {
+        const stopReason =
+          entry.state && 'stopReason' in entry.state && typeof entry.state.stopReason === 'string'
+            ? entry.state.stopReason
+            : undefined
+        const status =
+          entry.state?.state === 'running'
+            ? 'in_progress'
+            : entry.state?.state === 'requires_action'
+              ? 'pending'
+              : entry.state?.state === 'idle'
+                ? stopReason === 'error' || stopReason === 'refusal'
+                  ? 'error'
+                  : stopReason === 'cancelled'
+                    ? 'stopped'
+                    : 'completed'
+                : undefined
+        if (status) {
+          const toolUseId = this.subagentToolLinks.get(update.sessionId)
+          this.events.push({
+            type: 'background-task-event',
+            data: {
+              event: !existing ? 'started' : status === 'in_progress' ? 'updated' : 'notification',
+              taskId: update.sessionId,
+              taskType: 'subagent',
+              ...(toolUseId && { toolUseId }),
+              ...(entry.title && { title: entry.title }),
+              ...(entry.description && { description: entry.description }),
+              status,
+              isBackgrounded: true
+            }
+          })
+        }
+      }
+    },
+    subagentUpdate: () => {},
+    sessionMessage: (update, sessionId) => {
+      const key = `${sessionId}:${update.messageId}`
+      let entry = this.sessionMessages.get(key)
+      if (!entry) {
+        entry = { messageId: update.messageId, content: [] }
+        this.sessionMessages.set(key, entry)
+      }
+      if (update.sessionUpdate === 'session_message') {
+        if (update.senderSessionId !== undefined) entry.senderSessionId = update.senderSessionId ?? undefined
+        if (update.recipientSessionId !== undefined) entry.recipientSessionId = update.recipientSessionId ?? undefined
+        if (update.senderMessageId !== undefined) entry.senderMessageId = update.senderMessageId ?? undefined
+        if (update.recipientMessageId !== undefined) entry.recipientMessageId = update.recipientMessageId ?? undefined
+        if (update.content !== undefined) entry.content = update.content ? [...update.content] : []
+        if (update._meta !== undefined) entry._meta = update._meta ?? undefined
+      } else {
+        entry.content.push(update.content)
+      }
     },
     tool: (id, patch) => {
       if (this.active) {
@@ -1492,9 +1634,15 @@ export class AcpConnection extends LocalConnection {
     let next: LocalAcpTool = { ...tool }
     delete next.terminals
     delete next.terminalDetails
+    let linkedSubagent = false
     for (const item of content) {
-      if (!item || typeof item !== 'object' || !('type' in item) || item.type !== 'terminal') continue
-      if (!('terminalId' in item) || typeof item.terminalId !== 'string') continue
+      if (!item || typeof item !== 'object' || !('type' in item)) continue
+      if (item.type === 'session' && 'sessionId' in item && typeof item.sessionId === 'string') {
+        this.subagentToolLinks.set(item.sessionId, id)
+        if (this.subagents.has(item.sessionId)) linkedSubagent = true
+        continue
+      }
+      if (item.type !== 'terminal' || !('terminalId' in item) || typeof item.terminalId !== 'string') continue
       const terminal = this.terminals.get(item.terminalId)
       if (terminal) {
         terminal.tools.add(id)
@@ -1504,6 +1652,7 @@ export class AcpConnection extends LocalConnection {
         ;(next.terminalDetails ??= {})[item.terminalId] = previous.terminalDetails[item.terminalId]
       }
     }
+    if (linkedSubagent) this.publishSubagentTasks()
     return next
   }
 
@@ -1668,8 +1817,7 @@ export class AcpConnection extends LocalConnection {
     await this.configChange?.catch(() => {})
     while (this.configChange) await this.configChange.catch(() => {})
     this.begin(input)
-    this.planPart = undefined
-    this.planId = undefined
+    this.resetPlans()
     try {
       if (!this.session) throw new Error('ACP session is not connected')
       this.publishSessionResumeToken()
@@ -1804,6 +1952,11 @@ export class AcpConnection extends LocalConnection {
     } finally {
       await this.session?.release()
       this.terminals.clear()
+      this.plans.clear()
+      this.subagents.clear()
+      this.subagentToolLinks.clear()
+      this.sessionMessages.clear()
+      this.publishedBackgroundTasks = []
     }
   }
 }

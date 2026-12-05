@@ -617,3 +617,18 @@ it('preserves imported reasoning and tool chronology outside the answer lane', (
   expect(indexes(historyEntries(layout.items))).toEqual([0, 1, 2, 3])
   expect(indexes(inlineEntries(layout.items))).toEqual([4, 5])
 })
+
+it('groups markdown-only agent plans in process history and hides removed plans', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      { type: 'data-agent-plan', data: { markdown: { content: '- Step 1', path: '/tmp/plan.md' } } },
+      { type: 'data-agent-plan', data: { removed: true } },
+      { type: 'text', text: 'Final answer' }
+    ])
+  )
+  expect(indexes(historyEntries(layout.items))).toEqual([0])
+  expect(indexes(inlineEntries(layout.items))).toEqual([2])
+
+  const removedOnly = projectLiveMessageParts(entries([{ type: 'data-agent-plan', data: { removed: true } }]))
+  expect(removedOnly).toEqual([])
+})

@@ -1,7 +1,9 @@
 import {
   type ContentBlock,
   type Plan,
+  type PlanUpdateContent,
   type SessionUpdate,
+  type SubagentUpdate,
   type ToolCallUpdate,
   type UsageUpdate
 } from '@agentclientprotocol/sdk'
@@ -26,6 +28,14 @@ export interface AcpDesktopEvents {
   content(kind: 'text' | 'reasoning', block: ContentBlock, messageId?: string): void
   tool(id: string, patch: ToolPatch): void
   plan(entries: Plan['entries']): void
+  planUpdate?(plan: PlanUpdateContent): void
+  planRemoved?(planId: string): void
+  subagent?(update: SubagentUpdate, parentSessionId: string): void
+  subagentUpdate?(sessionId: string, update: SessionUpdate): void
+  sessionMessage?(
+    update: Extract<SessionUpdate, { sessionUpdate: 'session_message' | 'session_message_chunk' }>,
+    sessionId: string
+  ): void
   title(title: string): void
   sessionInfo?(info: { title?: string | null; updatedAt?: string | null }): void
   notice(notice: { title: string; description?: string; severity: 'info' | 'warning' | 'error' }): void
@@ -48,6 +58,7 @@ export function acpSetupUpdate(update: SessionUpdate, harness?: AcpHarnessAdapte
     case 'session_info_update':
     case 'notice':
     case 'current_mode_update':
+    case 'subagent_update':
       return true
     default:
       return (
@@ -84,7 +95,7 @@ export function bindDesktopUpdates(
     | {
         start: Extract<AcpNativeTurn, { state: 'started' }>
         observing: boolean
-        updates: SessionUpdate[]
+        updates: { update: SessionUpdate; sessionId: string }[]
         done: PromiseWithResolvers<void>
         finished?: Extract<AcpNativeTurn, { state: 'finished' }>
       }
@@ -99,7 +110,7 @@ export function bindDesktopUpdates(
       return
     }
     turn.observing = true
-    for (const update of turn.updates) receive(update)
+    for (const item of turn.updates) receive(item.update, item.sessionId)
     turn.updates.length = 0
     if (turn.finished) acceptNativeTurn(turn.finished)
   }
@@ -132,7 +143,7 @@ export function bindDesktopUpdates(
     summaries.clear()
   }
 
-  function receive(update: SessionUpdate) {
+  function receive(update: SessionUpdate, sessionId = session.id) {
     if (native && !native.observing && !acpSetupUpdate(update)) {
       if (!events) return
       // Bound the overlap while the preceding prompt waits for its RPC response.
@@ -144,7 +155,19 @@ export function bindDesktopUpdates(
           error: 'ACP native turn exceeded the pending update limit'
         }
       }
-      if (!native.finished) native.updates.push(update)
+      if (!native.finished) native.updates.push({ update, sessionId })
+      return
+    }
+    if (sessionId !== session.id) {
+      if (update.sessionUpdate === 'subagent_update') {
+        events?.subagent?.(update, sessionId)
+        return
+      }
+      if (update.sessionUpdate === 'session_message' || update.sessionUpdate === 'session_message_chunk') {
+        events?.sessionMessage?.(update, sessionId)
+        return
+      }
+      if (prompting() || native?.observing) events?.subagentUpdate?.(sessionId, update)
       return
     }
     harness?.observeUpdate?.(update)
@@ -159,6 +182,12 @@ export function bindDesktopUpdates(
         return
       case 'plan':
         if (prompting() || native?.observing) events?.plan(update.entries)
+        return
+      case 'plan_update':
+        if (prompting() || native?.observing) events?.planUpdate?.(update.plan)
+        return
+      case 'plan_removed':
+        if (prompting() || native?.observing) events?.planRemoved?.(update.planId)
         return
       case 'tool_call':
       case 'tool_call_update': {
@@ -265,8 +294,6 @@ export function bindDesktopUpdates(
       case 'current_mode_update':
         if (controls.acceptMode(update.currentModeId)) publishOptions()
         return
-      case 'user_message_chunk':
-        return
       case 'compaction_summary_chunk':
         if (standalone && !compactions.has(update.compactionId)) {
           standalone.id ??= update.compactionId
@@ -281,11 +308,14 @@ export function bindDesktopUpdates(
           }
         }
         return
-      case 'plan_update':
-      case 'plan_removed':
       case 'subagent_update':
+        events?.subagent?.(update, sessionId)
+        return
       case 'session_message':
       case 'session_message_chunk':
+        events?.sessionMessage?.(update, sessionId)
+        return
+      case 'user_message_chunk':
         return
       default:
         update satisfies never

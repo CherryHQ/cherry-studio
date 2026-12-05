@@ -100,7 +100,39 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     connection?.close(reason)
   }
   const owners = new Map<string, Owner>()
+  const childToParent = new Map<string, string>()
   const opening = new Map<string, Promise<{ owner: Owner; handle?: AcpThreadHandle<true> }>>()
+
+  function rootSessionId(sessionId: string): string {
+    let current = sessionId
+    const seen = new Set<string>()
+    while (!owners.has(current)) {
+      const parent = childToParent.get(current)
+      if (!parent || seen.has(parent)) break
+      seen.add(current)
+      current = parent
+    }
+    return current
+  }
+
+  function findOwner(sessionId: string): Owner | undefined {
+    return owners.get(rootSessionId(sessionId))
+  }
+
+  function clearChildren(parentSessionId: string): void {
+    let removed = true
+    const targets = new Set([parentSessionId])
+    while (removed) {
+      removed = false
+      for (const [child, parent] of childToParent) {
+        if (targets.has(parent) && !targets.has(child)) {
+          targets.add(child)
+          childToParent.delete(child)
+          removed = true
+        }
+      }
+    }
+  }
   const callbacks = options.callbacks ?? {}
   const report = (error: unknown) => {
     try {
@@ -121,6 +153,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   function lose(owner: Owner, code: string): void {
     if (owner.lost) return
     owner.lost = true
+    clearChildren(owner.thread.id)
     owner.desktop?.close()
     owner.active?.permissions.abort()
     if (owner.active) {
@@ -140,7 +173,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     if (desktopUpdates) {
       // Desktop consumers take incremental facts synchronously in wire order.
       try {
-        if ('update' in frame) desktopUpdates.receive(frame.update)
+        if ('update' in frame) desktopUpdates.receive(frame.update, frame.sessionId)
         else desktopUpdates.acceptNativeTurn(frame)
       } catch (error) {
         report(error)
@@ -152,14 +185,22 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     void enqueue(owner, () => {
       if (owner.lost) return
       const { update } = frame
-      if (update.sessionUpdate === 'config_option_update') owner.controls.acceptOptions(update.configOptions)
-      if (update.sessionUpdate === 'current_mode_update') owner.controls.acceptMode(update.currentModeId)
-      return owner.projection?.update(update)
+      if (frame.sessionId === owner.thread.id) {
+        if (update.sessionUpdate === 'config_option_update') owner.controls.acceptOptions(update.configOptions)
+        if (update.sessionUpdate === 'current_mode_update') owner.controls.acceptMode(update.currentModeId)
+      }
+      return owner.projection?.update(update, frame.sessionId)
     })
   }
 
   function route(frame: Frame) {
-    const owner = owners.get(frame.sessionId)
+    if ('update' in frame && frame.update.sessionUpdate === 'subagent_update') {
+      const childId = frame.update.sessionId
+      if (childId && childId !== frame.sessionId && !owners.has(childId)) {
+        childToParent.set(childId, frame.sessionId)
+      }
+    }
+    const owner = findOwner(frame.sessionId)
     const setup = owner ? owner.setup : provisional
     if (!setup) {
       if (owner) deliver(owner, frame)
@@ -179,7 +220,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   }
 
   async function permission(params: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse> {
-    const owner = owners.get(params.sessionId)
+    const owner = findOwner(params.sessionId)
     const prompt = owner?.active
     const cancelled: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } }
     if (!owner || !prompt || !callbacks.permission || owner.lost || state !== 'running') return cancelled
@@ -213,7 +254,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
         return (params: P, { signal }: { signal: AbortSignal }): Promise<R> => {
           const sessionId = 'sessionId' in params ? params.sessionId : undefined
           if (typeof sessionId !== 'string') throw RequestError.invalidParams(undefined, 'Callback requires a session')
-          const owner = owners.get(sessionId)
+          const owner = findOwner(sessionId)
           if (!owner || owner.lost) throw RequestError.sessionNotFound(sessionId)
           if (state !== 'running') throw RequestError.invalidParams(undefined, 'Runtime is shutting down')
           const lifetime = AbortSignal.any([signal, stopping.signal])
@@ -234,6 +275,8 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
             : undefined),
         authCapabilities: desktop ? desktop.authCapabilities : options.authCapabilities,
         sessionCapabilities: desktop ? { configOptions: { boolean: {} }, notices: {}, compaction: {} } : undefined,
+        planCapabilities: {},
+        subagentCapabilities: {},
         callbacks: desktop?.callbacks ?? {
           permission: (params, { signal }) => permission(params, signal),
           readTextFile: callbacks.readTextFile && host(callbacks.readTextFile),
@@ -610,7 +653,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       desktop.events.opened(handle, { ...configuration, configOptions: owner.controls.extraOptions })
     }
     for (const frame of setup.frames) {
-      if (frame.sessionId === session.id) deliver(owner, frame)
+      if (frame.sessionId === session.id || rootSessionId(frame.sessionId) === session.id) deliver(owner, frame)
       else report(new Error(`Setup update belongs to a different session: ${frame.sessionId}`))
     }
     setup.frames.length = 0
@@ -651,6 +694,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
 
   async function discard(owner: Owner) {
     owners.delete(owner.thread.id)
+    clearChildren(owner.thread.id)
     owner.lost = true
     owner.desktop?.close()
     await owner.work
@@ -681,6 +725,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
           throw new AcpControlError('unsupported', 'native-load-unavailable', 'ACP session restoration is unavailable')
         if (state !== 'running') throw new Error('Runtime is shutting down')
         validateConfiguration(params)
+        clearChildren(thread.id)
         const owner = newOwner(thread.id)
         const setup: Setup = { frames: [], bytes: 0, overflow: false }
         owner.setup = setup
@@ -744,6 +789,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
             ).catch(report)
             disconnect()
           }
+          childToParent.clear()
           if (lease) await deadline(lease.closeAndJoin())
           if (starting) await deadline(starting.catch(report))
           await deadline(Promise.allSettled([creating, ...opening.values()]))
