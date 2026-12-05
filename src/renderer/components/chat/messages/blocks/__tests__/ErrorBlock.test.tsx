@@ -12,6 +12,7 @@ import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import type { SerializedError } from '@renderer/types/error'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID } from '@shared/data/presets/cherryai'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { createLocalError } from '@shared/utils/localError'
 
 import {
@@ -36,6 +37,12 @@ const GO_TO_SETTINGS_LABEL = enUS['error.diagnosis.go_to_settings']
 const AI_DIAGNOSIS_LABEL = enUS['error.diagnosis.ai_button']
 const AI_DIAGNOSIS_UNAVAILABLE = enUS['error.diagnosis.default_model_unavailable']
 const unknownError = { name: 'UnknownError', message: 'unmapped provider failure', stack: null }
+const codexModelRejection = {
+  name: 'AI_APICallError',
+  message: "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account.",
+  statusCode: 400,
+  stack: null
+}
 const defaultModelId = 'custom-provider::custom-model'
 
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mocks.request } }))
@@ -265,6 +272,45 @@ required service tier.`
     expect(openErrorDetail).toHaveBeenCalledWith(
       expect.objectContaining({ error: expect.objectContaining({ message: groqBody }) })
     )
+  })
+
+  it('opens provider settings for an OpenAI Codex model rejection without offering a CLI upgrade', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = {
+      navigateErrorTarget,
+      renderLocalAgentUpgrade: () => <button type="button">Upgrade Codex CLI</button>
+    }
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={codexModelRejection}
+        message={{ ...message, model: { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', provider: OPENAI_CODEX_PROVIDER_ID } }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.model'])).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.codex_model_unsupported'])).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Upgrade Codex CLI' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai-codex')
+  })
+
+  it('offers a CLI upgrade and opens local-agent settings for a native Codex model rejection', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = {
+      navigateErrorTarget,
+      renderLocalAgentUpgrade: () => <button type="button">Upgrade Codex CLI</button>
+    }
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(<ErrorBlock partId="part-1" error={codexModelRejection} message={{ ...message, model: undefined }} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.codex_model_unsupported'])).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Upgrade Codex CLI' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/local-agents?id=codex')
   })
 
   // Main-side copy and mapping are asserted in src/main/features/apiGateway/__tests__/bindError.test.ts.
