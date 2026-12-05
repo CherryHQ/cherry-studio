@@ -41,6 +41,7 @@ import { formatGatewayModelId } from '@shared/utils/apiGateway'
 
 const logger = loggerService.withContext('PdfTranslationService')
 const BABELDOC_STREAM_SCHEMA = 'babeldoc-stream/v2'
+const BABELDOC_STDIO_DRAIN_TIMEOUT_MS = 1_000
 const babeldocStreamProgressSchema = z.strictObject({
   schema: z.literal(BABELDOC_STREAM_SCHEMA),
   type: z.literal('progress'),
@@ -515,9 +516,12 @@ export class PdfTranslationService extends BaseService {
         const stderr = createOutputTail(8000)
         let sidecarError: Error | null = null
         let finishReceived = false
+        let settled = false
+        let drainTimer: NodeJS.Timeout | undefined
         const progressLines = child.stdout ? createInterface({ input: child.stdout }) : null
 
         progressLines?.on('line', (line) => {
+          if (settled) return
           let candidate: unknown
           try {
             candidate = JSON.parse(line)
@@ -552,13 +556,16 @@ export class PdfTranslationService extends BaseService {
           )
         })
         child.stderr?.on('data', (chunk) => stderr.append(chunk))
-        child.once('error', (error) => {
-          progressLines?.close()
-          reject(error)
-        })
-        child.once('close', (code, signal) => {
+        const settle = () => {
+          if (settled) return false
+          settled = true
+          clearTimeout(drainTimer)
           progressLines?.close()
           job.child = null
+          return true
+        }
+        const finish = (code: number | null, signal: NodeJS.Signals | null) => {
+          if (!settle()) return
           if (job.cancelled) {
             reject(new Error('PDF translation cancelled'))
           } else if (sidecarError) {
@@ -574,6 +581,22 @@ export class PdfTranslationService extends BaseService {
               )
             )
           }
+        }
+
+        child.once('error', (error) => {
+          if (!settle()) return
+          reject(error)
+        })
+        child.once('close', finish)
+        child.once('exit', (code, signal) => {
+          if (settled) return
+          // A descendant can keep inherited pipes open after BabelDOC exits.
+          drainTimer = setTimeout(() => {
+            logger.warn('BabelDOC output pipes did not close after exit', { jobId: request.jobId, code, signal })
+            finish(code, signal)
+            child.stdout?.destroy()
+            child.stderr?.destroy()
+          }, BABELDOC_STDIO_DRAIN_TIMEOUT_MS).unref()
         })
       })
     } finally {
