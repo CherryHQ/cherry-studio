@@ -1,22 +1,28 @@
-import { linkSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
+import { linkSync, lstatSync, mkdirSync, mkdtempSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 
+import type { Context } from '@earendil-works/chord/context'
 import type { Storage, Tx, ConversationId } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
-import type { AgentRuntimeBackendRow } from '@data/db/schemas/agentRuntimeBackend'
+import type { LookupInput } from '@cherrystudio/agent-runtime'
+import type { AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { loggerService } from '@logger'
+import { unavailableNativeContext } from '@main/ai/runtime/types'
+import { removeDir } from '@main/utils/file'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
+const PRODUCT_CONTEXT_KIND = 'cherry.product-context'
 const DURABLE_STORAGE_ERROR_I18N_KEY = 'durable_storage_failed'
 const logger = loggerService.withContext('durableNativeContext')
 
 export async function durableContextIdentity() {
   const { defineDoc } = await import('@earendil-works/pi-durable')
   return defineDoc({
-    kind: 'cherry.product-context',
+    kind: PRODUCT_CONTEXT_KIND,
     version: 1,
     scope: 'conversation',
     history: 'latest',
@@ -43,36 +49,36 @@ async function loadDurableStorage() {
   return { ...native, ...sqlite, ...node, nativeContext: BACKGROUND_CONTEXT, backendDocument }
 }
 
-function durablePath(backend: AgentRuntimeBackendRow): string {
-  if (backend.locator.kind !== 'pi-durable') throw new Error('Backend is not Pi Durable')
-  return application.getPath('feature.agents.durable.stores', backend.locator.fileName)
+function durablePath(store: AgentDurableStoreRow): string {
+  return application.getPath('feature.agents.durable.stores', store.fileName)
 }
 
 /** Publish only an initialized backend; existing stores remain exclusive and strictly validated. */
 export async function createDurableBackend(backendId: string) {
   const { openNodeSqliteStorage, createSession, backendDocument, nativeContext } = await loadDurableStorage()
-  const backend = contexts.backend(backendId)
-  if (backend.state !== 'creating') throw new Error('Native backend is already initialized')
-  const path = durablePath(backend)
+  const store = contexts.durableStore(backendId)
+  if (store.state !== 'creating') throw new Error('Native backend is already initialized')
+  const path = durablePath(store)
   let staging: string | undefined
   let stagedPath: string | undefined
   let quarantinePath: string | undefined
   let operation = 'mkdir'
   let attempt: 'initial' | 'retry' = 'initial'
   let initialCollision: unknown
-  let cleanupError: unknown
   try {
     mkdirSync(dirname(path), { recursive: true })
     operation = 'staging'
-    staging = mkdtempSync(application.getPath('feature.agents.durable.stores', `.${backend.id}-`))
+    staging = mkdtempSync(application.getPath('feature.agents.durable.stores', `.${store.id}-`))
     stagedPath = join(staging, 'store.sqlite')
     operation = 'initialize'
     const storage = await openNodeSqliteStorage(stagedPath)
     const session = createSession(storage)
     try {
+      const { recoveryIndex } = await import('@cherrystudio/agent-runtime-pi-durable')
       await session.commit(async (tx) => {
+        ;(await tx.doc(recoveryIndex)).initialized = true
         const marker = await tx.doc(backendDocument)
-        marker.backendId = backend.id
+        marker.backendId = store.id
       }, nativeContext)
     } finally {
       await session.close(nativeContext)
@@ -92,7 +98,7 @@ export async function createDurableBackend(backendId: string) {
         throw error
       }
       operation = 'quarantine'
-      const quarantine = mkdtempSync(application.getPath('feature.agents.durable.stores', `.quarantine-${backend.id}-`))
+      const quarantine = mkdtempSync(application.getPath('feature.agents.durable.stores', `.quarantine-${store.id}-`))
       quarantinePath = join(quarantine, 'occupant')
       operation = 'rename'
       renameSync(path, quarantinePath)
@@ -123,39 +129,42 @@ export async function createDurableBackend(backendId: string) {
   } finally {
     if (staging) {
       try {
-        rmSync(staging, { recursive: true, force: true })
+        await removeDir(AbsoluteFilePathSchema.parse(staging))
       } catch (error) {
-        Object.assign(error as Error, { i18nKey: DURABLE_STORAGE_ERROR_I18N_KEY })
-        logger.error('Failed to clean up durable store staging', {
+        logger.warn('Failed to clean up durable store staging', {
           backendId,
           operation: 'cleanup',
           attempt,
           code: (error as NodeJS.ErrnoException).code,
           errno: (error as NodeJS.ErrnoException).errno,
           syscall: (error as NodeJS.ErrnoException).syscall,
+          stagingPath: staging,
           sourcePath: stagedPath,
           destinationPath: path,
           quarantinePath,
           error,
           initialCollision
         })
-        cleanupError = error
       }
     }
   }
-  if (cleanupError) throw cleanupError
-  contexts.bindBackend(backend.id)
-  return contexts.backend(backend.id)
+  contexts.bindDurableStore(store.id)
+  return contexts.durableStore(store.id)
 }
 
-export async function openDurableStorage(backend: AgentRuntimeBackendRow): Promise<Storage> {
-  const { SqliteStorage, NodeSqliteDatabase, backendDocument, nativeContext } = await loadDurableStorage()
-  const path = durablePath(backend)
+export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro' | 'rw' = 'rw'): Promise<Storage> {
+  const { SqliteStorage, NodeSqliteDatabase, openNodeSqliteDatabase, backendDocument, nativeContext } =
+    await loadDurableStorage()
+  const path = durablePath(store)
   const uri = pathToFileURL(path)
-  uri.searchParams.set('mode', 'rw')
+  uri.searchParams.set('mode', mode)
   let storage: Storage
   try {
-    storage = await SqliteStorage.openExisting(new NodeSqliteDatabase(new DatabaseSync(uri, { timeout: 5000 })))
+    storage = await SqliteStorage.openExisting(
+      mode === 'ro'
+        ? await openNodeSqliteDatabase(path, { mode: 'read-only' })
+        : new NodeSqliteDatabase(new DatabaseSync(uri, { timeout: 5000 }))
+    )
   } catch (error) {
     throw Object.assign(error as Error, { i18nKey: DURABLE_STORAGE_ERROR_I18N_KEY })
   }
@@ -169,7 +178,7 @@ export async function openDurableStorage(backend: AgentRuntimeBackendRow): Promi
       nativeContext
     )
     const doc = marker && (await storage.document(marker.id, 'current', nativeContext))
-    if (doc?.version !== 1 || doc.value.backendId !== backend.id)
+    if (doc?.version !== 1 || doc.value.backendId !== store.id)
       throw new Error('Native backend identity does not match')
     return storage
   } catch (error) {
@@ -178,11 +187,24 @@ export async function openDurableStorage(backend: AgentRuntimeBackendRow): Promi
   }
 }
 
-export async function reconcileDurableBackend(backendId: string): Promise<Storage> {
-  const backend = contexts.backend(backendId)
-  const storage = await openDurableStorage(backend)
+export const lookupStoredDurableInput: LookupInput = async (thread, inputId, legacyId) => {
+  const [{ readDurableInput }, { BACKGROUND_CONTEXT }] = await Promise.all([
+    import('@cherrystudio/agent-runtime-pi-durable'),
+    import('@earendil-works/chord/context')
+  ])
+  const storage = await openDurableStorage(contexts.durableStore(thread.backendId), 'ro')
   try {
-    if (backend.state === 'creating') contexts.bindBackend(backend.id)
+    return await readDurableInput(storage, thread, inputId, legacyId)
+  } finally {
+    await storage.close(BACKGROUND_CONTEXT)
+  }
+}
+
+export async function reconcileDurableBackend(backendId: string): Promise<Storage> {
+  const store = contexts.durableStore(backendId)
+  const storage = await openDurableStorage(store)
+  try {
+    if (store.state === 'creating') contexts.bindDurableStore(store.id)
     return storage
   } catch (error) {
     const { nativeContext } = await loadDurableStorage()
@@ -191,12 +213,35 @@ export async function reconcileDurableBackend(backendId: string): Promise<Storag
   }
 }
 
+export async function matchesDurableContext(
+  storage: Storage,
+  id: ConversationId,
+  contextId: string,
+  ctx: Context
+): Promise<boolean> {
+  const address = await storage.findDocument(
+    { kind: PRODUCT_CONTEXT_KIND, scope: { kind: 'conversation', conversationId: id } },
+    'current',
+    ctx
+  )
+  const doc = address && (await storage.document(address.id, 'current', ctx))
+  return doc?.version === 1 && doc.value.contextId === contextId
+}
+
 /** Recover the native identity from the same commit that created the root conversation. */
 export async function prepareDurableRoot(contextId: string) {
   const context = contexts.context(contextId)
-  if (contexts.backend(context.backendId).state === 'creating') {
+  if (!context.durableStoreId) throw new Error('Pi Durable context requires durableStoreId')
+  const store = contexts.durableStore(context.durableStoreId)
+  try {
+    if (store.state === 'bound' && !lstatSync(durablePath(store), { throwIfNoEntry: false }))
+      return unavailableNativeContext(context, 'Durable store is missing')
+  } catch (error) {
+    throw Object.assign(error as Error, { i18nKey: DURABLE_STORAGE_ERROR_I18N_KEY })
+  }
+  if (store.state === 'creating') {
     try {
-      await createDurableBackend(context.backendId)
+      await createDurableBackend(store.id)
     } catch (error) {
       if (
         (error as NodeJS.ErrnoException).code !== 'EEXIST' ||
@@ -205,29 +250,40 @@ export async function prepareDurableRoot(contextId: string) {
         throw error
     }
   }
-  const storage = await reconcileDurableBackend(context.backendId)
+  const storage = await reconcileDurableBackend(store.id)
   const { nativeContext } = await loadDurableStorage()
   const identity = await durableContextIdentity()
   try {
-    const matches: string[] = []
-    let cursor: Parameters<Storage['scanConversations']>[2]
-    do {
-      const page = await storage.scanConversations({}, 256, cursor, nativeContext)
-      for (const conversation of page.items) {
-        const address = await storage.findDocument(
-          { kind: identity.definition.kind, scope: { kind: 'conversation', conversationId: conversation.id } },
-          'current',
-          nativeContext
-        )
-        const doc = address && (await storage.document(address.id, 'current', nativeContext))
-        if (doc?.value.contextId === contextId) matches.push(String(conversation.id))
+    const expected = context.nativeThreadId ?? undefined
+    let nativeId = expected
+    if (nativeId) {
+      const id = Number(nativeId) as ConversationId
+      if (!(await matchesDurableContext(storage, id, contextId, nativeContext))) {
+        if (await storage.conversation(id, nativeContext)) throw new Error('Durable context identity does not match')
+        nativeId = undefined
       }
-      cursor = page.next
-    } while (cursor)
-    if (matches.length > 1 || (context.nativeThreadId && matches[0] !== context.nativeThreadId))
-      throw new Error('Durable context identity does not match')
-    const nativeId = matches[0]
-    if (nativeId && context.bindingState === 'pending') contexts.bindContext(contextId, nativeId)
+    }
+    if (!nativeId) {
+      let cursor: Parameters<Storage['scanConversations']>[2]
+      do {
+        const page = await storage.scanConversations({}, 256, cursor, nativeContext)
+        for (const conversation of page.items) {
+          if (!(await matchesDurableContext(storage, conversation.id, contextId, nativeContext))) continue
+          if (nativeId) throw new Error('Durable context identity does not match')
+          nativeId = String(conversation.id)
+        }
+        cursor = page.next
+      } while (cursor)
+      if (expected) {
+        if (nativeId) throw new Error('Durable context identity does not match')
+        return storage
+          .close(nativeContext)
+          .then(() => unavailableNativeContext(context, 'Durable conversation is missing'))
+      }
+    }
+    if (nativeId && (context.status === 'pending' || !context.nativeThreadId)) {
+      contexts.bindContext(contextId, nativeId)
+    }
     return {
       storage,
       nativeId,

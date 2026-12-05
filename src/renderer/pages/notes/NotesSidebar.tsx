@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, FilePlus, FileText, Folder, FolderUp, Loader2, Upload, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, FilePlus, Folder, FolderUp, Loader2, Upload, X } from 'lucide-react'
 import type { FC } from 'react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -30,12 +30,11 @@ interface NotesSidebarProps {
   onUploadFiles: (files: File[]) => void
   onLocateNoteLine: (noteId: string, match: SearchMatch) => void
   notesTree: NotesTreeNode[]
+  searchTree: NotesTreeNode[] | null
   activeFilePath?: string
   sortType: NotesSortType
   selectedFolderId?: string | null
 }
-
-const renderNoteFileIcon = () => <FileText size={16} className="shrink-0" />
 
 const COLLAPSED_MATCH_COUNT = 3
 
@@ -89,6 +88,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
   onUploadFiles,
   onLocateNoteLine,
   notesTree,
+  searchTree,
   activeFilePath,
   sortType,
   selectedFolderId
@@ -153,17 +153,15 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
     notesTreeRef.current = notesTree
   }, [notesTree])
 
+  const activeSearchTree = isShowSearch && hasSearchKeyword ? searchTree : null
   useEffect(() => {
-    if (!isShowSearch) {
+    if (!activeSearchTree) {
       reset()
       return
     }
-    if (hasSearchKeyword) {
-      search(notesTreeRef.current, trimmedSearchKeyword)
-    } else {
-      reset()
-    }
-  }, [isShowSearch, hasSearchKeyword, trimmedSearchKeyword, search, reset])
+    search(activeSearchTree, trimmedSearchKeyword)
+    return cancel
+  }, [activeSearchTree, trimmedSearchKeyword, search, reset, cancel])
 
   const handleCreateFolder = useCallback(() => {
     onCreateFolder(t('notes.untitled_folder'))
@@ -198,6 +196,12 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
     }
     return notesTree.map((n) => toFileTreeNode(n, false))
   }, [isShowSearch, hasSearchKeyword, searchResults, isShowStarred, notesTree])
+  // Search stays quiet until a keyword has been searched; the other views always explain an empty tree.
+  const emptyTreeText = isShowSearch
+    ? hasSearchKeyword && !isSearching
+      ? t('common.no_results')
+      : null
+    : t(isShowStarred ? 'notes.favorites_empty' : 'notes.empty')
 
   const expandedIds = useMemo<ReadonlySet<string>>(() => {
     if (isShowSearch || isShowStarred) return new Set<string>()
@@ -439,12 +443,18 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
                 selectedId={selectedId}
                 onSelectedChange={handleFileTreeSelectedChange}
                 onMove={handleMove}
-                fileIcon={renderNoteFileIcon}
                 renameSlot={renameSlot}
                 animationSlot={animationSlot}
                 renderRowExtras={renderRowExtras}
                 renderRowDetail={renderRowDetail}
                 getMenuItems={getTreeNodeMenuItems}
+                emptyState={
+                  emptyTreeText && (
+                    <div className="text-muted-foreground flex h-full items-center justify-center px-5 py-10 text-center text-xs break-words">
+                      {emptyTreeText}
+                    </div>
+                  )
+                }
               />
             </div>
           </CommandContextMenu>

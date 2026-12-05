@@ -6,6 +6,7 @@ import type { StreamListener } from '../../types'
 import type { MainDispatchRequest } from '../dispatch'
 
 const mocks = vi.hoisted(() => ({
+  broadcast: vi.fn(),
   getSession: vi.fn(),
   ensureTraceIdTx: vi.fn(),
   getAgent: vi.fn(),
@@ -24,7 +25,7 @@ const mocks = vi.hoisted(() => ({
   runtimeAssertSessionEditable: vi.fn(),
   runtimeEditSession: vi.fn(),
   runtimeValidateSession: vi.fn(),
-  setEditRuntimeTx: vi.fn(),
+  stampMessageContextTx: vi.fn(),
   reserveDurableBranchTx: vi.fn(),
   getModelNames: vi.fn(() => new Map<string, string>())
 }))
@@ -35,7 +36,6 @@ vi.mock('@data/services/AgentSessionService', () => ({
 
 vi.mock('@data/services/agentSessionMessageTree', () => ({ getAgentSessionHead: () => mocks.captureHead() }))
 vi.mock('@main/ai/runtime/claudeCode', () => ({ reserveClaudeBranchTx: vi.fn() }))
-vi.mock('@main/ai/runtime/pi/piContext', () => ({ reservePiBranchTx: vi.fn() }))
 vi.mock('@main/ai/runtime/piDurable/durableContext', () => ({ reserveDurableBranchTx: mocks.reserveDurableBranchTx }))
 
 vi.mock('@data/services/AgentService', () => ({
@@ -57,7 +57,7 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
     saveMessage: mocks.saveMessage,
     saveMessagesTx: mocks.saveMessagesTx,
     hasSessionMessages: mocks.hasSessionMessages,
-    setEditRuntimeTx: mocks.setEditRuntimeTx
+    stampMessageContextTx: mocks.stampMessageContextTx
   }
 }))
 
@@ -155,9 +155,11 @@ describe('AgentChatContextProvider', () => {
     mocks.captureHead.mockReturnValue('branch-head')
     mocks.branchTip.mockImplementation((_sessionId, messageId) => messageId)
     mocks.applicationGet.mockImplementation((name: string) => {
+      if (name === 'WindowManager') return { broadcast: mocks.broadcast }
       if (name === 'AgentSessionRuntimeService') {
         return {
           prepareBranch: async () => {},
+          isSlashCommandPending: () => false,
           beginTurn: mocks.runtimeBeginTurn,
           enqueueUserMessage: mocks.runtimeEnqueueUserMessage,
           isSessionBusy: mocks.runtimeIsSessionBusy,
@@ -244,6 +246,12 @@ describe('AgentChatContextProvider', () => {
       expect.objectContaining({ id: 'session-1', workspace: { path: '/tmp' } }),
       { headless: false }
     )
+    expect(mocks.broadcast.mock.calls.flatMap(([, effects]) => effects)).toContainEqual({
+      endpoint: '/agent-sessions/:sessionId/messages',
+      kind: 'membership',
+      routeParams: { sessionId: 'session-1' },
+      entityIds: prepared.reservedMessages!.map(({ id }) => id)
+    })
     expect(mocks.saveMessagesTx).toHaveBeenCalledOnce()
     expect(mocks.saveMessage).not.toHaveBeenCalled()
     expect(provider.isPersistentConversation).toBe(true)
@@ -398,6 +406,19 @@ describe('AgentChatContextProvider', () => {
     )
   })
 
+  // Without it, a busy Enter in a Pi Durable session would steer the running turn.
+  it('forwards the follow-up intent when busy dispatch enqueues a message', async () => {
+    mocks.runtimeIsSessionBusy.mockReturnValue(true)
+
+    await provider.prepareDispatch(makeSubscriber(), openReq({ followUp: true }))
+
+    expect(mocks.runtimeEnqueueUserMessage).toHaveBeenCalledWith(
+      'session-1',
+      expect.anything(),
+      expect.objectContaining({ followUp: true })
+    )
+  })
+
   it.each([
     ['an explicit empty recipient set', [] as const, []],
     ['an explicit recipient set', [{ id: 'ch1', type: 'telegram' }] as const, [{ id: 'ch1', type: 'telegram' }]],
@@ -527,6 +548,7 @@ describe('AgentChatContextProvider', () => {
       mocks.runtimeEditSession.mockImplementation(async (_sessionId, _target, fn) =>
         fn({}, 'native-session', nativeContextId)
       )
+      if (nativeContextId) mocks.reserveDurableBranchTx.mockReturnValueOnce({ id: 'reserved-durable-ctx' })
       await provider.prepareDispatch(makeSubscriber(), {
         ...openReq({ userMessageParts: [{ type: 'text', text: 'edited' }] }),
         trigger: 'edit-agent-message',
@@ -545,8 +567,13 @@ describe('AgentChatContextProvider', () => {
         nativeContextId
       )
       if (nativeContextId)
-        expect(mocks.setEditRuntimeTx).toHaveBeenCalledWith({}, 'session-1', expect.any(String), 'native-session')
-      else expect(mocks.setEditRuntimeTx).not.toHaveBeenCalled()
+        expect(mocks.stampMessageContextTx).toHaveBeenCalledWith(
+          {},
+          'session-1',
+          [expect.any(String), expect.any(String)],
+          'reserved-durable-ctx'
+        )
+      else expect(mocks.stampMessageContextTx).not.toHaveBeenCalled()
     }
   )
 
@@ -567,6 +594,61 @@ describe('AgentChatContextProvider', () => {
     expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'session-1' }), {
       headless: true
     })
+  })
+
+  it('does not auto-name a busy follow-up turn', async () => {
+    const subscriber = makeSubscriber()
+    mocks.runtimeIsSessionBusy.mockReturnValue(true)
+
+    await provider.prepareDispatch(subscriber, openReq({ userMessageParts: [{ type: 'text', text: 'busy hello' }] }))
+
+    expect(mocks.maybeRenameAgentSessionFromFirstUserMessage).not.toHaveBeenCalled()
+    expect(mocks.hasSessionMessages).toHaveBeenCalledWith('session-1')
+  })
+
+  it.each([false, true])('repairs technical OpenClaw titles only when not manually named: %s', async (manual) => {
+    mocks.hasSessionMessages.mockReturnValue(true)
+    mocks.getSession.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      name: 'agent:main:acp-bridge:uuid',
+      isNameManuallyEdited: manual
+    })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      model: 'anthropic::claude-sonnet',
+      localRuntime: { presetId: 'openclaw', providerId: 'provider-openclaw', enabled: true, args: [], env: {} }
+    })
+    const validated = await provider.validateDispatch(openReq())
+    expect(validated.shouldAutoNameInitialTurn).toBe(!manual)
+  })
+
+  it('does not auto-name a later idle turn in a session with messages', async () => {
+    mocks.hasSessionMessages.mockReturnValue(true)
+
+    await provider.prepareDispatch(makeSubscriber(), openReq())
+
+    expect(mocks.maybeRenameAgentSessionFromFirstUserMessage).not.toHaveBeenCalled()
+    expect(mocks.runtimeBeginTurn).toHaveBeenCalledWith(expect.objectContaining({ shouldAutoName: false }))
+  })
+
+  it('rejects a local turn with a Cherry knowledge scope before saving messages', async () => {
+    runtimeDriverRegistry.register({ type: 'local', connect: vi.fn(), validateSession: mocks.runtimeValidateSession })
+    mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'local', model: null, configuration: {} })
+
+    await expect(
+      provider.prepareDispatch(
+        makeSubscriber(),
+        openReq({
+          userMessageParts: [
+            { type: 'text', text: 'search the selected base' },
+            { type: 'data-knowledge-scope', data: { baseIds: ['base-1'] } }
+          ]
+        })
+      )
+    ).rejects.toThrow('knowledge bases are not supported by the agent runtime')
+    expect(mocks.saveMessagesTx).not.toHaveBeenCalled()
   })
 
   it('rejects agent sessions without a registered runtime driver', async () => {

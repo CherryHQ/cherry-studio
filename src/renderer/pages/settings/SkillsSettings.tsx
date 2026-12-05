@@ -78,7 +78,7 @@ export function SkillsSettings() {
   }
   const [enabledOnly, setEnabledOnly] = usePersistCache('settings.skills.enabled_only')
   // The scope lives in the route search so it survives the round-trip through the detail route.
-  const search = useSearch({ strict: false }) as { scope?: SkillScopeTab }
+  const search: { scope?: SkillScopeTab } = useSearch({ strict: false })
   const scope = search.scope ?? 'all'
   const setScope = (next: string) => void navigate({ to: '/settings/skills', search: { scope: next as SkillScopeTab } })
   const filterResource = useCallback(
@@ -92,14 +92,15 @@ export function SkillsSettings() {
 
   return (
     <SettingsContentBody
-      className="min-h-0 flex-1 overflow-hidden p-0 pt-4"
+      className="min-h-0 flex-1 overflow-hidden p-0 pt-7"
       innerClassName="flex min-h-0 max-w-none flex-1 flex-col">
-      <Tabs value={scope} onValueChange={setScope} className="min-h-0 flex-1">
+      <Tabs variant="line" value={scope} onValueChange={setScope} className="min-h-0 flex-1">
         <TabsContent value={scope} className="mt-0 flex min-h-0 flex-1 flex-col">
           <ResourceCatalogView
             resourceType="skill"
             variant="settings"
             title={t('settings.skills.title')}
+            description={t('settings.skills.description')}
             headerActions={
               <Dialog>
                 <Tooltip title={t('settings.skills.settings.title')} asChild>
@@ -190,7 +191,7 @@ export function SkillsSettings() {
               </DropdownMenu>
             }
             toolbarFooter={
-              <TabsList className="shrink-0 [&_[data-slot=tabs-trigger]]:px-4" aria-label={t('settings.skills.title')}>
+              <TabsList className="shrink-0" aria-label={t('settings.skills.title')}>
                 <TabsTrigger value="all">{t('common.all')}</TabsTrigger>
                 <TabsTrigger value="system">{t('settings.skills.tabs.system')}</TabsTrigger>
                 <TabsTrigger value="builtin">{t('settings.skills.tabs.builtin')}</TabsTrigger>

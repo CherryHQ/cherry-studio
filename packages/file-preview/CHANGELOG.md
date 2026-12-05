@@ -6,6 +6,48 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.5.6
+
+### Patch Changes
+
+- [#26384](https://github.com/CherryHQ/cherry-studio/pull/26384) [`4536429`](https://github.com/CherryHQ/cherry-studio/commit/45364298ec1cbe31a93c7109eed4213f9933bb7a) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Fix stray punctuation and garbled hyperlink labels when previewing Word RTF documents.
+
+## 0.5.5
+
+### Patch Changes
+
+- [#26143](https://github.com/CherryHQ/cherry-studio/pull/26143) [`0a988f9`](https://github.com/CherryHQ/cherry-studio/commit/0a988f925ce19e0376645f8e20811b1317a2d5ad) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Display cached formula results of zero and false in XLSX previews.
+
+## 0.5.4
+
+### Patch Changes
+
+- [#26054](https://github.com/CherryHQ/cherry-studio/pull/26054) [`8fba99d`](https://github.com/CherryHQ/cherry-studio/commit/8fba99d980e52401ec67381cc4c30a011e98338c) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Fix elapsed hours, minutes, and seconds in spreadsheet previews for workbooks using either the 1900 or 1904 date system.
+
+## 0.5.3
+
+### Patch Changes
+
+- [#25735](https://github.com/CherryHQ/cherry-studio/pull/25735) [`02a4f18`](https://github.com/CherryHQ/cherry-studio/commit/02a4f18878249a77f58cc48c44342957750100a0) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Resolve worksheet names case-insensitively in XLSX formulas and preserve formula text when a referenced formula cannot be evaluated.
+
+## 0.5.2
+
+### Patch Changes
+
+- [#25166](https://github.com/CherryHQ/cherry-studio/pull/25166) [`2335254`](https://github.com/CherryHQ/cherry-studio/commit/2335254bf59c5f34a611511238640b2351b90d43) Thanks [@404-Page-Found](https://github.com/404-Page-Found)! - Bump fast-xml-parser to 5.12.1 for security fixes (Dependabot alerts 689, 687, 677, 678, 679).
+
+## 0.5.1
+
+### Patch Changes
+
+- [#24857](https://github.com/CherryHQ/cherry-studio/pull/24857) [`ccafcca`](https://github.com/CherryHQ/cherry-studio/commit/ccafcca3ac5e69cf1d217137f3fc5718f71adc1d) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Korean translations for document preview controls and messages.
+
+## 0.5.0
+
+### Minor Changes
+
+- [#24796](https://github.com/CherryHQ/cherry-studio/pull/24796) [`067925b`](https://github.com/CherryHQ/cherry-studio/commit/067925b72a369ab590da79afc73aa2a2dbd6cbbd) Thanks [@404-Page-Found](https://github.com/404-Page-Found)! - Add a PPTD slide preview plugin that renders text, shapes, lines, images, icons, tables and charts, with thumbnails, a source/preview toggle and refresh.
+
 ## 0.4.0
 
 ### Minor Changes

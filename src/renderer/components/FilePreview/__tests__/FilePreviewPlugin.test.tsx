@@ -27,7 +27,8 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.ipcApiRequest }
 }))
 
-vi.mock('@cherrystudio/ui', () => ({
+vi.mock('@cherrystudio/ui', async () => ({
+  ErrorBoundary: (await import('@cherrystudio/ui/components/primitives/error-boundary')).ErrorBoundary,
   EmptyState: ({ title, description }: { title?: string; description?: string }) => (
     <div data-testid="empty-state">
       <div>{title}</div>
@@ -202,4 +203,9 @@ describe('FilePreview plugin loading', () => {
       })
     )
   })
+})
+
+vi.mock('@renderer/services/fileObservation', async () => {
+  const { mockFileObservationService } = await import('@test-mocks/renderer/FileObservationService')
+  return { fileObservationService: mockFileObservationService }
 })
