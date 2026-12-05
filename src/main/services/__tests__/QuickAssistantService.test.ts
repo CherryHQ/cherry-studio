@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { windowManagerMock, mainWindowServiceMock, createFakeWindow, preferenceServiceMock } = vi.hoisted(() => {
   const preferenceServiceMock = {
-    get: vi.fn((key: string) => (key === 'app.zoom_factor' ? 1.5 : false)),
+    get: vi.fn((key: string): unknown => (key === 'app.zoom_factor' ? 1.5 : false)),
     subscribeChange: vi.fn(() => vi.fn())
   }
 
@@ -117,7 +117,7 @@ describe('QuickAssistantService zoom factor', () => {
   beforeEach(() => {
     BaseService.resetInstances()
     preferenceServiceMock.get.mockReset()
-    preferenceServiceMock.get.mockImplementation((key: string) => (key === 'app.zoom_factor' ? 1.5 : false))
+    preferenceServiceMock.get.mockImplementation((key: string): unknown => (key === 'app.zoom_factor' ? 1.5 : false))
   })
 
   it('applies the persisted application zoom to a new window and preserves it when resized', () => {
