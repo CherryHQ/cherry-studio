@@ -4421,6 +4421,5 @@ describe('local protocol processes', () => {
       'in_progress',
       'completed'
     ])
-    ])
   })
 })
