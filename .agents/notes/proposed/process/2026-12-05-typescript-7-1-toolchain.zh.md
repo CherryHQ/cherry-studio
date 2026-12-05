@@ -24,7 +24,7 @@ Cherry Studio 用 tsrs 执行应用的独立类型检查，用 Oxlint 和 `oxlin
 
 ## 验收标准
 
-- AC1 — 禁止调用 ESLint CLI 时，仓库 lint、自动修复和提交前 lint 钩子均能成功运行。类型感知 lint 沿用 `oxlint-tsgolint@7.0.2007` 基准，测试用例验证架构限制、合法导入和诊断级别 (verification: lint 维护者阻止 ESLint CLI 执行，运行上述命令、钩子和针对性规则测试)
+- AC1 — 禁止调用 ESLint CLI 时，仓库 lint、自动修复和提交前 lint 钩子均能成功运行。VS Code 工作区为显式保存选择 `source.fixAll.oxc`并推荐 Oxc 扩展。工作区移除 ESLint 保存操作和扩展推荐。Git 索引在同一目录中包含两个 TypeScript 可解析且主文件名仅大小写不同的文件时，`pnpm lint` 以错误退出并报告两条路径。类型感知 lint 沿用 `oxlint-tsgolint@7.0.2007` 基准，测试用例验证架构限制、合法导入和诊断级别 (verification: lint 维护者检查 VS Code 工作区设置和扩展推荐，阻止 ESLint CLI 后运行上述命令和钩子，在临时 Git 索引中加入冲突并运行 `pnpm lint`，再运行针对性规则测试)
 - AC2 — 已迁移的编译器 API 和 CLI 脚本解析到固定的 TypeScript 7.1 包，包括 `i18n:check` 使用的扫描器。相同输入产生相同的生成协议和翻译目录检查结果。未使用翻译键扫描和硬编码字符串扫描继续使用上文指定的 `ts-morph` 内置编译器 (verification: 工具链维护者核对运行时编译器解析并比较已迁移脚本的输出)
 - AC3 — 原生声明构建保持 ESM 和 CJS 包的发布入口和消费者类型契约 (verification: 包维护者运行打包及消费者检查)
 - AC4 — 冻结安装和现有验证入口解析到预期的工具版本，仍保留的经典编译器依赖均有明确调用方 (verification: 工具链维护者检查锁文件解析、安装和受影响验证项)
