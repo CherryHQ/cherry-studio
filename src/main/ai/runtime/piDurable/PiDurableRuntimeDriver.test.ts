@@ -15,7 +15,8 @@ const mocks = vi.hoisted(() => ({
   durableStore: vi.fn(),
   isDurableStoreClaimed: vi.fn(() => false),
   markDurableStoreRecoveryCheck: vi.fn(),
-  hasPendingRestore: vi.fn(() => false)
+  hasPendingRestore: vi.fn(() => false),
+  readWork: vi.fn(async () => ({ roots: new Map(), needsInventory: false }))
 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>()
@@ -37,7 +38,7 @@ vi.mock('@main/ai/agentSession/durableNativeContext', () => ({
   probeDurableStoreFile: mocks.probeDurableStoreFile
 }))
 vi.mock('../agentSessionWorkspace', () => ({ prepareAgentSessionWorkspaceDirectory: mocks.workspace }))
-vi.mock('./DurableBackend', () => ({ DurableBackend: {} }))
+vi.mock('./DurableBackend', () => ({ DurableBackend: { readWork: mocks.readWork } }))
 vi.mock('./durableContext', () => ({ prepareDurableBranch: vi.fn() }))
 vi.mock('./durableFork', () => ({ forkDurable: vi.fn() }))
 vi.mock('./PiDurableRuntimeConnection', () => ({ PiDurableRuntimeConnection: vi.fn() }))
@@ -121,7 +122,7 @@ describe('Pi Durable missing-store bypass guards', () => {
     await expect(driver.readGoalStatus(context)).resolves.toBeNull()
   })
 
-  it('clears needsRecoveryCheck for missing files but retains it when the store is temporarily inaccessible', async () => {
+  it('clears needsRecoveryCheck for missing files but retains it for inaccessible or non-file paths until restored', async () => {
     const driver = new PiDurableRuntimeDriver()
 
     mocks.probeDurableStoreFile.mockReturnValueOnce('missing')
@@ -134,6 +135,22 @@ describe('Pi Durable missing-store bypass guards', () => {
     await expect(driver.recoverBackend(store as never, new Set(), () => true)).resolves.toBeUndefined()
     expect(mocks.openDurableStorage).not.toHaveBeenCalled()
     expect(mocks.markDurableStoreRecoveryCheck).not.toHaveBeenCalled()
+
+    mocks.probeDurableStoreFile.mockReturnValueOnce('non-file')
+    await expect(driver.recoverBackend(store as never, new Set(), () => true)).resolves.toBeUndefined()
+    expect(mocks.openDurableStorage).not.toHaveBeenCalled()
+    expect(mocks.markDurableStoreRecoveryCheck).not.toHaveBeenCalled()
+
+    const storage = {
+      findDocument: vi.fn(async () => undefined),
+      scanSubmissions: vi.fn(async () => ({ items: [] })),
+      close: vi.fn(async () => undefined)
+    }
+    mocks.probeDurableStoreFile.mockReturnValueOnce('present')
+    mocks.openDurableStorage.mockResolvedValueOnce(storage)
+    await expect(driver.recoverBackend(store as never, new Set(), () => true)).resolves.toBeUndefined()
+    expect(mocks.openDurableStorage).toHaveBeenCalledWith(store, 'ro')
+    expect(mocks.markDurableStoreRecoveryCheck).toHaveBeenCalledWith('store-1', false)
   })
 
   it('aborts reclaimDurableBackend without unlinking if a backup restore starts while lstat is awaiting', async () => {

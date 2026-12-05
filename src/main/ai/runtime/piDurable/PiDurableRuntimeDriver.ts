@@ -156,13 +156,14 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       if (!canWrite() || this.backends.get(store.id)?.owner || !contexts.durableStore(store.id).needsRecoveryCheck)
         return
       const fileState = probeDurableStoreFile(store)
-      if (fileState === 'missing' || fileState === 'non-file') {
+      if (fileState === 'missing') {
         contexts.markDurableStoreRecoveryCheck(store.id, false)
         return
       }
-      if (fileState === 'inaccessible') {
-        logger.warn('Durable store is temporarily inaccessible; keeping recovery check pending', {
-          durableStoreId: store.id
+      if (fileState !== 'present') {
+        logger.warn('Durable store is temporarily unavailable; keeping recovery check pending', {
+          durableStoreId: store.id,
+          fileState
         })
         return
       }
@@ -280,6 +281,9 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       for (const { contextId, messageId } of messages.stagedFollowups(current.sessionId)) {
         if (!contextId) messages.markUserMessageUnsent(current.sessionId, messageId, null)
         else if (contextId === current.id) inputIds.push(messageId)
+        else if (contexts.context(contextId).status === 'reclaimable') {
+          messages.markUserMessageUnsent(current.sessionId, messageId, contextId)
+        }
       }
       if (current.nativeThreadId && inputIds.length) {
         const { BACKGROUND_CONTEXT } = await import('@earendil-works/chord/context')
@@ -422,11 +426,11 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   private async clearIfSettled(durableStoreId: string): Promise<void> {
     const store = contexts.durableStore(durableStoreId)
     const fileState = probeDurableStoreFile(store)
-    if (fileState === 'missing' || fileState === 'non-file') {
+    if (fileState === 'missing') {
       contexts.markDurableStoreRecoveryCheck(durableStoreId, false)
       return
     }
-    if (fileState === 'inaccessible') return
+    if (fileState !== 'present') return
     const [{ BACKGROUND_CONTEXT }, { readFollowupProjections }] = await Promise.all([
       import('@earendil-works/chord/context'),
       import('@cherrystudio/agent-runtime-pi-durable')
