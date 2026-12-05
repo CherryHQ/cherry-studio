@@ -108,7 +108,7 @@ describe('SkillCatalogPicker', () => {
     expect(onSelectedIdsChange).toHaveBeenCalledWith(['enabled-skill'])
   })
 
-  it('allows a saved builtin opt-out to be restored with the keyboard', async () => {
+  it('allows a saved builtin opt-out to be toggled both ways with the keyboard', async () => {
     const user = userEvent.setup()
     const builtinSkill = {
       id: 'builtin',
@@ -145,7 +145,9 @@ describe('SkillCatalogPicker', () => {
     await user.keyboard(' ')
 
     expect(toggle).toBeChecked()
-    expect(toggle).toBeDisabled()
+    expect(toggle).toBeEnabled()
+    await user.keyboard(' ')
+    expect(toggle).not.toBeChecked()
   })
 
   it('preserves selected globally disabled skills when toggling all visible skills', async () => {

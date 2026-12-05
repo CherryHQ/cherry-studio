@@ -12,6 +12,7 @@ import { skillService } from '@main/ai/skills/SkillService'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { replacePromptVariables } from '@main/utils/prompt'
+import { getCreateAgentSkillIds } from '@shared/ai/agentCreateCommand'
 import { AGENT_INSTRUCTIONS_SLOT } from '@shared/ai/agentPromptSections'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import type {
@@ -119,18 +120,14 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
       computerUseEnabled: preferences.get('app.computer_use.agent_control.enabled')
     }
   )
-  const selectedSkillIds = new Set(draft.skillIds)
   const [skills, workspaceSkillPaths, pi] = await Promise.all([
     skillService.list(),
     skillService.listLocalSkillPaths(cwd),
     loadPiSdk()
   ])
-  // A new Agent starts with every builtin skill enabled; the create form lists only the user's picks.
+  const selectedSkillIds = new Set(stored ? draft.skillIds : getCreateAgentSkillIds(skills, draft))
   const enabledSkills = skills.filter(
-    (skill) =>
-      skill.isGlobalEnabled &&
-      (selectedSkillIds.has(skill.id) || (!stored && skill.source === 'builtin')) &&
-      isAutomationSkillAvailable(skill, access)
+    (skill) => skill.isGlobalEnabled && selectedSkillIds.has(skill.id) && isAutomationSkillAvailable(skill, access)
   )
   const prompt = await buildDurablePrompt(pi, {
     ...piOptions,
