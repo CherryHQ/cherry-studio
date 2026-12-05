@@ -1,0 +1,311 @@
+{
+  "path": "C:\\Users\\qingx\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\3.3.311\\win32-x64\\claude.exe",
+  "rows": [
+    {
+      "width": 520,
+      "before": {
+        "labelWidth": 520,
+        "pathLength": 102,
+        "prefixText": "C:\\Users\\qingx\\AppData\\Roaming\\npm\\node_modules\\@an",
+        "suffixText": "thropic-ai\\claude-code\\3.3.311\\win32-x64\\claude.exe",
+        "prefixRect": {
+          "left": 27,
+          "right": 276,
+          "width": 249
+        },
+        "suffixRect": {
+          "left": 276,
+          "right": 525,
+          "width": 249
+        },
+        "gap": 0,
+        "prefixScrollWidth": 368,
+        "prefixClientWidth": 249,
+        "prefixEllipsized": true,
+        "suffixScrollWidth": 368,
+        "suffixClientWidth": 249,
+        "suffixClipped": true,
+        "suffixVisibleChars": 51
+      },
+      "after": {
+        "labelWidth": 520,
+        "pathLength": 102,
+        "prefixText": "C:\\Users\\qingx\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\3.3.311\\win32-x64",
+        "suffixText": "\\claude.exe",
+        "prefixRect": {
+          "left": 675.65625,
+          "right": 1094.171875,
+          "width": 418.515625
+        },
+        "suffixRect": {
+          "left": 1094.171875,
+          "right": 1173.65625,
+          "width": 79.484375
+        },
+        "gap": 0,
+        "prefixScrollWidth": 657,
+        "prefixClientWidth": 419,
+        "prefixEllipsized": true,
+        "suffixScrollWidth": 79,
+        "suffixClientWidth": 79,
+        "suffixClipped": false,
+        "suffixVisibleChars": 11
+      }
+    },
+    {
+      "width": 420,
+      "before": {
+        "labelWidth": 420,
+        "pathLength": 102,
+        "prefixText": "C:\\Users\\qingx\\AppData\\Roaming\\npm\\node_modules\\@an",
+        "suffixText": "thropic-ai\\claude-code\\3.3.311\\win32-x64\\claude.exe",
+        "prefixRect": {
+          "left": 27,
+          "right": 226,
+          "width": 199
+        },
+        "suffixRect": {
+          "left": 226,
+          "right": 425,
+          "width": 199
+        },
+        "gap": 0,
+        "prefixScrollWidth": 368,
+        "prefixClientWidth": 199,
+        "prefixEllipsized": true,
+        "suffixScrollWidth": 368,
+        "suffixClientWidth": 199,
+        "suffixClipped": true,
+        "suffixVisibleChars": 51
+      },
+      "after": {
+        "labelWidth": 420,
+        "pathLength": 102,
+        "prefixText": "C:\\Users\\qingx\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\3.3.311\\win32-x64",
+        "suffixText": "\\claude.exe",
+        "prefixRect": {
+          "left": 575.65625,
+          "right": 894.171875,
+          "width": 318.515625
+        },
+        "suffixRect": {
+          "left": 894.171875,
+          "right": 973.65625,
+          "width": 79.484375
+        },
+        "gap": 0,
+        "prefixScrollWidth": 657,
+        "prefixClientWidth": 319,
+        "prefixEllipsized": true,
+        "suffixScrollWidth": 79,
+        "suffixClientWidth": 79,
+        "suffixClipped": false,
+        "suffixVisibleChars": 11
+      }
+    },
+    {
+      "width": 360,
+      "before": {
+        "labelWidth": 360,
+        "pathLength": 102,
+        "prefixText": "C:\\Users\\qingx\\AppData\\Roaming\\npm\\node_modules\\@an",
+        "suffixText": "thropic-ai\\claude-code\\3.3.311\\win32-x64\\claude.exe",
+        "prefixRect": {
+          "left": 27,
+          "right": 196,
+          "width": 169
+        },
+        "suffixRect": {
+          "left": 196,
+          "right": 365,
+          "width": 169
+        },
+        "gap": 0,
+        "prefixScrollWidth": 368,
+        "prefixClientWidth": 169,
+        "prefixEllipsized": true,
+        "suffixScrollWidth": 368,
+        "suffixClientWidth": 169,
+        "suffixClipped": true,
+        "suffixVisibleChars": 51
+      },
+      "after": {
+        "labelWidth": 360,
+        "pathLength": 102,
+        "prefixText": "C:\\Users\\qingx\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\3.3.311\\win32-x64",
+        "suffixText": "\\claude.exe",
+        "prefixRect": {
+          "left": 515.65625,
+          "right": 774.171875,
+          "width": 258.515625
+        },
+        "suffixRect": {
+          "left": 774.171875,
+          "right": 853.65625,
+          "width": 79.484375
+        },
+        "gap": 0,
+        "prefixScrollWidth": 657,
+        "prefixClientWidth": 259,
+        "prefixEllipsized": true,
+        "suffixScrollWidth": 79,
+        "suffixClientWidth": 79,
+        "suffixClipped": false,
+        "suffixVisibleChars": 11
+      }
+    },
+    {
+      "width": 300,
+      "before": {
+        "labelWidth": 300,
+        "pathLength": 102,
+        "prefixText": "C:\\Users\\qingx\\AppData\\Roaming\\npm\\node_modules\\@an",
+        "suffixText": "thropic-ai\\claude-code\\3.3.311\\win32-x64\\claude.exe",
+        "prefixRect": {
+          "left": 27,
+          "right": 166,
+          "width": 139
+        },
+        "suffixRect": {
+          "left": 166,
+          "right": 305,
+          "width": 139
+        },
+        "gap": 0,
+        "prefixScrollWidth": 368,
+        "prefixClientWidth": 139,
+        "prefixEllipsized": true,
+        "suffixScrollWidth": 368,
+        "suffixClientWidth": 139,
+        "suffixClipped": true,
+        "suffixVisibleChars": 51
+      },
+      "after": {
+        "labelWidth": 300,
+        "pathLength": 102,
+        "prefixText": "C:\\Users\\qingx\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\3.3.311\\win32-x64",
+        "suffixText": "\\claude.exe",
+        "prefixRect": {
+          "left": 455.65625,
+          "right": 654.171875,
+          "width": 198.515625
+        },
+        "suffixRect": {
+          "left": 654.171875,
+          "right": 733.65625,
+          "width": 79.484375
+        },
+        "gap": 0,
+        "prefixScrollWidth": 657,
+        "prefixClientWidth": 199,
+        "prefixEllipsized": true,
+        "suffixScrollWidth": 79,
+        "suffixClientWidth": 79,
+        "suffixClipped": false,
+        "suffixVisibleChars": 11
+      }
+    },
+    {
+      "width": 240,
+      "before": {
+        "labelWidth": 240,
+        "pathLength": 102,
+        "prefixText": "C:\\Users\\qingx\\AppData\\Roaming\\npm\\node_modules\\@an",
+        "suffixText": "thropic-ai\\claude-code\\3.3.311\\win32-x64\\claude.exe",
+        "prefixRect": {
+          "left": 27,
+          "right": 136,
+          "width": 109
+        },
+        "suffixRect": {
+          "left": 136,
+          "right": 245,
+          "width": 109
+        },
+        "gap": 0,
+        "prefixScrollWidth": 368,
+        "prefixClientWidth": 109,
+        "prefixEllipsized": true,
+        "suffixScrollWidth": 368,
+        "suffixClientWidth": 109,
+        "suffixClipped": true,
+        "suffixVisibleChars": 51
+      },
+      "after": {
+        "labelWidth": 240,
+        "pathLength": 102,
+        "prefixText": "C:\\Users\\qingx\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\3.3.311\\win32-x64",
+        "suffixText": "\\claude.exe",
+        "prefixRect": {
+          "left": 454.34375,
+          "right": 592.859375,
+          "width": 138.515625
+        },
+        "suffixRect": {
+          "left": 592.859375,
+          "right": 672.34375,
+          "width": 79.484375
+        },
+        "gap": 0,
+        "prefixScrollWidth": 657,
+        "prefixClientWidth": 139,
+        "prefixEllipsized": true,
+        "suffixScrollWidth": 79,
+        "suffixClientWidth": 79,
+        "suffixClipped": false,
+        "suffixVisibleChars": 11
+      }
+    },
+    {
+      "width": 180,
+      "before": {
+        "labelWidth": 180,
+        "pathLength": 102,
+        "prefixText": "C:\\Users\\qingx\\AppData\\Roaming\\npm\\node_modules\\@an",
+        "suffixText": "thropic-ai\\claude-code\\3.3.311\\win32-x64\\claude.exe",
+        "prefixRect": {
+          "left": 27,
+          "right": 106,
+          "width": 79
+        },
+        "suffixRect": {
+          "left": 106,
+          "right": 185,
+          "width": 79
+        },
+        "gap": 0,
+        "prefixScrollWidth": 368,
+        "prefixClientWidth": 79,
+        "prefixEllipsized": true,
+        "suffixScrollWidth": 368,
+        "suffixClientWidth": 79,
+        "suffixClipped": true,
+        "suffixVisibleChars": 51
+      },
+      "after": {
+        "labelWidth": 180,
+        "pathLength": 102,
+        "prefixText": "C:\\Users\\qingx\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\3.3.311\\win32-x64",
+        "suffixText": "\\claude.exe",
+        "prefixRect": {
+          "left": 454.34375,
+          "right": 532.859375,
+          "width": 78.515625
+        },
+        "suffixRect": {
+          "left": 532.859375,
+          "right": 612.34375,
+          "width": 79.484375
+        },
+        "gap": 0,
+        "prefixScrollWidth": 657,
+        "prefixClientWidth": 79,
+        "prefixEllipsized": true,
+        "suffixScrollWidth": 79,
+        "suffixClientWidth": 79,
+        "suffixClipped": false,
+        "suffixVisibleChars": 11
+      }
+    }
+  ]
+}
