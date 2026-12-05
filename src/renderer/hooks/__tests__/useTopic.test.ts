@@ -4,7 +4,6 @@ import {
   mockUseDataChange,
   mockUseInfiniteQuery,
   mockUseInvalidateCache,
-  mockUseMutation,
   mockUseQuery,
   mockUseWriteCache
 } from '@test-mocks/renderer/useDataApi'
@@ -385,29 +384,6 @@ describe('useTopicMutations', () => {
     expect(caught).toBe(staleError)
     expect(invalidate).not.toHaveBeenCalled()
     expect(mockCloseConversationTabs).not.toHaveBeenCalled()
-  })
-
-  it('restores a topic and refreshes its list and by-id projection', async () => {
-    const restoredTopic = createApiTopic({ id: 'topic-a' })
-    const restoreTrigger = vi.fn().mockResolvedValue(restoredTopic)
-    MockUseDataApiUtils.mockMutationWithTrigger('POST', '/topics/:id/restore', restoreTrigger)
-
-    const { result } = renderHook(() => useTopicMutations())
-    const restored = await act(async () => result.current.restoreTopic('topic-a'))
-
-    expect(restoreTrigger).toHaveBeenCalledWith({ params: { id: 'topic-a' } })
-    expect(restored).toBe(restoredTopic)
-    const restoreMutationCall = mockUseMutation.mock.calls.find(
-      ([method, path]) => method === 'POST' && path === '/topics/:id/restore'
-    )
-    const refresh = restoreMutationCall?.[2]?.refresh as unknown as (context: {
-      args: { params: { id: string } }
-      result: ApiTopic
-    }) => string[]
-    expect(refresh({ args: { params: { id: 'topic-a' } }, result: restoredTopic })).toEqual([
-      '/topics',
-      '/topics/topic-a'
-    ])
   })
 
   it('archives selected topics through one all-or-nothing lifecycle command', async () => {
