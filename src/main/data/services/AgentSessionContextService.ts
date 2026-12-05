@@ -143,15 +143,7 @@ class AgentSessionContextService {
         if (row.inputContextId) pushCandidate(byId.get(row.inputContextId))
       }
       if (ordered.length === 0) {
-        const unattached = sessionContexts
-          .filter(
-            (ctx) =>
-              ctx.parentContextId === null &&
-              ctx.status !== 'reclaimable' &&
-              ctx.handoffCutoffMessageId === null &&
-              (!hasVisibleHistory || this.latestMessageIdForContextTx(tx, sessionId, ctx.id) === undefined)
-          )
-          .sort(compareCandidates)
+        const unattached = this.findUnattachedRootContextsTx(tx, sessionId, sessionContexts).sort(compareCandidates)
         for (const ctx of unattached) pushCandidate(ctx)
       }
       contextRow = ordered[0]
@@ -232,25 +224,7 @@ class AgentSessionContextService {
 
     let candidates = ordered
     if (candidates.length === 0) {
-      const attachedRows = tx
-        .select({ contextId: messages.contextId, inputContextId: messages.inputContextId })
-        .from(messages)
-        .where(eq(messages.sessionId, sessionId))
-        .all()
-      const attachedIds = new Set<string>()
-      for (const row of attachedRows) {
-        if (row.contextId) attachedIds.add(row.contextId)
-        if (row.inputContextId) attachedIds.add(row.inputContextId)
-      }
-      candidates = sessionContexts
-        .filter(
-          (ctx) =>
-            ctx.parentContextId === null &&
-            ctx.status !== 'reclaimable' &&
-            ctx.handoffCutoffMessageId === null &&
-            !attachedIds.has(ctx.id)
-        )
-        .sort(compareRecency)
+      candidates = this.findUnattachedRootContextsTx(tx, sessionId, sessionContexts).sort(compareRecency)
     }
 
     const latestRow = candidates[0]
@@ -305,6 +279,30 @@ class AgentSessionContextService {
       hasVisibleHistory,
       lastCommittedAgent: this.findLastCommittedAgent(pathRows)
     }
+  }
+
+  private findUnattachedRootContextsTx(
+    tx: DbOrTx,
+    sessionId: string,
+    sessionContexts: readonly AgentSessionContextRow[]
+  ): AgentSessionContextRow[] {
+    const attachedRows = tx
+      .select({ contextId: messages.contextId, inputContextId: messages.inputContextId })
+      .from(messages)
+      .where(eq(messages.sessionId, sessionId))
+      .all()
+    const attachedIds = new Set<string>()
+    for (const row of attachedRows) {
+      if (row.contextId) attachedIds.add(row.contextId)
+      if (row.inputContextId) attachedIds.add(row.inputContextId)
+    }
+    return sessionContexts.filter(
+      (ctx) =>
+        ctx.parentContextId === null &&
+        ctx.status !== 'reclaimable' &&
+        ctx.handoffCutoffMessageId === null &&
+        !attachedIds.has(ctx.id)
+    )
   }
 
   private readBranchPathRowsTx(tx: DbOrTx, sessionId: string, branchHeadId: string): BranchPathRow[] {

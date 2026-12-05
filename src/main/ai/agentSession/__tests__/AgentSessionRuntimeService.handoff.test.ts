@@ -1461,3 +1461,233 @@ it('preserves warm connections on reassign, previews transitions read-only, disp
     data: { mode: 'native_reuse', fromAgentId: 'ag-pi-1', toAgentId: 'ag-pi-2' }
   })
 })
+
+it('preserves lazy cutover on refreshSessionCommands after reassign, then cuts over cleanly on immediate runSlashCommand', async () => {
+  dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'test::model',
+      providerId: 'test',
+      modelId: 'model',
+      name: 'Model',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values([
+      {
+        id: 'ag-pi',
+        type: 'pi-durable',
+        name: 'Pi One',
+        instructions: '',
+        model: 'test::model',
+        configuration: { avatar: '🤖' },
+        orderKey: 'a0'
+      },
+      {
+        id: 'ag-cc',
+        type: 'claude-code',
+        name: 'Claude Two',
+        instructions: '',
+        model: 'test::model',
+        configuration: { avatar: '🧠' },
+        orderKey: 'a1'
+      }
+    ])
+    .run()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-slash', name: 'Workspace', path: '/test-slash', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({ id: 'slash-session', agentId: 'ag-pi', workspaceId: 'ws-slash', name: 'Slash', orderKey: 'a0' })
+    .run()
+
+  let piCloseCount = 0
+  let piGetSupportedCommandsCalls = 0
+  const claudeConnectInputs: AgentRuntimeConnectInput[] = []
+  const claudeExecutedCommands: Array<{ name: string; args: string }> = []
+
+  function registerDriver(runtime: 'pi-durable' | 'claude-code') {
+    runtimeDriverRegistry.register({
+      type: runtime,
+      validateSession: () => {},
+      ...(runtime === 'claude-code'
+        ? {
+            commands: () => ({
+              liveCatalog: 'query' as const,
+              builtinCommands: [
+                {
+                  name: 'clear',
+                  description: 'Start a new conversation with empty context',
+                  argumentHint: '',
+                  builtin: true
+                }
+              ]
+            })
+          }
+        : {}),
+      connect: async (req: AgentRuntimeConnectInput) => {
+        if (runtime === 'claude-code') claudeConnectInputs.push(req)
+        const ctx =
+          runtime === 'pi-durable'
+            ? prepareDurableBranch(req.sessionId, req.branchHead)
+            : prepareClaudeBranch(req.sessionId, '', undefined, req.branchHead)
+        const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
+        const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
+        return {
+          contextId: ctx.id,
+          events: {
+            async *[Symbol.asyncIterator]() {
+              for await (const next of queue) {
+                try {
+                  yield next.event
+                } finally {
+                  next.consumed()
+                }
+              }
+            }
+          },
+          getSupportedCommands: async () => {
+            if (runtime === 'pi-durable') {
+              piGetSupportedCommandsCalls += 1
+              return [{ name: 'pi-only-live', description: 'Pi live cmd', argumentHint: '', builtin: false }]
+            }
+            return [{ name: 'clear', description: 'Clear context', argumentHint: '', builtin: true }]
+          },
+          executeCommand: async ({ command, args }) => {
+            if (runtime === 'claude-code') claudeExecutedCommands.push({ name: command.name, args })
+            return { severity: 'info', title: `Ran /${command.name}` }
+          },
+          send: async (input) => {
+            if (!('message' in input)) return
+            dbh.db
+              .update(agentSessionMessageTable)
+              .set({ inputContextId: ctx.id })
+              .where(eq(agentSessionMessageTable.id, input.message.id))
+              .run()
+            if (contexts.context(ctx.id).status !== 'active') {
+              contexts.activateContext(ctx.id, ctx.nativeThreadId ?? `native-${ctx.id}`, { supersedeSession: false })
+            }
+            void (async () => {
+              await emit({ type: 'resume-token', token: `${runtime}-resume-token` })
+              await emit({
+                type: 'message-projection',
+                projection: {
+                  contextId: ctx.id,
+                  messages: [
+                    {
+                      id: `reply-${input.message.id}`,
+                      role: 'assistant',
+                      parts: [{ type: 'text', text: `${runtime} reply`, state: 'done' }]
+                    }
+                  ],
+                  live: [`reply-${input.message.id}`],
+                  removed: [],
+                  replaces: {}
+                }
+              })
+              await emit({ type: 'turn-complete' })
+            })()
+          },
+          close: async () => {
+            if (runtime === 'pi-durable') piCloseCount += 1
+            queue.close()
+          },
+          reconcile: async () => 'current',
+          retainWhileIdle: true
+        }
+      }
+    })
+  }
+
+  registerDriver('pi-durable')
+  registerDriver('claude-code')
+
+  MockApplicationUtils.setService('AiStreamManager', {
+    getInteractionWindow: () => undefined,
+    drainRuntimeReply: async () => {},
+    suspendUnadmittedRuntimeTurn: async () => {},
+    startRuntimeTurn: () => {},
+    broadcastTopicError: () => {},
+    terminateHeldTopicStream: () => {},
+    abort: () => {}
+  })
+  const cacheStore = new Map<string, unknown>()
+  MockApplicationUtils.setService('CacheService', {
+    getShared: (key: string) => cacheStore.get(key),
+    setShared: (key: string, value: unknown) => cacheStore.set(key, value),
+    deleteShared: (key: string) => cacheStore.delete(key)
+  })
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+  vi.spyOn(agentSessionService, 'notifyReadModelChange').mockImplementation(() => {})
+  const lifecycle = new AgentLifecycleService()
+
+  onTestFinished(async () => {
+    await service.closeSession('slash-session')
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+  })
+
+  // 1. Run turn 1 on Pi Durable so an idle connection with a resume token stays warm in entries.
+  const snap: MessageSnapshot = { id: 'ag-pi', name: 'Pi One', emoji: '🤖' }
+  const user = messages.saveMessage({
+    sessionId: 'slash-session',
+    message: { role: 'user', status: 'success', messageSnapshot: snap, data: { parts: [{ type: 'text', text: 'Hi' }] } }
+  })
+  const reply = messages.saveMessage({
+    sessionId: 'slash-session',
+    parentId: user.id,
+    message: { role: 'assistant', status: 'pending', messageSnapshot: snap, data: { parts: [] } }
+  })
+  const turn = service.beginTurn({
+    sessionId: 'slash-session',
+    topicId: 'agent-session:slash-session',
+    agentId: 'ag-pi',
+    agentType: 'pi-durable',
+    modelId: 'test::model',
+    assistantMessageId: reply.id,
+    userMessage: user,
+    messageSnapshot: snap
+  })
+  const source = service.openTurnStream({
+    sessionId: 'slash-session',
+    turnId: turn.turnId,
+    signal: turn.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const result = await pipeMessageStream(
+    source,
+    turn.abortController.signal,
+    { id: reply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  if (result.threw) throw new Error('Unexpected stream failure')
+  for (const listener of turn.listeners) {
+    await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+  }
+
+  // 2. Switch agent to Claude without sending a message; refreshing commands keeps Pi warm and returns Claude builtins.
+  await lifecycle.reassignSession('slash-session', { agentId: 'ag-cc' })
+  const commands = await service.refreshSessionCommands('slash-session')
+  expect(piCloseCount).toBe(0)
+  expect(piGetSupportedCommandsCalls).toBe(0)
+  expect(commands.some((cmd) => cmd.name === 'clear')).toBe(true)
+
+  // 3. Running /clear immediately cuts over cleanly without leaking Pi's resume token to Claude.
+  const slashResult = await service.runSlashCommand('slash-session', '/clear')
+  expect(piCloseCount).toBe(1)
+  expect(claudeConnectInputs).toHaveLength(1)
+  expect(claudeConnectInputs[0]?.resumeToken).toBeUndefined()
+  expect(claudeExecutedCommands).toEqual([{ name: 'clear', args: '' }])
+  expect(slashResult).toMatchObject({ accepted: true, notice: { title: 'Ran /clear' } })
+})

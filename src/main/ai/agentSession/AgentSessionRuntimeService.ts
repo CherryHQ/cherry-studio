@@ -1536,10 +1536,20 @@ export class AgentSessionRuntimeService extends BaseService {
       await this.prepareBranch(sessionId, head)
       if (agentSessionMessageService.captureHead(sessionId) !== head) return []
       const previousEntry = this.entries.get(sessionId)
+      if (previousEntry && (previousEntry.agentId !== agent.id || previousEntry.agentType !== agent.type)) {
+        return cache.getShared(key) ?? this.builtinCommands(agent.type)
+      }
       const previousConnection = previousEntry && this.currentConnection(previousEntry)
       const connection = await this.ensureSessionConnection(sessionId)
       const entry = this.entries.get(sessionId)
-      if (entry && connection && this.currentConnection(entry) === connection && !entry.closing) {
+      if (
+        entry &&
+        entry.agentId === agent.id &&
+        entry.agentType === agent.type &&
+        connection &&
+        this.currentConnection(entry) === connection &&
+        !entry.closing
+      ) {
         const forceReload = capabilities.liveCatalog === 'query' && previousConnection === connection
         const commands = await connection.getSupportedCommands?.(forceReload || undefined)
         if (
@@ -3204,7 +3214,11 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private hydrateResumeToken(entry: AgentSessionRuntimeEntry): void {
-    const runtimeResumeToken = agentSessionMessageService.getLastRuntimeResumeToken(entry.sessionId, entry.branchHead)
+    const runtimeResumeToken = agentSessionMessageService.getLastRuntimeResumeToken(
+      entry.sessionId,
+      entry.branchHead,
+      entry.agentType
+    )
     if (runtimeResumeToken && !entry.lastResumeToken) entry.lastResumeToken = runtimeResumeToken
   }
 
@@ -3682,6 +3696,21 @@ export class AgentSessionRuntimeService extends BaseService {
 
     await this.prepareBranch(sessionId, branchHead)
     if (agentSessionMessageService.captureHead(sessionId) !== branchHead) return { accepted: false }
+    const existingEntry = this.entries.get(sessionId)
+    if (existingEntry && (existingEntry.agentId !== agent.id || existingEntry.agentType !== agent.type)) {
+      if (expectedConnection || this.isSessionBusy(sessionId)) return { accepted: false }
+      existingEntry.lastResumeToken = undefined
+      existingEntry.usageCapture = undefined
+      const closing = this.closingSessions.get(sessionId)
+      if (closing) closing.resumeToken = undefined
+      await this.closeSession(sessionId)
+      if (
+        agentSessionMessageService.captureHead(sessionId) !== branchHead ||
+        agentSessionService.getById(sessionId).agentId !== agent.id
+      ) {
+        return { accepted: false }
+      }
+    }
     const connection = await this.ensureSessionConnection(sessionId)
     const entry = this.entries.get(sessionId)
     const generation = entry?.connectionGeneration

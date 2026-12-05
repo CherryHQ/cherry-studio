@@ -3144,12 +3144,14 @@ export class AgentSessionMessageService {
     }
   }
 
-  getLastRuntimeResumeToken(sessionId: string, messageId?: string): string | null {
+  getLastRuntimeResumeToken(sessionId: string, messageId?: string, runtimeKind?: string): string | null {
     const db = application.get('DbService').getDb()
     const head = messageId ?? getAgentSessionHead(db, sessionId)
     if (!head) return null
     const branchContext = agentSessionContextService.resolveBranchContextTx(db, sessionId, head).branchContext?.row
-    return branchContext && branchContext.status === 'active' ? branchContext.nativeThreadId : null
+    if (!branchContext || branchContext.status !== 'active') return null
+    if (runtimeKind && branchContext.runtimeKind !== runtimeKind) return null
+    return branchContext.nativeThreadId
   }
 
   /**
