@@ -239,6 +239,19 @@ describe('ErrorBlock', () => {
     }
   )
 
+  it('shows the provider schema rejection and retains its missing reference detail', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+    const detail =
+      "API Error: 400 Invalid schema for function 'mcp__fixture__search': Pointer '/$defs/Sort' does not exist"
+
+    render(
+      <ErrorBlock partId="message-1-part-0" error={{ name: 'Error', message: detail, stack: null }} message={message} />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.bad_request'], { exact: true })).toBeInTheDocument()
+    expect(screen.getByText(detail)).toBeInTheDocument()
+  })
+
   it('renders Groq entitlement copy and opens its provider settings', async () => {
     const user = userEvent.setup()
     const navigateErrorTarget = vi.fn()
