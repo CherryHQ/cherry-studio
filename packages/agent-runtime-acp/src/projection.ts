@@ -182,7 +182,10 @@ export class Projection {
         })
       }
       if (tool.status === 'completed') {
-        const output = tool.rawOutput ?? tool.content ?? null
+        const output =
+          tool.rawOutput != null && tool.content?.length
+            ? { rawOutput: tool.rawOutput, content: tool.content }
+            : (tool.rawOutput ?? tool.content ?? null)
         const terminal = { status: 'completed' as const, output }
         if (inputChanged || !isDeepStrictEqual(previousOutput, terminal)) {
           this.emittedToolOutputs.set(update.toolCallId, terminal)
@@ -292,23 +295,32 @@ function nonTextPart(
     case 'image':
     case 'audio':
       return { type: 'file', mediaType: content.mimeType, url: `data:${content.mimeType};base64,${content.data}` }
-    case 'resource_link':
+    case 'resource_link': {
+      const metadata = {
+        ...(content.name && { name: content.name }),
+        ...(content.description && { description: content.description }),
+        ...(content.mimeType && { mimeType: content.mimeType })
+      }
       return {
         type: 'source-url',
         sourceId: content.uri,
         url: content.uri,
-        title: content.title ?? content.name
+        title: content.title ?? content.name,
+        ...(Object.keys(metadata).length > 0 && { providerMetadata: { acp: metadata } })
       }
+    }
     case 'resource': {
       const { resource } = content
       const filename = resourceFilename(resource.uri)
+      const providerMetadata = { acp: { uri: resource.uri } }
       if ('blob' in resource) {
         const mediaType = resource.mimeType ?? 'application/octet-stream'
         return {
           type: 'file',
           mediaType,
           ...(filename && { filename }),
-          url: `data:${mediaType};base64,${resource.blob}`
+          url: `data:${mediaType};base64,${resource.blob}`,
+          providerMetadata
         }
       }
       const mediaType = resource.mimeType ?? 'text/plain'
@@ -316,7 +328,8 @@ function nonTextPart(
         type: 'file',
         mediaType,
         ...(filename && { filename }),
-        url: `data:${mediaType};base64,${Buffer.from(resource.text, 'utf8').toString('base64')}`
+        url: `data:${mediaType};base64,${Buffer.from(resource.text, 'utf8').toString('base64')}`,
+        providerMetadata
       }
     }
     default:

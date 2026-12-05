@@ -1891,3 +1891,49 @@ it('preserves errorSource: "local" from a real PersistenceListener failure throu
     })
   })
 })
+
+it('handles session-info title resets and updatedAt monotonicity in AgentSessionService', async () => {
+  const renamed: string[] = []
+  const ipcApi = application.get('IpcApiService')
+  using broadcastSpy = vi.spyOn(ipcApi, 'broadcast').mockImplementation((channel, payload) => {
+    if (
+      channel === 'ai.agent.session.auto_renamed' &&
+      payload &&
+      typeof payload === 'object' &&
+      'sessionId' in payload
+    ) {
+      renamed.push(String(payload.sessionId))
+    }
+  })
+
+  const f = await fixture()
+  await f.emit({ type: 'session-title', title: 'Native Title' })
+  await expect
+    .poll(
+      () =>
+        dbh.db
+          .select({ name: agentSessionTable.name })
+          .from(agentSessionTable)
+          .where(eq(agentSessionTable.id, 'root'))
+          .get()?.name
+    )
+    .toBe('Native Title')
+
+  const futureIso = '2030-01-01T00:00:00.000Z'
+  await f.emit({ type: 'session-info', title: null, updatedAt: futureIso })
+  await expect
+    .poll(() =>
+      dbh.db
+        .select({ name: agentSessionTable.name, lastActivityAt: agentSessionTable.lastActivityAt })
+        .from(agentSessionTable)
+        .where(eq(agentSessionTable.id, 'root'))
+        .get()
+    )
+    .toEqual({ name: '', lastActivityAt: Date.parse(futureIso) })
+
+  expect(broadcastSpy).toHaveBeenCalled()
+  expect(renamed).toEqual(['root', 'root'])
+
+  await f.emit({ type: 'turn-complete' })
+  await f.done
+})

@@ -1,10 +1,14 @@
-import { PassThrough } from 'node:stream'
+import { PassThrough, Readable, Writable } from 'node:stream'
 
+import { ndJsonStream } from '@agentclientprotocol/sdk'
 import { expect, it } from 'vitest'
 import * as z from 'zod'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
 
+import { connectAcpClient } from '../src/client'
+import { AcpSessionControls } from '../src/configuration'
+import { bindDesktopUpdates } from '../src/desktopUpdates'
 import {
   type AcpDesktopEvents,
   connectAcpManagementStdio,

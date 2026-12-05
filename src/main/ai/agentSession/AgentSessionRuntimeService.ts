@@ -3297,6 +3297,16 @@ export class AgentSessionRuntimeService extends BaseService {
         if (agentSessionService.updateGeneratedName(entry.sessionId, event.title))
           application.get('IpcApiService').broadcast('ai.agent.session.auto_renamed', { sessionId: entry.sessionId })
         break
+      case 'session-info': {
+        if (event.title === null && agentSessionService.clearGeneratedName(entry.sessionId))
+          application.get('IpcApiService').broadcast('ai.agent.session.auto_renamed', { sessionId: entry.sessionId })
+        if (typeof event.updatedAt === 'string') {
+          const timestampMs = Date.parse(event.updatedAt)
+          if (Number.isFinite(timestampMs) && timestampMs > 0)
+            agentSessionService.advanceLastActivityAt(entry.sessionId, timestampMs)
+        }
+        break
+      }
       case 'notice': {
         const window = getFullChromeWindowInfos().find((window) => window.isFocused)
         if (window)
