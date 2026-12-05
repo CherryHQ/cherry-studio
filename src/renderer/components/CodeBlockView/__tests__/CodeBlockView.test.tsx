@@ -109,6 +109,48 @@ describe('CodeBlockView', () => {
     expect(screen.getByLabelText('Code viewer')).toHaveTextContent('const value = 1')
   })
 
+  it('shows mermaid source instead of rendering when auto-render is disabled', () => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.mermaid.auto_render', false)
+    render(<CodeBlockView language="mermaid">{'graph TD; A-->B'}</CodeBlockView>)
+
+    expect(screen.getByLabelText('Code viewer')).toHaveTextContent('graph TD; A-->B')
+  })
+
+  it('keeps a manual edit choice when the preference changes after mounting', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<CodeBlockView language="mermaid">{'graph TD; A-->B'}</CodeBlockView>)
+    expect(screen.queryByLabelText('Code viewer')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'code_block.edit.label' }))
+    expect(screen.getByRole('textbox', { name: 'Code editor' })).toBeInTheDocument()
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.mermaid.auto_render', false)
+    rerender(<CodeBlockView language="mermaid">{'graph TD; A-->B'}</CodeBlockView>)
+    expect(screen.getByRole('textbox', { name: 'Code editor' })).toBeInTheDocument()
+  })
+
+  it('resolves source mode when a streamed language label becomes Mermaid', () => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.mermaid.auto_render', false)
+    const { rerender } = render(
+      <CodeBlockView language="mer" isStreaming>
+        {'graph TD; A-->B'}
+      </CodeBlockView>
+    )
+    rerender(
+      <CodeBlockView language="mermaid" isStreaming>
+        {'graph TD; A-->B'}
+      </CodeBlockView>
+    )
+    expect(screen.getByLabelText('Code viewer')).toHaveTextContent('graph TD; A-->B')
+  })
+
+  it('preserves a manual edit choice when the streamed language changes', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.mermaid.auto_render', false)
+    const { rerender } = render(<CodeBlockView language="mer">{'graph TD; A-->B'}</CodeBlockView>)
+    await user.click(screen.getByRole('button', { name: 'code_block.edit.label' }))
+    rerender(<CodeBlockView language="mermaid">{'graph TD; A-->B'}</CodeBlockView>)
+    expect(screen.getByRole('textbox', { name: 'Code editor' })).toBeInTheDocument()
+  })
+
   it('falls back to the read-only viewer when the editor fails to render', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const renderEditor = mocks.CodeEditor.getMockImplementation()
