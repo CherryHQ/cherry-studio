@@ -163,7 +163,13 @@ const MessageErrorInfo: React.FC<{
   const hasAppOwnedI18nKey = appOwnedErrorKey !== '' && i18n.exists(appOwnedErrorKey)
 
   const authentication = getProviderAuthenticationFailure(error)
-  const providerId = authentication?.providerId ?? getMessageListItemModel(message)?.provider ?? errorProviderId
+  const executionFailure = error?.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
+  const failureProviderId = executionFailure?.failure?.context?.providerId
+  const providerId =
+    authentication?.providerId ??
+    getMessageListItemModel(message)?.provider ??
+    errorProviderId ??
+    (typeof failureProviderId === 'string' && failureProviderId ? failureProviderId : undefined)
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
   // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
   // rejection; surface both numbers in the heading instead of the generic text.

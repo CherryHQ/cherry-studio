@@ -313,6 +313,33 @@ required service tier.`
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/local-agents?id=codex')
   })
 
+  it('opens Codex provider settings for an unmatched live reply', async () => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = {
+      navigateErrorTarget,
+      renderLocalAgentUpgrade: () => <button type="button">Upgrade Codex CLI</button>
+    }
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={{
+          ...codexModelRejection,
+          executionFailure: { failure: { context: { providerId: OPENAI_CODEX_PROVIDER_ID } } }
+        }}
+        message={{ ...message, model: undefined }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.model'])).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.codex_model_unsupported'])).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Upgrade Codex CLI' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai-codex')
+  })
+
   // Main-side copy and mapping are asserted in src/main/features/apiGateway/__tests__/bindError.test.ts.
   // This only guards that providerErrorText keeps the serialized message visible.
   it.each([
