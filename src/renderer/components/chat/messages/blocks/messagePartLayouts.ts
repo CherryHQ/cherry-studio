@@ -160,7 +160,8 @@ export function isInlineLayoutPart(part: CherryMessagePart): boolean {
 
 function projectOrderedMessageParts(
   entries: readonly PartEntry[],
-  keepIntermediateAssistantText: boolean
+  keepIntermediateAssistantText: boolean,
+  visibleAnswerPosition = -1
 ): MessagePartLayoutItem[] {
   const lastProcessIndex = entries.findLastIndex(({ part }) => isVisibleProcessPart(part))
   const items: MessagePartLayoutItem[] = []
@@ -179,6 +180,7 @@ function projectOrderedMessageParts(
     inlineValue = associated || (part.type !== 'text' && isSubstantiveAnswerPart(part))
     if (
       (position > lastProcessIndex && !(part.type === 'data-error' && process.length)) ||
+      position === visibleAnswerPosition ||
       associated ||
       isInlineLayoutPart(part) ||
       (keepIntermediateAssistantText && part.type === 'text')
@@ -287,5 +289,16 @@ export function projectCompletedMessageParts(
       !isHiddenPart(entry.part) && !isEmptyContentPart(entry.part) && !isProcessFillerText(entries, position, false)
     )
   })
-  return { items: projectOrderedMessageParts(content, keepIntermediateAssistantText), reportEntries }
+  const lastNonReasoningPosition = content.findLastIndex(
+    ({ part }) => part.type !== 'reasoning' && part.type !== 'data-agent-session-fork'
+  )
+  const lastNonReasoningPart = content[lastNonReasoningPosition]?.part
+  const visibleAnswerPosition =
+    lastNonReasoningPart?.type === 'text' && isSubstantiveAnswerPart(lastNonReasoningPart)
+      ? lastNonReasoningPosition
+      : -1
+  return {
+    items: projectOrderedMessageParts(content, keepIntermediateAssistantText, visibleAnswerPosition),
+    reportEntries
+  }
 }
