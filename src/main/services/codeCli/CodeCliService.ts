@@ -56,6 +56,9 @@ import {
 const execAsync = promisify(require('child_process').exec)
 const execFileAsync = promisify(execFile)
 const logger = loggerService.withContext('CodeCliService')
+const LAUNCH_SCRIPT_NAME = /^launch_.+\.(?:sh|cmd)$/
+// Outlives every live launch file (they expire after 10 minutes); younger files may still belong to a pending launch.
+const STALE_LAUNCH_SCRIPT_MS = 10 * 60_000
 
 const MACOS_APPLICATION_LOOKUP_SCRIPT = [
   'ObjC.import("AppKit")',
@@ -85,6 +88,7 @@ export class CodeCliService extends BaseService {
     if (isMac || isWin) {
       void this.preloadTerminals()
     }
+    await this.removeStaleLaunchScripts()
   }
 
   protected override async onAllReady(): Promise<void> {
@@ -270,12 +274,32 @@ export class CodeCliService extends BaseService {
   }
 
   private createLaunchScript(command: string): string {
-    const file = application.getPath('feature.cli.temp', `launch_${randomUUID()}.sh`)
-    fs.writeFileSync(file, `#!/bin/sh\n/bin/rm -f -- ${posixQuote(file)}\n${command}\n`, { mode: 0o600, flag: 'wx' })
+    return this.createLaunchFile('sh', (file) => `#!/bin/sh\n/bin/rm -f -- ${posixQuote(file)}\n${command}\n`)
+  }
+
+  private createLaunchFile(extension: 'sh' | 'cmd', content: (file: string) => string): string {
+    const file = application.getPath('feature.cli.launch', `launch_${randomUUID()}.${extension}`)
+    fs.writeFileSync(file, content(file), { mode: 0o600, flag: 'wx' })
     const timer = setTimeout(() => this.removeLaunchScript(file), 10 * 60_000)
     timer.unref()
     this.launchScripts.set(file, timer)
     return file
+  }
+
+  private async removeStaleLaunchScripts(): Promise<void> {
+    const dir = application.getPath('feature.cli.launch')
+    const cutoff = Date.now() - STALE_LAUNCH_SCRIPT_MS
+    try {
+      for (const name of await fs.promises.readdir(dir)) {
+        if (!LAUNCH_SCRIPT_NAME.test(name)) continue
+        const file = path.join(dir, name)
+        const stat = await fs.promises.stat(file).catch(() => undefined)
+        if (stat && stat.mtimeMs < cutoff) await fs.promises.rm(file, { force: true })
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+        logger.warn('Failed to remove stale terminal launch scripts', { error })
+    }
   }
 
   private removeLaunchScript(file: string): void {
@@ -764,6 +788,7 @@ export class CodeCliService extends BaseService {
     rawShellEnv?: Record<string, string>
   }): Promise<OperationResult> {
     const { cliTool, directory, baseCommand, env, usesCherryExecutionEnv, rawShellEnv } = input
+    await this.removeStaleLaunchScripts()
     // Select different terminal based on operating system
     const platform = process.platform
     let terminalCommand: string
@@ -826,10 +851,9 @@ export class CodeCliService extends BaseService {
     const runLine = [platform === 'win32' ? 'set "NO_COLOR="' : 'unset NO_COLOR', baseCommand]
       .filter(Boolean)
       .join(' && ')
-    const separateWindowsEnvLine = platform === 'win32' && Object.values(env).some((value) => value.includes('"'))
-    const command = separateWindowsEnvLine
-      ? `${envPrefix}\r\n${runLine}`
-      : [envPrefix, runLine].filter(Boolean).join(' && ')
+    // Launch environment values may be credentials: POSIX carries them only inside the self-deleting
+    // launch script; Windows loads them from a separate file the batch deletes before the CLI starts.
+    const command = platform === 'win32' ? runLine : [envPrefix, runLine].filter(Boolean).join(' && ')
 
     switch (platform) {
       case 'darwin': {
@@ -863,6 +887,9 @@ export class CodeCliService extends BaseService {
           fs.mkdirSync(tempDir, { recursive: true })
         }
 
+        if (envPrefix) launchScript = this.createLaunchFile('cmd', () => `${envPrefix}\r\n`)
+        const envFile = launchScript && `"${launchScript.replace(/%/g, '%%')}"`
+
         // Escape special characters in paths for Windows batch scripting
         // Using double quotes for compatibility with CMD
 
@@ -888,6 +915,16 @@ export class CodeCliService extends BaseService {
           ':: Clear screen before running CLI',
           'cls',
           '',
+          ...(envFile
+            ? [
+                ':: Load the launch environment and delete it before the CLI starts',
+                `if not exist ${envFile} goto :env_missing`,
+                `call ${envFile}`,
+                `del /f /q ${envFile}`,
+                `if exist ${envFile} goto :env_undeleted`,
+                ''
+              ]
+            : []),
           ':: Execute command',
           command,
           '',
@@ -904,6 +941,16 @@ export class CodeCliService extends BaseService {
           'pause',
           'exit /b 1',
           '',
+          ':env_missing',
+          'echo ERROR: The launch environment is missing. Launch again from Cherry Studio.',
+          'pause',
+          'exit /b 1',
+          '',
+          ':env_undeleted',
+          'echo ERROR: Could not delete the launch environment file, so the CLI was not started.',
+          'pause',
+          'exit /b 1',
+          '',
           ':end',
           'pause'
         ].join('\r\n')
@@ -916,6 +963,7 @@ export class CodeCliService extends BaseService {
           logger.info(`Created temp bat file: ${batFilePath}`)
         } catch (error) {
           logger.error(`Failed to create bat file: ${error}`)
+          if (launchScript) this.removeLaunchScript(launchScript)
           throw new Error(`Failed to create launch script: ${error}`)
         }
 
@@ -991,7 +1039,8 @@ export class CodeCliService extends BaseService {
         // shadowing xdg-terminal-exec or x-terminal-emulator.
         // cd inside the launched command so the working directory is correct
         // on emulators that don't expose a --working-directory flag.
-        const innerCommand = `cd ${posixQuote(directory)} && clear && ${command}; exec bash`
+        launchScript = this.createLaunchScript(command)
+        const innerCommand = `cd ${posixQuote(directory)} && clear && . ${posixQuote(launchScript)}; exec bash`
 
         // Ordered candidates → launch-args builder. The first binary found on
         // PATH wins. Each builder returns the argv for the terminal binary; the
