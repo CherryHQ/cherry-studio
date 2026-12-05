@@ -1,6 +1,8 @@
+import type { RelayEndpoint } from '@cherrystudio/remote-protocol'
 import type { AgentSessionFollowupQueue } from '@shared/ai/agentSessionFollowups'
 import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
+import type { ComposerFollowupAcceptance, ComposerFollowupQueueSnapshot } from '@shared/ai/composerFollowups'
 import type { LocalAgentSessionOverrides } from '@shared/ai/localAgent'
 import type { AiUsageRecordListSortBy, AiUsageRecordSortOrder } from '@shared/data/api/schemas/aiUsageRecords'
 import type { JobProgress, JobSnapshot } from '@shared/data/api/schemas/jobs'
@@ -20,6 +22,13 @@ import type { StorageHealth } from '@shared/types/storageMonitor'
 
 import type { TopicStatusSnapshotEntry } from '../../ai/transport'
 import type * as CacheValueTypes from './cacheValueTypes'
+
+export type RemoteRelayState =
+  | { status: 'connected'; endpoint: RelayEndpoint }
+  | {
+      status: 'disabled' | 'connecting' | 'unavailable' | 'sign_in_required' | 'entitlement_required'
+      endpoint?: never
+    }
 
 /**
  * Cache Schema Definitions
@@ -340,6 +349,8 @@ export type SharedCacheSchema = {
   'agent.session.turn_origin.${sessionId}.${messageId}': CacheValueTypes.CacheAgentSessionTurnOrigin
   'message.context.compacting.${messageId}': boolean
   'topic.stream.statuses.${topicId}': TopicStatusSnapshotEntry | null
+  'composer.followups.${topicId}': ComposerFollowupQueueSnapshot
+  'composer.followup_acceptance.${itemId}': ComposerFollowupAcceptance | null
   'topic.stream.last_seen_completion.${topicId}': number | null
   'feature.openclaw.gateway_owned': boolean
   'feature.openclaw.gateway_status': CacheValueTypes.OpenClawGatewayStatus
@@ -351,6 +362,7 @@ export type SharedCacheSchema = {
   'feature.api_gateway.running': boolean
   'feature.api_gateway.endpoint': { host: string; port: number } | null
   'feature.remote_access.discovery_status': 'inactive' | 'starting' | 'available' | 'unavailable'
+  'feature.remote_access.relay_status': RemoteRelayState
   'feature.api_gateway.lan_running': boolean
   // Main-owned, session-only local model status and download progress.
   'local_model.statuses': LocalModelStatusSnapshots
@@ -433,6 +445,8 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'agent.session.turn_origin.${sessionId}.${messageId}': null,
   'message.context.compacting.${messageId}': false,
   'topic.stream.statuses.${topicId}': null,
+  'composer.followups.${topicId}': { items: [], paused: false },
+  'composer.followup_acceptance.${itemId}': null,
   'topic.stream.last_seen_completion.${topicId}': null,
   'feature.openclaw.gateway_owned': false,
   'feature.openclaw.gateway_status': 'stopped',
@@ -443,6 +457,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'feature.api_gateway.running': false,
   'feature.api_gateway.endpoint': null,
   'feature.remote_access.discovery_status': 'inactive',
+  'feature.remote_access.relay_status': { status: 'disabled' },
   'feature.api_gateway.lan_running': false,
   'local_model.statuses': {},
   'selection.agent_capsules.${displayId}': [],

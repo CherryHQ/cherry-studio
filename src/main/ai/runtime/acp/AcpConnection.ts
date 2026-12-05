@@ -6,7 +6,12 @@ import path from 'node:path'
 
 import type { FinishReason } from 'ai'
 
-import { runtimeId, type OperationResult, type RuntimeCommandInvocation } from '@cherrystudio/agent-runtime'
+import {
+  runtimeId,
+  type OperationResult,
+  type RuntimeCommand,
+  type RuntimeCommandInvocation
+} from '@cherrystudio/agent-runtime'
 import {
   acpEffortOption,
   acpHostError,
@@ -24,6 +29,7 @@ import {
   type AcpPromptCapabilities,
   type AcpSessionConfiguration
 } from '@cherrystudio/agent-runtime-acp/v1'
+import { dshModelAddress } from '@cherrystudio/agent-runtime-deepseek-harness-acp/cli'
 import {
   hasPermissionModeChoices,
   selectedPermissionMode,
@@ -34,10 +40,12 @@ import { t } from '@main/i18n'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { crossPlatformSpawn } from '@main/utils/processRunner'
 import { AgentSessionCostSnapshotSchema } from '@shared/ai/agentSessionCost'
+import { isAgentSkillName, parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import {
   ACP_HOST_PERMISSION_MODE_ID,
   ACP_NATIVE_PLAN_VALUE,
   getAcpHostPermissionModeSelection,
+  getLocalAgentPreset,
   getAcpLaunchBypassArgs,
   getAcpLaunchPermission,
   getAcpNativePlanModes,
@@ -54,6 +62,8 @@ import {
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import type { ToolTerminalDelta } from '@shared/ai/messageProjection'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
+import { DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
+import { MB } from '@shared/utils/constants'
 
 import {
   acquireLocalAgentBrowserLease,
@@ -64,7 +74,7 @@ import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeServic
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection } from '../LocalConnection'
-import { stopLocalAgentProcess } from '../stdioProcess'
+import { spawnLocalAgentStdio, stopLocalAgentProcess } from '../stdioProcess'
 import type {
   AgentRuntimeInput,
   AgentRuntimeReconcileResult,
@@ -85,7 +95,7 @@ import {
   recordAcpAlwaysAllowGrant,
   selectAutoAllowPermissionOption
 } from './acpPermissionPolicy'
-import { acpPreset, bindAcpHarness } from './acpPresets'
+import { acpPreset, bindAcpHarness, type AcpChatGateway, type RequestDecision } from './acpPresets'
 import { AcpProcess } from './AcpProcess'
 import { acpProtocolInfo } from './acpSessionInfo'
 import { buildStdioHttpMcpShimConfig } from './stdioHttpMcpShim'
@@ -101,6 +111,8 @@ const HOST_SCOPED_PERMISSION_OPTIONS: LocalPermissionOption[] = [
   { optionId: 'allow_session', decision: 'acceptForSession', label: 'allow_session', name: 'Allow for session' },
   { optionId: 'deny', decision: 'decline', label: 'deny', name: 'Deny' }
 ]
+const MAX_WHOLE_READ_BYTES = 5 * MB
+const MAX_PAGED_READ_BYTES = 50 * MB
 
 function selectedQuestionAnswer(input?: Record<string, unknown>): string | undefined {
   if (!input) return undefined
@@ -138,7 +150,8 @@ type Terminal = {
 }
 
 export class AcpConnection extends LocalConnection {
-  private gatewayLease?: { dispose: () => void | Promise<void> }
+  private gatewayLease?: AcpChatGateway
+  private authorizedGatewayModel?: string
   private browserLease?: LocalAgentBrowserLease
   private readonly process = new AcpProcess()
   private promptCapabilities: AcpPromptCapabilities = {}
@@ -147,34 +160,32 @@ export class AcpConnection extends LocalConnection {
   private session?: AcpThreadHandle<true>
   private shutdownRuntime?: () => Promise<void>
   private readonly terminals = new Map<string, Terminal>()
-  private readonly harness = bindAcpHarness(
-    this.config.presetId,
-    async (target, tool, toolInput, requestSignal, settle) => {
-      const turn = this.turnAbort.signal
-      if (
-        !this.active ||
-        target.sessionId !== this.session?.thread.id ||
-        this.session.acp.awaitingNativeTurn ||
-        turn.aborted ||
-        this.abort.signal.aborted ||
-        requestSignal.aborted
-      )
-        return settle({ approved: false }).reply
-      if (this.headless) return settle(this.denyUnattendedRequest()).reply
-      this.detachToolTerminals(target.toolCallId, this.toolInputs.get(target.toolCallId)?.content)
-      this.toolInputs.delete(target.toolCallId)
-      const input = { ...toolInput, responseMode: 'native-request' }
-      const answer = await this.approve(target.toolCallId, tool, input, requestSignal)
-      if (turn.aborted || this.abort.signal.aborted) return settle({ approved: false }).reply
-      if (requestSignal.aborted) {
-        this.result(target.toolCallId, acpHostError.cancelled().message, true)
-        return settle({ approved: false }).reply
-      }
-      const { reply, output } = settle(answer)
-      this.result(target.toolCallId, output)
-      return reply
+  private harness?: ReturnType<typeof bindAcpHarness>
+  private readonly decideRequest: RequestDecision = async (target, tool, toolInput, requestSignal, settle) => {
+    const turn = this.turnAbort.signal
+    if (
+      !this.active ||
+      target.sessionId !== this.session?.thread.id ||
+      this.session.acp.awaitingNativeTurn ||
+      turn.aborted ||
+      this.abort.signal.aborted ||
+      requestSignal.aborted
+    )
+      return settle({ approved: false }).reply
+    if (this.headless) return settle(this.denyUnattendedRequest()).reply
+    this.detachToolTerminals(target.toolCallId, this.toolInputs.get(target.toolCallId)?.content)
+    this.toolInputs.delete(target.toolCallId)
+    const input = { ...toolInput, responseMode: 'native-request' }
+    const answer = await this.approve(target.toolCallId, tool, input, requestSignal)
+    if (turn.aborted || this.abort.signal.aborted) return settle({ approved: false }).reply
+    if (requestSignal.aborted) {
+      this.result(target.toolCallId, acpHostError.cancelled().message, true)
+      return settle({ approved: false }).reply
     }
-  )
+    const { reply, output } = settle(answer)
+    this.result(target.toolCallId, output)
+    return reply
+  }
   private configChange?: Promise<void>
   private hostPermissionOverride?: AcpHostPermissionMode
   private linkedNativePlan?: NonNullable<ReturnType<typeof getAcpNativePlanModes>> & { active: boolean }
@@ -191,6 +202,12 @@ export class AcpConnection extends LocalConnection {
   private gatewayContextWindow?: number
   private resumeTokenPublished = false
   private launchConfigSignature: string | undefined
+  private pendingCommandCatalog?: Promise<RuntimeCommand[]>
+
+  override async getSupportedCommands() {
+    while (this.pendingCommandCatalog && !this.abort.signal.aborted) await this.pendingCommandCatalog
+    return super.getSupportedCommands()
+  }
 
   get threadInput(): AgentRuntimeInput | undefined {
     const steer = this.session?.acp.steer
@@ -200,7 +217,7 @@ export class AcpConnection extends LocalConnection {
       steer: {
         whenIdle: steer.whenIdle,
         submit: async ({ inputId, ...input }) => {
-          const content = await acpContent(input, this.promptCapabilities)
+          const content = await this.userPrompt(input)
           if (!this.active || turn.aborted || this.turnAbort.signal !== turn || this.closed)
             return {
               status: 'rejected',
@@ -280,8 +297,42 @@ export class AcpConnection extends LocalConnection {
   override async reconcile(target: { headless?: boolean } = {}): Promise<AgentRuntimeReconcileResult> {
     const base = await super.reconcile(target)
     if (base !== 'current') return base
-    const signature = acpPreset(this.config.presetId)?.chatConfigSignature?.(this.config)
-    return signature === this.launchConfigSignature ? 'current' : 'rebuild'
+    const preset = acpPreset(this.config.presetId)
+    const modelSwitch = this.gatewayLease?.modelSwitch
+    while (!this.closed) {
+      const signature = preset?.chatConfigSignature?.(this.config, !!modelSwitch)
+      if (signature !== this.launchConfigSignature) return 'rebuild'
+      if (!modelSwitch || this.active || this.session?.acp.awaitingNativeTurn) return 'current'
+      if (this.configChange) {
+        await this.configChange.catch(() => {})
+        continue
+      }
+      const next = modelSwitch.pending()
+      if (!next) return 'current'
+      const session = this.session
+      if (!session?.acp.model.models.some(({ id }) => id === next.id)) return 'rebuild'
+
+      this.configChange = session.acp
+        .selectModel(next.id)
+        .then((result) => {
+          requireAcpControl(result)
+          if (this.closed || !next.authorize()) throw new Error(t('code_cli.model.unsupported'))
+          this.authorizedGatewayModel = next.id
+          this.gatewayContextWindow = next.contextWindow
+        })
+        .catch((error: unknown) => {
+          void this.close().catch((closeError: unknown) =>
+            logger.warn('Failed to close ACP connection after model switch', { error: closeError })
+          )
+          throw error
+        })
+      try {
+        await this.configChange
+      } finally {
+        this.configChange = undefined
+      }
+    }
+    return 'rebuild'
   }
 
   async start(cwd: string, resume?: string, launchBypass = false, permissionMode?: AgentPermissionMode): Promise<this> {
@@ -298,7 +349,9 @@ export class AcpConnection extends LocalConnection {
     permissionMode?: AgentPermissionMode
   ): Promise<this> {
     this.launchBypass = !this.headless && launchBypass && !!getAcpLaunchBypassArgs(this.config)
-    this.launchConfigSignature = acpPreset(this.config.presetId)?.chatConfigSignature?.(this.config)
+    const preset = acpPreset(this.config.presetId)
+    const signature = preset?.chatConfigSignature?.(this.config)
+    const liveModelSignature = preset?.chatConfigSignature?.(this.config, true)
     const { launch, gateway, mode, contextWindow } = await prepareAcpChatLaunch(
       this.config,
       this.sessionId,
@@ -311,8 +364,67 @@ export class AcpConnection extends LocalConnection {
       this.abort.signal.throwIfAborted()
     }
     this.gatewayLease = gateway
-    this.gatewayContextWindow = contextWindow
+    this.authorizedGatewayModel = gateway?.modelSwitch && launch.nativeModel
+    this.launchConfigSignature = gateway?.modelSwitch ? liveModelSignature : signature
+    this.gatewayContextWindow = gateway?.modelSwitch?.contextWindow ?? contextWindow
     this.launchMode = mode
+    this.harness = bindAcpHarness(this.config.presetId, this.decideRequest, launch)
+    const declaration = getLocalAgentPreset(this.config.presetId)?.skillCommands
+    const readSkills =
+      declaration?.source === 'cli' && !this.headless && !this.config.executableOverride
+        ? acpPreset(this.config.presetId)?.readSkills
+        : undefined
+    const loadSkills =
+      readSkills &&
+      (() =>
+        readSkills({ ...launch, cwd }, spawnLocalAgentStdio, this.abort.signal).catch((error: unknown) => {
+          if (!this.abort.signal.aborted) {
+            logger.debug('Native Skill catalog unavailable', {
+              presetId: this.config.presetId,
+              error: error instanceof Error ? error.name : undefined
+            })
+          }
+          return []
+        }))
+    let readingSkills = loadSkills?.()
+    let receivedCommands = false
+    const publishSkillCatalog =
+      loadSkills &&
+      ((commands: RuntimeCommand[]) => {
+        receivedCommands = true
+        readingSkills ??= loadSkills()
+        const pending = readingSkills.then((skills) => {
+          const names = new Set(commands.map(({ name }) => name))
+          if (declaration?.source === 'cli' && declaration.invocation === 'skill-tool') {
+            return [
+              ...commands,
+              ...skills.flatMap(({ name, description }) =>
+                names.has(`skill:${name}`)
+                  ? []
+                  : [{ name: `skill:${name}`, description, argumentHint: '', skill: true as const }]
+              )
+            ]
+          }
+          return commands.map((command) =>
+            !names.has(`skill:${command.name}`) &&
+            skills.some(
+              ({ name, description, descriptionPrefix }) =>
+                name === command.name &&
+                (descriptionPrefix ? command.description.startsWith(description) : description === command.description)
+            )
+              ? { ...command, skill: true as const }
+              : command
+          )
+        })
+        this.pendingCommandCatalog = pending
+        void pending.then((catalog) => {
+          if (this.pendingCommandCatalog !== pending) return
+          this.pendingCommandCatalog = undefined
+          readingSkills = undefined
+          if (!this.abort.signal.aborted) this.publishCommands(catalog)
+        })
+      })
+    const events = publishSkillCatalog ? { ...this.liveEvents, commands: publishSkillCatalog } : this.liveEvents
     const client = await this.process.open(
       this.config,
       launch,
@@ -331,7 +443,7 @@ export class AcpConnection extends LocalConnection {
               }
             : undefined,
           callbacks: this.hostCallbacks(cwd, launch.env),
-          events: this.liveEvents,
+          events,
           harness: this.harness
         }),
       (error) => {
@@ -369,6 +481,13 @@ export class AcpConnection extends LocalConnection {
     const mcpServers = this.buildBrowserMcpServers(response.agentCapabilities?.mcpCapabilities?.http === true)
     const configure = async (session: AcpThreadHandle<true>) => {
       const selection = acpModelSelection(this.config, launch)
+      if (
+        this.authorizedGatewayModel &&
+        selection.model &&
+        dshModelAddress(selection.model, DEEPSEEK_HARNESS_GATEWAY_ROUTE)
+      ) {
+        selection.model = this.authorizedGatewayModel
+      }
       const boundGateway = !!this.config.sourceModelId || !!this.gatewayLease
       if (!selection.model || (resume && !boundGateway && session.acp.model.activeModel?.id)) return
       const model = boundGateway
@@ -389,12 +508,16 @@ export class AcpConnection extends LocalConnection {
           failure instanceof Error &&
           'code' in failure &&
           (failure.code === -32601 ||
-            (failure.code !== -32000 && /\b(?:session (?:was )?not found|unknown session)\b/i.test(failure.message)))
+            failure.code === -32002 ||
+            this.harness?.isMissingSessionError?.({ code: failure.code, message: failure.message }, resume) ||
+            (failure.code !== -32000 && isMissingAcpSessionMessage(failure.message, resume)))
         )
           throw new LocalAgentSessionRestoreError(failure.message)
         throw error
       })
     } else await agent.create({ cwd, mcpServers }, configure)
+    if (!receivedCommands && declaration?.source === 'cli' && declaration.invocation === 'skill-tool')
+      publishSkillCatalog?.([])
     if (this.launchBypass && selectedPermissionMode(this.localSessionInfo.mode) === 'plan') {
       const nativePlan = getAcpNativePlanModes(this.localSessionInfo.mode)
       if (!nativePlan) throw new Error('Could not exit Plan for the launch permission')
@@ -565,9 +688,19 @@ export class AcpConnection extends LocalConnection {
       },
       readTextFile: async (params, { signal }) => {
         this.requireSession(params.sessionId)
-        const readPath = this.headless ? path.resolve(cwd, params.path) : params.path
+        const readPath = path.resolve(cwd, params.path)
         if (this.headless && !isPathWithinWorkspace(readPath, cwd)) {
           throw acpHostError.invalidRequest(this.denyUnattendedRequest().reason)
+        }
+        // Agents may write back what they read, so an oversized read must fail, never truncate.
+        const { size } = await fs.stat(readPath)
+        if (!params.limit && size > MAX_WHOLE_READ_BYTES) {
+          throw acpHostError.invalidRequest(
+            `File is ${size} bytes, above the ${MAX_WHOLE_READ_BYTES}-byte whole-file read limit; pass line and limit to read it in parts`
+          )
+        }
+        if (size > MAX_PAGED_READ_BYTES) {
+          throw acpHostError.invalidRequest(`File is ${size} bytes, above the ${MAX_PAGED_READ_BYTES}-byte read limit`)
         }
         const content = await fs.readFile(readPath, { encoding: 'utf8', signal }).catch((error) => {
           if (signal.aborted) throw acpHostError.cancelled()
@@ -588,13 +721,14 @@ export class AcpConnection extends LocalConnection {
         if (!this.active) throw acpHostError.invalidRequest('Inactive ACP session')
         const id = randomUUID()
         const signal = AbortSignal.any([this.turnAbort.signal, requestSignal])
+        const targetPath = path.resolve(cwd, params.path)
         const grant = this.approvedWrites.findIndex(
-          (write) => write.path === path.resolve(cwd, params.path) && write.content === params.content
+          (write) => write.path === targetPath && write.content === params.content
         )
         if (grant >= 0) this.approvedWrites.splice(grant, 1)
         const decision = evaluateAcpClientWrite({
           mode: this.hostPermissionMode,
-          targetPath: params.path,
+          targetPath,
           cwd,
           hasExactApprovedWrite: grant >= 0,
           grants: this.permissionGrants
@@ -606,7 +740,7 @@ export class AcpConnection extends LocalConnection {
               id,
               'ACP: Write',
               {
-                path: params.path,
+                path: targetPath,
                 content: params.content,
                 localPermissionOptions: HOST_SCOPED_PERMISSION_OPTIONS
               },
@@ -618,8 +752,8 @@ export class AcpConnection extends LocalConnection {
             }
           }
           if (signal.aborted) throw acpHostError.cancelled()
-          await fs.writeFile(params.path, params.content, { signal })
-          if (needsPrompt) this.result(id, { path: params.path })
+          await fs.writeFile(targetPath, params.content, { signal })
+          if (needsPrompt) this.result(id, { path: targetPath })
           return {}
         } catch (error) {
           if (needsPrompt) this.result(id, String(error), true)
@@ -790,6 +924,13 @@ export class AcpConnection extends LocalConnection {
   async selectModel(modelId: string) {
     if (this.headless || !this.session || this.closed || this.active || this.configChange)
       throw new Error('ACP session is unavailable or busy')
+    if (
+      this.authorizedGatewayModel &&
+      modelId !== this.authorizedGatewayModel &&
+      dshModelAddress(modelId, DEEPSEEK_HARNESS_GATEWAY_ROUTE)
+    ) {
+      throw new Error(t('code_cli.model.unsupported'))
+    }
     this.configChange = this.session.acp.selectModel(modelId).then(requireAcpControl)
     try {
       await this.configChange
@@ -1102,7 +1243,16 @@ export class AcpConnection extends LocalConnection {
       }
       return true
     },
-    compaction: (event) => this.events.push(event),
+    compaction: (event) => {
+      if (event.type === 'compaction-complete' && event.compacted) {
+        // A silent slash command gets a history owner once it has a confirmed marker to publish.
+        this.openCommandReply()
+        this.events.push({
+          type: 'compaction-complete',
+          anchor: { phase: 'agent-session', status: 'done', ...(event.summary && { summary: event.summary }) }
+        })
+      } else this.events.push(event)
+    },
     notice: (notice) => this.events.push({ type: 'notice', notice }),
     title: (title) => {
       if (!isLocalAgentPlaceholderTitle(title, () => this.config.presetId))
@@ -1273,8 +1423,37 @@ export class AcpConnection extends LocalConnection {
     }
   }
 
+  private async userPrompt(input: AgentRuntimeUserInput) {
+    const declaration = getLocalAgentPreset(this.config.presetId)?.skillCommands
+    const { message } = input
+    const parts = message.data.parts
+    if (declaration?.source === 'cli' && declaration.invocation === 'skill-tool' && !message.delivery && parts) {
+      const first = parts.find((part) => part.type === 'text')
+      const invocation = first && parseAgentSlashCommand(first.text)
+      if (invocation && isAgentSkillName(invocation.name)) {
+        const commands = await this.getSupportedCommands()
+        if (commands?.some(({ name, skill }) => skill && name === invocation.name)) {
+          const id = invocation.name.slice('skill:'.length)
+          const instruction = `Load the skill named "${id}" using the skill tool and follow its instructions.`
+          const text = [instruction, invocation.args].filter(Boolean).join('\n\n')
+          return acpContent(
+            {
+              ...input,
+              message: {
+                ...message,
+                data: { ...message.data, parts: parts.map((part) => (part === first ? { ...first, text } : part)) }
+              }
+            },
+            this.promptCapabilities
+          )
+        }
+      }
+    }
+    return acpContent(input, this.promptCapabilities)
+  }
+
   async send(input: AgentRuntimeUserInput) {
-    const prompt = await acpContent(input, this.promptCapabilities)
+    const prompt = await this.userPrompt(input)
     await this.runPrompt({ inputId: runtimeId(input.message.id), content: prompt }, input)
   }
 
@@ -1308,6 +1487,7 @@ export class AcpConnection extends LocalConnection {
 
   private async runPrompt(draft: AcpInputDraft | RuntimeCommandInvocation, input: string | AgentRuntimeUserInput) {
     await this.configChange?.catch(() => {})
+    while (this.configChange) await this.configChange.catch(() => {})
     this.begin(input)
     this.planPart = undefined
     this.planId = undefined
@@ -1434,4 +1614,19 @@ export class AcpConnection extends LocalConnection {
       this.terminals.clear()
     }
   }
+}
+
+function isMissingAcpSessionMessage(message: string, sessionId: string): boolean {
+  if (
+    /\b(?:session (?:was )?not found|unknown session|no such session|session (?:does not|doesn't) exist|session (?:has )?expired)\b/i.test(
+      message
+    )
+  )
+    return true
+  if (!message.includes(sessionId)) return false
+  const escapedId = sessionId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(
+    `\\bsession\\s+["'\`]?${escapedId}["'\`]?\\s+(?:(?:was|is)\\s+)?(?:not found|unknown|missing|expired|(?:does not|doesn't) exist)\\b`,
+    'i'
+  ).test(message)
 }

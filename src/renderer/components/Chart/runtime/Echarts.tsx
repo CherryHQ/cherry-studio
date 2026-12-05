@@ -6,13 +6,14 @@ import { useEffect, useRef } from 'react'
 
 import { cn } from '@renderer/utils/style'
 
-import type { ChartClickParams } from '../types'
+import type { CartesianChartProps, ChartClickParams } from '../types'
 
 echarts.use([AriaComponent, CanvasRenderer])
 
 interface EchartsProps {
   ariaLabel: string
   className?: string
+  hoverLegendSeries?: CartesianChartProps['series']
   loading: boolean | undefined
   loadingColor: string
   loadingLabel: string | undefined
@@ -26,6 +27,7 @@ interface EchartsProps {
 export function Echarts({
   ariaLabel,
   className,
+  hoverLegendSeries,
   loading = false,
   loadingColor,
   loadingLabel,
@@ -117,6 +119,35 @@ export function Echarts({
     appliedOptionRef.current = { option: nextOption, settings }
     instanceRef.current?.setOption(nextOption, settings)
   }, [ariaLabel, loading, option])
+
+  useEffect(() => {
+    const instance = instanceRef.current
+    if (!instance || loading || !hoverLegendSeries || hoverLegendSeries.length < 2) return
+
+    let hoveredIndex: number | undefined
+    const handleAxisPointer = (event: unknown) => {
+      if (!event || typeof event !== 'object' || !('axesInfo' in event) || !Array.isArray(event.axesInfo)) return
+      const value: unknown = event.axesInfo[0]?.value
+      const index = typeof value === 'number' ? value : undefined
+      if (index === hoveredIndex) return
+      hoveredIndex = index
+      const data =
+        index === undefined
+          ? null
+          : [...hoverLegendSeries]
+              .sort((a, b) => (b.values[index] ?? 0) - (a.values[index] ?? 0))
+              .map((series) => series.name)
+      instance.setOption({ legend: { data } }, { silent: true })
+    }
+    instance.on('updateaxispointer', handleAxisPointer)
+    return () => {
+      if (instanceRef.current !== instance) return
+      instance.off('updateaxispointer', handleAxisPointer)
+      if (hoveredIndex !== undefined) {
+        instance.setOption({ legend: { data: null } }, { silent: true })
+      }
+    }
+  }, [hoverLegendSeries, loading])
 
   useEffect(() => {
     if (loading) {

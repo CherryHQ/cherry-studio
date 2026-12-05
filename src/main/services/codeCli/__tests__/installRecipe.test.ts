@@ -29,6 +29,7 @@ describe('system agent install recipes', () => {
     })
   })
   it.each([
+    ['atomcode', '@atomgit.com/atomcode'],
     ['codebuddy-code', '@tencent-ai/codebuddy-code'],
     ['command-code', 'command-code'],
     ['deepagents', 'deepagents-acp'],
