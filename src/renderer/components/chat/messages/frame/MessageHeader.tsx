@@ -260,7 +260,7 @@ const MessageHeader: FC<Props> = memo(
                   message.stats !== undefined && (
                     <>
                       |
-                      <MessageTokens message={message} />
+                      <MessageTokens message={message} variant="header" />
                     </>
                   )}
               </div>

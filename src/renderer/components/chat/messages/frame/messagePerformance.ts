@@ -133,11 +133,6 @@ function buildRuntimeViewModel(
       : undefined
   const totalDurationMs =
     runtime.completedAt !== undefined ? Math.max(0, runtime.completedAt - runtime.startedAt) : undefined
-  const outputTokens = getMessageTokenUsage(stats).outputTokens
-  const endToEndTokensPerSecond =
-    totalDurationMs !== undefined && totalDurationMs > 0 && outputTokens !== undefined && outputTokens > 0
-      ? outputTokens / (totalDurationMs / 1000)
-      : undefined
   const measuredIntervals = [...modelIntervals, ...runtimeIntervals]
 
   return {
@@ -146,7 +141,7 @@ function buildRuntimeViewModel(
     totalDurationMs,
     ...(timeFirstTokenMs !== undefined ? { timeFirstTokenMs } : {}),
     modelTokensPerSecond,
-    endToEndTokensPerSecond,
+    endToEndTokensPerSecond: getMessageEndToEndTokensPerSecond(stats),
     intervals: [...measuredIntervals, ...complementIntervals(runtime.startedAt, rangeEnd, measuredIntervals)]
   }
 }
@@ -164,8 +159,6 @@ function buildLegacyViewModel(stats: MessageStats): MessagePerformanceViewModel 
     outputTokens !== undefined && outputTokens > 0 && generationDuration > 0
       ? outputTokens / (generationDuration / 1000)
       : undefined
-  const endToEndTokensPerSecond =
-    outputTokens !== undefined && outputTokens > 0 ? outputTokens / (completion / 1000) : undefined
   const intervals: MessagePerformanceInterval[] = []
   if (waiting > 0) {
     intervals.push({
@@ -202,7 +195,7 @@ function buildLegacyViewModel(stats: MessageStats): MessagePerformanceViewModel 
     totalDurationMs: completion,
     ...(stats.timeFirstTokenMs !== undefined ? { timeFirstTokenMs: firstToken } : {}),
     modelTokensPerSecond,
-    endToEndTokensPerSecond,
+    endToEndTokensPerSecond: getMessageEndToEndTokensPerSecond(stats),
     intervals
   }
 }
@@ -213,6 +206,21 @@ export function buildMessagePerformanceViewModel(
   now = Date.now()
 ): MessagePerformanceViewModel {
   return stats.runtimeTiming ? buildRuntimeViewModel(stats, records, now) : buildLegacyViewModel(stats)
+}
+
+export function getMessageEndToEndTokensPerSecond(stats: MessageStats): number | undefined {
+  const { outputTokens, outputTokensComplete, requestCount, runtimeTiming } = stats
+  if (outputTokens === undefined || !Number.isFinite(outputTokens) || outputTokens <= 0) return undefined
+  const hasCompleteOutput = outputTokensComplete ?? (requestCount ?? 1) <= 1
+  if (stats.estimatedRequestCount || !hasCompleteOutput) return undefined
+
+  let durationMs = stats.timeCompletionMs
+  if (runtimeTiming) {
+    if (runtimeTiming.completedAt === undefined) return undefined
+    durationMs = runtimeTiming.completedAt - runtimeTiming.startedAt
+  }
+  if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs <= 0) return undefined
+  return outputTokens / (durationMs / 1000)
 }
 
 export function getMessageModelTokensPerSecond(stats: MessageStats): number | undefined {

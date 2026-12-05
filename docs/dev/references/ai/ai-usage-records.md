@@ -438,6 +438,12 @@ model TPS = SUM(measured output tokens) / SUM(measured generation duration)
 end-to-end throughput = whole-message output tokens / wall-clock message duration
 ```
 
+The assistant message footer shows end-to-end throughput when completion timing
+and a positive, exact output token total are available. Each invocation record
+must include its output count, including explicit zero counts. Older projections
+with multiple requests and no coverage information omit end-to-end throughput.
+The details card still shows known token counts and measured model TPS.
+
 Tool and approval time is excluded from model TPS and included in end-to-end
 throughput. Parallel intervals remain overlapping on the Model, Tool,
 Approval, and Other lanes; their percentages are never added as if they were

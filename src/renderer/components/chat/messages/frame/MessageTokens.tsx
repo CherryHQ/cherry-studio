@@ -7,11 +7,16 @@ import { useInfiniteFlatItems, useInfiniteQuery } from '@renderer/data/hooks/use
 
 import { useMessageListActions, useMessageListMeta } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
-import { getMessageModelTokensPerSecond, getMessageTokenUsage } from './messagePerformance'
+import {
+  getMessageEndToEndTokensPerSecond,
+  getMessageModelTokensPerSecond,
+  getMessageTokenUsage
+} from './messagePerformance'
 import MessageTokenDetailsCard from './MessageTokenDetailsCard'
 
 interface MessageTokensProps {
   message: MessageListItem
+  variant?: 'header' | 'footer'
 }
 
 function UserMessageTokens({ label, onLocate }: { label: string; onLocate: () => void }) {
@@ -134,7 +139,7 @@ function AssistantMessageTokens({
   )
 }
 
-const MessageTokens: FC<MessageTokensProps> = ({ message }) => {
+const MessageTokens: FC<MessageTokensProps> = ({ message, variant = 'footer' }) => {
   const { t, i18n } = useTranslation()
   const actions = useMessageListActions()
   const stats = message.stats
@@ -179,7 +184,8 @@ const MessageTokens: FC<MessageTokensProps> = ({ message }) => {
   }
 
   if (message.role === 'assistant') {
-    const tokensPerSecond = stats ? getMessageModelTokensPerSecond(stats) : undefined
+    const getThroughput = variant === 'header' ? getMessageModelTokensPerSecond : getMessageEndToEndTokensPerSecond
+    const tokensPerSecond = stats ? getThroughput(stats) : undefined
     const throughputLabel =
       tokensPerSecond === undefined
         ? undefined
