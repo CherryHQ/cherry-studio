@@ -104,6 +104,12 @@ export function isQuotaErrorMessage(message: string): boolean {
   return isQuotaExhaustionMessage(msg) || msg.includes('billing') || msg.includes('payment')
 }
 
+export function isInvalidInlineImageRequestError(message: string, status?: number): boolean {
+  return (
+    status !== 429 && /inlinedata.{0,80}not valid base64|image\/[a-z0-9.+-]+ inlinedata is not valid/i.test(message)
+  )
+}
+
 export function isMcpErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
 
@@ -259,7 +265,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   }
 
   // Invalid inline image payloads are request errors; only a real 429 may carry rate-limit wording.
-  if (status !== 429 && /inlinedata.{0,80}not valid base64|image\/[a-z0-9.+-]+ inlinedata is not valid/.test(msg)) {
+  if (isInvalidInlineImageRequestError(msg, status)) {
     return 'bad_request'
   }
 

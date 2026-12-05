@@ -9,6 +9,7 @@ import type { DiagnosisResult } from '@shared/data/types/uiParts'
 import {
   classifyErrorCategory,
   isGroqServiceTierPermissionErrorMessage,
+  isInvalidInlineImageRequestError,
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
@@ -16,6 +17,9 @@ import {
 } from '@shared/utils/errorCategory'
 
 const logger = loggerService.withContext('errorDiagnosis')
+
+const INVALID_INLINE_IMAGE_HINT =
+  'The provider rejected an invalid inline image because the data could not be decoded. Identify the malformed image as the cause and disregard the generic rate-limit wording.'
 
 // Diagnosis types live in the shared layer (persisted on data-error parts).
 // Re-exported so existing renderer importers keep compiling unchanged.
@@ -139,6 +143,10 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
   if (status === 403 || msg.includes('forbidden')) {
     const provider = errorInfo.provider || context?.providerId || 'the provider'
     return `## Context\n${provider} refused this request with HTTP 403. The API key was NOT rejected as invalid, so this is usually an account plan, key permission, or resource-access restriction rather than a wrong key. Read the provider's own error text in the error data before concluding. DO NOT tell the user their API key is invalid or suggest regenerating it unless the provider's error text says so.\n`
+  }
+
+  if (isInvalidInlineImageRequestError(msg, status)) {
+    return `## Context\n${INVALID_INLINE_IMAGE_HINT} Suggest removing the image or attaching a valid copy.\n`
   }
 
   if (status === 429 || msg.includes('rate_limit') || msg.includes('rate limit') || msg.includes('too many requests')) {
@@ -363,5 +371,10 @@ export async function classifyErrorByAI(error: SerializedError, language: string
   const prompt = `You are an error diagnosis assistant for Cherry Studio. Summarize this error in one sentence (max 30 words) in ${language}. Return ONLY the summary text, no JSON, no markdown, no quotes.`
   const content = `Error: ${error.name}: ${error.message}`
 
-  return generateDiagnosis(prompt, content)
+  const status = Number(error.statusCode ?? error.status) || undefined
+  const system = isInvalidInlineImageRequestError(error.message ?? '', status)
+    ? `${prompt} ${INVALID_INLINE_IMAGE_HINT}`
+    : prompt
+
+  return generateDiagnosis(system, content)
 }
