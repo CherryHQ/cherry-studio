@@ -229,6 +229,19 @@ export function bindDesktopUpdates(
         }
         return
       }
+      case 'compaction_summary_chunk': {
+        const { compactionId, content } = update
+        let entry = compactions.get(compactionId)
+        if (!entry) {
+          entry = { active: true, summary: '' }
+          compactions.set(compactionId, entry)
+          if (++activeCompactions === 1 && !compacting) events?.compaction({ type: 'compaction-start' })
+        }
+        if (!entry.active) return
+        const chunk = compactionBlockText(content)
+        if (chunk) entry.summary += chunk
+        return
+      }
       case 'session_info_update':
         if (update.title !== undefined || update.updatedAt !== undefined) {
           events?.sessionInfo?.({

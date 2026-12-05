@@ -344,6 +344,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             agentCapabilities: {
               loadSession: scenario !== 'no-resume' && scenario !== 'resume-only',
               ...(scenario === 'acp-http-mcp' ? { mcpCapabilities: { http: true } } : {}),
+              ...(scenario === 'auth-logout' ? { auth: { logout: {} } } : {}),
               ...(scenario.startsWith('resume') || scenario.startsWith('close')
                 ? {
                     sessionCapabilities: {
@@ -364,6 +365,14 @@ createInterface({ input: process.stdin }).on('line', (line) => {
                     id: 'oauth-personal',
                     name: 'Google',
                     ...(scenario === 'auth-terminal' ? { type: 'terminal', args: ['--login'] } : {}),
+                    ...(scenario === 'auth-terminal-metadata'
+                      ? {
+                          type: 'terminal',
+                          description: 'Authenticate via interactive terminal',
+                          args: ['auth', '--sso'],
+                          env: { ACP_ENV: 'prod' }
+                        }
+                      : {}),
                     ...(scenario === 'auth-legacy-terminal'
                       ? { _meta: { 'terminal-auth': { command: 'fixture' } } }
                       : {})
@@ -373,6 +382,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           }
         : { userAgent: 'fixture' }
     )
+  } else if (method === 'logout') {
+    reply(id, {})
   } else if (method === 'authenticate') {
     if (scenario === 'auth-pending') return
     if (scenario === 'auth-rejected' || scenario === 'auth-secret') {
@@ -1566,6 +1577,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       if (scenario === 'compaction-cancel') return
       if (scenario === 'compaction-failed') compact('first', 'failed', { error: 'Summary failed' })
       if (scenario === 'compaction-completed') compact('first', 'completed')
+      if (scenario === 'compaction-summary') {
+        update({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'first',
+          content: { type: 'text', text: 'First chunk. ' }
+        })
+        update({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'first',
+          content: { type: 'text', text: 'Second chunk.' }
+        })
+        compact('first', 'completed')
+      }
     }
     if (scenario === 'session-cost') {
       for (const cost of [
@@ -1764,6 +1788,27 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (scenario === 'crash') process.exit(7)
     if (scenario === 'cancel') return
+    if (scenario.startsWith('elicitation-url-')) {
+      const elicitationId = scenario
+      const url = scenario === 'elicitation-url-unsafe' ? 'javascript:alert(1)' : 'https://example.com/oauth'
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'url',
+          sessionId: 'native-session',
+          elicitationId,
+          url,
+          message: 'Authorize browser access'
+        }
+      })
+      if (scenario === 'elicitation-url-complete') {
+        setTimeout(() => {
+          emit({ method: 'elicitation/complete', params: { elicitationId } })
+        }, 30)
+      }
+      return
+    }
     if (scenario.startsWith('elicitation')) {
       emit({
         id: 'elicitation',

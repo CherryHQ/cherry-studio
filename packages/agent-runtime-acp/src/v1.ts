@@ -47,6 +47,7 @@ export type {
   AcpSessionConfiguration,
   AcpSessionState,
   AcpThreadHandle,
-  AcpTransportLease
+  AcpTransportLease,
+  AcpUrlElicitationParams
 } from './types'
 export type { AcpTurnUsage } from './usage'
