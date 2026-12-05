@@ -8,6 +8,7 @@ import { useLocalAgentVersion } from '@renderer/hooks/agent/useLocalAgentVersion
 import { ipcApi } from '@renderer/ipc'
 import { loggerService } from '@renderer/services/LoggerService'
 import { formatErrorMessage } from '@renderer/utils/error'
+import type { LocalAgentInstallResult } from '@shared/ai/localAgent'
 
 const installErrorKeys = {
   registry: 'local_agents.install_error.registry',
@@ -18,6 +19,27 @@ const installErrorKeys = {
   not_detected: 'local_agents.install_error.not_detected',
   stopping: 'local_agents.install_error.stopping'
 } as const
+
+type InstallFailure = Extract<LocalAgentInstallResult, { ok: false }>
+
+function installErrorDetail(
+  failure: InstallFailure,
+  t: (key: string, options?: Record<string, string>) => string
+): string | undefined {
+  if (failure.reason === 'missing_runtime') {
+    const params = { manager: failure.manager ?? '', package: failure.package ?? '' }
+    if (failure.manager === 'uv') return t('local_agents.install_error.missing_runtime_detail_uv', params)
+    if (failure.manager === 'npm') return t('local_agents.install_error.missing_runtime_detail_npm', params)
+    return undefined
+  }
+  if (failure.reason === 'managed_runtime') {
+    const params = { manager: failure.manager ?? '', package: failure.package ?? '' }
+    const target = [failure.toolDir, failure.binDir].filter(Boolean).join(', ')
+    if (target) return t('local_agents.install_error.managed_runtime_target_detail', { ...params, target })
+    return t('local_agents.install_error.managed_runtime_detail', params)
+  }
+  return failure.detail
+}
 
 const logger = loggerService.withContext('AgentErrorUpgrade')
 
@@ -57,7 +79,7 @@ export function AgentErrorUpgrade({ agentId }: { agentId: string }) {
         ok: response.ok,
         message: response.ok
           ? t('code.upgrade_success')
-          : [t(installErrorKeys[response.reason], { manager: response.manager ?? '' }), response.detail]
+          : [t(installErrorKeys[response.reason], { manager: response.manager ?? '' }), installErrorDetail(response, t)]
               .filter(Boolean)
               .join('\n')
       })

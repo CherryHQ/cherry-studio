@@ -790,36 +790,37 @@ export class LocalAgentInstallService extends BaseService {
     env: Record<string, string>
   ): Promise<LocalAgentInstallResult | undefined> {
     const command = await findExecutableInEnv(recipe.manager, { env })
+    // Missing/managed prerequisites return structured context for the
+    // localized error flow; `detail` stays reserved for raw installer output.
     if (!command)
       return {
         ok: false,
         reason: 'missing_runtime',
         manager: recipe.manager,
-        detail:
-          `No system ${recipe.manager} found on PATH. ` +
-          `Code CLI installs require a system ${recipe.manager}; Cherry's managed toolchain (node-provided ${recipe.manager}) cannot be used here. ` +
-          `Install Node.js system-wide so ${recipe.manager} is on PATH and retry, or install ${recipe.package} manually and set the executable path in Advanced settings.`
+        package: recipe.package
       }
     if (await this.isManagedPath(command))
       return {
         ok: false,
         reason: 'managed_runtime',
         manager: recipe.manager,
-        detail:
-          `The detected ${recipe.manager} resolves into Cherry's managed environment. ` +
-          `Configure a system install environment with a global prefix outside Cherry's managed directories and retry, or install ${recipe.package} manually and set the executable path in Advanced settings.`
+        package: recipe.package
       }
     // Refuse redirects into Cherry's managed environment, including package-manager config.
     const target = await this.run(command, recipe.manager === 'npm' ? ['prefix', '--global'] : ['tool', 'dir'], env)
     const binTarget = recipe.manager === 'uv' ? await this.run(command, ['tool', 'dir', '--bin'], env) : target
-    if ((await this.isManagedPath(target.trim())) || (await this.isManagedPath(binTarget.trim())))
+    const toolDir = target.trim()
+    const binDir = binTarget.trim()
+    const toolManaged = await this.isManagedPath(toolDir)
+    const binManaged = binDir !== toolDir ? await this.isManagedPath(binDir) : false
+    if (toolManaged || binManaged)
       return {
         ok: false,
         reason: 'managed_runtime',
         manager: recipe.manager,
-        detail:
-          `The ${recipe.manager} global install target resolves into Cherry's managed environment. ` +
-          `Configure a system install environment with a global prefix outside Cherry's managed directories and retry, or install ${recipe.package} manually and set the executable path in Advanced settings.`
+        package: recipe.package,
+        ...(toolManaged ? { toolDir } : {}),
+        ...(binManaged ? { binDir } : {})
       }
     logger.info('Installing local agent in system environment', {
       manager: recipe.manager,

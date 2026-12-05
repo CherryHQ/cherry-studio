@@ -1960,40 +1960,61 @@ export class BinaryManager extends BaseService {
     // npm/npx ship inside node without their own `mise ls` entry. Adopt a
     // runnable provider target without requiring an independent install, and
     // otherwise ensure the provider runtime instead of `mise use npm` (#26505).
+    // A provider-backed alias carries no independent version: an explicit
+    // version request cannot be adopted or applied, so reject actionably
+    // before mutating node. An independently installed entry (direct `mise ls`
+    // hit) keeps the normal versioned install path below.
     const providerSpec = providerSpecForTool(definition.tool)
     if (providerSpec) {
-      const runnable = await this.resolveRunnableShim(definition.name, definition.tool)
-      if (runnable) {
+      const requestedAliasVersion = targetVersion ?? definition.requestedVersion
+      if (requestedAliasVersion) {
+        let hasDirectEntry = false
         try {
-          const { stdout } = await this.runMise(['ls', '--json', providerSpec])
-          const providerEntries = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>).flat()
-          const providerActive = providerEntries.find((entry) => entry.active)
-          if (providerActive && (await this.isWithinInstall(providerActive, runnable.canonical))) {
-            if (!(targetVersion ?? definition.requestedVersion)) return
-          }
+          const { stdout } = await this.runMise(['ls', '--json', definition.tool])
+          hasDirectEntry = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>).flat().length > 0
         } catch {
-          // Fall through to provider install when the provider query fails.
+          hasDirectEntry = false
         }
+        if (!hasDirectEntry) {
+          const aliasBase = nodeProvidedBase(definition.tool) ?? definition.tool
+          throw new Error(
+            `Cannot satisfy ${definition.name}@${requestedAliasVersion}: ${aliasBase} is provided by the active Node install and cannot be versioned independently. Omit the version target (requestedVersion in cli_install) to use the Node-provided copy, or version the Node provider instead.`
+          )
+        }
+      } else {
+        const runnable = await this.resolveRunnableShim(definition.name, definition.tool)
+        if (runnable) {
+          try {
+            const { stdout } = await this.runMise(['ls', '--json', providerSpec])
+            const providerEntries = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>).flat()
+            const providerActive = providerEntries.find((entry) => entry.active)
+            if (providerActive && (await this.isWithinInstall(providerActive, runnable.canonical))) {
+              return
+            }
+          } catch {
+            // Fall through to provider install when the provider query fails.
+          }
+        }
+        const backend = definition.tool.split(':')[0]
+        const defaultRuntime = RUNTIME_DEPS[backend] ?? (`${providerSpec}@22` as `${RuntimeInterpreter}@${string}`)
+        const pinned = definitions.find((entry) => {
+          const runtimeTool = entry.tool.startsWith('core:') ? entry.tool.slice('core:'.length) : entry.tool
+          return isRuntimeDependency(entry.tool) && runtimeTool.split('@')[0] === providerSpec
+        })
+        let runtime: string = defaultRuntime
+        if (pinned) {
+          const runtimeTool = pinned.tool.replace(/@[^@]+$/, '')
+          const runtimeVersion =
+            pinned.requestedVersion ?? (await this.getInstalledVersion(runtimeTool).catch(() => undefined))
+          runtime = runtimeVersion ? `${runtimeTool}@${runtimeVersion}` : runtimeTool
+        }
+        await this.runMise(['use', '-g', '--pin', runtime], { timeoutMs: MISE_INSTALL_TIMEOUT_MS })
+        await this.runMise(['reshim'])
+        if (!(await this.isRecipeRunnable(definition.name, definition.tool))) {
+          throw new Error(`Tool installed but not runnable: ${definition.name}`)
+        }
+        return
       }
-      const backend = definition.tool.split(':')[0]
-      const defaultRuntime = RUNTIME_DEPS[backend] ?? (`${providerSpec}@22` as `${RuntimeInterpreter}@${string}`)
-      const pinned = definitions.find((entry) => {
-        const runtimeTool = entry.tool.startsWith('core:') ? entry.tool.slice('core:'.length) : entry.tool
-        return isRuntimeDependency(entry.tool) && runtimeTool.split('@')[0] === providerSpec
-      })
-      let runtime: string = defaultRuntime
-      if (pinned) {
-        const runtimeTool = pinned.tool.replace(/@[^@]+$/, '')
-        const runtimeVersion =
-          pinned.requestedVersion ?? (await this.getInstalledVersion(runtimeTool).catch(() => undefined))
-        runtime = runtimeVersion ? `${runtimeTool}@${runtimeVersion}` : runtimeTool
-      }
-      await this.runMise(['use', '-g', '--pin', runtime], { timeoutMs: MISE_INSTALL_TIMEOUT_MS })
-      await this.runMise(['reshim'])
-      if (!(await this.isRecipeRunnable(definition.name, definition.tool))) {
-        throw new Error(`Tool installed but not runnable: ${definition.name}`)
-      }
-      return
     }
     const isRuntime = isRuntimeDependency(definition.tool)
     // Adoption stays deliberately looser than the post-install gate: it only asks
@@ -2411,11 +2432,14 @@ export class BinaryManager extends BaseService {
     const snapshots = await this.getToolSnapshots(names)
     // Only an exactly-applied recipe has a meaningful managed "latest": bundled /
     // system-only, absent, broken, conflict, and unknown are all excluded.
-    // npm/npx provided by node have no independent version to compare (their
-    // snapshot carries no version); exclude them from latest queries.
-    const applied = names.filter(
-      (name) => snapshots[name]?.application?.status === 'applied' && !providerSpecForTool(candidates.get(name)!.tool)
-    )
+    // A provider-backed npm/npx snapshot carries no version to compare, so it
+    // is excluded; a directly installed entry keeps its lookup.
+    const applied = names.filter((name) => {
+      const snapshot = snapshots[name]
+      if (snapshot?.application?.status !== 'applied') return false
+      if (providerSpecForTool(candidates.get(name)!.tool) && snapshot.application.version === undefined) return false
+      return true
+    })
 
     let cursor = 0
     const workers = Array.from({ length: Math.min(LATEST_VERSIONS_CONCURRENCY, applied.length) }, async () => {
