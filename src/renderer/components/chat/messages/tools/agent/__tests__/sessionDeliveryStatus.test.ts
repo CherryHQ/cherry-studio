@@ -41,4 +41,14 @@ describe('shouldPollSessionDelivery', () => {
       })
     ).toBe(true)
   })
+
+  it('stops polling legacy interruptions without pre-admission proof', () => {
+    expect(shouldPollSessionDelivery({ status: 'failed', error: { code: 'TARGET_SESSION_DELETED' } })).toBe(false)
+    expect(shouldPollSessionDelivery({ status: 'failed', error: { code: 'TARGET_AGENT_DELETED' } })).toBe(false)
+  })
+
+  it('keeps polling legacy failures whose code can only predate admission', () => {
+    expect(shouldPollSessionDelivery({ status: 'failed', error: { code: 'TARGET_UNAVAILABLE' } })).toBe(true)
+    expect(shouldPollSessionDelivery({ status: 'failed', error: null })).toBe(true)
+  })
 })

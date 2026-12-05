@@ -187,4 +187,51 @@ describe('AgentSessionDeliveryFailureNotice', () => {
     expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
     expect(ipcApi.request).not.toHaveBeenCalled()
   })
+
+  it('hides retry for a legacy interruption without pre-admission proof', () => {
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'a', sessionId: 'session-a' },
+          receiver: { agentId: 'b', sessionId: 'session-b' },
+          replyPolicy: 'none',
+          sourceMessageId: null,
+          outcome: 'interrupted',
+          error: { code: 'TARGET_SESSION_DELETED', message: 'target deleted' },
+          statusAt: new Date().toISOString(),
+          status: 'failed',
+          inReplyTo: null,
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
+    expect(ipcApi.request).not.toHaveBeenCalled()
+  })
+
+  it('still offers retry for a legacy failure whose code can only predate admission', () => {
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'a', sessionId: 'session-a' },
+          receiver: { agentId: 'b', sessionId: 'session-b' },
+          replyPolicy: 'none',
+          sourceMessageId: null,
+          outcome: 'failed',
+          error: { code: 'TARGET_UNAVAILABLE', message: 'raw' },
+          statusAt: new Date().toISOString(),
+          status: 'failed',
+          inReplyTo: null,
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'agent.session_delivery.retry' })).toBeInTheDocument()
+  })
 })

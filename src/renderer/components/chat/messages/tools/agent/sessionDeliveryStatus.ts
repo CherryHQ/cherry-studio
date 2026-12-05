@@ -1,6 +1,10 @@
 import type { TFunction } from 'i18next'
 
-import { isDeliveryErrorRetryable, type AgentSessionDeliveryStatus } from '@shared/ai/agentSessionDelivery'
+import {
+  hasPreAdmissionFailureProof,
+  isDeliveryErrorRetryable,
+  type AgentSessionDeliveryStatus
+} from '@shared/ai/agentSessionDelivery'
 
 const DELIVERY_STATUS_LABEL_KEYS = {
   accepted: 'agent.session_delivery.status.accepted',
@@ -48,7 +52,8 @@ export function shouldPollSessionDelivery(
   if (!status) return true
   if (status === 'consumed') return false
   if (status === 'failed' && !isDeliveryErrorRetryable(delivery?.error?.code ?? null)) return false
-  // A failure recorded after admission can never flip back via retry.
-  if (status === 'failed' && delivery?.admittedBeforeFailure) return false
+  // A failure recorded after admission can never flip back via retry, nor can a
+  // legacy interruption without pre-admission proof.
+  if (status === 'failed' && !hasPreAdmissionFailureProof(delivery)) return false
   return true
 }
