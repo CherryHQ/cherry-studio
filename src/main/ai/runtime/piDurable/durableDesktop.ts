@@ -2,7 +2,7 @@ import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
-import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
@@ -14,6 +14,7 @@ import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createDurableMcp } from './durableMcp'
 import { buildDurablePrompt } from './durablePrompt'
+import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
@@ -104,20 +105,31 @@ export async function prepareDurableDesktop(
       input.modelId
     )
   )
+  const shellEnv = mergePiShellExecutionEnv(env)
+  let sandbox: DurableSandbox | undefined
   try {
     disabled = resolvePiDisabledTools(agent.disabledTools ?? [], mcp.metadata)
+    sandbox = await prepareDurableSandbox({
+      overlay: resolveAgentCapabilities(agent).sandbox,
+      sessionId: input.sessionId,
+      cwd,
+      agentDataPath,
+      shellEnv
+    })
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
+    const loginPath = getPathFromEnvironment(env)
+    // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
     const bash = tools.createBashTool({
-      commandPrefix: buildPiLoginPathPrefix(getPathFromEnvironment(env))
+      commandPrefix: buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
     })
     registry.install(
       native.defineExtension({
         ...coding,
         tools: [
           ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
-          withDurableShellTimeout(bash),
+          sandbox ? sandbox.wrapBash(withDurableShellTimeout(bash)) : withDurableShellTimeout(bash),
           ...(process.platform === 'win32' ? [withDurableShellTimeout(tools.createPowerShellTool())] : [])
         ]
       })
@@ -136,7 +148,7 @@ export async function prepareDurableDesktop(
       cwd,
       shellPath: resolvePiShellPath(),
       // Per-call PATH overrides the SDK's inherited environment. Merge the complete PATH here.
-      shellEnv: mergePiShellExecutionEnv(env)
+      shellEnv
     })
     const agentConfig: AgentChange = {
       ...(namespace && { extensions: registry.snapshot().installed() }),
@@ -165,6 +177,7 @@ export async function prepareDurableDesktop(
           application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
         getPermissionMode: () => permissionMode,
         builtinRole: agent.configuration?.builtin_role,
+        sandboxed: sandbox !== undefined,
         isDisabled,
         additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
         autoApprovedTools: policies('auto'),
@@ -191,10 +204,12 @@ export async function prepareDurableDesktop(
       async close() {
         await mcp.close()
         await environment.cleanup((await import('@earendil-works/chord/context')).BACKGROUND_CONTEXT)
+        await sandbox?.close()
       }
     }
   } catch (error) {
     await mcp.close()
+    await sandbox?.close()
     throw error
   }
 }

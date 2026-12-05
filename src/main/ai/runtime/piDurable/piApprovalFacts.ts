@@ -10,7 +10,7 @@ import { resolveMcpSkillToolAccess } from '@main/ai/toolApproval/builtinToolPoli
 import { type CommandCheck, checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
-import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
+import { evaluateToolGuards, runsInSandbox, SANDBOX_ESCAPE_GUARD_RULE } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, normalizePiNativePathInput } from '@main/ai/toolApproval/userDataSqliteGuard'
 import { t } from '@main/i18n'
 import { canonicalizePathForContainment } from '@main/utils/file'
@@ -31,6 +31,8 @@ export interface PiApprovalContext {
   nonBypassableApprovalTools: ReadonlySet<string>
   delegationTools: ReadonlySet<string>
   builtinRole?: string
+  /** Contained `bash` calls run in the connection's shell sandbox. */
+  sandboxed?: boolean
 }
 
 const BEHAVIOR_META_TOOLS = new Set([
@@ -78,20 +80,22 @@ export async function readPiApprovalFacts(
       ? await rtkRewrite(command)
       : undefined
   const commandPolicy = command && !disabled ? await checkPiCommand(ctx, name, mode, command, rewritten) : undefined
-  const guard = ctx.builtinRole
-    ? await evaluateToolGuards(BUILTIN_AGENT_TOOL_GUARD_RULES, {
-        toolName: name === 'bash' || name === 'powershell' ? 'Bash' : name,
-        input,
-        permissionMode: mode,
-        builtinRole: ctx.builtinRole,
-        mountedServers: new Set(),
-        pluginDirectories: new Map(),
-        cwd: ctx.workspacePath,
-        agentDataPath: ctx.agentDataPath,
-        interaction,
-        isDisabled: ctx.isDisabled
-      })
-    : undefined
+  const guard =
+    ctx.builtinRole || ctx.sandboxed
+      ? await evaluateToolGuards([SANDBOX_ESCAPE_GUARD_RULE, ...BUILTIN_AGENT_TOOL_GUARD_RULES], {
+          toolName: name === 'bash' || name === 'powershell' ? 'Bash' : name,
+          input,
+          permissionMode: mode,
+          builtinRole: ctx.builtinRole,
+          mountedServers: new Set(),
+          pluginDirectories: new Map(),
+          cwd: ctx.workspacePath,
+          agentDataPath: ctx.agentDataPath,
+          interaction,
+          isDisabled: ctx.isDisabled,
+          sandboxed: ctx.sandboxed
+        })
+      : undefined
   const mandatoryBlock =
     commandPolicy?.effect === 'deny' ? commandPolicy.reason : guard?.effect === 'deny' ? guard.reason : undefined
   const policyAsk = commandPolicy?.effect === 'ask'
@@ -120,6 +124,9 @@ export async function readPiApprovalFacts(
     ...(globalInstall ? { globalInstallPermissionMode: ctx.getPermissionMode() ?? 'default' } : {}),
     permissionMode: mode,
     destructive: policyAsk,
+    ...(name === 'bash' && runsInSandbox({ toolName: 'Bash', input, sandboxed: ctx.sandboxed })
+      ? { sandboxed: true }
+      : {}),
     ...(mandatoryBlock ? { mandatoryBlock } : {}),
     ...(commandPolicy
       ? {
