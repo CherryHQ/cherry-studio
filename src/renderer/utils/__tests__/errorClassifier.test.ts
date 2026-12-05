@@ -880,6 +880,20 @@ required service tier.`
     expect(result.category).toBe('content')
   })
 
+  // #20174: gateway input-inspection rejection bricks the session until the
+  // flagged history message is removed.
+  it('classifies 400 + data_inspection_failed as content', () => {
+    const result = classifyError(
+      makeError({
+        statusCode: 400,
+        message:
+          'API Error: 400 {"error":{"message":"<400> InternalError.AlgoInspectionFailed: Input text data may contain inappropriate content.","type":"data_inspection_failed"}}'
+      })
+    )
+    expect(result.category).toBe('content')
+    expect(result).toEqual({ category: 'content', i18nKey: 'error.diagnosis.content', navTarget: null })
+  })
+
   it('classifies content_filter without a status', () => {
     const result = classifyError(makeError({ message: 'content_filter triggered' }))
     expect(result.category).toBe('content')

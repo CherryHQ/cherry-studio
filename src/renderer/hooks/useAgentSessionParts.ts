@@ -382,7 +382,10 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
       }
       const inFlightDelete = inFlightDeletePromisesRef.current.get(deleteKey)
       if (inFlightDelete) return inFlightDelete
-      if (!pages.some((page) => page.items.some((item) => item.id === messageId))) return
+      // Never silently succeed for an unknown id: a synthetic timeline segment
+      // that misses its source mapping must surface as a failure instead of a
+      // success toast with the reply intact. Main validates existence and
+      // throws notFound for unknown ids.
 
       const performDelete = async () => {
         await deleteMessageTrigger({ params: { sessionId, messageId } })
@@ -400,7 +403,7 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
         if (deleteQueuesRef.current.get(sessionId) === deletePromise) deleteQueuesRef.current.delete(sessionId)
       }
     },
-    [deleteMessageTrigger, locallyRemovedIds, pages, sessionId, writeSessionMessagesCache]
+    [deleteMessageTrigger, locallyRemovedIds, sessionId, writeSessionMessagesCache]
   )
 
   const selectAllPagination = useMemo<MessageListSelectAllPagination>(
