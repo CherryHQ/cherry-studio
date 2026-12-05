@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-pi-rtk-rewrite-requires-target-shell-resolution.md
-2026-12-05-pi-rtk-rewrite-requires-target-shell-resolution.md: 3dabffa0576a841e17f03d9b33a893009e6717bc
-2026-12-05-pi-rtk-rewrite-requires-target-shell-resolution.zh.md: 5acb1af9a33760e90a798b5deae022d9d080339e
+2026-12-05-pi-rtk-rewrite-requires-target-shell-resolution.md: f998f406a50e6e2ad457601ed79685c9c305ff59
+2026-12-05-pi-rtk-rewrite-requires-target-shell-resolution.zh.md: e9b1e0bc79810ba0ac344d8e48c13527a45e8efb

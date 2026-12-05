@@ -175,7 +175,7 @@ export async function prepareDurableDesktop(
             const candidate = await rtkRewrite(command)
             if (candidate === null) return null
             // A startup hook can change what the approved Bash would resolve.
-            if ((env.BASH_ENV ?? process.env.BASH_ENV)?.trim()) return null
+            if (env.BASH_ENV ?? process.env.BASH_ENV) return null
             const probe = 'rtk_path=$(command -v rtk) && [[ "$rtk_path" == */* && -f "$rtk_path" && -x "$rtk_path" ]]'
             const lookup = commandPrefix ? `${commandPrefix}\n${probe}` : probe
             const result = await environment.exec(

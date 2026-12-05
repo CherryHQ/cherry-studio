@@ -215,6 +215,17 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(facts).not.toHaveProperty('rewrittenArgs')
     })
 
+    it('keeps the original command when BASH_ENV contains only whitespace', async () => {
+      await openDesktop(true, ' ')
+      const lookup = vi.spyOn(desktop.environment, 'exec')
+
+      const facts = await readPiApprovalFacts(desktop.approval, 'bash', input)
+
+      expect(hostRewrite).toHaveBeenCalledExactlyOnceWith(input.command)
+      expect(facts).not.toHaveProperty('rewrittenArgs')
+      expect(lookup).not.toHaveBeenCalled()
+    })
+
     it.each([input.command, 'printf "%s\\n" "$PATH" && ls -la'])(
       'keeps the rewrite when the Bash prefix makes rtk visible for %s',
       async (command) => {
