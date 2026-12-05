@@ -68,6 +68,7 @@ import {
   CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
+  GenMagicModelsResponseSchema,
   LMStudioModelsResponseSchema,
   NewApiModelsResponseSchema,
   OllamaShowResponseSchema,
@@ -1081,6 +1082,33 @@ function resolveCommandCodeChatEndpointTypes(
   return preferred?.length ? [...new Set(preferred)] : declared
 }
 
+const genMagicFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.genmagic),
+  fetch: async (provider, signal) => {
+    const modelsUrl =
+      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
+      `${formatApiHost(getBaseUrl(provider))}/models?category=text`
+    const response = await getFromApi({
+      url: modelsUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: GenMagicModelsResponseSchema,
+      abortSignal: signal
+    })
+    return listing(
+      dedup(
+        response.data.filter((m) => !m.category || m.category === 'text'),
+        (m) => m.id
+      ).map((m) =>
+        toModel(m.id, provider, {
+          name: m.name || m.id,
+          ownedBy: m.owned_by,
+          ...(m.context_length ? { contextWindow: m.context_length } : {})
+        })
+      )
+    )
+  }
+}
+
 const commandCodeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.commandcode),
   fetch: async (provider, signal) => {
@@ -1321,6 +1349,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  genMagicFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 

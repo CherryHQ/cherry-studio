@@ -40,6 +40,7 @@ const providerKeyMap = {
   doubao: 'provider.doubao',
   fireworks: 'provider.fireworks',
   gemini: 'provider.gemini',
+  genmagic: 'provider.genmagic',
   'gitee-ai': 'provider.gitee-ai',
   github: 'provider.github',
   gpustack: 'provider.gpustack',

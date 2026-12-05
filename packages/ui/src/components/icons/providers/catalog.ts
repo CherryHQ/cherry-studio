@@ -5,7 +5,7 @@
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
  * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Total icons: 177
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -69,6 +69,7 @@ import { FlowithIcon } from './flowith'
 import { GammaIcon } from './gamma/gamma'
 import { GensparkIcon } from './genspark'
 import { GiteeAiIcon } from './gitee-ai'
+import { GenmagicIcon } from './genmagic/genmagic'
 import { GithubIcon } from './github'
 import { GithubCopilotIcon } from './github-copilot'
 import { GlamaIcon } from './glama'
@@ -248,6 +249,7 @@ export const PROVIDER_ICON_CATALOG = {
   gamma: GammaIcon,
   genspark: GensparkIcon,
   'gitee-ai': GiteeAiIcon,
+  genmagic: GenmagicIcon,
   github: GithubIcon,
   'github-copilot': GithubCopilotIcon,
   glama: GlamaIcon,
