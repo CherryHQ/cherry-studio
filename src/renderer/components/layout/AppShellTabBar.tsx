@@ -952,6 +952,17 @@ export const AppShellTabBar = ({
         <div
           ref={stripRef}
           data-testid="app-shell-tab-strip"
+          onFocus={({ currentTarget: strip, target }) => {
+            if (!target.matches(':focus-visible')) return
+            const tab = target.closest('[data-tab-id]')
+            if (!tab || !strip.contains(tab)) return
+
+            const left = strip.getBoundingClientRect().left + strip.clientLeft
+            const right = left + strip.clientWidth
+            const bounds = tab.getBoundingClientRect()
+            if (bounds.left < left) strip.scrollLeft += bounds.left - left
+            else if (bounds.right > right) strip.scrollLeft += bounds.right - right
+          }}
           onMouseEnter={() => {
             stripPointerInsideRef.current = true
             thawAfterCollapseRef.current = false
