@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-29-assetfeed-built-in-provider.md
+2026-11-29-assetfeed-built-in-provider.md: eac96630ffe19b6c4395c75389c8e440fa0e61fd
+2026-11-29-assetfeed-built-in-provider.zh.md: 8c9cc03c152ccfc5a2966f03da0a2383830fa69d
