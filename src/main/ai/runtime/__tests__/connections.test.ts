@@ -4894,4 +4894,133 @@ describe('local protocol processes', () => {
       .join('')
     expect(text).toBe('child-stoppable')
   })
+
+  it('drops historical cancel capabilities replayed on session/load until a live grant arrives', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'subagent-replay-cancel-cap',
+      `
+      let cancelled = []
+      let promptCount = 0
+      let holdPrompt = null
+      function handleMessage(msg) {
+        const { id, method, params } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: { loadSession: true } })
+        if (method === 'session/load') {
+          update('s-root', {
+            sessionUpdate: 'subagent_update',
+            sessionId: 'child-hist',
+            title: 'Historical Stoppable',
+            capabilities: { cancel: {} },
+            state: { state: 'running' }
+          })
+          return reply(id, {})
+        }
+        if (method === 'session/cancel') {
+          cancelled.push(params.sessionId)
+          if (params.sessionId === 'child-hist' && holdPrompt) {
+            update('s-root', {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'child-hist',
+              state: { state: 'idle', stopReason: 'cancelled' }
+            })
+            reply(holdPrompt, { stopReason: 'end_turn' })
+            holdPrompt = null
+          }
+        }
+        if (method === 'session/prompt') {
+          promptCount++
+          if (promptCount === 1) {
+            update('s-root', {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'child-hist',
+              state: { state: 'running' }
+            })
+            return reply(id, { stopReason: 'end_turn' })
+          }
+          holdPrompt = id
+          update('s-root', {
+            sessionUpdate: 'subagent_update',
+            sessionId: 'child-hist',
+            capabilities: { cancel: {} }
+          })
+        }
+      }
+      `
+    )
+    await connection.start(cwd, 's-root')
+    expect(await connection.stopTask('child-hist')).toBe(false)
+
+    await connection.send(input)
+    await vi.waitFor(() => {
+      const taskEvents = events.filter((event) => event.type === 'background-task-event').map((event) => event.data)
+      expect(taskEvents.some((item) => item.taskId === 'child-hist' && item.canStop === false)).toBe(true)
+    })
+    expect(await connection.stopTask('child-hist')).toBe(false)
+
+    const secondTurn = connection.send(input)
+    await vi.waitFor(() => {
+      const taskEvents = events.filter((event) => event.type === 'background-task-event').map((event) => event.data)
+      expect(taskEvents.some((item) => item.taskId === 'child-hist' && item.canStop === true)).toBe(true)
+    })
+    expect(await connection.stopTask('child-hist')).toBe(true)
+    await secondTurn
+    await closeAndDrain()
+  })
+
+  it('republishes background-task-event when a running subagent gains or loses cancel capability without a state update', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'subagent-capability-transition',
+      `
+      let promptCount = 0
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-root' })
+        if (method === 'session/prompt') {
+          promptCount++
+          if (promptCount === 1) {
+            update('s-root', {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'child-dyn',
+              title: 'Dynamic Child',
+              state: { state: 'running' }
+            })
+          } else if (promptCount === 2) {
+            update('s-root', {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'child-dyn',
+              capabilities: { cancel: {} }
+            })
+          } else {
+            update('s-root', {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'child-dyn',
+              capabilities: {}
+            })
+          }
+          return reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await connection.send(input)
+    await connection.send(input)
+    await closeAndDrain()
+
+    const childEvents = events
+      .filter(
+        (event): event is Extract<AgentRuntimeEvent, { type: 'background-task-event' }> =>
+          event.type === 'background-task-event'
+      )
+      .filter((event) => event.data.taskId === 'child-dyn')
+      .map((event) => ({ event: event.data.event, canStop: event.data.canStop }))
+    expect(childEvents).toEqual([
+      { event: 'started', canStop: false },
+      { event: 'updated', canStop: true },
+      { event: 'updated', canStop: false }
+    ])
+    expect(await connection.stopTask('child-dyn')).toBe(false)
+  })
 })

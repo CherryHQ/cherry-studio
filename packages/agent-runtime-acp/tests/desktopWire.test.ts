@@ -1382,6 +1382,14 @@ it('keeps replayed session/load subagent history out of live state while deliver
           sessionUpdate: 'subagent_update',
           sessionId: 'child-hist',
           title: 'Historical Child',
+          capabilities: { cancel: {} },
+          state: { state: 'running' }
+        })
+        notify('child-hist', {
+          sessionUpdate: 'subagent_update',
+          sessionId: 'grandchild-hist',
+          title: 'Historical Grandchild',
+          capabilities: { cancel: {} },
           state: { state: 'running' }
         })
         notify('child-hist', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'replayed-only' } })
@@ -1429,9 +1437,13 @@ it('keeps replayed session/load subagent history out of live state while deliver
   try {
     const agent = await client.initialize()
     await agent.restore!({ sessionId: 'loaded-root', cwd: '/fixture', mcpServers: [] }, async () => {})
-    expect(subagentEvents).toHaveLength(1)
+    expect(subagentEvents).toHaveLength(2)
     expect(subagentEvents[0].update.title).toBe('Historical Child')
     expect(subagentEvents[0].update.state).toBeUndefined()
+    expect(subagentEvents[0].update.capabilities).toBeUndefined()
+    expect(subagentEvents[1].update.title).toBe('Historical Grandchild')
+    expect(subagentEvents[1].update.state).toBeUndefined()
+    expect(subagentEvents[1].update.capabilities).toBeUndefined()
     expect(childTraffic).toEqual([])
 
     notify('loaded-root', {
@@ -1441,7 +1453,8 @@ it('keeps replayed session/load subagent history out of live state while deliver
     })
     notify('child-hist', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'live-after-load' } })
     await vi.waitFor(() => expect(childTraffic).toHaveLength(1))
-    expect(subagentEvents[1].update.state).toEqual({ state: 'running' })
+    expect(subagentEvents[2].update.state).toEqual({ state: 'running' })
+    expect(subagentEvents[2].update.capabilities).toBeUndefined()
     expect(childTraffic[0]).toMatchObject({
       sessionId: 'child-hist',
       update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'live-after-load' } }

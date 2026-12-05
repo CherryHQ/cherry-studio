@@ -1907,12 +1907,14 @@ export class AcpConnection extends LocalConnection {
     subagent: (update, parentSessionId) => {
       const existing = this.subagents.get(update.sessionId)
       const entry: SubagentEntry = existing ?? { sessionId: update.sessionId, parentSessionId }
+      const previousCanStop = entry.capabilities?.cancel != null
       entry.parentSessionId = parentSessionId
       if (update.title !== undefined) entry.title = update.title ?? undefined
       if (update.description !== undefined) entry.description = update.description ?? undefined
       if (update.cwd !== undefined) entry.cwd = update.cwd ?? undefined
       if (update.capabilities !== undefined) entry.capabilities = update.capabilities ?? undefined
       if (update.state !== undefined) entry.state = update.state ?? undefined
+      const nextCanStop = entry.capabilities?.cancel != null
       this.subagents.set(update.sessionId, entry)
       this.publishSubagentTasks()
       if (update.state !== undefined) {
@@ -1925,6 +1927,11 @@ export class AcpConnection extends LocalConnection {
           const eventKind = !entry.publishedStarted ? 'started' : status === 'in_progress' ? 'updated' : 'notification'
           this.publishSubagentEvent(update.sessionId, eventKind)
         }
+      } else if (
+        previousCanStop !== nextCanStop &&
+        (entry.state?.state === 'running' || entry.state?.state === 'requires_action')
+      ) {
+        this.publishSubagentEvent(update.sessionId, 'updated')
       }
     },
     subagentUpdate: (sessionId, update) => {

@@ -160,7 +160,7 @@ export function bindDesktopUpdates(
     }
     if (sessionId !== session.id) {
       if (update.sessionUpdate === 'subagent_update') {
-        events?.subagent?.(replayed ? { ...update, state: undefined } : update, sessionId)
+        events?.subagent?.(replayed ? { ...update, state: undefined, capabilities: undefined } : update, sessionId)
         return
       }
       if (replayed) return
@@ -310,7 +310,7 @@ export function bindDesktopUpdates(
         }
         return
       case 'subagent_update':
-        events?.subagent?.(replayed ? { ...update, state: undefined } : update, sessionId)
+        events?.subagent?.(replayed ? { ...update, state: undefined, capabilities: undefined } : update, sessionId)
         return
       case 'session_message':
       case 'session_message_chunk':
