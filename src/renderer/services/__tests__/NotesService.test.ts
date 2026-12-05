@@ -126,7 +126,7 @@ describe('uploadNotes', () => {
     vi.stubGlobal('api', { file })
 
     const makeFile = (name: string, bytes: Uint8Array) => {
-      const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+      const data = Uint8Array.from(bytes).buffer
       return Object.assign(new File([data], name), {
         arrayBuffer: async () => data,
         webkitRelativePath: ''
