@@ -43,6 +43,33 @@ const getDashScopeRerankBaseURL = (baseURL: string) => {
     : normalized
 }
 
+function serializeQwenLongTextContent(body: Record<string, unknown>): Record<string, unknown> {
+  const messages = body.messages as { role: string; content?: string | { type: string; text?: string }[] }[]
+  return {
+    ...body,
+    messages: messages.map((message) => {
+      const { content } = message
+      if (
+        message.role !== 'user' ||
+        !Array.isArray(content) ||
+        content.length === 0 ||
+        !content.every(
+          (part): part is { type: 'text'; text: string } => part.type === 'text' && typeof part.text === 'string'
+        )
+      ) {
+        return message
+      }
+      let text = ''
+      for (const part of content) {
+        if (!part.text) continue
+        if (text && !text.endsWith('\n') && !part.text.startsWith('\n')) text += '\n'
+        text += part.text
+      }
+      return { ...message, content: text }
+    })
+  }
+}
+
 /**
  * Build the DashScope submit/poll image transport from provider settings.
  * Shared by the provider factory and the image-generation job's transport
@@ -97,7 +124,8 @@ export function createDashScopeProvider(settings: DashScopeProviderSettings = {}
       url,
       headers: authHeaders,
       fetch: customFetch,
-      includeUsage: settings.includeUsage
+      includeUsage: settings.includeUsage,
+      transformRequestBody: modelId === 'qwen-long' ? serializeQwenLongTextContent : undefined
     })
 
   const transport = buildDashScopeTransport(settings)
