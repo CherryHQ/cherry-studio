@@ -91,7 +91,7 @@ describe('Agent Session archive persistence', () => {
       // persistence receipt must still include the session's history revision.
       expect(() => agentSessionService.getConversationById(SESSION_ID)).toThrow()
 
-      const receipt = new AgentSessionMessageBackend({
+      const receipt = await new AgentSessionMessageBackend({
         sessionId: SESSION_ID,
         assistantMessageId: ASSISTANT_MESSAGE_ID
       }).persistAssistant({
@@ -122,7 +122,7 @@ describe('Agent Session archive persistence', () => {
     expect(agentSessionService.getById(SESSION_ID).id).toBe(SESSION_ID)
 
     mocks.hasUnsettledTopicWork.mockReturnValue(false)
-    new AgentSessionMessageBackend({
+    await new AgentSessionMessageBackend({
       sessionId: SESSION_ID,
       assistantMessageId: ASSISTANT_MESSAGE_ID
     }).persistAssistant({

@@ -87,6 +87,24 @@ describe('trimOversizedToolOutputs', () => {
     expect(output.$persistedToolOutput).toMatchObject({ shape: 'mcp-content', metadata })
   })
 
+  it('trims a native agent Read output with a large text field (#24555)', async () => {
+    // Claude Code / pi `Read` arrives as `dynamic-tool` with `{ text, ... }`
+    // and no registry codec — without the generic lane it stayed full in the DB.
+    const output = { kind: 'text', text: BIG, startLine: 1, endLine: 200, totalLines: 200 }
+    const parts = [toolPart(output, { type: 'dynamic-tool', toolName: 'Read' })]
+    const [trimmed] = await trimOversizedToolOutputs(parts)
+
+    expect(persistMock).toHaveBeenCalledWith(BIG)
+    const persisted = (trimmed as { output: unknown }).output as {
+      $persistedToolOutput: { shape: string; skeleton: unknown; blobRefs: Array<{ key: string }> }
+    }
+    expect(persisted.$persistedToolOutput.shape).toBe('entities')
+    expect(persisted.$persistedToolOutput.blobRefs).toHaveLength(1)
+    expect(persisted.$persistedToolOutput.blobRefs[0].key).toBe('/text')
+    // Sibling paging fields ride the skeleton so `fs_read`-style paging still renders.
+    expect(persisted.$persistedToolOutput.skeleton).toMatchObject({ kind: 'text', startLine: 1, totalLines: 200 })
+  })
+
   it.each([
     ['under threshold', [toolPart('short output')]],
     ['non-terminal part', [toolPart(BIG, { state: 'input-available' })]],

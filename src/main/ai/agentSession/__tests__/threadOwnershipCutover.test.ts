@@ -623,7 +623,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     ).toBe(false)
   })
 
-  it('defers dispatch context_id when switching away from an archived agent so cutover reply lands on replacement context', () => {
+  it('defers dispatch context_id when switching away from an archived agent so cutover reply lands on replacement context', async () => {
     const modelId: UniqueModelId = 'openai::gpt-4o'
     const sessionId = 's-archived-cutover'
     const messageContextId = (messageId: string) =>
@@ -686,7 +686,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     const h2 = contexts.bindContext(prepareDurableBranch(sessionId, dispatched.assistantMessageId).id, '1')
     prepareNativeSubmission(sessionId, dispatched.userMessage.id, h2.id)
     const projection = new RootMessageProjection(h2.id, { lastPos: 0 })
-    new AgentSessionMessageBackend({
+    await new AgentSessionMessageBackend({
       sessionId,
       assistantMessageId: dispatched.assistantMessageId,
       modelId,
@@ -721,7 +721,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     ).toBeNull()
   })
 
-  it('defers append context_id so a rebuilt Pi Durable context owns the first post-rebuild checkpoint and fork', () => {
+  it('defers append context_id so a rebuilt Pi Durable context owns the first post-rebuild checkpoint and fork', async () => {
     const modelId: UniqueModelId = 'openai::gpt-4o'
     const sessionId = 's-rebuild-dispatch'
     const messageContextId = (messageId: string) =>
@@ -780,7 +780,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     const h2 = contexts.bindContext(prepareDurableBranch(sessionId, dispatched.assistantMessageId, h1.id).id, '1')
     prepareNativeSubmission(sessionId, dispatched.userMessage.id, h2.id)
     const projection = new RootMessageProjection(h2.id, { lastPos: 0 })
-    new AgentSessionMessageBackend({
+    await new AgentSessionMessageBackend({
       sessionId,
       assistantMessageId: dispatched.assistantMessageId,
       modelId,
