@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { TooltipProvider } from '@cherrystudio/ui'
@@ -9,10 +10,12 @@ import { CodeCli } from '@shared/types/codeCli'
 import { LocalAgentCliConfig } from './components/LocalAgentCliConfig'
 import { LocalAgentDetails, LocalAgentDirectory } from './components/LocalAgentDirectory'
 import { ManagedLocalAgentDetails } from './components/ManagedLocalAgentDetails'
+import type { OpenClawStartupError } from './hooks/useOpenClawGatewayController'
 
 export default function CodeCliPage() {
   const { t } = useTranslation()
   const { isPinned, setPinned } = useSidebarShortcuts()
+  const openClawStartupErrorState = useState<OpenClawStartupError | null>(null)
   return (
     <TooltipProvider delayDuration={800}>
       <LocalAgentDirectory
@@ -38,6 +41,7 @@ export default function CodeCliPage() {
             <ManagedLocalAgentDetails
               key={props.preset.id}
               {...props}
+              openClawStartupErrorState={openClawStartupErrorState}
               tool={props.preset.id === 'openclaw' ? CodeCli.OPENCLAW : CodeCli.DEEPSEEK_HARNESS}
             />
           ) : (
