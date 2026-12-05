@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-06-seamless-session-agent-switching.md
-2026-12-06-seamless-session-agent-switching.md: 50f172f41944acbea94bb3931ca155dfe5413343
-2026-12-06-seamless-session-agent-switching.zh.md: 0aae04f1fef11b07b956bc09759185a11175d4df

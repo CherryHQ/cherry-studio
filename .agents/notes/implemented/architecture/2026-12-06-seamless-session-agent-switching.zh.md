@@ -1,22 +1,22 @@
 # Agent Note: 非空智能体会话的无缝切换设计
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-06-seamless-session-agent-switching.md) | 中文
 
 ## 问题
 
-[线程与 Harness 归属规范](./2026-12-02-agent-thread-harness-ownership.md)引入了延迟 `PATCH` 改绑（`AgentLifecycleService.reassignSession`）、`ExecutionPlan`（`reuse` 与 `create_fresh`）以及 `agent_session_context.status`（`pending | active | reclaimable`）。但当前仍有五个缺口阻碍非空智能体会话实现无缝、无损切换：
+[线程与 Harness 归属规范](../../proposed/architecture/2026-12-02-agent-thread-harness-ownership.md)引入了延迟 `PATCH` 改绑（`AgentLifecycleService.reassignSession`）、`ExecutionPlan`（`reuse` 与 `create_fresh`）以及 `agent_session_context.status`（`pending | active | reclaimable`）。但此前仍有五个缺口阻碍非空智能体会话实现无缝、无损切换：
 
 1. **跨后端切换在首次发送后即销毁原原生线程。** 在 [AgentSessionContextService](../../../../src/main/data/services/AgentSessionContextService.ts) 中，`activateContextTx` 会调用 `supersedeIncompatibleRootsTx`，将同会话内所有拥有不同 `runtimeKind`、`localProviderId` 或 Claude `configDir` 的旧非回收根上下文标记为 `reclaimable` 并触发提交后定向 autoGC。用户按 `A -> B` 切换并在 `B` 发送一轮后，`A` 的 Durable `.sqlite` 或 Claude `.jsonl` 原生状态即被永久解绑并回收，切回 `B -> A` 只能退化为有损的 `create_fresh` 摘要接力。
 2. **缺少 `resume_with_delta` 执行计划与分支分叉守卫。** 即使 `A` 的 `active` 上下文保留在磁盘上，[resolveBranchContextTx](../../../../src/main/data/services/AgentSessionContextService.ts) 也会停在当前分支末尾由 `B` 产出的消息上，导致 [resolveExecutionTransition](../../../../src/main/ai/agentSession/threadOwnership.ts) 将 `B -> A` 判定为 `create_fresh`。此外，若 `A` 的原生线程曾在其他分支继续演进（例如通过编辑重发产生当前分支祖先链之外的轮次），缺少分支分叉守卫的原生恢复会泄漏跨分支历史。
 3. **Pi Durable 对重复的上下文同步写入存在请求去重。** 在 [PiDurableRuntime](../../../../packages/agent-runtime-pi-durable/src/runtime.ts) 中，`initializeContext(text)` 使用固定 `requestId: 'cherry.reference-context'` 提交写请求。由于 Pi Durable 会按会话内的 `requestId` 去重，同一 Durable 线程上第二次注入 `cherry.reference-context`（例如 `A -> B -> A` 或 `A -> B -> A -> B -> A`）会被静默忽略。
 4. **急切关闭暖连接、渠道会话粘滞绑定以及子归档缺少改绑校验。** [AgentLifecycleService](../../../../src/main/ai/agents/AgentLifecycleService.ts) 的 `reassignSession` 会无条件调用 `closeSessionForArchive(sessionId)`，导致 `A -> B（未发送）-> A` 丢失暖连接。同时，[AgentSessionService](../../../../src/main/data/services/AgentSessionService.ts) 改绑时会清除定时任务复用（`taskId`），却未将 `agent_channel_session.isActive` 置为 `false`，且 [AgentChannelService](../../../../src/main/data/services/AgentChannelService.ts) 的 `findBySessionId` 未过滤 `isActive = true`，使已改绑的渠道会话仍被后续入站消息劫持；针对子归档会话（`ownerSessionId !== null`）的独立改绑也缺少显式拒绝校验。
-5. **界面禁止非空会话切换且缺少内联状态指示。** [AgentChat](../../../../src/renderer/pages/agents/AgentChat.tsx) 在存在消息后将 `agentTriggerMode` 锁定为 `'edit'`，缺少只读切换预览 IPC，也没有 `afterMessages` 待生效分隔线与持久化在触发用户消息上的 `data-handoff` 时间线标记。
+5. **界面禁止非空会话切换且缺少内联状态指示。** [AgentChat](../../../../src/renderer/pages/agents/AgentChat.tsx) 在存在消息后将 `agentTriggerMode` 锁定为 `'edit'` 并弹出模型切换确认框，缺少只读切换预览 IPC，也没有 `afterMessages` 待生效分隔线与持久化在触发用户消息上的 `data-handoff` 时间线标记。
 
-本说明扩展并部分取代[线程与 Harness 归属规范](./2026-12-02-agent-thread-harness-ownership.md)：将第 4 节与 AC4 中整会话粒度的 `supersedeIncompatibleRootsTx` 替换为按后端保留的 `supersedeUnreferencedSameBackendRootsTx`，为 `ExecutionPlan` 新增 `resume_with_delta` 变体，将运行时连接切换延后至实际轮次触发，并补充渠道解绑、切换预览与时间线交接交互。本文同时细化[时间线与上下文迁移提案](./2026-11-19-agent-session-timeline-and-context-transfer.md)第 5 节，使 `A -> B -> A` 通过有上限的增量补齐原生复用 `A1`，而非总是新建 `A2`。
+本说明扩展并部分取代[线程与 Harness 归属规范](../../proposed/architecture/2026-12-02-agent-thread-harness-ownership.md)：将第 4 节与 AC4 中整会话粒度的 `supersedeIncompatibleRootsTx` 替换为按后端与未引用保留的 `supersedeUnreferencedSameBackendRootsTx`，为 `ExecutionPlan` 新增 `resume_with_delta` 变体，将运行时连接切换延后至实际轮次触发，并补充渠道解绑、切换预览与时间线交接交互。本文同时细化[时间线与上下文迁移提案](../../proposed/architecture/2026-11-19-agent-session-timeline-and-context-transfer.md)第 5 节，使 `A -> B -> A` 通过有上限的增量补齐原生复用 `A1`，而非总是新建 `A2`。
 
-## 提案
+## 决策
 
 ### 1. 按后端保留活跃上下文（`supersedeUnreferencedSameBackendRootsTx`）
 
@@ -101,11 +101,11 @@ requestId = `cherry.context-sync:${userMessageId}`
 ### 6. 待生效时间线分隔线、持久化 `data-handoff` 分片与无弹窗交互
 
 1. **非空、渠道与定时任务会话的无弹窗切换：** 更新 `AgentChat` 与 `AgentComposer`，在非空会话（含渠道来源会话与定时任务会话）中同样保持 `agentTriggerMode` 为 `'selector'` 且不弹出确认弹窗；`isEmptyConversation` 仅继续用于门控 `canChangeWorkspace`。
-2. **待生效时间线分隔线（`afterMessages`）：** 当非空会话当前分配的智能体与分支最近已提交的智能体不一致、且 `ai.agent.session.get_transition_preview` 返回 `kind !== 'none'`（`'full' | 'delta' | 'native_reuse'`）时，[AgentSessionMessages](../../../../src/renderer/pages/agents/components/AgentSessionMessages.tsx) 在 `afterMessages` 槽位渲染一条待生效的智能体交接分隔线。若发送前切回 `A -> B -> A`，预览恢复为 `kind: 'none'`，待生效分隔线随之消失且不落库任何数据。
-3. **触发用户消息上的持久化 `data-handoff` 分片（`MessageFrame`）：** 在 [uiParts.ts](../../../../src/shared/data/types/uiParts.ts) 中新增 `ContextHandoffPartDataSchema`（`type: 'data-handoff'`、`mode: 'full' | 'delta' | 'native_reuse'`、`fromAgent*`、`toAgent*` 及可选 `deltaMessageCount`），在非空切换发送首轮时通过 `AgentSessionMessageService` 持久化到触发该轮次的 `user` 消息上（并排除在 FTS `searchableText` 之外，同时通过 `stripContextHandoffPart` 从模型提示词历史中剥离）：
+2. **待生效时间线分隔线（`afterMessages`）：** 当非空会话当前分配的智能体与分支最近已提交的智能体不一致、且 `ai.agent.session.get_transition_preview` 返回 `kind !== 'none'`（`'full' | 'delta' | 'native_reuse'`）时，[AgentSessionMessages](../../../../src/renderer/pages/agents/components/AgentSessionMessages.tsx) 在 `afterMessages` 槽位渲染内联 [ContextHandoffDivider](../../../../src/renderer/components/chat/messages/frame/ContextHandoffDivider.tsx)。若发送前切回 `A -> B -> A`，预览恢复为 `kind: 'none'`，待生效分隔线随之消失且不落库任何数据。
+3. **触发用户消息上的持久化 `data-handoff` 分片（`MessageFrame`）：** [uiParts.ts](../../../../src/shared/data/types/uiParts.ts) 中的 `ContextHandoffPartDataSchema`（`type: 'data-handoff'`、`mode: 'full' | 'delta' | 'native_reuse'`、`fromAgent*`、`toAgent*` 及可选 `deltaMessageCount`）在非空切换发送首轮时通过 `AgentSessionMessageService` 持久化到触发该轮次的 `user` 消息上（排除在 FTS `searchableText` 之外，并在发送/编辑/重发时通过 `stripContextHandoffPart` 从模型提示词与草稿中剥离）：
    - 分片仅携带不可变的交接元数据（源/目标智能体展示身份、切换模式及 `deltaMessageCount`），不携带可变 Harness 存活状态。
    - [MessagePartsRenderer](../../../../src/renderer/components/chat/messages/blocks/MessagePartsRenderer.tsx) 对 `data-handoff` 返回 `null`，不在用户消息气泡正文中重复渲染。
-   - [MessageFrame](../../../../src/renderer/components/chat/messages/frame/MessageFrame.tsx) 识别 `user` 消息上的 `data-handoff` 分片，并在该消息上方渲染持久化的 `MessageTimelineMarker` 分隔线，从而在重启、切换分支与 Fork 后保持精确的分支级交接展示。
+   - [MessageFrame](../../../../src/renderer/components/chat/messages/frame/MessageFrame.tsx) 提取 `user` 消息上的 `data-handoff` 分片，并在该消息上方渲染持久化的 [ContextHandoffDivider](../../../../src/renderer/components/chat/messages/frame/ContextHandoffDivider.tsx)（`state="committed"`，基于 [MessageTimelineMarker](../../../../src/renderer/components/chat/messages/blocks/MessageTimelineMarker.tsx) 构建），将清除上下文、压缩锚点、中断、对话重置与上下文交接全部统一为 `border-border-subtle` 虚线细条、三级静默文字、`1.5px` 细描边图标及悬停淡出的语义背景头像遮罩（`bg-background/50` / `bg-background/35`），并在重载、切分支与 Fork 后保持精确的分支级交接展示。
 
 ## 备选方案
 
@@ -115,20 +115,20 @@ requestId = `cherry.context-sync:${userMessageId}`
 - **插入合成 `system` 消息行代替用户消息上的 `data-handoff` 分片：** 已否决；合成系统行会增加 `parentId` 祖先链、编辑重发子树替换及 `resolvePreTurnBranchHeadTx` 回退逻辑的复杂度，将 `data-handoff` 附着在触发用户消息上可与分支轮次原子绑定。
 - **切换非空会话智能体时弹出确认弹窗：** 已否决；基于延迟落盘与按后端保留策略，发送前切换完全无损且可逆，无需打断用户。
 
-## 验收标准
+## 影响
 
-- AC1 — 在后端 B 上激活根上下文时，`supersedeUnreferencedSameBackendRootsTx` 仅将同会话内同一后端且无引用消息或活跃子上下文的旧非回收根上下文流转为 `reclaimable`，保留有引用的同后端兄弟/编辑/Fork 根以及其他后端的 `active` 上下文与原生文件直至 `/clear` 或会话删除/清理，且孤儿清理不会误删保留中的 `active` 存储。（verification: SQLite and orphan sweep integration tests — implementation owner）
-- AC2 — 在 `A -> B -> A` 场景下，当 `A` 的保留 `active` 上下文未在当前分支外分叉时，`planSessionTransitionTx` 与 `resolveBranchContextsTx` 选择 `resume_with_delta`，`readSessionHistory` 仅注入严格位于 `lastSeenMessageId` 之后且不超过 16,000 tokens 的增量轮次；一旦 `hasDivergedOutsideBranch` 检测到分支外轮次或存在 `data-clear` 边界，则回退为 `create_fresh`。（verification: unit and SQLite integration tests — implementation owner）
-- AC3 — `PiDurableRuntime` 的 `initializeContext` 使用 `requestId = cherry.context-sync:<userMessageId>` 提交 `cherry.reference-context` 写入，使同一 Durable 线程上的多次 `A -> B -> A -> B -> A` 增量同步不被去重丢弃，同时单轮重试保持幂等。（verification: Pi Durable runtime unit and native tests — implementation owner）
-- AC4 — `AgentLifecycleService.reassignSession` 保留暖运行时连接直至实际发送切换，使 `A -> B（未发送）-> A` 直接复用 `A` 的暖连接，而在 `B` 发送轮次时在轮次分发阶段对齐并切换活跃连接。（verification: runtime unit and integration tests — implementation owner）
-- AC5 — 改绑会话在 `AgentSessionService.updateTx` 内原子将 `agent_channel_session.isActive` 置为 `false`，`AgentChannelService.findBySessionId` 过滤 `isActive = true` 以使后续入站渠道消息开启新会话，且针对子归档会话（`ownerSessionId !== null`）的独立改绑请求被显式拒绝。（verification: SQLite and channel service tests — implementation owner）
-- AC6 — `ai.agent.session.get_transition_preview` 以只读方式返回 `{ kind: 'none' | 'full' | 'delta' | 'native_reuse', fromAgent?, toAgent?, deltaMessageCount? }`，不产生任何 SQLite 写入或运行时进程启动。（verification: IPC handler and unit tests — implementation owner）
-- AC7 — 在非空会话切换智能体且 `get_transition_preview` 返回 `kind !== 'none'` 时，`AgentSessionMessages` 在 `afterMessages` 中渲染待生效交接分隔线；发送前切回 `A -> B -> A` 时返回 `kind: 'none'`，该分隔线自动消失且不写入数据库记录。（verification: renderer unit tests — implementation owner）
-- AC8 — 智能体切换后首次发送消息会在触发 `user` 消息上持久化 `data-handoff` 分片（不进入 FTS `searchableText` 且从模型历史中剥离），该分片在 `MessagePartsRenderer` 中隐藏并在 `MessageFrame` 上方渲染为持久化 `MessageTimelineMarker`，在重载、切分支与 Fork 后保持一致。（verification: SQLite, renderer, and Electron tests — implementation owner）
-- AC9 — 非空会话、渠道会话与定时任务会话均保持无确认弹窗的智能体选择器可用，同时已有消息后工作区切换仍保持锁定。（verification: renderer and Electron tests — implementation owner）
+- **同会话保留多个后端上下文会在显式回收或删除前增加磁盘占用：** 每个后端最多保留一个未回收活跃根上下文（以及仍有消息引用的同后端分支/编辑/Fork/清屏前根上下文），从而支持无损的 `resume_with_delta` 与分支回溯，代价是在显式回收（`markReclaimableTx`）或会话删除清理前会保留对应存储文件与记录。
+- **严格分支分叉守卫（`hasDivergedOutsideBranch`）优先保障语义正确：** 通过将全会话 `context_id` / `input_context_id` 归属与当前分支祖先集合 `pathRows` 对比，可防止编辑或 Fork 分支上的原生上下文错乱，检测到分叉时保守回退到 `create_fresh`。
+- **基于 `sessionLocks` 串行化渠道路由与连接切换：** 在更新 `agent_session.agent_id` 的同一 SQLite 写事务内置 `agent_channel_session.isActive = false`，并以 `sessionLocks` 串行化改绑与轮次接纳，避免快速 `A -> B -> 发送` 时的渠道路由或暖连接竞态。
 
-## 风险
+## 验证
 
-- **同会话保留多个后端上下文会增加 `/clear` 或删除前的磁盘占用：** 通过每后端最多保留一个活跃根上下文，并在 `/clear` 与会话删除/清理时统一回收全部后端来控制上界。
-- **复杂分支编辑下分叉守卫的误判或漏判：** 通过同时校验会话内 `context_id` 与 `input_context_id` 归属以及当前分支完整祖先集 `branchPathIds`（排除未落定 `stagedFollowup` 与软删除行）来消除遗漏。
-- **快速执行 `A -> B -> 发送` 时的渠道路由与连接竞态：** 通过 `sessionLocks` 串行化改绑与轮次接纳，并将 `isActive = false` 放入更新 `agent_session.agent_id` 的同一 SQLite 写事务中加以规避。
+- AC1 — `AgentSessionContextService.test.ts`（7 passed）、`threadOwnershipCutover.test.ts`（12 passed）、`PiDurableRuntimeConnection.native.test.ts`（141 tests，140 passed / 1 pre-existing skipped）与 `agentOrphanSweep.test.ts`（12 passed）验证仅回收无引用同后端旧根上下文，并保留有引用同后端与跨后端 `active` 上下文及存储文件。
+- AC2 — `threadOwnership.test.ts`（4 passed）、`sessionHistory.test.ts` 与 `AgentSessionRuntimeService.handoff.test.ts` 验证 `resume_with_delta` 判定、16,000 tokens 增量注入、`data-handoff` 剥离以及跨分叉/跨 `/clear` 时回退到 `create_fresh`。
+- AC3 — `pnpm --filter @cherrystudio/agent-runtime-pi-durable test`（20 files，234 passed / 6 skipped）与 `PiDurableRuntimeConnection.native.test.ts` 验证 `cherry.context-sync:<userMessageId>` 写入在多次 `A -> B -> A -> B -> A` 同步时不被 `requestId` 去重且单轮重试保持幂等。
+- AC4 — `AgentLifecycleService.workspace.test.ts`、`AgentLifecycleService.recovery.test.ts`、`ClaudeCodeWarmQueryManager.test.ts`、`claudeContext.test.ts` 与 `desktopRuntime.integration.test.ts`（3 files，108 passed / 1 skipped）验证 `A -> B（未发送）-> A` 保留暖连接及发送切换时的延迟对齐。
+- AC5 — `AgentSessionService.test.ts` 与 `AgentChannelService.test.ts`（25 passed）验证改绑时原子失活 `agent_channel_session.isActive`、`findBySessionId` 过滤 `isActive = true` 以及显式拒绝子归档会话（`ownerSessionId !== null`）独立改绑。
+- AC6 — `src/main/ipc/handlers/__tests__/ai.test.ts`（63 passed）验证只读 `ai.agent.session.get_transition_preview` 在无 SQLite 写入和无进程启动下正确输出 `none`/`full`/`delta`/`native_reuse`。
+- AC7 — `useSessionTransitionPreview.test.ts`、`AgentSessionMessages.handoff.test.tsx` 与实机 Electron QA（`Wave3AgentSwitchQA2`）验证待生效交接分隔线在 `afterMessages` 的渲染以及发送前切回 `A -> B -> A` 的即时消除。
+- AC8 — `uiParts.test.ts`（42 passed）、`ContextHandoffDivider.test.tsx`（7 passed）、`MessageFrame.handoff.test.tsx`（2 passed）、`messageListItem.test.ts`、`MessagePartsRenderer.test.tsx`、`CompactionAnchorBlock.test.tsx`（6 passed）、`MessageGroup.test.tsx`、`messageEditingDraft.test.ts`、实机 Electron QA（`Wave3AgentSwitchQA2` 重载保留与 `native_thread_id` 原生复用）与明/暗主题实机截图（`TimelinePolishQA`）验证 `data-handoff` 持久化、编辑草稿剥离与统一虚线/头像遮罩样式。
+- AC9 — `AgentChatSettingsPanel.test.tsx`、`AgentConversationControls.test.tsx`、`useAgentChatRuntimeState.test.tsx`、`useSession.test.ts` 与实机 Electron QA 验证非空会话保留无弹窗智能体选择器且工作目录保持锁定。
