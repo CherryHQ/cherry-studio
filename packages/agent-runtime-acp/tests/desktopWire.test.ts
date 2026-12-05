@@ -591,6 +591,7 @@ it('preserves _meta on non-metadata-only tool patches, forwards sessionInfo titl
       throw new Error('unused')
     },
     cancel: async () => {},
+    cancelSession: async () => {},
     close: undefined,
     setMode: async () => ({}),
     setConfigOption: async () => ({ configOptions: [] }),
