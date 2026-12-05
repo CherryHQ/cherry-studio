@@ -8,6 +8,8 @@ sources:
   - src/renderer/pages/home/hooks/useToolApprovalBridge.ts
   - src/renderer/components/chat/messages/tools/hooks/useToolApproval.ts
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
+  - src/main/ai/runtime/claudeCode/sandboxSettings.ts
+  - src/main/ai/toolApproval/sandboxPolicy.ts
   - src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts
   - src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts
   - src/main/ai/runtime/claudeCode/hooks.ts
@@ -200,6 +202,40 @@ This is a usability guard, not operating-system isolation or proof of safety. Un
 programs, script files, aliases, Git hooks and ambient configuration can still have arbitrary
 side effects. Shell filesystem access is not contained by this policy. SQLite protection,
 disabled tools, install and role-specific guards can independently tighten the outcome.
+
+## Shell sandbox
+
+An Agent whose capabilities declare a `sandbox` overlay runs Claude Code Bash in the SDK's
+macOS sandbox; today only Cherry Support declares one, and it is empty. `resolveSandboxPolicy`
+merges the overlay into the base policy and returns nothing off macOS, so Linux and Windows keep
+the per-call shell approval. The Claude Code adapter turns the policy into the SDK `sandbox`
+option: writes stay in the workspace, Agent data and temp directories, the network allowlist is
+strict and empty, and sandboxed Bash runs without a card.
+
+Before a sandboxed connection submits any input, a new turn or a steer into the running one, the
+driver reads the settings the running CLI loaded through `claude.settings()` (the CLI's
+`get_settings` control request), so managed tiers only the CLI sees, such as the policy cache in its
+own config directory, are covered. Apart from the flag tier through which Cherry sets the sandbox,
+`assertSandboxSettingsUnchanged` refuses the input with a localized error when a tier has its own
+`sandbox` block, a `policyHelper` or `policyHelpers`, `permissions.additionalDirectories`, or
+`WebFetch(domain:…)` / `Edit(…)` allow rules, or when the CLI does not report its settings. A refused
+turn fails before submission; a refused steer is rejected as `not-dispatched`, so the host queues it as
+the next turn, which checks again.
+
+The connection's verified state reaches the guard table as `sandboxed`. A Bash call with
+`dangerouslyDisableSandbox` set asks through `sandbox-escape`, whose reason says the command
+leaves the sandbox; Full Access skips that card, and a headless or responder-less turn denies the
+escape outside Full Access. Support's `support-bash` asks for shell calls the sandbox does not
+cover (PowerShell, escapes, or any call without a sandbox) and for every shell call in plan mode,
+and headless or responder-less turns deny every Support shell call in every mode. PowerShell and
+other tools, MCP web access included, are outside this boundary.
+
+A network denial alone does not lead every model to the escape. When a sandboxed Bash result
+reports `deny network-outbound <host>`, a PostToolUse or PostToolUseFailure hook (the CLI uses the
+first for a zero exit code and the second otherwise) appends `sandboxEscapeGuidance`: rerun with
+`dangerouslyDisableSandbox` if the user's request needs the host, do not use `allowed_domains` or
+other tools, and tell the user if it does not. The CLI rejects `allowed_domains` under the strict
+allowlist before any hook runs, so the guidance must arrive with the first denial.
 
 ## Persistent decisions
 
