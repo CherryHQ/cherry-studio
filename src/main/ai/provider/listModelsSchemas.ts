@@ -263,6 +263,23 @@ export const CommandCodeModelsResponseSchema = z.object({
   )
 })
 
+// === Fluence (OpenAI-compatible with advertised conversation protocols) ===
+
+export const FluenceModelsResponseSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      name: z.string().optional(),
+      owned_by: z.string().optional(),
+      protocols: z
+        .array(z.string())
+        .nullable()
+        .optional()
+        .transform((v) => v ?? undefined)
+    })
+  )
+})
+
 // === OVMS (OpenVINO Model Server) ===
 
 export const OVMSConfigResponseSchema = z.record(

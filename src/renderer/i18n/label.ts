@@ -39,6 +39,7 @@ const providerKeyMap = {
   dmxapi: 'provider.dmxapi',
   doubao: 'provider.doubao',
   fireworks: 'provider.fireworks',
+  fluence: 'provider.fluence',
   gemini: 'provider.gemini',
   'gitee-ai': 'provider.gitee-ai',
   github: 'provider.github',
