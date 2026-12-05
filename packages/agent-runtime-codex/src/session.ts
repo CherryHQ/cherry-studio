@@ -751,6 +751,9 @@ export class CodexSession {
       turn.expectsStart = true
       const effort = this.thread.info.thoughtLevel?.currentValue
       const mode = this.controls.collaboration === 'plan' ? 'readOnly' : this.modeOverride
+      // The legacy workspace mode inherits Codex's startup reviewer after an explicit override.
+      const approvalsReviewer =
+        mode === 'workspace' && !this.options.headless ? this.thread.nativeApprovalsReviewer : undefined
       await this.client.request(
         'turn/start',
         {
@@ -762,6 +765,7 @@ export class CodexSession {
           threadId: this.id,
           input,
           ...(this.options.headless ? UNATTENDED_TURN_MODE : mode ? CODEX_TURN_MODE_PARAMS[mode] : {}),
+          ...(approvalsReviewer && { approvalsReviewer }),
           ...(this.effortOverride && { effort: this.effortOverride })
         },
         ({ turn: native }) => this.bindTurn(turn, native.id)

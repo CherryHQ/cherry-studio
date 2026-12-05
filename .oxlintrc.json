@@ -319,10 +319,6 @@
       "rules": { "incremental-projection/addressed-writes": ["error", ["partial", "applyResult", "deny", "spawnCall"]] }
     },
     {
-      "files": ["packages/agent-runtime-pi/src/runtimeProjection.ts"],
-      "rules": { "incremental-projection/addressed-writes": ["error", ["delta", "result", "nested"]] }
-    },
-    {
       "files": ["packages/agent-runtime-pi-durable/src/projection.ts"],
       "rules": {
         "incremental-projection/addressed-writes": [
