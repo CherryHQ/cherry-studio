@@ -141,7 +141,8 @@ import {
   capAgentMessagePartsForPersist,
   capToolOutputSerializedForPersist,
   enforceAgentMessagePersistBudget,
-  MAX_PERSISTED_MESSAGE_BYTES
+  MAX_PERSISTED_MESSAGE_BYTES,
+  toolOutputRowStoredBytes
 } from './agentSessionPersistLimits'
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { presentCodexHistory } from './importedCodexText'
@@ -2999,14 +3000,11 @@ export class AgentSessionMessageService {
               and(
                 inArray(agentSessionContextTable.sessionId, idChunk),
                 ne(agentSessionContextTable.status, 'reclaimable'),
-                or(
-                  eq(agentSessionContextTable.runtimeKind, 'pi'),
-                  sql`NOT EXISTS (
-                    SELECT 1 FROM agent_session_message AS m
-                    WHERE m.session_id = ${agentSessionContextTable.sessionId}
-                      AND m.input_context_id = ${agentSessionContextTable.id}
-                  )`
-                )
+                sql`NOT EXISTS (
+                  SELECT 1 FROM agent_session_message AS m
+                  WHERE m.session_id = ${agentSessionContextTable.sessionId}
+                    AND m.input_context_id = ${agentSessionContextTable.id}
+                )`
               )
             )
             .returning()
@@ -3366,12 +3364,9 @@ export class AgentSessionMessageService {
           const key = archiveKey(row.toolCallId, row.partId)
           if (offloadedKeys.has(key)) continue
           if (!retainedArchiveKeys.has(key)) continue
-          try {
-            const serialized = typeof row.output === 'string' ? row.output : JSON.stringify(row.output)
-            retainedOldBytes += Buffer.byteLength(serialized ?? '', 'utf8')
-          } catch {
-            retainedOldBytes += 1024
-          }
+          // Measure the serialized SQLite bytes, not the Drizzle-decoded value:
+          // a string output is stored quoted and JSON-escaped.
+          retainedOldBytes += toolOutputRowStoredBytes(row.output)
         }
         if (retainedOldBytes > 0) {
           const partsBytes = [...storedBody.parts()].reduce((sum, part) => {
@@ -3610,40 +3605,6 @@ export class AgentSessionMessageService {
         },
         { endpoint: '/agent-sessions/:sessionId/messages/:messageId', entityIds: [result.entity.id] }
       ])
-    }
-  }
-
-  readImportedHistory(sessionId: string, db: DbOrTx = application.get('DbService').getDb()) {
-    const session = db
-      .select({ session: sessionTable, workspace: agentWorkspaceTable, agent: agentTable })
-      .from(sessionTable)
-      .innerJoin(agentWorkspaceTable, eq(agentWorkspaceTable.id, sessionTable.workspaceId))
-      .innerJoin(agentTable, eq(agentTable.id, sessionTable.agentId))
-      .where(and(eq(sessionTable.id, sessionId), isNull(sessionTable.deletedAt), isNull(agentTable.deletedAt)))
-      .get()
-    if (!session || session.agent.type !== 'pi') throw new Error('target_changed')
-    const messages = readAgentSessionPath(db, sessionId)
-    return { ...session, messages }
-  }
-
-  setImportedAnchorsTx(tx: DbOrTx, sessionId: string, anchors: ReadonlyMap<string, unknown>): void {
-    for (const [id, anchor] of anchors) {
-      const row = tx
-        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-        .from(sessionMessagesTable)
-        .where(and(eq(sessionMessagesTable.id, id), eq(sessionMessagesTable.sessionId, sessionId)))
-        .get()
-      if (!row) throw new Error('source_changed')
-      const contextId =
-        row.contextId ?? agentSessionContextService.resolveBranchContextTx(tx, sessionId, id).branchContext?.row.id
-      if (!contextId) throw new Error('source_changed')
-      agentSessionContextService.saveCheckpointTx(tx, contextId, id, anchor)
-      if (!row.contextId) {
-        tx.update(sessionMessagesTable)
-          .set({ contextId, updatedAt: row.updatedAt })
-          .where(eq(sessionMessagesTable.id, id))
-          .run()
-      }
     }
   }
 
@@ -4690,12 +4651,9 @@ export class AgentSessionMessageService {
             }
           }, 0) +
           existingToolRows.reduce((sum, r) => {
-            try {
-              const serialized = typeof r.output === 'string' ? r.output : JSON.stringify(r.output)
-              return sum + Buffer.byteLength(serialized ?? '', 'utf8')
-            } catch {
-              return sum + 1024
-            }
+            // Serialized SQLite bytes, not the Drizzle-decoded value (string
+            // outputs are stored quoted and JSON-escaped).
+            return sum + toolOutputRowStoredBytes(r.output)
           }, 0)
         existingIds = new Set(existingPartRows.map((r) => r.id))
       } catch {

@@ -1,5 +1,6 @@
 import { isToolUIPart } from 'ai'
 
+import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 /**
@@ -416,6 +417,23 @@ export function capToolOutputSerializedForPersist(serialized: string): string {
   return truncateSerializedForPersist(serialized, MAX_PERSISTED_TOOL_OUTPUT_BYTES)
 }
 
+/** Bytes a tool-output row occupies in SQLite (`agent_session_tool_output.output`).
+ *
+ * The column is `text({ mode: 'json' })`: the sidecar is written as raw
+ * serialized JSON (`output: sql`${serialized}``), and Drizzle JSON-decodes it
+ * on read. A string output is therefore stored quoted and JSON-escaped
+ * (`"a\\b"` — 6 bytes on disk for a 3-char value), so measuring the decoded
+ * value undercounts escape-heavy payloads. Re-serializing recovers the exact
+ * stored size because both sides use canonical `JSON.stringify` output.
+ */
+export function toolOutputRowStoredBytes(output: unknown): number {
+  try {
+    return utf8ByteLength(JSON.stringify(output) ?? '')
+  } catch {
+    return 1024
+  }
+}
+
 function partPersistedBytes(part: CherryMessagePart): number {
   try {
     return utf8ByteLength(JSON.stringify(part) ?? '')
@@ -640,21 +658,30 @@ function truncatePartToBudget(
         errorText: truncateTextForPersist(tool.errorText, allowance)
       } as CherryMessagePart
     }
-    if (typeof tool.output === 'string') {
+    // #24453: never squeeze a deferred reference. It is the only link between
+    // the part row and its offloaded sidecar: replacing it with a truncation
+    // envelope keeps the part ID (so the sidecar survives) but hydration skips
+    // parts without the ref, leaving the result unreadable from history. The
+    // ref itself is tiny — squeeze the sidecar and the input instead, and let
+    // the fallback drop the whole part (with its sidecar) if it cannot fit.
+    if (tool.state === 'output-available' && isDeferredToolOutput(tool.output)) {
+      // Fall through to input capping below with the output ref intact.
+    } else if (typeof tool.output === 'string') {
       return { ...(part as object), output: truncateTextForPersist(tool.output, allowance) } as CherryMessagePart
-    }
-    // Structured inline output over budget: replace with a bounded preview
-    // envelope rather than dropping the tool call from history.
-    try {
-      const serialized = JSON.stringify(tool.output) ?? 'null'
-      if (utf8ByteLength(serialized) > allowance) {
-        return {
-          ...(part as object),
-          output: JSON.parse(truncateSerializedForPersist(serialized, allowance))
-        } as CherryMessagePart
+    } else {
+      // Structured inline output over budget: replace with a bounded preview
+      // envelope rather than dropping the tool call from history.
+      try {
+        const serialized = JSON.stringify(tool.output) ?? 'null'
+        if (utf8ByteLength(serialized) > allowance) {
+          return {
+            ...(part as object),
+            output: JSON.parse(truncateSerializedForPersist(serialized, allowance))
+          } as CherryMessagePart
+        }
+      } catch {
+        return { ...(part as object), output: { _cherryTruncated: 'tool-output' } } as CherryMessagePart
       }
-    } catch {
-      return { ...(part as object), output: { _cherryTruncated: 'tool-output' } } as CherryMessagePart
     }
     // Cap oversized tool inputs that survived the per-part pass (defensive).
     if ('input' in tool && tool.input !== undefined) {

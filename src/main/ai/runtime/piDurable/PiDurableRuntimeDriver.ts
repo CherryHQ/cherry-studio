@@ -12,6 +12,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
+import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
 import { asDurableStoreId } from '@main/ai/agentSession/threadOwnership'
 import { mintVerifiedStorageReclaim, unlinkVerifiedStorage } from '@main/ai/runtime/verifiedStorageUnlink'
@@ -20,12 +21,12 @@ import { SequencerByKey } from '@shared/utils/async'
 
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { AgentSessionForkError, type RuntimeForkInput } from '../fork'
-import { piCommandCapabilities } from '../pi/piCommandCatalog'
 import { type AgentRuntimeConnectInput, type AgentSessionRuntimeDriver, unavailableNativeContext } from '../types'
 import { DurableBackend, type DurableRoot } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
 import { forkDurable } from './durableFork'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
+import { piCommandCapabilities } from './piCommandCatalog'
 import { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { recoverDurableFollowups } from './recoverDurableReplies'
 
@@ -311,6 +312,9 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
           : []
       )
       if ('status' in opened) await connection.close()
+      else if (recovery && resolveAgentCapabilities(host.desktop.snapshot.agent).resumeInterruptedTurns === false) {
+        await opened.interrupt()
+      }
       return opened
     }
     try {

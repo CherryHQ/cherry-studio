@@ -52,7 +52,7 @@ function interruptedDelivery(dispatched: boolean) {
 // AC6: Durable still owns an admitted input after an exit, so boot recovery must not end its reply.
 it('retains a dispatched Durable delivery across a lost acknowledgement and an agent change', () => {
   const { request, reply } = interruptedDelivery(true)
-  dbh.db.update(agentTable).set({ type: 'pi' }).run()
+  dbh.db.update(agentTable).set({ type: 'claude-code' }).run()
 
   recoverSessionDeliveries()
 
@@ -82,7 +82,7 @@ it('ends a dispatched delivery whose native context was detached', () => {
 it('keeps the original delivery pending when its captured Durable target cannot reconnect', async () => {
   const { request, reply } = interruptedDelivery(true)
   const recoverPendingReplies = vi.fn(async () => {})
-  dbh.db.update(agentTable).set({ type: 'pi' }).run()
+  dbh.db.update(agentTable).set({ type: 'claude-code' }).run()
   MockApplicationUtils.setService('AgentSessionRuntimeService', {
     onTurnTerminal: () => ({ dispose() {} }),
     onRuntimeIdle: () => ({ dispose() {} }),

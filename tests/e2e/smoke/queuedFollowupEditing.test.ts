@@ -147,7 +147,7 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
         const created = await page.evaluate(
           ({ name, model }) =>
             window.api.ipcApi.request('ai.agent.create', {
-              type: 'pi',
+              type: 'pi-durable',
               name,
               model,
               instructions: 'Answer briefly without using tools.'

@@ -13,7 +13,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { AiService } from '@main/ai/AiService'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
+import { allocateDurableBackendTx, prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeConnection, AgentRuntimeEvent } from '@main/ai/runtime/types'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
@@ -56,7 +56,7 @@ function fixture() {
     .insert(agentTable)
     .values({
       id: 'agent',
-      type: 'pi',
+      type: 'pi-durable',
       name: 'Agent',
       instructions: '',
       model: 'test::model',
@@ -71,7 +71,7 @@ function fixture() {
     .insert(agentSessionTable)
     .values({ id: 'root', agentId: 'agent', workspaceId: 'workspace', name: 'Root', orderKey: 'a0' })
     .run()
-  const parent = preparePiBranch('root')
+  const parent = prepareDurableBranch('root')
   const context = contexts.child(parent.id, 'child', 'spawn', 'Child')
   messages.saveMessagesTx(dbh.db, {
     sessionId: context.sessionId,
@@ -100,7 +100,7 @@ function fixture() {
   }
   const connect = vi.fn(() => ready.promise)
   runtimeDriverRegistry.register({
-    type: 'pi',
+    type: 'pi-durable',
     connect,
     validateSession: () => {}
   })
@@ -135,7 +135,7 @@ it.each([false, true])('resolves MCP interactions from the initiating window (he
     sessionId: 'root',
     topicId: 'agent-session:root',
     agentId: 'agent',
-    agentType: 'pi',
+    agentType: 'pi-durable',
     modelId: 'test::model',
     assistantMessageId: replyId,
     headless
@@ -180,6 +180,7 @@ it('sends to the archived child owner while another branch is selected', async (
   contexts.reserveBranchTx(dbh.db, {
     sessionId,
     runtimeKind: root.runtimeKind,
+    durableStoreId: allocateDurableBackendTx(dbh.db).id,
     nativeThreadId: 'other-native-root',
     handoffCutoffMessageId: other.id
   })

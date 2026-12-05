@@ -8,7 +8,7 @@ sources:
 
 # Adding an Agent Runtime
 
-How to add another agent runtime alongside `claude-code`, `pi` and `pi-durable`. For the
+How to add another agent runtime alongside `claude-code` and `pi-durable`. For the
 host/driver architecture itself (turn lifecycle, resume tokens, follow-up
 queue) read [Agent Session Runtime](./agent-session-runtime.md) first — this
 document is the operational checklist.
@@ -166,7 +166,7 @@ Create `src/main/ai/runtime/<name>/` implementing the contract in
      - A child writer publishes its product archive through `childTimelines`. The
        desktop reads that archive directly and subscribes to live changes. An explicit
        `messageChild(contextId, text)` command opens its original execution owner.
-       See [Pi child projection](./agent-session-runtime.md#pi-behavior-host).
+       See [Pi Durable child projection](./agent-session-runtime.md#pi-durable-behavior-host).
        A connection with independent child writes also provides `drainChildWrites()`:
        after input admission drains, wait for native work, queued observation delivery and in-flight
        callbacks before the final archive flush. Keep the write boundary sealed until resume.
@@ -245,7 +245,7 @@ These are the choices nothing enforces:
   regression to guard against. See
   [pi driver resource boundary](./agent-session-runtime.md#pi-driver-resource-boundary)
   for the concrete enforcement pattern.
-- **Permission posture matches the shared policy.** Claude Code, Pi and Pi Durable use
+- **Permission posture matches the shared policy.** Claude Code and Pi Durable use
   `auto` with the same [command policy](./tool-approval.md#shell-command-policy).
   A runtime must evaluate the whole invocation before starting any command, preserve forced
   denials across mode shortcuts, and route per-call asks through the root responder.

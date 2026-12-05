@@ -19,6 +19,7 @@ import {
   MAX_PERSISTED_MESSAGE_BYTES,
   MAX_PERSISTED_TEXT_PART_BYTES,
   MAX_PERSISTED_TOOL_OUTPUT_BYTES,
+  toolOutputRowStoredBytes,
   truncateTextForPersist,
   utf8ByteLength
 } from '@data/services/agentSessionPersistLimits'
@@ -204,6 +205,58 @@ describe('agentSessionPersistLimits', () => {
     expect(Array.isArray(data.entries)).toBe(true)
     expect(data.entries!.length).toBe(1)
     expect(utf8ByteLength(JSON.stringify(parts[0]))).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+  })
+
+  it('never replaces a deferred tool-result reference while enforcing the budget', () => {
+    // Five deferred tool parts plus a short text squeezed into 80 bytes of
+    // headroom (the `inv_ebe293e3479f6e68` probe): the old reducer replaced a
+    // `$deferredToolResult` with a truncation marker, orphaning the sidecar
+    // (hydration skips parts without the ref). The ref itself is tiny — the
+    // budget must squeeze sidecars/inputs or drop whole parts instead.
+    const parts = [
+      ...Array.from({ length: 5 }, (_, index) => ({
+        type: 'dynamic-tool' as const,
+        toolName: 'Read',
+        toolCallId: `call-deferred-${index}`,
+        state: 'output-available' as const,
+        input: {},
+        output: {
+          $deferredToolResult: {
+            topicId: 'agent-session:test',
+            messageId: 'message-test',
+            toolCallId: `call-deferred-${index}`,
+            partId: `part-deferred-${index}`
+          }
+        }
+      })),
+      { type: 'text' as const, text: 't'.repeat(180) }
+    ]
+    const budgeted = enforceAgentMessagePersistBudget(parts, [], 80, { minItemBytes: 64 })
+    expect(budgeted.retainedOriginalIndices.length).toBe(budgeted.parts.length)
+    expect(budgeted.parts.length).toBeGreaterThan(0)
+    // Every retained tool part still links to its sidecar.
+    for (const part of budgeted.parts) {
+      if (typeof part.type === 'string' && part.type.startsWith('tool-')) continue
+      if (part.type !== 'dynamic-tool') continue
+      const output = (part as unknown as { output: unknown }).output
+      expect(output).toMatchObject({ $deferredToolResult: expect.anything() })
+    }
+    // Retained indices stay aligned so IDs/positions/sidecars survive rebuilds.
+    const sorted = [...budgeted.retainedOriginalIndices].sort((a, b) => a - b)
+    expect(sorted).toEqual(budgeted.retainedOriginalIndices)
+  })
+
+  it('measures tool-output rows as serialized SQLite bytes, not decoded values', () => {
+    // `text({ mode: 'json' })` stores a string output quoted and JSON-escaped:
+    // five backslashes decode to 5 chars but occupy 12 bytes on disk
+    // (`"\\\\\\\\\""`). The old ternary measured the decoded value and could
+    // breach the cap by ~2x on escape-heavy sidecars (`inv_7b8473279efa893a`).
+    const decoded = '\\'.repeat(5)
+    expect(toolOutputRowStoredBytes(decoded)).toBe(Buffer.byteLength(JSON.stringify(decoded), 'utf8'))
+    expect(toolOutputRowStoredBytes(decoded)).toBeGreaterThan(Buffer.byteLength(decoded, 'utf8'))
+    // Objects round-trip through the same canonical serializer.
+    const objectOutput = { content: 'q'.repeat(1024) }
+    expect(toolOutputRowStoredBytes(objectOutput)).toBe(Buffer.byteLength(JSON.stringify(objectOutput), 'utf8'))
   })
 })
 
@@ -536,6 +589,93 @@ describe('agentSessionPersistLimits integration (#24453)', () => {
         return sum + Buffer.byteLength(serialized, 'utf8')
       }, 0)
     expect(total).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+  })
+
+  it('settles a short final text over near-cap sidecars without orphaning tool results', async () => {
+    // The `inv_ebe293e3479f6e68` probe: five ~1 MiB tool results leave ~80
+    // bytes of headroom, then a 180-char final text part settles. The old
+    // second budget pass replaced a `$deferredToolResult` with a truncation
+    // marker — the sidecar survived but hydration skipped the part. Settlement
+    // must keep the byte cap while every retained tool part still links to a
+    // sidecar that hydrates after reopening.
+    const pending = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    const messageId = pending.id
+    const order: string[] = []
+    for (let index = 0; index < 5; index += 1) {
+      const partId = `near-cap-tool-${index}`
+      order.push(partId)
+      const persisted = agentSessionMessageService.saveCompletedMessageParts(SESSION_ID, messageId, {
+        order: [...order],
+        parts: new Map([
+          [
+            partId,
+            {
+              type: 'dynamic-tool' as const,
+              toolName: 'Read',
+              toolCallId: `call-near-cap-${index}`,
+              state: 'output-available' as const,
+              input: { path: `g${index}.pdf` },
+              output: { content: 'n'.repeat(1024 * 1024) }
+            }
+          ]
+        ])
+      })
+      expect(persisted).toEqual([partId])
+    }
+    const stored = agentSessionMessageService.getStoredMessageParts(SESSION_ID, messageId)
+    const storedPayloads = stored.map((entry) => entry.payload)
+    const settled = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      partIds: [...stored.map((entry) => entry.partId), 'near-cap-text'],
+      message: {
+        id: messageId,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [...storedPayloads, { type: 'text' as const, text: 't'.repeat(180) }] }
+      }
+    })
+    expect(settled.id).toBe(messageId)
+
+    // True stored bytes straight from SQLite (quotes/escapes included).
+    const raw = dbh.sqlite
+      .prepare(
+        `SELECT (SELECT COALESCE(SUM(length(payload)), 0) FROM agent_session_message_part WHERE message_id = ?) + (SELECT COALESCE(SUM(length("output")), 0) FROM agent_session_tool_output WHERE message_id = ?) AS total`
+      )
+      .get(messageId, messageId) as { total: number }
+    expect(raw.total).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+
+    // Every retained tool part still carries its deferred reference, and the
+    // referenced sidecar row still exists (no orphaned sidecars, no dead refs).
+    const storedParts = dbh.db
+      .select({ payload: agentSessionMessagePartTable.payload })
+      .from(agentSessionMessagePartTable)
+      .where(eq(agentSessionMessagePartTable.messageId, messageId))
+      .all()
+      .map((row) => row.payload)
+    expect(storedParts.length).toBeGreaterThan(0)
+    const sidecarRows = dbh.db.select().from(agentSessionToolOutputTable).all()
+    const sidecarKeys = new Set(sidecarRows.map((row) => `${row.toolCallId}${row.partId}`))
+    for (const payload of storedParts) {
+      const tool = payload as unknown as { type?: string; toolCallId?: string; output?: unknown }
+      if (tool.type !== 'dynamic-tool' && !(typeof tool.type === 'string' && tool.type.startsWith('tool-'))) continue
+      const ref = (tool.output as { $deferredToolResult?: { toolCallId: string; partId?: string } })
+        ?.$deferredToolResult
+      expect(ref).toBeDefined()
+      expect(sidecarKeys.has(`${ref!.toolCallId}${ref!.partId ?? ''}`)).toBe(true)
+    }
+
+    // Full read hydrates every retained tool result without throwing.
+    const hydrated = agentSessionMessageService.getSessionMessage(SESSION_ID, messageId)
+    const hydratedParts = hydrated.data.parts ?? []
+    expect(hydratedParts.length).toBe(storedParts.length)
+    for (const part of hydratedParts) {
+      const tool = part as unknown as { type?: string; output?: unknown }
+      if (tool.type !== 'dynamic-tool' && !(typeof tool.type === 'string' && tool.type.startsWith('tool-'))) continue
+      expect(tool.output).not.toMatchObject({ $deferredToolResult: expect.anything() })
+    }
   })
 
   it('saves a message that crosses the fallback threshold with retained part identities', async () => {
