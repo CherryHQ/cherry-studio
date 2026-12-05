@@ -382,5 +382,24 @@ describe('serializeError', () => {
       expect(result.toolName).toBe('missing_tool')
       expect(result.availableTools).toEqual(['alpha', 'beta'])
     })
+
+    it('carries retired-history validation recovery copy through the localized error path', () => {
+      const retiredHistoryError = Object.assign(new Error('Pi runtime retired-session migration failed validation'), {
+        name: 'PiRetiredHistoryValidationError',
+        i18nKey: 'pi_retired_history_validation_failed',
+        detailI18nKey: 'pi_retired_history_validation_failed_detail',
+        detailI18nValues: { sessionId: 'session-abc' },
+        sessionId: 'session-abc'
+      })
+      const result = serializeError(retiredHistoryError)
+
+      expect(result).toMatchObject({
+        name: 'PiRetiredHistoryValidationError',
+        i18nKey: 'pi_retired_history_validation_failed',
+        detailI18nKey: 'pi_retired_history_validation_failed_detail',
+        detailI18nValues: { sessionId: 'session-abc' },
+        sessionId: 'session-abc'
+      })
+    })
   })
 })
