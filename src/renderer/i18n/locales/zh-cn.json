@@ -1722,6 +1722,7 @@
   "error.diagnosis.auth": "API 密钥无效，请检查后重新配置",
   "error.diagnosis.bad_request": "服务商请求失败（HTTP 400）",
   "error.diagnosis.codex_model_unsupported": "当前账号或 CLI 版本无法使用此模型。请切换模型，或前往智能体服务升级 Codex CLI 后重试。",
+  "error.diagnosis.composite_key_endpoint_unsupported": "此端点不支持复合 API 密钥。请在模型服务商设置中使用兼容的密钥，或选择其他模型。",
   "error.diagnosis.content": "内容被安全系统拦截，请修改后重试",
   "error.diagnosis.context_length": "对话上下文过长，请清理历史消息或开始新对话",
   "error.diagnosis.default_model_unavailable": "AI 诊断无法通过默认模型运行。请在设置中检查该模型后重试。",
