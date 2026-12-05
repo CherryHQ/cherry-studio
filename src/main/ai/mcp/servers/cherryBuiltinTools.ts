@@ -109,13 +109,19 @@ function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext
     }
   )
 
+  // The tool schema is fixed at registration, but the painting model itself re-resolves on every
+  // call: omitting the captured model lets `generateImageFromPrompt` read the current preference,
+  // so a model picked after the session started is honored without recreating the session.
   const configuredModel = resolveConfiguredPaintingModel()
   server.registerTool(
     GENERATE_IMAGE_TOOL_NAME,
-    { description: GENERATE_IMAGE_DESCRIPTION, inputSchema: buildGenerateImageToolSchema(configuredModel?.support) },
+    {
+      description: GENERATE_IMAGE_DESCRIPTION,
+      inputSchema: buildGenerateImageToolSchema(configuredModel?.support, { reconfigurable: true })
+    },
     async (input, ctx) => {
       const signal = ctx.mcpReq.signal
-      const result = await generateImageFromPrompt(input as GenerateImageToolInput, signal, configuredModel)
+      const result = await generateImageFromPrompt(input as GenerateImageToolInput, signal)
       const text = paintingModelOutput(result).value
       // On failure `result` is the model-facing note — text only, no image to attach.
       const images = isPaintingError(result) ? [] : await readGeneratedImages(result, signal)
