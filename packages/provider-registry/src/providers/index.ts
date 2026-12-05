@@ -21,6 +21,7 @@ import p_doubao from './doubao'
 import p_fireworks from './fireworks'
 import p_gateway from './gateway'
 import p_gemini from './gemini'
+import p_genmagic from './genmagic'
 import p_gpustack from './gpustack'
 import p_grok from './grok'
 import p_grok_cli from './grok-cli'
@@ -139,5 +140,6 @@ export const PROVIDERS: Provider[] = [
   p_mimo,
   p_zai,
   p_minimax_global,
-  p_commandcode
+  p_commandcode,
+  p_genmagic
 ]

@@ -2287,3 +2287,46 @@ describe('listModels — Command Code advertised routes', () => {
     expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 })
+
+describe('GenMagic model listing', () => {
+  const provider = makeProvider({
+    id: 'genmagic',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://genmagic.co/api/v1',
+        modelsApiUrls: { default: 'https://genmagic.co/api/v1/models?category=text' }
+      }
+    }
+  })
+
+  it('lists text chat models from GenMagic and filters non-text media entries', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'qwen/qwen4-35b-a3b',
+            name: 'Qwen: Qwen4 35B A3B',
+            owned_by: 'Qwen',
+            category: 'text',
+            context_length: 1048576
+          },
+          {
+            id: 'google/veo-3',
+            name: 'Veo 3',
+            owned_by: 'Google',
+            category: 'video'
+          }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models).toHaveLength(1)
+    expect(models[0]).toMatchObject({
+      apiModelId: 'qwen/qwen4-35b-a3b',
+      name: 'Qwen: Qwen4 35B A3B',
+      ownedBy: 'Qwen',
+      contextWindow: 1048576
+    })
+  })
+})

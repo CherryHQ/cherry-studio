@@ -68,6 +68,7 @@ import {
   CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
+  GenMagicModelsResponseSchema,
   LMStudioModelsResponseSchema,
   NewApiModelsResponseSchema,
   OllamaShowResponseSchema,
@@ -1081,6 +1082,62 @@ function resolveCommandCodeChatEndpointTypes(
   return preferred?.length ? [...new Set(preferred)] : declared
 }
 
+const genMagicFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.genmagic),
+  fetch: async (provider, signal) => {
+    const modelsUrl =
+      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
+      `${formatApiHost(getBaseUrl(provider))}/models?category=text`
+    const response = await getFromApi({
+      url: modelsUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: GenMagicModelsResponseSchema,
+      abortSignal: signal
+    })
+    return listing(
+      dedup(
+        response.data.filter((m) => !m.category || m.category === 'text'),
+        (m) => m.id
+      ).map((m) => {
+        const capabilities: Model['capabilities'] = []
+        if (m.capabilities?.vision) capabilities.push(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+        if (m.capabilities?.tools) capabilities.push(MODEL_CAPABILITY.FUNCTION_CALL)
+        if (m.capabilities?.reasoning) capabilities.push(MODEL_CAPABILITY.REASONING)
+        const pricing =
+          typeof m.pricing?.prompt_usd_per_million === 'number' &&
+          typeof m.pricing?.completion_usd_per_million === 'number'
+            ? {
+                input: {
+                  perMillionTokens: m.pricing.prompt_usd_per_million,
+                  currency: 'USD' as const
+                },
+                output: {
+                  perMillionTokens: m.pricing.completion_usd_per_million,
+                  currency: 'USD' as const
+                },
+                ...(typeof m.pricing.cache_read_usd_per_million === 'number'
+                  ? {
+                      cacheRead: {
+                        perMillionTokens: m.pricing.cache_read_usd_per_million,
+                        currency: 'USD' as const
+                      }
+                    }
+                  : {})
+              }
+            : undefined
+        return toModel(m.id, provider, {
+          name: m.name || m.id,
+          ownedBy: m.owned_by,
+          ...(capabilities.length ? { capabilities } : {}),
+          ...(m.context_length ? { contextWindow: m.context_length } : {}),
+          ...(m.max_output_tokens ? { maxOutputTokens: m.max_output_tokens } : {}),
+          ...(pricing ? { pricing } : {})
+        })
+      })
+    )
+  }
+}
+
 const commandCodeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.commandcode),
   fetch: async (provider, signal) => {
@@ -1321,6 +1378,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  genMagicFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 

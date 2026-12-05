@@ -4,7 +4,7 @@
  * Do not edit manually
  *
  * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Total icons: 177
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -65,6 +65,7 @@ export { FirecrawlIcon as Firecrawl } from './firecrawl'
 export { FireworksIcon as Fireworks } from './fireworks'
 export { FlowithIcon as Flowith } from './flowith'
 export { GammaIcon as Gamma } from './gamma/gamma'
+export { GenmagicIcon as Genmagic } from './genmagic/genmagic'
 export { GensparkIcon as Genspark } from './genspark'
 export { GiteeAiIcon as GiteeAi } from './gitee-ai'
 export { GithubIcon as Github } from './github'

@@ -244,6 +244,35 @@ export const TokenDanceModelsResponseSchema = z.object({
   )
 })
 
+// === GenMagic (OpenAI-compatible unified media and LLM API) ===
+
+export const GenMagicModelsResponseSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      name: z.string().optional(),
+      owned_by: z.string().optional(),
+      category: z.string().optional(),
+      context_length: z.number().optional(),
+      max_output_tokens: z.number().optional(),
+      capabilities: z
+        .looseObject({
+          vision: z.boolean().optional(),
+          tools: z.boolean().optional(),
+          reasoning: z.boolean().optional()
+        })
+        .optional(),
+      pricing: z
+        .looseObject({
+          prompt_usd_per_million: z.number().nonnegative().optional(),
+          completion_usd_per_million: z.number().nonnegative().optional(),
+          cache_read_usd_per_million: z.number().nonnegative().optional()
+        })
+        .optional()
+    })
+  )
+})
+
 // === Command Code (OpenAI-compatible with advertised endpoint routes) ===
 
 export const CommandCodeModelsResponseSchema = z.object({
