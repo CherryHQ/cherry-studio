@@ -317,7 +317,13 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     return { approved: false, reason }
   }
 
-  protected async elicit(message: string, schema: unknown, agentName: string, requestSignal: AbortSignal) {
+  protected async elicit(
+    message: string,
+    schema: unknown,
+    agentName: string,
+    requestSignal: AbortSignal,
+    toolCallId?: string
+  ) {
     const parsed = ElicitationFormSchema.safeParse(schema)
     if (!parsed.success) throw new RangeError('Unsupported elicitation schema')
     let validator: ReturnType<typeof elicitationValidator>
@@ -333,7 +339,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       options: elicitationChoices(field),
       multiSelect: field.type === 'array'
     }))
-    const id = randomUUID()
+    const id = toolCallId ?? randomUUID()
     const input = {
       questions: questions.length
         ? questions
