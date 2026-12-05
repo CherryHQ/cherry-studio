@@ -197,7 +197,16 @@ for (const scenario of cases) {
       expect([200, 201], 'configure the effective Gemini route').toContain(configured.status)
 
       const created = await page.evaluate(
-        ({ name, model }) => window.api.ipcApi.request('ai.agent.create', { type: 'pi-durable', name, model }),
+        ({ name, model }) =>
+          window.api.ipcApi.request('ai.agent.create', {
+            type: 'pi-durable',
+            name,
+            model,
+            // Pin the toolset across platforms: `win32` additionally registers a
+            // `powershell` tool, which would otherwise make the request shape
+            // differ per platform.
+            disabledTools: ['powershell']
+          }),
         { name: agentName, model: createUniqueModelId(providerId, model) }
       )
       expect(created).toMatchObject({ ok: true })
