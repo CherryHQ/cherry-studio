@@ -537,6 +537,9 @@ export function VirtualItems<T extends ResourceListItemBase>({
           tabIndex: 0
         }}
         scrollAreaClassName="-mr-2 -ml-[3px] min-h-0 flex-1"
+        // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
+        scrollPaddingStart={3}
+        scrollPaddingEnd={3}
         autoHideScrollbar
         scrollHideDelay={1200}
         getItemKey={getVirtualRowKey}
@@ -790,6 +793,9 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
           tabIndex: 0
         }}
         scrollAreaClassName="-mr-2 -ml-[3px] min-h-0 flex-1"
+        // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
+        scrollPaddingStart={3}
+        scrollPaddingEnd={3}
         autoHideScrollbar
         scrollHideDelay={1200}
         getItemKey={getVirtualRowKey}
