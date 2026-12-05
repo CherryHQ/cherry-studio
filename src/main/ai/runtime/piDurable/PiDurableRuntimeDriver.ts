@@ -17,7 +17,7 @@ import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { AgentSessionForkError, type RuntimeForkInput } from '../fork'
 import { piCommandCapabilities } from '../pi/piCommandCatalog'
 import { type AgentRuntimeConnectInput, type AgentSessionRuntimeDriver, unavailableNativeContext } from '../types'
-import { DurableBackend, type DurableRoot } from './DurableBackend'
+import { DurableBackend, type DurableRoot, type UnresumableDurableRoot } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
 import { forkDurable } from './durableFork'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
@@ -115,7 +115,8 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     backend: AgentRuntimeBackendRow,
     storage: Storage,
     isWritable: (sessionId: string) => boolean,
-    scope?: Parameters<typeof recoverDurableFollowups>[3]
+    scope?: Parameters<typeof recoverDurableFollowups>[3],
+    commit?: DurableBackend['runtime']['durable']['commit']
   ): Promise<void> {
     const { acknowledged, replies } = await recoverDurableFollowups(backend.id, storage, isWritable, scope)
     for (const reply of replies) if (isWritable(reply.sessionId)) await this.recoverReply(reply)
@@ -125,12 +126,48 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       import('@cherrystudio/agent-runtime-pi-durable'),
       import('@earendil-works/chord/context')
     ])
+    if (commit) {
+      await commit((tx) => acknowledgeFollowupProjections(tx, acknowledged), BACKGROUND_CONTEXT)
+      return
+    }
     const session = createSession(await openDurableStorage(backend))
     try {
       await session.commit((tx) => acknowledgeFollowupProjections(tx, acknowledged), BACKGROUND_CONTEXT)
     } finally {
       await session.close(BACKGROUND_CONTEXT)
     }
+  }
+
+  private async settlePendingRepliesForSessions(
+    sessionIds: Iterable<string>,
+    isWritable: (sessionId: string) => boolean
+  ): Promise<void> {
+    for (const sessionId of new Set(sessionIds)) {
+      if (!isWritable(sessionId)) continue
+      const runIds = new Set(messages.pendingReplyInputs({ sessionId, durableOnly: true }).map((row) => row.runId))
+      for (const runId of runIds) {
+        if (!isWritable(sessionId)) break
+        await this.recoverReply({ sessionId, runId })
+      }
+    }
+  }
+
+  private async syncSettledUnresumableSessions(
+    backend: AgentRuntimeBackendRow,
+    sessionIds: readonly string[],
+    isWritable: (sessionId: string) => boolean,
+    commit?: DurableBackend['runtime']['durable']['commit']
+  ): Promise<void> {
+    const targets = [...new Set(sessionIds)].filter(isWritable)
+    if (!targets.length) return
+    const { BACKGROUND_CONTEXT } = await import('@earendil-works/chord/context')
+    const storage = await openDurableStorage(backend, 'ro')
+    try {
+      await this.recoverProjections(backend, storage, isWritable, undefined, commit)
+    } finally {
+      await storage.close(BACKGROUND_CONTEXT)
+    }
+    await this.settlePendingRepliesForSessions(targets, isWritable)
   }
 
   recoverBackend(
@@ -145,14 +182,15 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
         import('@earendil-works/chord/context'),
         import('@cherrystudio/agent-runtime-pi-durable')
       ])
+      const isWritable = (id: string) => canWrite() && !blockedSessions.has(id)
       const storage = await openDurableStorage(backend, 'ro')
       let work: DurableRecoveryWork
-      let root: AgentSessionContextRow
-      let request: AgentRuntimeConnectInput
+      const executable: Array<{ binding: AgentSessionContextRow; input: AgentRuntimeConnectInput }> = []
+      const unresumable: UnresumableDurableRoot[] = []
+      let blockedWithdrawal = false
       try {
-        await this.recoverProjections(backend, storage, (id) => canWrite() && !blockedSessions.has(id))
+        await this.recoverProjections(backend, storage, isWritable)
         let cursor: Cursor | undefined
-        let blockedWithdrawal = false
         do {
           const page = await storage.scanSubmissions({ status: 'unanswered' }, 128, cursor, BACKGROUND_CONTEXT)
           if (!canWrite()) return
@@ -176,7 +214,10 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
           cursor = page.next
         } while (cursor)
         work = await DurableBackend.readWork(backend.id, storage)
-        const roots = [...new Set(work.roots.values())].map((id) => contexts.rootForThread(backend.id, id))
+        const roots = [...new Set(work.roots.values())].map((nativeId) => ({
+          nativeId,
+          binding: contexts.rootForThread(backend.id, nativeId)
+        }))
         if (!roots.length) {
           if (work.needsInventory && canWrite()) {
             const [{ createSession }, { recoveryIndex }] = await Promise.all([
@@ -196,16 +237,36 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
             contexts.markRecoveryCheck(backend.id, false)
           return
         }
-        if (roots.some((binding) => !binding || blockedSessions.has(binding.sessionId))) return
-        root = roots[0]!
-        request = await DurableBackend.restoredInput(root, storage)
+        if (roots.some(({ binding }) => !binding || blockedSessions.has(binding.sessionId))) return
+        for (const { nativeId, binding } of roots) {
+          const checked = await DurableBackend.inspectRootExecutability(binding!, storage)
+          if (checked.kind === 'executable') executable.push({ binding: binding!, input: checked.input })
+          else unresumable.push({ binding: binding!, nativeId, detail: checked.detail })
+        }
       } finally {
         await storage.close(BACKGROUND_CONTEXT)
       }
-      if (canWrite()) {
-        const opened = await this.open(this.slot(backend.id), request, root, work)
-        if ('status' in opened) throw new Error(opened.reason)
+      if (!canWrite()) return
+      if (executable.length === 0) {
+        await DurableBackend.settleUnresumableStandalone(backend, work, unresumable)
+        if (!canWrite()) return
+        await this.syncSettledUnresumableSessions(
+          backend,
+          unresumable.map((item) => item.binding.sessionId),
+          isWritable
+        )
+        if (!blockedWithdrawal && canWrite()) await this.clearIfSettled(backend.id)
+        return
       }
+      const primary = executable[0]
+      const opened = await this.open(
+        this.slot(backend.id),
+        primary.input,
+        primary.binding,
+        work,
+        (sessionIds, commit) => this.syncSettledUnresumableSessions(backend, sessionIds, isWritable, commit)
+      )
+      if ('status' in opened) throw new Error(opened.reason)
     })
   }
 
@@ -234,37 +295,78 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     slot: Slot,
     input: AgentRuntimeConnectInput,
     context: AgentSessionContextRow,
-    recovery?: DurableRecoveryWork
+    recovery?: DurableRecoveryWork,
+    onSettledUnresumable?: (
+      sessionIds: readonly string[],
+      commit: DurableBackend['runtime']['durable']['commit']
+    ) => Promise<void>
   ) {
     const existing = slot.connections.get(context.id)
     if (existing) return existing
     const current = contexts.context(context.id)
     if (!current.anchorMessageId) return unavailableNativeContext(context, 'Durable branch binding was replaced')
+    let preflightWork: DurableRecoveryWork | undefined
+    let deferUnresumableTarget = false
+    const backend = contexts.backend(current.backendId)
     if (!slot.owner && !recovery) {
       const inputIds: string[] = []
       for (const { contextId, messageId } of messages.stagedFollowups(current.sessionId)) {
         if (!contextId) messages.markUserMessageUnsent(current.sessionId, messageId, null)
         else if (contextId === current.id) inputIds.push(messageId)
       }
-      if (current.nativeThreadId && inputIds.length) {
+      if (backend.state === 'bound') {
         const { BACKGROUND_CONTEXT } = await import('@earendil-works/chord/context')
-        const backend = contexts.backend(current.backendId)
         const storage = await openDurableStorage(backend, 'ro').catch(() => undefined)
+        let executableCount = 0
+        const unresumable: UnresumableDurableRoot[] = []
+        let scannedWork: DurableRecoveryWork | undefined
         if (storage) {
           try {
-            await this.recoverProjections(backend, storage, () => true, { context: current, inputIds })
+            if (current.nativeThreadId && inputIds.length) {
+              await this.recoverProjections(backend, storage, () => true, { context: current, inputIds })
+            }
+            scannedWork = await DurableBackend.readWork(current.backendId, storage)
+            if (scannedWork.roots.size > 0) {
+              const rootIds = [...new Set(scannedWork.roots.values())]
+              const bindings = rootIds.map((nativeId) => ({
+                nativeId,
+                binding: contexts.rootForThread(current.backendId, nativeId)
+              }))
+              if (bindings.every(({ binding }) => binding !== undefined)) {
+                for (const { nativeId, binding } of bindings) {
+                  const checked = await DurableBackend.inspectRootExecutability(binding!, storage)
+                  if (checked.kind === 'executable') executableCount++
+                  else unresumable.push({ binding: binding!, nativeId, detail: checked.detail })
+                }
+              }
+            }
           } finally {
             await storage.close(BACKGROUND_CONTEXT)
           }
         }
+        if (unresumable.length > 0 && executableCount === 0) {
+          await DurableBackend.settleUnresumableStandalone(backend, scannedWork!, unresumable)
+          await this.syncSettledUnresumableSessions(
+            backend,
+            unresumable.map((item) => item.binding.sessionId),
+            () => true
+          )
+        } else if (unresumable.length > 0 && executableCount > 0) {
+          preflightWork = scannedWork
+          deferUnresumableTarget = unresumable.some((item) => item.binding.id === current.id)
+        }
       }
     }
     contexts.markRecoveryCheck(context.backendId, true)
-    const created = slot.owner ? undefined : await DurableBackend.open(input, current, recovery)
+    const created = slot.owner
+      ? undefined
+      : await DurableBackend.open(input, current, recovery ?? preflightWork, {
+          deferUnresumableTarget
+        })
     if (created && 'status' in created) return created
     const owner = (slot.owner ??= created!.owner)
     this.backends.set(context.backendId, slot)
-    const root = created?.root ?? (await owner.prepare(input, current))
+    let root = created ? created.root : await owner.prepare(input, current)
     const preparing: PiDurableRuntimeConnection[] = []
     let inPreparation = true
     const attach = async (host: DurableRoot) => {
@@ -301,22 +403,54 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       return opened
     }
     try {
-      const requested = await attach(root)
-      if ('status' in requested) return requested
+      let requested: PiDurableRuntimeConnection | undefined
+      if (root) {
+        const opened = await attach(root)
+        if ('status' in opened) return opened
+        requested = opened
+      }
       for (const host of created?.pending ?? []) {
         if (host.context.id === context.id) continue
         const attached = await attach(host)
         if ('status' in attached) throw new Error(attached.reason)
         this.adopt(host, attached)
       }
-      if (recovery) this.adopt(root, requested)
+      if (recovery && root && requested) this.adopt(root, requested)
       if (created) {
         const result = await owner.runtime.resume()
         if (result.status !== 'confirmed') throw new Error(result.error.message)
+        if (created.settledUnresumable.length > 0) {
+          await DurableBackend.finalizeUnresumableRoots(
+            owner.runtime,
+            created.settledUnresumable,
+            created.recovery.needsInventory
+          )
+          const settledSessions = created.settledUnresumable.map((item) => item.binding.sessionId)
+          if (onSettledUnresumable) {
+            await onSettledUnresumable(settledSessions, owner.runtime.durable.commit)
+          } else {
+            await this.syncSettledUnresumableSessions(
+              backend,
+              settledSessions,
+              () => true,
+              owner.runtime.durable.commit
+            )
+          }
+        }
+        if (!root) {
+          for (const [thread, nativeParent] of created.recovery.roots) {
+            if (nativeParent === current.nativeThreadId) owner.registerChild(thread, current.id)
+          }
+          root = await owner.prepare(input, current)
+          const opened = await attach(root)
+          if ('status' in opened) return opened
+          requested = opened
+        }
       }
-      return requested
+      return requested!
     } catch (error) {
       for (const connection of preparing) await connection.close()
+      if (!preparing.length && created) await owner.shutdown()
       throw error
     } finally {
       inPreparation = false

@@ -104,8 +104,13 @@ export interface PiDurableRuntimeOptions {
 export interface PiDurableRuntimeBehavior {
   readonly recovery?: DurableRecoveryWork
   readonly host: HostPorts
-  configureChild(child: { thread: Thread; parent: Thread; modelKey: string }): AgentChange | Promise<AgentChange>
+  configureChild(child: {
+    thread: Thread
+    parent: Thread
+    modelKey: string
+  }): AgentChange | { readonly unavailableModel: string } | Promise<AgentChange | { readonly unavailableModel: string }>
   readonly owns?: (thread: ThreadId) => boolean
+  readonly onUnresumableThread?: (thread: ThreadId, detail: string) => void
   configureRoot?(thread: ThreadId): AgentChange | Promise<AgentChange>
 }
 export type PiDurableSessionOptions = ConversationCreateOptions
@@ -157,7 +162,8 @@ export interface PiDurableArchive {
 export interface PiDurableRuntime extends AgentRuntime {
   readonly lookupInput: LookupInput
   /** Native transactions and commit observations share this owner's mutation line and require retained backend access. */
-  readonly durable: Pick<Harness, 'commit' | 'observeCommits'>
+  readonly durable: Pick<Harness, 'commit' | 'observeCommits' | 'abortTask' | 'waitForTask'>
+  readonly disarmBehavior?: (thread: ThreadId) => Promise<void>
   create(options: PiDurableSessionOptions): Promise<OperationResult<PiDurableThreadHandle>>
   open(ref: Thread): Promise<OperationResult<PiDurableThreadHandle>>
   resume(): Promise<OperationResult<void>>
@@ -264,16 +270,17 @@ export async function createPiDurableRuntime(
       install: (ports) => {
         behaviorEntries = install(ports, config.host).entries
       },
-      configureChild: async (child, parent, origin) =>
-        withBehavior(
-          await config.configureChild({
-            thread: refFor(Number(child)),
-            parent: refFor(Number(parent)),
-            modelKey: origin.modelKey
-          })
-        ),
+      configureChild: async (child, parent, origin) => {
+        const result = await config.configureChild({
+          thread: refFor(Number(child)),
+          parent: refFor(Number(parent)),
+          modelKey: origin.modelKey
+        })
+        return 'unavailableModel' in result ? result : withBehavior(result)
+      },
       configureRoot: config.configureRoot && (async (thread) => withBehavior(await config.configureRoot!(thread))),
       owns: config.owns,
+      onUnresumableThread: config.onUnresumableThread,
       onError: report
     })
     const models = options.harness.models
@@ -1186,6 +1193,7 @@ export async function createPiDurableRuntime(
   }
   const runtime: PiDurableRuntime = {
     durable: native,
+    ...(behavior && { disarmBehavior: (thread) => behavior.disarm(thread) }),
     async lookupInput(thread, inputId, legacyId) {
       if (closing || thread.backendId !== options.backendId || nativeId(thread.id) === undefined) return undefined
       return track(readDurableInput(committedStorage, thread, inputId, legacyId))

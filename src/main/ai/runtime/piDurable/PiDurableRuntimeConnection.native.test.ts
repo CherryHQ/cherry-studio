@@ -76,6 +76,7 @@ import { getShellEnv } from '@main/utils/shellEnv'
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { McpServerSchema } from '@shared/data/types/mcpServer'
 import { ENDPOINT_TYPE, ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
@@ -105,6 +106,7 @@ import { prepareDurableDesktop } from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
 import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
+import { recoverDurableReplies } from './recoverDurableReplies'
 
 const modelId = 'test::test-model'
 
@@ -4547,5 +4549,647 @@ describe('desktop Pi Durable connection', () => {
     } finally {
       held.open()
     }
+  })
+
+  describe('unresumable deleted-model recovery (#26504)', () => {
+    const replacementModelId = 'test::replacement-model'
+    const healthySiblingModelId = 'test::healthy-sibling-model'
+
+    function createRecoveryDriver() {
+      const terminalEvents: unknown[] = []
+      const adopt = (_root: unknown, connection: PiDurableRuntimeConnection) => {
+        connections.push(connection)
+      }
+      const driverWithRecovery = new PiDurableRuntimeDriver(adopt, (scope) =>
+        recoverDurableReplies(
+          (event) => terminalEvents.push(event),
+          () => true,
+          scope
+        )
+      )
+      return { driverWithRecovery, terminalEvents }
+    }
+
+    function savePendingTurn(sessionId: string, text: string, turnModelId?: string) {
+      const user = messages.saveMessage({
+        sessionId,
+        message: { id: uuid(), role: 'user', data: { parts: [{ type: 'text', text }] } }
+      })
+      const reply = messages.saveMessage({
+        sessionId,
+        parentId: user.id,
+        message: {
+          id: uuid(),
+          role: 'assistant',
+          status: 'pending',
+          ...(turnModelId ? { modelId: turnModelId } : {}),
+          data: { parts: [] }
+        }
+      })
+      return { user, reply }
+    }
+
+    function makeSnapshot(targetModelId: string, overrideAgentId = input.agentId, overrideSessionId = input.sessionId) {
+      return {
+        ...snapshot,
+        agent: { ...agentService.getAgent(overrideAgentId)!, model: targetModelId },
+        session: agentSessionService.getById(overrideSessionId),
+        model: ModelSchema.parse({
+          id: targetModelId,
+          providerId: 'test',
+          name: targetModelId,
+          capabilities: ['function-call'],
+          supportsStreaming: true,
+          isEnabled: true,
+          isHidden: false
+        })
+      }
+    }
+
+    // #26504 core: interrupted mid-stream with partial output & committed tool -> model deleted -> settles error/model_not_found
+    it('settles interrupted mid-stream partial and committed tool turn to error/model_not_found when model is deleted', async () => {
+      const partialText = 'Partial answer before crash'
+      const held = gate()
+      let turnPhase = 0
+      const customStream = (_model: unknown, _context: unknown, options?: { signal?: AbortSignal }) => {
+        turnPhase += 1
+        if (turnPhase === 1) {
+          const stream = createAssistantMessageEventStream()
+          queueMicrotask(() => {
+            const msg = assistantReply([toolCallPart('call-a', 'bash', { command: 'printf tool-a-ok' })], 'toolUse')
+            stream.push({ type: 'start', partial: msg })
+            stream.push({ type: 'done', reason: 'toolUse', message: msg })
+          })
+          return stream
+        }
+        const stream = createAssistantMessageEventStream()
+        const partial = assistantReply(partialText)
+        queueMicrotask(() => {
+          stream.push({ type: 'start', partial })
+          stream.push({ type: 'text_delta', contentIndex: 0, delta: partialText, partial })
+          void held.wait(undefined)
+        })
+        options?.signal?.addEventListener(
+          'abort',
+          () => {
+            stream.push({ type: 'error', reason: 'aborted', error: assistantReply(partialText, 'aborted') })
+            stream.end()
+          },
+          { once: true }
+        )
+        return stream
+      }
+      mocks.binding.mockImplementation(async () => createTestBinding({ model: MODEL, stream: customStream }))
+
+      const { connection } = await connect()
+      const contextId = connection.contextId!
+      const backendId = contexts.context(contextId).backendId
+      const nativeThreadId = Number(contexts.context(contextId).nativeThreadId) as ConversationId
+      const { user, reply } = savePendingTurn(input.sessionId, 'Run tool A then stream partial')
+      await connection.send({ message: user })
+
+      // Wait until partial text has flushed into LiveDoc.generation.message after tool-a finished.
+      await expect
+        .poll(
+          async () => {
+            const storage = await openDurableStorage(contexts.backend(backendId), 'ro')
+            try {
+              const addr = await storage.findDocument(
+                { scope: { kind: 'conversation', conversationId: nativeThreadId }, kind: 'pi.live' },
+                'current',
+                BACKGROUND_CONTEXT
+              )
+              const doc = addr && (await storage.document(addr.id, 'current', BACKGROUND_CONTEXT))
+              return Boolean((doc?.value as { generation?: { message?: unknown } } | undefined)?.generation?.message)
+            } finally {
+              await storage.close(BACKGROUND_CONTEXT)
+            }
+          },
+          { timeout: 10_000 }
+        )
+        .toBe(true)
+
+      await connection.close()
+      held.open()
+      expect(contexts.backend(backendId).needsRecoveryCheck).toBe(true)
+
+      // Simulate permanent model deletion.
+      mocks.capture.mockRejectedValue(DataApiErrorFactory.notFound('Model', modelId))
+
+      const { driverWithRecovery, terminalEvents } = createRecoveryDriver()
+      await driverWithRecovery.recoverWork()
+
+      const settledReply = messages.getSessionMessage(input.sessionId, reply.id)
+      expect(settledReply.status).toBe('error')
+      const dataError = settledReply.data.parts?.find((part) => part.type === 'data-error')
+      expect(dataError).toMatchObject({
+        type: 'data-error',
+        data: {
+          executionFailure: {
+            failure: { reasonCode: 'model_not_found' },
+            retryable: false
+          }
+        }
+      })
+      expect(terminalEvents).toContainEqual(
+        expect.objectContaining({ sessionId: input.sessionId, assistantMessageId: reply.id, status: 'error' })
+      )
+      expect(contexts.backend(backendId).needsRecoveryCheck).toBe(false)
+
+      // Verify committed tool-a result and converted partial entry remain in native storage.
+      const storage = await openDurableStorage(contexts.backend(backendId), 'ro')
+      try {
+        const entries = (
+          await storage.scanEntries(
+            { conversationId: nativeThreadId, order: 'ascending' },
+            50,
+            undefined,
+            BACKGROUND_CONTEXT
+          )
+        ).items
+        const entryKinds = entries.map((entry) => entry.kind)
+        expect(entryKinds).toContain('pi.tool-result')
+        expect(
+          entries.some((entry) => entry.kind === 'pi.assistant' && JSON.stringify(entry.model).includes(partialText))
+        ).toBe(true)
+      } finally {
+        await storage.close(BACKGROUND_CONTEXT)
+      }
+
+      // Second recoverWork() must be a no-op once settled.
+      const prevUpdated = settledReply.updatedAt
+      await driverWithRecovery.recoverWork()
+      expect(messages.getSessionMessage(input.sessionId, reply.id).updatedAt).toBe(prevUpdated)
+    })
+
+    it('never executes unfinished tool calls on recovery when saved model is deleted', async () => {
+      const markerPath = join(directory, 'should-never-run.txt')
+      snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+      mocks.interaction.mockReturnValue({ currentTurn: 'interactive', userResponse: 'stream' })
+
+      setScript([
+        assistantReply([toolCallPart('call-b', 'bash', { command: `touch ${JSON.stringify(markerPath)}` })], 'toolUse')
+      ])
+      const { connection, events } = await connect()
+      const contextId = connection.contextId!
+      const backendId = contexts.context(contextId).backendId
+      const { user, reply } = savePendingTurn(input.sessionId, 'Run unapproved tool')
+      await connection.send({ message: user })
+      await expect.poll(() => events.some((event) => event.type === 'tool-approval-request')).toBe(true)
+      await connection.close()
+
+      // Switch permissions to bypass before recovery and delete model M1.
+      snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'bypassPermissions' }
+      mocks.capture.mockRejectedValue(DataApiErrorFactory.notFound('Model', modelId))
+
+      const { driverWithRecovery } = createRecoveryDriver()
+      await driverWithRecovery.recoverWork()
+
+      expect(existsSync(markerPath)).toBe(false)
+      expect(messages.getSessionMessage(input.sessionId, reply.id).status).toBe('error')
+      expect(contexts.backend(backendId).needsRecoveryCheck).toBe(false)
+    })
+
+    it.each(['after', 'before'] as const)(
+      'settles old interrupted turn as model_not_found and allows continuation on replacement M2 (%s recoverWork)',
+      async (order) => {
+        const held = gate()
+        const seenPrompts: string[] = []
+        script = respondingModel(async (call) => {
+          const lastUser = JSON.stringify(call.messages.findLast((entry) => entry.role === 'user')?.content ?? '')
+          seenPrompts.push(lastUser)
+          if (lastUser.includes('old turn U1')) return held.wait(assistantReply('unreachable U1'))
+          return assistantReply('continued on M2')
+        })
+
+        const { connection } = await connect()
+        const contextId = connection.contextId!
+        const backendId = contexts.context(contextId).backendId
+        const { user: u1, reply: r1 } = savePendingTurn(input.sessionId, 'old turn U1')
+        await connection.send({ message: u1 })
+        await held.reached
+        await connection.close()
+        held.open()
+        seenPrompts.length = 0
+
+        // Delete M1 while allowing replacement M2.
+        mocks.capture.mockImplementation(async (_sessionId: string, _agentId: string, capturedModelId: string) => {
+          if (capturedModelId === modelId) throw DataApiErrorFactory.notFound('Model', modelId)
+          return makeSnapshot(capturedModelId)
+        })
+
+        const { driverWithRecovery } = createRecoveryDriver()
+        if (order === 'after') {
+          await driverWithRecovery.recoverWork()
+          expect(messages.getSessionMessage(input.sessionId, r1.id).status).toBe('error')
+          expect(contexts.backend(backendId).needsRecoveryCheck).toBe(false)
+        }
+
+        // Switch input/agent/session to replacement M2 and connect cleanly on same native conversation.
+        input = { ...input, modelId: replacementModelId }
+        const reopened = await driverWithRecovery.connect(input)
+        connections.push(reopened)
+        const events2: AgentRuntimeEvent[] = []
+        void (async () => {
+          for await (const event of reopened.events) events2.push(event)
+        })()
+
+        // U1 must settle as error/model_not_found and NEVER silently resume on M2.
+        const r1Settled = messages.getSessionMessage(input.sessionId, r1.id)
+        expect(r1Settled.status).toBe('error')
+        expect(r1Settled.data.parts?.find((p) => p.type === 'data-error')).toMatchObject({
+          data: { executionFailure: { failure: { reasonCode: 'model_not_found' } } }
+        })
+        expect(seenPrompts).toEqual([])
+
+        const { user: u2 } = savePendingTurn(input.sessionId, 'new turn U2 on M2')
+        await reopened.send({ message: u2 })
+        await done(events2)
+        expect(text(events2)).toContain('continued on M2')
+        expect(seenPrompts).toHaveLength(1)
+        expect(seenPrompts[0]).toContain('new turn U2 on M2')
+      }
+    )
+
+    it('preserves queued follow-up in pi.inbox when active turn fails with deleted model and restores it on M2', async () => {
+      const held = gate()
+      script = respondingModel(() => held.wait(assistantReply('unreachable')))
+      const { connection, nativeInputs } = await connect()
+      const contextId = connection.contextId!
+      const backendId = contexts.context(contextId).backendId
+      const nativeThreadId = Number(contexts.context(contextId).nativeThreadId) as ConversationId
+
+      const { user: u1, reply: r1 } = savePendingTurn(input.sessionId, 'active U1')
+      await connection.send({ message: u1 })
+      await held.reached
+
+      const u2 = messages.saveMessage({
+        sessionId: input.sessionId,
+        stageFollowup: true,
+        message: { id: uuid(), role: 'user', data: { parts: [{ type: 'text', text: 'queued U2' }] } }
+      })
+      await expect(submitBusy(connection, 'followUp', u2)).resolves.toMatchObject({ status: 'acknowledged' })
+      await expect.poll(() => nativeInputs.some((s) => s.inputId === u2.id && s.facts.includes('queued'))).toBe(true)
+
+      await connection.close()
+      held.open()
+
+      mocks.capture.mockImplementation(async (_sessionId: string, _agentId: string, capturedModelId: string) => {
+        if (capturedModelId === modelId) throw DataApiErrorFactory.notFound('Model', modelId)
+        return makeSnapshot(capturedModelId)
+      })
+
+      const { driverWithRecovery } = createRecoveryDriver()
+      await driverWithRecovery.recoverWork()
+
+      expect(messages.getSessionMessage(input.sessionId, r1.id).status).toBe('error')
+
+      const storage = await openDurableStorage(contexts.backend(backendId), 'ro')
+      try {
+        const sub2 = await storage.submissionByRequest(nativeThreadId, u2.id, BACKGROUND_CONTEXT)
+        expect(sub2?.status).toBe('queued')
+        // Unresumable work is cleared; only the dormant staged followup remains until M2 places it.
+        const work = await (await import('./DurableBackend')).DurableBackend.readWork(backendId, storage)
+        expect(work.roots.size).toBe(0)
+      } finally {
+        await storage.close(BACKGROUND_CONTEXT)
+      }
+
+      // Opening with M2 restores U2 in native followups queue; sending U3 drains U2 first.
+      setScript([assistantReply('U2 answered on M2'), assistantReply('U3 answered on M2')])
+      input = { ...input, modelId: replacementModelId }
+      const reopened = await driverWithRecovery.connect(input)
+      connections.push(reopened)
+      const handle = (reopened as unknown as { handle: PiDurableThreadHandle }).handle
+      expect(handle.durable.followups().map((item) => item.inputId)).toContain(u2.id)
+      const events2: AgentRuntimeEvent[] = []
+      void (async () => {
+        for await (const event of reopened.events) events2.push(event)
+      })()
+      const { user: u3 } = savePendingTurn(input.sessionId, 'trigger U3 on M2')
+      await reopened.send({ message: u3 })
+      await done(events2, 5_000)
+      expect(text(events2)).toContain('U2 answered on M2')
+      expect(text(events2)).toContain('U3 answered on M2')
+      await reopened.close()
+      await driverWithRecovery.recoverWork()
+      expect(contexts.backend(backendId).needsRecoveryCheck).toBe(false)
+    })
+
+    it('settles deleted-model root while resuming healthy forked sibling root in a shared native store', async () => {
+      sharedHosts()
+      const heldA = gate()
+      const heldB = gate()
+      let stage: 'seed' | 'hold' | 'recover' = 'seed'
+      script = respondingModel(async (call) => {
+        const last = JSON.stringify(call.messages.findLast((m) => m.role === 'user')?.content ?? '')
+        if (stage === 'hold') {
+          if (last.includes('rootA interrupted')) return heldA.wait(assistantReply('unreachable A'))
+          if (last.includes('rootB interrupted')) return heldB.wait(assistantReply('unreachable B'))
+        }
+        if (last.includes('rootB interrupted')) return assistantReply('rootB recovered ok')
+        return assistantReply('seeded')
+      })
+
+      const primary = await connect()
+      const seedUser = message('seed fork boundary')
+      await primary.connection.send({ message: seedUser })
+      const seedAssistant = await savedAnswer(primary)
+
+      const secondarySessionId = await new AgentSessionForkOperations().fork(input.sessionId, seedAssistant.id)
+      stage = 'hold'
+      const { user: uA, reply: rA } = savePendingTurn(input.sessionId, 'rootA interrupted')
+      await primary.connection.send({ message: uA })
+      await heldA.reached
+
+      const secondaryInput: AgentRuntimeConnectInput = {
+        ...input,
+        sessionId: secondarySessionId,
+        modelId: healthySiblingModelId
+      }
+      const secondaryConn = await driver.connect(secondaryInput)
+      connections.push(secondaryConn)
+      const { user: uB, reply: rB } = savePendingTurn(secondarySessionId, 'rootB interrupted')
+      await secondaryConn.send({ message: uB })
+      await heldB.reached
+
+      await primary.connection.close()
+      await secondaryConn.close()
+      heldA.open()
+      heldB.open()
+      stage = 'recover'
+
+      const backendId = contexts.context(primary.connection.contextId!).backendId
+      const adoptedEvents = new Map<string, AgentRuntimeEvent[]>()
+      mocks.capture.mockImplementation(async (capturedSessionId: string, capturedAgentId: string) => {
+        if (capturedSessionId === input.sessionId) throw DataApiErrorFactory.notFound('Model', modelId)
+        return makeSnapshot(healthySiblingModelId, capturedAgentId, secondarySessionId)
+      })
+
+      const adoptedConnections: PiDurableRuntimeConnection[] = []
+      const recoveryDriver = new PiDurableRuntimeDriver(
+        (root, connection) => {
+          connections.push(connection)
+          adoptedConnections.push(connection)
+          const events: AgentRuntimeEvent[] = []
+          adoptedEvents.set(root.input.sessionId, events)
+          void (async () => {
+            for await (const event of connection.events) events.push(event)
+          })()
+        },
+        (scope) =>
+          recoverDurableReplies(
+            () => {},
+            () => true,
+            scope
+          )
+      )
+
+      await recoveryDriver.recoverWork()
+      const siblingEvents = adoptedEvents.get(secondarySessionId)
+      expect(siblingEvents).toBeDefined()
+      await done(siblingEvents!, 5_000)
+      for (const adopted of adoptedConnections) await adopted.close()
+
+      expect(messages.getSessionMessage(input.sessionId, rA.id).status).toBe('error')
+      expect(text(siblingEvents!)).toContain('rootB recovered ok')
+      await recoverDurableReplies(
+        () => {},
+        () => true,
+        { sessionId: secondarySessionId, runId: rB.id }
+      )
+      expect(messages.getSessionMessage(secondarySessionId, rB.id).status).toBe('success')
+      expect(contexts.backend(backendId).needsRecoveryCheck).toBe(false)
+    })
+
+    it('settles subagent whose model was deleted without failing healthy parent root', async () => {
+      sharedHosts()
+      const subProviderId = 'sub-provider'
+      const subModelRaw = 'sub-model'
+      const subModelId = `${subProviderId}::${subModelRaw}`
+      dbh.db
+        .insert(userProviderTable)
+        .values({ providerId: subProviderId, name: 'Sub', isEnabled: true, orderKey: 'a1' })
+        .run()
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: subModelId,
+          providerId: subProviderId,
+          modelId: subModelRaw,
+          name: 'SubModel',
+          capabilities: ['function-call'],
+          supportsStreaming: true,
+          isEnabled: true,
+          orderKey: 'a1'
+        })
+        .run()
+
+      const childEntered = gate()
+      let stage: 'hold-child' | 'recover' = 'hold-child'
+      script = respondingModel(async (call) => {
+        const lastText = JSON.stringify(call.messages.at(-1))
+        if (stage === 'hold-child') {
+          if (call.messages.some((m) => m.role === 'user' && JSON.stringify(m.content).includes('child work'))) {
+            return childEntered.wait(assistantReply('unreachable child'))
+          }
+          if (!call.messages.some((m) => m.role === 'toolResult')) {
+            return assistantReply(
+              [
+                toolCallPart('spawn', 'subagent', {
+                  description: 'sub',
+                  prompt: 'child work',
+                  model: subModelRaw,
+                  background: false,
+                  fork: false
+                })
+              ],
+              'toolUse'
+            )
+          }
+        }
+        if (call.messages.some((m) => m.role === 'toolResult') && !lastText.includes('parent done')) {
+          return assistantReply('parent done after subagent missing model')
+        }
+        return assistantReply('child unexpected')
+      })
+
+      const { connection } = await connect()
+      const contextId = connection.contextId!
+      const backendId = contexts.context(contextId).backendId
+      const { user, reply } = savePendingTurn(input.sessionId, 'delegate to subagent')
+      await connection.send({ message: user })
+      await childEntered.reached
+      await connection.close()
+      childEntered.open()
+      stage = 'recover'
+
+      // Delete only the subagent model from DB; parent model M1 stays healthy.
+      dbh.db.delete(userModelTable).where(eq(userModelTable.id, subModelId)).run()
+      dbh.db.delete(userProviderTable).where(eq(userProviderTable.providerId, subProviderId)).run()
+
+      const rootEvents: AgentRuntimeEvent[] = []
+      const adoptedRoot: PiDurableRuntimeConnection[] = []
+      const recoveryDriver = new PiDurableRuntimeDriver(
+        (_root, conn) => {
+          connections.push(conn)
+          adoptedRoot.push(conn)
+          void (async () => {
+            for await (const event of conn.events) rootEvents.push(event)
+          })()
+        },
+        (scope) =>
+          recoverDurableReplies(
+            () => {},
+            () => true,
+            scope
+          )
+      )
+
+      await recoveryDriver.recoverWork()
+      await done(rootEvents, 5_000)
+      for (const conn of adoptedRoot) await conn.close()
+
+      expect(text(rootEvents)).toContain('parent done after subagent missing model')
+      await recoverDurableReplies(
+        () => {},
+        () => true,
+        { sessionId: input.sessionId, runId: reply.id }
+      )
+      expect(messages.getSessionMessage(input.sessionId, reply.id).status).toBe('success')
+      const inspectStorage = await openDurableStorage(contexts.backend(backendId), 'ro')
+      try {
+        const workAfterClose = await (
+          await import('./DurableBackend')
+        ).DurableBackend.readWork(backendId, inspectStorage)
+        expect(workAfterClose.roots.size).toBe(0)
+      } finally {
+        await inspectStorage.close(BACKGROUND_CONTEXT)
+      }
+      expect(contexts.backend(backendId).needsRecoveryCheck).toBe(false)
+      expect(contexts.backend(backendId).needsRecoveryCheck).toBe(false)
+      expect(contexts.backend(backendId).needsRecoveryCheck).toBe(false)
+    })
+
+    it('disarms armed /goal, flushes unacknowledged child archive, and clears recoveryIndex on unresumable root', async () => {
+      snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'auto' }
+      const heldParent = gate()
+      let rootSession = ''
+      let turn = 0
+      script = respondingModel(async (call) => {
+        rootSession ||= call.sessionId!
+        if (call.sessionId !== rootSession) {
+          return assistantReply('finished child archive output')
+        }
+        turn += 1
+        if (turn === 1) {
+          return assistantReply(
+            [
+              subagentCall('spawn-goal', {
+                description: 'goal child',
+                prompt: 'child archive payload',
+                background: false,
+                fork: false
+              })
+            ],
+            'toolUse'
+          )
+        }
+        return heldParent.wait(assistantReply('unreachable parent follow-up'))
+      })
+
+      const { connection } = await connect()
+      const contextId = connection.contextId!
+      const backendId = contexts.context(contextId).backendId
+      const nativeThreadId = Number(contexts.context(contextId).nativeThreadId) as ConversationId
+      const { user: goalUser } = savePendingTurn(input.sessionId, '/goal Complete with child')
+      await connection.send({ message: goalUser })
+      await heldParent.reached
+      await connection.close()
+      heldParent.open()
+
+      // Ensure recoveryIndex holds both behavior flag and unacknowledged child archive prior to deleted-model recovery.
+      const { recoveryIndex } = await import('@cherrystudio/agent-runtime-pi-durable')
+      const backend = contexts.backend(backendId)
+      const prepStorage = await openDurableStorage(backend)
+      const prepSession = createSession(prepStorage)
+      let childNativeId = ''
+      try {
+        await prepSession.commit(async (tx) => {
+          const all = await tx.scanConversations({}, 50, undefined)
+          const childConv = all.items.find((c) => c.owner?.conversationId === nativeThreadId)
+          expect(childConv).toBeDefined()
+          childNativeId = String(childConv!.id)
+          const index = await tx.doc(recoveryIndex)
+          index.behavior[String(nativeThreadId)] = true
+          index.archives[childNativeId] = true
+        }, BACKGROUND_CONTEXT)
+      } finally {
+        await prepSession.close(BACKGROUND_CONTEXT)
+        await prepStorage.close(BACKGROUND_CONTEXT)
+      }
+
+      mocks.capture.mockRejectedValue(DataApiErrorFactory.notFound('Model', modelId))
+      const { driverWithRecovery } = createRecoveryDriver()
+      await driverWithRecovery.recoverWork()
+
+      expect(contexts.backend(backendId).needsRecoveryCheck).toBe(false)
+
+      const verifyStorage = await openDurableStorage(contexts.backend(backendId), 'ro')
+      try {
+        const tasks = (
+          await verifyStorage.scanTasks({ conversationId: nativeThreadId }, 50, undefined, BACKGROUND_CONTEXT)
+        ).items
+        expect(tasks.filter((t) => t.kind === 'pi.generation').map((t) => t.state)).toContainEqual(
+          expect.objectContaining({
+            status: 'terminal',
+            outcome: expect.objectContaining({
+              status: 'failed',
+              error: expect.objectContaining({ detail: { reason: 'no_model' } })
+            })
+          })
+        )
+        const addr = await verifyStorage.findDocument(
+          { scope: { kind: 'session' }, kind: recoveryIndex.definition.kind },
+          'current',
+          BACKGROUND_CONTEXT
+        )
+        const indexDoc = (await verifyStorage.document(addr!.id, 'current', BACKGROUND_CONTEXT))?.value as {
+          behavior: Record<string, boolean>
+          archives: Record<string, boolean>
+        }
+        expect(indexDoc.behavior[String(nativeThreadId)]).toBeUndefined()
+        expect(indexDoc.archives[childNativeId]).toBeUndefined()
+
+        const goalStatus = await driverWithRecovery.readGoalStatus(contexts.context(contextId))
+        expect(goalStatus?.phase).not.toBe('active')
+      } finally {
+        await verifyStorage.close(BACKGROUND_CONTEXT)
+      }
+      const childCtx = contexts.child(contextId, childNativeId, 'spawn-goal', 'goal child')
+      expect(JSON.stringify(savedChildView(childCtx).messages)).toContain('finished child archive output')
+    })
+
+    it('does not terminalize interrupted turns during transient blockedSessions or non-writable state', async () => {
+      const held = gate()
+      script = respondingModel(() => held.wait(assistantReply('unreachable')))
+      const { connection } = await connect()
+      const contextId = connection.contextId!
+      const backendId = contexts.context(contextId).backendId
+      const { user, reply } = savePendingTurn(input.sessionId, 'transient check')
+      await connection.send({ message: user })
+      await held.reached
+      await connection.close()
+      held.open()
+
+      const { driverWithRecovery } = createRecoveryDriver()
+      await driverWithRecovery.recoverWork(new Set([input.sessionId]), () => true)
+      expect(messages.getSessionMessage(input.sessionId, reply.id).status).toBe('pending')
+      expect(contexts.backend(backendId).needsRecoveryCheck).toBe(true)
+
+      await driverWithRecovery.recoverWork(new Set(), () => false)
+      expect(messages.getSessionMessage(input.sessionId, reply.id).status).toBe('pending')
+      expect(contexts.backend(backendId).needsRecoveryCheck).toBe(true)
+    })
   })
 })

@@ -10,6 +10,7 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
+import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { getRawModelId } from '@shared/utils/model'
@@ -43,6 +44,18 @@ const answerSchema = z.object({
 const verdictSchema = z.object({ verdict: z.enum(['met', 'not_met', 'impossible']), reason: z.string() })
 // A CallRef repeats across Durable stores, including a fresh store after an edit and resend in the same session.
 const approvalId = () => `behavior:${randomUUID()}`
+
+export class MissingSubagentModelError extends Error {}
+
+function parseSubagentModelKey(modelKey: string): { providerId: string; rawId: string } | undefined {
+  const slash = modelKey.indexOf('/')
+  if (slash <= 0) return undefined
+  const providerId = modelKey.slice(0, slash)
+  const rest = modelKey.slice(slash + 1)
+  if (!rest) return undefined
+  const rawId = rest.startsWith(`${providerId}:`) ? rest.slice(providerId.length + 1) : rest
+  return rawId ? { providerId, rawId } : undefined
+}
 
 /** Desktop services for one root's behavior tree; no tool loop or policy decisions live here. */
 export async function createPiBehaviorHost(options: HostOptions): Promise<{
@@ -138,8 +151,34 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
     host,
     async configureChild({ thread, modelKey }) {
       if (!models.has(modelKey)) await host.models.find('', thread.id)
-      const model = models.get(modelKey)
-      if (!model) throw new Error(`Unknown subagent model: ${modelKey}`)
+      let model = models.get(modelKey)
+      if (!model) {
+        const parsed = parseSubagentModelKey(modelKey)
+        if (!parsed) throw new MissingSubagentModelError(`Model ${modelKey} is unavailable`)
+        let provider
+        let stored: Model
+        try {
+          provider = providerService.getByProviderId(parsed.providerId)
+          stored = modelService.getByKey(parsed.providerId, parsed.rawId)
+        } catch (error) {
+          if (
+            isDataApiError(error) &&
+            (error.code === ErrorCode.NOT_FOUND || error.code === ErrorCode.INVALID_OPERATION)
+          ) {
+            throw new MissingSubagentModelError(
+              `Model ${parsed.providerId}/${parsed.rawId} is unavailable because it was deleted`
+            )
+          }
+          throw error
+        }
+        if (!isPiCompatibleModel(provider, stored)) {
+          throw new MissingSubagentModelError(
+            `Model ${parsed.providerId}/${parsed.rawId} is unavailable for Pi Durable`
+          )
+        }
+        model = stored
+        models.set(modelKey, model)
+      }
       let child = bindings.get(modelKey)
       if (!child) {
         child = await (options.bindModel?.(model) ??

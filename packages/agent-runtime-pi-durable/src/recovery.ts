@@ -1,4 +1,4 @@
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import { BACKGROUND_CONTEXT, type Context } from '@earendil-works/chord/context'
 import {
   CompactionTask,
   GenerationTask,
@@ -7,7 +7,9 @@ import {
   InboxDoc,
   type CompactionCheckpoint,
   type GenerationCheckpoint,
+  type Harness,
   type ModelRef,
+  type RunFailureReason,
   type Tx,
   type EntryId,
   type ConversationId,
@@ -83,6 +85,7 @@ export interface DurableRecoveryWork {
   readonly executingRoots: ReadonlySet<ThreadId>
   readonly abandoned: Set<TaskId>
   readonly modelRefs: ReadonlyMap<ThreadId, ModelRef[]>
+  readonly threadModelRefs: ReadonlyMap<ThreadId, ModelRef[]>
 }
 
 export const nonterminalTaskStates = [
@@ -140,14 +143,13 @@ export async function readDurableWork(
       cursor = page.next
     } while (cursor)
   }
-  for (const status of ['queued', 'placed'] as const) {
-    let cursor: Cursor | undefined
-    do {
-      const page = await storage.scanSubmissions({ status }, 128, cursor, ctx)
-      for (const record of page.items) ids.add(record.conversationId)
-      cursor = page.next
-    } while (cursor)
-  }
+  let cursor: Cursor | undefined
+  do {
+    // Only placed submissions have entered a run; dormant queued follow-ups wait in pi.inbox until opened.
+    const page = await storage.scanSubmissions({ status: 'placed' }, 128, cursor, ctx)
+    for (const record of page.items) ids.add(record.conversationId)
+    cursor = page.next
+  } while (cursor)
   const address = await storage.findDocument(
     { scope: { kind: 'session' }, kind: recoveryIndex.definition.kind },
     'current',
@@ -204,9 +206,11 @@ export async function readDurableWork(
   }
   for (const id of archives) await resolve(id, true)
   const modelRefs = new Map<ThreadId, ModelRef[]>()
+  const threadModelRefs = new Map<ThreadId, ModelRef[]>()
   const owners = new Map<string, { root: ThreadId; modelId: string }>()
   for (const { conversation, model } of pinnedModels) {
-    const root = roots.get(runtimeId<'thread'>(String(conversation)))!
+    const thread = runtimeId<'thread'>(String(conversation))
+    const root = roots.get(thread)!
     const previous = owners.get(model.provider)
     if (previous) {
       if (previous.root !== root || previous.modelId !== model.modelId)
@@ -217,12 +221,16 @@ export async function readDurableWork(
     const refs = modelRefs.get(root) ?? []
     refs.push(model)
     modelRefs.set(root, refs)
+    const perThread = threadModelRefs.get(thread) ?? []
+    perThread.push(model)
+    threadModelRefs.set(thread, perThread)
   }
   return {
     roots,
     executingRoots,
     abandoned,
     modelRefs,
+    threadModelRefs,
     legacyBehavior,
     needsInventory: doc?.value.initialized !== true
   }
@@ -237,4 +245,91 @@ export async function acknowledgeChildArchive(tx: Tx, id: ConversationId, throug
     return
   const index = await tx.doc(recoveryIndex)
   delete index.archives[id]
+}
+
+export async function collectSubtreeConversations(
+  tx: Pick<Tx, 'scanConversations'>,
+  rootId: ConversationId
+): Promise<ConversationId[]> {
+  const subtree: ConversationId[] = [rootId]
+  const seen = new Set<ConversationId>([rootId])
+  for (let index = 0; index < subtree.length; index++) {
+    const ownerConversationId = subtree[index]
+    let cursor: Cursor | undefined
+    do {
+      const page = await tx.scanConversations({ ownerConversationId }, 256, cursor)
+      for (const child of page.items) {
+        if (seen.has(child.id)) continue
+        seen.add(child.id)
+        subtree.push(child.id)
+      }
+      cursor = page.next
+    } while (cursor)
+  }
+  return subtree
+}
+
+/** Mark every non-terminal task in `rootConversationId`'s subtree aborted; generation/compaction tasks carry `failure`. */
+export async function abortConversationSubtree(
+  harness: Pick<Harness, 'commit' | 'abortTask'>,
+  rootConversationId: ConversationId,
+  failure: { readonly reason: RunFailureReason; readonly detail?: string },
+  callContext: Context = ctx
+): Promise<{ subtree: ConversationId[]; markedTasks: TaskId[] }> {
+  const { subtree, tasks } = await harness.commit(async (tx) => {
+    const subtree = await collectSubtreeConversations(tx, rootConversationId)
+    const tasks: { id: TaskId; withFailure: boolean }[] = []
+    for (const conversationId of subtree) {
+      for (const status of nonterminalTaskStates) {
+        let cursor: Cursor | undefined
+        do {
+          const page = await tx.scanTasks({ conversationId, status }, 256, cursor)
+          for (const task of page.items) {
+            tasks.push({
+              id: task.id,
+              withFailure: task.kind === GenerationTask.definition.name || task.kind === CompactionTask.definition.name
+            })
+          }
+          cursor = page.next
+        } while (cursor)
+      }
+    }
+    return { subtree, tasks }
+  }, callContext)
+  const markedTasks: TaskId[] = []
+  for (const task of tasks) {
+    await harness.abortTask(task.id, callContext, task.withFailure ? { failure } : undefined)
+    markedTasks.push(task.id)
+  }
+  return { subtree, markedTasks }
+}
+
+/** Drop settled `recoveryIndex.behavior` flags for `conversationIds` and optionally mark inventory initialized. */
+export async function clearSettledRecoveryBehavior(
+  harness: Pick<Harness, 'commit'>,
+  conversationIds: readonly ConversationId[],
+  markInitialized = false,
+  callContext: Context = ctx
+): Promise<void> {
+  const targets = new Set(conversationIds.map(String))
+  await harness.commit(async (tx) => {
+    const index = await tx.doc(recoveryIndex)
+    if (markInitialized && !index.initialized) index.initialized = true
+    for (const key of Object.keys(index.behavior)) {
+      if (!targets.has(key)) continue
+      const id = Number(key) as ConversationId
+      const history: HistoryEntry[] = []
+      let cursor: Cursor | undefined
+      do {
+        const page = await tx.scanEntries({ conversationId: id, order: 'ascending' }, 128, cursor)
+        for (const entry of page.items) {
+          if (entry.conversationId !== id) continue
+          const item = decodeEntry({ kind: entry.kind, data: entry.data, id: runtimeId(String(entry.id)) })
+          if (item) history.push(item)
+        }
+        cursor = page.next
+      } while (cursor)
+      if (!needsReopen(history)) delete index.behavior[key]
+    }
+  }, callContext)
 }

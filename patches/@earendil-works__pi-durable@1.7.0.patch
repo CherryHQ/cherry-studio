@@ -1,5 +1,5 @@
 diff --git a/dist/entries.d.ts b/dist/entries.d.ts
-index 63eaa89..376e586 100644
+index 63eaa89918fd3f9e40cb2c3d6bea193c00bee89a..376e5865dd51743f0bb5510899f2e75c41a51823 100644
 --- a/dist/entries.d.ts
 +++ b/dist/entries.d.ts
 @@ -1,12 +1,12 @@
@@ -27,7 +27,7 @@ index 63eaa89..376e586 100644
  //# sourceMappingURL=entries.d.ts.map
 \ No newline at end of file
 diff --git a/dist/harness/agent.js b/dist/harness/agent.js
-index a7c25db..8f27884 100644
+index a7c25dbcd85a20e9323eb3054c38b43b373756ba..8f27884c36147419bbd4fcf4956c5b9d917e1c14 100644
 --- a/dist/harness/agent.js
 +++ b/dist/harness/agent.js
 @@ -243,6 +243,12 @@ report) {
@@ -44,7 +44,7 @@ index a7c25db..8f27884 100644
      const callableBy = (caller) => (tool) => tool.callers === undefined || tool.callers.includes(caller);
      const modelCallable = enabled.filter(callableBy("model"));
 diff --git a/dist/harness/compaction.d.ts b/dist/harness/compaction.d.ts
-index 02d9e3d..3f60647 100644
+index 02d9e3d97d9cdb1199f42605306c1a8066051184..3f6064799d3ca12f5768562503886bc11144aa17 100644
 --- a/dist/harness/compaction.d.ts
 +++ b/dist/harness/compaction.d.ts
 @@ -4,6 +4,8 @@ import type { CompactionHooks, CompactionPolicy, CompactionReason, CompactionRes
@@ -57,7 +57,7 @@ index 02d9e3d..3f60647 100644
  /** The pinned summarization request. */
  export type SummaryRequest = {
 diff --git a/dist/harness/compaction.js b/dist/harness/compaction.js
-index c403297..dee66cf 100644
+index c403297c5dc7f4e7738f3928225ffb7baf0a7e79..4df1f762c6c2aeae36de29aa14c66da29f1ade71 100644
 --- a/dist/harness/compaction.js
 +++ b/dist/harness/compaction.js
 @@ -75,6 +75,7 @@ export const CompactionTask = defineTask({
@@ -115,7 +115,37 @@ index c403297..dee66cf 100644
                  const live = await tx.doc(LiveDoc, runtime.conversationId);
                  if (summary !== undefined)
                      return placeSummary(tx, runtime, current, live, firstKept, summary);
-@@ -192,9 +215,10 @@ export const CompactionTask = defineTask({
+@@ -165,6 +188,8 @@ export const CompactionTask = defineTask({
+             const { phase: _, until, ...request } = task.state.checkpoint;
+             if (cutOffTooOften(task, runtime))
+                 return failCutOff(runtime, task, context);
++            if (runtime.models.getModel(request.model.provider, request.model.modelId) === undefined)
++                return failNoModel(runtime, request.model, context);
+             if (until > runtime.now())
+                 return runtime.sleepUntil(until, task.state.checkpoint, context);
+             const attempt = request.attempt + 1;
+@@ -178,9 +203,18 @@ export const CompactionTask = defineTask({
+             }, context);
+         },
+     },
+-    abort: async (_task, runtime, context) => {
++    abort: async (task, runtime, context) => {
+         await runtime.commit(async (tx) => {
+-            removeCompactionStatus(await tx.doc(LiveDoc, runtime.conversationId), runtime.taskId);
++            const live = await tx.doc(LiveDoc, runtime.conversationId);
++            if (task.abortFailure !== undefined) {
++                const { reason, detail } = task.abortFailure;
++                failCompactionStatus(live, runtime.taskId, detail ?? reason);
++                return {
++                    status: "terminal",
++                    outcome: { status: "failed", error: { message: detail ?? reason, detail: { reason } } },
++                };
++            }
++            removeCompactionStatus(live, runtime.taskId);
+             return { status: "terminal", outcome: { status: "aborted" } };
+         }, context);
+     },
+@@ -192,9 +226,10 @@ export const CompactionTask = defineTask({
  export async function createCompaction(tx, conversationId, input, owner) {
      const ownership = owner === undefined ? { kind: "conversation" } : { kind: "task", taskId: owner };
      const background = owner === undefined && input.reason !== "manual";
@@ -128,7 +158,7 @@ index c403297..dee66cf 100644
      return taskId;
  }
  /**
-@@ -377,8 +401,8 @@ function truncate(text, maxChars) {
+@@ -377,8 +412,8 @@ function truncate(text, maxChars) {
      return `${text.slice(0, maxChars)}\n\n[... ${text.length - maxChars} more characters truncated]`;
  }
  /** Place a summary supplied by a hook in its own commit. */
@@ -139,7 +169,7 @@ index c403297..dee66cf 100644
  }
  /**
   * Place the summary entry and complete (spec §8.7). A blocking compaction, owned by its generation, appends it: the
-@@ -386,7 +410,7 @@ async function place(runtime, firstKept, summary, context) {
+@@ -386,7 +421,7 @@ async function place(runtime, firstKept, summary, context) {
   * idle, otherwise at the next boundary, or settled `stale`.
   * REMINDER: nothing else may append to a busy conversation, so every non-blocking summary goes through admission.
   */
@@ -148,7 +178,7 @@ index c403297..dee66cf 100644
      removeCompactionStatus(live, runtime.taskId);
      delete live.compactionFailure;
      const text = `${SUMMARY_PREFIX}${summary}${SUMMARY_SUFFIX}`;
-@@ -394,7 +418,7 @@ async function placeSummary(tx, runtime, current, live, firstKept, summary) {
+@@ -394,7 +429,7 @@ async function placeSummary(tx, runtime, current, live, firstKept, summary) {
          kind: CompactionEntry.kind,
          head: firstKept,
          model: [{ role: "user", content: [{ type: "text", text }], timestamp: runtime.now() }],
@@ -158,7 +188,7 @@ index c403297..dee66cf 100644
      const result = current.owner === undefined
          ? {
 diff --git a/dist/harness/generation.d.ts b/dist/harness/generation.d.ts
-index ed1f22b..ad46d12 100644
+index ed1f22bfb64bbecaafed01395467919530ca54af..ad46d126d4dc2d0b3924c08203cec028cb95d5eb 100644
 --- a/dist/harness/generation.d.ts
 +++ b/dist/harness/generation.d.ts
 @@ -4,10 +4,11 @@ import type { ConversationId, EntryId, SubmissionId, Task, TaskId, Tx } from "..
@@ -192,7 +222,7 @@ index ed1f22b..ad46d12 100644
      until: number;
      /**
 diff --git a/dist/harness/generation.js b/dist/harness/generation.js
-index cb9461c..d9121e5 100644
+index cb9461c181f2aba124f5a0e57f8f45251026544f..2816586c288ab4a9624101eed03902adeea0f58f 100644
 --- a/dist/harness/generation.js
 +++ b/dist/harness/generation.js
 @@ -48,7 +48,7 @@ export const GenerationTask = defineTask({
@@ -241,7 +271,7 @@ index cb9461c..d9121e5 100644
              const conversationId = runtime.conversationId;
              // The attempt shown is presentation, stored like progress (`PROGRESS_COMMIT`); converting a partial left by an
              // interrupted attempt appends an entry, which makes the commit immediate.
-@@ -154,12 +156,12 @@ export const GenerationTask = defineTask({
+@@ -154,14 +156,17 @@ export const GenerationTask = defineTask({
                  onPayload: (payload) => providerPayload(runtime, model, payload, context),
              };
              const message = await streamResponse(runtime, model, messages, options, attempt, context);
@@ -255,8 +285,13 @@ index cb9461c..d9121e5 100644
 +            const { attempt, compacted, until, poll, retryStreak, nextAttempt = attempt + 1 } = task.state.checkpoint;
              if (cutOffTooOften(task, runtime))
                  return endCutOff(runtime, task, context);
++            const ref = poll?.model ?? (await runtime.agent(context)).model;
++            if (ref === undefined || runtime.models.getModel(ref.provider, ref.modelId) === undefined)
++                return failNoModel(runtime, ref, context);
              if (until > runtime.now())
-@@ -176,8 +178,8 @@ export const GenerationTask = defineTask({
+                 return runtime.sleepUntil(until, task.state.checkpoint, context);
+             await runtime.commit(async (tx) => {
+@@ -176,8 +181,8 @@ export const GenerationTask = defineTask({
                          checkpoint: { phase: "poll", attempt: attempt + 1, ...kept, ...poll, pollAt },
                      };
                  }
@@ -267,16 +302,71 @@ index cb9461c..d9121e5 100644
              }, context);
          },
          /** After the sleep until `pollAt`; a run before it (an early wake, or a record of an earlier version) sleeps again. */
-@@ -391,7 +393,7 @@ async function failModelError(runtime, text, context) {
+@@ -326,9 +331,23 @@ export const GenerationTask = defineTask({
+             }
+             // In `finish` and `drain` the run answered already: it ends without a failure, its inputs stay `done`. In
+             // `yield` it answered too, and its inputs settle `done` with that answer.
+-            endRun(tx, live, runtime.taskId, checkpoint.phase === "yield"
+-                ? { status: "done", answer: checkpoint.answer }
+-                : { status: "unanswered", reason: "aborted" });
++            if (checkpoint.phase === "yield") {
++                endRun(tx, live, runtime.taskId, { status: "done", answer: checkpoint.answer });
++                return { status: "terminal", outcome: { status: "aborted" } };
++            }
++            if (task.abortFailure !== undefined) {
++                const { reason, detail } = task.abortFailure;
++                endRun(tx, live, runtime.taskId, {
++                    status: "unanswered",
++                    reason,
++                    ...(detail === undefined ? {} : { detail }),
++                });
++                return {
++                    status: "terminal",
++                    outcome: { status: "failed", error: { message: detail ?? reason, detail: { reason } } },
++                };
++            }
++            endRun(tx, live, runtime.taskId, { status: "unanswered", reason: "aborted" });
+             return { status: "terminal", outcome: { status: "aborted" } };
+         }, context);
+     },
+@@ -390,10 +409,26 @@ async function failModelError(runtime, text, context) {
+  */
  async function interrupted(runtime, checkpoint, context) {
      const { attempt, compacted } = checkpoint;
++    const polled = checkpoint.phase === "poll" ? checkpoint : undefined;
++    const ref = checkpoint.model;
++    if (runtime.models.getModel(ref.provider, ref.modelId) === undefined) {
++        const message = `Model ${ref.provider}/${ref.modelId} is not available`;
++        await runtime.commit(async (tx) => {
++            const failure = await prepareFailure(tx, runtime);
++            const live = await tx.doc(LiveDoc, runtime.conversationId);
++            await convertPartial(tx, live, runtime.conversationId);
++            await endFailedRun(tx, runtime, live, failure, {
++                status: "unanswered",
++                reason: "no_model",
++                detail: message,
++            });
++            return { status: "terminal", outcome: { status: "failed", error: { message, detail: { reason: "no_model" } } } };
++        }, context);
++        return;
++    }
      const policy = runtime.settings.retry;
 -    const retry = policy.enabled && attempt <= policy.maxRetries;
 +    const retry = (policy.enabled || policy.resumeInterrupted) && attempt <= policy.maxRetries;
      const until = retry ? runtime.now() + retryDelayMs(policy, attempt) : 0;
-     const polled = checkpoint.phase === "poll" ? checkpoint : undefined;
+-    const polled = checkpoint.phase === "poll" ? checkpoint : undefined;
      const text = polled === undefined
-@@ -660,7 +662,7 @@ async function classify(runtime, request, message, context) {
+         ? `The host stopped while the model was answering, on attempt ${attempt}`
+         : `The host stopped while the deferred answer was fetched, on attempt ${attempt}`;
+@@ -482,7 +517,6 @@ async function failNoModel(runtime, ref, context) {
+             status: "unanswered",
+             reason: "no_model",
+             detail: message,
+-            settlement: { status: "unanswered", reason: "no_model" },
+         });
+         return { status: "terminal", outcome: { status: "failed", error: { message, detail: { reason: "no_model" } } } };
+     }, context);
+@@ -660,7 +694,7 @@ async function classify(runtime, request, message, context) {
                  const live = await tx.doc(LiveDoc, conversationId);
                  await appendAssistant(tx, conversationId, message);
                  delete live.generation;
@@ -285,7 +375,7 @@ index cb9461c..d9121e5 100644
                  const checkpoint = { phase: "prepare", attempt, compacted: child, overflow: text };
                  return { status: "waiting", checkpoint, on: [child], policy: "allSettled" };
              }, context);
-@@ -669,23 +671,36 @@ async function classify(runtime, request, message, context) {
+@@ -669,23 +703,36 @@ async function classify(runtime, request, message, context) {
      }
      const policy = settings.retry;
      // An overflow is never retried: only a compaction can make the next request fit.
@@ -331,7 +421,7 @@ index cb9461c..d9121e5 100644
                  until,
              };
              return { status: "sleeping", checkpoint, until };
-@@ -765,7 +780,7 @@ async function concludeAnswer(tx, runtime, live, boundary, answer, continuation,
+@@ -765,7 +812,7 @@ async function concludeAnswer(tx, runtime, live, boundary, answer, continuation,
          // The continuation starts the run's turn count over: bounding `onYield` loops is the extension's job.
          if (live.run?.taskId === runtime.taskId)
              live.run.turns = 0;
@@ -340,7 +430,7 @@ index cb9461c..d9121e5 100644
          delete live.generation;
          return result;
      }
-@@ -1058,9 +1073,12 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
+@@ -1058,9 +1105,12 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
              else {
                  delete live.tools;
                  delete live.nestedTools;
@@ -355,7 +445,7 @@ index cb9461c..d9121e5 100644
              }
          }
          return { status: "terminal", outcome: { status: "completed", result: { entryId: assistant } } };
-@@ -1072,7 +1090,11 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
+@@ -1072,7 +1122,11 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
   */
  async function appendAssistant(tx, conversationId, message) {
      await recordUsage(tx, conversationId, "models", `${message.provider}/${message.model}`, message.usage);
@@ -368,7 +458,7 @@ index cb9461c..d9121e5 100644
  }
  /**
   * Start a run for `inputs`, placed input submissions, whose first entry is `first` (`LiveRun.first`): a new generation
-@@ -1081,18 +1103,21 @@ async function appendAssistant(tx, conversationId, message) {
+@@ -1081,18 +1135,21 @@ async function appendAssistant(tx, conversationId, message) {
   */
  export async function startRun(tx, conversationId, live, run, options) {
      const { inputs, first } = run;
@@ -397,7 +487,7 @@ index cb9461c..d9121e5 100644
  //# sourceMappingURL=generation.js.map
 \ No newline at end of file
 diff --git a/dist/harness/harness.js b/dist/harness/harness.js
-index 0d2d784..b861192 100644
+index 0d2d784019ed1d09e622dfe1b74571129ffe5111..960ef0ddd7dd25e6fdbe9f31305e2bda87ce7de8 100644
 --- a/dist/harness/harness.js
 +++ b/dist/harness/harness.js
 @@ -1,3 +1,4 @@
@@ -509,8 +599,19 @@ index 0d2d784..b861192 100644
              now,
              create: (target, createOptions, context) => this.#create(target, createOptions, context),
          };
+@@ -212,8 +255,8 @@ class HarnessImpl extends SessionImpl {
+     abortSubmission(id, context, conversationId) {
+         return this.#submissions.abort(id, context, conversationId);
+     }
+-    abortTask(id, context) {
+-        return this.#tasks.abort(id, context);
++    abortTask(id, context, options) {
++        return this.#tasks.abort(id, context, false, options?.failure);
+     }
+     async signal(taskId, token, key, value, context) {
+         this.#tasks.resume();
 diff --git a/dist/harness/inbox.d.ts b/dist/harness/inbox.d.ts
-index b263cfb..90dd244 100644
+index b263cfb8f44c686ce0dfa0269cf0a15369c43f42..90dd244e840cfb13706d7c455741e0d35254c350 100644
 --- a/dist/harness/inbox.d.ts
 +++ b/dist/harness/inbox.d.ts
 @@ -6,6 +6,7 @@ import type { InputEntry, QueueMode, Settings, UserInput } from "./types.ts";
@@ -531,7 +632,7 @@ index b263cfb..90dd244 100644
  };
  export declare const InboxDoc: import("../types.ts").ConversationDocToken<InboxState>;
 diff --git a/dist/harness/inbox.js b/dist/harness/inbox.js
-index 35d2c0b..5812ab0 100644
+index 35d2c0b8383b5d494a5f432e6fca9197bc36514e..5812ab022b7ddb0ae2d671cc15a443c8e50984a8 100644
 --- a/dist/harness/inbox.js
 +++ b/dist/harness/inbox.js
 @@ -38,11 +38,25 @@ export async function applyBoundary(tx, boundary, at, now) {
@@ -592,7 +693,7 @@ index 35d2c0b..5812ab0 100644
          tx.settleSubmission(item.id, { status: "unanswered", reason });
          items.splice(index, 1);
 diff --git a/dist/harness/live.d.ts b/dist/harness/live.d.ts
-index e3b8d23..051a57c 100644
+index e3b8d2388633e355a1021c031a238fee940d9aa0..051a57c197192bd4c72e51e22caa38991008edac 100644
 --- a/dist/harness/live.d.ts
 +++ b/dist/harness/live.d.ts
 @@ -7,6 +7,7 @@ import type { SchedulerOutcome } from "./scheduler.ts";
@@ -622,7 +723,7 @@ index e3b8d23..051a57c 100644
          /** Provider-side deferred response being polled. */
          deferred?: {
 diff --git a/dist/harness/prompt.js b/dist/harness/prompt.js
-index d9433a8..fb0690c 100644
+index d9433a83bb9c548c5a4a87aa7bc9281acce47f15..fb0690cc51befbae3896e01d0257d5b95fe9f5f0 100644
 --- a/dist/harness/prompt.js
 +++ b/dist/harness/prompt.js
 @@ -1,8 +1,9 @@
@@ -682,20 +783,50 @@ index d9433a8..fb0690c 100644
      if (head !== undefined && !view.entries.some((entry) => SystemEntry.is(entry) && entry.id > head.id)) {
          const edits = view.entries
 diff --git a/dist/harness/scheduler.js b/dist/harness/scheduler.js
-index 64e6e6e..e56a547 100644
+index 64e6e6e8761cab44477f2477028851b64a03c475..eee4f68637fd3ce3414cdc73e6e2388ec849fbaf 100644
 --- a/dist/harness/scheduler.js
 +++ b/dist/harness/scheduler.js
-@@ -2912,7 +2912,7 @@ function interruptionOf(error) {
+@@ -403,7 +403,7 @@ export class TaskScheduler {
+      * `restart` mark, so a task abandoned after a restart that waits for its definition is orphaned; with `keepRestart`,
+      * as for an owner's own cleanup, such a task keeps its mark and waits on.
+      */
+-    async abort(id, context, keepRestart = false) {
++    async abort(id, context, keepRestart = false, failure) {
+         const marked = await this.#session.commitWith(async (tx) => {
+             const current = await tx.task(id);
+             if (current === undefined)
+@@ -426,8 +426,8 @@ export class TaskScheduler {
+                     return { result: "marked" };
+                 }
+             }
+-            if (!current.abortRequested || current.abortReason !== undefined)
+-                tx.setTask(withAbortMark(current));
++            if (!current.abortRequested || current.abortReason !== undefined || (failure !== undefined && current.abortFailure === undefined))
++                tx.setTask(withAbortMark(current, undefined, failure));
+             return { result: "marked", run: invocation?.mode === "run" ? invocation : undefined };
+         }, context);
+         // The commit listener signalled the run; join it. A run that ignores its signal can outlive a failed Session,
+@@ -2912,9 +2912,15 @@ function interruptionOf(error) {
          return undefined;
      return detail.reason === "restart_limit" || detail.reason === "interrupted" ? detail.reason : undefined;
  }
 -function withAbortMark(record, reason) {
-+export function withAbortMark(record, reason) {
-     const { abortReason: _reason, restarts: _restarts, ...rest } = record;
-     return { ...rest, abortRequested: true, ...(reason === undefined ? {} : { abortReason: reason }) };
+-    const { abortReason: _reason, restarts: _restarts, ...rest } = record;
+-    return { ...rest, abortRequested: true, ...(reason === undefined ? {} : { abortReason: reason }) };
++export function withAbortMark(record, reason, failure) {
++    const { abortReason: _reason, abortFailure: existingFailure, restarts: _restarts, ...rest } = record;
++    const abortFailure = reason === undefined ? (failure ?? existingFailure) : undefined;
++    return {
++        ...rest,
++        abortRequested: true,
++        ...(reason === undefined ? {} : { abortReason: reason }),
++        ...(abortFailure === undefined ? {} : { abortFailure }),
++    };
  }
+ /** A live owner's durable cancellation intent: its abort mark, or a held outcome other than `completed`. */
+ function cancellationIntent(record) {
 diff --git a/dist/harness/submissions.d.ts b/dist/harness/submissions.d.ts
-index 9497423..3f56fdb 100644
+index 949742355cc8de73fa141ff2db5d5caa200251ca..3f56fdbf73248ba52301096c05c5309c0b536bdc 100644
 --- a/dist/harness/submissions.d.ts
 +++ b/dist/harness/submissions.d.ts
 @@ -2,7 +2,7 @@ import { type Context } from "@earendil-works/chord/context";
@@ -716,7 +847,7 @@ index 9497423..3f56fdb 100644
      constructor(session: SessionImpl, now: () => number, queueModes: () => QueueModes, resume: () => void, telemetry?: TelemetryContext);
      /** Admit a submission in one commit; see `admitSubmission()`. */
 diff --git a/dist/harness/submissions.js b/dist/harness/submissions.js
-index 908492f..b584b82 100644
+index 908492f520c857c8198355820ad9de96fc6ff713..b584b828b357c028eb3bd71fc5cd27e379e2f2c1 100644
 --- a/dist/harness/submissions.js
 +++ b/dist/harness/submissions.js
 @@ -6,8 +6,21 @@ import { isSettled } from "../signals.js";
@@ -799,7 +930,7 @@ index 908492f..b584b82 100644
              const entry = draft.entry === undefined ? {} : { entry: pickInputEntry(draft.entry) };
              items.push({ id, mode, content, ...entry, ...(draft.onAbort === "keep" ? { onAbort: "keep" } : {}) });
 diff --git a/dist/harness/tool.js b/dist/harness/tool.js
-index 83571ac..3665eea 100644
+index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..3665eeaedb2d01045c93eb005237391053fd6fe6 100644
 --- a/dist/harness/tool.js
 +++ b/dist/harness/tool.js
 @@ -1,3 +1,4 @@
@@ -853,7 +984,7 @@ index 83571ac..3665eea 100644
          toolName: call.name,
          content,
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index b122613..40473a7 100644
+index b122613225b7b4238ecc80497f726d8efaf5f44d..a679b3f922147db5e0b9f04fcad7a5945e101aa9 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
 @@ -1,3 +1,4 @@
@@ -861,15 +992,16 @@ index b122613..40473a7 100644
  import type { Context } from "@earendil-works/chord/context";
  import type { JsonValue } from "@earendil-works/chord/json";
  import type { WatchHandle } from "@earendil-works/chord/watch";
-@@ -7,6 +8,7 @@ import type { TelemetryContext } from "@earendil-works/pi-telemetry";
+@@ -7,6 +8,8 @@ import type { TelemetryContext } from "@earendil-works/pi-telemetry";
  import type { ExecutionEnv, ShellOutputSkip, ShellOutputWindow } from "../env/index.ts";
  import type { SignalKey, SignalResult, SignalState, SignalToken } from "../signals.ts";
  import type { CommitOptions, ConversationId, ConversationOwnership, ConversationRecord, Cursor, DocumentObserver, DocumentReader, Entry, EntryDraft, EntryId, EntryQuery, EntryRecord, JoinPolicy, JsonObject, Observation, Observer, Page, Report, Session, SetTimer, SubmissionId, SubmissionNotify, SubmissionRecord, Task, TaskId, TaskOptions, TaskRecord, TaskState, Tx, TypedEntry, WakeReason } from "../types.ts";
 +import type { InboxState } from "./inbox.ts";
++import type { RunFailureReason } from "./live.ts";
  import type { TaskGraph, TaskGraphWatch } from "./task-graph.ts";
  import type { UsageState } from "./usage.ts";
  import type { ConversationView, ConversationWindow } from "./view.ts";
-@@ -45,8 +47,9 @@ export type SubmissionDraft = {
+@@ -45,8 +48,9 @@ export type SubmissionDraft = {
       * `reject`: an idle conversation (no run) rejects the input with `ConversationIdle` and writes nothing, so the input
       * never starts a run of its own. With `whenBusy: "steer"` it steers the current run or is refused; a run that
       * answered and waits for its `afterRun` tasks is still busy, and such an input queues and starts the next run.
@@ -880,7 +1012,7 @@ index b122613..40473a7 100644
      /**
       * What `Conversation.abort()` and abort cascades do with the input while it is queued: `withdraw` (default)
       * settles it `unanswered` with reason `aborted`; `keep` leaves it queued, as a failed run leaves its queue under
-@@ -155,6 +158,7 @@ export type ToolDiagnostic = {
+@@ -155,6 +159,7 @@ export type ToolDiagnostic = {
   * (`executeTool()` callers, code mode scripts), and `details` for UIs.
   */
  export type ToolExecutionResult<TDetails extends JsonValue = JsonValue> = {
@@ -888,7 +1020,7 @@ index b122613..40473a7 100644
      /** For the model. Omitted: the retained `output()` text. */
      readonly output?: ToolResultMessage["content"];
      /**
-@@ -348,6 +352,7 @@ type IsAny<T> = boolean extends (T extends never ? true : false) ? true : false;
+@@ -348,6 +353,7 @@ type IsAny<T> = boolean extends (T extends never ? true : false) ? true : false;
   * `execute()`; `defineTool()` infers both generics.
   */
  export type ToolRegistration<TParameters extends object = object, TDetails extends JsonValue = JsonValue, C extends JsonValue = JsonValue> = Tool<TParameters> & {
@@ -896,7 +1028,7 @@ index b122613..40473a7 100644
      /** Whether an interrupted execution may rerun on recovery. Default `unsafe`. */
      readonly replay?: "safe" | "unsafe";
      /** Default: the settings' `toolExecution`. One sequential call makes its whole round sequential. */
-@@ -400,10 +405,11 @@ export type PromptInput<Tool extends ToolRegistration = ToolRegistration> = {
+@@ -400,10 +406,11 @@ export type PromptInput<Tool extends ToolRegistration = ToolRegistration> = {
      /** Committed document reads. */
      readonly read: DocumentReader;
  };
@@ -909,7 +1041,7 @@ index b122613..40473a7 100644
      /** Default true: wrap the text as `<key>\n...\n</key>`. */
      readonly tag?: boolean;
  };
-@@ -445,6 +451,8 @@ export interface Extension<Tool extends ToolRegistration = ToolRegistration> {
+@@ -445,6 +452,8 @@ export interface Extension<Tool extends ToolRegistration = ToolRegistration> {
      readonly hooks?: readonly HookRegistration[];
      /** Apply where this extension is selected, in order. */
      readonly wraps?: readonly Wrap<Tool>[];
@@ -918,7 +1050,7 @@ index b122613..40473a7 100644
      /** Resolved by name for every task, whichever conversations select this extension. */
      readonly tasks?: readonly AnyTask[];
  }
-@@ -554,7 +562,7 @@ export type Agent<Tool extends ToolRegistration = ToolRegistration> = {
+@@ -554,7 +563,7 @@ export type Agent<Tool extends ToolRegistration = ToolRegistration> = {
      /** The tools nested calls (`executeTool()`) resolve among, in order: enabled and callable by tools. */
      readonly callable: readonly Tool[];
      /** Enabled deferred tools the model may call and is not offered yet, in registry order: what `tool_search` loads. */
@@ -927,7 +1059,7 @@ index b122613..40473a7 100644
      /** Extension sections, then `instructions` when set. */
      readonly sections: readonly PromptSection<Tool>[];
      readonly instructions?: string;
-@@ -599,6 +607,18 @@ export type ConversationStreamOptions = {
+@@ -599,6 +608,18 @@ export type ConversationStreamOptions = {
  /** Durable generation attempt retries; the JSON shape of pi-ai `RetryPolicy`. */
  export type ConversationRetryPolicy = {
      enabled: boolean;
@@ -946,7 +1078,7 @@ index b122613..40473a7 100644
      maxRetries: number;
      baseDelayMs: number;
      maxAgentDelayMs?: number;
-@@ -848,8 +868,20 @@ export type ContextView = {
+@@ -848,8 +869,20 @@ export type ContextView = {
      readonly messages: readonly Message[];
  };
  /** Stateless handle for one conversation, bound to the Harness that returned it. Compare handles by `id`. */
@@ -967,7 +1099,7 @@ index b122613..40473a7 100644
      /** Resolved with the current registry snapshot and settings. */
      agent(context: Context): Promise<Agent>;
      /** `configure()` in its own commit. */
-@@ -896,6 +928,10 @@ export interface Conversation {
+@@ -896,6 +929,10 @@ export interface Conversation {
      /** Fork-aware history of this conversation, newest first unless `query.order` is `ascending`. */
      entries(query: Omit<EntryQuery, "conversationId">, limit: number, cursor: Cursor | undefined, context: Context): Promise<Page<EntryRecord, Cursor>>;
      fork(at: EntryId, options: ConversationCreateOptions, context: Context): Promise<Conversation>;
@@ -978,7 +1110,21 @@ index b122613..40473a7 100644
      /**
       * Withdraw queued inputs (queued writes stay), mark every live non-background task of the ordinary ownership scope,
       * signal them, and resolve once the scope is idle. Background subtrees survive unless `background` is set.
-@@ -1124,6 +1160,10 @@ export interface ToolHooks {
+@@ -948,7 +985,12 @@ export interface Harness extends Session {
+      * Commit the abort mark, signal and join an active run invocation, and schedule the abort invocation. A task whose
+      * definition cannot take it settles as `orphaned` instead.
+      */
+-    abortTask(id: TaskId, context: Context): Promise<"marked" | "terminal">;
++    abortTask(id: TaskId, context: Context, options?: {
++        readonly failure?: {
++            readonly reason: RunFailureReason;
++            readonly detail?: string;
++        };
++    }): Promise<"marked" | "terminal">;
+     /**
+      * `tx.signal()` in a commit of its own: deliver `value` to task `taskId` under `key`. Enables scheduling, so a host
+      * arms its recovery wakeup first, as before `submit()`. Checks nothing about the caller.
+@@ -1124,6 +1166,10 @@ export interface ToolHooks {
  }
  /** Hooks of the built-in compaction task. */
  export interface CompactionHooks {
@@ -989,7 +1135,7 @@ index b122613..40473a7 100644
      /**
       * After range selection, before summarizing; the first decision wins. `entries` are the active entries the summary
       * replaces, the head marker first, and `messages` their model context, the summarizer's source; `firstKept` is the
-@@ -1131,6 +1171,7 @@ export interface CompactionHooks {
+@@ -1131,6 +1177,7 @@ export interface CompactionHooks {
       */
      beforeCompact(compaction: {
          readonly reason: CompactionReason;
@@ -997,7 +1143,7 @@ index b122613..40473a7 100644
          readonly entries: readonly EntryRecord[];
          readonly messages: readonly Message[];
          readonly firstKept: EntryId;
-@@ -1140,6 +1181,8 @@ export interface CompactionHooks {
+@@ -1140,6 +1187,8 @@ export interface CompactionHooks {
      } | {
          readonly kind: "summary";
          readonly summary: string;
@@ -1007,7 +1153,7 @@ index b122613..40473a7 100644
  }
  export {};
 diff --git a/dist/harness/view.d.ts b/dist/harness/view.d.ts
-index 1a20990..766560b 100644
+index 1a20990469a4f2aa34b359dc19bd944b64a952c0..766560bea504a119b3f71fbb41b2896daa84ec86 100644
 --- a/dist/harness/view.d.ts
 +++ b/dist/harness/view.d.ts
 @@ -1,7 +1,7 @@
@@ -1038,7 +1184,7 @@ index 1a20990..766560b 100644
          detach: () => void;
      }>;
 diff --git a/dist/harness/view.js b/dist/harness/view.js
-index 7b5dbf2..bead6b7 100644
+index 7b5dbf295511c8874fce382e575b6261586a1f0c..bead6b77cbcfb0e13b37a84890932efbd15d3b57 100644
 --- a/dist/harness/view.js
 +++ b/dist/harness/view.js
 @@ -3,6 +3,7 @@ import { applyImmutable } from "@earendil-works/chord/delta";
@@ -1117,7 +1263,7 @@ index 7b5dbf2..bead6b7 100644
  }
  /** `op` moved under `prefix`; a root replacement becomes a set of the prefix. */
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 0131504..1a701b4 100644
+index 01315042a755c9225fd17cf5d31442e51c8afe81..1a701b497b39e92d947a3977989c33d1a9ef7faa 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -1,3 +1,4 @@
@@ -1146,7 +1292,7 @@ index 0131504..1a701b4 100644
  export { defineSignal, type SignalDefinition, type SignalKey, type SignalResult, type SignalState, type SignalToken, SubmissionSettled, } from "./signals.ts";
  export { MemoryStorage } from "./storage/memory.ts";
 diff --git a/dist/index.js b/dist/index.js
-index 44f61db..2f03119 100644
+index 44f61dbb91df94b18dfffd7180be7be6aa185971..2f03119d5dfa619eaf2d57f737d654ecd3f4e843 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,3 +1,4 @@
@@ -1163,7 +1309,7 @@ index 44f61db..2f03119 100644
  export { ProviderDoc } from "./harness/provider.js";
  export { createRegistry } from "./harness/registry.js";
 diff --git a/dist/session/transaction.d.ts b/dist/session/transaction.d.ts
-index 8bdc817..2a51af7 100644
+index 8bdc8172d99887b77ec37991ab3538c38b8f26f4..2a51af79a596857b74fea0b5eefba86bc4ead152 100644
 --- a/dist/session/transaction.d.ts
 +++ b/dist/session/transaction.d.ts
 @@ -128,6 +128,8 @@ export declare class Transaction implements Tx {
@@ -1176,7 +1322,7 @@ index 8bdc817..2a51af7 100644
      signal<T>(taskId: TaskId, token: SignalToken<T>, key: string, value: T): Promise<SignalResult>;
      /**
 diff --git a/dist/session/transaction.js b/dist/session/transaction.js
-index c8dda05..feff59a 100644
+index c8dda056ccd1290af3dd4b1f1a7d153025097113..feff59aebcde39b9a607c9af4431e2d237d7bff6 100644
 --- a/dist/session/transaction.js
 +++ b/dist/session/transaction.js
 @@ -14,6 +14,13 @@ import { documentKey, incarnationKey, scopeKey, tableKeys } from "./keys.js";
@@ -1206,7 +1352,7 @@ index c8dda05..feff59a 100644
      signal(taskId, token, key, value) {
          return this.#read("signal", async () => {
 diff --git a/dist/storage/sqlite/storage.d.ts b/dist/storage/sqlite/storage.d.ts
-index 22a6246..beb3545 100644
+index 22a6246735be5cc1aeb56716f45602dbd6c5e088..beb3545e3663ad288206127f9a41a8b6c4ed653c 100644
 --- a/dist/storage/sqlite/storage.d.ts
 +++ b/dist/storage/sqlite/storage.d.ts
 @@ -22,6 +22,8 @@ export declare class SqliteStorage implements Storage {
@@ -1219,7 +1365,7 @@ index 22a6246..beb3545 100644
       * Commit `batches` in one SQL transaction, each with its own seq. Each batch is checked before it writes anything,
       * against the state the earlier ones left, and the first one refused ends the batch: the transaction commits the ones
 diff --git a/dist/storage/sqlite/storage.js b/dist/storage/sqlite/storage.js
-index 5167818..b74cb8e 100644
+index 5167818422923a22f5797863276ea12c6ed1b705..b74cb8e6c076d505a48f01692651b723010e7a74 100644
 --- a/dist/storage/sqlite/storage.js
 +++ b/dist/storage/sqlite/storage.js
 @@ -3,7 +3,7 @@ import { StorageRequestError } from "../../errors.js";
@@ -1256,7 +1402,7 @@ index 5167818..b74cb8e 100644
          this.assertOpen();
          const seqs = [];
 diff --git a/dist/types.d.ts b/dist/types.d.ts
-index 2bc11e9..a5fa6d6 100644
+index 2bc11e93fba8eb8439f370cefc68281381d56b0a..72c8749c7f85b17c13877695ec32548399e8871e 100644
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts
 @@ -500,6 +500,8 @@ export type SubmissionNotify = {
@@ -1268,7 +1414,19 @@ index 2bc11e9..a5fa6d6 100644
  } & ({
      /** Admitted but not yet represented in the transcript. */
      readonly status: "queued";
-@@ -988,6 +990,8 @@ export interface Tx {
+@@ -700,6 +702,11 @@ type TaskRecordBase<I, R> = {
+      * A later abort request clears it.
+      */
+     readonly abortReason?: "restart";
++    /** Optional failure metadata attached by `Harness.abortTask()` so an aborted run settles as failed with that reason. */
++    readonly abortFailure?: {
++        readonly reason: string;
++        readonly detail?: string;
++    };
+     /** Set from `TaskOptions.abandonOnRestart`. Immutable. */
+     readonly abandonOnRestart?: true;
+     /**
+@@ -988,6 +995,8 @@ export interface Tx {
       * `settleSubmission()`. Inbox boundaries place the submissions they select.
       */
      placeSubmission(id: SubmissionId, entry: EntryId): void;

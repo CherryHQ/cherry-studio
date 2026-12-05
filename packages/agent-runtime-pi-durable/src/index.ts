@@ -1,6 +1,9 @@
 export {
+  abortConversationSubtree,
   acknowledgeChildArchive,
   acknowledgeFollowupProjections,
+  clearSettledRecoveryBehavior,
+  collectSubtreeConversations,
   nonterminalTaskStates,
   readDurableWork,
   readFollowupProjections,

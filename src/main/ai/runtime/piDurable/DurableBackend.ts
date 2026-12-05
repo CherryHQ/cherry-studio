@@ -15,12 +15,12 @@ import { application } from '@application'
 import type { HostPorts, BehaviorEvent, CallRef } from '@cherrystudio/agent-behavior'
 import { runtimeId, type Thread, type ThreadId } from '@cherrystudio/agent-runtime'
 import type { DurableFollowup, DurableRecoveryWork, PiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
+import type { AgentRuntimeBackendRow } from '@data/db/schemas/agentRuntimeBackend'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
-import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
-import { agentSessionService } from '@data/services/AgentSessionService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
+import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { openDurableStorage, prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
 import { createPiTelemetry } from '@main/ai/observability'
 import { planModelTransportRetry, type RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
@@ -31,10 +31,12 @@ import { createLocalError } from '@shared/utils/localError'
 import { getRawModelId } from '@shared/utils/model'
 
 import { createPiGatewayModelBinding } from '../pi/gatewayModelBinding'
-import { createPiBehaviorHost } from '../pi/piBehaviorHost'
+import { createPiBehaviorHost, MissingSubagentModelError } from '../pi/piBehaviorHost'
+import { PiMessageMetadata } from '../pi/PiMessageMetadata'
+import { loadPiAi, loadPiSdk } from '../pi/piSdk'
 import { type AgentRuntimeConnectInput, type AgentRuntimeEvent, unavailableNativeContext } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
-import { readDurableRequest } from './durableRequest'
+import { inspectDurableRootExecutability } from './durableRootExecutability'
 import { projectFollowupEdit } from './recoverDurableReplies'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
@@ -56,12 +58,176 @@ export interface DurableRoot {
 }
 const logger = loggerService.withContext('DurableBackend')
 
+export interface UnresumableDurableRoot {
+  readonly binding: AgentSessionContextRow
+  readonly nativeId: ThreadId
+  readonly detail: string
+}
+
+export interface SettledUnresumableRoot {
+  readonly binding: AgentSessionContextRow
+  readonly nativeId: ThreadId
+  readonly subtree: ConversationId[]
+  readonly markedTasks: TaskId[]
+}
+
+async function createEmptyModelRuntime(): Promise<Binding['modelRuntime']> {
+  const [{ InMemoryCredentialStore }, { ModelRuntime }] = await Promise.all([loadPiAi(), loadPiSdk()])
+  return ModelRuntime.create({
+    credentials: new InMemoryCredentialStore(),
+    modelsPath: null,
+    refreshOnCreate: false
+  })
+}
+
+function createStubHostPorts(): HostPorts {
+  const unavailable = () => Promise.reject(new Error('Durable host is unavailable'))
+  return {
+    approvals: { facts: unavailable, ask: async () => ({ kind: 'unavailable' }) },
+    questions: { ask: async () => ({ status: 'unavailable' }) },
+    models: {
+      find: async () => [],
+      current: async () => ({
+        parentModelKey: 'unavailable',
+        defaultChildModelKey: 'unavailable',
+        supportsTools: false
+      })
+    },
+    verifier: { verify: unavailable },
+    outputStore: { save: unavailable },
+    observation: { emit: () => {} },
+    settings: {
+      permissionMode: () => 'default',
+      attendance: () => 'unavailable',
+      goalDefaults: () => ({ maxGoalRounds: 100, maxGoalRoundsCeiling: 1000, blockedAfter: 3 }),
+      autonomy: () => 'auto',
+      maxBackground: () => 4,
+      offloadThreshold: () => 20_000
+    }
+  }
+}
+
+async function markUnresumableRoots(
+  runtime: PiDurableRuntime,
+  roots: readonly UnresumableDurableRoot[]
+): Promise<SettledUnresumableRoot[]> {
+  if (!roots.length) return []
+  const [{ BACKGROUND_CONTEXT }, { abortConversationSubtree }] = await Promise.all([
+    import('@earendil-works/chord/context'),
+    import('@cherrystudio/agent-runtime-pi-durable')
+  ])
+  const settled: SettledUnresumableRoot[] = []
+  for (const root of roots) {
+    const { subtree, markedTasks } = await abortConversationSubtree(
+      runtime.durable,
+      Number(root.nativeId) as ConversationId,
+      { reason: 'no_model', detail: root.detail },
+      BACKGROUND_CONTEXT
+    )
+    await runtime.disarmBehavior?.(root.nativeId)
+    settled.push({ binding: root.binding, nativeId: root.nativeId, subtree, markedTasks })
+  }
+  return settled
+}
+
+async function finalizeUnresumableRoots(
+  runtime: PiDurableRuntime,
+  settled: readonly SettledUnresumableRoot[],
+  needsInventory: boolean
+): Promise<void> {
+  if (!settled.length) return
+  const [{ BACKGROUND_CONTEXT }, { acknowledgeChildArchive, clearSettledRecoveryBehavior, recoveryIndex }] =
+    await Promise.all([import('@earendil-works/chord/context'), import('@cherrystudio/agent-runtime-pi-durable')])
+  const allMarked = settled.flatMap((item) => item.markedTasks)
+  await Promise.all(allMarked.map((id) => runtime.durable.waitForTask(id, BACKGROUND_CONTEXT)))
+
+  for (const item of settled) {
+    await runtime.disarmBehavior?.(item.nativeId)
+  }
+
+  const archiveIds = await runtime.durable.commit(async (tx) => {
+    const doc = await tx.doc(recoveryIndex)
+    return new Set(Object.keys(doc.archives))
+  }, BACKGROUND_CONTEXT)
+
+  const metadata = new PiMessageMetadata()
+  for (const item of settled) {
+    const subtreeSet = new Set(item.subtree.map(String))
+    const pendingChildren = [...archiveIds].filter((id) => id !== item.nativeId && subtreeSet.has(id))
+    if (pendingChildren.length) {
+      const childContexts = new Map<string, AgentSessionContextRow>()
+      const resolveChildContext = async (childId: string): Promise<AgentSessionContextRow | undefined> => {
+        if (childId === item.nativeId) return item.binding
+        const cached = childContexts.get(childId)
+        if (cached) return cached
+        const opened = await runtime.open({
+          backendId: runtimeId(item.binding.backendId),
+          id: runtimeId(childId)
+        })
+        if (opened.status !== 'confirmed') return undefined
+        try {
+          const relation = await opened.value.durable.relation()
+          if (!relation?.origin) return undefined
+          const parentContext = await resolveChildContext(relation.parent.id)
+          if (!parentContext) return undefined
+          const childContext = contexts.child(
+            parentContext.id,
+            childId,
+            relation.origin.toolCallId,
+            relation.origin.description ?? childId
+          )
+          childContexts.set(childId, childContext)
+          return childContext
+        } finally {
+          await opened.value.release()
+        }
+      }
+      for (const childId of pendingChildren) {
+        const childContext = await resolveChildContext(childId)
+        if (!childContext) continue
+        const opened = await runtime.open({
+          backendId: runtimeId(item.binding.backendId),
+          id: runtimeId(childId)
+        })
+        if (opened.status !== 'confirmed') continue
+        const handle = opened.value
+        let through: EntryId | undefined
+        try {
+          const projection = new ChildThreadProjection(
+            childContext,
+            handle,
+            async () => {
+              const archive = await handle.archive()
+              if (archive.status !== 'confirmed') throw new Error(archive.error.message)
+              through = archive.value.through
+              return archive.value
+            },
+            (message, _source, unchangedParts) => metadata.decorate(message, unchangedParts)
+          )
+          await projection.attach()
+          await projection.stop()
+          if (through !== undefined) {
+            await runtime.durable.commit(
+              (tx) => acknowledgeChildArchive(tx, Number(childId) as ConversationId, through!),
+              BACKGROUND_CONTEXT
+            )
+          }
+        } finally {
+          await handle.release()
+        }
+      }
+    }
+    await clearSettledRecoveryBehavior(runtime.durable, item.subtree, needsInventory, BACKGROUND_CONTEXT)
+  }
+}
+
 /** One Harness and its host resources for a native store; connections only borrow root accesses. */
 export class DurableBackend {
   runtime!: PiDurableRuntime
   private readonly roots = new Map<string, DurableRoot>()
   private readonly preparedRoots = new Map<string, { root: DurableRoot; attaching: boolean }>()
   private readonly nativeRoots = new Map<ThreadId, string>()
+  private readonly unresumableThreads = new Set<ThreadId>()
   private readonly transportFailures = new WeakMap<AssistantMessage, RecoverableModelTransportFailure>()
 
   private readonly retired = new Set<DurableRoot>()
@@ -74,18 +240,63 @@ export class DurableBackend {
 
   private constructor(private readonly registry: Registry) {}
 
+  static inspectRootExecutability = inspectDurableRootExecutability
+  static finalizeUnresumableRoots = finalizeUnresumableRoots
+
   static async restoredInput(context: AgentSessionContextRow, storage: Storage): Promise<AgentRuntimeConnectInput> {
-    const session = agentSessionService.getById(context.sessionId)
-    const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
-    const saved = context.nativeThreadId && (await readDurableRequest(storage, context.nativeThreadId))
-    const modelId = (saved && saved.modelId) || session.model || agent?.model
-    if (!agent || !modelId) throw new Error('Durable root has no executable product configuration')
-    return {
-      sessionId: session.id,
-      branchHead: context.anchorMessageId ?? undefined,
-      agentId: agent.id,
-      modelId,
-      ...saved
+    const checked = await inspectDurableRootExecutability(context, storage)
+    if (checked.kind !== 'executable') throw new Error(checked.detail)
+    return checked.input
+  }
+
+  static async settleUnresumableStandalone(
+    backend: AgentRuntimeBackendRow,
+    work: DurableRecoveryWork,
+    unresumable: readonly UnresumableDurableRoot[]
+  ): Promise<void> {
+    if (!unresumable.length) return
+    const [{ BACKGROUND_CONTEXT }, { createRegistry }, { createPiDurableRuntime }] = await Promise.all([
+      import('@earendil-works/chord/context'),
+      import('@earendil-works/pi-durable'),
+      import('@cherrystudio/agent-runtime-pi-durable')
+    ])
+    const storage = await openDurableStorage(backend)
+    let storageOwned = true
+    let runtime: PiDurableRuntime | undefined
+    try {
+      const models = await createEmptyModelRuntime()
+      storageOwned = false
+      const created = await createPiDurableRuntime({
+        backendId: runtimeId(backend.id),
+        openStorage: async () => storage,
+        harness: {
+          settings: { retry: { enabled: false, resumeInterrupted: false } },
+          models,
+          registry: createRegistry()
+        },
+        behavior: {
+          host: createStubHostPorts(),
+          recovery: work,
+          owns: () => false,
+          configureChild: async () => ({ unavailableModel: 'Model is unavailable' })
+        },
+        onError: (error) => logger.error('Durable backend failed', { backendId: backend.id, error })
+      })
+      if (created.status !== 'confirmed') {
+        const { operation, code, message } = created.error
+        const failure = createLocalError(message)
+        if (!failure.message) failure.message = `Pi Durable ${operation}: ${code}`
+        failure.name = 'PiDurableInitializationError'
+        throw failure
+      }
+      runtime = created.value
+      const settled = await markUnresumableRoots(runtime, unresumable)
+      const resumed = await runtime.resume()
+      if (resumed.status !== 'confirmed') throw new Error(resumed.error.message)
+      await finalizeUnresumableRoots(runtime, settled, work.needsInventory)
+    } finally {
+      if (storageOwned) await storage.close(BACKGROUND_CONTEXT)
+      await runtime?.shutdown()
     }
   }
 
@@ -97,7 +308,8 @@ export class DurableBackend {
   static async open(
     input: AgentRuntimeConnectInput,
     context: AgentSessionContextRow,
-    discovered?: DurableRecoveryWork
+    discovered?: DurableRecoveryWork,
+    options?: { readonly deferUnresumableTarget?: boolean }
   ) {
     const [{ BACKGROUND_CONTEXT }, { createRegistry }, { createPiDurableRuntime }] = await Promise.all([
       import('@earendil-works/chord/context'),
@@ -111,20 +323,37 @@ export class DurableBackend {
     try {
       const recovery = discovered ?? (await DurableBackend.readWork(context.backendId, root.storage))
       const pending: DurableRoot[] = []
+      const unresumableRoots: UnresumableDurableRoot[] = []
       const rootContexts = new Map<ThreadId, string>()
       for (const nativeId of new Set(recovery.roots.values())) {
         const binding = contexts.rootForThread(context.backendId, nativeId)
         if (!binding) throw new Error('Unfinished Durable conversation has no product host')
-        const request =
-          binding.id === context.id && !recovery.executingRoots.has(nativeId)
-            ? input
-            : await DurableBackend.restoredInput(binding, root.storage)
-        const prepared = await owner.prepare(request, binding, recovery.modelRefs.get(nativeId))
-        rootContexts.set(nativeId, binding.id)
-        pending.push(prepared)
+        if (binding.id === context.id && !recovery.executingRoots.has(nativeId)) {
+          const prepared = await owner.prepare(input, binding, recovery.modelRefs.get(nativeId))
+          rootContexts.set(nativeId, binding.id)
+          pending.push(prepared)
+          continue
+        }
+        const checked = await inspectDurableRootExecutability(binding, root.storage)
+        if (checked.kind === 'executable') {
+          const prepared = await owner.prepare(checked.input, binding, recovery.modelRefs.get(nativeId))
+          rootContexts.set(nativeId, binding.id)
+          pending.push(prepared)
+        } else {
+          unresumableRoots.push({ binding, nativeId, detail: checked.detail })
+          owner.unresumableThreads.add(nativeId)
+        }
       }
-      if (!pending.some((host) => host.context.id === context.id)) await owner.prepare(input, context)
-      for (const [thread, nativeId] of recovery.roots) owner.nativeRoots.set(thread, rootContexts.get(nativeId)!)
+      const targetDeferred =
+        options?.deferUnresumableTarget === true && unresumableRoots.some((item) => item.binding.id === context.id)
+      if (!targetDeferred && !pending.some((host) => host.context.id === context.id))
+        await owner.prepare(input, context)
+      for (const [thread, nativeId] of recovery.roots) {
+        const rootContextId = rootContexts.get(nativeId)
+        if (rootContextId) owner.nativeRoots.set(thread, rootContextId)
+        else if (owner.unresumableThreads.has(nativeId)) owner.unresumableThreads.add(thread)
+      }
+      if (!owner.models) owner.models = await createEmptyModelRuntime()
       storageOwned = false
       const created = await createPiDurableRuntime({
         backendId: runtimeId(context.backendId),
@@ -145,7 +374,7 @@ export class DurableBackend {
               return rootId ? owner.roots.get(rootId)?.input.trace : undefined
             }
           }),
-          models: owner.models!,
+          models: owner.models,
           registry: owner.registry,
           env: (target) => owner.forThread(runtimeId(String(target.conversationId))).desktop.environment,
           conversationCreated: (_tx, record) => {
@@ -157,27 +386,35 @@ export class DurableBackend {
           host: owner.host(),
           recovery,
           owns: (thread) => owner.nativeRoots.has(thread),
+          onUnresumableThread: (thread) => {
+            owner.unresumableThreads.add(thread)
+          },
           configureRoot: (thread) => owner.forThread(thread).agent,
           configureChild: async ({ thread, parent, modelKey }) => {
             const host = owner.forThread(parent.id)
             owner.nativeRoots.set(thread.id, host.context.id)
-            const binding = await host.behavior.configureChild({ thread, modelKey })
-            return {
-              ...host.desktop.agentConfig,
-              model: { provider: binding.model.provider, modelId: binding.model.id }
+            try {
+              const binding = await host.behavior.configureChild({ thread, modelKey })
+              return {
+                ...host.desktop.agentConfig,
+                model: { provider: binding.model.provider, modelId: binding.model.id }
+              }
+            } catch (error) {
+              if (error instanceof MissingSubagentModelError) return { unavailableModel: error.message }
+              throw error
             }
           }
         },
-        onInputPlaced: (id, thread, promotion) => owner.forThread(thread).sink?.placed(id, promotion),
+        onInputPlaced: (id, thread, promotion) => owner.findThread(thread)?.sink?.placed(id, promotion),
         onFollowupsChanged: (thread, queue, paused) => {
-          const root = owner.forThread(thread)
-          if (root.context.nativeThreadId !== thread) return
+          const root = owner.findThread(thread)
+          if (!root || root.context.nativeThreadId !== thread) return
           for (const edit of queue) projectFollowupEdit(root.context, edit.inputId, edit)
           root.sink?.followups(queue, paused)
         },
         onFollowupEdit: (thread, inputId, edit) => {
-          const root = owner.forThread(thread)
-          if (root.context.nativeThreadId === thread) projectFollowupEdit(root.context, inputId, edit)
+          const root = owner.findThread(thread)
+          if (root && root.context.nativeThreadId === thread) projectFollowupEdit(root.context, inputId, edit)
         },
         // A diagnostic only: Durable keeps its work and records a real failure as the input's outcome.
         onError: (error) => logger.error('Durable backend failed', { backendId: context.backendId, error })
@@ -210,10 +447,18 @@ export class DurableBackend {
           owner.deferredReclaims.clear()
         }
       })
-      for (const refs of recovery.modelRefs.values())
-        for (const ref of refs)
-          if (!owner.models!.getModel(ref.provider, ref.modelId))
+      for (const [thread, refs] of recovery.threadModelRefs) {
+        const rootThread = recovery.roots.get(thread)
+        if (owner.unresumableThreads.has(thread) || (rootThread && owner.unresumableThreads.has(rootThread))) continue
+        for (const ref of refs) {
+          if (!owner.models.getModel(ref.provider, ref.modelId))
             throw new Error('Durable checkpoint model binding is unavailable')
+        }
+      }
+      const settledUnresumable = await markUnresumableRoots(owner.runtime, unresumableRoots)
+      if (targetDeferred) {
+        return { owner, pending, root: undefined, recovery, settledUnresumable }
+      }
       const host = owner.roots.get(context.id)!
       const opened = root.nativeId
         ? await owner.runtime.open({ backendId: runtimeId(context.backendId), id: runtimeId(root.nativeId) })
@@ -230,7 +475,7 @@ export class DurableBackend {
       if (opened.status !== 'confirmed') throw new Error(opened.error.message)
       owner.bind(host, Number(opened.value.thread.id) as ConversationId)
       await opened.value.release()
-      return { owner, pending, root: host, recovery }
+      return { owner, pending, root: host, recovery, settledUnresumable }
     } catch (error) {
       if (storageOwned) await root.storage.close(BACKGROUND_CONTEXT)
       if (owner.runtime) await owner.shutdown()
@@ -320,7 +565,11 @@ export class DurableBackend {
       } else {
         this.roots.set(context.id, host)
       }
-      if (context.nativeThreadId) this.nativeRoots.set(runtimeId(context.nativeThreadId), context.id)
+      if (context.nativeThreadId) {
+        const nativeThread: ThreadId = runtimeId(context.nativeThreadId)
+        this.nativeRoots.set(nativeThread, context.id)
+        this.unresumableThreads.delete(nativeThread)
+      }
       return host
     } catch (error) {
       await desktop.close()
@@ -409,11 +658,16 @@ export class DurableBackend {
 
   registerChild(thread: ThreadId, rootContextId: string): void {
     this.nativeRoots.set(thread, rootContextId)
+    this.unresumableThreads.delete(thread)
+  }
+
+  private findThread(thread: ThreadId): DurableRoot | undefined {
+    const id = this.nativeRoots.get(thread)
+    return id ? this.roots.get(id) : undefined
   }
 
   private forThread(thread: ThreadId): DurableRoot {
-    const id = this.nativeRoots.get(thread)
-    const root = id && this.roots.get(id)
+    const root = this.findThread(thread)
     if (!root) throw new Error(`Durable conversation ${thread} has no product host`)
     return root
   }
@@ -459,14 +713,16 @@ export class DurableBackend {
       questions: { ask: (request, signal) => host(request.call.thread).questions.ask(request, signal) },
       models: {
         find: (query, thread) => host(thread).models.find(query, thread),
-        current: (thread) => host(thread).models.current(thread)
+        current: (thread) =>
+          this.findThread(thread)?.behavior.host.models.current(thread) ??
+          Promise.resolve({ parentModelKey: 'unavailable', defaultChildModelKey: 'unavailable', supportsTools: false })
       },
       verifier: { verify: (request, signal) => host(request.thread).verifier.verify(request, signal) },
       outputStore: { save: (file) => global().outputStore.save(file) },
-      observation: { emit: (event) => host(event.thread).observation.emit(event) },
+      observation: { emit: (event) => this.findThread(event.thread)?.behavior.host.observation.emit(event) },
       settings: {
-        permissionMode: (thread) => host(thread).settings.permissionMode(thread),
-        attendance: (thread) => host(thread).settings.attendance(thread),
+        permissionMode: (thread) => this.findThread(thread)?.behavior.host.settings.permissionMode(thread) ?? 'default',
+        attendance: (thread) => this.findThread(thread)?.behavior.host.settings.attendance(thread) ?? 'unavailable',
         goalDefaults: () => global().settings.goalDefaults(),
         autonomy: () => global().settings.autonomy(),
         maxBackground: () => global().settings.maxBackground(),

@@ -151,6 +151,7 @@ summary marker to the current reply.
   drafts, and restores interrupted inputs that qualify as unsent. The desktop retires the ID after the
   product transaction succeeds. A cold session open
   checks any saved input left before native admission against its original binding.
+- When recovery encounters an unfinished root whose saved model, provider, or agent is permanently unavailable (`durableRootExecutability.ts` + `DurableBackend.open()`), it partitions that root instead of constructing a full desktop host or silently resuming the interrupted run on another model. Unresumable roots disarm active goals without invoking tools, abort their interrupted tasks via `abortTask(..., { failure: { reason: 'no_model', detail } })` (converting partial output, marking unstarted/interrupted tool calls as `aborted`, preserving committed tool results and queued `pi.inbox` follow-ups), flush unacknowledged child archives, clear settled behavior recovery flags, project the reply as an unretryable `model_not_found` error, and clear `needsRecoveryCheck` when no resumable work remains. Healthy sibling roots in a shared store still resume normally, subagents whose models were deleted fail fast with `no_model` while keeping the parent root running, and switching to a new model settles the unresumable turn first so subsequent messages continue on the same native conversation.
 - Closing a child panel only detaches its projection subscription.
 
 Background continuation keeps one child identity. Independent continuation of an ended

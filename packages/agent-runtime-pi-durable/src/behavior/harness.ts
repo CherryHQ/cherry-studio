@@ -50,7 +50,7 @@ import {
 import { type JsonValue, type InputId, type ThreadId } from '@cherrystudio/agent-runtime'
 
 import { childInputRoute } from '../inputLookup'
-import { recoveryIndex, type DurableRecoveryWork } from '../recovery'
+import { abortConversationSubtree, recoveryIndex, type DurableRecoveryWork } from '../recovery'
 import { conversationId, nativeSummaryUsage, pages, readFacts, threadId, type DurableFolds } from './history'
 
 export interface PiDurableBehaviorOptions {
@@ -59,12 +59,16 @@ export interface PiDurableBehaviorOptions {
   readonly onError?: (error: unknown) => void
   readonly install: (ports: HarnessPorts) => void
   readonly owns?: (thread: ThreadId) => boolean
+  readonly onUnresumableThread?: (thread: ThreadId, detail: string) => void
   readonly configureRoot?: (thread: ThreadId) => AgentChange | Promise<AgentChange>
   readonly configureChild: (
     child: ThreadId,
     parent: ThreadId,
     origin: SubagentOrigin
-  ) => AgentChange | Promise<AgentChange>
+  ) =>
+    | AgentChange
+    | { readonly unavailableModel: string }
+    | Promise<AgentChange | { readonly unavailableModel: string }>
 }
 
 /** Native ports are installed before opening the Harness; recovery runs before enabling its scheduler. */
@@ -382,7 +386,9 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
                   if (op.record.type === 'goal' || op.record.type === 'subagent-run') {
                     const index = await tx.doc(recoveryIndex)
                     index.behavior[op.thread] = true
-                    if (op.record.type === 'subagent-run') index.archives[op.record.value.sessionId] = true
+                    // Only running starts require an archive flush; finished records may land after acknowledgeChild already cleared the child.
+                    if (op.record.type === 'subagent-run' && op.record.value.status === 'running')
+                      index.archives[op.record.value.sessionId] = true
                   }
                   if (scope.input && (op.record.type === 'subagent-steer' || op.record.type === 'subagent-run')) {
                     const { sessionId: child, run } = op.record.value
@@ -448,11 +454,9 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
                               }
                             ]
                           })
-                  await configure(
-                    tx,
-                    child.id,
-                    await options.configureChild(threadId(child.id), thread, op.spec.origin)
-                  )
+                  const childConfig = await options.configureChild(threadId(child.id), thread, op.spec.origin)
+                  if ('unavailableModel' in childConfig) throw new Error(childConfig.unavailableModel)
+                  await configure(tx, child.id, childConfig)
                   await configure(tx, child.id, {
                     tools: {
                       remove: extension.tools!.filter((_, index) => tools[index].availability === 'parent-only')
@@ -531,12 +535,14 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
                 const receipt = await admit(child, async () => {
                   scope.context.abortSignal?.throwIfAborted()
                   const record = await scope.commit(async (tx) => {
+                    const existing = await tx.submissionByRequest(id, key)
+                    if (existing) return existing
                     const child = await tx.conversation(id)
                     const live = await tx.doc(LiveDoc, id)
                     const owner = child?.owner && (await tx.task(child.owner.taskId))
                     if (owner && !owner.background && !live.run && (await folds.advance(tx, id)).runIds().length)
                       throw new Error('Durable cannot detach a foreground child continuation')
-                    return tx.submissionByRequest(id, key)
+                    return undefined
                   })
                   if (!record)
                     await scope.commit(async (tx) => {
@@ -788,7 +794,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     hooks: [
       hook(ToolTask, {
         async beforeTool(call, api, callContext) {
-          if (!gate) return
+          if ((options.owns && !options.owns(threadId(api.conversationId))) || !gate) return
           const view = await harness.commit(async (tx) => {
             const fold = await folds.advance(tx, api.conversationId)
             const turn = fold.history[fold.turn]
@@ -819,7 +825,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
           }
         },
         async afterTool(call, result, api, callContext) {
-          if (!gate) return
+          if ((options.owns && !options.owns(threadId(api.conversationId))) || !gate) return
           const output: NonNullable<typeof result.output> = []
           let isError = result.isError
           let details = result.details
@@ -861,7 +867,8 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       }),
       hook(CompactionTask, {
         async beforeCompact(request, api, callContext) {
-          if (request.ownerAt === undefined) return { kind: 'decline' }
+          if ((options.owns && !options.owns(threadId(api.conversationId))) || request.ownerAt === undefined)
+            return { kind: 'decline' }
           const facts = await harness.commit(
             (tx) => readFacts(tx, folds, api.conversationId, abandoned, request.ownerAt),
             callContext
@@ -869,10 +876,14 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
           await api.memo('cherry.native-summary-owner', nativeValue(goalForRequest(facts.history)), callContext)
         },
         async beforeSummary(request, api) {
+          if (options.owns && !options.owns(threadId(api.conversationId))) return
           const allowance = await consumeRequest(threadId(api.conversationId), request.runId ?? 0)
           if (!allowance.ok) return { block: allowance.text }
         },
         async afterSummary(response, tx) {
+          const task = await tx.task(response.taskId)
+          if (!task) throw new Error('Native compaction task is missing')
+          if (options.owns && !options.owns(threadId(task.conversationId))) return
           const owner = response.memos['cherry.native-summary-owner']
           if (!owner || typeof owner !== 'object' || Array.isArray(owner))
             throw new Error('Native compaction has no captured goal owner')
@@ -884,8 +895,6 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
           )
             throw new Error('Native compaction has an invalid goal owner')
           const value = response.message.usage
-          const task = await tx.task(response.taskId)
-          if (!task) throw new Error('Native compaction task is missing')
           const doc = await tx.doc(nativeSummaryUsage, task.conversationId)
           doc.records[`${response.taskId}:${response.attempt}`] ??= {
             owner: { goalId, ...(goalRoundId === undefined ? {} : { goalRoundId }) },
@@ -923,6 +932,16 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
         const facts = await read(thread)
         if (facts.lineage.kind === 'subagent') {
           const change = await options.configureChild(thread, facts.lineage.parent, facts.lineage.origin)
+          if ('unavailableModel' in change) {
+            const { subtree } = await abortConversationSubtree(
+              harness,
+              id,
+              { reason: 'no_model', detail: change.unavailableModel },
+              context
+            )
+            for (const subId of subtree) options.onUnresumableThread?.(threadId(subId), change.unavailableModel)
+            continue
+          }
           await harness.commit((tx) => configure(tx, id, change), context)
         } else if (options.configureRoot) {
           const change = await options.configureRoot(thread)
@@ -959,6 +978,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
             }
             if (change.type !== 'entry' || !CompactionEntry.is(change.value)) continue
             const thread = threadId(change.value.conversationId)
+            if (options.owns && !options.owns(thread)) continue
             void withCall(thread, (ports) => lifecycle?.onCompacted(thread, ports) ?? Promise.resolve()).catch(
               options.onError ?? (() => {})
             )
@@ -970,6 +990,9 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     async open(thread: ThreadId) {
       await withCall(thread, (ports) => lifecycle?.onOpen(thread, { reopened: false }, ports) ?? Promise.resolve())
       opened.add(thread)
+    },
+    async disarm(thread: ThreadId) {
+      await withCall(thread, (ports) => lifecycle?.onOpen(thread, { reopened: true }, ports) ?? Promise.resolve())
     },
     async close() {
       unsubscribe?.()

@@ -76,6 +76,7 @@ export function nativeOutcomeTerminal(
         status: 'error',
         error: Object.assign(new Error(input.error?.message ?? input.outcome), {
           reason: input.error?.code,
+          ...(input.error?.code === 'no_model' && { providerErrorCategory: 'model' as const }),
           ...(input.error?.code === 'output-truncated' && {
             finishReason: 'length',
             i18nKey: 'output_token_limit_reached'
