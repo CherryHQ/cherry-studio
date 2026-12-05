@@ -71,6 +71,8 @@ const DELIVERY: Record<string, Partial<Record<string, Delivery>>> = {
   qwencloud: { 'web-search': { kind: 'provider-options' }, 'url-context': factories('anthropic') },
   // web_search marker via providerOptions, moved into `tools` by transformZhipuRequestBody.
   zhipu: { 'web-search': { kind: 'provider-options' } },
+  // Z.AI global shares the zhipu marker-and-transform path with its own search_pro_jina engine.
+  zai: { 'web-search': { kind: 'provider-options' } },
   // Formula-backed web-search tool injected by the moonshot extension factory.
   moonshot: { 'web-search': factories('moonshot') },
   'moonshot-global': { 'web-search': factories('moonshot') },
