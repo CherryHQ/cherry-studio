@@ -94,6 +94,36 @@ const installErrorKeys = {
   stopping: 'local_agents.install_error.stopping'
 } as const
 
+type InstallFailure = Extract<LocalAgentInstallResult, { ok: false }>
+
+function installErrorDetail(
+  failure: InstallFailure,
+  t: (key: string, options?: Record<string, string>) => string
+): string | undefined {
+  if (failure.reason === 'missing_runtime') {
+    const params = { manager: failure.manager ?? '', package: failure.package ?? '' }
+    if (failure.manager === 'uv') return t('local_agents.install_error.missing_runtime_detail_uv', params)
+    if (failure.manager === 'npm') return t('local_agents.install_error.missing_runtime_detail_npm', params)
+    return undefined
+  }
+  if (failure.reason === 'managed_runtime') {
+    const params = { manager: failure.manager ?? '', package: failure.package ?? '' }
+    const target = [failure.toolDir, failure.binDir].filter(Boolean).join(', ')
+    if (target) return t('local_agents.install_error.managed_runtime_target_detail', { ...params, target })
+    return t('local_agents.install_error.managed_runtime_detail', params)
+  }
+  return failure.detail
+}
+
+function formatInstallError(
+  failure: InstallFailure,
+  t: (key: string, options?: Record<string, string>) => string
+): string {
+  return [t(installErrorKeys[failure.reason], { manager: failure.manager ?? '' }), installErrorDetail(failure, t)]
+    .filter(Boolean)
+    .join('\n')
+}
+
 const uninstallErrorKeys = {
   busy: 'local_agents.uninstall_error.busy',
   changed: 'local_agents.uninstall_error.changed',
@@ -725,11 +755,7 @@ export function LocalAgentDetails({
             return false
           const installed = await onInstall(preset.id)
           if (!installed.ok) {
-            toast.error(
-              [t(installErrorKeys[installed.reason], { manager: installed.manager ?? '' }), installed.detail]
-                .filter(Boolean)
-                .join('\n')
-            )
+            toast.error(formatInstallError(installed, t))
             return false
           }
         }
@@ -877,9 +903,7 @@ export function LocalAgentDetails({
         installRetry: response.ok ? undefined : { targetVersion, systemOnly },
         message: response.ok
           ? `${t(targetVersion ? 'code.upgrade_success' : 'local_agents.install_success')}\n${response.path}`
-          : [t(installErrorKeys[response.reason], { manager: response.manager ?? '' }), response.detail]
-              .filter(Boolean)
-              .join('\n')
+          : formatInstallError(response, t)
       })
     } catch (error) {
       showError(error)
