@@ -214,6 +214,17 @@ function prepareSystemSpeechHelper(
 }
 exports.prepareSystemSpeechHelper = prepareSystemSpeechHelper
 
+async function prepareDoctorResources(platform, arch) {
+  if (process.env.CHERRY_DOCTOR_SKIP === '1') return
+  const repoRoot = path.join(__dirname, '../..')
+  const destination = path.join(repoRoot, 'out', 'doctor')
+  // Doctor is released from CherryHQ/cherry-studio-doctor; the launcher resolves
+  // the staged binary from resources/doctor (electron-builder maps out/doctor there).
+  const { fetchDoctorBinary } = require('../../packages/doctor/scripts/fetch-doctor.cjs')
+  await fetchDoctorBinary({ platform, arch, outDir: destination })
+}
+exports.prepareDoctorResources = prepareDoctorResources
+
 const getNativeModuleFilters = (platform, arch) => {
   const keptPackages = keepPackages(platform, arch)
   return [
@@ -242,6 +253,8 @@ exports.default = async function (context) {
   })
   // Fail the build rather than ship a half-empty resources/binaries/<platform>.
   require('../download-binaries').verifyBundledBinaries(platform, arch)
+
+  await prepareDoctorResources(platform, arch)
 
   const excludePackages = async (packagesToExclude) => {
     // 从项目根目录的 electron-builder.yml 读取 files 配置，避免多次覆盖配置导致出错
