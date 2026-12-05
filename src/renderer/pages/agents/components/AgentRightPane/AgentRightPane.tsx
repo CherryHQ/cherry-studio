@@ -1690,6 +1690,8 @@ const DesktopControlsContext = createContext<{
 } | null>(null)
 
 function AgentDetailsScope({ children, present }: { children: ReactNode; present: boolean }) {
+  const panelActions = useRightPanelActions()
+  const paneActions = useAgentRightPaneActions()
   const meta = useAgentRightPaneMeta()
   const panel = useRightPanelState()
   const desktopControls = useAgentDesktopControls()
@@ -1721,7 +1723,18 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
         <AgentRunTaskStopsProvider>
           <ProfileDetailsExclusivity />
           {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
-            <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
+            <AgentWorkspaceOpenShortcut
+              key={meta.sessionId}
+              workspacePath={meta.workspacePath}
+              onOpenFile={
+                paneActions.canOpenArtifactFile
+                  ? (relativePath) => {
+                      panelActions.requestOpen(FILES_PANE_ID, { userInitiated: true })
+                      paneActions.setSelectedFile(relativePath)
+                    }
+                  : undefined
+              }
+            />
           )}
           {children}
         </AgentRunTaskStopsProvider>

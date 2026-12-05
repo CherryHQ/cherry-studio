@@ -6550,6 +6550,7 @@
   "settings.shortcuts.prev_topic": "Sujet précédent",
   "settings.shortcuts.print": "Imprimer",
   "settings.shortcuts.quick_assistant": "Assistant rapide",
+  "settings.shortcuts.quick_open_file": "Ouvrir rapidement un fichier de l’espace de travail",
   "settings.shortcuts.rename_topic": "Renommer le sujet",
   "settings.shortcuts.reset": "Réinitialiser",
   "settings.shortcuts.reset_defaults_confirm": "Êtes-vous sûr de vouloir réinitialiser tous les raccourcis clavier ?",

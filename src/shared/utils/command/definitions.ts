@@ -39,7 +39,8 @@ export const COMMAND_DEFINITIONS = [
     categoryKey: 'settings.shortcuts.general',
     scope: 'renderer',
     keybinding: {
-      defaultBinding: ['CommandOrControl', 'P']
+      defaultBinding: ['CommandOrControl', 'P'],
+      when: '!agent.workspace.active'
     }
   }),
   defineCommand({
@@ -208,6 +209,16 @@ export const COMMAND_DEFINITIONS = [
     keybinding: {
       defaultBinding: ['CommandOrControl', '0'],
       editable: false
+    }
+  }),
+  defineCommand({
+    id: 'agent.workspace.quick_open',
+    titleKey: 'settings.shortcuts.quick_open_file',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', 'P'],
+      when: 'agent.workspace.active && !webview.focused'
     }
   }),
   defineCommand({
