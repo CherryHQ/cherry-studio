@@ -857,6 +857,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       parts: m.data?.parts ?? [],
       modelId: m.role === 'assistant' && m.status === 'success' ? (m.modelId ?? undefined) : undefined,
       compactionSummary: m.compactionSummary ?? undefined,
+      createdAt: m.createdAt,
       contextTokens: m.stats?.contextTokens ?? undefined
     }
   }
@@ -864,11 +865,19 @@ export class PersistentChatContextProvider implements ChatContextProvider {
   private toServed(row: CompactionRow): CherryUIMessage {
     // Route the role through toContentRole to keep the virtual-root guard that the
     // rest of this file relies on (a `root` row must never reach model history).
+    // Restore the source row's creation timestamp so downstream model-facing shaping
+    // (e.g. the optional send-time prefix on user messages) can read it; synthetic
+    // summary rows carry no createdAt and get no metadata.
     return {
       id: row.id,
       role: toContentRole(row.role as MessageRole),
       parts: row.parts,
-      ...(row.modelId && { metadata: { modelId: row.modelId } })
+      ...((row.createdAt || row.modelId) && {
+        metadata: {
+          ...(row.createdAt && { createdAt: row.createdAt }),
+          ...(row.modelId && { modelId: row.modelId })
+        }
+      })
     } as CherryUIMessage
   }
 
