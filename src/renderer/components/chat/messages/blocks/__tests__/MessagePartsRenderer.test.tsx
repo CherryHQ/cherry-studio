@@ -3443,6 +3443,33 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('mock-error-block')).toHaveAttribute('data-error-message', 'failed after reasoning')
     })
 
+    it('shows the final answer before collapsed trailing reasoning in a completed reply', () => {
+      renderParts([
+        { type: 'step-start' },
+        { type: 'text', text: 'The draft is ready to review.', state: 'done' },
+        { type: 'reasoning', text: 'Final verification', state: 'done' }
+      ])
+
+      expect(screen.getByText('The draft is ready to review.')).toBeVisible()
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByText('Final verification')).toBeNull()
+    })
+
+    it('shows consecutive final text parts before trailing reasoning without exposing earlier narration', () => {
+      renderParts([
+        { type: 'text', text: 'I will look up the draft.', state: 'done' },
+        { ...toolPart('read'), type: 'dynamic-tool', state: 'output-available', output: {} },
+        { type: 'text', text: 'The draft is ready.', state: 'done' },
+        { type: 'text', text: 'Please review section two.', state: 'done' },
+        { type: 'reasoning', text: 'Final verification', state: 'done' }
+      ])
+
+      expect(screen.getByText('The draft is ready.')).toBeVisible()
+      expect(screen.getByText('Please review section two.')).toBeVisible()
+      expect(screen.queryByText('I will look up the draft.')).toBeNull()
+      expect(screen.queryByText('Final verification')).toBeNull()
+    })
+
     it('keeps prose between tools inside their expandable history when intermediate text is off', () => {
       renderParts([
         toolPart('read'),

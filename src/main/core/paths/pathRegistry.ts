@@ -159,6 +159,9 @@ export function buildPathRegistry() {
 
     'feature.claude_code.binary': path.join(appUserDataToolchain, 'claude-agent-sdk'),
 
+    // Managed Windows PowerShell 7 portable runtime, downloaded silently when missing on Windows.
+    'feature.binary.powershell': path.join(appUserDataToolchain, 'powershell'),
+
     // onnxruntime-node native binary (napi addon + shared lib), downloaded on first
     // use of local embedding or local OCR — see ai/localModel's shared artifacts.
     'feature.onnxruntime.binary': path.join(appUserDataToolchain, 'onnxruntime'),
@@ -408,6 +411,7 @@ export function buildPathRegistry() {
     'external.antigravity.cli.file': isWin
       ? path.join(process.env.LOCALAPPDATA || path.join(sysHome, 'AppData', 'Local'), 'agy', 'bin', 'agy.exe')
       : path.join(sysHome, '.local', 'bin', 'agy'),
+    'external.antigravity.conversations': path.join(sysHome, '.gemini', 'antigravity-cli', 'conversations'),
     'external.xdg.config': path.join(sysHome, '.config'),
     'external.windows.roaming': path.join(sysHome, 'AppData', 'Roaming'),
     'external.omp.config': path.join(sysHome, '.omp'),
@@ -559,6 +563,7 @@ const NO_ENSURE = [
   'feature.binary.data.npm_cache',
   'feature.binary.data.aube_metadata_cache',
   'feature.binary.data.uv_cache',
+  'feature.binary.powershell',
   // AgentSessionService stores this path through DataApi. The runtime creates
   // the concrete session directory later, keeping database writes filesystem-free.
   'feature.agents.system_workspaces',

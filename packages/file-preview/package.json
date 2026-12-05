@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/file-preview",
-  "version": "0.5.3",
+  "version": "0.5.6",
   "description": "Portable read-only document preview for Cherry Studio",
   "license": "MIT",
   "repository": {
@@ -64,12 +64,12 @@
     "react-dom": "^19.3.1",
     "react-error-boundary": "^6.0.0",
     "react-i18next": "^14.1.2",
-    "rolldown-plugin-dts": "0.27.14",
+    "rolldown-plugin-dts": "0.30.4",
     "rtf.js": "3.0.9",
     "tailwindcss": "^4.3.3",
     "tw-animate-css": "^1.3.8",
-    "typescript": "5.9.3",
-    "vite": "8.2.2"
+    "typescript": "7.1.1-rc",
+    "vite": "8.4.1"
   },
   "peerDependencies": {
     "react": "^19.0.0",

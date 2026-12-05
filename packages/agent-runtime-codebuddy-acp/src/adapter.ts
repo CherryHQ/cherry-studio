@@ -1,4 +1,5 @@
 import { acpConfigRecord, type AcpJsonModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
+import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { codeBuddyCli } from './cli'
 
@@ -92,6 +93,11 @@ const profile = {
 export const codeBuddyPreset = {
   id: codeBuddyCli.id,
   profile,
+  protocol: {
+    bind: () => ({
+      describeCommand: ({ _meta }) => (_meta?.type === 'skill' ? { skill: true } : undefined)
+    })
+  } satisfies AcpHarnessAdapter,
   automationName(name: string, input: unknown) {
     if (name !== 'DeferExecuteTool') return
     const toolName = acpConfigRecord(input)?.toolName

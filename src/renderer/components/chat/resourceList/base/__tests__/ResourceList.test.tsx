@@ -1676,6 +1676,38 @@ describe('ResourceList', () => {
     expect(screen.queryByText('Group Context Menu')).not.toBeInTheDocument()
   })
 
+  it('keeps group header actions with alwaysVisible laid out instead of hover-only', () => {
+    const Provider = ResourceList.Provider<TestItem>
+
+    render(
+      <Provider
+        items={ITEMS}
+        groupBy={(item) => ({ id: item.kind, label: item.kind })}
+        getGroupHeaderAction={() => (
+          <>
+            <ResourceList.GroupHeaderActionButton aria-label="Group more" />
+            <ResourceList.GroupHeaderActionButton alwaysVisible aria-label="Persistent create" />
+          </>
+        )}>
+        <ResourceList.Frame>
+          <ResourceList.VirtualItems<TestItem>
+            renderItem={(item) => (
+              <ResourceList.Item item={item}>
+                <span>{item.name}</span>
+              </ResourceList.Item>
+            )}
+          />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    const createButton = screen.getAllByRole('button', { name: 'Persistent create' })[0]
+    const cluster = createButton.closest('div.-ml-1\\.5')
+    expect(cluster).not.toBeNull()
+    expect(cluster!.className).toContain('opacity-100')
+    expect(cluster!.className).not.toContain('opacity-0')
+  })
+
   it('routes group header context menu items to the right group', async () => {
     const onAction = vi.fn()
     const Provider = ResourceList.Provider<TestItem>
@@ -1705,6 +1737,74 @@ describe('ResourceList', () => {
     fireEvent.contextMenu(screen.getByRole('button', { name: 'topic' }))
     fireEvent.click(screen.getByRole('button', { name: 'Run topic' }))
     await waitFor(() => expect(onAction).toHaveBeenCalledWith('topic'))
+  })
+
+  it('defers getGroupHeaderContextMenu evaluation until a group header is right-clicked', () => {
+    const getGroupHeaderContextMenu = vi.fn(() => [
+      { type: 'item' as const, id: 'lazy-group-menu', label: 'Lazy Group Menu', onSelect: () => {} }
+    ])
+    const Provider = ResourceList.Provider<TestItem>
+
+    render(
+      <Provider
+        items={ITEMS}
+        groupBy={(item) => ({ id: item.kind, label: item.kind })}
+        getGroupHeaderContextMenu={getGroupHeaderContextMenu}>
+        <ResourceList.Frame>
+          <ResourceList.VirtualItems<TestItem>
+            renderItem={(item) => (
+              <ResourceList.Item item={item}>
+                <span>{item.name}</span>
+              </ResourceList.Item>
+            )}
+          />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    expect(getGroupHeaderContextMenu).not.toHaveBeenCalled()
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'session' }))
+    expect(getGroupHeaderContextMenu).toHaveBeenCalledWith(expect.objectContaining({ id: 'session' }))
+    expect(screen.getByText('Lazy Group Menu')).toBeInTheDocument()
+  })
+
+  it('skips wrapping non-menu group headers when hasGroupHeaderContextMenu returns false', () => {
+    const outerContextMenu = vi.fn()
+    const getGroupHeaderContextMenu = vi.fn((group: { id: string; label: string }) => [
+      { type: 'item' as const, id: 'entity-menu', label: `Manage ${group.label}`, onSelect: () => {} }
+    ])
+    const Provider = ResourceList.Provider<TestItem>
+
+    render(
+      <div onContextMenu={outerContextMenu}>
+        <Provider
+          items={ITEMS}
+          groupBy={(item) => ({ id: item.kind, label: item.kind })}
+          hasGroupHeaderContextMenu={(group) => group.id === 'session'}
+          getGroupHeaderContextMenu={getGroupHeaderContextMenu}>
+          <ResourceList.Frame>
+            <ResourceList.VirtualItems<TestItem>
+              renderItem={(item) => (
+                <ResourceList.Item item={item}>
+                  <span>{item.name}</span>
+                </ResourceList.Item>
+              )}
+            />
+          </ResourceList.Frame>
+        </Provider>
+      </div>
+    )
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'topic' }))
+    expect(getGroupHeaderContextMenu).not.toHaveBeenCalled()
+    expect(outerContextMenu).toHaveBeenCalledOnce()
+
+    outerContextMenu.mockClear()
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'session' }))
+    expect(getGroupHeaderContextMenu).toHaveBeenCalledWith(expect.objectContaining({ id: 'session' }))
+    expect(outerContextMenu).not.toHaveBeenCalled()
+    expect(screen.getByText('Manage session')).toBeInTheDocument()
   })
 
   it('loads each group in configured increments and collapses it to the default count', () => {

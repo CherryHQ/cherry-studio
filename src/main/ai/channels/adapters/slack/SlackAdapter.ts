@@ -2,7 +2,12 @@ import { net } from 'electron'
 import WebSocket from 'ws'
 
 import { t } from '@main/i18n'
-import { type FileAttachment, type ImageAttachment, MAX_FILE_SIZE_BYTES } from '@main/utils/downloadAsBase64'
+import {
+  type FileAttachment,
+  type ImageAttachment,
+  MAX_FILE_SIZE_BYTES,
+  readResponseBytes
+} from '@main/utils/downloadAsBase64'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
@@ -488,12 +493,10 @@ class SlackAdapter extends ChannelAdapter {
         headers: { Authorization: `Bearer ${this.botToken}` }
       })
       if (!response.ok) return null
-      const contentLength = response.headers.get('content-length')
-      if (contentLength && Number.parseInt(contentLength, 10) > MAX_FILE_SIZE_BYTES) return null
       const contentType = response.headers.get('content-type') || 'image/png'
       const mediaType = contentType.split(';')[0].trim()
-      const buffer = Buffer.from(await response.arrayBuffer())
-      if (buffer.length > MAX_FILE_SIZE_BYTES) return null
+      const buffer = await readResponseBytes(response, MAX_FILE_SIZE_BYTES)
+      if (!buffer) return null
       return { data: buffer.toString('base64'), media_type: mediaType }
     } catch {
       return null
@@ -506,8 +509,8 @@ class SlackAdapter extends ChannelAdapter {
         headers: { Authorization: `Bearer ${this.botToken}` }
       })
       if (!response.ok) return null
-      const buffer = Buffer.from(await response.arrayBuffer())
-      if (buffer.length > MAX_FILE_SIZE_BYTES) return null
+      const buffer = await readResponseBytes(response, MAX_FILE_SIZE_BYTES)
+      if (!buffer) return null
       const contentType = response.headers.get('content-type') || 'application/octet-stream'
       const mediaType = contentType.split(';')[0].trim()
       return { filename, data: buffer.toString('base64'), media_type: mediaType, size: buffer.length }

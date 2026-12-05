@@ -52,14 +52,7 @@ function mockJsonResponse(data: unknown, ok = true, status = 200): Response {
 }
 
 function mockBinaryResponse(buf: Buffer, contentType = 'image/png'): Response {
-  return {
-    ok: true,
-    status: 200,
-    headers: new Headers({ 'content-type': contentType }),
-    json: () => Promise.reject(new Error('not json')),
-    text: () => Promise.resolve(''),
-    arrayBuffer: () => Promise.resolve(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
-  } as unknown as Response
+  return new Response(new Uint8Array(buf), { status: 200, headers: { 'content-type': contentType } })
 }
 
 // Realistic Slack user IDs (alphanumeric, no underscores)
@@ -230,20 +223,22 @@ describe('SlackAdapter', () => {
     expect(body).toEqual({ channel: 'C0ALLOWED', text: 'Hello Slack' })
   })
 
-  it('sendMessage() chunks long messages', async () => {
+  it('sendMessage() preserves indented YAML across long messages', async () => {
     // Connect with real timers first
     const adapter = await connectAdapter()
     // Then switch to fake timers for the send
     vi.useFakeTimers()
 
-    const longText = 'A'.repeat(5000)
+    const longText = `description: ${'A'.repeat(3970)}\nsettings:\n  timeout: 30\n  retries: 3`
     const sendPromise = adapter.sendMessage('C0ALLOWED', longText)
     await vi.runAllTimersAsync()
     await sendPromise
 
     const postCalls = mockNetFetch.mock.calls.filter((c: unknown[]) => (c[0] as string).includes('chat.postMessage'))
-    // 5000 chars > 4000 max → should be split into 2 chunks
-    expect(postCalls.length).toBeGreaterThanOrEqual(2)
+    const texts = postCalls.map((call) => JSON.parse(call[1].body).text as string)
+    expect(texts).toHaveLength(2)
+    expect(texts[1]).toBe('  timeout: 30\n  retries: 3')
+    expect(texts.join('')).toBe(longText)
   })
 
   // ─── Incoming Messages ────────────────────────────────────
