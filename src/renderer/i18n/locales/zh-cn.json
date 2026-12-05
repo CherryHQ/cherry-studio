@@ -1775,6 +1775,7 @@
   "error.diagnosis.region": "服务在你所在的地区不可用，请配置代理或更换为可用的服务商",
   "error.diagnosis.server": "服务器错误，请稍后重试",
   "error.diagnosis.stream": "响应传输中断，请检查网络稳定性或重试",
+  "error.diagnosis.busy": "该会话仍在忙于上一轮，请等待完成或停止后再试",
   "error.diagnosis.unknown": "发生未知错误",
   "error.diagnosis.view_details": "查看详情",
   "error.diagnostic_report.action": "报告问题",
