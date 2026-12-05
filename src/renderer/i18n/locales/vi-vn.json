@@ -1725,6 +1725,7 @@
   "error.diagnosis.deprecated": "Mô hình này đã ngừng hoạt động, vui lòng chuyển sang mô hình khác",
   "error.diagnosis.dsh": "Runtime của agent không khởi động được. Thử lại, hoặc khởi động lại ứng dụng nếu vẫn lỗi",
   "error.diagnosis.free_model_unavailable": "Chẩn đoán AI tạm thời không khả dụng",
+  "error.diagnosis.gemini_builtin_tool_unsupported": "Mô hình hiện tại không hỗ trợ công cụ này.",
   "error.diagnosis.go_to_settings": "Đi tới Cài đặt",
   "error.diagnosis.knowledge": "Vector hóa cơ sở tri thức thất bại",
   "error.diagnosis.local_agent_auth": "Tác tử cục bộ yêu cầu đăng nhập hoặc cấu hình xác thực. Hãy đăng nhập qua CLI hoặc kiểm tra cài đặt trong Dịch vụ tác tử rồi thử lại.",

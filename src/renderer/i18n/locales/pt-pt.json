@@ -1725,6 +1725,7 @@
   "error.diagnosis.deprecated": "Este modelo foi descontinuado; por favor, mude para outro modelo.",
   "error.diagnosis.dsh": "O runtime do agente falhou ao iniciar. Tente novamente ou reinicie a aplicação se o problema persistir",
   "error.diagnosis.free_model_unavailable": "O diagnóstico por IA está temporariamente indisponível",
+  "error.diagnosis.gemini_builtin_tool_unsupported": "O modelo atual não suporta esta ferramenta.",
   "error.diagnosis.go_to_settings": "Ir para definições",
   "error.diagnosis.knowledge": "Falha na vetorização da base de conhecimento",
   "error.diagnosis.local_agent_auth": "O agente local requer início de sessão ou configuração de autenticação. Inicie sessão através da CLI ou verifique as definições em Serviços de agentes e tente novamente.",

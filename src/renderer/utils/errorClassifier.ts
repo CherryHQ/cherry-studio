@@ -1,6 +1,6 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
-import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { GEMINI_BUILTIN_TOOL_UNSUPPORTED, getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
 
@@ -238,6 +238,10 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   })
 
   if (!error || error.errorSource === 'local') return classify('unknown')
+
+  if (error.reason === GEMINI_BUILTIN_TOOL_UNSUPPORTED) {
+    return { ...classify('bad_request'), i18nKey: 'error.diagnosis.gemini_builtin_tool_unsupported' }
+  }
 
   if (
     /model is not supported when using Codex with a ChatGPT account/i.test(

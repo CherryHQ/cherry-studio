@@ -7,6 +7,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import type { StreamListener } from '@main/ai/streamManager'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { RetryPartDataSchema } from '@shared/data/types/uiParts'
 
 import { type IStreamAdapter, StreamAdapterFactory, type StreamAdapterOptions } from './adapters'
@@ -292,7 +293,15 @@ async function openObjectMessage<T>(
         fail(error)
       }
     },
-    onError: (result, error) => fail(objectGatewayError(error, result.error, request.outputFormat)),
+    onError: (result, error) => {
+      const diagnoseGeminiToolRefusal =
+        request.inputFormat === 'gemini' &&
+        request.outputFormat === 'gemini' &&
+        request.provider.id === 'gemini' &&
+        request.modelId === 'gemini-4-carbon' &&
+        request.endpoint.endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      fail(objectGatewayError(error, result.error, request.outputFormat, diagnoseGeminiToolRefusal))
+    },
     onPaused: () => fail(streamInterruptedError()),
     isAlive: () => !closed
   }
