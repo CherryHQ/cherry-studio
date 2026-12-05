@@ -269,7 +269,10 @@ const Chat: FC<Props> = (props) => {
     ) : (
       // Nothing left to resolve and still no topic: the library is genuinely empty, so settle on
       // the empty center rather than spinning forever. Same split as AgentChat.
-      <ConversationCenterState state={props.topicPending ? 'loading' : 'empty'} />
+      <ConversationCenterState
+        state={props.topicPending ? 'loading' : 'empty'}
+        onNewConversation={props.onNewTopic ? () => void props.onNewTopic?.() : undefined}
+      />
     ))
   // Keep width-derived layout state outside ChatContent so topic switches reuse it in-place.
   const center = <ChatLayoutModeProvider>{centerContent}</ChatLayoutModeProvider>
