@@ -1371,6 +1371,36 @@ else process.exit(1);
     expect(installByName).not.toHaveBeenCalled()
   })
 
+  it('releases DSH preflight abort listeners after completed checks (#19313)', async () => {
+    // Each completed preflight raced the service abort; the snapshot winning
+    // must not leave its abort callback attached (once:true only removes on
+    // abort). Repeated completed checks must return listener counts to baseline.
+    const binaryManager = application.get('BinaryManager') as any
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        return {
+          ...base,
+          dsh: { name: 'dsh', availability: { source: 'none' }, application: { status: 'broken' } }
+        }
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots })
+    const service = new LocalAgentInstallService()
+    ;(service as any).onInit()
+    const signal = (service as any).abort.signal as AbortSignal
+    const addSpy = vi.spyOn(signal, 'addEventListener')
+    const removeSpy = vi.spyOn(signal, 'removeEventListener')
+    for (let i = 0; i < 3; i++) {
+      await expect((service as any).isBrokenManagedDshAbortAware()).resolves.toBe(true)
+    }
+    const abortAdds = addSpy.mock.calls.filter(([type]) => type === 'abort')
+    const abortRemoves = removeSpy.mock.calls.filter(([type]) => type === 'abort')
+    expect(abortAdds.length).toBe(3)
+    expect(abortRemoves.length).toBe(3)
+  })
+
   it('gives the regional mirror the same extended budget for DSH installs (#19313)', async () => {
     // With automatic China-region detection, the mirror attempt previously
     // timed out after 3 minutes while only the official-registry attempt had

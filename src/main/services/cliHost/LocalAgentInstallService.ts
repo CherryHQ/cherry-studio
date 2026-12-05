@@ -858,20 +858,25 @@ export class LocalAgentInstallService extends BaseService {
     // The snapshot query receives no abort signal and keeps running; avoid
     // an unhandled rejection when the abort race below wins first.
     void pending.catch(() => undefined)
-    await Promise.race([
-      pending,
-      new Promise<never>((_, reject) => {
-        if (this.abort.signal.aborted) {
-          reject(this.abort.signal.reason ?? new Error('Aborted'))
-          return
-        }
-        this.abort.signal.addEventListener('abort', () => reject(this.abort.signal.reason ?? new Error('Aborted')), {
-          once: true
+    const abortSignal = this.abort.signal
+    let onAbort: (() => void) | undefined
+    try {
+      await Promise.race([
+        pending,
+        new Promise<never>((_, reject) => {
+          if (abortSignal.aborted) {
+            reject(abortSignal.reason ?? new Error('Aborted'))
+            return
+          }
+          onAbort = () => reject(abortSignal.reason ?? new Error('Aborted'))
+          abortSignal.addEventListener('abort', onAbort, { once: true })
         })
-      })
-    ])
-    this.abort.signal.throwIfAborted()
-    return await pending
+      ])
+      abortSignal.throwIfAborted()
+      return await pending
+    } finally {
+      if (onAbort) abortSignal.removeEventListener('abort', onAbort)
+    }
   }
 
   /**
@@ -896,6 +901,7 @@ export class LocalAgentInstallService extends BaseService {
     // Avoid an unhandled rejection when the abort race wins but mise later
     // fails in the background.
     void installPromise.catch(() => undefined)
+    let onAbort: (() => void) | undefined
     try {
       if (abortSignal.aborted) throw abortSignal.reason ?? new Error('Aborted')
       await Promise.race([
@@ -905,9 +911,8 @@ export class LocalAgentInstallService extends BaseService {
             reject(abortSignal.reason ?? new Error('Aborted'))
             return
           }
-          abortSignal.addEventListener('abort', () => reject(abortSignal.reason ?? new Error('Aborted')), {
-            once: true
-          })
+          onAbort = () => reject(abortSignal.reason ?? new Error('Aborted'))
+          abortSignal.addEventListener('abort', onAbort, { once: true })
         })
       ])
     } catch (error) {
@@ -915,6 +920,8 @@ export class LocalAgentInstallService extends BaseService {
       const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
       logger.warn('Managed DSH repair failed', { presetId: preset.id, detail })
       return { ok: false, reason: 'failed', detail }
+    } finally {
+      if (onAbort) abortSignal.removeEventListener('abort', onAbort)
     }
     abortSignal.throwIfAborted()
     await refreshShellEnv()
