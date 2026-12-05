@@ -149,7 +149,7 @@ function isVisibleProcessPart(part: CherryMessagePart): boolean {
     isVisibleReasoningPart(part) ||
     isProcessToolPart(part) ||
     (part.type === 'data-acp-content' && part.data.reasoning) ||
-    (part.type === 'data-agent-plan' && part.data.entries.length > 0)
+    (part.type === 'data-agent-plan' && Array.isArray(part.data?.entries) && part.data.entries.length > 0)
   )
 }
 
