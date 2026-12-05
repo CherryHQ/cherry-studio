@@ -25,8 +25,10 @@ export type RunBudget = {
   counts?: Record<string, number>
   /** Approved top-level tool admissions by run id. Gate-denied and nested calls are not charged. */
   admissions?: Record<string, number>
-  /** Charged native task ids by run id, so a crash-replayed admission does not double-charge. */
+  /** Approved native task ids by run id; a crash replay with the same task id does not charge again. */
   charged?: Record<string, string[]>
+  /** Reserved native task ids awaiting their gate decision; a parallel refusal never outlives them. */
+  reserved?: Record<string, string[]>
   /** The refusal that ended a run, by run id; the request meter replays it so the run ends. */
   exhausted?: Record<string, string>
 }
@@ -42,36 +44,66 @@ export const requestMeterDoc = defineDoc({
   initial: (): { run: number; count: number } & RunBudget => ({ run: 0, count: 0 })
 })
 
+/** The persisted refusal for exactly this submission's run, undefined when the run was never capped. */
+export function runLimitRefusalFor(budget: RunBudget | undefined, runId: unknown): string | undefined {
+  if (runId === undefined || runId === null) return undefined
+  const refusal = budget?.exhausted?.[String(runId)]
+  return isRunLimitRefusal(refusal) ? refusal : undefined
+}
+
 /** The refusal for the next admission of `run`, marking the run exhausted so its next request ends it. */
 export function refuseAdmission(budget: RunBudget, run: string): string | undefined {
   if ((budget.admissions?.[run] ?? 0) < PI_RUN_LIMIT && budget.exhausted?.[run] === undefined) return undefined
   budget.exhausted ??= {}
-  budget.exhausted[run] = PI_RUN_LIMIT_MESSAGE
+  budget.exhausted[run] ??= PI_RUN_LIMIT_MESSAGE
   return PI_RUN_LIMIT_MESSAGE
 }
 
 /**
  * Reserve one admission for `run` before any approval prompt. `taskId` makes the charge idempotent: a
- * crash-replayed admission with the same native task id does not charge again.
+ * crash-replayed admission with the same native task id does not charge again. When the budget is full but
+ * reservations are still awaiting their gate decisions, the refusal is NOT persisted: a denied reservation
+ * releases its slot, and persisting exhaustion would strand the run below the limit.
  */
 export function admitToolCall(budget: RunBudget, run: string, taskId?: string): string | undefined {
-  if (taskId !== undefined && (budget.charged?.[run] ?? []).includes(taskId)) return undefined
-  const refusal = refuseAdmission(budget, run)
-  if (refusal !== undefined) return refusal
+  if (
+    taskId !== undefined &&
+    ((budget.charged?.[run] ?? []).includes(taskId) || (budget.reserved?.[run] ?? []).includes(taskId))
+  )
+    return undefined
+  if (budget.exhausted?.[run] !== undefined) return budget.exhausted[run]
+  if ((budget.admissions?.[run] ?? 0) >= PI_RUN_LIMIT) {
+    if ((budget.reserved?.[run] ?? []).length > 0) return PI_RUN_LIMIT_MESSAGE
+    return refuseAdmission(budget, run)
+  }
   budget.admissions ??= {}
   budget.admissions[run] = (budget.admissions[run] ?? 0) + 1
   if (taskId !== undefined) {
-    budget.charged ??= {}
-    budget.charged[run] = [...(budget.charged[run] ?? []), taskId]
+    budget.reserved ??= {}
+    budget.reserved[run] = [...(budget.reserved[run] ?? []), taskId]
   }
   return undefined
+}
+
+/** Settle a reservation after the gate approves the call. */
+export function approveAdmission(budget: RunBudget, run: string, taskId?: string): void {
+  if (taskId === undefined) return
+  const pending = budget.reserved?.[run]
+  if (!pending?.includes(taskId)) return
+  budget.reserved![run] = pending.filter((id) => id !== taskId)
+  budget.charged ??= {}
+  budget.charged[run] = [...(budget.charged[run] ?? []), taskId]
 }
 
 /** Release a reservation when policy denies the call after it was reserved. */
 export function releaseAdmission(budget: RunBudget, run: string, taskId?: string): void {
   if ((budget.admissions?.[run] ?? 0) === 0) return
-  if (taskId !== undefined && !(budget.charged?.[run] ?? []).includes(taskId)) return
+  const pending = budget.reserved?.[run] ?? []
+  const approved = budget.charged?.[run] ?? []
+  if (taskId !== undefined && !pending.includes(taskId) && !approved.includes(taskId)) return
   budget.admissions![run] -= 1
-  if (taskId !== undefined && budget.charged?.[run])
-    budget.charged[run] = budget.charged[run].filter((id) => id !== taskId)
+  if (taskId !== undefined) {
+    if (pending.includes(taskId)) budget.reserved![run] = pending.filter((id) => id !== taskId)
+    if (approved.includes(taskId)) budget.charged![run] = approved.filter((id) => id !== taskId)
+  }
 }

@@ -17,7 +17,13 @@ import {
 } from '@cherrystudio/agent-runtime'
 
 import { conversationId } from './behavior/history'
-import { isRunLimitRefusal, PI_RUN_LIMIT_MESSAGE, requestMeterDoc, type RunBudget } from './behavior/runBudget'
+import {
+  isRunLimitRefusal,
+  PI_RUN_LIMIT_MESSAGE,
+  requestMeterDoc,
+  runLimitRefusalFor,
+  type RunBudget
+} from './behavior/runBudget'
 
 export const childInputRoute = defineDocFamily({
   kind: 'cherry.child-input-route',
@@ -90,7 +96,7 @@ export async function readDurableInput(
   if (!lookup?.record) return lookup?.dispatched ? { inputId, facts: ['dispatch-started'] } : undefined
   const { record } = lookup
   const answer = record.status === 'done' ? (await storage.entry(record.answer, BACKGROUND_CONTEXT))?.entry : undefined
-  let runLimitedHint: boolean | undefined
+  let runRefusal: string | undefined
   if (
     record.status === 'unanswered' &&
     !isRunLimitRefusal(typeof record.detail === 'string' ? record.detail : undefined)
@@ -101,11 +107,10 @@ export async function readDurableInput(
       BACKGROUND_CONTEXT
     )
     const meter = meterAddress && (await storage.document(meterAddress.id, 'current', BACKGROUND_CONTEXT))
-    // The refusal is persisted per run; attribute it only when this run's refusal is recorded.
-    const exhausted = (meter?.value as RunBudget | undefined)?.exhausted ?? {}
-    runLimitedHint = Object.values(exhausted).some(isRunLimitRefusal)
+    // Keyed by the submission's own run: an earlier run's cap never explains a later failure.
+    runRefusal = runLimitRefusalFor(meter?.value as RunBudget | undefined, record.runId)
   }
-  return { ...submissionState(thread, record, answer, inputId, runLimitedHint), inputId }
+  return { ...submissionState(thread, record, answer, inputId, runRefusal), inputId }
 }
 
 export function submissionState(
@@ -113,7 +118,7 @@ export function submissionState(
   record: SubmissionRecord,
   entry?: EntryRecord,
   inputId?: InputId,
-  runLimitedHint?: boolean
+  runRefusal?: string
 ): InputState {
   let terminal: Pick<InputState, 'outcome' | 'error'> = {}
   if (record.type === 'input' && record.status === 'done') {
@@ -151,9 +156,9 @@ export function submissionState(
     }
   } else if (record.status === 'unanswered') {
     const detail = typeof record.detail === 'string' ? record.detail : undefined
-    // A capped run settles as model_error; the detail carries the refusal, or the persisted run
-    // refusal does when the failure detail keeps the original overflow instead (#23227).
-    const runLimited = isRunLimitRefusal(detail) || (runLimitedHint ?? false)
+    // A capped run settles as model_error; the detail carries the refusal, or the persisted refusal
+    // for exactly this submission's run does when the failure detail keeps the original overflow (#23227).
+    const runLimited = isRunLimitRefusal(detail) || runRefusal !== undefined
     terminal = {
       outcome:
         record.reason === 'aborted'

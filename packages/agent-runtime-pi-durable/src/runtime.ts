@@ -66,6 +66,7 @@ import {
 import { createPiDurableBehavior, type PiDurableBehavior } from './behavior/harness'
 import { DurableFolds, HistoryFold, historyOf, pages, readFacts } from './behavior/history'
 import { meteredModels } from './behavior/models'
+import { requestMeterDoc, runLimitRefusalFor, type RunBudget } from './behavior/runBudget'
 import { ContentProjection } from './content'
 import { readContextUsage } from './contextUsage'
 import {
@@ -591,7 +592,13 @@ export async function createPiDurableRuntime(
                 rememberInput(record, logicalId)
                 const answer =
                   record.status === 'done' ? (await committed.entry(record.answer, context))?.entry : undefined
-                const state = submissionState(refFor(conversation.id), record, answer, logicalId)
+                const state = submissionState(
+                  refFor(conversation.id),
+                  record,
+                  answer,
+                  logicalId,
+                  runLimitRefusalFor(view.docs[requestMeterDoc.definition.kind] as RunBudget | undefined, record.runId)
+                )
                 states.push(state)
                 if (logicalId && state.outcome === 'completed' && record.status === 'done')
                   answers.push({ inputId: logicalId, entryId: String(record.answer) })
@@ -668,7 +675,16 @@ export async function createPiDurableRuntime(
                       ? (records.find((entry) => entry.id === record.answer) ??
                         after.entries.find((entry) => entry.id === record.answer))
                       : undefined
-                  const state = submissionState(refFor(conversation.id), record, answer, logicalId)
+                  const state = submissionState(
+                    refFor(conversation.id),
+                    record,
+                    answer,
+                    logicalId,
+                    runLimitRefusalFor(
+                      after.docs[requestMeterDoc.definition.kind] as RunBudget | undefined,
+                      record.runId
+                    )
+                  )
                   changed.push(state)
                   if (logicalId && state.outcome === 'completed' && record.status === 'done')
                     answers.push({ inputId: logicalId, entryId: String(record.answer) })

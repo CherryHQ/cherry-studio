@@ -8,6 +8,7 @@ import type { Thread } from '@cherrystudio/agent-runtime'
 import { conversationId } from '../src/behavior/history'
 import {
   admitToolCall,
+  approveAdmission,
   isRunLimitRefusal,
   PI_RUN_LIMIT,
   PI_RUN_LIMIT_MESSAGE,
@@ -218,7 +219,7 @@ it('keeps admission charges idempotent per native task and releases them on deni
   // Policy denied after the reservation: the slot opens again.
   releaseAdmission(budget, run, 'task-5')
   expect(budget.admissions?.[run]).toBe(PI_RUN_LIMIT - 2)
-  expect(budget.charged?.[run]).not.toContain('task-5')
+  expect(budget.reserved?.[run]).not.toContain('task-5')
   expect(admitToolCall(budget, run, 'task-last')).toBeUndefined()
   expect(admitToolCall(budget, run, 'task-replacement')).toBeUndefined()
   expect(admitToolCall(budget, run, 'task-overflow')).toBe(PI_RUN_LIMIT_MESSAGE)
@@ -254,7 +255,8 @@ it('recovers the limit reason from the persisted run refusal when the failure de
     type: 'input',
     status: 'unanswered',
     reason: 'model_error',
-    detail: 'Context overflow: prompt too large'
+    detail: 'Context overflow: prompt too large',
+    runId: 1
   } as SubmissionRecord
   const storage = {
     conversation: async () => ({ owner: undefined }),
@@ -275,5 +277,89 @@ it('recovers the limit reason from the persisted run refusal when the failure de
   expect(state).toMatchObject({
     outcome: 'failed',
     error: { operation: 'input', code: 'run-limit', message: PI_RUN_LIMIT_MESSAGE }
+  })
+})
+
+it('does not persist exhaustion while a parallel reservation is still pending', () => {
+  const budget: RunBudget = {}
+  const run = '1'
+  for (let i = 0; i < PI_RUN_LIMIT; i++) expect(admitToolCall(budget, run, `task-${i}`)).toBeUndefined()
+  // A parallel sibling is refused while task-19 still awaits its gate decision: no exhaustion is persisted.
+  expect(admitToolCall(budget, run, 'task-sibling')).toBe(PI_RUN_LIMIT_MESSAGE)
+  expect(budget.exhausted?.[run]).toBeUndefined()
+  // The pending call is denied: its slot opens and the run can spend it.
+  releaseAdmission(budget, run, `task-${PI_RUN_LIMIT - 1}`)
+  expect(admitToolCall(budget, run, 'task-after-denial')).toBeUndefined()
+  // Once every admission is approved, the next refusal ends the run.
+  for (let i = 0; i < PI_RUN_LIMIT; i++) approveAdmission(budget, run, `task-${i}`)
+  approveAdmission(budget, run, 'task-after-denial')
+  expect(admitToolCall(budget, run, 'task-over')).toBe(PI_RUN_LIMIT_MESSAGE)
+  expect(budget.exhausted?.[run]).toBe(PI_RUN_LIMIT_MESSAGE)
+})
+
+it('lets a denied parallel reservation keep the run alive at 19 approved calls', async () => {
+  const parallel = (run: ToolDefinition['run']): ToolDefinition => ({ ...tool(run), executionMode: 'parallel' })
+  const execute = vi.fn(async () => ({ text: 'echo', isError: false }))
+  let prompts = 0
+  let denyNext = false
+  const h = await openDurableHarness((ports) => {
+    ports.tools.register(parallel(execute))
+    ports.toolGate.register({
+      before: async () => {
+        prompts += 1
+        if (prompts <= PI_RUN_LIMIT - 1) return {}
+        // The last-slot call waits for the user; the user denies it.
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        denyNext = true
+        return { block: 'denied' }
+      },
+      after: async () => undefined
+    })
+  })
+  const t = await h.harness.createThread()
+  // 19 calls settle, then a parallel pair races for the last slot: one prompts and is denied, the other is
+  // refused without persisting exhaustion, so the run still finishes instead of ending at 19 approved calls.
+  h.harness.script(t, [
+    { text: '', toolCalls: Array.from({ length: PI_RUN_LIMIT - 1 }, () => call) },
+    { text: '', toolCalls: [call, call] },
+    { text: 'done' }
+  ])
+  await h.harness.sendUser(t, 'go')
+  await h.harness.settle()
+  expect(denyNext).toBe(true)
+  expect(execute).toHaveBeenCalledTimes(PI_RUN_LIMIT - 1)
+  expect((await read(h, t)).live.runEnd?.outcome).toBe('completed')
+  expect(h.errors).toEqual([])
+})
+
+it('keeps a later run failure native when only an earlier run was capped', async () => {
+  const record = {
+    id: 8,
+    conversationId: conversationId('1' as never),
+    type: 'input',
+    status: 'unanswered',
+    reason: 'no_model',
+    detail: 'No model configured',
+    runId: 2
+  } as SubmissionRecord
+  const storage = {
+    conversation: async () => ({ owner: undefined }),
+    submissionByRequest: async () => record,
+    submission: async () => undefined,
+    entry: async () => undefined,
+    findDocument: async (query: { kind?: string }) => (query.kind === 'cherry.request-meter' ? { id: 99 } : undefined),
+    document: async () => ({
+      version: 1,
+      value: { run: 2, count: 3, exhausted: { '1': PI_RUN_LIMIT_MESSAGE } }
+    })
+  }
+  const state = await readDurableInput(
+    storage as never,
+    { backendId: 'pi-durable', id: '1' } as unknown as Thread,
+    'input-2' as never
+  )
+  expect(state).toMatchObject({
+    outcome: 'failed',
+    error: { operation: 'input', code: 'no_model', message: 'No model configured' }
   })
 })

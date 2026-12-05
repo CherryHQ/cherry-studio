@@ -52,7 +52,14 @@ import { type JsonValue, type InputId, type ThreadId } from '@cherrystudio/agent
 import { childInputRoute } from '../inputLookup'
 import { recoveryIndex, type DurableRecoveryWork } from '../recovery'
 import { conversationId, nativeSummaryUsage, pages, readFacts, threadId, type DurableFolds } from './history'
-import { admitToolCall, PI_RUN_LIMIT, PI_RUN_LIMIT_MESSAGE, releaseAdmission, requestMeterDoc } from './runBudget'
+import {
+  admitToolCall,
+  approveAdmission,
+  PI_RUN_LIMIT,
+  PI_RUN_LIMIT_MESSAGE,
+  releaseAdmission,
+  requestMeterDoc
+} from './runBudget'
 
 export interface PiDurableBehaviorOptions {
   /** Shared with the runtime that owns the storage. */
@@ -815,11 +822,14 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
           const taskKey = String(api.taskId)
           // Reserve the admission before any approval prompt: parallel calls cannot both reach gate.before
           // for the last slot. The charge is keyed by the native task id so a crash replay does not double-charge.
+          // Without a gate the reservation settles immediately.
           if (view.budgeted) {
-            const refusal = await harness.commit(
-              async (tx) => admitToolCall(await tx.doc(meterDoc, api.conversationId), view.run, taskKey),
-              context
-            )
+            const refusal = await harness.commit(async (tx) => {
+              const doc = await tx.doc(meterDoc, api.conversationId)
+              const refusal = admitToolCall(doc, view.run, taskKey)
+              if (refusal === undefined && !gate) approveAdmission(doc, view.run, taskKey)
+              return refusal
+            }, context)
             if (refusal !== undefined) return { block: refusal }
           }
           if (!gate) return
@@ -849,6 +859,13 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
           if (result.block !== undefined && view.budgeted) {
             await harness.commit(
               async (tx) => releaseAdmission(await tx.doc(meterDoc, api.conversationId), view.run, taskKey),
+              context
+            )
+          }
+          // Approved: settle the reservation so a full budget can end the run once nothing is pending.
+          if (result.block === undefined && view.budgeted) {
+            await harness.commit(
+              async (tx) => approveAdmission(await tx.doc(meterDoc, api.conversationId), view.run, taskKey),
               context
             )
           }
