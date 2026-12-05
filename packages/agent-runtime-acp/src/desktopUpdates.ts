@@ -17,7 +17,7 @@ import type { AcpSessionConfiguration, AcpThreadHandle } from './types'
 export const acpCommandCatalog = { liveCatalog: 'push' } as const satisfies RuntimeCommandCatalog
 
 type ToolPatch = {
-  [K in Exclude<keyof ToolCallUpdate, 'toolCallId' | '_meta'>]?: NonNullable<ToolCallUpdate[K]>
+  [K in Exclude<keyof ToolCallUpdate, 'toolCallId'>]?: NonNullable<ToolCallUpdate[K]>
 }
 
 export interface AcpDesktopEvents {
@@ -27,6 +27,7 @@ export interface AcpDesktopEvents {
   tool(id: string, patch: ToolPatch): void
   plan(entries: Plan['entries']): void
   title(title: string): void
+  sessionInfo?(info: { title?: string | null; updatedAt?: string | null }): void
   notice(notice: { title: string; description?: string; severity: 'info' | 'warning' | 'error' }): void
   usage(usage: UsageUpdate): void
   commands(commands: RuntimeCommand[]): void
@@ -73,6 +74,7 @@ export function bindDesktopUpdates(
   const compact = harness?.compact
   const compactions = new Map<string, boolean>()
   const summaries = new Map<string, string>()
+  const trackedTools = new Set<string>()
   let activeCompactions = 0
   let compacted = false
   let completedSummary: string | undefined
@@ -160,9 +162,12 @@ export function bindDesktopUpdates(
         return
       case 'tool_call':
       case 'tool_call_update': {
-        if (!prompting() && !native?.observing) return
-        const { title, name, kind, status, content, locations, rawInput, rawOutput } = update
-        const patch = {
+        const activeTurn = prompting() || !!native?.observing
+        if (!activeTurn && !(update.sessionUpdate === 'tool_call_update' && trackedTools.has(update.toolCallId))) {
+          return
+        }
+        const { title, name, kind, status, content, locations, rawInput, rawOutput, _meta } = update
+        const patch: ToolPatch = {
           ...(title != null && { title }),
           ...(name != null && { name }),
           ...(kind != null && { kind }),
@@ -172,7 +177,13 @@ export function bindDesktopUpdates(
           ...(rawInput != null && { rawInput }),
           ...(rawOutput != null && { rawOutput })
         }
-        if (update.sessionUpdate === 'tool_call' || Object.keys(patch).length) events?.tool(update.toolCallId, patch)
+        const hasTimelineFields = Object.keys(patch).length > 0
+        if (_meta != null) patch._meta = _meta
+        if (update.sessionUpdate === 'tool_call' || hasTimelineFields) {
+          if (status === 'completed' || status === 'failed') trackedTools.delete(update.toolCallId)
+          else if (activeTurn) trackedTools.add(update.toolCallId)
+          events?.tool(update.toolCallId, patch)
+        }
         return
       }
       case 'compaction_update': {
@@ -219,6 +230,12 @@ export function bindDesktopUpdates(
         return
       }
       case 'session_info_update':
+        if (update.title !== undefined || update.updatedAt !== undefined) {
+          events?.sessionInfo?.({
+            ...(update.title !== undefined && { title: update.title }),
+            ...(update.updatedAt !== undefined && { updatedAt: update.updatedAt })
+          })
+        }
         if (update.title?.trim()) events?.title(update.title)
         return
       case 'notice':
@@ -300,6 +317,7 @@ export function bindDesktopUpdates(
     },
     close() {
       harness?.close?.()
+      trackedTools.clear()
       native?.done.resolve()
       native = undefined
       compacting?.resolve()

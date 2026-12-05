@@ -7,7 +7,13 @@ import {
 } from '@agentclientprotocol/sdk'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
-import { runtimeId, type InputDraft, type ObservationPayload, type ThreadSnapshot } from '@cherrystudio/agent-runtime'
+import {
+  runtimeId,
+  RuntimeMessageStream,
+  type InputDraft,
+  type ObservationPayload,
+  type ThreadSnapshot
+} from '@cherrystudio/agent-runtime'
 
 import { AcpSessionControls } from '../src/configuration'
 import { Projection } from '../src/projection'
@@ -572,6 +578,9 @@ describe('projection and observation', () => {
     expect(baseline.messages[2].parts).toMatchObject([
       { type: 'dynamic-tool', state: 'output-available', input: { path: '/a' }, output: 'done' }
     ])
+    expect(baseline.messages[3].parts).toEqual([
+      { type: 'source-url', sourceId: 'file:///private', url: 'file:///private', title: 'reference' }
+    ])
   })
 
   it('isolates slow observers and handle release from other accesses and execution', async () => {
@@ -764,5 +773,136 @@ describe('projection and observation', () => {
     expect(prompts).toBe(0)
     expect(handle).not.toHaveProperty('subagents')
     expect(await handle.acp.setMode('unsupported')).toMatchObject({ status: 'unsupported' })
+  })
+
+  it('merges tool_call_update non-destructively, avoids duplicate tool-input-available chunks, and projects resources', async () => {
+    const appendSpy = vi.spyOn(RuntimeMessageStream.prototype, 'append')
+    try {
+      const { runtime } = setup({
+        'session/prompt': async ({ client, params }) => {
+          const emit = (update: SessionUpdate) =>
+            client.notify(methods.client.session.update, { sessionId: params.sessionId, update })
+          await emit({
+            sessionUpdate: 'tool_call',
+            toolCallId: 't1',
+            title: 'Edit file',
+            name: 'edit_file',
+            kind: 'edit',
+            status: 'pending',
+            rawInput: { path: '/a' },
+            locations: [{ path: '/a', line: 1 }],
+            content: [{ type: 'diff', path: '/a', oldText: 'old', newText: 'new' }]
+          })
+          // Status-only update with explicit nulls must not erase prior fields or repeat tool-input-available.
+          await emit({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 't1',
+            status: 'in_progress',
+            title: null,
+            name: null,
+            kind: null,
+            rawInput: null,
+            locations: null,
+            content: null
+          })
+          // Updating rawInput/name must emit an updated tool-input-available chunk.
+          await emit({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 't1',
+            name: 'apply_edit',
+            rawInput: { path: '/b' }
+          })
+          await emit({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 't1',
+            status: 'completed',
+            rawOutput: 'ok'
+          })
+          // Post-completion metadata/location update must not re-emit tool-input-available or tool-output-available.
+          await emit({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 't1',
+            locations: [{ path: '/b', line: 2 }]
+          })
+          await emit({
+            sessionUpdate: 'agent_message_chunk',
+            messageId: 'res-msg',
+            content: {
+              type: 'resource',
+              resource: { uri: 'file:///docs/note.txt', mimeType: 'text/markdown', text: '# Hello' }
+            }
+          })
+          await emit({
+            sessionUpdate: 'agent_message_chunk',
+            messageId: 'res-msg',
+            content: {
+              type: 'resource',
+              resource: { uri: 'file:///docs/blob.bin', mimeType: 'application/octet-stream', blob: 'AQID' }
+            }
+          })
+          await emit({
+            sessionUpdate: 'agent_message_chunk',
+            messageId: 'res-msg',
+            content: {
+              type: 'resource_link',
+              uri: 'https://example.com/spec',
+              name: 'spec',
+              title: 'ACP Spec'
+            }
+          })
+          return { stopReason: 'end_turn' }
+        }
+      })
+      const handle = confirmed(await runtime.create(configuration))
+      await handle.input.submit(input())
+      await finished(handle, 'hello')
+
+      const state = handle.acp.state()
+      expect(state.tools).toMatchObject([
+        {
+          toolCallId: 't1',
+          title: 'Edit file',
+          name: 'apply_edit',
+          kind: 'edit',
+          status: 'completed',
+          rawInput: { path: '/b' },
+          locations: [{ path: '/b', line: 2 }],
+          content: [{ type: 'diff', path: '/a', oldText: 'old', newText: 'new' }],
+          rawOutput: 'ok'
+        }
+      ])
+
+      const toolChunkBatches = appendSpy.mock.calls.map(([chunks]) => chunks.map((chunk) => chunk.type))
+      expect(toolChunkBatches).toEqual([
+        ['tool-input-available'],
+        ['tool-input-available'],
+        ['tool-output-available'],
+        []
+      ])
+
+      const baseline = (await collect(handle)).events[0] as ThreadSnapshot
+      expect(baseline.messages[1].parts).toEqual([
+        {
+          type: 'file',
+          mediaType: 'text/markdown',
+          filename: 'note.txt',
+          url: `data:text/markdown;base64,${Buffer.from('# Hello', 'utf8').toString('base64')}`
+        },
+        {
+          type: 'file',
+          mediaType: 'application/octet-stream',
+          filename: 'blob.bin',
+          url: 'data:application/octet-stream;base64,AQID'
+        },
+        {
+          type: 'source-url',
+          sourceId: 'https://example.com/spec',
+          url: 'https://example.com/spec',
+          title: 'ACP Spec'
+        }
+      ])
+    } finally {
+      appendSpy.mockRestore()
+    }
   })
 })
