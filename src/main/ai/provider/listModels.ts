@@ -1107,10 +1107,21 @@ const genMagicFetcher: ModelFetcher = {
           typeof m.pricing?.prompt_usd_per_million === 'number' &&
           typeof m.pricing?.completion_usd_per_million === 'number'
             ? {
-                input: { perMillionTokens: m.pricing.prompt_usd_per_million, currency: 'USD' as const },
-                output: { perMillionTokens: m.pricing.completion_usd_per_million, currency: 'USD' as const },
+                input: {
+                  perMillionTokens: m.pricing.prompt_usd_per_million,
+                  currency: 'USD' as const
+                },
+                output: {
+                  perMillionTokens: m.pricing.completion_usd_per_million,
+                  currency: 'USD' as const
+                },
                 ...(typeof m.pricing.cache_read_usd_per_million === 'number'
-                  ? { cacheRead: { perMillionTokens: m.pricing.cache_read_usd_per_million, currency: 'USD' as const } }
+                  ? {
+                      cacheRead: {
+                        perMillionTokens: m.pricing.cache_read_usd_per_million,
+                        currency: 'USD' as const
+                      }
+                    }
                   : {})
               }
             : undefined

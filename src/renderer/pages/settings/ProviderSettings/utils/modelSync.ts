@@ -12,8 +12,8 @@ import {
   parseUniqueModelId
 } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { SystemProviderIds } from '@shared/config/providers'
 import { isNewApiProvider } from '@shared/utils/provider'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 const logger = loggerService.withContext('ProviderModelSync')
 
