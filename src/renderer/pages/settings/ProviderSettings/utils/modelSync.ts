@@ -12,6 +12,7 @@ import {
   parseUniqueModelId
 } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { SystemProviderIds } from '@shared/config/providers'
 import { isNewApiProvider } from '@shared/utils/provider'
 
 const logger = loggerService.withContext('ProviderModelSync')
@@ -135,11 +136,25 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
     // Fetchers use the raw id when the API has no display name; only then use the registry name.
     const keepFetchedName = !!base.name && base.name !== base.apiModelId
 
+    const preserveLiveGatewayMeta = providerId === SystemProviderIds.genmagic
+
     for (const field of REGISTRY_FIELDS) {
       if (field === 'endpointTypes' && base.endpointTypes?.length) {
         continue
       }
       if (field === 'name' && keepFetchedName) {
+        continue
+      }
+      if (
+        preserveLiveGatewayMeta &&
+        (field === 'contextWindow' || field === 'maxOutputTokens' || field === 'pricing') &&
+        base[field] !== undefined
+      ) {
+        continue
+      }
+      if (preserveLiveGatewayMeta && field === 'capabilities' && base.capabilities?.length) {
+        const regCaps = registry.capabilities ?? []
+        merged.capabilities = Array.from(new Set([...base.capabilities, ...regCaps]))
         continue
       }
       const value = registry[field]

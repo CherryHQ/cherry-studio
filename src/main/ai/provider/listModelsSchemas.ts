@@ -253,7 +253,22 @@ export const GenMagicModelsResponseSchema = z.object({
       name: z.string().optional(),
       owned_by: z.string().optional(),
       category: z.string().optional(),
-      context_length: z.number().optional()
+      context_length: z.number().optional(),
+      max_output_tokens: z.number().optional(),
+      capabilities: z
+        .looseObject({
+          vision: z.boolean().optional(),
+          tools: z.boolean().optional(),
+          reasoning: z.boolean().optional()
+        })
+        .optional(),
+      pricing: z
+        .looseObject({
+          prompt_usd_per_million: z.number().nonnegative().optional(),
+          completion_usd_per_million: z.number().nonnegative().optional(),
+          cache_read_usd_per_million: z.number().nonnegative().optional()
+        })
+        .optional()
     })
   )
 })
