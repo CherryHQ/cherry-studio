@@ -662,7 +662,7 @@ export async function createPiDurableRuntime(
                     change.conversationId === conversation.id &&
                     change.record.kind === requestMeterDoc.definition.kind
                   )
-                    meterValue = change.value as RunBudget
+                    meterValue = change.value
                 const changed: InputState[] = []
                 const answers: { inputId: InputId; entryId: string }[] = []
                 const records = publication.changes.flatMap((change) => (change.type === 'entry' ? [change.value] : []))
