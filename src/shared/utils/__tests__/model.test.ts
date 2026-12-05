@@ -5,15 +5,18 @@ import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/
 import {
   getRawModelId,
   isAudioModel,
+  isClaudeFixedSamplingModel,
   isEmbeddingModel,
   isFunctionCallingModel,
-  isClaudeFixedSamplingModel,
   isGatewayRoutableModel,
+  isGemini4Model,
   isGenerateImageModel,
   isNonChatModel,
   isReasoningModel,
   isRerankModel,
   isSpeechToTextModel,
+  isSupportTemperatureModel,
+  isSupportTopPModel,
   isTextToSpeechModel,
   isVideoModel,
   isVisionModel,
@@ -208,5 +211,50 @@ describe('isClaudeFixedSamplingModel', () => {
     ['gpt-4o', false]
   ])('classifies %s as %s', (apiModelId, expected) => {
     expect(classify(apiModelId)).toBe(expected)
+  })
+})
+
+describe('isGemini4Model', () => {
+  const classify = (apiModelId: string) =>
+    isGemini4Model({ ...createModel(), id: `custom::${apiModelId}`, apiModelId, name: apiModelId })
+
+  it.each([
+    ['gemini-4', true],
+    ['gemini-4-neon', true],
+    ['gemini-4-argon', true],
+    ['gemini-4.5-pro', true],
+    ['google/gemini-4-argon', true],
+    ['models/gemini-4-neon', true],
+    ['pg-gemini-4-neon', true],
+    ['抗截断-pg-gemini-4-neon', true],
+    ['PG-GEMINI-4-NEON', true],
+    ['build_gemini-4-carbon', true],
+    ['provider/pg-gemini-4-neon:free', true],
+    ['抗截断gemini-4-neon', true],
+    ['pg-gemini-3.8-flash', false],
+    ['gemini-3-pro', false],
+    ['gemini-2.5-pro', false],
+    ['gemini-40-pro', false],
+    ['mygemini-4-neon', false],
+    ['gemma-4', false],
+    ['gpt-4o', false],
+    ['claude-sonnet-4-6', false]
+  ])('classifies %s as %s', (apiModelId, expected) => {
+    expect(classify(apiModelId)).toBe(expected)
+  })
+
+  it.each(['pg-gemini-4-neon', '抗截断-pg-gemini-4-neon'])(
+    'disables temperature and topP support for %s',
+    (apiModelId) => {
+      const model: Model = { ...createModel(), id: `custom::${apiModelId}`, apiModelId, name: apiModelId }
+      expect(isSupportTemperatureModel(model)).toBe(false)
+      expect(isSupportTopPModel(model)).toBe(false)
+    }
+  )
+
+  it('keeps temperature and topP support for non-Gemini models', () => {
+    const model = createModel()
+    expect(isSupportTemperatureModel(model)).toBe(true)
+    expect(isSupportTopPModel(model)).toBe(true)
   })
 })

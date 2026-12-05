@@ -93,11 +93,13 @@ encrypted reasoning, and Responses item references.
 
 Completed turns retain ordinary text and tool pairs when their tagged state is
 omitted on a new route. The saved history can replay again on the original
-route. Older Gemini 3 and 4 text and tool calls can use the recorded provider and
-model identity. The native and compatible Gemini paths suppress signature
-backfill for marked tool calls. A tool result in the active turn stays on the
-route that produced its required state, including when that route was a Chat
-fallback.
+route. Legacy text and tool calls use the recorded provider and model identity
+to strip signatures from foreign history on Generate Content, including custom
+aliases, and on compatible Chat Completions for recognized Gemini 3 and 4 models,
+including Gemini 4 IDs with separator-delimited prefixes. The native and
+compatible Gemini paths suppress signature backfill for marked tool calls. A
+tool result in the active turn stays on the route that produced its required
+state, including when that route was a Chat fallback.
 
 Gateway-backed Claude Code keeps native history ownership and opts into route
 checking for state matched from its Agent session checkpoint. The Gateway selects

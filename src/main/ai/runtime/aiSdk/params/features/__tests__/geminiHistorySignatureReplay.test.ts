@@ -1,3 +1,4 @@
+import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import {
   convertToModelMessages,
   generateText,
@@ -88,6 +89,58 @@ async function captureGeminiReplay(
   const prompt = await convertToModelMessages(history)
   return captureWithFetch((fetch) => {
     const model = createCherryIn({ apiKey: 'test', endpointType: 'gemini', fetch })(modelId)
+    return generateText({
+      model: wrapLanguageModel({ model, middleware: middlewares }),
+      messages: prompt,
+      maxRetries: 0
+    })
+  })
+}
+
+async function captureCustomGoogleTextReplay(
+  wireModelId: string,
+  source: UniqueModelId,
+  target: UniqueModelId = `custom-google::${wireModelId}`
+) {
+  const baseURL = 'https://custom-google.invalid/v1beta'
+  const history: CherryUIMessage[] = [
+    { id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'Explain the issue' }] },
+    {
+      id: 'assistant-1',
+      role: 'assistant',
+      metadata: { modelId: source },
+      parts: [
+        {
+          type: 'text',
+          text: 'Original Vertex answer.',
+          providerMetadata: { vertex: { thoughtSignature: 'vertex-text-signature' } }
+        }
+      ]
+    },
+    { id: 'user-2', role: 'user', parts: [{ type: 'text', text: 'Continue with custom model' }] }
+  ]
+  const scope = {
+    replayRouteId: `${target}:${baseURL}`,
+    request: { conversation: { id: 'test', topicId: 'test' }, messages: history },
+    model: makeModel({ id: target, apiModelId: wireModelId, providerId: 'custom-google' }),
+    endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+    sdkConfig: {
+      providerId: 'google',
+      providerOptionsKey: 'google',
+      modelId: wireModelId,
+      providerSettings: { baseURL }
+    }
+  } as RequestScope
+  const features = INTERNAL_FEATURES.filter((feature) => feature.name === 'conversation-state-replay')
+  const { modelAdapters } = collectFromFeatures(scope, features)
+  const middlewares: LanguageModelMiddleware[] = []
+  for (const adapter of modelAdapters) {
+    await adapter.configureContext?.({ middlewares } as AiRequestContext)
+  }
+
+  const prompt = await toModelMessages(history)
+  return captureWithFetch((fetch) => {
+    const model = createGoogleGenerativeAI({ apiKey: 'test', baseURL, fetch })(wireModelId)
     return generateText({
       model: wrapLanguageModel({ model, middleware: middlewares }),
       messages: prompt,
@@ -212,4 +265,34 @@ describe('Gemini history signature replay', () => {
     expect(JSON.stringify(body)).toContain('"thoughtSignature":"reply-signature"')
     expect(JSON.stringify(body)).not.toContain('skip_thought_signature_validator')
   })
+
+  it.each([
+    'pg-gemini-4-neon',
+    '抗截断-pg-gemini-4-neon',
+    'custom-neon-alias',
+    'gemini-4-neon',
+    'pg-gemini-3.8-flash'
+  ] as const)(
+    'drops foreign vertex text signature on text-only history for custom Google Generate Content model %s',
+    async (wireModelId) => {
+      const { body } = await captureCustomGoogleTextReplay(wireModelId, 'vertexai::gemini-4-neon')
+      expect(body).toMatchObject({
+        contents: [
+          { role: 'user', parts: [{ text: 'Explain the issue' }] },
+          { role: 'model', parts: [{ text: 'Original Vertex answer.' }] },
+          { role: 'user', parts: [{ text: 'Continue with custom model' }] }
+        ]
+      })
+      expect(JSON.stringify(body)).not.toContain('thoughtSignature')
+      expect(JSON.stringify(body)).not.toContain('vertex-text-signature')
+    }
+  )
+
+  it.each(['pg-gemini-4-neon', '抗截断-pg-gemini-4-neon', 'custom-neon-alias'] as const)(
+    'preserves same-model text signature for custom Google Generate Content model %s',
+    async (wireModelId) => {
+      const { body } = await captureCustomGoogleTextReplay(wireModelId, `custom-google::${wireModelId}`)
+      expect(JSON.stringify(body)).toContain('"thoughtSignature":"vertex-text-signature"')
+    }
+  )
 })
