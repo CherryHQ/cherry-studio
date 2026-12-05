@@ -703,3 +703,31 @@ it('groups markdown-only agent plans in process history and hides removed plans'
   const removedOnly = projectLiveMessageParts(entries([{ type: 'data-agent-plan', data: { removed: true } }]))
   expect(removedOnly).toEqual([])
 })
+
+it('renders non-empty session messages inline and hides empty ones', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      {
+        type: 'data-acp-session-message',
+        data: {
+          messageId: 'm1',
+          senderSessionId: 'root',
+          recipientSessionId: 'child',
+          content: [{ type: 'text', text: 'Go' }]
+        }
+      },
+      {
+        type: 'data-acp-session-message',
+        data: { messageId: 'm2', senderSessionId: 'child', recipientSessionId: 'root', content: [] }
+      },
+      { type: 'text', text: 'Done' }
+    ])
+  )
+  expect(indexes(historyEntries(layout.items))).toEqual([])
+  expect(indexes(inlineEntries(layout.items))).toEqual([0, 2])
+
+  const emptyOnly = projectLiveMessageParts(
+    entries([{ type: 'data-acp-session-message', data: { messageId: 'm2', content: [] } }])
+  )
+  expect(emptyOnly).toEqual([])
+})

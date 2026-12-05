@@ -2901,6 +2901,7 @@
   "local_agents.open_terminal": "Otevřít CLI v terminálu",
   "local_agents.plan": "Plán agenta",
   "local_agents.reauthenticate": "Přihlásit se znovu",
+  "local_agents.session_message": "Zpráva subagenta",
   "local_agents.session_model.connect": "Model můžete změnit po připojení relace.",
   "local_agents.session_model.current_only": "Tato relace nabízí pouze aktuální model.",
   "local_agents.session_model.unsupported": "Tato relace nepodporuje změnu modelu.",

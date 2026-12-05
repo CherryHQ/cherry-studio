@@ -2898,6 +2898,7 @@
   "local_agents.open_terminal": "Άνοιγμα CLI στο τερματικό",
   "local_agents.plan": "Σχέδιο πράκτορα",
   "local_agents.reauthenticate": "Σύνδεση ξανά",
+  "local_agents.session_message": "Μήνυμα υποπράκτορα",
   "local_agents.session_model.connect": "Μπορείτε να αλλάξετε μοντέλο μόλις συνδεθεί η συνεδρία.",
   "local_agents.session_model.current_only": "Αυτή η συνεδρία προσφέρει μόνο το τρέχον μοντέλο.",
   "local_agents.session_model.unsupported": "Αυτή η συνεδρία δεν υποστηρίζει την αλλαγή μοντέλου.",

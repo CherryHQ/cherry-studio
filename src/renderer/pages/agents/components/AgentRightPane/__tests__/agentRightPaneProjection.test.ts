@@ -320,6 +320,72 @@ describe('agent right pane projections', () => {
     expect(JSON.stringify(assistantParts)).not.toContain('/tmp/task-1.output')
   })
 
+  it('collects and strips parentToolCallId from ACP child data parts while suppressing redundant raw output', () => {
+    const selected = {
+      type: 'dynamic-tool',
+      toolCallId: 'acp-delegate',
+      toolName: 'ACP: Delegate research',
+      state: 'output-available',
+      input: {
+        localAcpTool: {
+          title: 'Delegate research',
+          kind: 'other',
+          resultField: 'content',
+          content: [{ type: 'session', sessionId: 'child-1' }]
+        }
+      },
+      output: [{ type: 'session', sessionId: 'child-1' }]
+    } as unknown as CherryMessagePart
+    const handoff = {
+      type: 'data-acp-session-message',
+      id: 'sm-1',
+      data: {
+        messageId: 'm-1',
+        senderSessionId: 'root',
+        recipientSessionId: 'child-1',
+        content: [{ type: 'text', text: 'Inspect files' }],
+        parentToolCallId: 'acp-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childRich = {
+      type: 'data-acp-content',
+      id: 'rc-1',
+      data: {
+        content: { type: 'resource_link', uri: 'https://example.com', name: 'spec' },
+        reasoning: false,
+        parentToolCallId: 'acp-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childReply = textPart('Child findings', 'acp-delegate')
+    const parts = [selected, handoff, childRich, childReply]
+
+    const projection = buildAgentToolFlowProjection([message('m1', parts)], { m1: parts }, 'acp-delegate')
+    const assistantParts = projection.partsByMessageId['acp-delegate:agent-flow-assistant']
+
+    expect(assistantParts).toEqual([
+      {
+        type: 'data-acp-session-message',
+        id: 'sm-1',
+        data: {
+          messageId: 'm-1',
+          senderSessionId: 'root',
+          recipientSessionId: 'child-1',
+          content: [{ type: 'text', text: 'Inspect files' }]
+        }
+      },
+      {
+        type: 'data-acp-content',
+        id: 'rc-1',
+        data: {
+          content: { type: 'resource_link', uri: 'https://example.com', name: 'spec' },
+          reasoning: false
+        }
+      },
+      expect.objectContaining({ type: 'text', text: 'Child findings' })
+    ])
+    expect(JSON.stringify(assistantParts)).not.toContain('"sessionId":"child-1"')
+  })
+
   it.each([true, false])('renders Pi child content once without its background=%s control receipt', (background) => {
     const selected = toolPart(
       'root',

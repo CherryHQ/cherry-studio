@@ -70,6 +70,33 @@ it('orders running, failed and pending tasks first and keeps finished tasks behi
   expect(screen.getByRole('button', { name: /Completed review/ })).toBeInTheDocument()
 })
 
+it('shows distinct subagent summaries without duplicating primary titles', () => {
+  render(
+    <AgentSessionDetailsSections
+      status={status([
+        {
+          id: 's1',
+          title: 'Researcher',
+          summary: 'Found 3 protocol gaps',
+          status: 'completed',
+          taskType: 'subagent'
+        },
+        {
+          id: 's2',
+          title: 'Same text',
+          summary: 'Same text',
+          status: 'in_progress',
+          taskType: 'subagent'
+        }
+      ])}
+    />
+  )
+  fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
+  expect(screen.getAllByText('Same text')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
+  expect(screen.getByText('Found 3 protocol gaps')).toBeInTheDocument()
+})
+
 describe('runtime-owned task settlement', () => {
   // Catches a Stop click claiming completion before the runtime settles, or allowing duplicate clicks.
   it('keeps the running state and disables Stop until a terminal event replaces it', async () => {

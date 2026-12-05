@@ -1,5 +1,6 @@
 import {
   Brain,
+  ChevronRight,
   FileEdit,
   FileSearch,
   FileSymlink,
@@ -14,10 +15,11 @@ import {
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
-import { ScrollArea } from '@cherrystudio/ui'
+import { Button, ScrollArea } from '@cherrystudio/ui'
 import { extractLocalAcpRawInputCommand, type LocalAcpTool, LocalAcpToolSchema } from '@shared/ai/localAgent'
 
 import { AcpContentBlock } from '../../blocks/AcpContentBlock'
+import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolArgsTable } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
@@ -45,6 +47,7 @@ const icons = {
 type AcpToolProps = {
   tool: LocalAcpTool
   output?: unknown
+  toolCallId?: string
 }
 
 export function readAcpTool(name: string | undefined, input: unknown): LocalAcpTool | undefined {
@@ -79,7 +82,7 @@ export function readAcpTool(name: string | undefined, input: unknown): LocalAcpT
   return undefined
 }
 
-export function getAcpToolDisclosure({ tool, output = tool.rawOutput }: AcpToolProps): ToolDisclosureItem {
+export function getAcpToolDisclosure({ tool, output = tool.rawOutput, toolCallId }: AcpToolProps): ToolDisclosureItem {
   const command = extractLocalAcpRawInputCommand(tool.rawInput)
   const Icon = icons[tool.kind as keyof typeof icons] ?? (command ? Terminal : Wrench)
   return {
@@ -90,16 +93,18 @@ export function getAcpToolDisclosure({ tool, output = tool.rawOutput }: AcpToolP
         <span className="truncate">{tool.title}</span>
       </span>
     ),
-    children: <AcpToolDetails tool={tool} output={output} command={command} />
+    children: <AcpToolDetails tool={tool} output={output} command={command} toolCallId={toolCallId} />
   }
 }
 
 function AcpToolDetails({
   tool,
   output,
-  command
+  command,
+  toolCallId
 }: AcpToolProps & { command?: ReturnType<typeof extractLocalAcpRawInputCommand> }) {
   const { t } = useTranslation()
+  const actions = useOptionalMessageListActions()
   const content = tool.resultField === 'content' && Array.isArray(output) ? output : tool.content
   const rawInput = tool.rawInput
   const inputArgs =
@@ -147,7 +152,25 @@ function AcpToolDetails({
             </div>
           )
         if (item.type === 'content') return <AcpContentBlock key={index} content={item.content} />
-        if (item.type === 'session')
+        if (item.type === 'session') {
+          if (toolCallId && actions?.openAgentToolFlow) {
+            return (
+              <Button
+                key={index}
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => actions.openAgentToolFlow?.({ toolCallId, title: tool.title })}
+                className="flex h-auto w-full min-w-0 items-center justify-start gap-2 rounded-md border border-border-subtle bg-muted/50 px-2.5 py-1.5 text-xs font-normal hover:bg-accent">
+                <GitBranchPlus aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="shrink-0 text-muted-foreground">{t('agent.toolPermission.subagent')}</span>
+                <code className="min-w-0 flex-1 truncate text-left font-mono text-foreground" title={item.sessionId}>
+                  {item.sessionId}
+                </code>
+                <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+              </Button>
+            )
+          }
           return (
             <div
               key={index}
@@ -159,6 +182,7 @@ function AcpToolDetails({
               </code>
             </div>
           )
+        }
         const details = tool.terminalDetails?.[item.terminalId]
         return (
           <div key={index} className="space-y-1">

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { LocalAcpToolSchema, type LocalAcpTool } from '@shared/ai/localAgent'
@@ -6,8 +6,13 @@ import { LocalAcpToolSchema, type LocalAcpTool } from '@shared/ai/localAgent'
 import { getAcpToolDisclosure } from '../AcpTool'
 import { AgentToolCallCard } from '../AgentToolCallCard'
 
+const mockMessageListActions = vi.hoisted(() => vi.fn())
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('@cherrystudio/ui', () => vi.importActual('@cherrystudio/ui'))
+vi.mock('../../../MessageListProvider', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useOptionalMessageListActions: () => mockMessageListActions()
+}))
 
 function Tool({ tool }: { tool: LocalAcpTool }) {
   const item = getAcpToolDisclosure({ tool })
@@ -118,6 +123,7 @@ describe('ACP tool details', () => {
   })
 
   it('renders linked subagent session references without falling back to raw output tables', () => {
+    mockMessageListActions.mockReturnValue(undefined)
     render(
       <Tool
         tool={{
@@ -128,6 +134,30 @@ describe('ACP tool details', () => {
     )
     expect(screen.getByText('agent.toolPermission.subagent')).toBeInTheDocument()
     expect(screen.getByText('subagent-session-42')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /subagent-session-42/ })).toBeNull()
     expect(screen.queryByText('message.tools.sections.output')).not.toBeInTheDocument()
+  })
+
+  it('opens the subagent tool flow when clicking a linked session button', () => {
+    const openAgentToolFlow = vi.fn()
+    mockMessageListActions.mockReturnValue({ openAgentToolFlow })
+    const item = getAcpToolDisclosure({
+      toolCallId: 'delegate-1',
+      tool: {
+        title: 'Delegate research',
+        content: [{ type: 'session', sessionId: 'subagent-session-99' }]
+      }
+    })
+    render(
+      <>
+        {item.label}
+        {item.children}
+      </>
+    )
+    fireEvent.click(screen.getByRole('button', { name: /subagent-session-99/ }))
+    expect(openAgentToolFlow).toHaveBeenCalledWith({
+      toolCallId: 'delegate-1',
+      title: 'Delegate research'
+    })
   })
 })

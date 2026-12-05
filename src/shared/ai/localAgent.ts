@@ -463,6 +463,17 @@ export const LocalAgentPlanSchema = z.object({
 })
 export type LocalAgentPlan = z.infer<typeof LocalAgentPlanSchema>
 
+export const LocalAcpSessionMessageSchema = z.object({
+  messageId: z.string(),
+  senderSessionId: z.string().optional(),
+  senderTitle: z.string().optional(),
+  recipientSessionId: z.string().optional(),
+  recipientTitle: z.string().optional(),
+  content: z.array(z.unknown()),
+  parentToolCallId: z.string().optional()
+})
+export type LocalAcpSessionMessage = z.infer<typeof LocalAcpSessionMessageSchema>
+
 export const LocalAcpToolSchema = z.object({
   turnEnded: z.boolean().optional(),
   title: z.string(),

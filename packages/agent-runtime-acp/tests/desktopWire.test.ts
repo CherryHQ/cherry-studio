@@ -1,7 +1,7 @@
 import { PassThrough, Readable, Writable } from 'node:stream'
 
 import { ndJsonStream } from '@agentclientprotocol/sdk'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
@@ -1239,6 +1239,21 @@ it('forwards plan_update and plan_removed and isolates child-session updates fro
     expect(subagentEvents).toMatchObject([{ parentId: 'parent', update: { sessionId: 'child-1', title: 'Child' } }])
     expect(childTraffic).toHaveLength(2)
     expect(sessionMessages).toHaveLength(2)
+
+    childTraffic.length = 0
+    notify('child-1', { sessionUpdate: 'tool_call', toolCallId: 'bg-tool-1', title: 'Background scan' })
+    notify('child-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'background reply' } })
+    await vi.waitFor(() => expect(childTraffic).toHaveLength(2))
+    expect(childTraffic).toMatchObject([
+      {
+        sessionId: 'child-1',
+        update: { sessionUpdate: 'tool_call', toolCallId: 'bg-tool-1', title: 'Background scan' }
+      },
+      {
+        sessionId: 'child-1',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'background reply' } }
+      }
+    ])
   } finally {
     await client.shutdown()
   }

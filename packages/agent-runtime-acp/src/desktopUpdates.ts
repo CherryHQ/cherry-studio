@@ -167,7 +167,7 @@ export function bindDesktopUpdates(
         events?.sessionMessage?.(update, sessionId)
         return
       }
-      if (prompting() || native?.observing) events?.subagentUpdate?.(sessionId, update)
+      if (prompting() || native?.observing || ready) events?.subagentUpdate?.(sessionId, update)
       return
     }
     harness?.observeUpdate?.(update)
