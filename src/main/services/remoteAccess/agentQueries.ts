@@ -17,6 +17,7 @@ import type {
 } from '@cherrystudio/remote-protocol/agent'
 import { RemoteRpcError } from '@cherrystudio/remote-transport'
 import type { DbOrTx } from '@data/db/types'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -26,9 +27,11 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
+import { getLocalAgentPreset, type LocalAgentModelSelection, type LocalAgentRuntime } from '@shared/ai/localAgent'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import type { AgentType } from '@shared/data/types/agent'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type UniqueModelId, UniqueModelIdSchema, parseUniqueModelId } from '@shared/data/types/model'
@@ -39,6 +42,14 @@ import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvai
 import { DEFAULT_PAGE, pageOf, queryPage } from './agentPagination'
 import { toMessageUsage } from './agentUsage'
 import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
+import {
+  isLocalAgentGatewayModelEligible,
+  isLocalNativeProviderId,
+  localNativeProviderId,
+  probeLocalNativeModels,
+  supportsLocalAgentGatewayModels,
+  type VerifiedLocalNativeModel
+} from './localAgentModels'
 
 export { inputDigest } from './interactionProjection'
 
@@ -389,13 +400,47 @@ export function listPersistedInteractions(sessionId: string, includeForm = true)
 
 export function listAgents(cursor?: string, limit?: number) {
   const { agents } = agentService.listAgents()
+  const gatewayModelNames = modelService.getNamesByUniqueIdsTx(
+    application.get('DbService').getDb(),
+    agents.map((agent) =>
+      agent.type === 'local' && agent.localRuntime?.enabled && agent.localRuntime.sourceModelViaGateway
+        ? agent.localRuntime.sourceModelId
+        : undefined
+    )
+  )
   return pageOf(
     agents.map((agent) => {
       const emoji = agent.configuration?.avatar?.trim() || '🤖'
-      const identity = toMessageModel({ modelId: agent.model })
-      const named =
-        identity && modelSummarySchema.safeParse({ ...identity, name: agent.modelName?.trim() || identity.name })
-      const model = named?.success ? named.data : (identity ?? null)
+      let model: NonNullable<AgentMessage['model']> | null = null
+      if (agent.type === 'local') {
+        const runtime = agent.localRuntime
+        if (runtime?.enabled) {
+          if (runtime.sourceModelViaGateway && runtime.sourceModelId) {
+            const parsed = UniqueModelIdSchema.safeParse(runtime.sourceModelId)
+            if (parsed.success) {
+              const identity = parseUniqueModelId(parsed.data)
+              const gatewayName = gatewayModelNames.get(parsed.data)?.trim() || identity.modelId
+              const summary = modelSummarySchema.safeParse({
+                ...identity,
+                name: wireLabel(gatewayName, identity.modelId, 2048)
+              })
+              model = summary.success ? summary.data : null
+            }
+          } else if (runtime.nativeModel) {
+            const summary = modelSummarySchema.safeParse({
+              providerId: localNativeProviderId(runtime.providerId),
+              modelId: runtime.nativeModel,
+              name: wireLabel(runtime.nativeModel, runtime.nativeModel, 2048)
+            })
+            model = summary.success ? summary.data : null
+          }
+        }
+      } else {
+        const identity = toMessageModel({ modelId: agent.model })
+        const named =
+          identity && modelSummarySchema.safeParse({ ...identity, name: agent.modelName?.trim() || identity.name })
+        model = named?.success ? named.data : (identity ?? null)
+      }
       return { agentId: agent.id, name: agent.name, emoji: emoji.length <= 64 ? emoji : '🤖', model }
     }),
     cursor,
@@ -413,36 +458,90 @@ function wireLabel(raw: string, fallback: string, maxLength: number): string {
   return sanitize(raw.trim()) || sanitize(fallback)
 }
 
-function selectableModels(
-  agentId: string,
-  selected?: { providerId: string; modelId: string }
-): Array<{
+type SelectableModelEntry = {
   id: UniqueModelId
   identity: ReturnType<typeof parseUniqueModelId>
   name: string
   providerName: string
-}> {
-  const agent = agentService.getAgent(agentId)
-  if (!agent) throw new RemoteRpcError('NOT_FOUND', 'Agent not found')
+}
+
+function enabledProviderContext() {
   const providers = new Map(providerService.list({ enabled: true }).map((provider) => [provider.id, provider]))
   const cloud = createCherryCloudModelAccess(application.get('CherryCloudService').getAccountReceipt().models)
+  return { providers, cloud }
+}
+
+function selectableModels(
+  agentType: AgentType,
+  selected?: { providerId: string; modelId: string }
+): SelectableModelEntry[] {
+  const { providers, cloud } = enabledProviderContext()
   return modelService.list({ enabled: true, providerId: selected?.providerId }).flatMap((model) => {
     const provider = providers.get(model.providerId)
-    if (!provider || !isAgentModelSelectable(agent.type, model, provider) || !cloud.isSelectable(model, true)) return []
+    if (!provider || !isAgentModelSelectable(agentType, model, provider) || !cloud.isSelectable(model, true)) return []
     const identity = parseUniqueModelId(model.id)
     if (selected && identity.modelId !== selected.modelId) return []
     return [{ id: model.id, identity, name: model.name, providerName: provider.name }]
   })
 }
 
-export function listModels({ agentId, cursor, limit, search }: AgentParams<'agent.models.list'>) {
+function selectableLocalGatewayModels(
+  binding: Pick<LocalAgentRuntime, 'presetId'>,
+  selected?: { providerId: string; modelId: string }
+): SelectableModelEntry[] {
+  const { providers, cloud } = enabledProviderContext()
+  return modelService.list({ enabled: true, providerId: selected?.providerId }).flatMap((model) => {
+    const provider = providers.get(model.providerId)
+    if (!provider || !isLocalAgentGatewayModelEligible(binding, model, provider, cloud)) return []
+    const identity = parseUniqueModelId(model.id)
+    if (selected && identity.modelId !== selected.modelId) return []
+    return [{ id: model.id, identity, name: model.name, providerName: provider.name }]
+  })
+}
+
+export async function listModels({ agentId, cursor, limit, search }: AgentParams<'agent.models.list'>) {
+  const agent = agentService.getAgent(agentId)
+  if (!agent) throw new RemoteRpcError('NOT_FOUND', 'Agent not found')
   const keywords = search?.toLowerCase().trim().split(/\s+/) ?? []
-  const items = selectableModels(agentId)
-    .flatMap(({ identity, name, providerName }) => {
+  let rawOptions: Array<{ providerId: string; modelId: string; name: string; providerName: string }>
+
+  if (agent.type === 'local') {
+    const binding = agentProviderService.getBinding(agentId)
+    if (!binding?.enabled) return pageOf([], cursor, limit)
+    const probe = await probeLocalNativeModels(binding, { bypassCache: false })
+    const nativeProviderId = localNativeProviderId(binding.providerId)
+    const nativeProviderName = getLocalAgentPreset(binding.presetId)?.name ?? agent.name
+    const nativeOptions = probe.ok
+      ? probe.models.map((model) => ({
+          providerId: nativeProviderId,
+          modelId: model.id,
+          name: model.name || model.id,
+          providerName: nativeProviderName
+        }))
+      : []
+    const gatewayOptions = supportsLocalAgentGatewayModels(binding)
+      ? selectableLocalGatewayModels(binding).map(({ identity, name, providerName }) => ({
+          ...identity,
+          name,
+          providerName
+        }))
+      : []
+    rawOptions = [...nativeOptions, ...gatewayOptions]
+  } else {
+    rawOptions = selectableModels(agent.type).map(({ identity, name, providerName }) => ({
+      ...identity,
+      name,
+      providerName
+    }))
+  }
+
+  const items = rawOptions
+    .flatMap(({ providerId, modelId, name, providerName }) => {
       const summary = modelOptionSchema.safeParse({
-        ...identity,
-        name: wireLabel(name, identity.modelId, 2048),
-        providerName: wireLabel(providerName, identity.providerId, 4096)
+        providerId,
+        modelId,
+        name: wireLabel(name, modelId, 2048),
+        providerName: wireLabel(providerName, providerId, 4096)
       })
       return summary.success ? [summary.data] : []
     })
@@ -490,29 +589,72 @@ export function createSessionTx(
   tx: DbOrTx,
   sessionId: string,
   input: AgentParams<'agent.sessions.create'>,
-  options?: { cloudRefreshFailed?: boolean }
+  options?: { cloudRefreshFailed?: boolean; verifiedLocalNative?: VerifiedLocalNativeModel }
 ): void {
   let model: UniqueModelId | undefined
+  let localModel: LocalAgentModelSelection | null = null
   if (input.model) {
-    if (options?.cloudRefreshFailed) {
-      notFound(() => agentService.assertActiveTx(tx, input.agentId))
-      throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Cherry Cloud model availability could not be refreshed')
+    const agentType = notFound(() => agentService.getActiveTypeTx(tx, input.agentId))
+    if (agentType === 'local') {
+      const txBinding = agentProviderService.getBindingTx(tx, input.agentId)
+      if (!txBinding?.enabled) {
+        throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
+      }
+      if (isLocalNativeProviderId(input.model.providerId)) {
+        const verified = options?.verifiedLocalNative
+        if (
+          verified?.status !== 'ok' ||
+          verified.providerId !== txBinding.providerId ||
+          verified.catalogFingerprint !== txBinding.providerCatalogFingerprint ||
+          verified.modelId !== input.model.modelId
+        ) {
+          throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
+        }
+        localModel = { kind: 'native', modelId: input.model.modelId }
+      } else {
+        if (options?.cloudRefreshFailed) {
+          throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Cherry Cloud model availability could not be refreshed')
+        }
+        if (!supportsLocalAgentGatewayModels(txBinding)) {
+          throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
+        }
+        const matched = selectableLocalGatewayModels(txBinding, input.model)[0]
+        if (!matched) {
+          throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
+        }
+        localModel = { kind: 'cherry', modelId: matched.id }
+      }
+    } else {
+      if (isLocalNativeProviderId(input.model.providerId)) {
+        throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
+      }
+      if (options?.cloudRefreshFailed) {
+        throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Cherry Cloud model availability could not be refreshed')
+      }
+      model = selectableModels(agentType, input.model)[0]?.id
+      if (!model) throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
     }
-    model = selectableModels(input.agentId, input.model)[0]?.id
-    if (!model) throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
   }
   notFound(() =>
-    agentSessionService.createTx(tx, sessionId, {
-      agentId: input.agentId,
-      name: input.title ?? '',
-      model,
-      workspace:
-        'workspace' in input
-          ? input.workspace.kind === 'system'
-            ? { type: 'system' }
-            : { type: 'user', workspaceId: input.workspace.id }
-          : { type: 'user', workspaceId: input.workspaceId }
-    })
+    agentSessionService.createTx(
+      tx,
+      sessionId,
+      {
+        agentId: input.agentId,
+        name: input.title ?? '',
+        model,
+        workspace:
+          'workspace' in input
+            ? input.workspace.kind === 'system'
+              ? { type: 'system' }
+              : { type: 'user', workspaceId: input.workspace.id }
+            : { type: 'user', workspaceId: input.workspaceId }
+      },
+      'conversation',
+      Date.now(),
+      null,
+      localModel
+    )
   )
 }
 

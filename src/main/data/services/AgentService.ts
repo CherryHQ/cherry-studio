@@ -318,15 +318,18 @@ export class AgentService {
   private readonly _onAgentUpdated = new Emitter<AgentUpdatedEvent>()
   readonly onAgentUpdated: Event<AgentUpdatedEvent> = this._onAgentUpdated.event
 
+  getActiveTypeTx(tx: DbOrTx, agentId: string): AgentType {
+    const row = tx
+      .select({ type: agentsTable.type })
+      .from(agentsTable)
+      .where(and(eq(agentsTable.id, agentId), isNull(agentsTable.deletedAt)))
+      .get()
+    if (!row) throw DataApiErrorFactory.notFound('Agent', agentId)
+    return (row.type === 'cherry-claw' ? 'claude-code' : row.type) as AgentType
+  }
+
   assertActiveTx(tx: DbOrTx, agentId: string): void {
-    if (
-      !tx
-        .select({ id: agentsTable.id })
-        .from(agentsTable)
-        .where(and(eq(agentsTable.id, agentId), isNull(agentsTable.deletedAt)))
-        .get()
-    )
-      throw DataApiErrorFactory.notFound('Agent', agentId)
+    this.getActiveTypeTx(tx, agentId)
   }
 
   clearAvatarSlotTx(tx: DbOrTx, agentId: string): void {

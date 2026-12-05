@@ -36,11 +36,12 @@ export async function prepareAcpChatLaunch(
   const bypassArgs = bypass && getAcpLaunchBypassArgs(config)
   const endpoint = getLocalAgentPreset(config.presetId)?.gatewayModelEndpoint
   const agentEndpoint = config.sourceModelViaGateway && config.sourceModelId && endpoint
+  const presetManagedGateway = Boolean(config.sourceModelViaGateway && config.sourceModelId && preset?.prepareChat)
   const { modelBinding, ...launch } = await resolveAcpLaunch(
     bypassArgs ? { ...config, args: [...bypassArgs] } : config,
     signal,
     'session',
-    { sessionId, bindModel: !agentEndpoint }
+    { sessionId, bindModel: !agentEndpoint && !presetManagedGateway }
   )
   if (agentEndpoint && config.sourceModelId) {
     if (!preset?.applyGatewayModel || config.executableOverride) throw new Error(t('code_cli.model.unsupported'))
@@ -87,7 +88,7 @@ export async function prepareAcpChatLaunch(
   return {
     launch,
     gateway,
-    contextWindow: modelBinding?.contextWindow,
+    contextWindow: prepared?.gateway?.contextWindow ?? modelBinding?.contextWindow,
     mode: prepared?.mode
   }
 }

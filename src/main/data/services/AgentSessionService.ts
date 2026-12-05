@@ -31,6 +31,7 @@ import { Emitter, type Event } from '@main/core/lifecycle'
 import { getAppLanguage } from '@main/i18n'
 import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
+import { type LocalAgentModelSelection, LocalAgentModelSelectionSchema } from '@shared/ai/localAgent'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
@@ -389,7 +390,8 @@ export class AgentSessionService {
     dto: CreateAgentSessionDto,
     type: AgentSessionType = 'conversation',
     createdAt = Date.now(),
-    taskId: string | null = null
+    taskId: string | null = null,
+    localModel: LocalAgentModelSelection | null = null
   ): void {
     this.assertAgentExistsTx(tx, dto.agentId)
     if (dto.model !== undefined && dto.model !== null && !isUniqueModelId(dto.model)) {
@@ -398,6 +400,24 @@ export class AgentSessionService {
     const [owner] = tx.select({ type: agentsTable.type }).from(agentsTable).where(eq(agentsTable.id, dto.agentId)).all()
     if (owner?.type === 'local' && !agentProviderService.isEnabledTx(tx, dto.agentId))
       throw DataApiErrorFactory.invalidOperation('create session', 'Local agent is disabled')
+    if (owner?.type === 'local' && dto.model != null) {
+      throw DataApiErrorFactory.invalidOperation(
+        'create session',
+        'Local agent sessions do not accept a provider model override'
+      )
+    }
+    if (localModel != null) {
+      if (owner?.type !== 'local') {
+        throw DataApiErrorFactory.invalidOperation(
+          'create session',
+          'Only local agent sessions accept a local model override'
+        )
+      }
+      const parsed = LocalAgentModelSelectionSchema.safeParse(localModel)
+      if (!parsed.success || parsed.data.kind === 'native-default') {
+        throw DataApiErrorFactory.invalidOperation('create session', 'Invalid local session model override')
+      }
+    }
 
     let workspaceId: string
     switch (dto.workspace.type) {
@@ -432,6 +452,7 @@ export class AgentSessionService {
       name: dto.name,
       description: dto.description,
       model: dto.model,
+      ...(localModel ? { localModel } : {}),
       taskId,
       workspaceId,
       createdAt,
@@ -494,6 +515,21 @@ export class AgentSessionService {
 
   getById(id: string, options?: { includeTaskReuse: boolean }) {
     return this.readById(id, undefined, options?.includeTaskReuse)
+  }
+
+  getLocalModel(sessionId: string): LocalAgentModelSelection | undefined {
+    return this.getLocalModelTx(application.get('DbService').getDb(), sessionId)
+  }
+
+  getLocalModelTx(tx: Pick<DbOrTx, 'select'>, sessionId: string): LocalAgentModelSelection | undefined {
+    const row = tx
+      .select({ localModel: sessionsTable.localModel })
+      .from(sessionsTable)
+      .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
+      .get()
+    if (!row?.localModel) return undefined
+    const parsed = LocalAgentModelSelectionSchema.safeParse(row.localModel)
+    return parsed.success && parsed.data.kind !== 'native-default' ? parsed.data : undefined
   }
 
   isOrdinaryConversation(id: string): boolean {
@@ -798,6 +834,7 @@ export class AgentSessionService {
                 isNull(sessionsTable.deletedAt),
                 workspaceFilter,
                 dto.excludeSessionId ? notInArray(sessionsTable.id, [dto.excludeSessionId]) : undefined,
+                isNull(sessionsTable.localModel),
                 eq(sessionsTable.isNameManuallyEdited, false),
                 sql`trim(${sessionsTable.name}) = ''`,
                 sql`NOT EXISTS (
@@ -1193,7 +1230,7 @@ export class AgentSessionService {
     }
     const [row] = tx
       .update(sessionsTable)
-      .set(patch)
+      .set(reassigned ? { ...patch, localModel: null } : patch)
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .returning()
       .all()

@@ -106,6 +106,7 @@ export type RequestDecision = <T>(
 ) => Promise<T>
 
 export interface AcpChatGateway {
+  contextWindow?: number
   dispose(): Promise<void>
   modelSwitch?: {
     contextWindow?: number
@@ -319,15 +320,29 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       prepareChat: (config, launch, sessionId, permissionMode) => {
         const catalog = getLocalAgentLaunchMode(config)
         const choice = permissionMode && getLocalPermissionChoice(catalog, permissionMode)
+        const overrideSelection =
+          config.sourceModelViaGateway && config.sourceModelId
+            ? ({ kind: 'cherry', modelId: config.sourceModelId } as const)
+            : config.nativeModel
+              ? ({ kind: 'native', modelId: config.nativeModel } as const)
+              : undefined
         return prepareDshChat(
           config.env,
           launch,
           catalog && choice ? { configId: catalog.id, value: choice.value } : undefined,
           (defaultProfile) =>
-            application.get('DeepSeekHarnessService').prepareAgent(defaultProfile ? sessionId : undefined)
+            application
+              .get('DeepSeekHarnessService')
+              .prepareAgent(defaultProfile ? sessionId : undefined, overrideSelection)
         )
       },
-      chatConfigSignature: (_config, liveGatewayModel) => {
+      chatConfigSignature: (config, liveGatewayModel) => {
+        if (config.sourceModelViaGateway && config.sourceModelId) {
+          return JSON.stringify({ sessionGatewayModel: config.sourceModelId })
+        }
+        if (config.nativeModel) {
+          return JSON.stringify({ sessionNativeModel: config.nativeModel })
+        }
         const state = application.getExisting?.('PreferenceService')?.get?.('feature.code_cli.configs')?.[
           CodeCli.DEEPSEEK_HARNESS
         ]

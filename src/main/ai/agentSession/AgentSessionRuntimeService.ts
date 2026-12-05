@@ -97,6 +97,7 @@ import {
   getLocalPermissionChoice,
   getLocalSessionPermission,
   isAcpHostPermissionMode,
+  localAgentModelConfig,
   usesPresetAcpLaunch,
   type LocalAgentRuntime,
   type LocalAgentNotice,
@@ -5141,9 +5142,11 @@ export class AgentSessionRuntimeService extends BaseService {
     const agent = agentService.getAgent(agentId)
     if (agent?.type !== 'local' || !agent.localRuntime?.enabled) return
     const branchHead = this.entries.get(sessionId)?.branchHead
-    return resolveLocalContext(sessionId, branchHead)
-      ? resolveLocalSessionBinding(sessionId, agentId, branchHead)
-      : agent.localRuntime
+    if (resolveLocalContext(sessionId, branchHead)) {
+      return resolveLocalSessionBinding(sessionId, agentId, branchHead)
+    }
+    const sessionModel = agentSessionService.getLocalModel(sessionId)
+    return sessionModel ? { ...agent.localRuntime, ...localAgentModelConfig(sessionModel) } : agent.localRuntime
   }
 
   private localViewMetadata(config?: LocalAgentRuntime, info?: LocalAgentSessionInfo) {

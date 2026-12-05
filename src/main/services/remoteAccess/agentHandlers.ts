@@ -49,6 +49,7 @@ import {
   resolveInteractionSubmission,
   resolveLegacyInteractionResponse
 } from './interactionProjection'
+import { isLocalNativeProviderId, verifyLocalNativeModel, type VerifiedLocalNativeModel } from './localAgentModels'
 import type { UploadOwner } from './RemoteUploads'
 
 const logger = loggerService.withContext('RemoteAgentHandlers')
@@ -159,7 +160,9 @@ export function registerAgentMethods(
         .catch(() => undefined)
       access.requireAgent()
     }
-    return listModels(params)
+    const result = await listModels(params)
+    access.requireAgent()
+    return result
   })
   on('agent.workspaces.list', ({ agentId, cursor, limit }) => listWorkspaces(agentId, cursor, limit))
   on('agent.sessions.list', (params) =>
@@ -176,13 +179,19 @@ export function registerAgentMethods(
     const method = 'agent.sessions.create'
     const key = { ...auth, commandId: params.commandId }
     let cloudRefreshFailed = false
-    if (params.model && isManagedCherryCloudModel(params.model.providerId) && !remoteCommandService.get(key)) {
-      try {
-        await application.get('CherryCloudService').syncEntitledModelsIfStale()
-      } catch {
-        cloudRefreshFailed = true
+    let verifiedLocalNative: VerifiedLocalNativeModel | undefined
+    if (params.model && !remoteCommandService.get(key)) {
+      if (isLocalNativeProviderId(params.model.providerId)) {
+        verifiedLocalNative = await verifyLocalNativeModel(params.agentId, params.model)
+        access.requireAgent()
+      } else if (isManagedCherryCloudModel(params.model.providerId)) {
+        try {
+          await application.get('CherryCloudService').syncEntitledModelsIfStale()
+        } catch {
+          cloudRefreshFailed = true
+        }
+        access.requireAgent()
       }
-      access.requireAgent()
     }
     let admission
     try {
@@ -194,7 +203,7 @@ export function registerAgentMethods(
         },
         (tx) => {
           const sessionId = randomUUID()
-          createSessionTx(tx, sessionId, params, { cloudRefreshFailed })
+          createSessionTx(tx, sessionId, params, { cloudRefreshFailed, verifiedLocalNative })
           return { status: 'applied', sessionId, result: { sessionId } }
         }
       )

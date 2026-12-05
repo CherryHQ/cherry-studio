@@ -8,6 +8,7 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import {
@@ -114,7 +115,14 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     const current = agentProviderService.getBinding(this.agentId)
     if (!current?.enabled) return this.active ? 'rebuild' : 'invalid'
     if (this.closed) return 'rebuild'
-    return localBindingMatches(this.target, current, this.config.browserControl) ? 'current' : 'rebuild'
+    return localBindingMatches(
+      this.target,
+      current,
+      this.config.browserControl,
+      agentSessionService.getLocalModel(this.sessionId)
+    )
+      ? 'current'
+      : 'rebuild'
   }
 
   protected publishResumeToken(token: string) {
@@ -160,7 +168,12 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
 
   claimLocalContext(inputId: string, resume = this.nativeThreadId): boolean {
     if (this.context && (!resume || this.context.nativeThreadId === resume)) {
-      return localBindingMatches(this.target, agentProviderService.getBinding(this.agentId), this.config.browserControl)
+      return localBindingMatches(
+        this.target,
+        agentProviderService.getBinding(this.agentId),
+        this.config.browserControl,
+        agentSessionService.getLocalModel(this.sessionId)
+      )
     }
     const context = localContext(this.sessionId, this.agentId, inputId, this.target, this.config.browserControl, resume)
     if (!context) return false
