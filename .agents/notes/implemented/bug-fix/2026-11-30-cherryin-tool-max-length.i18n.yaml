@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-30-cherryin-tool-max-length.md
-2026-11-30-cherryin-tool-max-length.md: 5b2705ca99ed0beab1b2d2208b9a83d3b5a000d8
-2026-11-30-cherryin-tool-max-length.zh.md: 4238974f47215de78ee8b801b6aedb6008bab076
+2026-11-30-cherryin-tool-max-length.md: 8e5e9a03c9b95a7afae5978015a7b802ec61adb3
+2026-11-30-cherryin-tool-max-length.zh.md: a6146103f795069e44f997ff272744256784b30b

@@ -50,7 +50,11 @@ import type { LanguageModelMiddleware } from 'ai'
 
 import { definePlugin } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
-import { normalizeRootObjectSchema, stripIncompatibleSchemaPatterns } from '@main/ai/utils/toolSchema'
+import {
+  normalizeRootObjectSchema,
+  resolveLocalPointer,
+  stripIncompatibleSchemaPatterns
+} from '@main/ai/utils/toolSchema'
 import { ENDPOINT_TYPE, isUniqueModelId } from '@shared/data/types/model'
 import { isGeminiModel } from '@shared/utils/model'
 
@@ -362,9 +366,17 @@ function hasIncompatibleGeminiArray(schema: JSONSchema7Definition): boolean {
 }
 
 function normalizeCherryInToolMaxLength(schema: JSONSchema7Definition, toolName: string): JSONSchema7Definition {
-  let hasReference = false
+  const references = new Set<unknown>()
+  let hasDynamicReference = false
+  let hasUncertainReferenceScope = false
   const normalized = mapSchemas(schema, (node, original) => {
-    hasReference ||= node.$ref !== undefined
+    if (node.$ref !== undefined) references.add(node.$ref)
+    hasDynamicReference ||= '$dynamicRef' in node || '$recursiveRef' in node
+    hasUncertainReferenceScope ||=
+      (original !== schema && node.$id !== undefined) ||
+      'unevaluatedItems' in node ||
+      'unevaluatedProperties' in node ||
+      'contentSchema' in node
     const changesBoundedContains = 'maxContains' in original && node.contains !== original.contains
     if (
       node.not !== original.not ||
@@ -387,7 +399,17 @@ function normalizeCherryInToolMaxLength(schema: JSONSchema7Definition, toolName:
     }
     return maxLength > CHERRYIN_CHAT_MAX_TOOL_STRING_LENGTH ? rest : node
   })
-  if (hasReference && normalized !== schema) {
+  if (normalized === schema) return schema
+
+  const hasUnsafeReference = [...references].some((ref) => {
+    // Only unambiguous pointers into the root's directly traversed definitions qualify.
+    if (typeof ref !== 'string' || !/^#\/(?:\$defs|definitions)\/(?:[A-Za-z0-9._-]|~[01])+$/.test(ref)) return true
+    const target = resolveLocalPointer(schema, ref)
+    const isSchema =
+      typeof target === 'boolean' || (typeof target === 'object' && target !== null && !Array.isArray(target))
+    return !isSchema || target !== resolveLocalPointer(normalized, ref)
+  })
+  if (hasDynamicReference || hasUnsafeReference || (references.size > 0 && hasUncertainReferenceScope)) {
     throw new InvalidArgumentError({
       argument: 'maxLength',
       message: `Tool "${toolName}" has a maxLength above 10000 in a schema with references that cannot be removed safely.`

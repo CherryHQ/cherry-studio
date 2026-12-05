@@ -308,6 +308,66 @@ describe('toolSchemaCompatibilityFeature', () => {
     }
   )
 
+  it.each(['definitions', '$defs'])(
+    'relaxes an unrelated maxLength beside a fixed reference into %s',
+    async (keyword) => {
+      const mode = { type: 'string', enum: ['read', 'write'] } satisfies JSONSchema7
+      const ref = { $ref: `#/${keyword}/mode` }
+      const schema: JSONSchema7 = {
+        type: 'object',
+        [keyword]: { mode },
+        properties: { mode: ref, script: { type: 'string', maxLength: 12_000 } },
+        not: ref
+      }
+      const result = await transform(
+        { prompt: [], tools: [{ type: 'function', name: 'workflow', inputSchema: schema }] },
+        { runtimeProviderId: 'cherryin-chat', endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }
+      )
+
+      expect(result.tools?.[0]).toMatchObject({
+        inputSchema: { [keyword]: { mode }, properties: { mode: ref, script: { type: 'string' } }, not: ref }
+      })
+      expect(result.tools?.[0]).not.toHaveProperty('inputSchema.properties.script.maxLength')
+      expect(schema.properties?.script).toHaveProperty('maxLength', 12_000)
+    }
+  )
+
+  it.each<{
+    scenario: string
+    mode: JSONSchema7 | { $dynamicRef: string }
+    definitions?: Record<string, JSONSchema7>
+  }>([
+    {
+      scenario: 'a chain that reaches a changed definition',
+      mode: { $ref: '#/definitions/alias' },
+      definitions: { alias: { $ref: '#/definitions/changed' }, changed: { type: 'string', maxLength: 12_000 } }
+    },
+    {
+      scenario: 'a percent-encoded pointer',
+      mode: { $ref: '#/definitions/A%2Fproperties%2Fvalue' },
+      definitions: {
+        A: { type: 'object', properties: { value: { type: 'string', maxLength: 12_000 } } },
+        'A/properties/value': { type: 'string' }
+      }
+    },
+    { scenario: 'an unresolved pointer', mode: { $ref: '#/definitions/missing' } },
+    { scenario: 'an external reference', mode: { $ref: 'https://example.test/schema.json' } },
+    { scenario: 'a nested resource ID', mode: { $id: 'nested.json', $ref: '#/definitions/fixed' } },
+    { scenario: 'a dynamic reference', mode: { $dynamicRef: '#fixed' } }
+  ])('rejects an oversized limit when $scenario makes reference safety uncertain', async ({ mode, definitions }) => {
+    const schema: JSONSchema7 = {
+      type: 'object',
+      definitions: { fixed: { type: 'string', enum: ['read', 'write'] }, ...definitions },
+      properties: { mode: mode as JSONSchema7, script: { type: 'string', maxLength: 12_000 } }
+    }
+    await expect(
+      transform(
+        { prompt: [], tools: [{ type: 'function', name: 'workflow', inputSchema: schema }] },
+        { runtimeProviderId: 'cherryin-chat', endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }
+      )
+    ).rejects.toThrow(/workflow.*maxLength.*references/)
+  })
+
   it('preserves a bounded contains schema when removing an unrelated maxLength', async () => {
     const boundedArray = {
       type: 'array',
