@@ -6,6 +6,8 @@ sources:
   - src/shared/data/presets/localAgents.ts
   - src/shared/ai/localAgentModel.ts
   - src/shared/ai/agentPermissionMode.ts
+  - src/shared/ai/agentSessionRuntimeControls.ts
+  - src/shared/ai/promptSuggestion.ts
   - src/shared/ai/agentSessionCost.ts
   - src/shared/ai/executionIdentity.ts
   - src/main/ai/runtime/LocalRuntimeDriver.ts
@@ -28,6 +30,7 @@ sources:
   - packages/agent-runtime-grok-acp/src
   - packages/agent-runtime-junie-acp/src
   - packages/agent-runtime-kiro-acp/src
+  - packages/agent-runtime-qwen-acp/src
   - packages/agent-runtime-vibe-acp/src
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/data/services/AgentProviderService.ts
@@ -506,8 +509,13 @@ on a model reported by its legacy catalog. A reconnect validates saved effort
 against the live control and model before applying it.
 
 Full Access requires confirmation. Shift+Tab toggles the advertised Plan or
-read-only mode and exits to a safe working mode. Prompt suggestions stay disabled
-while the Agent configuration or the live session requires Plan mode.
+read-only mode and exits to a safe working mode. Each local preset also declares
+its `promptSuggestion` capability (`sdk` for Claude Code, `acp` for Grok Build and
+Qwen Code, `unavailable` for other presets and custom ACP executables, and `retired`
+for retired presets), and active sessions publish the effective declaration in runtime
+controls.
+Prompt suggestions stay disabled when the declaration is `unavailable` or `retired`,
+or while the Agent configuration or the live session requires Plan mode.
 
 ### Approval and content
 

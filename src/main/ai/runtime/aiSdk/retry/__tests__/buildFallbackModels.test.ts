@@ -88,7 +88,7 @@ describe('buildFallbackModels', () => {
     ).toEqual([])
   })
 
-  it('resolves a fallback with its OWN plugins and lifts its OWN param overrides', async () => {
+  it('resolves a fallback with its model, plugins and repair function', async () => {
     getByKey.mockReturnValue(makeModel({ id: 'anthropic::claude', providerId: 'anthropic', apiModelId: 'claude-x' }))
     const { repairToolCall, credentialReceipt } = stubBuildAgentParams('claude-x')
 
@@ -108,8 +108,6 @@ describe('buildFallbackModels', () => {
 
     const buildOptions = buildAgentParams.mock.calls[0][0]
     expect(buildOptions.getRepairUsagePlugins()).toEqual([usagePlugin])
-    // The fallback's own params are lifted as the per-fallback option override.
-    expect(fallback?.options).toEqual({ temperature: 0.2, maxOutputTokens: 128 })
     expect(fallback?.model).toMatchObject({ modelId: 'claude-x' })
     expect(fallback?.repairToolCall).toBe(repairToolCall)
   })

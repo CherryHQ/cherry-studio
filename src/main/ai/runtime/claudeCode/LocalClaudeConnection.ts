@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import type { ModelInfo, Options } from '@anthropic-ai/claude-agent-sdk'
 
+import { application } from '@application'
 import {
   claudeEffortControl,
   localClaudeOptions,
@@ -111,6 +112,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
   private permissionModeSource?: 'native' | 'selection'
   private target: LocalLaunchTarget = this.input.localTarget
   private provisionalNativeConfirmed = false
+  private promptSuggestionsEnabled = false
 
   get localRuntime(): LocalAgentRuntime {
     return this.config
@@ -222,9 +224,13 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     signal.throwIfAborted()
     this.processDiagnostics = createClaudeCodeProcessDiagnostics()
     const model = launch.modelBinding?.model ?? this.config.nativeModel ?? (headless ? launch.nativeModel : undefined)
+    const promptSuggestions =
+      !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
+    this.promptSuggestionsEnabled = promptSuggestions
     const options: Options = {
       ...localClaudeOptions(launch, this.abortController, createSpawnClaudeCodeProcess(this.processDiagnostics)),
       model,
+      promptSuggestions,
       settingSources: headless ? [] : ['user', 'project', 'local'],
       ...(headless
         ? { permissionMode: 'dontAsk', tools: ['Read', 'Glob', 'Grep'], strictMcpConfig: true }
@@ -316,6 +322,10 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       if (modelId) this.updateActiveModel(modelId)
     }
     return this
+  }
+
+  override predictPrompt(signal: AbortSignal): Promise<string> {
+    return this.promptSuggestionsEnabled ? super.predictPrompt(signal) : Promise.resolve('')
   }
 
   override send(input: AgentRuntimeCommand) {
@@ -497,6 +507,9 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     if (headless !== Boolean(this.input.headless) || this.closing) return 'rebuild'
     const current = agentProviderService.getBinding(this.input.agentId)
     if (!current?.enabled) return this.handle?.claude.state().active ? 'rebuild' : 'invalid'
+    const wantPromptSuggestions =
+      !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
+    if (wantPromptSuggestions !== this.promptSuggestionsEnabled) return 'rebuild'
     return localBindingMatches(this.target, current, this.config.browserControl) ? 'current' : 'rebuild'
   }
 

@@ -264,6 +264,12 @@ export function bindDesktopUpdates(
           }
         }
         return
+      case 'plan_update':
+      case 'plan_removed':
+      case 'subagent_update':
+      case 'session_message':
+      case 'session_message_chunk':
+        return
       default:
         update satisfies never
     }
@@ -293,6 +299,7 @@ export function bindDesktopUpdates(
       return compacting?.promise ?? native?.done.promise
     },
     close() {
+      harness?.close?.()
       native?.done.resolve()
       native = undefined
       compacting?.resolve()

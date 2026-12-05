@@ -74,7 +74,7 @@ import { piAcpAdapter, piModelProfile, preparePiAcpLaunch } from '@cherrystudio/
 import { poolsidePreset } from '@cherrystudio/agent-runtime-poolside-acp'
 import { readQoderSkills, readQoderSubscriptionUsage } from '@cherrystudio/agent-runtime-qoder-acp'
 import { qoderCli, qoderGlobalCli } from '@cherrystudio/agent-runtime-qoder-acp/cli'
-import { qwenPreset } from '@cherrystudio/agent-runtime-qwen-acp'
+import { createQwenAcpAdapter, qwenPreset } from '@cherrystudio/agent-runtime-qwen-acp'
 import { snowPreset } from '@cherrystudio/agent-runtime-snow-acp'
 import { readVibeAccount, vibeAcpAdapter, vibeModelProfile } from '@cherrystudio/agent-runtime-vibe-acp'
 import { zcodePreset } from '@cherrystudio/agent-runtime-zcode-acp'
@@ -358,7 +358,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       }
     }
   ],
-  [qwenPreset.id, qwenPreset],
+  [qwenPreset.id, { ...qwenPreset, protocol: () => createQwenAcpAdapter() }],
   [hermesPreset.id, hermesPreset],
   [
     kiroCli.id,

@@ -104,6 +104,10 @@ function requireAcpControl(result: OperationResult<void>): void {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
 }
 
+function acpToolName(name: string | null | undefined): string {
+  return `ACP: ${name?.trim() || 'Tool'}`
+}
+
 const logger = loggerService.withContext('AcpConnection')
 const HOST_ALLOW_SESSION_OPTION_ID = '__cherry_allow_session__'
 const HOST_SCOPED_PERMISSION_OPTIONS: LocalPermissionOption[] = [
@@ -638,7 +642,7 @@ export class AcpConnection extends LocalConnection {
           }
           const answer = await this.approve(
             id,
-            `ACP: ${tool.title ?? 'Tool'}`,
+            acpToolName(tool.name ?? previousTool?.name),
             {
               localAcpTool: tool,
               localPermissionOptions: promptOptions
@@ -1361,7 +1365,7 @@ export class AcpConnection extends LocalConnection {
   private publishTool(id: string, tool: LocalAcpTool) {
     if (!this.active) return
     this.toolInputs.set(id, tool)
-    const identity = { type: 'dynamic-tool' as const, toolCallId: id, toolName: `ACP: ${tool.title}` }
+    const identity = { type: 'dynamic-tool' as const, toolCallId: id, toolName: acpToolName(tool.name) }
     if (tool.status === 'completed' || tool.status === 'failed') {
       const { rawOutput, content, ...metadata } = tool
       const output = rawOutput ?? content ?? tool.status

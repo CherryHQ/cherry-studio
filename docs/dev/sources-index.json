@@ -47,7 +47,7 @@
     },
     {
       "path": "docs/dev/references/ai/agent-session-runtime.md",
-      "sources": ["migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql","packages/agent-behavior/src","packages/agent-runtime-pi-durable/src","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/agentSession/durableNativeContext.ts","src/main/ai/agentSession/import","src/main/ai/agentSession/relocateSystemWorkspaces.ts","src/main/ai/agentSession/sessionHistory.ts","src/main/ai/agents/AgentWorkspaceStorageService.ts","src/main/ai/agents/heartbeatSchedule.ts","src/main/ai/agents/prompt","src/main/ai/agents/runAgentTask.ts","src/main/ai/mcp/servers/cherryAutonomyTools.ts","src/main/ai/messages/readConversation.ts","src/main/ai/runtime/claudeCode","src/main/ai/runtime/piDurable","src/main/ai/runtime/types.ts","src/main/ai/runtime/workspaceRelocation.ts","src/main/ai/toolApproval/userDataSqliteGuard.ts","src/main/data/db/schemas/agentSession.ts","src/main/data/services/AgentSessionService.ts","src/renderer/pages/agents/messages","src/shared/ai/agentHeartbeat.ts","src/shared/ai/piBuiltinTools.ts"]
+      "sources": ["migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql","packages/agent-behavior/src","packages/agent-runtime-pi-durable/src","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/agentSession/durableNativeContext.ts","src/main/ai/agentSession/import","src/main/ai/agentSession/relocateSystemWorkspaces.ts","src/main/ai/agentSession/sessionHistory.ts","src/main/ai/agents/AgentWorkspaceStorageService.ts","src/main/ai/agents/heartbeatSchedule.ts","src/main/ai/agents/prompt","src/main/ai/agents/runAgentTask.ts","src/main/ai/mcp/servers/cherryAutonomyTools.ts","src/main/ai/messages/readConversation.ts","src/main/ai/runtime/claudeCode","src/main/ai/runtime/piDurable","src/main/ai/runtime/types.ts","src/main/ai/runtime/workspaceRelocation.ts","src/main/ai/toolApproval/userDataSqliteGuard.ts","src/main/data/db/schemas/agentSession.ts","src/main/data/services/AgentSessionService.ts","src/renderer/pages/agents/messages","src/shared/ai/agentHeartbeat.ts","src/shared/ai/agentSessionRuntimeControls.ts","src/shared/ai/piBuiltinTools.ts","src/shared/ai/promptSuggestion.ts"]
     },
     {
       "path": "docs/dev/references/ai/ai-usage-records.md",
@@ -83,7 +83,7 @@
     },
     {
       "path": "docs/dev/references/ai/local-agent-runtime.md",
-      "sources": ["packages/agent-runtime-acp/src","packages/agent-runtime-amp-acp/src","packages/agent-runtime-antigravity-acp/src","packages/agent-runtime-claude-code/src/localLaunch.ts","packages/agent-runtime-codebuddy-acp/src/cli.ts","packages/agent-runtime-codex/src","packages/agent-runtime-cursor/src","packages/agent-runtime-deepagents-acp/src","packages/agent-runtime-deepseek-harness-acp/src","packages/agent-runtime-grok-acp/src","packages/agent-runtime-junie-acp/src","packages/agent-runtime-kiro-acp/src","packages/agent-runtime-vibe-acp/src","packages/agent-runtime/src/cliLogin.ts","packages/agent-runtime/src/permissionMode.ts","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/mcp/LocalAgentMcpBridgeService.ts","src/main/ai/runtime/LocalRuntimeDriver.ts","src/main/ai/runtime/acp","src/main/ai/runtime/claudeCode/LocalClaudeConnection.ts","src/main/ai/runtime/cli","src/main/ai/runtime/codex","src/main/ai/runtime/cursor","src/main/data/db/schemas/agentProvider.ts","src/main/data/services/AgentProviderService.ts","src/main/features/apiGateway/proxyStream.ts","src/main/services/LocalAgentAuthService.ts","src/main/services/OpenClawService.ts","src/main/services/codeCli","src/main/services/deepSeekHarness","src/main/services/localAgentCredentials.ts","src/renderer/pages/code/CodeCliPage.tsx","src/renderer/pages/code/components/LocalAgentDirectory.tsx","src/shared/ai/agentPermissionMode.ts","src/shared/ai/agentSessionCost.ts","src/shared/ai/executionIdentity.ts","src/shared/ai/localAgent.ts","src/shared/ai/localAgentModel.ts","src/shared/ai/localAgentUsage.ts","src/shared/data/presets/localAgents.ts"]
+      "sources": ["packages/agent-runtime-acp/src","packages/agent-runtime-amp-acp/src","packages/agent-runtime-antigravity-acp/src","packages/agent-runtime-claude-code/src/localLaunch.ts","packages/agent-runtime-codebuddy-acp/src/cli.ts","packages/agent-runtime-codex/src","packages/agent-runtime-cursor/src","packages/agent-runtime-deepagents-acp/src","packages/agent-runtime-deepseek-harness-acp/src","packages/agent-runtime-grok-acp/src","packages/agent-runtime-junie-acp/src","packages/agent-runtime-kiro-acp/src","packages/agent-runtime-qwen-acp/src","packages/agent-runtime-vibe-acp/src","packages/agent-runtime/src/cliLogin.ts","packages/agent-runtime/src/permissionMode.ts","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/mcp/LocalAgentMcpBridgeService.ts","src/main/ai/runtime/LocalRuntimeDriver.ts","src/main/ai/runtime/acp","src/main/ai/runtime/claudeCode/LocalClaudeConnection.ts","src/main/ai/runtime/cli","src/main/ai/runtime/codex","src/main/ai/runtime/cursor","src/main/data/db/schemas/agentProvider.ts","src/main/data/services/AgentProviderService.ts","src/main/features/apiGateway/proxyStream.ts","src/main/services/LocalAgentAuthService.ts","src/main/services/OpenClawService.ts","src/main/services/codeCli","src/main/services/deepSeekHarness","src/main/services/localAgentCredentials.ts","src/renderer/pages/code/CodeCliPage.tsx","src/renderer/pages/code/components/LocalAgentDirectory.tsx","src/shared/ai/agentPermissionMode.ts","src/shared/ai/agentSessionCost.ts","src/shared/ai/agentSessionRuntimeControls.ts","src/shared/ai/executionIdentity.ts","src/shared/ai/localAgent.ts","src/shared/ai/localAgentModel.ts","src/shared/ai/localAgentUsage.ts","src/shared/ai/promptSuggestion.ts","src/shared/data/presets/localAgents.ts"]
     },
     {
       "path": "docs/dev/references/ai/local-models.md",
@@ -291,7 +291,7 @@
     },
     {
       "path": "docs/dev/references/data/database-construction.md",
-      "sources": ["migrations/sqlite-drizzle","src/main/data/db/DbService.ts","src/main/data/db/applyMigrations.ts","src/main/data/db/customSqls.ts"]
+      "sources": ["migrations/sqlite-drizzle","src/main/data/db/DbService.ts","src/main/data/db/applyMigrations.ts","src/main/data/db/customSqls.ts","src/main/data/db/databaseUpgrade.ts","src/main/data/db/databaseUpgradeWorker.ts","src/main/data/db/runMigrations.ts"]
     },
     {
       "path": "docs/dev/references/data/database-patterns.md",
@@ -435,7 +435,7 @@
     },
     {
       "path": "docs/dev/references/lifecycle/application-overview.md",
-      "sources": ["src/main/core/application","src/main/core/lifecycle"]
+      "sources": ["src/main/core/application","src/main/core/lifecycle","src/main/services/databaseUpgradeWindow.ts"]
     },
     {
       "path": "docs/dev/references/lifecycle/lifecycle-decision-guide.md",

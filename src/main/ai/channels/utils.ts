@@ -9,24 +9,65 @@ export function splitMessage(text: string, maxLength: number): string[] {
 
   while (remaining.length > maxLength) {
     const prefix = remaining.slice(0, clampSurrogateBoundary(remaining, maxLength))
-    let end = prefix.length
-    const firstNonWhitespace = prefix.search(/\S/)
-    if (firstNonWhitespace !== -1) {
-      // Keep the separator with the preceding text. A break inside leading indentation would send a blank message.
-      for (const separator of ['\n\n', '\n', ' ']) {
-        const index = prefix.lastIndexOf(separator)
-        if (index > firstNonWhitespace) {
-          end = index + separator.length
-          break
-        }
-      }
-      chunks.push(prefix.slice(0, end))
-    }
+    const end = findMessageSplitIndex(prefix)
+    if (prefix.trim()) chunks.push(prefix.slice(0, end))
     remaining = remaining.slice(end)
   }
 
   if (remaining.trim()) chunks.push(remaining)
   return chunks
+}
+
+/** Prefer a paragraph, line or word break within a prefix that fits the delivery limit. */
+export function findMessageSplitIndex(prefix: string): number {
+  const firstNonWhitespace = prefix.search(/\S/)
+  if (firstNonWhitespace !== -1) {
+    // Leave the separator with the preceding text and keep leading indentation intact.
+    for (const separator of ['\n\n', '\n', ' ']) {
+      const index = prefix.lastIndexOf(separator)
+      if (index > firstNonWhitespace) return index + separator.length
+    }
+  }
+  return prefix.length
+}
+
+export function splitMarkdownMessage(text: string, maxLength: number): string[] {
+  if (text.length <= maxLength) return [text]
+
+  // Leave room to close and reopen a code fence so the SDK never splits a chunk itself.
+  const contentLimit = text.includes('```') ? maxLength - 8 : maxLength
+  const rawChunks: string[] = []
+  let remaining = text
+  while (remaining.length > contentLimit) {
+    let splitIndex = remaining.lastIndexOf('\n\n', contentLimit - 2)
+    if (splitIndex >= 0) splitIndex += 2
+    if (splitIndex <= 0) {
+      splitIndex = remaining.lastIndexOf('\n', contentLimit - 1)
+      if (splitIndex >= 0) splitIndex += 1
+    }
+    if (splitIndex <= 0) {
+      splitIndex = remaining.lastIndexOf(' ', contentLimit - 1)
+      if (splitIndex >= 0) splitIndex += 1
+    }
+    if (splitIndex <= 0) splitIndex = clampSurrogateBoundary(remaining, contentLimit)
+    rawChunks.push(remaining.slice(0, splitIndex))
+    remaining = remaining.slice(splitIndex)
+  }
+  rawChunks.push(remaining)
+
+  let fenceLanguage: string | null = null
+  return rawChunks.map((chunk) => {
+    const incomingFenceLanguage = fenceLanguage
+    for (const line of chunk.split('\n')) {
+      const match = /^```(\w*)\r?$/.exec(line)
+      if (match) fenceLanguage = fenceLanguage === null ? match[1] : null
+    }
+
+    const suffix = fenceLanguage === null ? '' : chunk.endsWith('\n') ? '```' : '\n```'
+    const preferredPrefix = incomingFenceLanguage === null ? '' : `\`\`\`${incomingFenceLanguage}\n`
+    const prefix = preferredPrefix.length <= maxLength - chunk.length - suffix.length ? preferredPrefix : '```\n'
+    return `${prefix}${chunk}${suffix}`
+  })
 }
 
 /** Common MIME type lookup by file extension. */
