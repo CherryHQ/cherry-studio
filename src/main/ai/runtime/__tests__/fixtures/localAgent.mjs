@@ -278,6 +278,39 @@ const semanticConfig = () => [
   { id: 'future-option', name: 'Future', type: 'future', currentValue: 'default' },
   extraConfig()[1]
 ]
+const speedConfig = () => [
+  {
+    id: 'speed',
+    name: 'Speed',
+    category: 'speed',
+    type: 'select',
+    currentValue: secondaryValues.speed ?? 'standard',
+    options: [
+      { value: 'standard', name: 'Standard' },
+      { value: 'fast', name: 'Fast' }
+    ]
+  },
+  {
+    id: 'fast-toggle',
+    name: 'Fast toggle',
+    category: 'speed',
+    type: 'boolean',
+    currentValue: secondaryValues['fast-toggle'] ?? false
+  },
+  {
+    id: 'context-size',
+    name: 'Context size',
+    category: 'model_config',
+    type: 'select',
+    currentValue: secondaryValues['context-size'] ?? 'small',
+    options: [
+      { value: 'small', name: 'Small' },
+      { value: 'large', name: 'Large' }
+    ]
+  },
+  mode(),
+  thought()
+]
 let promptId
 let previousGrokPromptId
 const finish = (turnId = 'turn') => {
@@ -345,11 +378,18 @@ createInterface({ input: process.stdin }).on('line', (line) => {
               loadSession: scenario !== 'no-resume' && scenario !== 'resume-only',
               ...(scenario === 'acp-http-mcp' ? { mcpCapabilities: { http: true } } : {}),
               ...(scenario === 'auth-logout' ? { auth: { logout: {} } } : {}),
-              ...(scenario.startsWith('resume') || scenario.startsWith('close')
+              ...(scenario.startsWith('resume') || scenario.startsWith('close') || scenario.startsWith('session-caps-')
                 ? {
                     sessionCapabilities: {
-                      ...(scenario.startsWith('resume') ? { resume: scenario === 'resume-null' ? null : {} } : {}),
-                      ...(scenario.startsWith('close') ? { close: scenario === 'close-null' ? null : {} } : {})
+                      ...(scenario.startsWith('resume') || scenario.startsWith('session-caps-')
+                        ? { resume: scenario === 'resume-null' ? null : {} }
+                        : {}),
+                      ...(scenario.startsWith('close') ? { close: scenario === 'close-null' ? null : {} } : {}),
+                      ...(scenario === 'session-caps-append'
+                        ? { additionalDirectories: {}, systemPrompt: {} }
+                        : scenario === 'session-caps-override'
+                          ? { additionalDirectories: {}, systemPrompt: { mode: { override: {} } } }
+                          : {})
                     }
                   }
                 : {}),
@@ -646,42 +686,44 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         nativePermissionOptions[scenario]?.() ??
         (scenario === 'config-semantics'
           ? semanticConfig()
-          : scenario === 'config-multiple'
-            ? multipleConfig()
-            : scenario === 'mode-legacy' ||
-                scenario === 'grok-legacy-effort' ||
-                scenario === 'thought-legacy-only' ||
-                scenario.startsWith('mode-legacy-upgrade')
-              ? undefined
-              : scenario === 'mode-legacy-null'
-                ? null
-                : scenario === 'mode-legacy-empty' ||
-                    scenario === 'no-models' ||
-                    scenario === 'legacy-models' ||
-                    scenario === 'initial-updates'
-                  ? []
-                  : [
-                      ...((scenario.startsWith('mode') && scenario !== 'mode-legacy') ||
-                      scenario.startsWith('resume') ||
-                      scenario.startsWith('acp-policy-')
-                        ? [mode()]
-                        : []),
-                      ...(scenario.startsWith('thought') || scenario.startsWith('resume') ? [thought()] : []),
-                      ...(scenario.startsWith('config') ? extraConfig() : []),
-                      {
-                        id: 'model',
-                        category: 'model',
-                        name: 'Model',
-                        type: 'select',
-                        currentValue:
-                          scenario === 'thought-resume'
-                            ? 'fixture-model'
-                            : scenario === 'acp-usage-zero-size'
-                              ? 'google/gemini-4-neon'
-                              : 'fixture-default',
-                        options: [fixtureModelOption]
-                      }
-                    ])
+          : scenario === 'config-speed'
+            ? speedConfig()
+            : scenario === 'config-multiple'
+              ? multipleConfig()
+              : scenario === 'mode-legacy' ||
+                  scenario === 'grok-legacy-effort' ||
+                  scenario === 'thought-legacy-only' ||
+                  scenario.startsWith('mode-legacy-upgrade')
+                ? undefined
+                : scenario === 'mode-legacy-null'
+                  ? null
+                  : scenario === 'mode-legacy-empty' ||
+                      scenario === 'no-models' ||
+                      scenario === 'legacy-models' ||
+                      scenario === 'initial-updates'
+                    ? []
+                    : [
+                        ...((scenario.startsWith('mode') && scenario !== 'mode-legacy') ||
+                        scenario.startsWith('resume') ||
+                        scenario.startsWith('acp-policy-')
+                          ? [mode()]
+                          : []),
+                        ...(scenario.startsWith('thought') || scenario.startsWith('resume') ? [thought()] : []),
+                        ...(scenario.startsWith('config') ? extraConfig() : []),
+                        {
+                          id: 'model',
+                          category: 'model',
+                          name: 'Model',
+                          type: 'select',
+                          currentValue:
+                            scenario === 'thought-resume'
+                              ? 'fixture-model'
+                              : scenario === 'acp-usage-zero-size'
+                                ? 'google/gemini-4-neon'
+                                : 'fixture-default',
+                          options: [fixtureModelOption]
+                        }
+                      ])
     })
   } else if (method === '_x.ai/models/list') {
     if (scenario !== 'grok-model-catalog') return emit({ id, error: { code: -32601, message: 'Method not found' } })
@@ -741,6 +783,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       return reply(id, { configOptions: nativePermissionOptions[scenario]() })
     }
     if (scenario === 'config-semantics') return reply(id, { configOptions: [extraConfig()[1], mode()] })
+    if (scenario === 'config-speed') {
+      secondaryValues[message.params.configId] = message.params.value
+      return reply(id, { configOptions: speedConfig() })
+    }
     if (scenario === 'config-multiple') {
       secondaryValues[message.params.configId] = message.params.value
       return reply(id, { configOptions: multipleConfig() })

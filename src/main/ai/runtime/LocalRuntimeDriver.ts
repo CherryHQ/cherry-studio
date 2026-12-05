@@ -83,6 +83,8 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     }
     await prepareAgentSessionWorkspaceDirectory(session)
     const { config, target } = launch
+    const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
+    const instructions = agent?.instructions?.trim() ? agent.instructions : undefined
     const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
     const connect = (localTarget: LocalLaunchTarget) => {
       const saved = localTarget.kind === 'resume' ? localTarget.context : undefined
@@ -90,6 +92,7 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
         {
           ...input,
           localTarget,
+          ...(instructions ? { systemPrompt: instructions } : {}),
           resumeToken: saved?.status === 'active' ? (saved.nativeThreadId ?? undefined) : undefined,
           nativeSessionId: saved?.nativeThreadId ?? undefined
         },

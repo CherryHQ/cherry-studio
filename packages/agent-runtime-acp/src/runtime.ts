@@ -1,6 +1,8 @@
 import {
   RequestError,
+  type DeleteSessionRequest,
   type InitializeResponse,
+  type ListSessionsRequest,
   type NewSessionRequest,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
@@ -302,6 +304,15 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   function validateConfiguration(config: NewSessionRequest): void {
     if (config.additionalDirectories?.length && !capabilities?.sessionCapabilities?.additionalDirectories)
       throw new Error('Agent does not support additional directories')
+    if (config.systemPrompt != null) {
+      const systemPrompt = capabilities?.sessionCapabilities?.systemPrompt
+      if (!systemPrompt) throw new Error('Agent does not support system prompt')
+      if (config.systemPrompt.mode === 'override' && !systemPrompt.mode?.override)
+        throw new Error('Agent does not support override system prompt mode')
+      if (config.systemPrompt.mode !== 'append' && config.systemPrompt.mode !== 'override')
+        throw new Error(`Agent does not support system prompt mode: ${config.systemPrompt.mode}`)
+      if (!config.systemPrompt.content.length) throw new Error('System prompt content cannot be empty')
+    }
     for (const server of config.mcpServers) {
       if ('type' in server && server.type === 'http' && !capabilities?.mcpCapabilities?.http)
         throw new Error('Agent does not support HTTP MCP')
@@ -714,6 +725,28 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     },
     create: (config) => operation('create', async () => archiveAccess((await create(config)).owner)),
     open: (thread) => operation('open', async () => archiveAccess((await open(thread)).owner)),
+    listSessions: async (params: ListSessionsRequest = {}) => {
+      const ready = await operation('listSessions', start)
+      if (ready.status !== 'confirmed') return ready
+      if (!ready.value.listSessions) return unavailable('listSessions', 'unsupported-session-list', 'unsupported')
+      return operation('listSessions', () => ready.value.listSessions!(params))
+    },
+    deleteSession: async (params: DeleteSessionRequest) => {
+      const ready = await operation('deleteSession', start)
+      if (ready.status !== 'confirmed') return ready
+      if (!ready.value.deleteSession) return unavailable('deleteSession', 'unsupported-session-delete', 'unsupported')
+      return operation('deleteSession', async () => {
+        const result = await ready.value.deleteSession!(params)
+        const owner = owners.get(params.sessionId)
+        if (owner) {
+          owners.delete(params.sessionId)
+          lose(owner, 'session-deleted')
+          await owner.work
+          await owner.projection?.close()
+        }
+        return result
+      })
+    },
     shutdown: () => {
       if (state === 'stopped') return Promise.resolve({ status: 'confirmed', value: undefined })
       if (shutdownAttempt) return shutdownAttempt
@@ -771,7 +804,9 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
         restore: restoreMethod(agent)
           ? async ({ sessionId, ...config }: NewSessionRequest & { sessionId: string }, configure: Configure) =>
               (await open({ backendId: options.backendId, id: runtimeId(sessionId) }, config, configure)).handle!
-          : undefined
+          : undefined,
+        listSessions: agent.listSessions,
+        deleteSession: agent.deleteSession
       }
     }
   }
