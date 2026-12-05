@@ -3014,14 +3014,11 @@ export class AgentSessionMessageService {
               and(
                 inArray(agentSessionContextTable.sessionId, idChunk),
                 ne(agentSessionContextTable.status, 'reclaimable'),
-                or(
-                  eq(agentSessionContextTable.runtimeKind, 'pi'),
-                  sql`NOT EXISTS (
-                    SELECT 1 FROM agent_session_message AS m
-                    WHERE m.session_id = ${agentSessionContextTable.sessionId}
-                      AND m.input_context_id = ${agentSessionContextTable.id}
-                  )`
-                )
+                sql`NOT EXISTS (
+                  SELECT 1 FROM agent_session_message AS m
+                  WHERE m.session_id = ${agentSessionContextTable.sessionId}
+                    AND m.input_context_id = ${agentSessionContextTable.id}
+                )`
               )
             )
             .returning()
@@ -3566,40 +3563,6 @@ export class AgentSessionMessageService {
         },
         { endpoint: '/agent-sessions/:sessionId/messages/:messageId', entityIds: [result.entity.id] }
       ])
-    }
-  }
-
-  readImportedHistory(sessionId: string, db: DbOrTx = application.get('DbService').getDb()) {
-    const session = db
-      .select({ session: sessionTable, workspace: agentWorkspaceTable, agent: agentTable })
-      .from(sessionTable)
-      .innerJoin(agentWorkspaceTable, eq(agentWorkspaceTable.id, sessionTable.workspaceId))
-      .innerJoin(agentTable, eq(agentTable.id, sessionTable.agentId))
-      .where(and(eq(sessionTable.id, sessionId), isNull(sessionTable.deletedAt), isNull(agentTable.deletedAt)))
-      .get()
-    if (!session || session.agent.type !== 'pi') throw new Error('target_changed')
-    const messages = readAgentSessionPath(db, sessionId)
-    return { ...session, messages }
-  }
-
-  setImportedAnchorsTx(tx: DbOrTx, sessionId: string, anchors: ReadonlyMap<string, unknown>): void {
-    for (const [id, anchor] of anchors) {
-      const row = tx
-        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-        .from(sessionMessagesTable)
-        .where(and(eq(sessionMessagesTable.id, id), eq(sessionMessagesTable.sessionId, sessionId)))
-        .get()
-      if (!row) throw new Error('source_changed')
-      const contextId =
-        row.contextId ?? agentSessionContextService.resolveBranchContextTx(tx, sessionId, id).branchContext?.row.id
-      if (!contextId) throw new Error('source_changed')
-      agentSessionContextService.saveCheckpointTx(tx, contextId, id, anchor)
-      if (!row.contextId) {
-        tx.update(sessionMessagesTable)
-          .set({ contextId, updatedAt: row.updatedAt })
-          .where(eq(sessionMessagesTable.id, id))
-          .run()
-      }
     }
   }
 

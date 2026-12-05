@@ -7,7 +7,7 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
 
 import type { AgentMcpServer } from '../agentMcpServers'
-import { buildPiMcpToolName } from '../pi/piMcpExtension'
+import { buildPiMcpToolName } from './piMcpExtension'
 
 /** Native Durable tools retain replay policy; MCP remains a desktop transport. */
 export async function createDurableMcp(servers: Record<string, AgentMcpServer>) {

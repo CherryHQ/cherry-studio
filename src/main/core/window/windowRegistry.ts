@@ -105,6 +105,25 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
     }
   },
 
+  [WindowType.DatabaseUpgrade]: {
+    type: WindowType.DatabaseUpgrade,
+    lifecycle: 'default',
+    htmlPath: 'windows/databaseUpgrade/index.html',
+    preload: 'databaseUpgrade.js',
+    showMode: 'manual',
+    windowOptions: {
+      width: 432,
+      height: 212,
+      center: true,
+      frame: false,
+      resizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      autoHideMenuBar: true,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
+    }
+  },
+
   // Hidden one-shot print surface. PrintService owns loading generated paper HTML
   // and closes the window after print / PDF export.
   [WindowType.Print]: {

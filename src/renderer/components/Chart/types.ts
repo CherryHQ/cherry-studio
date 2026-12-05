@@ -67,6 +67,7 @@ export interface CartesianChartProps extends ChartPropsBase {
   barWidth?: number
   horizontal?: boolean
   option?: CartesianChartOptionExtension
+  sortLegendOnHover?: boolean
   stack?: string
   visibleCategoryCount?: number
 }

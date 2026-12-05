@@ -4,7 +4,6 @@ import type { CompactionSummaryCapability } from './compaction'
 
 export const BUILTIN_AGENT_COMPACTION_SUMMARIES = {
   'claude-code': 'available',
-  pi: 'available',
   'pi-durable': 'available'
 } satisfies Record<Exclude<AgentType, 'local'>, CompactionSummaryCapability>
 

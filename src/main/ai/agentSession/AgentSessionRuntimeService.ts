@@ -15,9 +15,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
-import { getImportedHistoryState } from '@data/services/importedSessionHistory'
 import { modelService } from '@data/services/ModelService'
-import { getRetiredAgentSessionMigration } from '@data/services/retiredAgentRuntimeMigration'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions } from '@main/ai/agentSession/fork'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
@@ -729,7 +727,7 @@ export class AgentSessionRuntimeService extends BaseService {
   private reconcileStalePendingMessages(protectedSessions = new Set<string>()): void {
     try {
       const stale = agentSessionMessageService
-        .findCrashOrphanedAssistantMessages(['pi'])
+        .findCrashOrphanedAssistantMessages([])
         .filter((row) => !protectedSessions.has(row.sessionId))
       if (stale.length === 0) return
       const sessionIds = [...new Set(stale.map((message) => message.sessionId))]
@@ -825,7 +823,7 @@ export class AgentSessionRuntimeService extends BaseService {
       try {
         const text = await connection.predictPrompt!(controller.signal)
         return eligible() && !controller.signal.aborted
-          ? entry.agentType === 'pi' || entry.agentType === 'pi-durable'
+          ? entry.agentType === 'pi-durable'
             ? normalizePromptSuggestion(text)
             : text
           : ''
@@ -3041,20 +3039,6 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private hydrateResumeToken(entry: AgentSessionRuntimeEntry): void {
-    const imported = getImportedHistoryState(application.get('DbService').getDb(), entry.sessionId)
-    if (imported?.status === 'pending') {
-      entry.lastResumeToken = imported.nativeSessionId
-      return
-    }
-    const migration =
-      entry.agentType === 'pi'
-        ? getRetiredAgentSessionMigration(application.get('DbService').getDb(), entry.sessionId)
-        : undefined
-    if (migration) {
-      // Claim the Pi identity before a retry can finish importing and remove the migration marker.
-      entry.lastResumeToken = migration.resumeToken
-      return
-    }
     const runtimeResumeToken = agentSessionMessageService.getLastRuntimeResumeToken(entry.sessionId, entry.branchHead)
     if (runtimeResumeToken && !entry.lastResumeToken) entry.lastResumeToken = runtimeResumeToken
   }

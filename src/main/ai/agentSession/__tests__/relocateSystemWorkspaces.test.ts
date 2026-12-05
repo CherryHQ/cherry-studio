@@ -25,14 +25,11 @@ import { agentSessionContextService } from '@data/services/AgentSessionContextSe
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
-import { queueRetiredAgentRuntimeMigration } from '@data/services/retiredAgentRuntimeMigration'
 import * as workspaceStorage from '@main/ai/agents/agentWorkspaceStorage'
 import { agentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { assertAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSessionWorkspace'
 import { runForkWorker } from '@main/ai/runtime/fork'
-import { loadPiAi, loadPiSdk } from '@main/ai/runtime/pi/piSdk'
-import { resolveResumeTokenSessionFile } from '@main/ai/runtime/pi/piSessionFile'
-import { migrateRetiredSessionHistories } from '@main/ai/runtime/pi/retiredSessionHistory'
+import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
 import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 
@@ -108,7 +105,7 @@ describe('system workspace relocation', () => {
     await rm(temporaryRoot, { recursive: true, force: true })
   })
 
-  async function createWorkspace(runtime: 'claude-code' | 'pi' | 'dsh') {
+  async function createWorkspace(runtime: 'claude-code' | 'pi-durable') {
     const id = randomUUID()
     const sessionId = randomUUID()
     const agentId = randomUUID()
@@ -136,19 +133,13 @@ describe('system workspace relocation', () => {
   }
 
   async function writeHistory(
-    runtime: 'claude-code' | 'pi',
+    _runtime: 'claude-code',
     workspaceId: string,
     nativeId: string,
     projectKey = `old-${workspaceId}`
   ) {
-    const file =
-      runtime === 'claude-code'
-        ? path.join(root, '.claude', 'projects', projectKey, `${nativeId}.jsonl`)
-        : path.join(root, '.pi', 'sessions', `2026-10-09_${nativeId}.jsonl`)
-    const entry =
-      runtime === 'claude-code'
-        ? { type: 'assistant', sessionId: nativeId, uuid: 'boundary', message: { content: 'preserved' } }
-        : { type: 'session', id: nativeId }
+    const file = path.join(root, '.claude', 'projects', projectKey, `${nativeId}.jsonl`)
+    const entry = { type: 'assistant', sessionId: nativeId, uuid: 'boundary', message: { content: 'preserved' } }
     await mkdir(path.dirname(file), { recursive: true })
     await writeFile(file, JSON.stringify(entry) + '\n')
     return file
@@ -182,8 +173,8 @@ describe('system workspace relocation', () => {
   it.each([false, true])(
     'keeps adapter checkpoint payloads opaque and workspace-scoped (foreign target: %s)',
     async (foreignTarget) => {
-      const workspace = await createWorkspace('pi')
-      const foreign = await createWorkspace('pi')
+      const workspace = await createWorkspace('pi-durable')
+      const foreign = await createWorkspace('pi-durable')
       dbh.db.update(agentTable).set({ type: 'test-runtime' }).where(eq(agentTable.id, workspace.agentId)).run()
       const messageId = randomUUID()
       const foreignMessageId = randomUUID()
@@ -195,7 +186,8 @@ describe('system workspace relocation', () => {
       ]) {
         const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
           sessionId,
-          runtimeKind: 'pi',
+          runtimeKind: 'pi-durable',
+          durableStoreId: allocateDurableBackendTx(dbh.db).id,
           status: 'active',
           nativeThreadId: randomUUID()
         })
@@ -256,11 +248,11 @@ describe('system workspace relocation', () => {
   )
 
   it('blocks native admission until the missing history has been recovered', async () => {
-    const workspace = await createWorkspace('pi')
+    const workspace = await createWorkspace('claude-code')
     const nativeId = randomUUID()
     const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
       sessionId: workspace.sessionId,
-      runtimeKind: 'pi',
+      runtimeKind: 'claude-code',
       nativeThreadId: nativeId,
       status: 'active'
     })
@@ -277,14 +269,13 @@ describe('system workspace relocation', () => {
     await expect(assertAgentSessionWorkspaceDirectory(workspace.sessionId, workspace.oldPath)).rejects.toThrow(
       'relocation requires recovery'
     )
-    await writeHistory('pi', workspace.id, nativeId)
+    await writeHistory('claude-code', workspace.id, nativeId)
     expect(await relocateSystemWorkspaces()).toEqual(new Set())
     await expect(assertAgentSessionWorkspaceDirectory(workspace.sessionId, workspace.newPath)).resolves.toBeUndefined()
     expect(agentWorkspaceStorageService.isRelocationBlocked(workspace.oldPath)).toBe(false)
   })
 
   it.each([
-    { runtime: 'pi', linked: false },
     { runtime: 'claude-code', linked: false },
     { runtime: 'claude-code', linked: true }
   ] as const)(
@@ -299,57 +290,27 @@ describe('system workspace relocation', () => {
       }
       const output = Buffer.from([0, 1, 2, 255])
       await writeFile(path.join(workspace.newPath, 'output.bin'), output)
-      let nativeId: string = randomUUID()
-      let nativeFile: string
-      let leafId: string | undefined
-      let destinationProject: string | undefined
-      if (runtime === 'pi') {
-        const { SessionManager } = await loadPiSdk()
-        const manager = SessionManager.create(workspace.oldPath, path.join(root, '.pi', 'sessions'))
-        manager.appendMessage({ role: 'user', content: 'Save output', timestamp: 1 })
-        leafId = manager.appendMessage({
-          role: 'assistant',
-          content: [{ type: 'text', text: 'Output saved' }],
-          api: 'openai-completions',
-          provider: 'fixture',
-          model: 'fixture',
-          usage: {
-            input: 1,
-            output: 1,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 2,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
-          },
-          stopReason: 'stop',
-          timestamp: 2
-        })
-        nativeId = manager.getSessionId()
-        nativeFile = manager.getSessionFile()!
-      } else {
-        const source = await readFile(path.resolve('src/main/ai/runtime/claudeCode/relocationWorker.ts'), 'utf8')
-        workerMocks.source = stripTypeScriptTypes(source).replaceAll(
-          '@anthropic-ai/claude-agent-sdk',
-          pathToFileURL(createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk')).href
-        )
-        const { default: createWorker } = await import('../../runtime/claudeCode/relocationWorker?nodeWorker')
-        const keys = (await runForkWorker(
-          createWorker({ workerData: { oldCwd: workspace.oldPath, newCwd: workspace.newPath } }),
-          new AbortController().signal
-        )) as { oldKey: string; newKey: string }
-        nativeFile = await writeHistory(runtime, workspace.id, nativeId, keys.oldKey)
-        destinationProject = path.join(root, '.claude', 'projects', keys.newKey)
-      }
+      const nativeId = randomUUID()
+      const boundary = 'boundary'
+      const source = await readFile(path.resolve('src/main/ai/runtime/claudeCode/relocationWorker.ts'), 'utf8')
+      workerMocks.source = stripTypeScriptTypes(source).replaceAll(
+        '@anthropic-ai/claude-agent-sdk',
+        pathToFileURL(createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk')).href
+      )
+      const { default: createWorker } = await import('../../runtime/claudeCode/relocationWorker?nodeWorker')
+      const keys = (await runForkWorker(
+        createWorker({ workerData: { oldCwd: workspace.oldPath, newCwd: workspace.newPath } }),
+        new AbortController().signal
+      )) as { oldKey: string; newKey: string }
+      const nativeFile = await writeHistory(runtime, workspace.id, nativeId, keys.oldKey)
+      const destinationProject = path.join(root, '.claude', 'projects', keys.newKey)
       const nativeContents = await readFile(nativeFile, 'utf8')
-      const checkpoint =
-        runtime === 'pi'
-          ? { runtime, runtimeSessionId: nativeId, leafId: leafId! }
-          : {
-              runtime,
-              runtimeSessionId: nativeId,
-              messageUuid: 'boundary',
-              configDir: path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude')
-            }
+      const checkpoint = {
+        runtime,
+        runtimeSessionId: nativeId,
+        messageUuid: boundary,
+        configDir: path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude')
+      }
       const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: workspace.sessionId,
         runtimeKind: runtime,
@@ -447,7 +408,7 @@ describe('system workspace relocation', () => {
   ])(
     'relocates interrupted archived storage: $phase (copy: $copy, empty: $empty, fault: $fault)',
     async ({ phase, copy, empty, fault }) => {
-      const workspace = await createWorkspace('pi')
+      const workspace = await createWorkspace('pi-durable')
       dbh.db
         .update(agentWorkspaceTable)
         .set({ path: workspace.newPath })
@@ -459,10 +420,10 @@ describe('system workspace relocation', () => {
         .where(eq(agentSessionTable.id, workspace.sessionId))
         .run()
       const nativeId = randomUUID()
-      await writeHistory('pi', workspace.id, nativeId)
       const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: workspace.sessionId,
-        runtimeKind: 'pi',
+        runtimeKind: 'pi-durable',
+        durableStoreId: allocateDurableBackendTx(dbh.db).id,
         nativeThreadId: nativeId,
         status: 'active'
       })
@@ -586,12 +547,12 @@ describe('system workspace relocation', () => {
   it.each(['missing', 'corrupt', 'linked', 'hardlinked'] as const)(
     'retains the old path when archived workspace storage is %s',
     async (scenario) => {
-      const workspace = await createWorkspace('pi')
+      const workspace = await createWorkspace('pi-durable')
       const nativeId = randomUUID()
-      const nativeFile = await writeHistory('pi', workspace.id, nativeId)
       const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: workspace.sessionId,
-        runtimeKind: 'pi',
+        runtimeKind: 'pi-durable',
+        durableStoreId: allocateDurableBackendTx(dbh.db).id,
         nativeThreadId: nativeId,
         status: 'active'
       })
@@ -616,12 +577,10 @@ describe('system workspace relocation', () => {
         await symlink(outside, date, process.platform === 'win32' ? 'junction' : 'dir')
       }
       const contents = scenario === 'missing' ? undefined : await readFile(archive)
-      const nativeContents = await readFile(nativeFile)
 
       expect(await relocateSystemWorkspaces()).toEqual(new Set([workspace.sessionId]))
       expect(workspacePath(workspace.id)).toBe(workspace.oldPath)
       await expect(readdir(workspace.newPath)).rejects.toMatchObject({ code: 'ENOENT' })
-      expect(await readFile(nativeFile)).toEqual(nativeContents)
       if (contents) expect(await readFile(archive)).toEqual(contents)
       else await expect(readFile(archive)).rejects.toMatchObject({ code: 'ENOENT' })
     }
@@ -911,52 +870,28 @@ describe('system workspace relocation', () => {
     }
   )
 
-  it.each(
-    (['claude-code', 'pi'] as const).flatMap((runtime) =>
-      (
-        ['complete', 'tail', 'terminated-tail', 'middle', 'missing-checkpoint', 'wrong-identity', 'no-records'] as const
-      ).map((scenario) => ({ runtime, scenario }))
-    )
-  )('validates recoverable $runtime JSONL history: $scenario', async ({ runtime, scenario }) => {
+  it.each([
+    'complete',
+    'tail',
+    'terminated-tail',
+    'middle',
+    'missing-checkpoint',
+    'wrong-identity',
+    'no-records'
+  ] as const)('validates recoverable claude-code JSONL history: %s', async (scenario) => {
+    const runtime = 'claude-code' as const
     const workspace = await createWorkspace(runtime)
-    let nativeId: string = randomUUID()
-    let boundary: string = 'boundary'
-    let file: string
-    if (runtime === 'pi') {
-      const { SessionManager } = await loadPiSdk()
-      const manager = SessionManager.create(workspace.oldPath, path.join(root, '.pi', 'sessions'))
-      manager.appendMessage({ role: 'user', content: 'Save output', timestamp: 1 })
-      boundary = manager.appendMessage({
-        role: 'assistant',
-        content: [{ type: 'text', text: 'Output saved' }],
-        api: 'openai-completions',
-        provider: 'fixture',
-        model: 'fixture',
-        usage: {
-          input: 1,
-          output: 1,
-          cacheRead: 0,
-          cacheWrite: 0,
-          totalTokens: 2,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
-        },
-        stopReason: 'stop',
-        timestamp: 2
-      })
-      nativeId = manager.getSessionId()
-      file = manager.getSessionFile()!
-    } else file = await writeHistory(runtime, workspace.id, nativeId)
+    const nativeId = randomUUID()
+    const boundary = 'boundary'
+    const file = await writeHistory(runtime, workspace.id, nativeId)
     let contents = await readFile(file, 'utf8')
     const requiredBoundary = scenario === 'missing-checkpoint' ? 'unsaved-boundary' : boundary
-    const checkpoint =
-      runtime === 'pi'
-        ? { runtime, runtimeSessionId: nativeId, leafId: requiredBoundary }
-        : {
-            runtime,
-            runtimeSessionId: nativeId,
-            messageUuid: requiredBoundary,
-            configDir: path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude')
-          }
+    const checkpoint = {
+      runtime,
+      runtimeSessionId: nativeId,
+      messageUuid: requiredBoundary,
+      configDir: path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude')
+    }
     const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
       sessionId: workspace.sessionId,
       runtimeKind: runtime,
@@ -979,123 +914,97 @@ describe('system workspace relocation', () => {
     const blocked = ['missing-checkpoint', 'wrong-identity', 'no-records'].includes(scenario)
     expect(await relocateSystemWorkspaces()).toEqual(new Set(blocked ? [workspace.sessionId] : []))
     expect(workspacePath(workspace.id)).toBe(blocked ? workspace.oldPath : workspace.newPath)
-    const relocated =
-      runtime === 'pi' || blocked
-        ? file
-        : path.join(root, '.claude', 'projects', `new-${workspace.id}`, `${nativeId}.jsonl`)
+    const relocated = blocked
+      ? file
+      : path.join(root, '.claude', 'projects', `new-${workspace.id}`, `${nativeId}.jsonl`)
     expect(await readFile(relocated, 'utf8')).toBe(contents)
     expect(agentSessionMessageService.getLastRuntimeResumeToken(workspace.sessionId)).toBe(nativeId)
     if (!blocked) {
-      if (runtime === 'pi') {
-        const { SessionManager } = await loadPiSdk()
-        expect(SessionManager.open(relocated).getLeafId()).toBe(boundary)
-      } else {
-        vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(root, '.claude'))
-        try {
-          const { getSessionMessages, forkSession } = await import('@anthropic-ai/claude-agent-sdk')
-          expect((await getSessionMessages(nativeId)).some((message) => message.uuid === boundary)).toBe(true)
-          expect((await forkSession(nativeId, { upToMessageId: boundary })).sessionId).not.toBe(nativeId)
-        } finally {
-          vi.unstubAllEnvs()
-        }
+      vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(root, '.claude'))
+      try {
+        const { getSessionMessages, forkSession } = await import('@anthropic-ai/claude-agent-sdk')
+        expect((await getSessionMessages(nativeId)).some((message) => message.uuid === boundary)).toBe(true)
+        expect((await forkSession(nativeId, { upToMessageId: boundary })).sessionId).not.toBe(nativeId)
+      } finally {
+        vi.unstubAllEnvs()
       }
     }
   })
 
-  it.each(['claude-code', 'pi'] as const)(
-    'relocates an edited %s conversation using its materialized history',
-    async (runtime) => {
-      const workspace = await createWorkspace(runtime)
-      const actualId = randomUUID()
-      const assistantId = randomUUID()
-      const initializationId = randomUUID()
-      const userMessageId = randomUUID()
-      const initializationMessageId = randomUUID()
-      const checkpoint =
-        runtime === 'claude-code'
-          ? {
-              runtime,
-              runtimeSessionId: actualId,
-              messageUuid: 'boundary',
-              configDir: path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude')
-            }
-          : { runtime, runtimeSessionId: actualId, leafId: 'boundary' }
-      const actualCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
-        sessionId: workspace.sessionId,
-        runtimeKind: runtime,
-        nativeThreadId: actualId,
-        status: 'active'
-      })
-      const initCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
-        sessionId: workspace.sessionId,
-        runtimeKind: runtime,
-        nativeThreadId: initializationId,
-        status: 'pending'
-      })
-      insertAgentSessionMessages(dbh.db, [
-        {
-          parentId: seedSessionRoot(dbh.db, workspace.sessionId),
-          sessionId: workspace.sessionId,
-          id: userMessageId,
-          role: 'user',
-          status: 'success',
-          data: { nativeSessionId: randomUUID(), parts: [] } as unknown as Record<string, unknown> as unknown as Record<
-            string,
-            unknown
-          >,
-          createdAt: 1
-        },
-        {
-          parentId: seedSessionRoot(dbh.db, workspace.sessionId),
-          sessionId: workspace.sessionId,
-          id: assistantId,
-          role: 'assistant',
-          status: 'success',
-          contextId: actualCtx.id,
-          data: { runtimeAnchor: { checkpoint }, parts: [] } as unknown as Record<string, unknown>,
-          createdAt: 2
-        },
-        {
-          parentId: seedSessionRoot(dbh.db, workspace.sessionId),
-          sessionId: workspace.sessionId,
-          id: initializationMessageId,
-          role: 'user',
-          status: 'success',
-          contextId: initCtx.id,
-          data: { nativeSessionId: initializationId, parts: [] } as unknown as Record<string, unknown>,
-          createdAt: 3
-        }
-      ])
-      linkSessionMessageChain(dbh.db, workspace.sessionId, [userMessageId, assistantId, initializationMessageId])
-      const file = await writeHistory(runtime, workspace.id, actualId)
-      if (runtime === 'pi')
-        await writeFile(
-          file,
-          (await readFile(file, 'utf8')) +
-            JSON.stringify({
-              type: 'message',
-              id: 'boundary',
-              parentId: null,
-              message: { role: 'user', content: 'saved' }
-            }) +
-            '\n'
-        )
-      const contents = await readFile(file, 'utf8')
-
-      expect(await relocateSystemWorkspaces()).toEqual(new Set())
-      expect(workspacePath(workspace.id)).toBe(workspace.newPath)
-      expect(agentSessionMessageService.getLastRuntimeResumeToken(workspace.sessionId, assistantId)).toBe(actualId)
-      expect(agentSessionMessageService.getNativeSessionId(workspace.sessionId)).toBe(initializationId)
-      const relocated =
-        runtime === 'claude-code'
-          ? path.join(root, '.claude', 'projects', `new-${workspace.id}`, `${actualId}.jsonl`)
-          : file
-      expect(await readFile(relocated, 'utf8')).toBe(contents)
-    }
-  )
-
-  it.each(['claude-code', 'pi'] as const)('allows an unmaterialized %s initialization marker', async (runtime) => {
+  it('relocates an edited claude-code conversation using its materialized history', async () => {
+    const runtime = 'claude-code' as const
     const workspace = await createWorkspace(runtime)
+    const actualId = randomUUID()
+    const assistantId = randomUUID()
+    const initializationId = randomUUID()
+    const userMessageId = randomUUID()
+    const initializationMessageId = randomUUID()
+    const checkpoint = {
+      runtime,
+      runtimeSessionId: actualId,
+      messageUuid: 'boundary',
+      configDir: path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude')
+    }
+    const actualCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: workspace.sessionId,
+      runtimeKind: runtime,
+      nativeThreadId: actualId,
+      status: 'active'
+    })
+    const initCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: workspace.sessionId,
+      runtimeKind: runtime,
+      nativeThreadId: initializationId,
+      status: 'pending'
+    })
+    insertAgentSessionMessages(dbh.db, [
+      {
+        parentId: seedSessionRoot(dbh.db, workspace.sessionId),
+        sessionId: workspace.sessionId,
+        id: userMessageId,
+        role: 'user',
+        status: 'success',
+        data: { nativeSessionId: randomUUID(), parts: [] } as unknown as Record<string, unknown> as unknown as Record<
+          string,
+          unknown
+        >,
+        createdAt: 1
+      },
+      {
+        parentId: seedSessionRoot(dbh.db, workspace.sessionId),
+        sessionId: workspace.sessionId,
+        id: assistantId,
+        role: 'assistant',
+        status: 'success',
+        contextId: actualCtx.id,
+        data: { runtimeAnchor: { checkpoint }, parts: [] } as unknown as Record<string, unknown>,
+        createdAt: 2
+      },
+      {
+        parentId: seedSessionRoot(dbh.db, workspace.sessionId),
+        sessionId: workspace.sessionId,
+        id: initializationMessageId,
+        role: 'user',
+        status: 'success',
+        contextId: initCtx.id,
+        data: { nativeSessionId: initializationId, parts: [] } as unknown as Record<string, unknown>,
+        createdAt: 3
+      }
+    ])
+    linkSessionMessageChain(dbh.db, workspace.sessionId, [userMessageId, assistantId, initializationMessageId])
+    const file = await writeHistory(runtime, workspace.id, actualId)
+    const contents = await readFile(file, 'utf8')
+
+    expect(await relocateSystemWorkspaces()).toEqual(new Set())
+    expect(workspacePath(workspace.id)).toBe(workspace.newPath)
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(workspace.sessionId, assistantId)).toBe(actualId)
+    expect(agentSessionMessageService.getNativeSessionId(workspace.sessionId)).toBe(initializationId)
+    const relocated = path.join(root, '.claude', 'projects', `new-${workspace.id}`, `${actualId}.jsonl`)
+    expect(await readFile(relocated, 'utf8')).toBe(contents)
+  })
+
+  it('allows an unmaterialized claude-code initialization marker', async () => {
+    const workspace = await createWorkspace('claude-code')
     insertAgentSessionMessages(dbh.db, {
       parentId: seedSessionRoot(dbh.db, workspace.sessionId),
       sessionId: workspace.sessionId,
@@ -1108,164 +1017,8 @@ describe('system workspace relocation', () => {
     expect(workspacePath(workspace.id)).toBe(workspace.newPath)
   })
 
-  it.each(['token', 'checkpoint'] as const)(
-    'relocates retired DSH history with a %s before Pi recovery',
-    async (evidence) => {
-      const workspace = await createWorkspace('dsh')
-      const oldToken = randomUUID()
-      const messageId = randomUUID()
-      const dshCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
-        sessionId: workspace.sessionId,
-        runtimeKind: 'pi',
-        nativeThreadId: oldToken,
-        status: 'active'
-      })
-      insertAgentSessionMessages(dbh.db, {
-        id: messageId,
-        parentId: seedSessionRoot(dbh.db, workspace.sessionId),
-        sessionId: workspace.sessionId,
-        role: 'assistant',
-        status: 'success',
-        contextId: dshCtx.id,
-        data: {
-          parts: [{ type: 'text', text: 'Preserved DSH answer' }],
-          ...(evidence === 'checkpoint'
-            ? { runtimeAnchor: { checkpoint: { runtime: 'dsh', runtimeSessionId: oldToken, boundary: 1 } } }
-            : {})
-        } as unknown as Record<string, unknown>
-      })
-      linkSessionMessageChain(dbh.db, workspace.sessionId, [messageId])
-      queueRetiredAgentRuntimeMigration(dbh.db)
-
-      expect(await relocateSystemWorkspaces()).toEqual(new Set())
-      expect(workspacePath(workspace.id)).toBe(workspace.newPath)
-      expect(agentSessionMessageService.getLastRuntimeResumeToken(workspace.sessionId)).toBe(oldToken)
-
-      await migrateRetiredSessionHistories()
-
-      const token = agentSessionMessageService.getLastRuntimeResumeToken(workspace.sessionId)
-      expect(token).toBeTruthy()
-      expect(token).not.toBe(oldToken)
-      const file = resolveResumeTokenSessionFile(token!, path.join(root, '.pi', 'sessions'))
-      expect(file).toBeTruthy()
-      const contents = await readFile(file!, 'utf8')
-      expect(JSON.parse(contents.split('\n')[0])).toMatchObject({ type: 'session', id: token, cwd: workspace.newPath })
-      expect(contents).toContain('Preserved DSH answer')
-      expect(await relocateSystemWorkspaces()).toEqual(new Set())
-    }
-  )
-
-  it('relocates an initial Pi session after empty compaction fails without flushing history', async () => {
-    const workspace = await createWorkspace('pi')
-    const pi = await loadPiSdk()
-    const { InMemoryCredentialStore } = await loadPiAi()
-    const sessionDir = path.join(root, '.pi', 'sessions')
-    const manager = pi.SessionManager.create(workspace.oldPath, sessionDir, { id: workspace.sessionId })
-    const settingsManager = pi.SettingsManager.inMemory()
-    const resourceLoader = new pi.DefaultResourceLoader({
-      cwd: workspace.newPath,
-      agentDir: path.join(temporaryRoot, 'pi-agent'),
-      settingsManager,
-      noExtensions: true,
-      noSkills: true,
-      noPromptTemplates: true,
-      noThemes: true,
-      noContextFiles: true
-    })
-    await resourceLoader.reload()
-    const modelRuntime = await pi.ModelRuntime.create({
-      credentials: new InMemoryCredentialStore(),
-      modelsPath: null,
-      refreshOnCreate: false
-    })
-    const { session } = await pi.createAgentSession({
-      cwd: workspace.newPath,
-      sessionManager: manager,
-      settingsManager,
-      resourceLoader,
-      modelRuntime,
-      model: modelRuntime.getModels()[0],
-      tools: []
-    })
-    try {
-      agentSessionMessageService.saveMessage({
-        sessionId: workspace.sessionId,
-        message: {
-          id: randomUUID(),
-          role: 'user',
-          status: 'success',
-          data: { parts: [{ type: 'text', text: '/compact' }] }
-        }
-      })
-      await expect(session.compact()).rejects.toThrow('Nothing to compact')
-      const token = session.sessionId
-      await new AgentSessionMessageBackend({
-        sessionId: workspace.sessionId,
-        assistantMessageId: randomUUID(),
-        runtimeResumeToken: token
-      }).persistAssistant({ status: 'error', finalMessage: undefined })
-      const messages = dbh.db.select().from(agentSessionMessageTable).all()
-      expect(resolveResumeTokenSessionFile(token, sessionDir)).toBeNull()
-
-      expect(await relocateSystemWorkspaces()).toEqual(new Set())
-      expect(workspacePath(workspace.id)).toBe(workspace.newPath)
-      expect(dbh.db.select().from(agentSessionMessageTable).all()).toEqual(messages)
-      expect(await relocateSystemWorkspaces()).toEqual(new Set())
-      expect(pi.SessionManager.create(workspace.newPath, sessionDir, { id: token }).getSessionId()).toBe(token)
-    } finally {
-      session.dispose()
-    }
-  })
-
-  it.each(['prompt', 'success', 'checkpoint', 'edited', 'foreign-token'] as const)(
-    'still blocks missing Pi history with materialization evidence: %s',
-    async (evidence) => {
-      const workspace = await createWorkspace('pi')
-      const token = evidence === 'foreign-token' ? randomUUID() : workspace.sessionId
-      const userId = randomUUID()
-      agentSessionMessageService.saveMessage({
-        sessionId: workspace.sessionId,
-        message: {
-          id: userId,
-          role: 'user',
-          status: 'success',
-          data: { parts: [{ type: 'text', text: evidence === 'prompt' ? 'Hello' : '/compact' }] }
-        }
-      })
-      const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
-        sessionId: workspace.sessionId,
-        runtimeKind: 'pi',
-        nativeThreadId: token,
-        status: 'active'
-      })
-      if (evidence === 'edited')
-        agentSessionMessageService.stampMessageContextTx(dbh.db, workspace.sessionId, [userId], ctx.id)
-      agentSessionMessageService.saveMessage({
-        sessionId: workspace.sessionId,
-        contextId: ctx.id,
-        ...(evidence === 'checkpoint'
-          ? { runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: token, leafId: 'saved-leaf' } } }
-          : {}),
-        message: {
-          id: randomUUID(),
-          role: 'assistant',
-          status: evidence === 'success' ? 'success' : 'error',
-          data: { parts: [] }
-        }
-      })
-
-      expect(await relocateSystemWorkspaces()).toEqual(new Set([workspace.sessionId]))
-      expect(workspacePath(workspace.id)).toBe(workspace.oldPath)
-      expect(agentSessionMessageService.getLastRuntimeResumeToken(workspace.sessionId)).toBe(token)
-    }
-  )
-
-  it.each([
-    ['claude-code', 'token'],
-    ['claude-code', 'checkpoint'],
-    ['pi', 'token'],
-    ['pi', 'checkpoint']
-  ] as const)('blocks missing %s history required by a %s', async (runtime, evidence) => {
+  it.each(['token', 'checkpoint'] as const)('blocks missing claude-code history required by a %s', async (evidence) => {
+    const runtime = 'claude-code' as const
     const workspace = await createWorkspace(runtime)
     const id = randomUUID()
     const messageId = randomUUID()

@@ -21,7 +21,6 @@ import { hydrateStoredToolPart } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@main/ai/runtime/fork'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
@@ -250,10 +249,6 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
   ): PersistedAssistant<'agents-db'> {
     const save = (runtimeAnchor?: RuntimeForkAnchor) => {
       const contextId = this.opts.contextId?.()
-      const nativeContext =
-        runtimeResumeToken && runtimeAnchor?.checkpoint.runtime === 'pi'
-          ? preparePiBranch(this.opts.sessionId, messageId, runtimeResumeToken)
-          : undefined
       return agentSessionMessageService.saveMessage(
         {
           sessionId: this.opts.sessionId,
@@ -261,7 +256,6 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
           localSessionCost: this.opts.localSessionCost?.(),
           localTurnUsage: this.opts.localTurnUsage?.(),
           ...(contextId ? { contextId } : {}),
-          ...(runtimeAnchor && nativeContext ? { nativeContextId: nativeContext.id } : {}),
           ...(runtimeResumeToken ? { nativeThreadId: runtimeResumeToken } : {}),
           ...(runtimeStats ? { runtimeStats } : {}),
           partBody,
