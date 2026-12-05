@@ -985,30 +985,82 @@ export function useChatVirtualizerRuntime<T>({
 
   // ---- selection-survival keepMounted --------------------------------
 
-  const [selectionIndex, setSelectionIndex] = useState<number | null>(null)
+  const [selectionKeys, setSelectionKeys] = useState<readonly string[] | null>(null)
+  const [selectionCoversAll, setSelectionCoversAll] = useState(false)
 
   useEffect(() => {
     const handler = (): void => {
       const sel = typeof document !== 'undefined' ? document.getSelection() : null
-      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
-        setSelectionIndex(null)
-        return
-      }
-      const anchorNode = sel.anchorNode
-      if (!anchorNode) {
-        setSelectionIndex(null)
-        return
-      }
-      const baseEl = anchorNode instanceof Element ? anchorNode : anchorNode.parentElement
-      const indexed = baseEl?.closest('[data-message-index]')
       const scroller = scrollerRef.current
-      const ownerScroller = indexed?.closest('[data-message-virtual-list-scroller]')
-      if (!indexed || !scroller || ownerScroller !== scroller) {
-        setSelectionIndex(null)
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !scroller) {
+        setSelectionKeys(null)
+        setSelectionCoversAll(false)
         return
       }
-      const idx = Number(indexed.getAttribute('data-message-index'))
-      setSelectionIndex(Number.isInteger(idx) ? idx : null)
+      const getKeyForNode = (node: Node | null): string | null => {
+        if (!node) return null
+        const baseEl = node instanceof Element ? node : ((node as ChildNode).parentElement ?? null)
+        if (!baseEl) return null
+        const indexed = baseEl.closest?.('[data-message-key]')
+        if (!indexed) return null
+        if (indexed.closest?.('[data-message-virtual-list-scroller]') !== scroller) return null
+        return indexed.getAttribute('data-message-key')
+      }
+      const endpointKeys: string[] = []
+      let encompassesScroller = false
+      for (let i = 0; i < sel.rangeCount; i++) {
+        const range = sel.getRangeAt(i)
+        const startKey = getKeyForNode(range.startContainer)
+        const endKey = getKeyForNode(range.endContainer)
+        if (startKey && endKey) {
+          // Both endpoints inside this list: retaining the full span keeps
+          // intermediate groups mounted so Copy/Quote see the live DOM range.
+          // This matters once the pixel buffer (400px) is smaller than the
+          // old 2400px overscan window — see #18356 / PR #25866.
+          endpointKeys.push(startKey, endKey)
+        } else if (startKey || endKey) {
+          // One endpoint inside, the other outside (e.g. extending into the
+          // composer or a header). Range start is always before range end in
+          // document order, so the missing side tells us which edge the
+          // selection runs through — retain to that edge.
+          const missingIsAfter = Boolean(startKey)
+          const presentKey = (startKey ?? endKey) as string
+          endpointKeys.push(presentKey)
+          const list = itemsRef.current
+          if (list.length > 0) {
+            const edgeIndex = missingIsAfter ? list.length - 1 : 0
+            endpointKeys.push(getItemKeyRef.current(list[edgeIndex], edgeIndex))
+          }
+        } else {
+          // Neither endpoint inside this list. Only a range that starts
+          // before the scroller and ends after it (e.g. select-all) still
+          // intersects every group; padding-only selections must not pin all.
+          try {
+            const startsBefore =
+              (scroller.compareDocumentPosition(range.startContainer) & Node.DOCUMENT_POSITION_PRECEDING) !== 0
+            const endsAfter =
+              (scroller.compareDocumentPosition(range.endContainer) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+            if (startsBefore && endsAfter) encompassesScroller = true
+          } catch {
+            // jsdom or detached nodes: fall through and clear below.
+          }
+        }
+      }
+      if (endpointKeys.length === 0) {
+        // No endpoint inside this list. A range that starts before and ends
+        // after the scroller (e.g. select-all) still intersects every group,
+        // so retain all until the selection clears.
+        if (encompassesScroller) {
+          setSelectionKeys(null)
+          setSelectionCoversAll(true)
+        } else {
+          setSelectionKeys(null)
+          setSelectionCoversAll(false)
+        }
+        return
+      }
+      setSelectionCoversAll(false)
+      setSelectionKeys([...new Set(endpointKeys)])
     }
     document.addEventListener('selectionchange', handler)
     return () => document.removeEventListener('selectionchange', handler)
@@ -1016,13 +1068,24 @@ export function useChatVirtualizerRuntime<T>({
 
   const keepMounted = useMemo<readonly number[]>(() => {
     const indices = new Set<number>()
-    if (selectionIndex != null) indices.add(selectionIndex)
+    if (selectionCoversAll) {
+      for (let index = 0; index < items.length; index++) indices.add(index)
+    } else if (selectionKeys) {
+      const resolved = selectionKeys
+        .map((key) => items.findIndex((item, itemIndex) => getItemKey(item, itemIndex) === key))
+        .filter((index) => index >= 0)
+      if (resolved.length > 0) {
+        const min = Math.min(...resolved)
+        const max = Math.max(...resolved)
+        for (let index = min; index <= max; index++) indices.add(index)
+      }
+    }
     for (const key of keepMountedKeys) {
       const index = items.findIndex((item, itemIndex) => getItemKey(item, itemIndex) === key)
       if (index >= 0) indices.add(index)
     }
     return [...indices].filter((index) => Number.isInteger(index) && index >= 0 && index < items.length)
-  }, [getItemKey, items, keepMountedKeys, selectionIndex])
+  }, [getItemKey, items, keepMountedKeys, selectionCoversAll, selectionKeys])
 
   // ---- imperative API -------------------------------------------------
 
