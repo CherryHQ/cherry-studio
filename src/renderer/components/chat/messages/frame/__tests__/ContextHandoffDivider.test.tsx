@@ -62,6 +62,7 @@ describe('ContextHandoffDivider', () => {
     expect(separator).toHaveTextContent('Researcher')
     expect(separator).toHaveTextContent('🔬')
     expect(separator.querySelector('[data-slot="cli-icon"] svg')).toBeInTheDocument()
+    expect(separator.querySelectorAll('[data-handoff-avatar-veil="true"]')).toHaveLength(2)
 
     await user.hover(screen.getByText('Claude Code'))
     expect(await screen.findByRole('tooltip')).toHaveTextContent(i18n.t('agent.session.handoff.pending_tooltip.full'))

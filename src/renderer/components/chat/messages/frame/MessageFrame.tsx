@@ -203,11 +203,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         onKeyDown={handleStartNewContextKeyDown}
         role="button"
         tabIndex={canStartNewContext ? 0 : -1}>
-        <div className="mx-5 my-4 flex items-center gap-2 text-sm text-foreground-tertiary">
-          <hr className="flex-1 border-dashed border-border" />
+        <MessageTimelineMarker
+          role="presentation"
+          className={cn(
+            'mx-5 my-3',
+            canStartNewContext && 'transition-colors duration-150 ease-out hover:text-muted-foreground'
+          )}>
           <span>{t('chat.message.new.context')}</span>
-          <hr className="flex-1 border-dashed border-border" />
-        </div>
+        </MessageTimelineMarker>
       </div>
     )
   }

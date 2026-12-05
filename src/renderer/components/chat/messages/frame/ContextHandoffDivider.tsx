@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Bot } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, Bot } from 'lucide-react'
 import { memo, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -9,6 +9,8 @@ import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 import { toFileUrl } from '@shared/utils/file'
+
+import MessageTimelineMarker from '../blocks/MessageTimelineMarker'
 
 export interface ContextHandoffAgentInfo {
   id?: string
@@ -49,7 +51,13 @@ function useResolvedAvatarUrl(avatarFileId: string | undefined, skip: boolean): 
   return avatarFileId && !skip && resolved?.fileId === avatarFileId ? resolved.url : undefined
 }
 
-function HandoffAgentBadge({ agent }: { agent: ContextHandoffAgentInfo }) {
+function HandoffAgentBadge({
+  agent,
+  state
+}: {
+  agent: ContextHandoffAgentInfo
+  state: ContextHandoffDividerProps['state']
+}) {
   const { agent: liveAgent } = useAgent(agent.id ?? null)
   const avatarFileUrl = useResolvedAvatarUrl(agent.avatarFileId, Boolean(liveAgent?.avatarSrc))
   const effectiveType = agent.type ?? liveAgent?.type
@@ -58,33 +66,43 @@ function HandoffAgentBadge({ agent }: { agent: ContextHandoffAgentInfo }) {
 
   let icon: React.ReactNode
   if (effectiveType === 'local') {
-    icon = <LocalAgentIcon presetId={liveAgent?.localRuntime?.presetId} size={16} className="shrink-0" />
+    icon = <LocalAgentIcon presetId={liveAgent?.localRuntime?.presetId} size={14} className="shrink-0" />
   } else if (resolvedAvatarSrc) {
     icon = (
       <AssistantAvatarImage
         src={resolvedAvatarSrc}
         alt=""
-        size={16}
-        className="size-4 shrink-0 rounded-full object-cover"
+        size={14}
+        className="size-3.5 shrink-0 rounded-full object-cover outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
         fallback={
           resolvedEmoji ? (
-            <EmojiIcon emoji={resolvedEmoji} size={16} className="shrink-0" />
+            <EmojiIcon emoji={resolvedEmoji} size={14} className="shrink-0" />
           ) : (
-            <Bot aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            <Bot aria-hidden="true" strokeWidth={1.5} className="size-3 shrink-0" />
           )
         }
       />
     )
   } else if (resolvedEmoji) {
-    icon = <EmojiIcon emoji={resolvedEmoji} size={16} className="shrink-0" />
+    icon = <EmojiIcon emoji={resolvedEmoji} size={14} className="shrink-0" />
   } else {
-    icon = <Bot aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+    icon = <Bot aria-hidden="true" strokeWidth={1.5} className="size-3 shrink-0" />
   }
 
   return (
     <span className="inline-flex min-w-0 items-center gap-1">
-      {icon}
-      <span className="max-w-36 truncate font-medium text-foreground">{agent.name}</span>
+      <span className="relative inline-flex size-3.5 shrink-0 items-center justify-center">
+        {icon}
+        <span
+          aria-hidden="true"
+          data-handoff-avatar-veil="true"
+          className={cn(
+            'pointer-events-none absolute inset-0 rounded-full transition-opacity duration-150 ease-out group-hover/handoff:opacity-0 group-focus-visible/handoff:opacity-0',
+            state === 'committed' ? 'bg-background/50' : 'bg-background/35'
+          )}
+        />
+      </span>
+      <span className="max-w-36 truncate">{agent.name}</span>
     </span>
   )
 }
@@ -115,32 +133,32 @@ export const ContextHandoffDivider = memo(function ContextHandoffDivider({
           : t('agent.session.handoff.committed_tooltip.full')
 
   return (
-    <div
+    <MessageTimelineMarker
       data-ui="chat.handoff-divider"
       data-handoff-state={state}
       data-handoff-mode={mode}
-      className={cn('my-3 flex w-full items-center gap-2.5', className)}
-      role="separator"
-      aria-label={label}>
-      <div className="h-px flex-1 bg-border" aria-hidden="true" />
+      aria-label={label}
+      className={className}>
       <Tooltip content={tooltip} delay={300}>
         <span
           tabIndex={0}
-          className="inline-flex max-w-full min-w-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-          <ArrowLeftRight aria-hidden="true" className="size-3.5 shrink-0" />
+          className={cn(
+            'group/handoff inline-flex max-w-full min-w-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-xs font-normal transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+            state === 'committed'
+              ? 'text-foreground-tertiary hover:text-muted-foreground focus-visible:text-muted-foreground'
+              : 'text-muted-foreground hover:text-foreground focus-visible:text-foreground'
+          )}>
+          <ArrowLeftRight aria-hidden="true" strokeWidth={1.5} className="size-3 shrink-0" />
           <span className="shrink-0">{label}</span>
           {fromAgent && (
             <>
-              <HandoffAgentBadge agent={fromAgent} />
-              <span aria-hidden="true" className="shrink-0">
-                →
-              </span>
+              <HandoffAgentBadge agent={fromAgent} state={state} />
+              <ArrowRight aria-hidden="true" strokeWidth={1.5} className="size-3 shrink-0 rtl:-scale-x-100" />
             </>
           )}
-          <HandoffAgentBadge agent={toAgent} />
+          <HandoffAgentBadge agent={toAgent} state={state} />
         </span>
       </Tooltip>
-      <div className="h-px flex-1 bg-border" aria-hidden="true" />
-    </div>
+    </MessageTimelineMarker>
   )
 })
