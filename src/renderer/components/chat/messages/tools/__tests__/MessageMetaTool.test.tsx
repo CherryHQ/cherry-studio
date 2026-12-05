@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -47,7 +48,8 @@ afterAll(async () => {
 })
 
 describe('MessageMetaTool', () => {
-  it('keeps a lightweight copy action for completed tool payloads', async () => {
+  it('copies completed tool payloads from the keyboard', async () => {
+    const user = userEvent.setup()
     const copyText = vi.fn()
     mockActions.mockReturnValue({ copyText })
 
@@ -56,10 +58,14 @@ describe('MessageMetaTool', () => {
     const copyButton = screen.getByRole('button', { name: '复制' })
     const triggerButton = screen.getByRole('button', { name: /tool_search/ })
 
-    expect(copyButton.tagName).toBe('BUTTON')
+    expect(copyButton).not.toHaveClass('invisible')
     expect(triggerButton).not.toContainElement(copyButton)
 
-    fireEvent.click(copyButton)
+    await user.tab()
+    expect(triggerButton).toHaveFocus()
+    await user.tab()
+    expect(copyButton).toHaveFocus()
+    await user.keyboard(' ')
 
     await waitFor(() => {
       expect(copyText).toHaveBeenCalledWith(expect.stringContaining('"query": "browser"'), {
