@@ -154,7 +154,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
   const readUi = async () => {
     const codeView = page.locator('[data-ui~="code.view"]:visible').first()
     const [tabs, codeViewVisible, buttons, webviewCount] = await Promise.all([
-      page.locator('[data-ui~="app.tab-bar"] [role="button"]').evaluateAll((elements) =>
+      page.locator('[data-ui~="app.tab-bar"] button[data-tab-id]').evaluateAll((elements) =>
         elements.map((element) => ({
           ariaLabel: element.getAttribute('aria-label'),
           text: element.textContent?.trim(),
@@ -259,7 +259,11 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
       .toBe('running')
     lastAlert = undefined
     if (usesAgentServices) {
-      diagnostics.gatewayStatusBeforeOpenWebUi = await collect(gatewayStatus)
+      diagnostics.gatewayStatusBeforeOpenWebUi = await collect(() =>
+        page.evaluate(
+          async () => (await window.api.cache.getAllShared())['feature.openclaw.gateway_status']?.value ?? null
+        )
+      )
       diagnostics.webUiProbeSetup = await collect(async () => {
         webUiProbe = await page.evaluateHandle(() => {
           const startedAt = performance.now()
@@ -270,7 +274,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
           const observe = (saveSample = false) => {
             try {
               const tabs = Array.from(
-                document.querySelectorAll('[data-ui~="app.tab-bar"] [role="button"]'),
+                document.querySelectorAll('[data-ui~="app.tab-bar"] button[data-tab-id]'),
                 (element) => ({
                   title: element.getAttribute('aria-label') || element.textContent?.trim() || '',
                   dataActive: element.getAttribute('data-active')
@@ -341,12 +345,21 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
     diagnostics.returnToCode = 'before openCodeTool'
     if (!(await codeView.isVisible())) await openCodeTool(page, 'OpenClaw')
     diagnostics.returnToCode = await collect(readUi)
+    diagnostics.gatewayOwnedBeforeStop = await collect(() =>
+      page.evaluate(
+        async () => (await window.api.cache.getAllShared())['feature.openclaw.gateway_owned']?.value ?? null
+      )
+    )
     await codeView.getByRole('button', { name: usesAgentServices ? 'Stop service' : 'Stop', exact: true }).click()
     await expect.poll(gatewayStatus).toBe('stopped')
     await attachDiagnostics()
   } catch (error) {
     const [status, owned, ui, openWebUi] = await Promise.all([
-      collect(gatewayStatus),
+      collect(() =>
+        page.evaluate(
+          async () => (await window.api.cache.getAllShared())['feature.openclaw.gateway_status']?.value ?? null
+        )
+      ),
       collect(() =>
         page.evaluate(
           async () => (await window.api.cache.getAllShared())['feature.openclaw.gateway_owned']?.value ?? null
