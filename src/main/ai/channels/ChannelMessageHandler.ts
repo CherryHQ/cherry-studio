@@ -405,7 +405,12 @@ export class ChannelMessageHandler {
         await prepareAgentSessionWorkspaceDirectory(session)
       }
 
-      const userParts: CherryMessagePart[] = message.text ? [{ type: 'text', text: message.text }] : []
+      let text = message.text
+      if (adapter.channelType === 'qq' && message.chatId.startsWith('group:') && message.userId) {
+        const sender = { id: message.userId, name: message.userName || undefined }
+        text = [`QQ group sender: ${JSON.stringify(sender)}`, text].filter(Boolean).join('\n')
+      }
+      const userParts: CherryMessagePart[] = text ? [{ type: 'text', text }] : []
       if (message.images?.length && workDir) {
         userParts.push(...(await this.persistImages(message.images)))
       }

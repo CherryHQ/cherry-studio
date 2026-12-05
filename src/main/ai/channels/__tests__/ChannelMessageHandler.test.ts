@@ -219,6 +219,24 @@ describe('ChannelMessageHandler', () => {
     await rm(managedRoot, { recursive: true, force: true })
   })
 
+  it('distinguishes QQ group senders with the same display name and keeps private messages as plain text', async () => {
+    const adapter = createMockAdapter({ channelType: 'qq' })
+    for (const [chatId, userId] of [
+      ['group:g1', 'member-1'],
+      ['group:g1', 'member-2'],
+      ['c2c:member-1', 'member-1']
+    ]) {
+      simulateStream([{ type: 'text-delta', delta: 'Reply' }])
+      await handleIncomingAndFlush(adapter, { chatId, userId, userName: 'Alex', text: 'Hello' })
+    }
+
+    expect(mockStartAgentSessionRun.mock.calls.map(([input]) => input.userParts)).toEqual([
+      [{ type: 'text', text: 'QQ group sender: {"id":"member-1","name":"Alex"}\nHello' }],
+      [{ type: 'text', text: 'QQ group sender: {"id":"member-2","name":"Alex"}\nHello' }],
+      [{ type: 'text', text: 'Hello' }]
+    ])
+  })
+
   it('collectStreamResponse accumulates text across turns and sends via adapter', async () => {
     const adapter = createMockAdapter()
     const session = {
