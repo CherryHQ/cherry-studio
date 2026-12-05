@@ -17,7 +17,7 @@ import {
 } from '@cherrystudio/agent-runtime'
 
 import { conversationId } from './behavior/history'
-import { PI_RUN_LIMIT_MESSAGE } from './behavior/runBudget'
+import { isRunLimitRefusal, PI_RUN_LIMIT_MESSAGE, requestMeterDoc, type RunBudget } from './behavior/runBudget'
 
 export const childInputRoute = defineDocFamily({
   kind: 'cherry.child-input-route',
@@ -85,18 +85,35 @@ export async function readDurableInput(
   inputId: InputId,
   legacyId?: NativeInputId
 ): Promise<ProductInputState | undefined> {
+  const id = conversationId(thread.id)
   const lookup = await lookupSubmission(storage, thread, inputId, legacyId)
   if (!lookup?.record) return lookup?.dispatched ? { inputId, facts: ['dispatch-started'] } : undefined
   const { record } = lookup
   const answer = record.status === 'done' ? (await storage.entry(record.answer, BACKGROUND_CONTEXT))?.entry : undefined
-  return { ...submissionState(thread, record, answer), inputId }
+  let runLimitedHint: boolean | undefined
+  if (
+    record.status === 'unanswered' &&
+    !isRunLimitRefusal(typeof record.detail === 'string' ? record.detail : undefined)
+  ) {
+    const meterAddress = await storage.findDocument(
+      { scope: { kind: 'conversation', conversationId: id }, kind: requestMeterDoc.definition.kind },
+      'current',
+      BACKGROUND_CONTEXT
+    )
+    const meter = meterAddress && (await storage.document(meterAddress.id, 'current', BACKGROUND_CONTEXT))
+    // The refusal is persisted per run; attribute it only when this run's refusal is recorded.
+    const exhausted = (meter?.value as RunBudget | undefined)?.exhausted ?? {}
+    runLimitedHint = Object.values(exhausted).some(isRunLimitRefusal)
+  }
+  return { ...submissionState(thread, record, answer, inputId, runLimitedHint), inputId }
 }
 
 export function submissionState(
   thread: Thread,
   record: SubmissionRecord,
   entry?: EntryRecord,
-  inputId?: InputId
+  inputId?: InputId,
+  runLimitedHint?: boolean
 ): InputState {
   let terminal: Pick<InputState, 'outcome' | 'error'> = {}
   if (record.type === 'input' && record.status === 'done') {
@@ -106,7 +123,7 @@ export function submissionState(
       const reason = message.stopReason
       const completed = reason === 'stop' && !message.content.some((part) => part.type === 'toolCall')
       // The run budget's refusal reaches the model as a meter refusal (#23227).
-      const runLimited = message.errorMessage === `quota exceeded: ${PI_RUN_LIMIT_MESSAGE}`
+      const runLimited = isRunLimitRefusal(message.errorMessage)
       terminal = {
         outcome: completed
           ? 'completed'
@@ -133,6 +150,10 @@ export function submissionState(
       }
     }
   } else if (record.status === 'unanswered') {
+    const detail = typeof record.detail === 'string' ? record.detail : undefined
+    // A capped run settles as model_error; the detail carries the refusal, or the persisted run
+    // refusal does when the failure detail keeps the original overflow instead (#23227).
+    const runLimited = isRunLimitRefusal(detail) || (runLimitedHint ?? false)
     terminal = {
       outcome:
         record.reason === 'aborted'
@@ -142,8 +163,8 @@ export function submissionState(
             : 'unanswered',
       error: {
         operation: 'input',
-        code: record.reason,
-        message: typeof record.detail === 'string' ? record.detail : record.reason
+        code: runLimited ? 'run-limit' : record.reason,
+        message: runLimited ? PI_RUN_LIMIT_MESSAGE : (detail ?? record.reason)
       }
     }
   }

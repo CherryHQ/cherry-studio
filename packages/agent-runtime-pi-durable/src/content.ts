@@ -4,7 +4,7 @@ import type { EntryRecord, LiveState, ToolSlot } from '@earendil-works/pi-durabl
 
 import { immutable, projectNestedTool, snapshotToolPart, type RuntimeMessage } from '@cherrystudio/agent-runtime'
 
-import { PI_RUN_LIMIT_MESSAGE } from './behavior/runBudget'
+import { isRunLimitRefusal, PI_RUN_LIMIT_MESSAGE } from './behavior/runBudget'
 import { productInputId } from './inputLookup'
 
 type ToolPart = Extract<RuntimeMessage['parts'][number], { type: 'dynamic-tool' }>
@@ -97,14 +97,13 @@ export class ContentProjection {
       } else {
         if (responseIds && message.responseId) responseIds.set(message.responseId, id)
         if (message.stopReason === 'error')
-          metadata.error =
-            message.errorMessage === PI_RUN_LIMIT_MESSAGE
-              ? { operation: 'input', code: 'run-limit', message: PI_RUN_LIMIT_MESSAGE }
-              : {
-                  operation: 'input',
-                  code: 'model-error',
-                  message: message.errorMessage ?? 'Durable response ended: error'
-                }
+          metadata.error = isRunLimitRefusal(message.errorMessage)
+            ? { operation: 'input', code: 'run-limit', message: PI_RUN_LIMIT_MESSAGE }
+            : {
+                operation: 'input',
+                code: 'model-error',
+                message: message.errorMessage ?? 'Durable response ended: error'
+              }
       }
       this.append(message, id, metadata)
     }

@@ -52,7 +52,7 @@ import { type JsonValue, type InputId, type ThreadId } from '@cherrystudio/agent
 import { childInputRoute } from '../inputLookup'
 import { recoveryIndex, type DurableRecoveryWork } from '../recovery'
 import { conversationId, nativeSummaryUsage, pages, readFacts, threadId, type DurableFolds } from './history'
-import { admitToolCall, PI_RUN_LIMIT, PI_RUN_LIMIT_MESSAGE, refuseAdmission, type RunBudget } from './runBudget'
+import { admitToolCall, PI_RUN_LIMIT, PI_RUN_LIMIT_MESSAGE, releaseAdmission, requestMeterDoc } from './runBudget'
 
 export interface PiDurableBehaviorOptions {
   /** Shared with the runtime that owns the storage. */
@@ -87,15 +87,10 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
   const tools: ToolDefinition[] = []
   const jobs = new Map<JobKind, JobHandler>()
   const context = BACKGROUND_CONTEXT
-  const meterDoc = defineDoc({
-    kind: 'cherry.request-meter',
-    version: 1,
-    scope: 'conversation',
-    history: 'latest',
-    fork: 'initial',
-    checkpointWhen: () => false,
-    initial: (): { run: number; count: number; counts?: Record<string, number> } & RunBudget => ({ run: 0, count: 0 })
-  })
+  // The meter doc token lives in runBudget so inputLookup can read persisted refusals.
+  const meterDoc = requestMeterDoc as typeof requestMeterDoc & {
+    definition: (typeof requestMeterDoc)['definition']
+  }
   const hostMemo = defineDoc({
     kind: 'cherry.host-memo',
     version: 1,
@@ -121,7 +116,12 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       if (exhausted !== undefined) return { ok: false as const, text: exhausted }
       const lineage = record?.owner ? ('child' as const) : ('root' as const)
       // Ported from legacy pi (#23227): the root budget composes before installation policy; child policy is unchanged.
-      if (lineage === 'root' && requests >= PI_RUN_LIMIT) return { ok: false as const, text: PI_RUN_LIMIT_MESSAGE }
+      // The refusal is persisted against the run so projection can recover the limit reason (#23227).
+      if (lineage === 'root' && requests >= PI_RUN_LIMIT) {
+        count.exhausted ??= {}
+        count.exhausted[String(run)] ??= PI_RUN_LIMIT_MESSAGE
+        return { ok: false as const, text: PI_RUN_LIMIT_MESSAGE }
+      }
       const allowance = meter?.allow(thread, requests, lineage) ?? { ok: true as const }
       if (!allowance.ok) return allowance
       if (run) counts[String(run)] = requests + 1
@@ -812,43 +812,45 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
               run: String(live.run?.id ?? live.run?.taskId ?? 0)
             }
           }, context)
-          // Do not prompt once exhausted. The refusal marks the run so its next model request ends it.
+          const taskKey = String(api.taskId)
+          // Reserve the admission before any approval prompt: parallel calls cannot both reach gate.before
+          // for the last slot. The charge is keyed by the native task id so a crash replay does not double-charge.
           if (view.budgeted) {
             const refusal = await harness.commit(
-              async (tx) => refuseAdmission(await tx.doc(meterDoc, api.conversationId), view.run),
+              async (tx) => admitToolCall(await tx.doc(meterDoc, api.conversationId), view.run, taskKey),
               context
             )
             if (refusal !== undefined) return { block: refusal }
           }
-          if (!gate) {
-            if (view.budgeted) {
-              const refusal = await harness.commit(
-                async (tx) => admitToolCall(await tx.doc(meterDoc, api.conversationId), view.run),
+          if (!gate) return
+          let result
+          try {
+            result = await gate.before(
+              {
+                key: callKeyOf(taskKey),
+                thread: threadId(api.conversationId),
+                tool: call.name,
+                args: call.arguments,
+                nested: !!call.parent,
+                signal: callContext.abortSignal ?? new AbortController().signal
+              },
+              view,
+              gatePorts(api, callContext)
+            )
+          } catch (error) {
+            if (view.budgeted)
+              await harness.commit(
+                async (tx) => releaseAdmission(await tx.doc(meterDoc, api.conversationId), view.run, taskKey),
                 context
               )
-              if (refusal !== undefined) return { block: refusal }
-            }
-            return
+            throw error
           }
-          const result = await gate.before(
-            {
-              key: callKeyOf(String(api.taskId)),
-              thread: threadId(api.conversationId),
-              tool: call.name,
-              args: call.arguments,
-              nested: !!call.parent,
-              signal: callContext.abortSignal ?? new AbortController().signal
-            },
-            view,
-            gatePorts(api, callContext)
-          )
-          // Recheck after async approval: a concurrent batch can finish several approvals before any call executes.
-          if (result.block === undefined && view.budgeted) {
-            const refusal = await harness.commit(
-              async (tx) => admitToolCall(await tx.doc(meterDoc, api.conversationId), view.run),
+          // Policy denied after the reservation: release the slot so denied calls stay uncharged.
+          if (result.block !== undefined && view.budgeted) {
+            await harness.commit(
+              async (tx) => releaseAdmission(await tx.doc(meterDoc, api.conversationId), view.run, taskKey),
               context
             )
-            if (refusal !== undefined) return { block: refusal }
           }
           return {
             block: result.block,

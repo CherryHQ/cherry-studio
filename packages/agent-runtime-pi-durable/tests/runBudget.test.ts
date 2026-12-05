@@ -6,8 +6,15 @@ import type { ToolDefinition } from '@cherrystudio/agent-behavior'
 import type { Thread } from '@cherrystudio/agent-runtime'
 
 import { conversationId } from '../src/behavior/history'
-import { PI_RUN_LIMIT, PI_RUN_LIMIT_MESSAGE } from '../src/behavior/runBudget'
-import { submissionState } from '../src/inputLookup'
+import {
+  admitToolCall,
+  isRunLimitRefusal,
+  PI_RUN_LIMIT,
+  PI_RUN_LIMIT_MESSAGE,
+  releaseAdmission,
+  type RunBudget
+} from '../src/behavior/runBudget'
+import { readDurableInput, submissionState } from '../src/inputLookup'
 import { openDurableHarness } from './behaviorHarness'
 
 /**
@@ -169,6 +176,102 @@ it('settles a run-limit refusal as failed with the run-limit code', () => {
     model: [refused]
   } as unknown as EntryRecord
   const state = submissionState({ backendId: 'pi-durable', id: '1' } as unknown as Thread, record, entry)
+  expect(state).toMatchObject({
+    outcome: 'failed',
+    error: { operation: 'input', code: 'run-limit', message: PI_RUN_LIMIT_MESSAGE }
+  })
+})
+
+it('reserves the last admission before prompting, so a parallel call never prompts past the budget', async () => {
+  const execute = vi.fn(async () => ({ text: 'echo', isError: false }))
+  const before = vi.fn(async () => {
+    // Yield so a concurrently scheduled call could race the approval if admission were checked after it.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    return {}
+  })
+  const h = await openDurableHarness((ports) => {
+    ports.tools.register(tool(execute))
+    ports.toolGate.register({ before, after: async () => undefined })
+  })
+  const t = await h.harness.createThread()
+  // 19 calls settle first; the last two calls race for the final slot.
+  h.harness.script(t, [
+    { text: '', toolCalls: Array.from({ length: PI_RUN_LIMIT - 1 }, () => call) },
+    { text: '', toolCalls: [call, call] }
+  ])
+  await h.harness.sendUser(t, 'go')
+  await h.harness.settle()
+  expect(execute).toHaveBeenCalledTimes(PI_RUN_LIMIT)
+  // The losing call is refused before any prompt: gate.before never sees a 21st call.
+  expect(before).toHaveBeenCalledTimes(PI_RUN_LIMIT)
+  expect((await read(h, t)).live.runEnd?.outcome).toBe('error')
+  expect(h.errors).toEqual([])
+})
+
+it('keeps admission charges idempotent per native task and releases them on denial', () => {
+  const budget: RunBudget = {}
+  const run = '1'
+  for (let i = 0; i < PI_RUN_LIMIT - 1; i++) expect(admitToolCall(budget, run, `task-${i}`)).toBeUndefined()
+  // A crash replay of the same task does not consume the last slot.
+  expect(admitToolCall(budget, run, `task-${PI_RUN_LIMIT - 2}`)).toBeUndefined()
+  expect(budget.admissions?.[run]).toBe(PI_RUN_LIMIT - 1)
+  // Policy denied after the reservation: the slot opens again.
+  releaseAdmission(budget, run, 'task-5')
+  expect(budget.admissions?.[run]).toBe(PI_RUN_LIMIT - 2)
+  expect(budget.charged?.[run]).not.toContain('task-5')
+  expect(admitToolCall(budget, run, 'task-last')).toBeUndefined()
+  expect(admitToolCall(budget, run, 'task-replacement')).toBeUndefined()
+  expect(admitToolCall(budget, run, 'task-overflow')).toBe(PI_RUN_LIMIT_MESSAGE)
+})
+
+it('matches the run-limit refusal bare or with the quota prefix', () => {
+  expect(isRunLimitRefusal(PI_RUN_LIMIT_MESSAGE)).toBe(true)
+  expect(isRunLimitRefusal(`quota exceeded: ${PI_RUN_LIMIT_MESSAGE}`)).toBe(true)
+  expect(isRunLimitRefusal('quota exceeded: some other limit')).toBe(false)
+  expect(isRunLimitRefusal(undefined)).toBe(false)
+})
+
+it('settles an unanswered capped input as failed with the run-limit code', () => {
+  const record = {
+    id: 1,
+    conversationId: conversationId('1' as never),
+    type: 'input',
+    status: 'unanswered',
+    reason: 'model_error',
+    detail: `quota exceeded: ${PI_RUN_LIMIT_MESSAGE}`
+  } as SubmissionRecord
+  const state = submissionState({ backendId: 'pi-durable', id: '1' } as unknown as Thread, record)
+  expect(state).toMatchObject({
+    outcome: 'failed',
+    error: { operation: 'input', code: 'run-limit', message: PI_RUN_LIMIT_MESSAGE }
+  })
+})
+
+it('recovers the limit reason from the persisted run refusal when the failure detail keeps the overflow', async () => {
+  const record = {
+    id: 7,
+    conversationId: conversationId('1' as never),
+    type: 'input',
+    status: 'unanswered',
+    reason: 'model_error',
+    detail: 'Context overflow: prompt too large'
+  } as SubmissionRecord
+  const storage = {
+    conversation: async () => ({ owner: undefined }),
+    submissionByRequest: async () => record,
+    submission: async () => undefined,
+    entry: async () => undefined,
+    findDocument: async (query: { kind?: string }) => (query.kind === 'cherry.request-meter' ? { id: 99 } : undefined),
+    document: async () => ({
+      version: 1,
+      value: { run: 1, count: PI_RUN_LIMIT, exhausted: { '1': PI_RUN_LIMIT_MESSAGE } }
+    })
+  }
+  const state = await readDurableInput(
+    storage as never,
+    { backendId: 'pi-durable', id: '1' } as unknown as Thread,
+    'input-1' as never
+  )
   expect(state).toMatchObject({
     outcome: 'failed',
     error: { operation: 'input', code: 'run-limit', message: PI_RUN_LIMIT_MESSAGE }
