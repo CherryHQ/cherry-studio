@@ -5,7 +5,7 @@
  * shipped a macOS x64 build without `@img/sharp-darwin-x64`.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -428,6 +428,75 @@ describe('legacy electron-builder configs and header resolution', () => {
       expect(readFileSync(path.join(targetPkgDir, 'lib/libvips-cpp-8.18.7.dll'), 'utf8')).toBe('old-dll')
       expect(readFileSync(path.join(targetPkgDir, 'lib/sharp-win32-x64-0.35.5.node'), 'utf8')).toBe('old-node')
       expect(existsSync(path.join(targetPkgDir, 'lib/libvips-cpp.dll'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('compiles amalgamation compile overrides even when target package exports omit package.json', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'before-pack-compile-'))
+    try {
+      const targetPkgDir = path.join(root, 'node_modules/@aiany/sqlite-vec-darwin-arm64')
+      mkdirSync(targetPkgDir, { recursive: true })
+      writeFileSync(
+        path.join(targetPkgDir, 'package.json'),
+        JSON.stringify({
+          name: '@aiany/sqlite-vec-darwin-arm64',
+          version: '0.1.10-alpha.4.aiany.2',
+          exports: { './vec0.dylib': { default: './vec0.dylib' } }
+        })
+      )
+      writeFileSync(path.join(targetPkgDir, 'vec0.dylib'), 'modern-minos14-vec0')
+
+      const includePkgDir = path.join(root, 'node_modules/better-sqlite3')
+      mkdirSync(path.join(includePkgDir, 'deps/sqlite3'), { recursive: true })
+      writeFileSync(path.join(includePkgDir, 'package.json'), '{"name":"better-sqlite3","version":"13.0.3"}')
+      writeFileSync(path.join(includePkgDir, 'deps/sqlite3/sqlite3ext.h'), '/* sqlite3ext */')
+
+      const fixtureSrc = path.join(root, 'amalgamation-src')
+      mkdirSync(fixtureSrc, { recursive: true })
+      writeFileSync(path.join(fixtureSrc, 'sqlite-vec.c'), '/* sqlite-vec */')
+      writeFileSync(path.join(fixtureSrc, 'sqlite-vec.h'), '/* sqlite-vec.h */')
+
+      const tgzPath = path.join(root, 'sqlite-vec-0.1.6-amalgamation.tar.gz')
+      await createTarball({ gzip: true, file: tgzPath, cwd: fixtureSrc }, ['sqlite-vec.c', 'sqlite-vec.h'])
+      const sha256 = createHash('sha256').update(readFileSync(tgzPath)).digest('hex')
+
+      let compiledArgs: { sourcePath: string; includeDir: string; outputPath: string } | undefined
+      await defaultInstallWin7Addon(
+        {
+          packageName: 'sqlite-vec-amalgamation',
+          targetPackageName: '@aiany/sqlite-vec-darwin-arm64',
+          version: '0.1.6',
+          tarballUrl: 'https://example.invalid/sqlite-vec-0.1.6-amalgamation.tar.gz',
+          sha256,
+          binaryFile: 'vec0.dylib',
+          compile: {
+            sourceFile: 'sqlite-vec.c',
+            includePackage: 'better-sqlite3',
+            includeSubdir: 'deps/sqlite3',
+            arch: 'arm64',
+            minMacosVersion: '12.0',
+            defines: ['SQLITE_VEC_ENABLE_NEON']
+          }
+        },
+        root,
+        (_url: string, dest: string) => {
+          writeFileSync(dest, readFileSync(tgzPath))
+        },
+        (_spec: unknown, paths: { sourcePath: string; includeDir: string; outputPath: string }) => {
+          compiledArgs = paths
+          expect(readFileSync(paths.sourcePath, 'utf8')).toBe('/* sqlite-vec */')
+          expect(realpathSync(paths.includeDir)).toBe(realpathSync(path.join(includePkgDir, 'deps/sqlite3')))
+          writeFileSync(paths.outputPath, 'compiled-minos12-arm64-vec0')
+        }
+      )
+
+      expect(compiledArgs).toBeDefined()
+      expect(readFileSync(path.join(targetPkgDir, 'vec0.dylib'), 'utf8')).toBe('compiled-minos12-arm64-vec0')
+
+      expect(restoreLegacyNativeAddons(root)).toBe(true)
+      expect(readFileSync(path.join(targetPkgDir, 'vec0.dylib'), 'utf8')).toBe('modern-minos14-vec0')
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

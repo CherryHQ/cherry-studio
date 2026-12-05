@@ -21,6 +21,29 @@ const logger = loggerService.withContext('OvmsManager')
 const execAsync = promisify(exec)
 const execFileAsync = promisify(execFile)
 
+/** Parse positive integer lines emitted by scalar PowerShell process queries. */
+export function parseNumericLines(stdout: string): number[] {
+  return stdout
+    .split(/\r?\n/)
+    .map((line) => Number(line.trim()))
+    .filter((value) => Number.isInteger(value) && value > 0)
+}
+
+/** Parse `Id|Path` lines emitted by PowerShell `ForEach-Object` without `ConvertTo-Json`. */
+export function parseOvmsProcessLines(stdout: string): Array<{ id: number; path: string }> {
+  const results: Array<{ id: number; path: string }> = []
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const separatorIndex = trimmed.indexOf('|')
+    if (separatorIndex <= 0) continue
+    const id = Number(trimmed.slice(0, separatorIndex))
+    if (!Number.isInteger(id) || id <= 0) continue
+    results.push({ id, path: trimmed.slice(separatorIndex + 1).trim() })
+  }
+  return results
+}
+
 interface OvmsProcess {
   pid: number
   path: string
@@ -46,6 +69,19 @@ export class OvmsManager extends BaseService {
     await this.stopOvms()
   }
 
+  private async runPowerShell(command: string): Promise<string> {
+    const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-Command', command])
+    return stdout
+  }
+
+  private async queryProcessesByName(name: string): Promise<Array<{ id: number; path: string }>> {
+    // Emit plain `Id|Path` lines because PowerShell 2.0 on Windows 7 lacks ConvertTo-Json.
+    const stdout = await this.runPowerShell(
+      `Get-Process -Name "${name}" -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id)|$($_.Path)" }`
+    )
+    return parseOvmsProcessLines(stdout)
+  }
+
   /**
    * Recursively terminate a process and all its child processes
    * @param pid Process ID to terminate
@@ -54,28 +90,27 @@ export class OvmsManager extends BaseService {
   private async terminalProcess(pid: number): Promise<{ success: boolean; message?: string }> {
     try {
       // Check if the process is running
-      const processCheckCommand = `Get-Process -Id ${pid} -ErrorAction SilentlyContinue | Select-Object Id | ConvertTo-Json`
-      const { stdout: processStdout } = await execAsync(`powershell -Command "${processCheckCommand}"`)
+      const processStdout = await this.runPowerShell(
+        `Get-Process -Id ${pid} -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }`
+      )
 
-      if (!processStdout.trim()) {
+      if (parseNumericLines(processStdout).length === 0) {
         logger.info(`Process with PID ${pid} is not running`)
         return { success: true, message: `Process with PID ${pid} is not running` }
       }
 
       // Find child processes
-      const childProcessCommand = `Get-WmiObject -Class Win32_Process | Where-Object { $_.ParentProcessId -eq ${pid} } | Select-Object ProcessId | ConvertTo-Json`
-      const { stdout: childStdout } = await execAsync(`powershell -Command "${childProcessCommand}"`)
+      const childStdout = await this.runPowerShell(
+        `Get-WmiObject -Class Win32_Process -Filter "ParentProcessId=${pid}" | ForEach-Object { $_.ProcessId }`
+      )
+      const childPids = parseNumericLines(childStdout)
 
       // If there are child processes, terminate them first
-      if (childStdout.trim()) {
-        const childProcesses = JSON.parse(childStdout)
-        const childList = Array.isArray(childProcesses) ? childProcesses : [childProcesses]
-
-        logger.info(`Found ${childList.length} child processes for PID ${pid}`)
+      if (childPids.length > 0) {
+        logger.info(`Found ${childPids.length} child processes for PID ${pid}`)
 
         // Recursively terminate each child process
-        for (const childProcess of childList) {
-          const childPid = childProcess.ProcessId
+        for (const childPid of childPids) {
           logger.info(`Terminating child process PID: ${childPid}`)
           await this.terminalProcess(childPid)
         }
@@ -84,8 +119,7 @@ export class OvmsManager extends BaseService {
       }
 
       // Finally, terminate the parent process
-      const killCommand = `Stop-Process -Id ${pid} -Force -ErrorAction SilentlyContinue`
-      await execAsync(`powershell -Command "${killCommand}"`)
+      await this.runPowerShell(`Stop-Process -Id ${pid} -Force -ErrorAction SilentlyContinue`)
       logger.info(`Terminated process with PID: ${pid}`)
 
       // Wait for the process to disappear with 5-second timeout
@@ -93,10 +127,11 @@ export class OvmsManager extends BaseService {
       const startTime = Date.now()
 
       while (Date.now() - startTime < timeout) {
-        const checkCommand = `Get-Process -Id ${pid} -ErrorAction SilentlyContinue | Select-Object Id | ConvertTo-Json`
-        const { stdout: checkStdout } = await execAsync(`powershell -Command "${checkCommand}"`)
+        const checkStdout = await this.runPowerShell(
+          `Get-Process -Id ${pid} -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }`
+        )
 
-        if (!checkStdout.trim()) {
+        if (parseNumericLines(checkStdout).length === 0) {
           logger.info(`Process with PID ${pid} has disappeared`)
           return { success: true, message: `Process ${pid} and all child processes terminated successfully` }
         }
@@ -199,16 +234,7 @@ export class OvmsManager extends BaseService {
       }
 
       // Check if OVMS process is running
-      const psCommand = `Get-Process -Name "ovms" -ErrorAction SilentlyContinue | Select-Object Id, Path | ConvertTo-Json`
-      const { stdout } = await execAsync(`powershell -Command "${psCommand}"`)
-
-      if (!stdout.trim()) {
-        logger.info('OVMS process not running')
-        return 'not-running'
-      }
-
-      const processes = JSON.parse(stdout)
-      const processList = Array.isArray(processes) ? processes : [processes]
+      const processList = await this.queryProcessesByName('ovms')
 
       if (processList.length > 0) {
         logger.info('OVMS process is running')
@@ -228,24 +254,20 @@ export class OvmsManager extends BaseService {
    */
   public async initializeOvms(): Promise<boolean> {
     // Use PowerShell to find ovms.exe processes with their paths
-    const psCommand = `Get-Process -Name "ovms" -ErrorAction SilentlyContinue | Select-Object Id, Path | ConvertTo-Json`
-    const { stdout } = await execAsync(`powershell -Command "${psCommand}"`)
+    const processList = await this.queryProcessesByName('ovms')
 
-    if (!stdout.trim()) {
+    if (processList.length === 0) {
       logger.error('Command to find OVMS process returned no output')
       return false
     }
-    logger.debug(`OVMS process output: ${stdout}`)
-
-    const processes = JSON.parse(stdout)
-    const processList = Array.isArray(processes) ? processes : [processes]
 
     // Find the first process with a valid path
-    for (const process of processList) {
+    for (const proc of processList) {
+      if (!proc.path) continue
       this.ovms = {
-        pid: process.Id,
-        path: process.Path,
-        workingDirectory: path.dirname(process.Path)
+        pid: proc.id,
+        path: proc.path,
+        workingDirectory: path.dirname(proc.path)
       }
       return true
     }
@@ -440,16 +462,7 @@ export class OvmsManager extends BaseService {
   public async stopAddModel(): Promise<{ success: boolean; message?: string }> {
     try {
       // Check if ovdnd.exe process is running
-      const psCommand = `Get-Process -Name "ovdnd" -ErrorAction SilentlyContinue | Select-Object Id, Path | ConvertTo-Json`
-      const { stdout } = await execAsync(`powershell -Command "${psCommand}"`)
-
-      if (!stdout.trim()) {
-        logger.info('ovdnd process is not running')
-        return { success: true, message: 'Model download process is not running' }
-      }
-
-      const processes = JSON.parse(stdout)
-      const processList = Array.isArray(processes) ? processes : [processes]
+      const processList = await this.queryProcessesByName('ovdnd')
 
       if (processList.length === 0) {
         logger.info('ovdnd process is not running')
@@ -457,8 +470,8 @@ export class OvmsManager extends BaseService {
       }
 
       // Terminate all ovdnd processes
-      for (const process of processList) {
-        void this.terminalProcess(process.Id)
+      for (const proc of processList) {
+        void this.terminalProcess(proc.id)
       }
 
       logger.info('Model download process stopped successfully')

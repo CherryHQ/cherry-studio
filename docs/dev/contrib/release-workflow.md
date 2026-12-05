@@ -7,7 +7,9 @@ sources:
   - .github/workflows/preview-release.yml
   - .github/workflows/release.yml
   - .github/workflows/release-target.yml
+  - .github/workflows/release-legacy-target.yml
   - .github/workflows/deploy-release-sync-scf.yml
+  - scripts/release/legacy-artifacts.js
   - scripts/release/release-cos.py
   - scripts/release/gitcode-scf.py
   - scripts/release/sync-gitcode.sh
@@ -173,6 +175,13 @@ Before publishing, inspect the draft release and confirm:
 - The version and release notes match the intended release.
 
 Keep the release as a draft while testing or while hotfixes are still expected.
+
+### Legacy OS Builds (Windows 7 x64 and macOS 12)
+
+When releasing `windows`, `mac`, or `all`, `prepare` also computes `legacy-targets` via `scripts/release/legacy-artifacts.js targets` (`win7-x64`, `mac12-x64`, `mac12-arm64`) and runs `release-legacy` (`release-legacy-target.yml`) in parallel with `fail-fast: false`.
+
+- **Configs and native overrides**: Legacy jobs reuse the `release-js` bundle and run `electron-builder.win7.config.cjs` or `electron-builder.mac12.config.cjs`. `before-pack.js` (`prepareLegacyNativeAddons` / `legacy-overrides.js`) applies declarative per-target native replacements and exclusions from `scripts/packaging/legacy-overrides.json`, and `release-legacy-target.yml` always runs `node scripts/packaging/legacy-overrides.js restore` (in addition to `afterPack` `finally`) so self-hosted runners never carry legacy native overrides into subsequent mainline builds.
+- **Non-blocking upload and sidecar channels**: Each legacy job validates its outputs with `scripts/release/legacy-artifacts.js select` and uploads them to COS via `release-cos.py upload-legacy`. Once `finalize-build` succeeds, `publish-legacy` runs `release-cos.py assemble-legacy` even if an individual legacy matrix job failed, rewriting update manifests into sidecar channels (`<channel>-win7.yml`, `<channel>-mac12-x64.yml`, `<channel>-mac12-arm64.yml`) so mainline update feeds stay untouched and legacy build failures never block a release.
 
 ## 4. Include a Hotfix in the Active Draft
 

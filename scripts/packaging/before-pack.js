@@ -162,18 +162,68 @@ exports.WIN7_PREBUILT_ADDONS = WIN7_PREBUILT_ADDONS
 const MAC12_PREBUILT_ADDONS = getLegacyOverrideSpec('mac12', 'x64').replace
 exports.MAC12_PREBUILT_ADDONS = MAC12_PREBUILT_ADDONS
 
+const MAC12_ARM64_PREBUILT_ADDONS = getLegacyOverrideSpec('mac12', 'arm64').replace
+exports.MAC12_ARM64_PREBUILT_ADDONS = MAC12_ARM64_PREBUILT_ADDONS
+
+function resolvePackageDir(packageName, projectRoot, binaryFile) {
+  try {
+    return path.dirname(require.resolve(`${packageName}/package.json`, { paths: [projectRoot] }))
+  } catch (error) {
+    if (error?.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') throw error
+    if (binaryFile) {
+      try {
+        const binaryPath = require.resolve(`${packageName}/${binaryFile}`, { paths: [projectRoot] })
+        const suffix = `${path.sep}${binaryFile.split('/').join(path.sep)}`
+        if (binaryPath.endsWith(suffix)) {
+          return binaryPath.slice(0, -suffix.length)
+        }
+      } catch {
+        // Fall back to direct node_modules lookup when exports omits binaryFile too.
+      }
+    }
+    const directDir = path.join(projectRoot, 'node_modules', ...packageName.split('/'))
+    if (fs.existsSync(path.join(directDir, 'package.json'))) return directDir
+    throw error
+  }
+}
+
+function defaultCompileLegacyAddon(spec, { sourcePath, includeDir, outputPath }) {
+  const sdkPath = execFileSync('xcrun', ['--show-sdk-path'], { encoding: 'utf8' }).trim()
+  const defines = Array.isArray(spec.defines) ? spec.defines.map((d) => `-D${d}`) : []
+  execFileSync(
+    'clang',
+    [
+      '-isysroot',
+      sdkPath,
+      '-dynamiclib',
+      '-fPIC',
+      '-O3',
+      '-arch',
+      spec.arch,
+      `-mmacosx-version-min=${spec.minMacosVersion}`,
+      ...defines,
+      '-I',
+      includeDir,
+      sourcePath,
+      '-o',
+      outputPath,
+      '-Wl,-undefined,dynamic_lookup'
+    ],
+    { stdio: 'inherit' }
+  )
+}
+exports.defaultCompileLegacyAddon = defaultCompileLegacyAddon
+
 async function defaultInstallWin7Addon(
   addon,
   projectRoot,
   downloadFn = (tarballUrl, tarballPath) =>
     execFileSync('curl', ['-fSL', '--retry', '3', '--retry-all-errors', '-o', tarballPath, tarballUrl], {
       stdio: 'inherit'
-    })
+    }),
+  compileFn = defaultCompileLegacyAddon
 ) {
-  const pkgJsonPath = require.resolve(`${addon.targetPackageName ?? addon.packageName}/package.json`, {
-    paths: [projectRoot]
-  })
-  const moduleDir = path.dirname(pkgJsonPath)
+  const moduleDir = resolvePackageDir(addon.targetPackageName ?? addon.packageName, projectRoot, addon.binaryFile)
   const targetBinary = path.join(moduleDir, addon.binaryFile)
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-win7-addon-'))
   const tarballPath = path.join(tmpDir, 'addon.tgz')
@@ -186,6 +236,24 @@ async function defaultInstallWin7Addon(
       )
     }
     const { extract } = await import('tar')
+    if (addon.compile) {
+      const sourceDir = path.join(tmpDir, 'src')
+      fs.mkdirSync(sourceDir, { recursive: true })
+      // Amalgamation archives place sources at archive root rather than under package/.
+      await extract({ file: tarballPath, cwd: sourceDir })
+      const sourcePath = path.join(sourceDir, addon.compile.sourceFile)
+      if (!fs.existsSync(sourcePath)) {
+        throw new Error(`Tarball ${addon.packageName}@${addon.version} did not contain ${addon.compile.sourceFile}`)
+      }
+      const includePkgDir = resolvePackageDir(addon.compile.includePackage, projectRoot)
+      const includeDir = path.join(includePkgDir, addon.compile.includeSubdir)
+      const compiledOutput = path.join(tmpDir, addon.binaryFile)
+      fs.mkdirSync(path.dirname(compiledOutput), { recursive: true })
+      compileFn(addon.compile, { sourcePath, includeDir, outputPath: compiledOutput })
+      backupAddonBeforeReplace(projectRoot, addon, moduleDir)
+      fs.copyFileSync(compiledOutput, targetBinary)
+      return
+    }
     if (addon.replacePackage) {
       const extractedDir = path.join(tmpDir, 'extracted')
       fs.mkdirSync(extractedDir, { recursive: true })

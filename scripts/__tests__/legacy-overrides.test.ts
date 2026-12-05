@@ -46,6 +46,23 @@ describe('legacy-overrides configuration', () => {
       }
       expect(Array.isArray(spec.strip)).toBe(true)
     }
+
+    const mac12ArmSpec = getLegacyOverrideSpec('mac12', 'arm64')
+    expect(mac12ArmSpec.replace).toHaveLength(1)
+    expect(mac12ArmSpec.replace[0]).toMatchObject({
+      packageName: 'sqlite-vec-amalgamation',
+      targetPackageName: '@aiany/sqlite-vec-darwin-arm64',
+      version: '0.1.6',
+      binaryFile: 'vec0.dylib',
+      compile: {
+        sourceFile: 'sqlite-vec.c',
+        includePackage: 'better-sqlite3',
+        includeSubdir: 'deps/sqlite3',
+        arch: 'arm64',
+        minMacosVersion: '12.0',
+        defines: ['SQLITE_VEC_ENABLE_NEON']
+      }
+    })
   })
 })
 

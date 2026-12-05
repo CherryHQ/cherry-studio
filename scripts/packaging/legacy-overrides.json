@@ -57,7 +57,24 @@
       ]
     },
     "mac12-arm64": {
-      "replace": [],
+      "replace": [
+        {
+          "packageName": "sqlite-vec-amalgamation",
+          "targetPackageName": "@aiany/sqlite-vec-darwin-arm64",
+          "version": "0.1.6",
+          "tarballUrl": "https://github.com/asg017/sqlite-vec/releases/download/v0.1.6/sqlite-vec-0.1.6-amalgamation.tar.gz",
+          "sha256": "99b6ec36e9d259d91bd6cb2c053c3a7660f8791eaa66126c882a6a4557e57d6a",
+          "binaryFile": "vec0.dylib",
+          "compile": {
+            "sourceFile": "sqlite-vec.c",
+            "includePackage": "better-sqlite3",
+            "includeSubdir": "deps/sqlite3",
+            "arch": "arm64",
+            "minMacosVersion": "12.0",
+            "defines": ["SQLITE_VEC_ENABLE_NEON"]
+          }
+        }
+      ],
       "strip": [
         "!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**",
         "!**/node_modules/@microsoft/mxc-sdk/bin/x64/**"

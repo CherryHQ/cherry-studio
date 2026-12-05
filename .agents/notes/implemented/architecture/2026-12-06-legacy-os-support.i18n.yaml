@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-06-legacy-os-support.md
+2026-12-06-legacy-os-support.md: 2b0466dbeef1657c162aadc4069433657650b0d4
+2026-12-06-legacy-os-support.zh.md: 8c44e66bc0c0f97ddf3a00991252c407834b26d3
