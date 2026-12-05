@@ -715,6 +715,10 @@ export const aiRequestSchemas = {
     input: z.strictObject({ requestId: z.uuid(), promptId: z.uuid(), decision: z.enum(['accept', 'decline']) }),
     output: z.void()
   }),
+  'ai.local_agents.logout': defineRoute({
+    input: localAgentRequestConfigSchema,
+    output: z.void()
+  }),
   'ai.local_agents.select_model': defineRoute({
     input: z.strictObject({
       agentId: z.string().min(1),

@@ -13,6 +13,7 @@ import {
   KeyRound,
   Loader2,
   LogIn,
+  LogOut,
   Terminal
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -82,6 +83,8 @@ export function LocalAgentLogin({
   available,
   disabled,
   helpUrl,
+  canLogout,
+  onLogout,
   onAcpTerminalLogin,
   onTerminalLogin,
   onConfigureCredentials,
@@ -97,6 +100,8 @@ export function LocalAgentLogin({
   available: boolean
   disabled: boolean
   helpUrl?: string
+  canLogout?: boolean
+  onLogout?: () => Promise<void>
   onAcpTerminalLogin?: (methodId: string) => Promise<void>
   onTerminalLogin?: (provider?: string) => Promise<void>
   onConfigureCredentials?: () => void
@@ -105,7 +110,11 @@ export function LocalAgentLogin({
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [discovered, setDiscovered] = useState<{ signature: string; methods: LocalAgentAuthMethod[] }>()
+  const [discovered, setDiscovered] = useState<{
+    signature: string
+    methods: LocalAgentAuthMethod[]
+    canLogout?: boolean
+  }>()
   const signature = accountSignature(config, agent)
   const preset = getLocalAgentPreset(config.presetId)
   const account = preset?.account
@@ -150,6 +159,10 @@ export function LocalAgentLogin({
   const hasCliLoginFlow = Boolean(cliOptions?.length || providerLogin)
   const hasFallbackTerminalLogin = Boolean(hiddenTerminalMethod || onTerminalLogin)
   const canAuthenticate = Boolean(usableMethods?.length || terminalMethods?.length || hasCliLoginFlow)
+  const supportsLogout = Boolean(
+    onLogout && (canLogout || (discovered?.signature === signature && discovered.canLogout))
+  )
+  const hasLoginAction = Boolean(canAuthenticate || hasFallbackTerminalLogin || onConfigureCredentials)
   const [provider, setProvider] = useState('')
   const [accountRead, setAccountRead] = useState<{
     signature: string
@@ -223,7 +236,18 @@ export function LocalAgentLogin({
     void ipcApi
       .request('ai.local_agents.check', JSON.parse(signature)[1])
       .then((result) => {
-        if (active && result.protocolInfo) setDiscovered({ signature, methods: result.protocolInfo.authMethods ?? [] })
+        if (!active || !result.protocolInfo) return
+        const authCapabilities = result.protocolInfo.capabilities?.auth
+        const supportsProtocolLogout =
+          typeof authCapabilities === 'object' &&
+          authCapabilities !== null &&
+          'logout' in authCapabilities &&
+          authCapabilities.logout != null
+        setDiscovered({
+          signature,
+          methods: result.protocolInfo.authMethods ?? [],
+          canLogout: supportsProtocolLogout
+        })
       })
       .catch(() => undefined)
     return () => {
@@ -457,6 +481,26 @@ export function LocalAgentLogin({
           await onTerminalLogin?.(providerLogin && provider.trim() ? provider.trim() : undefined)
         })
 
+  const handleLogout = async () => {
+    cancelRequest()
+    const current = ++generation.current
+    setBusy(true)
+    setError(undefined)
+    try {
+      await onLogout?.()
+      if (generation.current !== current) return
+      const result = { status: 'signed-out' } as const
+      cachedAccounts.set(signature, result)
+      setAccountRead({ signature, result })
+      setMethod(undefined)
+      setOpen(false)
+    } catch (failure) {
+      if (generation.current === current) toast.error(classifyLocalAgentError(failure).message)
+    } finally {
+      if (generation.current === current) setBusy(false)
+    }
+  }
+
   const copyCode = async () => {
     if (!authPrompt?.code) return
     const current = generation.current
@@ -488,7 +532,7 @@ export function LocalAgentLogin({
       </Badge>
     )
   }
-  if (!canAuthenticate && !hasFallbackTerminalLogin && !onConfigureCredentials) {
+  if (!hasLoginAction && !(signedIn && supportsLogout)) {
     return signedIn ? (
       <Badge variant="outline" role="status" className="h-8 gap-1.5 rounded-lg border-border-subtle px-2.5 text-xs">
         <CheckCircle2 className="size-3.5 text-muted-foreground" />
@@ -562,10 +606,18 @@ export function LocalAgentLogin({
                 )}
               </DropdownMenuLabel>
             )}
-            <DropdownMenuItem disabled={disabled || busy} onSelect={triggerLogin}>
-              <LogIn className="size-3.5" />
-              {t('local_agents.reauthenticate')}
-            </DropdownMenuItem>
+            {hasLoginAction && (
+              <DropdownMenuItem disabled={disabled || busy} onSelect={triggerLogin}>
+                <LogIn className="size-3.5" />
+                {t('local_agents.reauthenticate')}
+              </DropdownMenuItem>
+            )}
+            {supportsLogout && (
+              <DropdownMenuItem disabled={disabled || busy} onSelect={() => void handleLogout()}>
+                <LogOut className="size-3.5" />
+                {t('local_agents.sign_out')}
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (

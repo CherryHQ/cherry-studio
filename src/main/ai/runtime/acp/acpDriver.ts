@@ -62,6 +62,14 @@ export function resolveAcpTerminalAuth(config: LocalAgentConfiguration, methodId
   return withManagement(config, (access) => access.resolveTerminalAuth(cwd, methodId))
 }
 
+export async function logoutLocalAcp(config: LocalAgentConfiguration, signal = AbortSignal.timeout(30_000)) {
+  const cwd = application.getPath('cherry.bin')
+  const result = await withManagement(config, (access) => access.logout(cwd), signal)
+  if (result.status === 'confirmed') return
+  if (result.status === 'unsupported') throw new Error('Sign-out is not supported by this agent')
+  throw new Error(result.error.message)
+}
+
 async function withManagement<T>(
   config: LocalAgentConfiguration,
   operation: (access: AcpManagement) => Promise<T>,

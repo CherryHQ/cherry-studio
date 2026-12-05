@@ -75,6 +75,7 @@ export class AcpManagement {
         models,
         activeModel: activeModel ?? (implicit ? { id: implicit } : undefined),
         authMethods: acpAuthMethods(agent.response),
+        ...(agent.response.agentCapabilities?.auth?.logout != null && { logout: true as const }),
         ...(preset?.subscriptionUsage !== 'unsupported' &&
           advertisesAcpSubscriptionUsage(agent.response) && { subscriptionUsage: true })
       }

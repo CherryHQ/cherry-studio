@@ -336,6 +336,36 @@ describe('local agent settings navigation', () => {
     expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.authenticate', expect.anything())
   })
 
+  it('signs out an Antigravity session through ai.local_agents.logout and clears fresh catalog login state', async () => {
+    navigation.search = { id: 'antigravity-acp' }
+    const methods = [{ id: 'oauth-personal', name: 'Google', type: 'agent' }]
+    let signedOut = false
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'antigravity-acp', path: '/test/agent' }] as never
+      if (route === 'ai.local_agents.models') {
+        if (signedOut) throw new Error('Authentication required')
+        return { models: [{ id: 'gemini', name: 'Gemini' }], authMethods: methods, logout: true } as never
+      }
+      if (route === 'ai.local_agents.read_account') return { status: 'unsupported' }
+      if (route === 'ai.local_agents.logout') {
+        signedOut = true
+        return undefined as never
+      }
+      return { protocolInfo: { authMethods: methods } } as never
+    })
+    const toastSuccess = vi.spyOn(toast, 'success')
+    render(<LocalAgentDirectory />)
+    await userEvent.click(await screen.findByRole('button', { name: '已登录' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: '退出登录' }))
+
+    expect(ipcApi.request).toHaveBeenCalledWith(
+      'ai.local_agents.logout',
+      expect.objectContaining({ presetId: 'antigravity-acp' })
+    )
+    expect(toastSuccess).toHaveBeenCalledWith('已退出登录')
+    expect(await screen.findByRole('button', { name: '登录' })).toBeVisible()
+  })
+
   it('closes the sign-in dialog and reports a model refresh failure on the card after successful OAuth', async () => {
     navigation.search = { id: 'antigravity-acp' }
     let authenticated = false
