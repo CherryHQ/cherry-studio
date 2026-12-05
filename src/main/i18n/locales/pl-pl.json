@@ -262,6 +262,7 @@
   "local_agent.configuration_required": "Skonfiguruj model i klucz API w terminalu agenta, a następnie spróbuj ponownie.",
   "local_agent.host_required": "{{agent}} wymaga zainstalowania {{host}} i dostępności w PATH.",
   "local_agent.host_required_with_env": "{{agent}} wymaga zainstalowania {{host}} (lub skonfigurowania przez {{envVar}}).",
+  "local_agent.refusal": "Agent ACP odmówił ukończenia odpowiedzi.",
   "local_agent.runtime_required": "Wymagane jest środowisko {{runtime}} {{version}} lub nowsze.",
   "local_agent.scheduled_output_limit": "Agent ACP osiągnął limit danych wyjściowych lub żądań przed ukończeniem zaplanowanego zadania.",
   "local_agent.scheduled_refusal": "Agent ACP odmówił wykonania zaplanowanego zadania.",

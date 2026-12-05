@@ -877,6 +877,12 @@ describe('local protocol processes', () => {
     expect(events.filter((event) => event.type === 'turn-complete')).toEqual([
       { type: 'turn-complete', ...(reason === 'cancelled' ? { status: 'paused' } : { finishReason }) }
     ])
+    if (reason === 'refusal') {
+      expect(events).toContainEqual({
+        type: 'notice',
+        notice: { severity: 'warning', title: expect.any(String) }
+      })
+    }
   })
 
   it.each(['max_tokens', 'max_turn_requests', 'refusal'])(
@@ -917,9 +923,9 @@ describe('local protocol processes', () => {
           { used: 10 },
           { used: 10, contextWindow: 100 },
           { used: 10 }
-        ].map(({ used, contextWindow }) => ({
+        ].map(({ used, contextWindow }, index) => ({
           model: 'fixture-default',
-          revision: 'fixture-default',
+          revision: String(index + 1),
           ...(contextWindow === undefined ? {} : { contextWindow }),
           basis: 'current-context',
           used: { tokens: used, precision: 'reported' }
@@ -3650,5 +3656,527 @@ describe('local protocol processes', () => {
       p2: { permissions: {}, scope: 'turn' }
     })
     await closeAndDrain()
+  })
+
+  async function createInlineAcp(name: string, scriptBody: string) {
+    const scriptPath = path.join(cwd, `${name}.mjs`)
+    await writeFile(
+      scriptPath,
+      [
+        "import fs from 'node:fs'",
+        "import path from 'node:path'",
+        "import { createInterface } from 'node:readline'",
+        'const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n")',
+        'const reply = (id, result) => send({ id, result })',
+        'const update = (sessionId, u) => send({ method: "session/update", params: { sessionId, update: u } })',
+        'const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })',
+        'let seq = 0',
+        'const pending = new Map()',
+        'const requestClient = (method, params) => new Promise((resolve) => {',
+        '  const id = `srv-${++seq}`',
+        '  pending.set(id, resolve)',
+        '  send({ id, method, params })',
+        '})',
+        scriptBody,
+        "rl.on('line', (line) => {",
+        '  if (!line.trim()) return',
+        '  const msg = JSON.parse(line)',
+        '  if (msg.id !== undefined && pending.has(msg.id)) {',
+        '    const resolve = pending.get(msg.id)',
+        '    pending.delete(msg.id)',
+        '    resolve(msg)',
+        '    return',
+        '  }',
+        '  handleMessage(msg)',
+        '})'
+      ].join('\n')
+    )
+    const config: LocalAgentConfiguration = {
+      enabled: true,
+      executableOverride: process.execPath,
+      args: [scriptPath],
+      env: {}
+    }
+    const launch = localLaunch(config)
+    const connection = new AcpConnection('session', 'agent', launch.config, launch.target, false)
+    connections.push(connection)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+    return {
+      connection,
+      events,
+      closeAndDrain: async () => {
+        await connection.close()
+        await drained
+      }
+    }
+  }
+
+  it('merges permission toolCall into toolInputs/timeline and preserves content diffs alongside rawOutput', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'perm-merge',
+      `
+      function handleMessage(msg) {
+        const { id, method, params } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's1' })
+        if (method === 'session/prompt') {
+          void (async () => {
+            update('s1', {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'edit-1',
+              title: 'Edit file',
+              kind: 'edit',
+              status: 'pending',
+              rawInput: { path: 'a.txt' }
+            })
+            await requestClient('session/request_permission', {
+              sessionId: 's1',
+              toolCall: {
+                toolCallId: 'edit-1',
+                title: null,
+                rawInput: { path: 'a.txt', line: 3 },
+                locations: [{ path: '/tmp/a.txt', line: 3 }],
+                content: [{ type: 'diff', path: '/tmp/a.txt', oldText: 'a', newText: 'b' }]
+              },
+              options: [
+                { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+                { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
+              ]
+            })
+            update('s1', {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'edit-1',
+              status: 'completed',
+              rawOutput: 'saved'
+            })
+            reply(id, { stopReason: 'end_turn' })
+          })()
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    const sending = connection.send(input)
+    const approval = await waitForApproval(events)
+    toolApprovalRegistry.dispatch(approval.request.approvalId, {
+      approved: true,
+      updatedInput: { localPermissionOption: 'allow' }
+    })
+    await sending
+    await closeAndDrain()
+
+    const parts = observedParts(events)
+    expect(parts).toContainEqual(
+      expect.objectContaining({
+        type: 'dynamic-tool',
+        toolCallId: 'edit-1',
+        state: 'input-available',
+        input: {
+          localAcpTool: expect.objectContaining({
+            title: 'Edit file',
+            rawInput: { path: 'a.txt', line: 3 },
+            locations: [{ path: '/tmp/a.txt', line: 3 }],
+            content: [{ type: 'diff', path: '/tmp/a.txt', oldText: 'a', newText: 'b' }]
+          })
+        }
+      })
+    )
+
+    const completed = parts.findLast((part) => part.type === 'dynamic-tool' && part.state === 'output-available')
+    expect(completed).toMatchObject({
+      toolCallId: 'edit-1',
+      output: 'saved',
+      input: {
+        localAcpTool: {
+          title: 'Edit file',
+          status: 'completed',
+          rawInput: { path: 'a.txt', line: 3 },
+          locations: [{ path: '/tmp/a.txt', line: 3 }],
+          content: [{ type: 'diff', path: '/tmp/a.txt', oldText: 'a', newText: 'b' }],
+          resultField: 'rawOutput',
+          diffPaths: ['/tmp/a.txt']
+        }
+      }
+    })
+  })
+
+  it('resolves relative fs read/write paths against cwd, guards line/limit slicing, and creates parent directories', async () => {
+    await writeFile(path.join(cwd, 'note.txt'), 'line1\nline2\nline3')
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'fs-cwd-guard',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's1' })
+        if (method === 'session/prompt') {
+          void (async () => {
+            const r1 = await requestClient('fs/read_text_file', { sessionId: 's1', path: 'note.txt', line: 0, limit: 2 })
+            const r1Valid = await requestClient('fs/read_text_file', {
+              sessionId: 's1',
+              path: 'note.txt',
+              line: 1,
+              limit: 2
+            })
+            const r2 = await requestClient('fs/read_text_file', { sessionId: 's1', path: 'note.txt', line: 2, limit: 0 })
+            await requestClient('fs/write_text_file', {
+              sessionId: 's1',
+              path: 'nested/dir/out.txt',
+              content: (r1.error ? 'err:' + r1.error.code : 'unexpected') + '|' + r1Valid.result.content + '|' + r2.result.content
+            })
+            await requestClient('session/request_permission', {
+              sessionId: 's1',
+              toolCall: {
+                toolCallId: 'w1',
+                kind: 'edit',
+                content: [{ type: 'diff', path: 'preapproved.txt', newText: 'ok' }]
+              },
+              options: [
+                { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+                { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
+              ]
+            })
+            await requestClient('fs/write_text_file', {
+              sessionId: 's1',
+              path: 'preapproved.txt',
+              content: 'ok'
+            })
+            reply(id, { stopReason: 'end_turn' })
+          })()
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    const sending = connection.send(input)
+    const writeApproval = await waitForApproval(events, 0)
+    expect(writeApproval.request.toolName).toBe('ACP: Write')
+    toolApprovalRegistry.dispatch(writeApproval.request.approvalId, { approved: true })
+    const permApproval = await waitForApproval(events, 1)
+    toolApprovalRegistry.dispatch(permApproval.request.approvalId, {
+      approved: true,
+      updatedInput: { localPermissionOption: 'allow' }
+    })
+    await sending
+    await closeAndDrain()
+
+    expect(events.filter((event) => event.type === 'tool-approval-request')).toHaveLength(2)
+    expect(await readFile(path.join(cwd, 'nested/dir/out.txt'), 'utf8')).toBe('err:-32602|line1\nline2|')
+    expect(await readFile(path.join(cwd, 'preapproved.txt'), 'utf8')).toBe('ok')
+  })
+
+  it('invalidates context usage when activeModel changes and assigns monotonic revisions', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'usage-model-switch',
+      `
+      let turn = 0
+      const modelOptions = (currentValue) => [
+        {
+          id: 'model',
+          name: 'Model',
+          type: 'select',
+          category: 'model',
+          currentValue,
+          options: [
+            { value: 'model-a', name: 'Model A' },
+            { value: 'model-b', name: 'Model B' }
+          ]
+        }
+      ]
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's1', configOptions: modelOptions('model-a') })
+        if (method === 'session/prompt') {
+          turn++
+          if (turn === 1) {
+            update('s1', { sessionUpdate: 'usage_update', used: 50, size: 100 })
+          } else if (turn === 2) {
+            update('s1', { sessionUpdate: 'config_option_update', configOptions: modelOptions('model-b') })
+          } else if (turn === 3) {
+            update('s1', { sessionUpdate: 'usage_update', used: 25, size: 200 })
+          }
+          return reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await connection.send(input)
+    await connection.send(input)
+    await closeAndDrain()
+
+    const contextEvents = events.filter((event) => event.type === 'context-usage')
+    expect(contextEvents).toEqual([
+      {
+        type: 'context-usage',
+        result: {
+          status: 'confirmed',
+          value: {
+            model: 'model-a',
+            revision: '1',
+            contextWindow: 100,
+            basis: 'current-context',
+            used: { tokens: 50, precision: 'reported' }
+          }
+        }
+      },
+      {
+        type: 'context-usage',
+        result: expect.objectContaining({ status: 'unknown' })
+      },
+      {
+        type: 'context-usage',
+        result: {
+          status: 'unsupported',
+          error: expect.objectContaining({ code: 'unsupported' })
+        }
+      },
+      {
+        type: 'context-usage',
+        result: {
+          status: 'confirmed',
+          value: {
+            model: 'model-b',
+            revision: '2',
+            contextWindow: 200,
+            basis: 'current-context',
+            used: { tokens: 25, precision: 'reported' }
+          }
+        }
+      }
+    ])
+  })
+
+  it('merges requestPermission and tool_call_update in receive order without overwriting mid-approval updates', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'permission-merge-order',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's1' })
+        if (method === 'session/prompt') {
+          void (async () => {
+            const approvalPromise = requestClient('session/request_permission', {
+              sessionId: 's1',
+              toolCall: {
+                toolCallId: 't-perm',
+                title: 'Edit file',
+                kind: 'edit',
+                rawInput: { path: 'a.txt' },
+                content: [{ type: 'diff', path: 'a.txt', oldText: 'old', newText: 'new' }]
+              },
+              options: [
+                { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+                { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
+              ]
+            })
+            update('s1', {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 't-perm',
+              status: 'in_progress',
+              rawInput: { path: 'b.txt' }
+            })
+            await approvalPromise
+            update('s1', {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 't-perm',
+              status: 'completed',
+              rawOutput: 'done'
+            })
+            reply(id, { stopReason: 'end_turn' })
+          })()
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    const sending = connection.send(input)
+    const approval = await waitForApproval(events, 0)
+    toolApprovalRegistry.dispatch(approval.request.approvalId, {
+      approved: true,
+      updatedInput: { localPermissionOption: 'allow' }
+    })
+    await sending
+    await closeAndDrain()
+
+    const puts = events
+      .filter((e): e is Extract<AgentRuntimeEvent, { type: 'message.parts' }> => e.type === 'message.parts')
+      .flatMap((e) => e.changes)
+      .filter((c) => c.type === 'put' && c.value.type === 'dynamic-tool')
+    const finalPut = puts.at(-1)
+    expect(finalPut).toMatchObject({
+      type: 'put',
+      value: {
+        type: 'dynamic-tool',
+        toolCallId: 't-perm',
+        toolName: 'ACP: Edit file',
+        state: 'output-available',
+        output: 'done',
+        input: {
+          localAcpTool: {
+            title: 'Edit file',
+            rawInput: { path: 'b.txt' },
+            diffPaths: ['a.txt']
+          }
+        }
+      }
+    })
+  })
+
+  it('invalidates context usage when usage_update precedes initial config_option_update model discovery', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'usage-before-model-discovery',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's1' })
+        if (method === 'session/prompt') {
+          update('s1', { sessionUpdate: 'usage_update', size: 100, used: 30 })
+          update('s1', {
+            sessionUpdate: 'config_option_update',
+            configOptions: [{
+              id: 'model',
+              category: 'model',
+              name: 'Model',
+              type: 'select',
+              currentValue: 'model-b',
+              options: [{ value: 'model-b', name: 'Model B' }]
+            }]
+          })
+          update('s1', { sessionUpdate: 'usage_update', size: 200, used: 40 })
+          reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+
+    const usages = events.filter((e) => e.type === 'context-usage')
+    expect(usages).toEqual([
+      {
+        type: 'context-usage',
+        result: {
+          status: 'confirmed',
+          value: {
+            model: '',
+            revision: '1',
+            contextWindow: 100,
+            basis: 'current-context',
+            used: { tokens: 30, precision: 'reported' }
+          }
+        }
+      },
+      {
+        type: 'context-usage',
+        result: expect.objectContaining({ status: 'unknown' })
+      },
+      {
+        type: 'context-usage',
+        result: {
+          status: 'confirmed',
+          value: {
+            model: 'model-b',
+            revision: '2',
+            contextWindow: 200,
+            basis: 'current-context',
+            used: { tokens: 40, precision: 'reported' }
+          }
+        }
+      }
+    ])
+  })
+
+  it('publishes late terminal tool completions arriving after prompt completion', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'late-tool-completion',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's1' })
+        if (method === 'session/prompt') {
+          update('s1', {
+            sessionUpdate: 'tool_call',
+            toolCallId: 't-late',
+            title: 'Async Job',
+            status: 'in_progress'
+          })
+          reply(id, { stopReason: 'end_turn' })
+          setTimeout(() => {
+            update('s1', {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 't-late',
+              status: 'completed',
+              rawOutput: 'late result'
+            })
+          }, 20)
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await vi.waitFor(() => {
+      const late = events
+        .filter((e): e is Extract<AgentRuntimeEvent, { type: 'message.parts' }> => e.type === 'message.parts')
+        .flatMap((e) => e.changes)
+        .find((c) => c.type === 'put' && c.value.type === 'dynamic-tool' && c.value.state === 'output-available')
+      expect(late).toBeDefined()
+    })
+    await closeAndDrain()
+
+    const puts = events
+      .filter((e): e is Extract<AgentRuntimeEvent, { type: 'message.parts' }> => e.type === 'message.parts')
+      .flatMap((e) => e.changes)
+      .filter((c) => c.type === 'put' && c.value.type === 'dynamic-tool' && c.value.toolCallId === 't-late')
+    expect(puts.at(-1)).toMatchObject({
+      type: 'put',
+      value: {
+        type: 'dynamic-tool',
+        toolCallId: 't-late',
+        state: 'output-available',
+        output: 'late result'
+      }
+    })
+  })
+
+  it('emits session-info events for title resets and updatedAt', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'session-info-events',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's1' })
+        if (method === 'session/prompt') {
+          update('s1', { sessionUpdate: 'session_info_update', title: 'Generated' })
+          update('s1', { sessionUpdate: 'session_info_update', title: null })
+          update('s1', {
+            sessionUpdate: 'session_info_update',
+            updatedAt: '2026-12-05T00:00:00.000Z'
+          })
+          reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+
+    expect(events.filter((e) => e.type === 'session-title' || e.type === 'session-info')).toEqual([
+      { type: 'session-title', title: 'Generated' },
+      { type: 'session-info', title: null },
+      { type: 'session-info', updatedAt: '2026-12-05T00:00:00.000Z' }
+    ])
   })
 })
