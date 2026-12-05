@@ -1,5 +1,6 @@
 packages:
   - "packages/*"
+  - "plugins/*"
   - "native/system-speech"
 
 engineStrict: true

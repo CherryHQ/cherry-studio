@@ -1,0 +1,26 @@
+{
+  "name": "@cherrystudio/protocol",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Zero-runtime shared public protocol types for Cherry Studio host and plugin SDK",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./domain/agent-session": {
+      "types": "./src/domain/agentSession.ts",
+      "default": "./src/domain/agentSession.ts"
+    },
+    "./ui/right-panel": {
+      "types": "./src/ui/rightPanel.ts",
+      "default": "./src/ui/rightPanel.ts"
+    }
+  },
+  "scripts": {
+    "test": "pnpm --workspace-root test:protocol",
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/protocol/tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

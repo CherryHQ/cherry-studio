@@ -159,6 +159,10 @@ export const defaultServiceInstances = {
     preventSleep: vi.fn(() => ({ dispose: vi.fn() })),
     onResume: vi.fn(() => ({ dispose: vi.fn() }))
   },
+  PluginRegistryService: {
+    registerProtectedDataPathsProvider: vi.fn(() => ({ dispose: vi.fn() })),
+    getProtectedDataPaths: vi.fn(() => [])
+  },
   RuntimeActivityService: { begin: vi.fn(() => ({ dispose: vi.fn() })), hasActiveTasks: vi.fn(() => false) }
 } as const
 
