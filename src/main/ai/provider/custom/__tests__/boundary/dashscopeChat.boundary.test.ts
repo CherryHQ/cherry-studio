@@ -18,6 +18,14 @@ describe('DashScope chat request', () => {
       expected: 'First paragraph.\n\nSecond paragraph.'
     },
     {
+      model: 'qwen-long',
+      parts: [
+        { type: 'text' as const, text: 'Summarize' },
+        { type: 'text' as const, text: 'Attached file "notes.txt":\nMeeting notes' }
+      ],
+      expected: 'Summarize\nAttached file "notes.txt":\nMeeting notes'
+    },
+    {
       model: 'qwen-plus',
       parts: [...textParts],
       expected: textParts

@@ -53,11 +53,19 @@ function serializeQwenLongTextContent(body: Record<string, unknown>): Record<str
         message.role !== 'user' ||
         !Array.isArray(content) ||
         content.length === 0 ||
-        !content.every((part) => part.type === 'text' && typeof part.text === 'string')
+        !content.every(
+          (part): part is { type: 'text'; text: string } => part.type === 'text' && typeof part.text === 'string'
+        )
       ) {
         return message
       }
-      return { ...message, content: content.map((part) => part.text).join('') }
+      let text = ''
+      for (const part of content) {
+        if (!part.text) continue
+        if (text && !text.endsWith('\n') && !part.text.startsWith('\n')) text += '\n'
+        text += part.text
+      }
+      return { ...message, content: text }
     })
   }
 }
