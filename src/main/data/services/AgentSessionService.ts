@@ -1180,10 +1180,7 @@ export class AgentSessionService {
           if (typeOf.get(previousAgentId) !== typeOf.get(patch.agentId as string)) {
             patch.model = null
           }
-        } else if (
-          ['pi', 'pi-durable'].includes(typeOf.get(patch.agentId as string) ?? '') &&
-          !isPiServableUniqueModel(current.model)
-        ) {
+        } else if (typeOf.get(patch.agentId as string) === 'pi-durable' && !isPiServableUniqueModel(current.model)) {
           // A deleted parent leaves no runtime type to compare; discard an override the new Pi agent
           // cannot serve so the session can use its default.
           patch.model = null

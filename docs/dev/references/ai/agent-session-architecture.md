@@ -24,8 +24,10 @@ sources:
   - src/main/data/services/AgentSessionContextService.ts
   - src/main/data/services/AgentSessionMessageService.ts
   - src/main/data/services/AgentSessionForkService.ts
-  - src/main/data/db/seeding/seeders/AgentSessionContextSeeder.ts
+  - src/main/data/services/retiredAgentRuntimeMigration.ts
+  - src/main/data/db/seeding/seeders/RetiredAgentRuntimeSeeder.ts
   - migrations/sqlite-drizzle/0047_agent_thread_harness_ownership.sql
+  - migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql
   - scripts/lint/__tests__/thread-ownership-boundary.test.ts
 ---
 
@@ -43,7 +45,7 @@ flowchart TD
   IPC["IpcApi & DataApi Handlers (ai.ts, agentSessions.ts)"]
   Stream["AiStreamManager & AgentChatContextProvider"]
   Host["AgentSessionRuntimeService, threadOwnership, sessionHistory, Fork & Delivery"]
-  Drivers["runtimeDriverRegistry (PiDurable, ClaudeCode, Local, Pi shim) & verifiedStorageUnlink"]
+  Drivers["runtimeDriverRegistry (PiDurable, ClaudeCode, Local) & verifiedStorageUnlink"]
   Data["Data Services (AgentSessionService, MessageService, ContextService, ForkService)"]
   Storage["SQLite Tables + On-disk Native Storage (Durable .sqlite, Claude .jsonl)"]
 
@@ -62,7 +64,7 @@ flowchart TD
 |---|---|---|
 | IPC & Stream Ingress | `src/main/ipc/handlers/ai.ts`, `AgentChatContextProvider`, `AiStreamManager`, `AiService.streamText()` | Dispatch locking, pre-turn user/assistant persistence, active-stream routing, live follow-up injection vs. fresh execution |
 | Session & Lifecycle Host | `AgentSessionRuntimeService`, `threadOwnership.ts`, `sessionHistory.ts`, `nativeSubmission.ts`, `RootMessageProjection`, `AgentSessionMessageBackend`, `AgentSessionForkOperations`, `AgentSessionDeliveryService`, `AgentLifecycleService` | Execution transition policy, reference-history handoff, projection & persistence orchestration, fork/edit coordination, archive/restore/purge/backup quiescing |
-| Runtime Drivers | `runtimeDriverRegistry`, `PiDurableRuntimeDriver`, `LazyClaudeCodeRuntimeDriver`, `ClaudeCodeRuntimeDriver`, `LocalRuntimeDriver`, `PiRuntimeDriver`, `verifiedStorageUnlink.ts` | Concrete SDK/process lifecycle, native thread reservation, opaque checkpoints, workspace relocation, scoped transcript/store reclamation |
+| Runtime Drivers | `runtimeDriverRegistry`, `PiDurableRuntimeDriver`, `LazyClaudeCodeRuntimeDriver`, `ClaudeCodeRuntimeDriver`, `LocalRuntimeDriver`, `verifiedStorageUnlink.ts` | Concrete SDK/process lifecycle, native thread reservation, opaque checkpoints, workspace relocation, scoped transcript/store reclamation |
 | SQLite Data Layer | `AgentSessionService`, `AgentSessionMessageService`, `AgentSessionContextService`, `AgentSessionForkService` | Synchronous `better-sqlite3` transactions, message DAG & parts, `agent_session_context` lifecycle rows, N:M checkpoints, recursive claim queries (never imports `src/main/ai/**`) |
 
 ## Product Thread vs. Harness Thread model
@@ -149,8 +151,8 @@ For subsystem behavior in depth, see:
 
 ## Populated-DB migration and startup reconciliation
 
-Existing databases upgrade forward cleanly via [`0047_agent_thread_harness_ownership.sql`](../../../../migrations/sqlite-drizzle/0047_agent_thread_harness_ownership.sql) and `AgentSessionContextSeeder`:
+Existing databases upgrade forward cleanly via [`0047_agent_thread_harness_ownership.sql`](../../../../migrations/sqlite-drizzle/0047_agent_thread_harness_ownership.sql), [`0049_remove_legacy_pi_runtime_kind.sql`](../../../../migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql), and `RetiredAgentRuntimeSeeder`:
 
 1. `0047_agent_thread_harness_ownership.sql` creates `agent_durable_store` (Pi Durable SQLite stores) and `agent_session_context_checkpoint`, rebuilds `agent_session_context` with `runtime_kind`, `durable_store_id`, `local_provider_id`, `runtime_meta`, `status`, `handoff_cutoff_message_id`, `handoff_status`, `projection_state`, and `CHECK` constraints, collapses `agent_runtime_backend`, adds indexed `agent_session_message.context_id`, and drops legacy columns (`runtime_resume_token`, `anchor_message_id`, `binding_state`, `backend_id`, `local_model`).
-2. It marks retired `pi` contexts and dangling root contexts (`anchor_message_id IS NULL` or missing anchor) as `reclaimable`, marks valid bound contexts as `active`, preserves unconsumed `referenceHistory` anchors as `handoff_status = 'pending'` (`delivered` once native inputs exist), backfills `message.context_id` along message parent chains (stopping at `data-clear`), and migrates `data.runtimeAnchor` plus `checkpoint_mapping.fork` overrides into `agent_session_context_checkpoint`.
-3. `AgentSessionContextSeeder` (`src/main/data/db/seeding/seeders/AgentSessionContextSeeder.ts`) records any unindexed legacy Pi resume tokens (`data.nativeSessionId` / retired migrations) as `reclaimable` contexts so orphan sweep can audit them consistently.
+2. `0049_remove_legacy_pi_runtime_kind.sql` detaches `agent_session_message.context_id` / `input_context_id` references pointing to retired `pi` contexts (preserving all historical messages), deletes retired `pi` contexts and their checkpoints, and narrows `agent_session_context.runtime_kind` to `('pi-durable', 'claude-code', 'local')`.
+3. `RetiredAgentRuntimeSeeder` (`src/main/data/db/seeding/seeders/RetiredAgentRuntimeSeeder.ts`, version `2`) normalizes retired `dsh` and legacy `pi` agents to `pi-durable` and removes stale `agent-runtime-migration:*` rows from `app_state`.

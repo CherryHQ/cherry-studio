@@ -4,7 +4,7 @@ This page shows the top 30 models on the [Arena AI](https://arena.ai/leaderboard
 
 This leaderboard measures how models perform in practice on web front-end development (HTML/CSS/JS) tasks.
 
-> **Data updated**: 2026-12-03 10:01:02 UTC / 2026-12-03 18:01:02 CST (Beijing time)
+> **Data updated**: 2026-12-04 16:44:51 UTC / 2026-12-05 00:44:51 CST (Beijing time)
 
 {% hint style="info" %}
 A leaderboard reflects one particular evaluation and the preferences of its voters, so a high rank does not mean a model will do better on your tasks. Weigh price, speed, context, tool calling, privacy and regional availability as well.

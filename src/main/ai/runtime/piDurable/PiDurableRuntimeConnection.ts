@@ -44,10 +44,6 @@ import { AsyncEventQueue } from '@shared/utils/async'
 
 import { validateEditedInput } from '../../agentSession/editInput'
 import { buildAgentUserContent } from '../agentUserContent'
-import { PiChildTasks } from '../pi/PiChildTasks'
-import { PiInvalidConnectionSnapshotError } from '../pi/piConnectionSignature'
-import { PiMessageMetadata } from '../pi/PiMessageMetadata'
-import { PiTurnUsage } from '../pi/PiTurnUsage'
 import { PROMPT_SUGGESTION_INSTRUCTION } from '../promptSuggestion'
 import { withRuntimeSkillPrompt } from '../skillCommands'
 import type { RuntimeSlashCommand } from '../types'
@@ -66,6 +62,10 @@ import { type UnavailableNativeContext, unavailableNativeContext } from '../type
 import type { DurableBackend, DurableRoot } from './DurableBackend'
 import type { prepareDurableBranch } from './durableContext'
 import { saveDurableRequest } from './durableRequest'
+import { PiChildTasks } from './PiChildTasks'
+import { PiInvalidConnectionSnapshotError } from './piConnectionSignature'
+import { PiMessageMetadata } from './PiMessageMetadata'
+import { PiTurnUsage } from './PiTurnUsage'
 
 const logger = loggerService.withContext('PiDurableRuntimeConnection')
 

@@ -722,6 +722,7 @@ function UsageSettings() {
                 </UsageControlRow>
               </UsagePanelHeader>
               <UsageDistributionChart
+                sortLegendOnHover={groupBy === 'model' && rollup === 'daily'}
                 range={windowRange}
                 timelineBuckets={timelineBuckets}
                 exploreTimelineRows={exploreTimelineRows}
