@@ -22,7 +22,6 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
-import { reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import {
@@ -108,7 +107,7 @@ function assertDispatchImageLimit(
   // text part of `/compact` after other text, or a delivery wrapper prefix,
   // submits an ordinary turn and must still gate.
   if (
-    (agentType === 'pi' || agentType === 'pi-durable') &&
+    agentType === 'pi-durable' &&
     isManualCompactParts(parts, { systemReminder: compact?.systemReminder, hasDelivery: compact?.hasDelivery })
   )
     return
@@ -138,6 +137,7 @@ export type ValidatedAgentDispatch = {
   agentUpdatedAt: string
   agentType: string
   agentName: string
+  localProviderId?: string
   /** Parent agent default model — used for optimistic concurrency, not turn routing. */
   agentDefaultModel: UniqueModelId | null
   uniqueModelId: ExecutionId
@@ -321,6 +321,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       agentUpdatedAt: agent.updatedAt,
       agentType: agent.type,
       agentName: agent.name,
+      ...(localRuntime ? { localProviderId: localRuntime.providerId } : {}),
       agentDefaultModel: agent.model,
       uniqueModelId,
       reasoningEffort: req.reasoningEffort ?? agent.configuration?.reasoning_effort ?? 'default',
@@ -359,7 +360,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
     tx: DbOrTx,
     validated: ValidatedAgentDispatch,
     expectedAgent?: ExpectedAgent,
-    intent: 'append' | 'edit' = 'append'
+    intent: 'append' | 'edit' = 'append',
+    contextId?: string
   ): PersistedAgentDispatch {
     if (intent === 'append') this.assertAppendable(validated, tx)
     const assistantMessageId = uuidv7()
@@ -368,6 +370,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       {
         sessionId: validated.sessionId,
         parentId: validated.parentMessageId,
+        ...(contextId ? { contextId } : {}),
         messages: [
           {
             id: validated.userMessageId,
@@ -552,19 +555,31 @@ export class AgentChatContextProvider implements ChatContextProvider {
             },
             'edit'
           )
-          if (validated.agentType === 'pi')
-            reservePiBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId)
-          else if (validated.agentType === 'claude-code')
-            reserveClaudeBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, sourceBackendId)
-          else if (validated.agentType === 'pi-durable')
-            reserveDurableBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, nativeContextId)
-          if (validated.agentType !== 'pi-durable' || nativeContextId)
-            agentSessionMessageService.setEditRuntimeTx(
+          let reserved: { id?: string } | undefined
+          if (validated.agentType === 'claude-code')
+            reserved = reserveClaudeBranchTx(
               tx,
               validated.sessionId,
               validated.userMessageId,
-              nativeSessionId
+              nativeSessionId,
+              sourceBackendId
             )
+          else if (validated.agentType === 'pi-durable')
+            reserved = reserveDurableBranchTx(
+              tx,
+              validated.sessionId,
+              validated.userMessageId,
+              nativeSessionId,
+              nativeContextId
+            )
+          if (reserved?.id) {
+            agentSessionMessageService.stampMessageContextTx(
+              tx,
+              validated.sessionId,
+              [validated.userMessageId, result.assistantMessageId],
+              reserved.id
+            )
+          }
           return result
         }
       )

@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   runtimeAssertSessionEditable: vi.fn(),
   runtimeEditSession: vi.fn(),
   runtimeValidateSession: vi.fn(),
-  setEditRuntimeTx: vi.fn(),
+  stampMessageContextTx: vi.fn(),
   reserveDurableBranchTx: vi.fn(),
   getModelNames: vi.fn(() => new Map<string, string>()),
   getModelByKey: vi.fn(),
@@ -42,7 +42,6 @@ vi.mock('@data/services/agentSessionMessageTree', () => ({
   readAgentSessionPath: mocks.readAgentSessionPath
 }))
 vi.mock('@main/ai/runtime/claudeCode', () => ({ reserveClaudeBranchTx: vi.fn() }))
-vi.mock('@main/ai/runtime/pi/piContext', () => ({ reservePiBranchTx: vi.fn() }))
 vi.mock('@main/ai/runtime/piDurable/durableContext', () => ({ reserveDurableBranchTx: mocks.reserveDurableBranchTx }))
 
 vi.mock('@data/services/AgentService', () => ({
@@ -65,7 +64,7 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
     saveMessagesTx: mocks.saveMessagesTx,
     deleteSessionMessage: mocks.deleteSessionMessage,
     hasSessionMessages: mocks.hasSessionMessages,
-    setEditRuntimeTx: mocks.setEditRuntimeTx
+    stampMessageContextTx: mocks.stampMessageContextTx
   }
 }))
 
@@ -558,6 +557,7 @@ describe('AgentChatContextProvider', () => {
       mocks.runtimeEditSession.mockImplementation(async (_sessionId, _target, fn) =>
         fn({}, 'native-session', nativeContextId)
       )
+      if (nativeContextId) mocks.reserveDurableBranchTx.mockReturnValueOnce({ id: 'reserved-durable-ctx' })
       await provider.prepareDispatch(makeSubscriber(), {
         ...openReq({ userMessageParts: [{ type: 'text', text: 'edited' }] }),
         trigger: 'edit-agent-message',
@@ -576,8 +576,13 @@ describe('AgentChatContextProvider', () => {
         nativeContextId
       )
       if (nativeContextId)
-        expect(mocks.setEditRuntimeTx).toHaveBeenCalledWith({}, 'session-1', expect.any(String), 'native-session')
-      else expect(mocks.setEditRuntimeTx).not.toHaveBeenCalled()
+        expect(mocks.stampMessageContextTx).toHaveBeenCalledWith(
+          {},
+          'session-1',
+          [expect.any(String), expect.any(String)],
+          'reserved-durable-ctx'
+        )
+      else expect(mocks.stampMessageContextTx).not.toHaveBeenCalled()
     }
   )
 
@@ -776,13 +781,13 @@ describe('AgentChatContextProvider', () => {
       mocks.getAgent.mockReturnValue({
         id: 'agent-1',
         name: 'My Agent',
-        type: 'pi',
+        type: 'pi-durable',
         model: 'anthropic::claude-sonnet',
         modelName: 'Claude Sonnet'
       })
       runtimeDriverRegistry.clearForTest()
       runtimeDriverRegistry.register({
-        type: 'pi',
+        type: 'pi-durable',
         connect: vi.fn(),
         validateSession: mocks.runtimeValidateSession
       })
@@ -828,7 +833,7 @@ describe('AgentChatContextProvider', () => {
       })
       mocks.readAgentSessionPath.mockReturnValue([historyRow('a.png'), historyRow('b.png')])
       const compactParts = [{ type: 'text', text: '/compact keep facts' }] as any
-      for (const agentType of ['pi', 'pi-durable'] as const) {
+      for (const agentType of ['pi-durable'] as const) {
         mocks.getAgent.mockReturnValue({
           id: 'agent-1',
           name: 'My Agent',
@@ -873,12 +878,12 @@ describe('AgentChatContextProvider', () => {
       mocks.getAgent.mockReturnValue({
         id: 'agent-1',
         name: 'My Agent',
-        type: 'pi',
+        type: 'pi-durable',
         model: 'anthropic::claude-sonnet',
         modelName: 'Claude Sonnet'
       })
       runtimeDriverRegistry.clearForTest()
-      runtimeDriverRegistry.register({ type: 'pi', connect: vi.fn(), validateSession: mocks.runtimeValidateSession })
+      runtimeDriverRegistry.register({ type: 'pi-durable', connect: vi.fn(), validateSession: mocks.runtimeValidateSession })
       const historyRow = (filename: string) => ({
         id: `hist-${filename}`,
         role: 'user',
@@ -938,12 +943,12 @@ describe('AgentChatContextProvider', () => {
       mocks.getAgent.mockReturnValue({
         id: 'agent-1',
         name: 'My Agent',
-        type: 'pi',
+        type: 'pi-durable',
         model: 'anthropic::claude-sonnet',
         modelName: 'Claude Sonnet'
       })
       runtimeDriverRegistry.clearForTest()
-      runtimeDriverRegistry.register({ type: 'pi', connect: vi.fn(), validateSession: mocks.runtimeValidateSession })
+      runtimeDriverRegistry.register({ type: 'pi-durable', connect: vi.fn(), validateSession: mocks.runtimeValidateSession })
       // Preliminary tip contains the message being replaced (two images);
       // transactional retained prefix (post-reset head) contains no images.
       mocks.captureHead.mockReturnValueOnce('tip-with-two-images').mockReturnValue('retained-prefix')

@@ -40,17 +40,23 @@ export async function readSessionHistory(
   const path = readAgentSessionPath(application.get('DbService').getDb(), sessionId, beforeMessageId)
   const before = path.findIndex((row) => row.id === beforeMessageId)
   if (before < 0) return
+  const contextRow = contextId ? contexts.context(contextId) : undefined
+  if (contextRow?.handoffStatus === 'delivered') return
+  const hasPendingHandoff = contextRow?.handoffStatus === 'pending' && contextRow.handoffCutoffMessageId !== null
+  const maxEnd = before + Number(includeBoundary)
+  const cutoffIndex = hasPendingHandoff ? path.findIndex((row) => row.id === contextRow.handoffCutoffMessageId!) : -1
+  const sliceEnd = cutoffIndex >= 0 ? Math.min(cutoffIndex + 1, maxEnd) : maxEnd
   let locallyHandled = false
   const boundary = path.findLastIndex(
-    (row, index) => index <= before && row.data.parts?.some((part) => part.type === 'data-clear')
+    (row, index) => index < sliceEnd && row.data.parts?.some((part) => part.type === 'data-clear')
   )
-  const prefix = path.slice(boundary + 1, before + Number(includeBoundary)).filter((row) => {
+  const prefix = path.slice(boundary + 1, sliceEnd).filter((row) => {
     if (row.role === 'user') locallyHandled = row.data.locallyHandled === true
     return !locallyHandled
   })
   if (
-    prefix.some((row) => row.runtimeResumeToken || row.data.nativeSessionId || row.inputContextId) &&
-    !(contextId && contexts.context(contextId).checkpointMapping?.referenceHistory)
+    prefix.some((row) => Boolean(row.contextId || row.inputContextId)) &&
+    !(contextRow?.handoffStatus === 'pending' || contextRow?.projectionState?.referenceHistory)
   )
     return
   const history: string[] = []
@@ -104,11 +110,11 @@ export async function readSessionHistory(
  * Mirrors `readSessionHistory` filtering but anchored at an already-persisted
  * `parentMessageId` (the new user row does not exist yet, so it cannot be the
  * `beforeMessageId`). Returns `undefined` when native history owns the branch
- * (a row carries `runtimeResumeToken`/`nativeSessionId`/`inputContextId`) so
- * callers fall back to fresh-send validation only — matching `admitTurn`,
- * which returns `undefined` context in that case and validates only the new
- * parts. Fail-open (`undefined`) on any read failure so a history lookup can
- * never block an otherwise valid send.
+ * (a row carries `contextId`/`inputContextId`) so callers fall back to
+ * fresh-send validation only — matching `admitTurn`, which returns `undefined`
+ * context in that case and validates only the new parts. Fail-open
+ * (`undefined`) on any read failure so a history lookup can never block an
+ * otherwise valid send.
  */
 export function readHistoryFilePartsForImageLimit(
   db: DbOrTx,
@@ -123,7 +129,7 @@ export function readHistoryFilePartsForImageLimit(
       if (row.role === 'user') locallyHandled = (row.data as { locallyHandled?: unknown }).locallyHandled === true
       return !locallyHandled
     })
-    if (prefix.some((row) => row.runtimeResumeToken || row.data.nativeSessionId || row.inputContextId)) return
+    if (prefix.some((row) => Boolean(row.contextId || row.inputContextId))) return
     const files: CherryMessagePart[] = []
     for (const row of prefix) {
       if (

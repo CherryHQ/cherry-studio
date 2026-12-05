@@ -154,6 +154,26 @@ export class CursorConnection extends LocalConnection {
           },
           toolCompleted: (id, output, failed) => {
             if (!signal.aborted) this.result(id, output, failed)
+          },
+          compactionStarted: () => {
+            if (!signal.aborted) this.events.push({ type: 'compaction-start', trigger: 'auto' })
+          },
+          compactionFinished: ({ failed, fallback, summary }) => {
+            if (signal.aborted) return
+            if (failed) {
+              this.events.push({ type: 'compaction-error', error: 'Cursor compaction failed' })
+              return
+            }
+            this.events.push({
+              type: 'compaction-complete',
+              anchor: {
+                status: 'done',
+                phase: 'agent-session',
+                trigger: 'auto',
+                completedAt: new Date().toISOString(),
+                ...(!fallback && summary && { summary })
+              }
+            })
           }
         },
         effort && this.modelForEffort?.(effort.currentValue)

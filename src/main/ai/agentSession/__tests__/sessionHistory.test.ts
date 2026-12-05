@@ -15,7 +15,6 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { buildAgentUserContent, withAgentContext } from '@main/ai/runtime/agentUserContent'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { MessageDataSchema, type CherryMessagePart } from '@shared/data/types/message'
 
@@ -259,8 +258,8 @@ it('reuses persisted text excerpts without cutting their line boundaries a secon
 })
 
 it('keeps history available after warming a fresh native identity and stops rebuilding after native input', async () => {
-  const context = preparePiBranch('session', head)
-  contexts.bindContext(context.id, context.nativeThreadId!)
+  const context = prepareDurableBranch('session', head)
+  contexts.bindContext(context.id, 'durable-thread-1')
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   const history = await readSessionHistory('session', current.id, context.id)
   expect(history?.length).toBeGreaterThan(0)
@@ -289,11 +288,6 @@ it('retains history across a local command whose reply owns the fresh context an
     message: { id: local.id, role: local.role, status: local.status, data: local.data }
   })
   expect(messages.getSessionMessage('session', local.id).data).not.toHaveProperty('locallyHandled')
-  dbh.db
-    .update(agentSessionMessageTable)
-    .set({ runtimeResumeToken: 'local-native-root' })
-    .where(eq(agentSessionMessageTable.id, notice.id))
-    .run()
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   const content = buildAgentUserContent(current, await readSessionHistory('session', current.id, context.id))
   expect(content).toContain('Mango recorded')
@@ -335,11 +329,8 @@ it('retains attachment metadata through the existing runtime input conversion wi
 })
 
 it('preserves native recovery when existing product history has a resume token', async () => {
-  dbh.db
-    .update(agentSessionMessageTable)
-    .set({ runtimeResumeToken: 'missing-native-store' })
-    .where(eq(agentSessionMessageTable.id, head))
-    .run()
+  const ctx = prepareDurableBranch('session', head, 'missing-native-store')
+  dbh.db.update(agentSessionMessageTable).set({ contextId: ctx.id }).where(eq(agentSessionMessageTable.id, head)).run()
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   expect(await readSessionHistory('session', current.id)).toBeUndefined()
 })
@@ -355,28 +346,27 @@ it('collects history file parts for pre-send image validation without the new ro
   const files = readHistoryFilePartsForImageLimit(dbh.db, 'session', withFile.id)
   expect(files).toContainEqual(file)
   // Native-anchored branches skip history (admitTurn validates fresh-send only).
+  const nativeCtx = prepareDurableBranch('session', withFile.id)
   dbh.db
     .update(agentSessionMessageTable)
-    .set({ runtimeResumeToken: 'native-root' })
+    .set({ contextId: nativeCtx.id })
     .where(eq(agentSessionMessageTable.id, withFile.id))
     .run()
   expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', withFile.id)).toBeUndefined()
 })
 
-it.each(['pi', 'pi-durable', 'claude-code'] as const)(
+it.each(['pi-durable', 'claude-code'] as const)(
   'isolates unbound %s branches without changing their source messages or creating history checkpoints',
   (runtime) => {
     const prepare = (id: string) =>
-      runtime === 'pi'
-        ? preparePiBranch('session', id)
-        : runtime === 'pi-durable'
-          ? prepareDurableBranch('session', id)
-          : prepareClaudeBranch('session', '/test/claude', undefined, id)
+      runtime === 'pi-durable'
+        ? prepareDurableBranch('session', id)
+        : prepareClaudeBranch('session', '/test/claude', undefined, id)
     const selected = prepare(head)
     const other = prepare(sibling)
     expect(selected.id).not.toBe(other.id)
-    expect(selected.anchorMessageId).toBe(head)
-    expect(other.anchorMessageId).toBe(sibling)
+    expect(selected.handoffCutoffMessageId).toBe(head)
+    expect(other.handoffCutoffMessageId).toBe(sibling)
     expect(prepare(head).id).toBe(selected.id)
     expect(prepare(sibling).id).toBe(other.id)
     const historical = dbh.db

@@ -33,6 +33,7 @@ import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../repl
 import { getTerminalModelError } from '../../../utils/retryError'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
 import { chatTokenFieldRetry } from './chatTokenFieldRetry'
+import { insufficientCreditRetry } from './insufficientCreditRetry'
 import { outputTokenRetry } from './outputTokenRetry'
 import { responsesDeveloperRoleRetry } from './responsesDeveloperRoleRetry'
 import { createModelRetryEvents } from './retryEvents'
@@ -132,7 +133,8 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         chatTokenFieldRetry(options.requestRepairRetries),
         chatStreamOptionsRetry(options.requestRepairRetries),
         ...(options.repairResponsesDeveloperRole ? [responsesDeveloperRoleRetry] : []),
-        outputTokenRetry(options.requestRepairRetries)
+        outputTokenRetry(options.requestRepairRetries),
+        insufficientCreditRetry(options.requestRepairRetries)
       ]
     : []
   if (

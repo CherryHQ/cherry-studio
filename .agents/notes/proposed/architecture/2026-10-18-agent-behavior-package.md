@@ -8,7 +8,7 @@ The [native compaction proposal](../simplification/2026-11-12-native-agent-compa
 
 ## Problem
 
-Cherry's product rules for agents are written as Pi coding-agent extensions. Subagents (foreground and background runs, continuation, delivery, slots, model selection), goals (state, rounds, stops, budget, progress, verifier, `/goal`), `AskUserQuestion`, `todo_write`, offload, recall and summary acceptance live in [agent-runtime-pi](../../../../packages/agent-runtime-pi/README.md); the approval rule layer lives in the [host Pi integration](../../../../src/main/ai/runtime/pi/README.md); plan mode exists only as a design.
+Cherry's product rules for agents are written as Pi coding-agent extensions. Subagents (foreground and background runs, continuation, delivery, slots, model selection), goals (state, rounds, stops, budget, progress, verifier, `/goal`), `AskUserQuestion`, `todo_write`, offload, recall and summary acceptance live in agent-runtime-pi; the approval rule layer lives in the host Pi integration; plan mode exists only as a design.
 
 Cherry is adding Pi Durable through [agent-runtime-pi-durable](../../../../packages/agent-runtime-pi-durable/README.md), which a different maintainer owns. Durable is a separate execution system with different primitives: hooks cannot commit, tool-bound handles expire with the call, input to a busy conversation is rejected, steered or queued by a submission policy, and a child's owner is fixed when it is created. Porting each rule into a second set of extensions would leave two copies that drift, and neither copy could be tested without its harness.
 
@@ -181,4 +181,4 @@ Native call ids stay adapter-owned: the Pi facet resolves a `CallRef` for approv
 
 - The [goal note](../feature/2026-10-11-agent-runtime-goal.md) and [background subagent note](../feature/2026-10-14-agent-runtime-background-subagent.md) keep owning the Pi-specific behavior until the PR-3 series updates them. This note reverses two of their decisions: moving a running foreground child to the background, and counting background usage once at delivery.
 - [Harness boundaries](2026-10-17-agent-harness-boundaries.md), the [runtime contract](2026-10-17-agent-runtime-contract.md) and [subagent control](2026-10-18-agent-runtime-subagent-control.md) own the common access layer this package builds on.
-- The current rule contracts are in the [agent-runtime-pi README](../../../../packages/agent-runtime-pi/README.md); the package itself, `packages/agent-behavior/`, is created by PR-1.
+- The current rule contracts are in the agent-runtime-pi README; the package itself, `packages/agent-behavior/`, is created by PR-1.

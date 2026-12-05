@@ -1168,7 +1168,6 @@ export class AgentSessionService {
           )
         )
         .all()
-      if (owners.some((owner) => owner.type === 'local')) this.assertSessionHasNoMessagesTx(tx, id)
       const target = owners.find((owner) => owner.id === patch.agentId)
       if (target?.type === 'local' && !agentProviderService.isEnabledTx(tx, target.id)) {
         throw DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled')
@@ -1181,10 +1180,7 @@ export class AgentSessionService {
           if (typeOf.get(previousAgentId) !== typeOf.get(patch.agentId as string)) {
             patch.model = null
           }
-        } else if (
-          ['pi', 'pi-durable'].includes(typeOf.get(patch.agentId as string) ?? '') &&
-          !isPiServableUniqueModel(current.model)
-        ) {
+        } else if (typeOf.get(patch.agentId as string) === 'pi-durable' && !isPiServableUniqueModel(current.model)) {
           // A deleted parent leaves no runtime type to compare; discard an override the new Pi agent
           // cannot serve so the session can use its default.
           patch.model = null

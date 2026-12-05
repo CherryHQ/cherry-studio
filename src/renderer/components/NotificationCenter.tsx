@@ -11,6 +11,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { NotificationRecord } from '@shared/data/types/notification'
 
+import AnnouncementMarkdown from './AnnouncementMarkdown'
 import NotificationAnnouncement from './NotificationAnnouncement'
 import { notificationCategoryIcons, notificationPreview } from './notificationPresentation'
 import { NotificationTaskIdentity } from './NotificationTaskIdentity'
@@ -140,7 +141,7 @@ function NotificationItem({
                 {showReplyPreview ? notificationPreview(replyPreview) : resultLabels[resultStatus]}
               </span>
             ) : announcement ? (
-              <NotificationAnnouncement id={record.id} announcement={announcement} expanded={expanded} />
+              !expanded && <NotificationAnnouncement id={record.id} announcement={announcement} />
             ) : (
               <span className="block max-h-[2lh] overflow-hidden break-words text-sm text-muted-foreground">
                 {notificationPreview(record.message)}
@@ -176,8 +177,9 @@ function NotificationItem({
           <Check className="lucide-custom size-4 text-foreground-tertiary" />
         </Button>
       </div>
-      {expanded && (release || announcementUrl) && (
+      {expanded && (release || announcement) && (
         <div className="space-y-3 px-2 pb-4">
+          {announcement && <AnnouncementMarkdown id={`notification-${record.id}`} content={announcement.content} />}
           {release && (
             <Suspense fallback={<p className="text-sm text-muted-foreground">{t('common.loading')}</p>}>
               <ReleaseNotes content={release.releaseNotes} />

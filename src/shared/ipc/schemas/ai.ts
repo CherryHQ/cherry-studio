@@ -883,6 +883,7 @@ export const aiRequestSchemas = {
     output: z.strictObject({
       accepted: z.boolean(),
       unrecognized: z.literal(true).optional(),
+      submitAsMessage: z.literal(true).optional(),
       commandName: z.string().optional(),
       generation: z.string().optional(),
       notice: z
