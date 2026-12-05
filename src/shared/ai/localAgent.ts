@@ -475,6 +475,14 @@ export const LocalAcpToolSchema = z.object({
 })
 export type LocalAcpTool = z.infer<typeof LocalAcpToolSchema>
 
+const localAcpToolTitleInput = z.object({ localAcpTool: LocalAcpToolSchema.pick({ title: true }) })
+
+export function getLocalAcpToolDisplayName(toolName: string, input: unknown): string {
+  if (!toolName.startsWith('ACP: ')) return toolName
+  const title = localAcpToolTitleInput.safeParse(input).data?.localAcpTool.title
+  return title?.trim() ? `ACP: ${title}` : toolName
+}
+
 const LOCAL_ACP_RAW_INPUT_PATH_KEYS = ['path', 'Path', 'file_path', 'filePath', 'TargetFile', 'target_file'] as const
 const LOCAL_ACP_RAW_INPUT_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as const
 
