@@ -36,6 +36,8 @@ export interface AgentCapabilities {
   allKnowledgeBases: boolean
   /** Offer cherry-tools `agent_create` / `assistant_create`. Cherry Assistant creates through its host tools. */
   createResources: boolean
+  /** Stop recovered turns when their authority was held only in the previous process. */
+  resumeInterruptedTurns?: false
   /** Tools that act on Cherry Studio itself. Absent for an Agent with no host access. */
   hostTools?: {
     /** Omit for the default assistant tool set. */
@@ -80,11 +82,12 @@ const CAPABILITIES_BY_ROLE: Record<BuiltinAgentRole, AgentCapabilities> = {
     environment: 'sealed',
     allKnowledgeBases: false,
     createResources: false,
+    resumeInterruptedTurns: false,
     // Runs headless inside the System Doctor panel: reads through diagnose + the doctor server,
     // writes only through bounded proposals the user applies from the panel.
     hostTools: {
       tools: ['diagnose', 'product_info'],
-      runtimes: ['claude-code'],
+      runtimes: ['pi-durable'],
       files: false,
       doctor: true
     }

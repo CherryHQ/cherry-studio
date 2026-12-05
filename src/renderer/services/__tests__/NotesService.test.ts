@@ -53,6 +53,30 @@ describe('renameNode', () => {
   )
 })
 
+describe('addNote', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('saves a dot-prefixed title under a visible name without overwriting an existing note', async () => {
+    const { addNote } = await import('../NotesService')
+    mocks.request.mockResolvedValue({ notesPath: '/notes' })
+    const saved = new Map([['/notes/_.NET.md', 'Original']])
+    vi.stubGlobal('api', {
+      file: {
+        checkFileName: async (dir: string, name: string) => ({
+          safeName: saved.has(`${dir}/${name}.md`) ? `${name}1` : name
+        }),
+        write: (path: string, content: string) => saved.set(path, content)
+      }
+    })
+
+    const note = await addNote('.NET', 'New selection', '/notes')
+
+    expect(note.path).toBe('/notes/_.NET1.md')
+    expect(saved.get(note.path)).toBe('New selection')
+    expect(saved.get('/notes/_.NET.md')).toBe('Original')
+  })
+})
+
 describe('uploadNotes', () => {
   afterEach(() => vi.unstubAllGlobals())
 

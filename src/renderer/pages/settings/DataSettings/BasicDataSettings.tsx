@@ -24,6 +24,7 @@ import {
   SettingHelpText,
   SettingRow,
   SettingRowTitle,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
@@ -318,6 +319,7 @@ const BasicDataSettings: React.FC = () => {
 
   return (
     <>
+      <SettingsPageHeader title={t('settings.data.data.title')} />
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.data.title')}</SettingTitle>
         <SettingDivider />
@@ -442,7 +444,11 @@ const BasicDataSettings: React.FC = () => {
             {t('settings.data.log_retention.label')} <HelpTooltip content={t('settings.data.log_retention.help')} />
           </SettingRowTitle>
           <Select value={String(logRetentionDays)} onValueChange={(value) => void setLogRetentionDays(Number(value))}>
-            <SelectTrigger className={settingsControlClasses.field} aria-label={t('settings.data.log_retention.label')}>
+            <SelectTrigger
+              variant="ghost"
+              size="sm"
+              className={settingsControlClasses.select}
+              aria-label={t('settings.data.log_retention.label')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -509,7 +515,7 @@ const BasicDataSettings: React.FC = () => {
 
 const CacheText = ({ className, ...props }: React.ComponentPropsWithoutRef<'span'>) => (
   <span
-    className={cn('ml-1.25 inline-block text-left align-middle text-foreground-tertiary text-xs leading-4', className)}
+    className={cn('ml-1.25 inline-block text-left align-middle text-xs leading-4 text-foreground-tertiary', className)}
     {...props}
   />
 )
@@ -538,13 +544,13 @@ const MigrationPathRow = ({ className, ...props }: React.ComponentPropsWithoutRe
 )
 
 const MigrationPathLabel = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
-  <div className={cn('font-semibold text-[15px] text-foreground', className)} {...props} />
+  <div className={cn('text-[15px] font-semibold text-foreground', className)} {...props} />
 )
 
 const MigrationPathValue = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
   <div
     className={cn(
-      'break-all rounded border border-border bg-background-subtle px-3 py-2 text-muted-foreground text-sm',
+      'rounded border border-border bg-background-subtle px-3 py-2 text-sm break-all text-muted-foreground',
       className
     )}
     {...props}

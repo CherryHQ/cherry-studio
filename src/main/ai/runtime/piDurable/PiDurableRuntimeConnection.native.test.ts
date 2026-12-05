@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import { copyJson } from '@earendil-works/chord/json'
 import {
   createAssistantMessageEventStream,
   createModels,
@@ -17,13 +18,26 @@ import {
   createRegistry,
   createSession,
   Harness,
-  type ConversationId
+  InboxDoc,
+  type ConversationId,
+  type InboxState
 } from '@earendil-works/pi-durable'
 import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider } from '@opentelemetry/sdk-trace-base'
 import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import {
+  assistantReply,
+  createTestBinding,
+  gate,
+  MODEL,
+  respondingModel,
+  scriptedModel,
+  subagentCall,
+  tempDir,
+  toolCallPart
+} from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
@@ -49,8 +63,10 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
+import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
+import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
@@ -83,26 +99,19 @@ import type { SpanEntity } from '@shared/data/types/trace'
 import { withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
-import {
-  assistantReply,
-  createTestBinding,
-  MODEL,
-  scriptedModel,
-  respondingModel,
-  tempDir
-} from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
-import { subagentCall, gate, toolCallPart } from '../../../../../packages/agent-runtime-pi/tests/subagentSupport'
 import type * as AgentMcpServers from '../agentMcpServers'
+import { prepareClaudeBranch } from '../claudeCode/claudeContext'
 import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
-import type * as GatewayBinding from '../pi/gatewayModelBinding'
-import { listPiSkillCommands } from '../pi/piCommandCatalog'
-import type * as PiConnectionSources from '../pi/piConnectionSignature'
-import type { PiConnectionSnapshot } from '../pi/piConnectionSignature'
+import { registerRuntimeDrivers } from '../registerDrivers'
 import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
 import { prepareDurableDesktop } from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
+import type * as GatewayBinding from './gatewayModelBinding'
+import { listPiSkillCommands } from './piCommandCatalog'
+import type * as PiConnectionSources from './piConnectionSignature'
+import type { PiConnectionSnapshot } from './piConnectionSignature'
 import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 
@@ -153,7 +162,7 @@ vi.mock('@application', async () => {
   }
   return mockApplicationFactory(overrides)
 })
-vi.mock('../pi/piConnectionSignature', async (importOriginal) => ({
+vi.mock('./piConnectionSignature', async (importOriginal) => ({
   ...(await importOriginal<typeof PiConnectionSources>()),
   capturePiConnectionSnapshot: mocks.capture,
   PiInvalidConnectionSnapshotError: class extends Error {}
@@ -177,7 +186,7 @@ vi.mock('@cherrystudio/agent-runtime-pi-durable', async (importOriginal) => {
     }
   }
 })
-vi.mock('../pi/gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
+vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   ...(await importOriginal<typeof AgentMcpServers>()),
@@ -216,7 +225,11 @@ describe('desktop Pi Durable connection', () => {
     directory = await realpath(tempDir('desktop-pi'))
     vi.mocked(application.getPath).mockImplementation((key, file) => {
       const dir = join(directory, key)
-      if (key !== 'external.pi.settings_file' && key !== 'feature.agents.pi.sessions')
+      if (
+        key !== 'external.pi.settings_file' &&
+        key !== 'feature.agents.pi.sessions' &&
+        key !== 'feature.backup.restore.file'
+      )
         mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
@@ -281,6 +294,79 @@ describe('desktop Pi Durable connection', () => {
     for (const connection of connections.splice(0)) await connection.close()
     vi.restoreAllMocks()
   })
+
+  function useDoctorAgent() {
+    vi.mocked(application.getPath).mockReturnValueOnce(join('resources', 'builtin-agents'))
+    const defaults = loadBuiltinAgentDefaults('doctor', 'en-US')
+    snapshot.agent = { ...snapshot.agent, ...defaults, disabledTools: [...(defaults.disabledTools ?? [])] }
+    dbh.db.update(agentSessionTable).set({ type: 'background' }).where(eq(agentSessionTable.id, input.sessionId)).run()
+    input.headless = true
+    mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+  }
+
+  it('runs a headless Doctor turn with a real report tool and no native file or execution tools', async () => {
+    useDoctorAgent()
+    const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
+    mocks.mcpServers.mockImplementation(buildAgentMcpServers)
+    MockApplicationUtils.setService('DoctorAgentService', {
+      reportBindingForSession: (sessionId: string) => {
+        if (sessionId !== input.sessionId) throw new Error('Wrong Doctor session')
+        return { scope: 'global', reportRunId: 'doctor-report' }
+      },
+      reportForSession: () => ({ checks: ['diagnostic-marker'] })
+    })
+    onTestFinished(() => MockApplicationUtils.resetServices())
+    setScript([
+      assistantReply([toolCallPart('search', 'tool_search', { query: 'mcp__doctor__report', limit: 1 })], 'toolUse'),
+      assistantReply([toolCallPart('report', 'mcp__doctor__report', {})], 'toolUse'),
+      assistantReply('Diagnosis complete')
+    ])
+
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Analyze this report') })
+    await done(events, 5000)
+
+    const offeredTools = script.calls[0].tools.map(({ name }) => name)
+    expect(offeredTools).toContain('tool_search')
+    for (const name of ['read', 'write', 'edit', 'bash', 'powershell', 'codemode']) {
+      expect(offeredTools).not.toContain(name)
+    }
+    expect(script.calls[1].tools.map(({ name }) => name)).toContain('mcp__doctor__report')
+    expect(script.calls[2].messages).toContainEqual(
+      expect.objectContaining({
+        role: 'toolResult',
+        toolName: 'mcp__doctor__report',
+        isError: false,
+        content: [expect.objectContaining({ text: expect.stringContaining('diagnostic-marker') })]
+      })
+    )
+    expect(text(events)).toContain('Diagnosis complete')
+    const completion = events.find((event) => event.type === 'turn-complete')
+    expect(completion).toBeDefined()
+    expect(completion?.status).toBeUndefined()
+  })
+
+  it('stops a recovered Doctor analysis before repeating the model request', async () => {
+    useDoctorAgent()
+    holdResponse('Diagnosis in progress')
+    const { connection, events } = await connect()
+    const user = message('Analyze this report')
+    await connection.send({ message: user })
+    await expect.poll(() => text(events), APPROVAL_WAIT).toContain('Diagnosis in progress')
+    const contextId = connection.contextId!
+    await connection.close()
+
+    setScript([assistantReply('Restarted analysis')])
+    const restarted = new PiDurableRuntimeDriver((_root, recovered) => {
+      connections.push(recovered)
+    })
+    await restarted.recoverWork()
+    await expect
+      .poll(() => lookupNativeInput(input.sessionId, contextId, user.id), APPROVAL_WAIT)
+      .toMatchObject({ status: 'confirmed', value: { found: true, input: { outcome: 'aborted' } } })
+    expect(script.calls).toHaveLength(0)
+  })
+
   it.each([10, 90])('honors Stop while the task context reading is pending (%i%% used)', async (used) => {
     snapshot.model.contextWindow = 100
     snapshot.compactionPercent = 60
@@ -449,10 +535,10 @@ describe('desktop Pi Durable connection', () => {
   it.each(['store', 'conversation', 'binding'])(
     'continues from product history after losing the native %s',
     async (missing) => {
+      runtimeDriverRegistry.register(driver)
       const reserved = prepareDurableBranch(input.sessionId)
-      const backend = await createDurableBackend(reserved.backendId)
-      if (backend.locator.kind !== 'pi-durable') throw new Error('Expected Durable backend')
-      const path = application.getPath('feature.agents.durable.stores', backend.locator.fileName)
+      const backend = await createDurableBackend(reserved.durableStoreId!)
+      const path = application.getPath('feature.agents.durable.stores', backend.fileName)
       const emptyStore = readFileSync(path)
 
       const first = await connect()
@@ -494,6 +580,15 @@ describe('desktop Pi Durable connection', () => {
       if (missing === 'conversation') expect(readFileSync(path)).toEqual(emptyStore)
 
       await recovered.connection.close()
+      const rebuiltFork = await new AgentSessionForkOperations().fork(input.sessionId, recoveredAnswer.id)
+      expect(messages.listSessionMessages(rebuiltFork).items).toHaveLength(4)
+      expect(prepareDurableBranch(rebuiltFork)).toMatchObject({
+        durableStoreId: contexts.context(recovered.connection.contextId!).durableStoreId,
+        nativeThreadId: expect.any(String)
+      })
+      expect(prepareDurableBranch(rebuiltFork).nativeThreadId).not.toBe(
+        contexts.context(recovered.connection.contextId!).nativeThreadId
+      )
       input.branchHead = recoveredAnswer.id
       const reopened = await connect()
       expect(reopened.connection.contextId).toBe(recovered.connection.contextId)
@@ -715,7 +810,7 @@ describe('desktop Pi Durable connection', () => {
     return messages.saveMessage({
       sessionId: input.sessionId,
       nativeContextId: current.connection.contextId,
-      runtimeResumeToken: current.handle.thread.id,
+      nativeThreadId: current.handle.thread.id,
       runtimeAnchor: complete.forkAnchor,
       message: {
         id: uuid(),
@@ -740,8 +835,8 @@ describe('desktop Pi Durable connection', () => {
           sessionId: input.sessionId,
           messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: replacement }] } }]
         })
-        reserveDurableBranchTx(tx, input.sessionId, row.id, nativeId, contextId)
-        if (contextId) messages.setEditRuntimeTx(tx, input.sessionId, row.id, nativeId)
+        const reserved = reserveDurableBranchTx(tx, input.sessionId, row.id, nativeId, contextId)
+        if (contextId) messages.stampMessageContextTx(tx, input.sessionId, [row.id], reserved.id)
         if (fail === 'commit') throw new Error('product commit failed')
         return row
       }
@@ -760,7 +855,7 @@ describe('desktop Pi Durable connection', () => {
     const calls = script.calls.length
     const edited = await editInput(old.id, 'replacement first input')
     const target = prepareDurableBranch(input.sessionId, edited.id)
-    expect(target.backendId).not.toBe(original.backendId)
+    expect(target.durableStoreId).not.toBe(original.durableStoreId)
     expect(target.nativeThreadId).toBeNull()
     expect(messages.readEditSnapshotTx(dbh.db, input.sessionId, edited.id).user.data.nativeSessionId).toBeUndefined()
     expect(script.calls).toHaveLength(calls)
@@ -804,7 +899,7 @@ describe('desktop Pi Durable connection', () => {
     input = { ...input, branchHead: edited.id }
     const first = await connect()
     const firstContext = contexts.context(first.connection.contextId!)
-    expect(firstContext.backendId).toBe(original.backendId)
+    expect(firstContext.durableStoreId).toBe(original.durableStoreId)
     expect(first.handle.thread.id).not.toBe(original.nativeThreadId)
     setScript([assistantReply('edited later answer')])
     await first.connection.send({ message: edited })
@@ -824,6 +919,18 @@ describe('desktop Pi Durable connection', () => {
     const calls = script.calls.length
     const fork = await new AgentSessionForkOperations().fork(input.sessionId, final.id)
     expect(messages.listSessionMessages(fork).items).toHaveLength(4)
+    expect(script.calls).toHaveLength(calls)
+    const forkedShared = messages
+      .listSessionMessages(fork)
+      .items.filter((row) => row.role === 'assistant')
+      .at(-1)!
+    const grandchild = await new AgentSessionForkOperations().fork(fork, forkedShared.id)
+    expect(messages.listSessionMessages(grandchild).items).toHaveLength(2)
+    expect(prepareDurableBranch(grandchild)).toMatchObject({
+      durableStoreId: original.durableStoreId,
+      nativeThreadId: expect.any(String)
+    })
+    expect(prepareDurableBranch(grandchild).nativeThreadId).not.toBe(prepareDurableBranch(fork).nativeThreadId)
     expect(script.calls).toHaveLength(calls)
     await second.connection.close()
     expect(() => messages.getSessionMessage(input.sessionId, old.id)).toThrow()
@@ -858,11 +965,12 @@ describe('desktop Pi Durable connection', () => {
       })
       const collision = contexts.reserveBranchTx(dbh.db, {
         sessionId: input.sessionId,
-        backendId: allocateDurableBackendTx(dbh.db).id,
-        anchorMessageId: other.id,
+        runtimeKind: 'pi-durable',
+        durableStoreId: allocateDurableBackendTx(dbh.db).id,
+        handoffCutoffMessageId: other.id,
         nativeThreadId: '2'
       })
-      contexts.bindContext(collision.id, '2')
+      contexts.activateContext(collision.id, '2', { supersedeSession: false })
       messages.selectBranch(input.sessionId, answer.id)
       const before = messages.listSessionMessages(input.sessionId).items
       if (fail === 'receipt') {
@@ -903,7 +1011,7 @@ describe('desktop Pi Durable connection', () => {
     const answer = await savedAnswer(parent)
     const forkId = await new AgentSessionForkOperations().fork(sourceId, answer.id)
     const forkContext = prepareDurableBranch(forkId)
-    expect(forkContext.backendId).toBe(prepareDurableBranch(sourceId).backendId)
+    expect(forkContext.durableStoreId).toBe(prepareDurableBranch(sourceId).durableStoreId)
     expect(forkContext.nativeThreadId).not.toBe(parent.handle.thread.id)
     const runtime = parent.connection['runtime']!
     setScript([assistantReply('later source answer')])
@@ -941,7 +1049,7 @@ describe('desktop Pi Durable connection', () => {
     expect(text(reopened.events)).toContain('surviving fork answer')
     const older = messages.listSessionMessages(forkId).items.find((row) => row.role === 'assistant')!
     const secondFork = await new AgentSessionForkOperations().fork(forkId, older.id)
-    expect(prepareDurableBranch(secondFork).backendId).toBe(forkContext.backendId)
+    expect(prepareDurableBranch(secondFork).durableStoreId).toBe(forkContext.durableStoreId)
     expect(reopened.events.filter((event) => event.type === 'error')).toEqual([])
   })
 
@@ -965,7 +1073,7 @@ describe('desktop Pi Durable connection', () => {
     await parent.connection.close()
     dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, sourceId)).run()
     const { recoveryIndex } = await import('@cherrystudio/agent-runtime-pi-durable')
-    const native = createSession(await openDurableStorage(contexts.backend(root.backendId)))
+    const native = createSession(await openDurableStorage(contexts.durableStore(root.durableStoreId!)))
     try {
       await native.commit(async (tx) => {
         Object.assign(await tx.doc(recoveryIndex), { initialized: false, behavior: {}, archives: {} })
@@ -1053,8 +1161,10 @@ describe('desktop Pi Durable connection', () => {
     const next = application.get('DbService').withWriteTx((tx) =>
       contexts.reserveBranchTx(tx, {
         sessionId: input.sessionId,
-        backendId: allocateDurableBackendTx(tx).id,
-        anchorMessageId: nextInput.id
+        runtimeKind: 'pi-durable',
+        durableStoreId: allocateDurableBackendTx(tx).id,
+        handoffCutoffMessageId: nextInput.id,
+        handoffStatus: 'pending'
       })
     )
     input = { ...input, branchHead: nextInput.id }
@@ -1062,12 +1172,12 @@ describe('desktop Pi Durable connection', () => {
     await current.connection.send({ message: nextInput })
     const answer = await savedAnswer(current)
     expect(current.handle.thread.id).toBe(old.nativeThreadId)
-    expect(next.backendId).not.toBe(old.backendId)
+    expect(next.durableStoreId).not.toBe(old.durableStoreId)
     const calls = script.calls.length
     const fork = await new AgentSessionForkOperations().fork(input.sessionId, answer.id)
     expect(messages.listSessionMessages(fork).items).toHaveLength(4)
-    expect(contexts.roots(old.backendId).some((context) => context.sessionId === fork)).toBe(true)
-    expect(contexts.roots(next.backendId).some((context) => context.sessionId === fork)).toBe(true)
+    expect(contexts.roots(old.durableStoreId!).some((context) => context.sessionId === fork)).toBe(true)
+    expect(contexts.roots(next.durableStoreId!).some((context) => context.sessionId === fork)).toBe(true)
     expect(script.calls).toHaveLength(calls)
   })
 
@@ -1086,7 +1196,7 @@ describe('desktop Pi Durable connection', () => {
     await parent.connection.close()
     const request = {
       sourceSessionId: input.sessionId,
-      sourceBackendId: prepareDurableBranch(input.sessionId).backendId,
+      sourceBackendId: prepareDurableBranch(input.sessionId).durableStoreId!,
       checkpoint: checkpoint.forkAnchor!.checkpoint,
       checkpoints: [checkpoint.forkAnchor!.checkpoint],
       targetSessionId: uuid(),
@@ -1098,7 +1208,7 @@ describe('desktop Pi Durable connection', () => {
     const [first, repeated] = await Promise.all([driver.fork(request), driver.fork(request)])
     expect(repeated.resumeToken).toBe(first.resumeToken)
     expect(script.calls).toHaveLength(calls)
-    const native = createSession(await openDurableStorage(contexts.backend(request.sourceBackendId)))
+    const native = createSession(await openDurableStorage(contexts.durableStore(request.sourceBackendId)))
     try {
       expect(
         (await native.snapshot(AgentDoc, Number(first.resumeToken) as ConversationId, BACKGROUND_CONTEXT))?.instructions
@@ -1127,7 +1237,7 @@ describe('desktop Pi Durable connection', () => {
     const checkpoint = complete.forkAnchor!.checkpoint
     const request = {
       sourceSessionId: input.sessionId,
-      sourceBackendId: prepareDurableBranch(input.sessionId).backendId,
+      sourceBackendId: prepareDurableBranch(input.sessionId).durableStoreId!,
       checkpoint,
       checkpoints: [checkpoint],
       targetSessionId: uuid(),
@@ -1170,7 +1280,7 @@ describe('desktop Pi Durable connection', () => {
     const root = contexts.context(initial.connection.contextId!)
     await initial.connection.close()
     const { recoveryIndex } = await import('@cherrystudio/agent-runtime-pi-durable')
-    const native = createSession(await openDurableStorage(contexts.backend(root.backendId)))
+    const native = createSession(await openDurableStorage(contexts.durableStore(root.durableStoreId!)))
     try {
       await native.commit(async (tx) => {
         ;(await tx.doc(recoveryIndex)).behavior[root.nativeThreadId!] = true
@@ -1206,8 +1316,9 @@ describe('desktop Pi Durable connection', () => {
     })
     contexts.reserveBranchTx(dbh.db, {
       sessionId: input.sessionId,
-      backendId: root.backendId,
-      anchorMessageId: sibling.id
+      runtimeKind: 'pi-durable',
+      durableStoreId: root.durableStoreId!,
+      handoffCutoffMessageId: sibling.id
     })
     messages.selectBranch(input.sessionId, sibling.id)
     BaseService.resetInstances()
@@ -1395,7 +1506,9 @@ describe('desktop Pi Durable connection', () => {
     expect(records).toEqual([
       expect.objectContaining({
         nativeDisposition: 'retained',
-        nativePreparations: [expect.objectContaining({ backendId: prepareDurableBranch(input.sessionId).backendId })]
+        nativePreparations: [
+          expect.objectContaining({ backendId: prepareDurableBranch(input.sessionId).durableStoreId })
+        ]
       })
     ])
     const calls = script.calls.length
@@ -1478,7 +1591,7 @@ describe('desktop Pi Durable connection', () => {
 
   it('restores concurrent roots using the provider names committed in their native checkpoints', async () => {
     sharedHosts()
-    const gateway = await vi.importActual<typeof GatewayBinding>('../pi/gatewayModelBinding')
+    const gateway = await vi.importActual<typeof GatewayBinding>('./gatewayModelBinding')
     const aliases: string[] = []
     const requests: { sessionId: string; prompt: string; effort?: string; fast?: boolean }[] = []
     const held = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>()
@@ -1886,6 +1999,7 @@ describe('desktop Pi Durable connection', () => {
     try {
       await service._doInit()
       sharedHosts()
+      message('Short saved conversation')
       const head = messages.captureHead(input.sessionId)
 
       await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
@@ -1897,6 +2011,67 @@ describe('desktop Pi Durable connection', () => {
       expect(script.calls).toHaveLength(0)
     } finally {
       await service._doDestroy()
+    }
+  })
+
+  it('keeps a prior Claude transcript claimed during post-/clear standalone /compact until Pi Durable admits input', async () => {
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    try {
+      await service._doInit()
+      registerRuntimeDrivers()
+      sharedHosts()
+
+      const claudeProjectsDir = application.getPath('feature.agents.claude.projects')
+      const projDir = join(claudeProjectsDir, 'proj-clear')
+      mkdirSync(projDir, { recursive: true })
+      const transcriptPath = join(projDir, 'cc-before-compact.jsonl')
+      writeFileSync(transcriptPath, '{"type":"user"}\n')
+
+      const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, input.sessionId))
+      const hClaude = contexts.activateContext(
+        prepareClaudeBranch(input.sessionId, '', 'cc-before-compact', rootId).id,
+        'cc-before-compact',
+        { supersedeSession: false }
+      ).activated
+      const u1 = messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: rootId,
+        contextId: hClaude.id,
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'claude turn before clear' }] } }
+      })
+      const a1 = messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: u1.id,
+        contextId: hClaude.id,
+        message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'claude reply' }] } }
+      })
+      const clearMsg = messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: a1.id,
+        message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+      })
+      messages.selectBranch(input.sessionId, clearMsg.id)
+
+      await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({ accepted: true })
+      expect(contexts.context(hClaude.id).status).toBe('active')
+      expect(contexts.isNativeThreadClaimed('claude-code', 'cc-before-compact')).toBe(true)
+      await runScopedAutoGc([contexts.context(hClaude.id)])
+      expect(existsSync(transcriptPath)).toBe(true)
+
+      await service._doDestroy()
+      input = { ...input, branchHead: clearMsg.id }
+      const reopened = await connect()
+      setScript([assistantReply('First durable answer after clear')])
+      await reopened.connection.send({ message: message('first durable turn after clear') })
+      await savedAnswer(reopened)
+
+      expect(contexts.context(hClaude.id).status).toBe('reclaimable')
+      expect(contexts.isNativeThreadClaimed('claude-code', 'cc-before-compact')).toBe(false)
+      await runScopedAutoGc([contexts.context(hClaude.id)])
+      expect(existsSync(transcriptPath)).toBe(false)
+    } finally {
+      if (service.isReady) await service._doDestroy()
     }
   })
 
@@ -1912,7 +2087,10 @@ describe('desktop Pi Durable connection', () => {
     await connection.send({ message: message('Recent context '.repeat(8000)) })
     await done(events)
 
-    await expect(connection.compact!()).resolves.toEqual({ status: 'confirmed', value: { compacted: true } })
+    await expect(connection.compact!()).resolves.toEqual({
+      status: 'confirmed',
+      value: { compacted: true, summary: 'Compacted history' }
+    })
     expect(script.calls).toHaveLength(3)
   })
 
@@ -2048,7 +2226,8 @@ describe('desktop Pi Durable connection', () => {
       expect(messages.hasContextModelInput(input.sessionId, first.connection.contextId!)).toBe(false)
       const notice = messages.saveMessage({
         sessionId: input.sessionId,
-        runtimeResumeToken: first.handle.thread.id,
+        nativeContextId: first.connection.contextId,
+        nativeThreadId: first.handle.thread.id,
         message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: text(first.events) }] } }
       })
       await first.connection.close()
@@ -2925,13 +3104,15 @@ describe('desktop Pi Durable connection', () => {
     expect(events.filter((event) => event.type === 'error')).toEqual([])
   })
 
-  const finishedChild = async () => {
+  const finishedChild = async (childReply?: ReturnType<typeof gate>) => {
     let root = ''
     let childRuns = 0
     script = respondingModel((call) => {
       root ||= call.sessionId!
-      if (call.sessionId !== root)
-        return assistantReply(childRuns++ === 0 ? 'child first answer' : 'child continued answer')
+      if (call.sessionId !== root) {
+        const reply = assistantReply(childRuns++ === 0 ? 'child first answer' : 'child continued answer')
+        return childReply ? childReply.wait(reply) : reply
+      }
       if (!call.messages.some((entry) => entry.role === 'toolResult'))
         return assistantReply(
           [
@@ -2966,6 +3147,79 @@ describe('desktop Pi Durable connection', () => {
     await connection.messageChild(view.snapshot().contextId, 'continue research')
     await expect.poll(() => updates.join(), CHILD_WAIT).toContain('child continued answer')
   })
+
+  it('waits for the final flush of a releasing child before draining writes', async () => {
+    const flushing = gate()
+    const stop = ChildThreadProjection.prototype.stop
+    let flushed = false
+    vi.spyOn(ChildThreadProjection.prototype, 'stop').mockImplementationOnce(
+      async function (this: ChildThreadProjection) {
+        await flushing.wait(undefined)
+        await stop.call(this)
+        flushed = true
+      }
+    )
+    let draining: Promise<void>
+    let outcome: string
+    try {
+      const connection = await finishedChild()
+      await flushing.reached
+      expect([...connection['children'].values()].map(({ state }) => state)).toEqual(['releasing'])
+      draining = connection.drainChildWrites()
+      outcome = await drainOutcome(draining)
+    } finally {
+      flushing.open()
+    }
+    expect(outcome).toBe('still waiting for native writes')
+    expect(await drainOutcome(draining)).toBe('drained')
+    expect(flushed).toBe(true)
+  }, 20_000)
+
+  it('waits for archive acknowledgement when a child starts releasing during projection drain', async () => {
+    const reply = gate()
+    const terminal = gate()
+    const acknowledgement = gate()
+    let connection: PiDurableRuntimeConnection
+    let draining: Promise<void>
+    try {
+      connection = await finishedChild(reply)
+      const [child] = await connection['childResources']()
+      const facts = child.handle.durable.facts.bind(child.handle.durable)
+      vi.spyOn(child.handle.durable, 'facts').mockImplementation(async () => {
+        const result = await facts()
+        return result.live.idle && result.live.runEnd ? terminal.wait(result) : result
+      })
+      const owner = connection['access']!.owner
+      const acknowledgeChild = owner.acknowledgeChild.bind(owner)
+      vi.spyOn(owner, 'acknowledgeChild').mockImplementationOnce(async (...args) => {
+        await acknowledgement.wait(undefined)
+        await acknowledgeChild(...args)
+      })
+      const observation = child.projection['observation']!
+      const drain = observation.drain.bind(observation)
+      const started = Promise.withResolvers<void>()
+      vi.spyOn(observation, 'drain').mockImplementationOnce(() => {
+        started.resolve()
+        return drain()
+      })
+
+      reply.open()
+      expect(await drainOutcome(terminal.reached), 'terminal observation reached').toBe('drained')
+      draining = connection.drainChildWrites()
+      expect(await drainOutcome(started.promise), 'child observation drain started').toBe('drained')
+      expect([...connection['children'].values()].map(({ state }) => state)).toEqual(['attached'])
+      terminal.open()
+      expect(await drainOutcome(acknowledgement.reached), 'archive acknowledgement reached').toBe('drained')
+      expect([...connection['children'].values()].map(({ state }) => state)).toEqual(['releasing'])
+      expect(await drainOutcome(draining)).toBe('still waiting for native writes')
+    } finally {
+      reply.open()
+      terminal.open()
+      acknowledgement.open()
+    }
+    expect(await drainOutcome(draining)).toBe('drained')
+    expect(connection['children'].size).toBe(0)
+  }, 25_000)
 
   // Catches close skipping a finished child whose release flush failed while close waited for it.
   it('flushes a finished child on close after its release flush fails', async () => {
@@ -3261,11 +3515,11 @@ describe('desktop Pi Durable connection', () => {
       expect(prefix.map((row) => row.id)).toContain(original.id)
       const recovered = prefix.find((row) => row.id === run.id)!
       if (reason === 'stop') {
-        expect(recovered.data.runtimeAnchor).toMatchObject({
+        expect(recovered.forkAnchor).toMatchObject({
           checkpoint: { runtime: 'pi-durable', entryId: expect.any(String) }
         })
-        expect(recovered.runtimeResumeToken).toBeTruthy()
-      } else expect(recovered.data.runtimeAnchor).toBeUndefined()
+        expect(messages.getLastRuntimeResumeToken(input.sessionId)).toBeTruthy()
+      } else expect(recovered.forkAnchor).toBeUndefined()
       expect(row.data.parts?.[0]).toMatchObject({
         type: 'text',
         text: reason === 'aborted' ? 'partial' : 'Complete native text'
@@ -3479,7 +3733,7 @@ describe('desktop Pi Durable connection', () => {
         import('./recoverDurableReplies')
       ])
       const context = contexts.context(connection.contextId!)
-      const backend = contexts.backend(context.backendId)
+      const backend = contexts.durableStore(context.durableStoreId!)
       const thread = Number(context.nativeThreadId) as ConversationId
       const stored = async <T>(read: (storage: Awaited<ReturnType<typeof openDurableStorage>>) => Promise<T>) => {
         const storage = await openDurableStorage(backend, 'ro')
@@ -3507,7 +3761,7 @@ describe('desktop Pi Durable connection', () => {
         )
         .toBe('done')
       await connection.close()
-      expect(contexts.backend(backend.id).needsRecoveryCheck).toBe(true)
+      expect(contexts.durableStore(backend.id).needsRecoveryCheck).toBe(true)
       if (state === 'edited') {
         expect(messages.getSessionMessage(sessionId, queued.id).data.parts).toEqual(previousParts)
       }
@@ -3526,7 +3780,7 @@ describe('desktop Pi Durable connection', () => {
         expect(managedRefs()).toEqual([expect.objectContaining({ sourceId: queued.id })])
       }
       expect(await stored(readFollowupProjections)).toEqual([])
-      expect(contexts.backend(backend.id).needsRecoveryCheck).toBe(false)
+      expect(contexts.durableStore(backend.id).needsRecoveryCheck).toBe(false)
       await restarted.recoverWork()
       if (state === 'edited') expect(messages.getSessionMessage(sessionId, queued.id).data.parts).toEqual(editParts)
       expect(
@@ -3858,44 +4112,102 @@ describe('desktop Pi Durable connection', () => {
     }
   }, 20_000)
 
-  it('completes the preceding reply while a queued edit waits, then opens one reply for the saved input', async () => {
+  function nativeInbox(connection: PiDurableRuntimeConnection) {
+    const id = Number(contexts.context(connection.contextId!).nativeThreadId) as ConversationId
+    return connection['runtime']!.durable.commit(
+      async (tx) => copyJson(await tx.doc(InboxDoc, id)) as InboxState,
+      BACKGROUND_CONTEXT
+    )
+  }
+
+  async function drainOutcome(draining: Promise<void>, timeoutMs = 5_000) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        draining.then(() => 'drained'),
+        new Promise<string>((resolve) => {
+          timer = setTimeout(() => resolve('still waiting for native writes'), timeoutMs)
+        })
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  it('drains after the preceding reply while a queued edit blocks two follow-ups', async () => {
     const held = answerByInput()
-    const { connection, events, handle } = await connect()
+    const { connection, events, handle, nativeInputs } = await connect()
     const first = message('first')
     await connection.send({ message: first })
     await held.reached
-    const queued = messages.saveMessage({
-      sessionId: input.sessionId,
-      stageFollowup: true,
-      message: { role: 'user', data: { parts: [{ type: 'text', text: 'original' }] } }
-    })
+    const [queued, behind] = ['original second', 'later second'].map((text) =>
+      messages.saveMessage({
+        sessionId: input.sessionId,
+        stageFollowup: true,
+        message: { role: 'user', data: { parts: [{ type: 'text', text }] } }
+      })
+    )
     const token = uuid()
     const editor = { id: 'editor', isLive: (id: string) => id === 'editor' }
+    let draining: Promise<void>
+    let inbox: Awaited<ReturnType<typeof nativeInbox>>
     try {
       await submitBusy(connection, 'followUp', queued)
+      await submitBusy(connection, 'followUp', behind)
       await expect(
         connection.changeFollowups({ type: 'begin-edit', inputId: queued.id, revision: 0, token }, undefined, editor)
       ).resolves.toBe(true)
+      inbox = await nativeInbox(connection)
+      expect(inbox.followUpsDeferred).toBeUndefined()
+      draining = connection.drainChildWrites()
+      expect(await drainOutcome(draining, 25)).toBe('still waiting for native writes')
     } finally {
       held.open()
     }
     await done(events)
+    expect(await drainOutcome(draining)).toBe('drained')
+    expect(await nativeInbox(connection)).toEqual({ ...inbox, followUpsDeferred: true })
     expect(script.calls).toHaveLength(1)
-    expect(handle.durable.followups()).toMatchObject([{ inputId: queued.id, editing: true }])
+    expect(handle.durable.followups()).toMatchObject([{ inputId: queued.id, editing: true }, { inputId: behind.id }])
 
+    const settled = connection['runtime']!.settled()
+    expect(await drainOutcome(settled, 25)).toBe('still waiting for native writes')
     const parts = [{ type: 'text' as const, text: 'edited second' }]
     await expect(
       connection.changeFollowups({ type: 'edit', inputId: queued.id, revision: 0, token, parts }, undefined, editor)
     ).resolves.toBe(true)
-    await expect.poll(() => events.filter(({ type }) => type === 'turn-complete').length).toBe(2)
+    expect(await drainOutcome(settled)).toBe('drained')
+    await connection.drainChildWrites()
+    for (const user of [queued, behind])
+      expect(nativeInputs.findLast(({ inputId }) => inputId === user.id)?.outcome).toBe('completed')
+    const handoff = events.findIndex(
+      (event) =>
+        event.type === 'native-run-complete' && event.nativeRun.inputs.some(({ inputId }) => inputId === queued.id)
+    )
+    expect(handoff).toBeGreaterThanOrEqual(0)
+    expect(
+      events
+        .filter((event) => event.type === 'turn-complete')
+        .map((event) => event.nativeRun?.inputs.map(({ inputId }) => inputId))
+    ).toEqual([[first.id], [behind.id]])
+    const lastComplete = events.findLastIndex((event) => event.type === 'turn-complete')
+    expect(lastComplete).toBeGreaterThan(handoff)
+    expect(events[lastComplete]).toMatchObject({
+      nativeRun: { inputs: [{ inputId: behind.id, outcome: 'completed' }] }
+    })
     expect(events.filter((event) => event.type === 'run-started').flatMap((event) => event.inputIds)).toEqual([
-      queued.id
+      queued.id,
+      behind.id
     ])
-    expect(script.calls).toHaveLength(2)
+    expect(script.calls).toHaveLength(3)
     expect(JSON.stringify(script.calls[1].messages.findLast((entry) => entry.role === 'user'))).toContain(
       'edited second'
     )
+    expect(JSON.stringify(script.calls[2].messages.findLast((entry) => entry.role === 'user'))).toContain(
+      'later second'
+    )
     expect(messages.getSessionMessage(input.sessionId, queued.id).data.parts).toEqual(parts)
+    expect(handle.durable.followups()).toEqual([])
   })
 
   it('reports each queued Run checkpoint before idle and replays the exact answer positions on reopen', async () => {
@@ -4128,6 +4440,133 @@ describe('desktop Pi Durable connection', () => {
     expect(events.filter((event) => event.type === 'error')).toEqual([])
   })
 
+  it('waits for a live run, steer and ordinary queued follow-up in another session', async () => {
+    const held = gate()
+    script = respondingModel(() => held.wait(assistantReply('first answer')))
+    const paused = await connect()
+    try {
+      await paused.connection.send({ message: message('paused session') })
+      await held.reached
+      await expect(submitBusy(paused.connection, 'followUp', message('keep paused'))).resolves.toMatchObject({
+        status: 'acknowledged'
+      })
+      await paused.connection.interrupt()
+      expect(paused.handle.durable.followupsPaused()).toBe(true)
+
+      const live = gate()
+      script = respondingModel((_call, index) =>
+        index === 1 ? live.wait(assistantReply('active answer')) : assistantReply('next answer')
+      )
+      const sessionId = uuid()
+      dbh.db
+        .insert(agentSessionTable)
+        .values({
+          id: sessionId,
+          agentId: input.agentId,
+          workspaceId: snapshot.session.workspace.id,
+          name: 'Other chat',
+          orderKey: 'a1'
+        })
+        .run()
+      input = { ...input, sessionId }
+      snapshot.session = agentSessionService.getById(sessionId)
+      const running = await connect()
+      try {
+        const active = message('active')
+        const steer = message('steer')
+        const followup = message('follow-up')
+        await running.connection.send({ message: active })
+        await live.reached
+        await expect(submitBusy(running.connection, 'steer', steer)).resolves.toMatchObject({ status: 'acknowledged' })
+        await expect(submitBusy(running.connection, 'followUp', followup)).resolves.toMatchObject({
+          status: 'acknowledged'
+        })
+        const draining = running.connection.drainChildWrites()
+        expect(await drainOutcome(draining, 25)).toBe('still waiting for native writes')
+        live.open()
+        expect(await drainOutcome(draining)).toBe('drained')
+        for (const user of [active, steer, followup])
+          expect(running.nativeInputs.findLast(({ inputId }) => inputId === user.id)?.outcome).toBe('completed')
+        expect(paused.handle.durable.followupsPaused()).toBe(true)
+      } finally {
+        live.open()
+      }
+    } finally {
+      held.open()
+    }
+  })
+
+  it('waits for an ordinary queued follow-up despite a paused queue in the same Durable owner', async () => {
+    sharedHosts()
+    const sessionId = input.sessionId
+    const paused = await connect()
+    await paused.connection.send({ message: message('fork point') })
+    const answer = await savedAnswer(paused)
+    const forkId = await new AgentSessionForkOperations().fork(sessionId, answer.id)
+
+    const stop = gate()
+    script = respondingModel(() => stop.wait(assistantReply('stopped answer')))
+    try {
+      await paused.connection.send({ message: message('stop this turn') })
+      await stop.reached
+      await expect(submitBusy(paused.connection, 'followUp', message('keep paused'))).resolves.toMatchObject({
+        status: 'acknowledged'
+      })
+      await paused.connection.interrupt()
+    } finally {
+      stop.open()
+    }
+    const pausedInbox = await nativeInbox(paused.connection)
+    expect(pausedInbox).toMatchObject({ followUpsPaused: true, items: [{ mode: 'followUp' }] })
+
+    input = { ...input, sessionId: forkId }
+    const running = await connect()
+    const runtime = running.connection['runtime']!
+    expect(runtime).toBe(paused.connection['runtime'])
+    expect(running.handle.thread.id).not.toBe(paused.handle.thread.id)
+
+    const failure = gate()
+    script = respondingModel(() =>
+      failure.wait({ ...assistantReply('', 'error'), errorMessage: '402 Insufficient Balance' })
+    )
+    const queued = message('ordinary follow-up')
+    try {
+      await running.connection.send({ message: message('fail before placing the follow-up') })
+      await failure.reached
+      await expect(submitBusy(running.connection, 'followUp', queued)).resolves.toMatchObject({
+        status: 'acknowledged'
+      })
+    } finally {
+      failure.open()
+    }
+    await done(running.events)
+    const ordinaryInbox = await nativeInbox(running.connection)
+    expect(ordinaryInbox.followUpsPaused).toBeUndefined()
+    expect(ordinaryInbox.followUpsDeferred).toBeUndefined()
+    expect(ordinaryInbox.items).toMatchObject([{ mode: 'followUp' }])
+    await expect
+      .poll(() => (runtime.durable as Harness).inspect(BACKGROUND_CONTEXT))
+      .toMatchObject({
+        tasks: [],
+        submissions: expect.arrayContaining([
+          expect.objectContaining({
+            id: ordinaryInbox.items[0].id,
+            conversationId: Number(running.handle.thread.id),
+            status: 'queued'
+          })
+        ])
+      })
+
+    const draining = running.connection.drainChildWrites()
+    const outcome = await drainOutcome(draining)
+    setScript([assistantReply('queued answer')])
+    await running.connection.send({ message: message('continue the fork') })
+    expect(await drainOutcome(draining)).toBe('drained')
+    expect(outcome).toBe('still waiting for native writes')
+    expect(running.nativeInputs.findLast(({ inputId }) => inputId === queued.id)?.outcome).toBe('completed')
+    expect(await nativeInbox(paused.connection)).toEqual(pausedInbox)
+  }, 20_000)
+
   it('keeps a queued submission editable after Stop and runs the saved edit on Resume', async () => {
     const held = answerByInput()
     const { connection, events, nativeInputs, handle } = await connect()
@@ -4150,7 +4589,15 @@ describe('desktop Pi Durable connection', () => {
     await connection.interrupt()
     expect(handle.durable.followupsPaused()).toBe(true)
     await expect.poll(() => events.some((event) => event.type === 'stop-confirmed')).toBe(true)
+    const inbox = await nativeInbox(connection)
+    expect(inbox).toMatchObject({
+      followUpsPaused: true,
+      items: [{ id: waiting[0].submissionId, mode: 'followUp', editHold: { token, owner: editor.id } }]
+    })
+    expect(await drainOutcome(connection.drainChildWrites())).toBe('drained')
+    expect(await nativeInbox(connection)).toEqual(inbox)
     expect(handle.durable.followups()).toEqual(waiting)
+    expect(script.calls).toHaveLength(1)
     expect(nativeInputs.findLast((state) => state.inputId === second.id)?.outcome).toBeUndefined()
     expect(events).not.toContainEqual(expect.objectContaining({ type: 'run-started', inputIds: [second.id] }))
 
@@ -4170,6 +4617,8 @@ describe('desktop Pi Durable connection', () => {
     expect(events.filter((event) => event.type === 'run-started').flatMap((event) => event.inputIds)).toEqual([
       second.id
     ])
+    await connection.drainChildWrites()
+    expect(script.calls).toHaveLength(2)
     expect(handle.durable.followups()).toEqual([])
   })
 
@@ -4199,7 +4648,7 @@ describe('desktop Pi Durable connection', () => {
       await connection.close()
 
       // Settle the held turn so recovery can inspect a store without active work.
-      const backend = contexts.backend(context.backendId)
+      const backend = contexts.durableStore(context.durableStoreId!)
       const harness = await Harness.open(
         await openDurableStorage(backend),
         {
@@ -4219,21 +4668,21 @@ describe('desktop Pi Durable connection', () => {
         await harness.close(BACKGROUND_CONTEXT)
       }
       if (!discarded) expect(messages.getSessionMessage(input.sessionId, queued.id).status).toBe('success')
-      expect(contexts.backend(backend.id).needsRecoveryCheck).toBe(true)
+      expect(contexts.durableStore(backend.id).needsRecoveryCheck).toBe(true)
 
       const reopened = new PiDurableRuntimeDriver()
       await reopened.recoverWork()
       if (removed) {
         expect(() => messages.getSessionMessage(input.sessionId, queued.id)).toThrow()
         expect(messages.getSessionMessage(input.sessionId, active.id).status).toBe('success')
-        expect(contexts.backend(backend.id).needsRecoveryCheck).toBe(false)
+        expect(contexts.durableStore(backend.id).needsRecoveryCheck).toBe(false)
         return
       }
       const restored = messages.getSessionMessage(input.sessionId, queued.id)
       expect(restored).toMatchObject({ status: 'paused', data: { parts: [{ type: 'text', text: 'second' }] } })
       expect(messages.replyTo(input.sessionId, queued.id)).toBeUndefined()
       expect(messages.getSessionMessage(input.sessionId, active.id).status).toBe('success')
-      contexts.markRecoveryCheck(backend.id, true)
+      contexts.markDurableStoreRecoveryCheck(backend.id, true)
       await reopened.recoverWork()
       expect(messages.getSessionMessage(input.sessionId, queued.id).updatedAt).toBe(restored.updatedAt)
     }

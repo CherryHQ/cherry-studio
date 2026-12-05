@@ -4,7 +4,7 @@ Data comes from the model catalog bundled with Cherry Studio ([provider-registry
 
 Context length and max output are abbreviated with K / M and rounded (1K is roughly 1,000–1,024 tokens, 1M roughly one million), e.g. 131,072 and 128,000 both read 128K. Hover a value to see the exact number; confirm limits with the model provider.
 
-> **Data updated**: 2026-11-27 17:59:10 UTC / 2026-11-28 01:59:10 CST (Beijing time)
+> **Data updated**: 2026-12-04 16:45:40 UTC / 2026-12-05 00:45:40 CST (Beijing time)
 
 <div data-models-table="num:2,3;sort:1;search:0,1;cap:4:Function calling,Reasoning,Image recognition,Speech recognition,Video understanding,Structured output,File input;in:5:Image input=Image,Audio input=Audio,Video input=Video;out:6:Text output=Text">
 
@@ -109,6 +109,7 @@ Context length and max output are abbreviated with K / M and rounded (1K is roug
 | MicrosoftAI: MAI-Image-2.6 Flash<br><code>mai-image-2-6-flash</code> | microsoft | - | - | Image recognition, Image generation | Text, Image | Image |
 | image-01<br><code>image-01</code> | minimax | - | - | Image generation | Text, Image | Image |
 | image-01-live<br><code>image-01-live</code> | minimax | - | - | Image generation | Text, Image | Image |
+| MiniMax-H3-Image<br><code>minimax-h3-image</code> | minimax | - | - | Image generation | Text, Image | Image |
 | chatgpt-image-latest<br><code>chatgpt-image-latest</code> | openai | - | - | Image recognition, Image generation, File input | Text, Image | Text, Image |
 | Dall E 2<br><code>dall-e-2</code> | openai | - | - | Image generation | Text, Image | Image |
 | DALL-E-3<br><code>dall-e-3</code> | openai | - | - | Function calling, Image generation, File input | Text | Image |

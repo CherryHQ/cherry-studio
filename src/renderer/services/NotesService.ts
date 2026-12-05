@@ -109,7 +109,11 @@ export async function addNote(
 ): Promise<{ path: string; name: string }> {
   const resolved = await resolveNotesPath(parentPath)
   const basePath = resolved.path
-  const { safeName } = await window.api.file.checkFileName(basePath, name, true)
+  let { safeName } = await window.api.file.checkFileName(basePath, name, true)
+  // Notes hides dotfiles. Check the visible name for collisions before writing it.
+  if (safeName.startsWith('.')) {
+    safeName = (await window.api.file.checkFileName(basePath, `_${safeName}`, true)).safeName
+  }
   const notePath = `${basePath}/${safeName}${MARKDOWN_EXT}`
   await window.api.file.write(notePath, content)
   return { path: notePath, name: safeName }

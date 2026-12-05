@@ -107,7 +107,15 @@ vi.mock('@cherrystudio/ui', async () => {
   const withoutDomOnlyProps = (props: Record<string, unknown>) => {
     const domProps = { ...props }
     delete domProps.active
+    delete domProps.align
+    delete domProps.asChild
+    delete domProps.inset
+    delete domProps.onCloseAutoFocus
     delete domProps.onOpenChange
+    delete domProps.onSelect
+    delete domProps.open
+    delete domProps.side
+    delete domProps.sideOffset
     return domProps
   }
   const passthrough =
@@ -122,6 +130,22 @@ vi.mock('@cherrystudio/ui', async () => {
     BreadcrumbSeparator: passthrough('span'),
     Button: ({ children, onPress, ...props }: any) =>
       React.createElement('button', { ...withoutDomOnlyProps(props), onClick: onPress ?? props.onClick }, children),
+    DropdownMenu: passthrough('div'),
+    DropdownMenuContent: passthrough('div'),
+    DropdownMenuItem: ({ children, onClick, onSelect, ...props }: any) =>
+      React.createElement(
+        'button',
+        { ...withoutDomOnlyProps(props), type: 'button', role: 'menuitem', onClick: onSelect ?? onClick },
+        children
+      ),
+    DropdownMenuPortal: ({ children }: any) => children,
+    DropdownMenuSeparator: (props: any) => React.createElement('hr', withoutDomOnlyProps(props)),
+    DropdownMenuShortcut: passthrough('span'),
+    DropdownMenuSub: passthrough('div'),
+    DropdownMenuSubContent: passthrough('div'),
+    DropdownMenuSubTrigger: passthrough('div'),
+    DropdownMenuTrigger: ({ children }: any) =>
+      React.createElement('div', { 'data-testid': 'dropdown-menu-trigger' }, children),
     Input: ({ ref, ...props }: any & { ref?: React.RefObject<HTMLInputElement | null> }) =>
       React.createElement('input', { ...props, ref }),
     MenuDivider: (props: any) => React.createElement('hr', props),
@@ -479,8 +503,8 @@ describe('NotesPage print payloads', () => {
   ])('uses current source editor content for %s', async (label, route) => {
     await renderReadyNotesPage()
 
-    fireEvent.click(screen.getByTestId('popover-trigger'))
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label}`) }))
+    fireEvent.click(screen.getByTestId('dropdown-menu-trigger'))
+    fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${label}`) }))
 
     await waitFor(() => {
       expect(mocks.ipcRequest).toHaveBeenCalledWith(route, {
@@ -607,8 +631,8 @@ describe('NotesPage print payloads', () => {
       await renderReadyNotesPage()
 
       mocks.richEditorContent = editedRichContent
-      fireEvent.click(screen.getByTestId('popover-trigger'))
-      fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label}`) }))
+      fireEvent.click(screen.getByTestId('dropdown-menu-trigger'))
+      fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${label}`) }))
 
       await waitFor(() => {
         expect(mocks.ipcRequest).toHaveBeenCalledWith(route, {
@@ -634,8 +658,8 @@ describe('NotesPage print payloads', () => {
     await renderReadyNotesPage()
 
     mocks.richEditorContent = ''
-    fireEvent.click(screen.getByTestId('popover-trigger'))
-    fireEvent.click(screen.getByRole('button', { name: 'notes.exportToPDF' }))
+    fireEvent.click(screen.getByTestId('dropdown-menu-trigger'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'notes.exportToPDF' }))
 
     await waitFor(() => {
       expect(toast.warning).toHaveBeenCalledWith('notes.no_content_to_export')
@@ -655,8 +679,8 @@ describe('NotesPage print payloads', () => {
     rerender(<NotesPage />)
     await waitFor(() => expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-current-content', ''))
 
-    fireEvent.click(screen.getByTestId('popover-trigger'))
-    fireEvent.click(screen.getByRole('button', { name: 'notes.exportToPDF' }))
+    fireEvent.click(screen.getByTestId('dropdown-menu-trigger'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'notes.exportToPDF' }))
 
     await waitFor(() => {
       expect(toast.warning).toHaveBeenCalledWith('notes.no_content_to_export')

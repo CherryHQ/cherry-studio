@@ -2,6 +2,7 @@
 // ExportService
 
 import fs from 'fs'
+import { stripVTControlCharacters } from 'node:util'
 
 import type * as Docx from 'docx'
 import type { ExternalHyperlink, Table, TableCell, TableRow, TextRun } from 'docx'
@@ -16,6 +17,11 @@ import { classifyFileFailure } from '@main/services/file'
 import { assertNotesPathNotMutatingDuringMigration, withNotesFilesystemMutation } from '@main/services/notesRelocation'
 
 const logger = loggerService.withContext('ExportService')
+
+// XML 1.0 excludes these code points. Unicode mode preserves valid surrogate pairs.
+// oxlint-disable-next-line no-control-regex
+const INVALID_XML_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu
+
 export class ExportService {
   private convertMarkdownToDocxElements(markdown: string, md: MarkdownIt, docx: typeof Docx) {
     const {
@@ -32,7 +38,8 @@ export class ExportService {
       VerticalAlign,
       WidthType
     } = docx
-    const tokens = md.parse(markdown, {})
+    const xmlText = stripVTControlCharacters(markdown).replace(INVALID_XML_CHARACTERS, ' ')
+    const tokens = md.parse(xmlText, {})
     const elements: any[] = []
     const listCounters: Array<number | null> = []
     let quoteLevel = 0

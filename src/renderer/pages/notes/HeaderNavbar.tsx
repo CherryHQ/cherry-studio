@@ -7,13 +7,17 @@ import {
   BreadcrumbItem,
   BreadcrumbList,
   BreadcrumbSeparator,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
   Input,
-  MenuDivider,
-  MenuItem,
-  MenuList,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   RowFlex,
   Tooltip
 } from '@cherrystudio/ui'
@@ -222,7 +226,7 @@ const HeaderNavbar = ({
 
   const renderMenuItem = (item: NotesMenuItem) => {
     if (item.type === 'divider') {
-      return <MenuDivider key={item.key} />
+      return <DropdownMenuSeparator key={item.key} />
     }
 
     if (item.type === 'component') {
@@ -233,32 +237,24 @@ const HeaderNavbar = ({
 
     if (item.children) {
       return (
-        <div key={item.key} className="space-y-1">
-          <div className="flex items-center gap-2.5 px-2.5 py-1 text-xs font-medium text-muted-foreground">
-            {IconComponent && <IconComponent size={14} />}
+        <DropdownMenuSub key={item.key}>
+          <DropdownMenuSubTrigger>
+            {IconComponent && <IconComponent />}
             <span>{t(item.labelKey)}</span>
-          </div>
-          <div className="pl-3">{item.children.map(renderMenuItem)}</div>
-        </div>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuPortal>
+            <DropdownMenuSubContent>{item.children.map(renderMenuItem)}</DropdownMenuSubContent>
+          </DropdownMenuPortal>
+        </DropdownMenuSub>
       )
     }
 
     const isActive = item.isActive?.(settings)
-    const suffix =
-      item.printAction && printCommand.shortcutLabel ? (
-        <span className="text-xs text-muted-foreground">{printCommand.shortcutLabel}</span>
-      ) : isActive ? (
-        <Check size={14} />
-      ) : undefined
 
     return (
-      <MenuItem
+      <DropdownMenuItem
         key={item.key}
-        label={t(item.labelKey)}
-        icon={IconComponent ? <IconComponent size={16} /> : undefined}
-        active={isActive}
-        suffix={suffix}
-        onClick={() => {
+        onSelect={() => {
           if (item.copyAction) {
             void handleCopyContent()
           } else if (item.exportToWordAction) {
@@ -273,8 +269,15 @@ const HeaderNavbar = ({
             item.action(settings, updateSettings)
           }
           setMenuOpen(false)
-        }}
-      />
+        }}>
+        {IconComponent && <IconComponent />}
+        <span className="min-w-0 flex-1 truncate">{t(item.labelKey)}</span>
+        {item.printAction && printCommand.shortcutLabel ? (
+          <DropdownMenuShortcut>{printCommand.shortcutLabel}</DropdownMenuShortcut>
+        ) : isActive ? (
+          <Check className="ms-auto size-3.5 shrink-0" aria-hidden />
+        ) : null}
+      </DropdownMenuItem>
     )
   }
 
@@ -390,18 +393,18 @@ const HeaderNavbar = ({
             </BaseNavbarIcon>
           </Tooltip>
         )}
-        <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <Tooltip title={t('common.more')} delay={800}>
-            <PopoverTrigger asChild>
+            <DropdownMenuTrigger asChild>
               <BaseNavbarIcon className="[&_svg]:size-4.5" aria-label={t('common.more')}>
                 <MoreHorizontal size={18} />
               </BaseNavbarIcon>
-            </PopoverTrigger>
+            </DropdownMenuTrigger>
           </Tooltip>
-          <PopoverContent align="end" className="w-64 p-1.5">
-            <MenuList>{menuItems.map(renderMenuItem)}</MenuList>
-          </PopoverContent>
-        </Popover>
+          <DropdownMenuContent align="end" className="w-56">
+            {menuItems.map(renderMenuItem)}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </NavbarRight>
     </NavbarHeader>
   )

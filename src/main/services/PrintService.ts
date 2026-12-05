@@ -11,7 +11,8 @@ import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
 import { assertNotesPathNotMutatingDuringMigration, withNotesFilesystemMutation } from '@main/services/notesRelocation'
 import type { PrintableDocumentPayload } from '@shared/ipc/schemas/print'
-import { sanitizeFilename } from '@shared/utils/file'
+import { FILE_NAME_MAX_LENGTH, sanitizeFilename } from '@shared/utils/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const logger = loggerService.withContext('PrintService')
 
@@ -72,8 +73,11 @@ function toDataUrl(html: string): string {
 }
 
 function getDefaultPdfPath(title: string): string {
-  const sanitized = sanitizeFilename(title.trim()) || 'document'
-  return `${sanitized}.pdf`
+  const extension = '.pdf'
+  const trimmedTitle = title.trim()
+  const end = clampSurrogateBoundary(trimmedTitle, FILE_NAME_MAX_LENGTH - extension.length)
+  const sanitized = sanitizeFilename(trimmedTitle.slice(0, end)) || 'document'
+  return sanitized + extension
 }
 
 function buildRendererReadyScript(): string {
