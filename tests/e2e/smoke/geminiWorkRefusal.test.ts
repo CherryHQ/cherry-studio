@@ -25,7 +25,8 @@ const capabilityHeadline = 'This tool is not supported by the current model.'
 const streamHeadline = 'Response interrupted, check network stability or retry'
 const baselineCommitSha = '670e35086fd822cde1b54aa8f5f8f3e30cc12cb9'
 const commitSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-type GeminiTools = { functionDeclarations?: unknown[] }[]
+const baselineNames = new Set(baselineDeclarations.map((declaration) => declaration.name))
+type GeminiTools = { functionDeclarations?: { name: string }[] }[]
 
 const refusal = {
   error: {
@@ -315,7 +316,9 @@ for (const scenario of cases) {
         expect(request.path.split('?')[0]).toBe(`/v1beta/models/${model}:streamGenerateContent`)
         expect(request.hasPrompt).toBe(true)
       }
-      expect(requests[0].tools.flatMap((tool) => tool.functionDeclarations ?? [])).toEqual(baselineDeclarations)
+      // The fixture was captured on macOS, and Windows adds powershell.
+      const declared = requests[0].tools.flatMap((tool) => tool.functionDeclarations ?? [])
+      expect(declared.filter((declaration) => baselineNames.has(declaration.name))).toEqual(baselineDeclarations)
       if (transient) {
         expect(requests[1].tools).toEqual(requests[0].tools)
         expect(retryLogs).toContainEqual(
