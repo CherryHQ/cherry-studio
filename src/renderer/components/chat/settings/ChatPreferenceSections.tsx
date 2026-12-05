@@ -28,6 +28,7 @@ import {
   resolveSteerShortcut
 } from '@renderer/utils/input'
 import { isMac } from '@renderer/utils/platform'
+import { MAX_TASK_TOKEN_BUDGET, MIN_TASK_TOKEN_BUDGET } from '@shared/ai/taskTokenControl'
 import type { ComposerShortcut, ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
@@ -98,6 +99,10 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
     'chat.message.render_as_markdown'
   )
   const [scrollToBottomOnSend, setScrollToBottomOnSend] = usePreference('chat.message.scroll_to_bottom_on_send')
+  const [taskConfirmEnabled, setTaskConfirmEnabled] = usePreference('chat.task.confirm_enabled')
+  const [taskAutoMultiStepEnabled, setTaskAutoMultiStepEnabled] = usePreference('chat.task.auto_multi_step_enabled')
+  const [taskShowCallDetails, setTaskShowCallDetails] = usePreference('chat.task.show_call_details')
+  const [taskTokenBudget, setTaskTokenBudget] = usePreference('chat.task.token_budget')
   const [showMessageOutline, setShowMessageOutline] = usePreference('chat.message.show_outline')
   const [codeShowLineNumbers, setCodeShowLineNumbers] = usePreference('chat.code.show_line_numbers')
   const [codeCollapsible, setCodeCollapsible] = usePreference('chat.code.collapsible')
@@ -176,6 +181,16 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   )
 
   const codeStyle = theme === ThemeMode.light ? codeViewer.themeLight : codeViewer.themeDark
+
+  // 0 / empty = unlimited; otherwise clamp into the shared budget range.
+  const commitTaskTokenBudget = (value: number | null) => {
+    if (value === null || value <= 0) {
+      if (taskTokenBudget !== 0) void setTaskTokenBudget(0)
+      return
+    }
+    const next = Math.min(MAX_TASK_TOKEN_BUDGET, Math.max(MIN_TASK_TOKEN_BUDGET, Math.floor(value)))
+    if (next !== taskTokenBudget) void setTaskTokenBudget(next)
+  }
 
   const onCodeStyleChange = useCallback(
     (value: CodeStyleVarious) => {
@@ -504,6 +519,53 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               ]}
             />
           </div>
+        </>
+      )}
+      {renderSection(
+        t('settings.messages.task.title'),
+        <>
+          <SettingRow id="setting-appearance-task-confirm-enabled" className="scroll-mt-6">
+            <SettingSwitch
+              checked={taskConfirmEnabled}
+              onCheckedChange={setTaskConfirmEnabled}
+              label={t('settings.messages.task.confirm_enabled.label')}
+              hint={t('settings.messages.task.confirm_enabled.hint')}
+            />
+          </SettingRow>
+          <SettingDivider />
+          <SettingRow id="setting-appearance-task-auto-multi-step" className="scroll-mt-6">
+            <SettingSwitch
+              checked={taskAutoMultiStepEnabled}
+              onCheckedChange={setTaskAutoMultiStepEnabled}
+              label={t('settings.messages.task.auto_multi_step_enabled.label')}
+              hint={t('settings.messages.task.auto_multi_step_enabled.hint')}
+            />
+          </SettingRow>
+          <SettingDivider />
+          <SettingRow id="setting-appearance-task-show-call-details" className="scroll-mt-6">
+            <SettingSwitch
+              checked={taskShowCallDetails}
+              onCheckedChange={setTaskShowCallDetails}
+              label={t('settings.messages.task.show_call_details.label')}
+              hint={t('settings.messages.task.show_call_details.hint')}
+            />
+          </SettingRow>
+          <SettingDivider />
+          <SettingRow id="setting-appearance-task-token-budget" className="scroll-mt-6">
+            <SettingRowTitleSmall hint={t('settings.messages.task.token_budget.hint')}>
+              {t('settings.messages.task.token_budget.label')}
+            </SettingRowTitleSmall>
+            <InputNumber
+              size="small"
+              className="w-28 text-sm"
+              aria-label={t('settings.messages.task.token_budget.label')}
+              min={0}
+              max={MAX_TASK_TOKEN_BUDGET}
+              step={1000}
+              value={taskTokenBudget}
+              onBlur={(value) => commitTaskTokenBudget(value)}
+            />
+          </SettingRow>
         </>
       )}
       {renderSection(

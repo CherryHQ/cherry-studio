@@ -45,7 +45,13 @@ import {
   initialAssistantFormState
 } from '@renderer/utils/resourceCatalog'
 import { AGENT_PROMPT } from '@shared/ai/prompts'
-import { DEFAULT_ASSISTANT_SETTINGS, MAX_TOOL_CALLS, MIN_TOOL_CALLS } from '@shared/data/types/assistant'
+import {
+  DEFAULT_ASSISTANT_SETTINGS,
+  MAX_TASK_TOKEN_BUDGET,
+  MAX_TOOL_CALLS,
+  MIN_TASK_TOKEN_BUDGET,
+  MIN_TOOL_CALLS
+} from '@shared/data/types/assistant'
 import {
   MAX_COMPRESS_THRESHOLD_PERCENT,
   MIN_COMPRESS_THRESHOLD_PERCENT,
@@ -104,6 +110,9 @@ type AssistantEditFormValues = {
   streamOutput: boolean
   maxToolCalls: number
   enableMaxToolCalls: boolean
+  enableTaskConfirm: boolean
+  taskTokenBudget: number
+  enableTaskTokenBudget: boolean
   customParameters: AssistantFormState['customParameters']
   enableBrowser: boolean
   mcpMode: AssistantFormState['mcpMode']
@@ -146,6 +155,9 @@ function defaultValuesForAssistant(resource: AssistantEditDialogResource): Assis
     streamOutput: form.streamOutput,
     maxToolCalls: form.maxToolCalls,
     enableMaxToolCalls: form.enableMaxToolCalls,
+    enableTaskConfirm: form.enableTaskConfirm,
+    taskTokenBudget: form.taskTokenBudget,
+    enableTaskTokenBudget: form.enableTaskTokenBudget,
     customParameters: form.customParameters.map((parameter) => ({ ...parameter })),
     enableBrowser: form.enableBrowser,
     mcpMode: form.mcpMode,
@@ -188,6 +200,9 @@ function buildAssistantFormState(baseline: AssistantFormState, values: Assistant
     streamOutput: values.streamOutput,
     maxToolCalls: values.maxToolCalls,
     enableMaxToolCalls: values.enableMaxToolCalls,
+    enableTaskConfirm: values.enableTaskConfirm,
+    taskTokenBudget: values.taskTokenBudget,
+    enableTaskTokenBudget: values.enableTaskTokenBudget,
     customParameters: values.customParameters,
     enableBrowser: values.enableBrowser,
     mcpMode: values.mcpMode,
@@ -622,6 +637,7 @@ function AssistantSettingsCards({
   const values = form.watch()
   const { bases } = useKnowledgeBases()
   const { mcpServers } = useMcpServers()
+  const [globalTaskTokenBudget] = usePreference('chat.task.token_budget')
   const servers = mcpServers.filter((server) => !isBrowserMcpServer(server))
   const linkedBases = bases.filter((base) => values.knowledgeBaseIds.includes(base.id)).length
   const enabledServers = servers.filter((server) => values.mcpServerIds.includes(server.id)).length
@@ -638,6 +654,8 @@ function AssistantSettingsCards({
     maxTokens: t('library.config.basic.max_tokens'),
     stream: t('library.config.basic.stream_output'),
     maxToolCalls: t('library.config.basic.max_tool_calls'),
+    taskConfirm: t('library.config.basic.task_confirm'),
+    taskTokenBudget: t('library.config.basic.task_token_budget'),
     context: t('library.config.dialogs.edit.page.context'),
     parameters: t('library.config.basic.custom_params'),
     prompt: t('library.config.prompt.label'),
@@ -811,6 +829,48 @@ function AssistantSettingsCards({
             aria-label={labels.maxToolCalls}
             checked={values.enableMaxToolCalls}
             onCheckedChange={(checked) => set('enableMaxToolCalls', checked)}
+          />
+        </SettingsRow>
+        <SettingsRow label={labels.taskConfirm}>
+          <Switch
+            size="sm"
+            aria-label={labels.taskConfirm}
+            checked={values.enableTaskConfirm}
+            onCheckedChange={(checked) => set('enableTaskConfirm', checked)}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label={labels.taskTokenBudget}
+          hint={
+            values.enableTaskTokenBudget
+              ? undefined
+              : typeof globalTaskTokenBudget === 'number' && globalTaskTokenBudget > 0
+                ? t('library.config.basic.task_token_budget_inherit_global', { count: globalTaskTokenBudget })
+                : t('library.config.basic.task_token_budget_unlimited')
+          }>
+          {values.enableTaskTokenBudget ? (
+            <InputNumber
+              min={MIN_TASK_TOKEN_BUDGET}
+              max={MAX_TASK_TOKEN_BUDGET}
+              step={1000}
+              aria-label={t('library.config.dialogs.edit.value_label', { name: labels.taskTokenBudget })}
+              className="h-8 w-24 rounded-lg px-2.5"
+              value={values.taskTokenBudget}
+              onBlur={(value) =>
+                set(
+                  'taskTokenBudget',
+                  typeof value === 'number' && value > 0
+                    ? Math.min(MAX_TASK_TOKEN_BUDGET, Math.max(MIN_TASK_TOKEN_BUDGET, Math.floor(value)))
+                    : (DEFAULT_ASSISTANT_SETTINGS.taskTokenBudget ?? 0)
+                )
+              }
+            />
+          ) : null}
+          <Switch
+            size="sm"
+            aria-label={labels.taskTokenBudget}
+            checked={values.enableTaskTokenBudget}
+            onCheckedChange={(checked) => set('enableTaskTokenBudget', checked)}
           />
         </SettingsRow>
         <SettingsRow label={labels.context}>

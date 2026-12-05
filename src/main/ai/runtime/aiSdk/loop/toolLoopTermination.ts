@@ -11,7 +11,7 @@ type ToolLoopTerminationInput = {
   stopWhen: ToolLoopStopWhen
 }
 
-type TrackedStopReason = 'steer-yield' | 'tool-call-limit'
+type TrackedStopReason = 'steer-yield' | 'tool-call-limit' | 'token-budget'
 
 type TrackedStopState = {
   reason: TrackedStopReason
@@ -23,6 +23,9 @@ const trackedStopConditions = new WeakMap<StopCondition<ToolSet>, TrackedStopSta
 
 const TOOL_CALL_LIMIT_MESSAGE =
   'The assistant reached the tool-call limit before producing a final answer. Raise "Max tool call rounds" in the assistant settings, or reduce the task scope.'
+
+const TASK_TOKEN_BUDGET_MESSAGE =
+  'The assistant reached the per-task token budget before producing a final answer. Raise the task token budget in the assistant settings, or reduce the task scope.'
 
 function trackStopCondition(reason: TrackedStopReason, condition: StopCondition<ToolSet>): StopCondition<ToolSet> {
   const state: TrackedStopState = { reason, step: undefined }
@@ -38,6 +41,47 @@ function trackStopCondition(reason: TrackedStopReason, condition: StopCondition<
 /** The cap is an outcome reported by this condition, not inferred later from the result shape. */
 export function createToolCallLimitStopCondition(toolCallLimit: number): StopCondition<ToolSet> {
   return trackStopCondition('tool-call-limit', stepCountIs(toolCallLimit))
+}
+
+function readStepTotalTokens(step: StepResult<ToolSet>): number {
+  const usage = (
+    step as unknown as { usage?: { totalTokens?: unknown; inputTokens?: unknown; outputTokens?: unknown } }
+  ).usage
+  if (!usage || typeof usage !== 'object') return 0
+  if (typeof usage.totalTokens === 'number' && Number.isFinite(usage.totalTokens)) {
+    return Math.max(0, usage.totalTokens)
+  }
+  const input = typeof usage.inputTokens === 'number' && Number.isFinite(usage.inputTokens) ? usage.inputTokens : 0
+  const output = typeof usage.outputTokens === 'number' && Number.isFinite(usage.outputTokens) ? usage.outputTokens : 0
+  return Math.max(0, input + output)
+}
+
+/**
+ * Per-task token budget breaker for #25333. Stops the loop once cumulative
+ * step usage reaches `budgetTokens`. `undefined`/non-positive = unlimited.
+ *
+ * `priorUsedTokens` carries usage recorded by earlier streams of the same
+ * task (e.g. a stream that paused on tool approval): approval resumes with a
+ * fresh stream whose `steps` start empty, so without the seed the task would
+ * get a full fresh budget after every approval. A seed already at/over budget
+ * trips on the first evaluation, before the approved call replays.
+ */
+export function createTokenBudgetStopCondition(
+  budgetTokens: number | undefined,
+  priorUsedTokens: number = 0
+): StopCondition<ToolSet> | undefined {
+  if (budgetTokens === undefined || !Number.isFinite(budgetTokens) || budgetTokens <= 0) return undefined
+  const budget = Math.floor(budgetTokens)
+  const seed = Number.isFinite(priorUsedTokens) && priorUsedTokens > 0 ? Math.floor(priorUsedTokens) : 0
+  const condition: StopCondition<ToolSet> = ({ steps }) => {
+    let total = seed
+    for (const step of steps) {
+      total += readStepTotalTokens(step)
+      if (total >= budget) return true
+    }
+    return total >= budget
+  }
+  return trackStopCondition('token-budget', condition)
 }
 
 /** Record a clean steer yield so it can take precedence if the cap also fires on the same step. */
@@ -103,6 +147,10 @@ export function resolveToolLoopTerminalError({
 
   if (wasStopReasonTriggered(stopWhen, 'tool-call-limit', steps)) {
     return new ToolLoopTerminalError(TOOL_CALL_LIMIT_MESSAGE, 'tool_call_limit_reached')
+  }
+
+  if (wasStopReasonTriggered(stopWhen, 'token-budget', steps)) {
+    return new ToolLoopTerminalError(TASK_TOKEN_BUDGET_MESSAGE, 'task_token_budget_reached')
   }
 
   return undefined
