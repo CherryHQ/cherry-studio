@@ -292,6 +292,43 @@ describe('CodeCliService', () => {
       expect(skillServiceMock.syncBuiltinSkill).not.toHaveBeenCalled()
     })
 
+    it('carries actionable runtime guidance through the agent-facing cli_install route', async () => {
+      const { codeCliService } = await loadModules()
+
+      installerMock.installCli.mockResolvedValue({
+        ok: false,
+        reason: 'missing_runtime',
+        manager: 'npm',
+        package: '@openai/codex'
+      })
+      await expect(codeCliService.installCli({ name: 'codex' })).rejects.toThrow(
+        'Install Node.js system-wide so npm is on PATH and retry, or install @openai/codex manually and set the executable path in Advanced settings.'
+      )
+
+      installerMock.installCli.mockResolvedValue({
+        ok: false,
+        reason: 'missing_runtime',
+        manager: 'uv',
+        package: 'some-uv-package'
+      })
+      await expect(codeCliService.installCli({ name: 'codex' })).rejects.toThrow(
+        'Install uv system-wide so uv is on PATH and retry, or install some-uv-package manually and set the executable path in Advanced settings.'
+      )
+
+      installerMock.installCli.mockResolvedValue({
+        ok: false,
+        reason: 'managed_runtime',
+        manager: 'npm',
+        package: '@openai/codex',
+        toolDir: '/mock/cherry-data/npm'
+      })
+      await expect(codeCliService.installCli({ name: 'codex' })).rejects.toThrow(
+        "The npm global install target (/mock/cherry-data/npm) resolves into Cherry's managed environment."
+      )
+
+      expect(skillServiceMock.syncBuiltinSkill).not.toHaveBeenCalled()
+    })
+
     it('does not change the skill when binary removal is blocked', async () => {
       installerMock.uninstallCli.mockResolvedValue({ ok: false, reason: 'busy' })
       const { codeCliService } = await loadModules()

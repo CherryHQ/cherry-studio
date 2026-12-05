@@ -18,6 +18,7 @@ import { appendBundledGitPathTail, mergeBinaryExecutionEnv } from '@main/utils/b
 import { findAllCommandsInEnv } from '@main/utils/commandResolver'
 import { removeEnvProxy } from '@main/utils/processRunner'
 import { getRawShellEnv, getShellEnv } from '@main/utils/shellEnv'
+import type { LocalAgentInstallResult } from '@shared/ai/localAgent'
 import {
   CODE_CLI_TOOL_PRESET_BY_EXECUTABLE,
   CODE_CLI_TOOL_PRESET_MAP,
@@ -58,6 +59,43 @@ const execAsync = promisify(require('child_process').exec)
 const execFileAsync = promisify(execFile)
 const logger = loggerService.withContext('CodeCliService')
 
+type InstallFailure = Extract<LocalAgentInstallResult, { ok: false }>
+
+/**
+ * Agent-facing rendering of a Code CLI install failure. The installer returns
+ * structured missing/managed-runtime context (manager/package/targets) while
+ * `detail` stays reserved for raw installer output; the renderer localizes that
+ * context for the Dependencies panel, but this throw crosses IPC/MCP as plain
+ * text, so the setup guidance is composed here in English — mirroring the
+ * `local_agents.install_error.missing_runtime_detail_*` and
+ * `managed_runtime*_detail` strings — for the `cli_install` agent route (and
+ * the terminal-launch failure message below).
+ */
+function formatInstallFailure(failure: InstallFailure): string {
+  if (failure.reason === 'missing_runtime') {
+    if (failure.manager === 'npm' || failure.manager === 'uv') {
+      const installer =
+        failure.manager === 'npm' ? 'Node.js system-wide so npm is on PATH' : 'uv system-wide so uv is on PATH'
+      const manual = failure.package
+        ? `, or install ${failure.package} manually and set the executable path in Advanced settings`
+        : ''
+      return `Install ${installer} and retry${manual}.`
+    }
+    return `Install ${failure.manager ?? 'the required runtime'} in your system first, then retry.`
+  }
+  if (failure.reason === 'managed_runtime') {
+    const target = [failure.toolDir, failure.binDir].filter(Boolean).join(', ')
+    const manual = failure.package
+      ? `, or install ${failure.package} manually and set the executable path in Advanced settings`
+      : ''
+    if (target) {
+      return `The ${failure.manager} global install target (${target}) resolves into Cherry's managed environment. Configure a system install environment with a global prefix outside Cherry's managed directories and retry${manual}.`
+    }
+    return `The detected ${failure.manager} resolves into Cherry's managed environment. Configure a system install environment with a global prefix outside Cherry's managed directories and retry${manual}.`
+  }
+  return failure.detail ?? `${failure.reason}${failure.manager ? `: ${failure.manager}` : ''}`
+}
+
 const MACOS_APPLICATION_LOOKUP_SCRIPT = [
   'ObjC.import("AppKit")',
   'function run(argv) {',
@@ -92,7 +130,7 @@ export class CodeCliService extends BaseService {
   async installCli(request: BinaryInstallByNameRequest): Promise<void> {
     const preset = this.requirePreset(request.name)
     const result = await application.get('LocalAgentInstallService').installCli(request)
-    if (!result.ok) throw new Error(result.detail ?? `${result.reason}${result.manager ? `: ${result.manager}` : ''}`)
+    if (!result.ok) throw new Error(formatInstallFailure(result))
     const snapshot = (await application.get('BinaryManager').getToolSnapshots([preset.executable]))[preset.executable]
     if (!snapshot || snapshot.availability.source === 'none') {
       throw new Error(`${preset.executable} is unavailable after installation`)
