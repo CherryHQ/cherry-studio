@@ -1286,6 +1286,35 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
       }
     ]
   },
+  zai: {
+    'web-search': [
+      {
+        ids: [
+          'glm-4',
+          'glm-4-1v',
+          'glm-4-5',
+          'glm-4-5-air',
+          'glm-4-5v',
+          'glm-4-6',
+          'glm-4-6v',
+          'glm-4-7',
+          'glm-4-7-maas',
+          'glm-4-air',
+          'glm-4-airx',
+          'glm-4-long',
+          'glm-4-plus',
+          'glm-5',
+          'glm-5-1',
+          'glm-5-2',
+          'glm-5-2-fast',
+          'glm-5-3',
+          'glm-5-3-fast',
+          'glm-5-maas',
+          'glm-5-turbo'
+        ]
+      }
+    ]
+  },
   zhipu: {
     'web-search': [
       {

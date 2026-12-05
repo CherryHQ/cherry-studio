@@ -1,4 +1,5 @@
 import {
+  hasServerToolDeclarations,
   isServerToolModelEligible as isRegistryServerToolModelEligible,
   isWebSearchEffortUnsupported,
   matchVendor,
@@ -253,12 +254,14 @@ export function isServerToolModelEligible(
 ): boolean {
   if (isNonChatModel(model)) return false
 
-  return isRegistryServerToolModelEligible(
-    getRawModelId(model),
-    provider.presetProviderId ?? provider.id,
-    tool,
-    endpointType
-  )
+  const rawId = getRawModelId(model)
+  // Prefer the runtime id when it owns generated declarations (e.g. zai
+  // narrows Flash out while its preset zhipu keeps it); otherwise fall back
+  // to the preset so user-copied providers without their own entry still
+  // resolve through their preset's list.
+  if (isRegistryServerToolModelEligible(rawId, provider.id, tool, endpointType)) return true
+  if (hasServerToolDeclarations(provider.id, tool)) return false
+  return isRegistryServerToolModelEligible(rawId, provider.presetProviderId ?? provider.id, tool, endpointType)
 }
 
 /**

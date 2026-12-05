@@ -754,3 +754,43 @@ describe('DashScope hosted search endpoint contract', () => {
     }
   )
 })
+
+describe('zai/zhipu GLM native web search (#19633)', () => {
+  const glmFlash = (apiModelId = 'glm-5-3-flash'): Model =>
+    model(apiModelId, { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+  const glmText = (apiModelId = 'glm-5-3'): Model =>
+    model(apiModelId, { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+
+  it.each(['zhipu', 'zai'])('serves native web search for GLM-5.3 text on %s', (providerId) => {
+    const host = bundledProviders.providers.find((p) => p.id === providerId)! as unknown as Provider
+    expect(host.serverTools?.some((tool) => tool.id === SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isServerToolModelEligible(glmText(), host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmText(), host)).toBe(true)
+  })
+
+  it('serves native web search for GLM-5.3 Flash on zhipu but not on zai (vision-only, function tools only)', () => {
+    const zhipu = bundledProviders.providers.find((p) => p.id === 'zhipu')! as unknown as Provider
+    const zai = bundledProviders.providers.find((p) => p.id === 'zai')! as unknown as Provider
+    // Domestic BigModel keeps Flash native; Z.AI lists Flash/FlashX under
+    // ChatCompletionVisionRequest whose tools accept only function tools.
+    expect(isServerToolModelEligible(glmFlash(), zhipu, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmFlash(), zhipu)).toBe(true)
+    // Narrowed zai list excludes flash, and the id-first lookup must not fall
+    // back to the zhipu preset's broader eligibility.
+    expect(isServerToolModelEligible(glmFlash(), zai, SERVER_TOOL.WEB_SEARCH)).toBe(false)
+    expect(isBuiltinWebSearchAvailable(glmFlash(), zai)).toBe(false)
+    // Same for FlashX.
+    expect(isBuiltinWebSearchAvailable(glmFlash('glm-5-3-flashx'), zai)).toBe(false)
+    expect(isServerToolModelEligible(glmFlash('glm-5-3-flashx'), zai, SERVER_TOOL.WEB_SEARCH)).toBe(false)
+  })
+
+  it('keeps user-copied providers resolving through their preset when they own no declarations', () => {
+    const copy = {
+      id: 'user-copy-1',
+      presetProviderId: 'zhipu',
+      serverTools: [{ id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent' as const }]
+    } as unknown as Provider
+    expect(isServerToolModelEligible(glmText(), copy, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmText(), copy)).toBe(true)
+  })
+})
