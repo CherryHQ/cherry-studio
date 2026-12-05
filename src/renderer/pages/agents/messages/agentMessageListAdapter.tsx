@@ -47,6 +47,7 @@ import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { stripContextHandoffPart } from '@shared/data/types/uiParts'
 import { agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
@@ -624,7 +625,7 @@ export function useAgentMessageListProviderValue({
       void EventEmitter.emit(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, {
         topicId: topic.id,
         messageId: message.id,
-        parts: messagePartsAt(partsByMessageId, message.id) ?? [],
+        parts: stripContextHandoffPart(messagePartsAt(partsByMessageId, message.id) ?? []),
         send
       }),
     [partsByMessageId, topic.id]

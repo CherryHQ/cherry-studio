@@ -291,4 +291,22 @@ describe('replaceEditedMessageParts', () => {
       editedParts
     )
   })
+
+  it('drops synthetic data-handoff parts when rebuilding an edited message', () => {
+    const originalParts = parts(
+      {
+        type: 'data-handoff',
+        data: { mode: 'full', fromAgentName: 'A', toAgentId: 'b', toAgentName: 'B' }
+      },
+      text('original'),
+      {
+        type: 'data-handoff',
+        data: { mode: 'delta', fromAgentName: 'A', toAgentId: 'b', toAgentName: 'B', deltaMessageCount: 1 }
+      }
+    )
+
+    expect(
+      replaceEditedMessageParts(originalParts, MESSAGE_ID, editedDraft('edited', []), parts(text('edited')))
+    ).toEqual([text('edited')])
+  })
 })

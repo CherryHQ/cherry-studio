@@ -3571,5 +3571,26 @@ describe('MessagePartsRenderer', () => {
       fireEvent.click(block)
       expect(removeMessageTranslation).toHaveBeenCalledWith('msg-translated')
     })
+
+    it('treats data-handoff as a hidden frame-level part without rendering an inline block', () => {
+      renderParts(
+        [
+          {
+            type: 'data-handoff',
+            data: {
+              mode: 'full',
+              fromAgentName: 'Agent A',
+              toAgentId: 'agent-b',
+              toAgentName: 'Agent B'
+            }
+          },
+          { type: 'text', text: 'User prompt after switch' }
+        ] as unknown as CherryMessagePart[],
+        msg({ id: 'msg-user-handoff', role: 'user' })
+      )
+
+      expect(screen.getByText('User prompt after switch')).toBeInTheDocument()
+      expect(screen.queryByTestId('mock-error-block')).not.toBeInTheDocument()
+    })
   })
 })

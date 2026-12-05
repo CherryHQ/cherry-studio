@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo } from 'react'
 
+import { ContextHandoffDivider } from '@renderer/components/chat/messages/frame/ContextHandoffDivider'
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
 import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent'
@@ -14,6 +15,7 @@ import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useSession } from '@renderer/hooks/agent/useSession'
+import { useSessionTransitionPreview } from '@renderer/hooks/agent/useSessionTransitionPreview'
 import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
 import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService } from '@renderer/services/aiTransport'
@@ -24,6 +26,7 @@ import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/me
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryUIMessage } from '@shared/data/types/message'
+import { getContextHandoffPart } from '@shared/data/types/uiParts'
 
 import { type NavigateToForkSource, useAgentMessageListProviderValue } from '../messages/agentMessageListAdapter'
 import { AgentPendingAttachments } from '../messages/AgentPendingAttachments'
@@ -165,10 +168,65 @@ const AgentSessionMessages = ({
   )
   const diagnosticReport = useMemo(() => ({ location: 'agent' }), [])
 
+  const settledMessageCount = useMemo(
+    () => messages.reduce((count, message) => (message.metadata?.status !== 'pending' ? count + 1 : count), 0),
+    [messages]
+  )
+  const handoffPartCount = useMemo(
+    () =>
+      messages.reduce(
+        (count, message) =>
+          getContextHandoffPart(messagePartsAt(partsByMessageId, message.id) ?? message.parts) ? count + 1 : count,
+        0
+      ),
+    [messages, partsByMessageId]
+  )
+  const lastMessage = messages.at(-1)
+  const lastMessageId = lastMessage?.id
+  const lastMessageStatus = lastMessage?.metadata?.status
+  const { preview: transitionPreview } = useSessionTransitionPreview({
+    sessionId,
+    agentId: sessionAssistantId,
+    branchHeadId: lastMessageId,
+    settledMessageCount,
+    handoffPartCount,
+    lastMessageId,
+    lastMessageStatus,
+    enabled: Boolean(sessionId && sessionAssistantId && !session?.deletedAt && (messages.length > 0 || hasOlder))
+  })
+  const pendingHandoffToAgent = useMemo(
+    () =>
+      transitionPreview && transitionPreview.kind !== 'none'
+        ? (transitionPreview.toAgent ??
+          (activeAgent
+            ? {
+                id: activeAgent.id,
+                name: activeAgent.name,
+                type: activeAgent.type,
+                emoji: activeAgent.configuration?.avatar?.trim() || undefined
+              }
+            : undefined))
+        : undefined,
+    [activeAgent, transitionPreview]
+  )
+
   const messageIds = useStableStringArray(messages.map((message) => message.id))
   const afterMessages = useMemo(
-    () => <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />,
-    [messageIds, sessionId]
+    () => (
+      <>
+        <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />
+        {transitionPreview && transitionPreview.kind !== 'none' && pendingHandoffToAgent ? (
+          <ContextHandoffDivider
+            state="pending"
+            mode={transitionPreview.kind}
+            fromAgent={transitionPreview.fromAgent}
+            toAgent={pendingHandoffToAgent}
+            deltaMessageCount={transitionPreview.deltaMessageCount}
+          />
+        ) : null}
+      </>
+    ),
+    [messageIds, pendingHandoffToAgent, sessionId, transitionPreview]
   )
   const messageList = useAgentMessageListProviderValue({
     topic: derivedTopic,

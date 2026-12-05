@@ -9,7 +9,7 @@ import {
   parseUniqueModelId,
   type UniqueModelId
 } from '@shared/data/types/model'
-import { hasClearContextPart } from '@shared/data/types/uiParts'
+import { getContextHandoffPart, hasClearContextPart } from '@shared/data/types/uiParts'
 
 import type { MessageListItem } from '../types'
 
@@ -41,6 +41,8 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     metadata.modelId ??
     (message.role === 'assistant' && model ? createUniqueModelId(model.provider, model.id) : undefined)
 
+  const contextHandoff = getContextHandoffPart(message.parts)?.data
+
   return {
     id: message.id,
     role: message.role,
@@ -49,6 +51,7 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     topicId: ctx.topicId,
     parentId: metadata.parentId ?? null,
     isContextBoundary: hasClearContextPart(message.parts) || undefined,
+    ...(contextHandoff ? { contextHandoff } : {}),
     createdAt: metadata.createdAt ?? '',
     status:
       message.role === 'assistant'

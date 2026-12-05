@@ -1518,4 +1518,30 @@ describe('useAgentChatRuntimeState', () => {
       currentIndex: 0
     })
   })
+
+  it('strips data-handoff parts when loading an edit target', async () => {
+    mocks.editTarget.mockResolvedValue({
+      messageId: 'user-1',
+      version: 'v1',
+      parts: [
+        {
+          type: 'data-handoff',
+          data: { mode: 'full', fromAgentName: 'Agent A', toAgentId: 'agent-b', toAgentName: 'Agent B' }
+        },
+        { type: 'text', text: 'Original user message' }
+      ]
+    })
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        sessionMessagesEnabled: true,
+        reservedMessages: []
+      })
+    )
+
+    await act(() => result.current.startEditing('user-1'))
+
+    expect(result.current.editing?.parts).toEqual([{ type: 'text', text: 'Original user message' }])
+  })
 })

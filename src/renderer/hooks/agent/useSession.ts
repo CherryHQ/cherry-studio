@@ -30,7 +30,7 @@ import type { UpdateAgentBaseOptions } from '@renderer/types/agent'
 import { conversationListSortQuery, getConversationListSortLocale } from '@renderer/utils/chat/conversationListSort'
 import type { SessionListItem } from '@renderer/utils/chat/sessionListHelpers'
 import { formatErrorMessageWithPrefix, getErrorMessage } from '@renderer/utils/error'
-import { isDataApiNotFoundError } from '@shared/data/api/errors'
+import { ErrorCode, isDataApiError, isDataApiNotFoundError, isSerializedDataApiError } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type {
   AgentSessionEntity,
@@ -568,7 +568,13 @@ export const useUpdateSession = () => {
         }
         return result
       } catch (error) {
-        toast.error({ title: t('agent.session.update.error.failed'), description: getErrorMessage(error) })
+        const isResourceLocked =
+          (isDataApiError(error) || isSerializedDataApiError(error)) && error.code === ErrorCode.RESOURCE_LOCKED
+        toast.error(
+          isResourceLocked
+            ? t('agent.session.agent_switch_locked')
+            : { title: t('agent.session.update.error.failed'), description: getErrorMessage(error) }
+        )
         return undefined
       }
     },
@@ -585,7 +591,13 @@ export const useUpdateSession = () => {
       try {
         return await setWorkspaceTrigger({ params: { sessionId: id }, body: workspace })
       } catch (error) {
-        toast.error({ title: t('agent.session.update.error.failed'), description: getErrorMessage(error) })
+        const isResourceLocked =
+          (isDataApiError(error) || isSerializedDataApiError(error)) && error.code === ErrorCode.RESOURCE_LOCKED
+        toast.error(
+          isResourceLocked
+            ? t('agent.session.agent_switch_locked')
+            : { title: t('agent.session.update.error.failed'), description: getErrorMessage(error) }
+        )
         return undefined
       }
     },

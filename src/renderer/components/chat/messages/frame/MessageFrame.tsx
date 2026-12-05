@@ -30,6 +30,7 @@ import {
 } from '../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
+import { ContextHandoffDivider } from './ContextHandoffDivider'
 import MessageAttachments from './MessageAttachments'
 import MessageContent from './MessageContent'
 import MessageErrorBoundary from './MessageErrorBoundary'
@@ -300,48 +301,73 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
     </div>
   ) : undefined
 
+  const handoff = message.contextHandoff
+
   return (
-    <div
-      key={message.id}
-      className={cn(
-        classNames({
-          'message group/message transform-[translateZ(0)] relative flex w-full flex-col rounded-[10px] pt-2.5 pb-0 transition-colors duration-300 will-change-transform [&:hover_.menubar]:opacity-100 [&_.menubar.show]:opacity-100 [&_.menubar]:opacity-0 [&_.menubar]:transition-opacity [&_.menubar]:duration-200 [&_.menubar:focus-within]:opacity-100 no-hover:[&_.menubar]:opacity-100': true,
-          'message-assistant': isAssistantMessage,
-          'message-user': isUserMessage,
-          'message-system': message.role === 'system',
-          'bg-muted px-3 pb-2 opacity-70 outline-offset-[-1px] [outline:1px_solid_var(--border)]': isEditing,
-          'cursor-pointer': isMultiSelectMode
-        })
-      )}
-      aria-disabled={isEditing ? true : undefined}
-      ref={messageContainerRef}
-      onClickCapture={handleMessageSelectClick}>
-      {isUserBubbleMessage ? (
-        <UserBubbleMessage
-          message={message}
-          isLastMessage={isLastMessage}
-          isGrouped={isGrouped}
-          isProcessing={isProcessing}
-          messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
-          onStartEditing={canStartEditing ? handleStartEditing : undefined}
-          onSelectContext={onSelectContext}
-          messageFont={messageFont}
-          fontSize={fontSize}
-          isEditing={isEditing}
-        />
-      ) : (
-        <MessageHeader
-          message={message}
-          model={model}
-          key={model ? createUniqueModelId(model.provider, model.id) : ''}
-          isGroupContextMessage={isGroupContextMessage}
-          showModelIdentity={showModelIdentity}
-          showHeader={message.showHeader}
-          contentSlot={plainMessageContent}
-          footerSlot={userFooter ?? assistantFooter}
+    <>
+      {handoff && (
+        <ContextHandoffDivider
+          state="committed"
+          mode={handoff.mode}
+          fromAgent={{
+            id: handoff.fromAgentId,
+            name: handoff.fromAgentName,
+            type: handoff.fromAgentType,
+            emoji: handoff.fromAgentEmoji,
+            avatarFileId: handoff.fromAgentAvatarFileId
+          }}
+          toAgent={{
+            id: handoff.toAgentId,
+            name: handoff.toAgentName,
+            type: handoff.toAgentType,
+            emoji: handoff.toAgentEmoji,
+            avatarFileId: handoff.toAgentAvatarFileId
+          }}
+          deltaMessageCount={handoff.deltaMessageCount}
         />
       )}
-    </div>
+      <div
+        key={message.id}
+        className={cn(
+          classNames({
+            'message group/message transform-[translateZ(0)] relative flex w-full flex-col rounded-[10px] pt-2.5 pb-0 transition-colors duration-300 will-change-transform [&:hover_.menubar]:opacity-100 [&_.menubar.show]:opacity-100 [&_.menubar]:opacity-0 [&_.menubar]:transition-opacity [&_.menubar]:duration-200 [&_.menubar:focus-within]:opacity-100 no-hover:[&_.menubar]:opacity-100': true,
+            'message-assistant': isAssistantMessage,
+            'message-user': isUserMessage,
+            'message-system': message.role === 'system',
+            'bg-muted px-3 pb-2 opacity-70 outline-offset-[-1px] [outline:1px_solid_var(--border)]': isEditing,
+            'cursor-pointer': isMultiSelectMode
+          })
+        )}
+        aria-disabled={isEditing ? true : undefined}
+        ref={messageContainerRef}
+        onClickCapture={handleMessageSelectClick}>
+        {isUserBubbleMessage ? (
+          <UserBubbleMessage
+            message={message}
+            isLastMessage={isLastMessage}
+            isGrouped={isGrouped}
+            isProcessing={isProcessing}
+            messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
+            onStartEditing={canStartEditing ? handleStartEditing : undefined}
+            onSelectContext={onSelectContext}
+            messageFont={messageFont}
+            fontSize={fontSize}
+            isEditing={isEditing}
+          />
+        ) : (
+          <MessageHeader
+            message={message}
+            model={model}
+            key={model ? createUniqueModelId(model.provider, model.id) : ''}
+            isGroupContextMessage={isGroupContextMessage}
+            showModelIdentity={showModelIdentity}
+            showHeader={message.showHeader}
+            contentSlot={plainMessageContent}
+            footerSlot={userFooter ?? assistantFooter}
+          />
+        )}
+      </div>
+    </>
   )
 }
 

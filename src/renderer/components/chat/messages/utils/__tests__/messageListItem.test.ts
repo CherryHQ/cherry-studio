@@ -80,6 +80,31 @@ describe('toMessageListItem', () => {
 
     expect(toMessageListItem(message, { topicId: 'topic-1' }).isContextBoundary).toBe(true)
   })
+
+  it('extracts validated contextHandoff metadata without marking a context boundary', () => {
+    const handoff = {
+      mode: 'delta' as const,
+      fromAgentId: 'agent-a',
+      fromAgentName: 'Agent A',
+      toAgentId: 'agent-b',
+      toAgentName: 'Agent B',
+      deltaMessageCount: 4
+    }
+    const message = {
+      id: 'user-handoff',
+      role: 'user',
+      parts: [
+        { type: 'data-handoff', data: handoff },
+        { type: 'text', text: 'Continue' }
+      ],
+      metadata: { status: 'success' }
+    } as CherryUIMessage
+
+    const item = toMessageListItem(message, { topicId: 'topic-1' })
+
+    expect(item.contextHandoff).toEqual(handoff)
+    expect(item.isContextBoundary).toBeUndefined()
+  })
 })
 
 describe('getDirectAssistantModelsByUserId', () => {
