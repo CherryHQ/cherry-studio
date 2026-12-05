@@ -609,7 +609,32 @@ export function useAgentChatRuntimeState({
 
   const providerQuotaExhausted = useMemo(() => endsWithProviderQuotaError(displayMessages), [displayMessages])
 
+  // Busy rejections (`turn.agent_busy`) surface with a Retry action. Resubmit the
+  // failed follow-up's parent user text as a fresh turn; when the parent row is
+  // unavailable (pre-ack), return false so the toast keeps its manual-resend guidance
+  // instead of risking a duplicate user row (#26463).
+  const retryFailedAgentMessage = useCallback(
+    async (message: CherryUIMessage, _modelId: UniqueModelId): Promise<void> => {
+      void _modelId
+      const parentId = message.metadata?.parentId
+      const userMessage = parentId
+        ? latestUiMessagesRef.current.find((item) => item.id === parentId)
+        : undefined
+      const text =
+        userMessage?.parts
+          ?.filter((part) => part.type === 'text' && typeof (part as { text?: unknown }).text === 'string')
+          .map((part) => (part as { text: string }).text)
+          .join('\n')
+          .trim() ?? ''
+      if (!userMessage || !text) throw new Error('Original message not found for retry')
+      const accepted = await send({ text })
+      if (!accepted) throw new Error('Retry was not accepted: session still busy')
+    },
+    [send]
+  )
+
   const errorToasts = useConversationErrorToasts(streamTopicId, {
+    retry: retryFailedAgentMessage,
     trimContext: canCompact
       ? async () => {
           if (isPending || editBusy) return false
