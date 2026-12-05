@@ -6550,6 +6550,7 @@
   "settings.shortcuts.prev_topic": "Tema anterior",
   "settings.shortcuts.print": "Imprimir",
   "settings.shortcuts.quick_assistant": "Asistente rápido",
+  "settings.shortcuts.quick_open_file": "Abrir rápidamente un archivo del espacio de trabajo",
   "settings.shortcuts.rename_topic": "Renombrar tema",
   "settings.shortcuts.reset": "Restablecer",
   "settings.shortcuts.reset_defaults_confirm": "¿Está seguro de querer restablecer todos los atajos?",

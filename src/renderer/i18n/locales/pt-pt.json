@@ -6550,6 +6550,7 @@
   "settings.shortcuts.prev_topic": "Tópico anterior",
   "settings.shortcuts.print": "Imprimir",
   "settings.shortcuts.quick_assistant": "Atalho de assistente",
+  "settings.shortcuts.quick_open_file": "Abrir rapidamente um ficheiro da área de trabalho",
   "settings.shortcuts.rename_topic": "Renomear tópico",
   "settings.shortcuts.reset": "Redefinir",
   "settings.shortcuts.reset_defaults_confirm": "Tem a certeza de que pretende redefinir todos os atalhos?",
