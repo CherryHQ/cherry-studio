@@ -148,7 +148,7 @@ Utility processes are Node contexts with Electron's `net` module available, so `
 
 ## Lint boundary
 
-Child code is bundled for a process with no lifecycle container, no logger, and no database. The repository Oxlint config applies `repository/import-x-no-restricted-paths` to `core/utilityProcess/protocol/**`, `core/utilityProcess/runtime/**`, `src/main/**/utilityEntries/**`, and the smoke harness entries. It uses `tsconfig.node.json` to resolve `@application`, `@logger`, `@data/*`, and relative paths into `core/application`, `core/lifecycle`, `core/logger`, `core/paths`, `data`, `ipc`, or the host side of this module (`host/**`, `UtilityProcessManager`).
+Child code is bundled for a process with no lifecycle container, no logger, and no database. The repository Oxlint config applies `import-boundaries/no-restricted-paths` to `core/utilityProcess/protocol/**`, `core/utilityProcess/runtime/**`, `src/main/**/utilityEntries/**`, and the smoke harness entries. It uses `tsconfig.node.json` to resolve `@application`, `@logger`, `@data/*`, and relative paths into `core/application`, `core/lifecycle`, `core/logger`, `core/paths`, `data`, `ipc`, or the host side of this module (`host/**`, `UtilityProcessManager`).
 
 The rule checks direct imports. Both the production entries build and the smoke harness use `scripts/utilityProcessEntryGuard.ts` to check transitive imports. Run Oxlint against the source file to check its direct imports.
 

@@ -57,7 +57,7 @@ export class MiniAppSeeder implements ISeeder {
       // A custom row whose appId happens to collide with a preset id (e.g. a
       // migrated v1 custom app) keeps its own name/url/logo. status, orderKey,
       // and presetMiniAppId stay untouched on every existing row.
-      // oxlint-disable-next-line repository/no-restricted-syntax -- the onConflictDoUpdate here only refreshes preset display fields, scoped by setWhere to preset-seeded rows; custom rows untouched
+      // oxlint-disable-next-line syntax/no-restricted-syntax -- the onConflictDoUpdate here only refreshes preset display fields, scoped by setWhere to preset-seeded rows; custom rows untouched
       db.insert(miniAppTable)
         .values(insertRow)
         .onConflictDoUpdate({

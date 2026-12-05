@@ -4,9 +4,9 @@ import { lintFixture } from '../lint/__tests__/lint-fixture'
 
 const SRC = 'packages/agent-behavior/src'
 const IMPORTS = 'eslint/no-restricted-imports'
-const SYNTAX = 'repository/no-restricted-syntax'
+const SYNTAX = 'syntax/no-restricted-syntax'
 const GLOBALS = 'eslint/no-restricted-globals'
-const GUARDS = new Set([IMPORTS, SYNTAX, GLOBALS, 'eslint/no-restricted-properties', 'repository/barrel-closed'])
+const GUARDS = new Set([IMPORTS, SYNTAX, GLOBALS, 'eslint/no-restricted-properties', 'barrel/closed'])
 
 function guardHits(file: string, code: string): string[] {
   return lintFixture(code, file)
@@ -51,7 +51,7 @@ describe('agent-behavior boundary guards', () => {
       'adapter deep import',
       'packages/agent-runtime-pi-durable/src/probe.ts',
       `import { ENTRY_KINDS } from '@cherrystudio/agent-behavior/core/facts'\nexport { ENTRY_KINDS }`,
-      'repository/barrel-closed'
+      'barrel/closed'
     ],
     [
       'core → ports',

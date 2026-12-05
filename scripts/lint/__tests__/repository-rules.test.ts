@@ -50,12 +50,12 @@ it('enforces the architecture rules from the unified Oxlint config', () => {
       expect.objectContaining({ filename: 'src/renderer/hooks/forbidden.ts', severity: 'error' }),
       expect.objectContaining({
         filename: 'src/main/data/services/ModelService.ts',
-        code: 'repository(tx-boundary-no-ambient-db-in-tx)',
+        code: 'tx-boundary(no-ambient-db-in-tx)',
         severity: 'error'
       }),
       expect.objectContaining({
         filename: 'src/main/data/db/seeding/seeders/probe.ts',
-        code: 'repository(no-restricted-syntax)',
+        code: 'syntax(no-restricted-syntax)',
         severity: 'warning'
       })
     ])

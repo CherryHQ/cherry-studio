@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, globSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -10,14 +10,7 @@ const require = createRequire(import.meta.url)
 const binary = join(dirname(require.resolve('oxlint/package.json')), 'bin/oxlint')
 const repositoryFiles = [
   'oxlint.config.mts',
-  'scripts/lint/copy.mjs',
-  'scripts/lint/scroll-area.mjs',
-  'scripts/lint/ui-composition.mjs',
-  'scripts/lint/import-layout.mjs',
-  'scripts/lint/native-platform.mjs',
-  'scripts/lint/incremental-projection.mjs',
-  'scripts/lint/repository-rules.mjs',
-  'scripts/lint/react-rules.mjs',
+  ...globSync('scripts/lint/*.mjs', { cwd: root }),
   'tsconfig.web.json',
   'tsconfig.node.json',
   'packages/agent-runtime/package.json',

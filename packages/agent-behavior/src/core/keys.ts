@@ -7,7 +7,7 @@ import type { CallKey, HistoryEntry, SubagentStopper } from './facts'
 export type Key = string & { readonly __key: true }
 
 // The single sanctioned cast that mints a Key.
-const mint = (value: string): Key => value as Key // oxlint-disable-line repository/no-restricted-syntax
+const mint = (value: string): Key => value as Key // oxlint-disable-line syntax/no-restricted-syntax
 
 export const nativeSummaryKey = (compactionKey: string): Key => mint(`cherry.summary-usage:${compactionKey}`)
 

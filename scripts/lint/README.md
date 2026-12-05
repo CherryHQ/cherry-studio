@@ -1,5 +1,10 @@
 # Lint rules
 
+`oxlint.config.mts` registers each local plugin directly. Keep a rule's
+implementation and its file scopes and options in its topic module. Configure
+overlapping import restrictions together in `import-boundaries.mjs` because
+later overrides replace the options of earlier matching rules.
+
 ## Native platform tests
 
 `native-platform/explicit-tags` requires `native/macos` and `native/windows`
