@@ -65,7 +65,6 @@ export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   anthropicHeadersFeature,
   // Chat Completions gateways reject content-part arrays where a string is expected.
   flattenTextContentFeature,
-  anthropicThinkingReplayFeature,
   anthropicThinkingBindingFeature,
   // Provider compatibility: strip unsupported schema keywords, then apply Gemini-specific tool filtering.
   toolSchemaCompatibilityFeature,
