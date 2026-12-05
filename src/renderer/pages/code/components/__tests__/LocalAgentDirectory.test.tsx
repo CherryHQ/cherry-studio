@@ -243,6 +243,69 @@ describe('local agent settings navigation', () => {
     expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.open_terminal', expect.anything())
   })
 
+  it('launches standard ACP AuthMethodTerminal via acpMethodId for opencode and custom non-preset ACP agents', async () => {
+    navigation.search = { id: 'opencode' }
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'opencode', path: '/test/opencode' }] as never
+      if (route === 'ai.local_agents.models')
+        return {
+          models: [{ id: 'opencode/model', name: 'Native test model' }],
+          authMethods: [{ id: 'opencode-login', name: 'Login with opencode', type: 'terminal', args: ['--login'] }]
+        } as never
+      if (route === 'ai.local_agents.read_account') return { status: 'signed-out' }
+      if (route === 'ai.local_agents.open_terminal') return { success: true } as never
+      return {
+        ok: true,
+        protocolInfo: {
+          authMethods: [{ id: 'opencode-login', name: 'Login with opencode', type: 'terminal', args: ['--login'] }]
+        }
+      } as never
+    })
+
+    const { unmount } = render(<LocalAgentDirectory />)
+    await userEvent.click(await screen.findByRole('button', { name: '登录' }))
+    await userEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: /在终端中配置 OpenCode Go 或其他服务/ })
+    )
+    expect(ipcApi.request).toHaveBeenCalledWith(
+      'ai.local_agents.open_terminal',
+      expect.objectContaining({ presetId: 'opencode', login: { acpMethodId: 'opencode-login' } })
+    )
+    unmount()
+
+    const customAgent = localAgent(
+      'Custom ACP',
+      { presetId: undefined, executableOverride: '/custom/acp', args: ['--acp'] },
+      'custom-acp'
+    )
+    publishAgent(customAgent)
+    navigation.search = { id: customAgent.id }
+    vi.mocked(ipcApi.request).mockClear()
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [] as never
+      if (route === 'ai.local_agents.models') throw new Error('Authentication required')
+      if (route === 'ai.local_agents.open_terminal') return { success: true } as never
+      return {
+        ok: true,
+        protocolInfo: {
+          authMethods: [{ id: 'custom-term', name: 'Custom Terminal Login', type: 'terminal', args: ['--auth'] }]
+        }
+      } as never
+    })
+
+    render(<LocalAgentDirectory />)
+    await userEvent.click(await screen.findByRole('button', { name: '登录' }))
+    expect(ipcApi.request).toHaveBeenCalledWith(
+      'ai.local_agents.open_terminal',
+      expect.objectContaining({
+        agentId: customAgent.id,
+        executableOverride: '/custom/acp',
+        args: ['--acp'],
+        login: { acpMethodId: 'custom-term' }
+      })
+    )
+  })
+
   it('recognizes an existing Antigravity session and clears its status after authentication is rejected', async () => {
     navigation.search = { id: 'antigravity-acp' }
     const methods = [{ id: 'oauth-personal', name: 'Google', type: 'agent' }]

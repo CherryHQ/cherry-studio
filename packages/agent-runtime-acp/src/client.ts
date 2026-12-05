@@ -359,6 +359,7 @@ export function acpAuthMethods(response: InitializeResponse) {
       id: method.id,
       name: method.name,
       type: terminal || legacyTerminal ? ('terminal' as const) : ('agent' as const),
+      ...(legacyTerminal && { legacy: true as const }),
       ...(method.description != null && { description: method.description }),
       ...(terminal && method.args !== undefined && { args: [...method.args] }),
       ...(terminal && method.env !== undefined && { env: { ...method.env } })

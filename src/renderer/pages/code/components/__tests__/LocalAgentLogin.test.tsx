@@ -630,4 +630,110 @@ describe('external authentication', () => {
     expect(screen.getByRole('button', { name: '登录' })).toBeVisible()
     expect(screen.queryByRole('button', { name: /已登录/ })).not.toBeInTheDocument()
   })
+
+  it('launches standard ACP AuthMethodTerminal when mixed with agent auth methods and hides duplicate footer fallback', async () => {
+    const onAcpTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    const onTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    render(
+      <LocalAgentLogin
+        {...props}
+        config={{ ...config, presetId: 'antigravity-acp' }}
+        onAcpTerminalLogin={onAcpTerminalLogin}
+        onTerminalLogin={onTerminalLogin}
+        authMethods={[
+          { id: 'oauth-personal', name: 'Log in with Google', type: 'agent' },
+          {
+            id: 'terminal-login',
+            name: 'Log in from the terminal',
+            description: 'Paste a code in terminal',
+            type: 'terminal',
+            args: ['--login']
+          }
+        ]}
+      />
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: '登录' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText('Paste a code in terminal')).toBeVisible()
+    expect(dialog.queryByRole('button', { name: /在终端中登录/ })).not.toBeInTheDocument()
+
+    await userEvent.click(dialog.getByRole('button', { name: /Log in from the terminal/ }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(onAcpTerminalLogin).toHaveBeenCalledWith('terminal-login')
+    expect(onTerminalLogin).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('triggers single standard ACP AuthMethodTerminal directly and reopens dialog with error if launch fails', async () => {
+    const onAcpTerminalLogin = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Terminal failed'))
+      .mockResolvedValueOnce(undefined)
+    render(
+      <LocalAgentLogin
+        {...props}
+        config={{ ...config, presetId: 'omp' }}
+        onAcpTerminalLogin={onAcpTerminalLogin}
+        authMethods={[
+          {
+            id: 'terminal',
+            name: 'Set up omp in terminal',
+            description: 'Launch the omp TUI',
+            type: 'terminal',
+            args: ['--acp-terminal-auth']
+          }
+        ]}
+      />
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: '登录' }))
+    expect(onAcpTerminalLogin).toHaveBeenCalledWith('terminal')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Terminal failed')
+
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Set up omp in terminal/ }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(onAcpTerminalLogin).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps legacy terminal-auth methods on the preset onTerminalLogin fallback instead of ACP terminal launch', async () => {
+    const onAcpTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    const onTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    render(
+      <LocalAgentLogin
+        {...props}
+        config={{ ...config, presetId: 'copilot' }}
+        onAcpTerminalLogin={onAcpTerminalLogin}
+        onTerminalLogin={onTerminalLogin}
+        authMethods={[{ id: 'copilot-login', name: 'Log in with Copilot CLI', type: 'terminal', legacy: true }]}
+      />
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: '登录' }))
+    expect(onTerminalLogin).toHaveBeenCalledWith(undefined)
+    expect(onAcpTerminalLogin).not.toHaveBeenCalled()
+  })
+
+  it('prefers standard hidden AuthMethodTerminal for OpenCode secondary terminal button', async () => {
+    const onAcpTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    const onTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    render(
+      <LocalAgentLogin
+        {...props}
+        config={{ ...config, presetId: 'opencode' }}
+        onAcpTerminalLogin={onAcpTerminalLogin}
+        onTerminalLogin={onTerminalLogin}
+        authMethods={[{ id: 'opencode-login', name: 'Login with opencode', type: 'terminal', args: ['--login'] }]}
+      />
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: '登录' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByRole('button', { name: /OpenCode Console/ })).toBeVisible()
+    expect(dialog.queryByRole('button', { name: 'Login with opencode' })).not.toBeInTheDocument()
+
+    await userEvent.click(dialog.getByRole('button', { name: /在终端中配置 OpenCode Go 或其他服务/ }))
+    expect(onAcpTerminalLogin).toHaveBeenCalledWith('opencode-login')
+    expect(onTerminalLogin).not.toHaveBeenCalled()
+  })
 })

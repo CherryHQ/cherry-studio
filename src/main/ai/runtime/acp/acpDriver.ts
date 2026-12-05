@@ -57,6 +57,11 @@ export function check(config: LocalAgentConfiguration) {
   return withManagement(config, (access) => access.check(cwd))
 }
 
+export function resolveAcpTerminalAuth(config: LocalAgentConfiguration, methodId: string) {
+  const cwd = application.getPath('cherry.bin')
+  return withManagement(config, (access) => access.resolveTerminalAuth(cwd, methodId))
+}
+
 async function withManagement<T>(
   config: LocalAgentConfiguration,
   operation: (access: AcpManagement) => Promise<T>,

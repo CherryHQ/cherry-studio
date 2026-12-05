@@ -568,6 +568,7 @@ export class AcpConnection extends LocalConnection {
                 return acpHostError.invalidRequest(this.denyUnattendedRequest().reason)
               }
             : undefined,
+          ...(this.headless ? {} : { authCapabilities: { terminal: true } }),
           callbacks: this.hostCallbacks(cwd, launch.env),
           events,
           harness: this.harness

@@ -27,7 +27,7 @@ import { MB } from '@shared/utils/constants'
 
 import { LocalAgentAuthService } from '../../../services/LocalAgentAuthService'
 import { AcpConnection } from '../acp/AcpConnection'
-import { connect as connectAcp } from '../acp/acpDriver'
+import { connect as connectAcp, resolveAcpTerminalAuth } from '../acp/acpDriver'
 import { AcpManagement } from '../acp/AcpManagement'
 import { isInjectedAcpAutomationTool } from '../acp/acpPermissionPolicy'
 import { CodexSessionHost } from '../codex/CodexSessionHost'
@@ -260,6 +260,7 @@ describe('local protocol processes', () => {
           id: 'oauth-personal',
           name: 'Google',
           type: 'terminal',
+          ...(scenario === 'auth-legacy-terminal' ? { legacy: true } : {}),
           ...(scenario === 'auth-terminal' ? { args: ['--login'] } : {})
         }
       ])
@@ -270,6 +271,40 @@ describe('local protocol processes', () => {
       expect(log).not.toContain('"method":"authenticate"')
     }
   )
+
+  it('negotiates auth.terminal in interactive ACP sessions/management, omits it in headless, and resolves standard terminal auth only', async () => {
+    const richConfig = fixtureConfig('acp', 'auth-terminal-metadata')
+    const resolved = await resolveAcpTerminalAuth(richConfig, 'oauth-personal')
+    expect(resolved.method).toEqual({
+      id: 'oauth-personal',
+      name: 'Google',
+      type: 'terminal',
+      description: 'Authenticate via interactive terminal',
+      args: ['auth', '--sso'],
+      env: { ACP_ENV: 'prod' }
+    })
+    expect((await readWire())[0]?.params?.clientCapabilities?.auth?.terminal).toBe(true)
+
+    await expect(
+      resolveAcpTerminalAuth(fixtureConfig('acp', 'auth-legacy-terminal'), 'oauth-personal')
+    ).rejects.toThrow('does not support ACP terminal launch')
+    await expect(resolveAcpTerminalAuth(fixtureConfig('acp', 'auth-success'), 'oauth-personal')).rejects.toThrow(
+      'does not support ACP terminal launch'
+    )
+    await expect(resolveAcpTerminalAuth(richConfig, 'missing-method')).rejects.toThrow(
+      'Unsupported authentication method'
+    )
+
+    await truncate(path.join(cwd, 'wire.jsonl'), 0)
+    const interactive = create('acp', 'normal', undefined, undefined, undefined, false)
+    await interactive.connection.start(cwd)
+    expect((await readWire())[0]?.params?.clientCapabilities?.auth?.terminal).toBe(true)
+
+    await truncate(path.join(cwd, 'wire.jsonl'), 0)
+    const headless = create('acp', 'normal', undefined, undefined, undefined, true)
+    await headless.connection.start(cwd)
+    expect((await readWire())[0]?.params?.clientCapabilities?.auth?.terminal).toBeUndefined()
+  })
 
   it('preserves AuthMethodTerminal description, args, and env and negotiates logout in AcpManagement', async () => {
     const richInfo = await checkLocalAgent(fixtureConfig('acp', 'auth-terminal-metadata'))

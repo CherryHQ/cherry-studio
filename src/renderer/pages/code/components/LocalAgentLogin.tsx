@@ -82,6 +82,7 @@ export function LocalAgentLogin({
   available,
   disabled,
   helpUrl,
+  onAcpTerminalLogin,
   onTerminalLogin,
   onConfigureCredentials,
   onAuthenticated
@@ -96,6 +97,7 @@ export function LocalAgentLogin({
   available: boolean
   disabled: boolean
   helpUrl?: string
+  onAcpTerminalLogin?: (methodId: string) => Promise<void>
   onTerminalLogin?: (provider?: string) => Promise<void>
   onConfigureCredentials?: () => void
   onAuthenticated: (config: LocalAgentConfiguration, account?: LocalAgentAccount) => Promise<void>
@@ -134,10 +136,20 @@ export function LocalAgentLogin({
             : declared?.name
       return { ...method, name: name ?? methodNames[config.presetId ?? '']?.[method.id] ?? method.name }
     })
+  const standardTerminalMethods = onAcpTerminalLogin
+    ? methods?.filter((method) => method.type === 'terminal' && !method.legacy)
+    : undefined
+  const terminalMethods = standardTerminalMethods?.filter(
+    (method) => !preset?.externalCredentialMethods?.includes(method.id)
+  )
+  const hiddenTerminalMethod = standardTerminalMethods?.find((method) =>
+    preset?.externalCredentialMethods?.includes(method.id)
+  )
   const cliOptions = preset?.cliLogin
   const providerLogin = !usableMethods?.length ? preset?.providerLogin : undefined
   const hasCliLoginFlow = Boolean(cliOptions?.length || providerLogin)
-  const canAuthenticate = Boolean(usableMethods?.length || hasCliLoginFlow)
+  const hasFallbackTerminalLogin = Boolean(hiddenTerminalMethod || onTerminalLogin)
+  const canAuthenticate = Boolean(usableMethods?.length || terminalMethods?.length || hasCliLoginFlow)
   const [provider, setProvider] = useState('')
   const [accountRead, setAccountRead] = useState<{
     signature: string
@@ -411,14 +423,14 @@ export function LocalAgentLogin({
     }
   }
 
-  const terminalLogin = async () => {
+  const runTerminalAction = async (launch: () => Promise<void>) => {
     cancelRequest()
     const current = ++generation.current
     activeFlowKind.current = 'cli'
     setBusy(true)
     setError(undefined)
     try {
-      await onTerminalLogin?.(providerLogin && provider.trim() ? provider.trim() : undefined)
+      await launch()
       if (generation.current === current) {
         setMethod(undefined)
         setOpen(false)
@@ -432,6 +444,18 @@ export function LocalAgentLogin({
       if (generation.current === current) setBusy(false)
     }
   }
+
+  const acpTerminalLogin = (methodId: string) =>
+    runTerminalAction(async () => {
+      await onAcpTerminalLogin?.(methodId)
+    })
+
+  const terminalLogin = () =>
+    hiddenTerminalMethod && onAcpTerminalLogin
+      ? acpTerminalLogin(hiddenTerminalMethod.id)
+      : runTerminalAction(async () => {
+          await onTerminalLogin?.(providerLogin && provider.trim() ? provider.trim() : undefined)
+        })
 
   const copyCode = async () => {
     if (!authPrompt?.code) return
@@ -464,7 +488,7 @@ export function LocalAgentLogin({
       </Badge>
     )
   }
-  if (!canAuthenticate && !onTerminalLogin && !onConfigureCredentials) {
+  if (!canAuthenticate && !hasFallbackTerminalLogin && !onConfigureCredentials) {
     return signedIn ? (
       <Badge variant="outline" role="status" className="h-8 gap-1.5 rounded-lg border-border-subtle px-2.5 text-xs">
         <CheckCircle2 className="size-3.5 text-muted-foreground" />
@@ -473,13 +497,22 @@ export function LocalAgentLogin({
     ) : null
   }
   const triggerLogin = () => {
-    if (!canAuthenticate && onTerminalLogin && !onConfigureCredentials) void terminalLogin()
-    else if (!canAuthenticate && !onTerminalLogin && onConfigureCredentials) onConfigureCredentials()
+    if (!canAuthenticate && hasFallbackTerminalLogin && !onConfigureCredentials) void terminalLogin()
+    else if (!canAuthenticate && !hasFallbackTerminalLogin && onConfigureCredentials) onConfigureCredentials()
+    else if (
+      needsLogin &&
+      !usableMethods?.length &&
+      terminalMethods?.length === 1 &&
+      !hasCliLoginFlow &&
+      !onConfigureCredentials
+    )
+      void acpTerminalLogin(terminalMethods[0].id)
     else if (
       needsLogin &&
       usableMethods?.length === 1 &&
+      !terminalMethods?.length &&
       !cliOptions?.length &&
-      !onTerminalLogin &&
+      !hasFallbackTerminalLogin &&
       !onConfigureCredentials
     )
       chooseMethod(usableMethods[0].id)
@@ -734,7 +767,7 @@ export function LocalAgentLogin({
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                 </Button>
               ))}
-              {config.presetId === 'opencode' && onTerminalLogin && (
+              {config.presetId === 'opencode' && hasFallbackTerminalLogin && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -761,7 +794,25 @@ export function LocalAgentLogin({
                   </Button>
                 )
               })}
-              {!canAuthenticate && onTerminalLogin && (
+              {terminalMethods?.map((methodItem) => (
+                <Button
+                  key={methodItem.id}
+                  variant="outline"
+                  className="h-auto min-h-12 justify-start gap-3 whitespace-normal px-3 py-2 text-left"
+                  onClick={() => void acpTerminalLogin(methodItem.id)}>
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
+                    <Terminal className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1 space-y-0.5">
+                    <span className="block font-medium">{methodItem.name}</span>
+                    {methodItem.description && (
+                      <span className="block text-xs font-normal text-muted-foreground">{methodItem.description}</span>
+                    )}
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                </Button>
+              ))}
+              {!canAuthenticate && hasFallbackTerminalLogin && (
                 <Button variant="outline" onClick={() => void terminalLogin()}>
                   {t('local_agents.auth_terminal_fallback')}
                 </Button>
@@ -806,17 +857,21 @@ export function LocalAgentLogin({
                 </a>
               </Button>
             )}
-            {onTerminalLogin && canAuthenticate && !method && (busy || config.presetId !== 'opencode') && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="gap-1.5 text-muted-foreground"
-                disabled={busy && activeFlowKind.current !== 'cli'}
-                onClick={() => void terminalLogin()}>
-                <Terminal className="size-3.5" />
-                {t('local_agents.auth_terminal_fallback')}
-              </Button>
-            )}
+            {hasFallbackTerminalLogin &&
+              canAuthenticate &&
+              !terminalMethods?.length &&
+              !method &&
+              (busy || config.presetId !== 'opencode') && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="gap-1.5 text-muted-foreground"
+                  disabled={busy && activeFlowKind.current !== 'cli'}
+                  onClick={() => void terminalLogin()}>
+                  <Terminal className="size-3.5" />
+                  {t('local_agents.auth_terminal_fallback')}
+                </Button>
+              )}
             <Button
               className="ml-auto"
               variant="outline"
