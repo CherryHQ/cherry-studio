@@ -63,7 +63,10 @@ interface Owner {
   setup?: Setup
 }
 
-export type DesktopOptions = Pick<AcpClientOptions, 'clientInfo' | 'callbacks' | 'harness' | 'denyMutation'> & {
+export type DesktopOptions = Pick<
+  AcpClientOptions,
+  'clientInfo' | 'callbacks' | 'harness' | 'denyMutation' | 'authCapabilities'
+> & {
   events: AcpDesktopEvents
 }
 
@@ -218,6 +221,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
         }
       }
       const elicitation = callbacks.elicitation && host(callbacks.elicitation)
+      const urlElicitation = callbacks.urlElicitation && host(callbacks.urlElicitation)
       connection = connectAcpClient(lease.stream, {
         clientInfo: desktop?.clientInfo ?? { name: 'cherry-acp-v1', version: '0.0.0' },
         update: route,
@@ -228,6 +232,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
           (desktop?.harness?.hostMutations === 'disabled'
             ? () => RequestError.invalidParams(undefined, 'Host writes and terminals are disabled')
             : undefined),
+        authCapabilities: desktop ? desktop.authCapabilities : options.authCapabilities,
         sessionCapabilities: desktop ? { configOptions: { boolean: {} }, notices: {}, compaction: {} } : undefined,
         callbacks: desktop?.callbacks ?? {
           permission: (params, { signal }) => permission(params, signal),
@@ -246,7 +251,9 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
               if (params.mode !== 'form')
                 throw RequestError.invalidParams(undefined, 'Only session-scoped form elicitation is supported')
               return elicitation(params, context)
-            })
+            }),
+          urlElicitation,
+          elicitationComplete: callbacks.elicitationComplete
         }
       })
       connection.signal.addEventListener(
@@ -698,6 +705,12 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       return operation('authenticate', async () => {
         await ready.value.authenticate(methodId)
       })
+    },
+    logout: async () => {
+      const ready = await operation('logout', start)
+      if (ready.status !== 'confirmed') return ready
+      if (!ready.value.logout) return unavailable('logout', 'unsupported-logout', 'unsupported')
+      return operation('logout', ready.value.logout)
     },
     create: (config) => operation('create', async () => archiveAccess((await create(config)).owner)),
     open: (thread) => operation('open', async () => archiveAccess((await open(thread)).owner)),

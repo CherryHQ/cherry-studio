@@ -10,6 +10,7 @@ import { connectAcpClient } from '../src/client'
 import { AcpSessionControls } from '../src/configuration'
 import { bindDesktopUpdates } from '../src/desktopUpdates'
 import {
+  acpAuthMethods,
   type AcpDesktopEvents,
   connectAcpManagementStdio,
   connectAcpStdio,
@@ -664,4 +665,288 @@ it('preserves _meta on non-metadata-only tool patches, forwards sessionInfo titl
 
   expect(titles).toEqual(['Initial'])
   expect(sessionInfos).toEqual([{ title: 'Initial' }, { title: null }, { updatedAt: '2026-12-05T00:00:00Z' }])
+})
+
+it('does not advertise auth.terminal by default, preserves AuthMethodTerminal metadata, and gates logout on agentCapabilities.auth.logout', async () => {
+  for (const advertiseLogout of [false, true]) {
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const request = z.object({ id: z.union([z.string(), z.number()]), method: z.string(), params: z.unknown() })
+    const sent: Array<{ method: string; params: unknown }> = []
+    stdin.on('data', (chunk: Buffer) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        const { id, method, params } = request.parse(JSON.parse(line))
+        sent.push({ method, params })
+        const result =
+          method === 'initialize'
+            ? {
+                protocolVersion: 1,
+                agentCapabilities: advertiseLogout ? { auth: { logout: {} } } : {},
+                authMethods: [
+                  {
+                    id: 'terminal-auth',
+                    name: 'Terminal Login',
+                    type: 'terminal',
+                    description: 'Sign in via terminal',
+                    args: ['auth', '--browser'],
+                    env: { ACP_AUTH_MODE: 'interactive' }
+                  },
+                  {
+                    id: 'legacy-terminal',
+                    name: 'Legacy Terminal',
+                    _meta: { 'terminal-auth': { command: 'fixture' } }
+                  },
+                  {
+                    id: 'agent-auth',
+                    name: 'Agent Auth',
+                    description: null
+                  }
+                ]
+              }
+            : {}
+        stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n')
+      }
+    })
+
+    const client = connectAcpManagementStdio(stdin, stdout, { name: 'fixture', version: '0.0.0' })
+    try {
+      const agent = await client.initialize()
+      expect(
+        (sent[0]?.params as { clientCapabilities?: { auth?: { terminal?: boolean } } })?.clientCapabilities?.auth
+          ?.terminal
+      ).toBeUndefined()
+      expect(acpAuthMethods(agent.response)).toEqual([
+        {
+          id: 'terminal-auth',
+          name: 'Terminal Login',
+          type: 'terminal',
+          description: 'Sign in via terminal',
+          args: ['auth', '--browser'],
+          env: { ACP_AUTH_MODE: 'interactive' }
+        },
+        {
+          id: 'legacy-terminal',
+          name: 'Legacy Terminal',
+          type: 'terminal'
+        },
+        {
+          id: 'agent-auth',
+          name: 'Agent Auth',
+          type: 'agent'
+        }
+      ])
+      const result = await agent.logout()
+      if (advertiseLogout) {
+        expect(result).toMatchObject({ status: 'confirmed' })
+        expect(sent.map((entry) => entry.method)).toEqual(['initialize', 'logout'])
+      } else {
+        expect(result).toMatchObject({ status: 'unsupported' })
+        expect(sent.map((entry) => entry.method)).toEqual(['initialize'])
+      }
+    } finally {
+      client.close()
+    }
+  }
+})
+
+it('handles session-scoped URL elicitation during active chat and forwards elicitation/complete notifications', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+  const request = z.object({
+    id: z.union([z.string(), z.number()]).optional(),
+    method: z.string().optional(),
+    params: z.unknown().optional(),
+    result: z.unknown().optional(),
+    error: z.unknown().optional()
+  })
+  const initCapabilities: unknown[] = []
+  const promptDeferred = Promise.withResolvers<number | string>()
+  const elicitationReplies: unknown[] = []
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const frame = request.parse(JSON.parse(line))
+      if (frame.method === 'initialize' && frame.id !== undefined) {
+        initCapabilities.push((frame.params as { clientCapabilities?: unknown })?.clientCapabilities)
+        emit({ id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+      } else if (frame.method === 'session/new' && frame.id !== undefined) {
+        emit({ id: frame.id, result: { sessionId: 'chat-session' } })
+      } else if (frame.method === 'session/prompt' && frame.id !== undefined) {
+        promptDeferred.resolve(frame.id)
+      } else if (frame.id === 'elicit-url') {
+        elicitationReplies.push(frame.result ?? frame.error)
+      }
+    }
+  })
+
+  const completedIds: string[] = []
+  const activeControllers = new Map<string, AbortController>()
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: () => {},
+    callbacks: {
+      urlElicitation: async (params, { signal }) => {
+        const controller = new AbortController()
+        activeControllers.set(params.elicitationId, controller)
+        const combined = AbortSignal.any([signal, controller.signal])
+        return new Promise((resolve) => {
+          combined.addEventListener('abort', () => resolve({ action: 'cancel' }), { once: true })
+        })
+      },
+      elicitationComplete: ({ elicitationId }) => {
+        completedIds.push(elicitationId)
+        activeControllers.get(elicitationId)?.abort()
+      }
+    },
+    events: {
+      opened() {},
+      content() {},
+      tool() {},
+      plan() {},
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    }
+  })
+
+  try {
+    const agent = await client.initialize()
+    expect(initCapabilities[0]).toMatchObject({ elicitation: { url: {} } })
+    expect((initCapabilities[0] as { auth?: { terminal?: boolean } })?.auth?.terminal).toBeUndefined()
+    const session = await agent.create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+    const runningPrompt = session.acp.runPrompt({
+      inputId: runtimeId<'input'>('turn-1'),
+      content: [{ type: 'text', text: 'auth' }]
+    })
+    const promptId = await promptDeferred.promise
+    emit({
+      id: 'elicit-url',
+      method: 'elicitation/create',
+      params: {
+        mode: 'url',
+        sessionId: 'chat-session',
+        elicitationId: 'elicit-1',
+        url: 'https://example.com/oauth',
+        message: 'Sign in to continue'
+      }
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    emit({ method: 'notifications/elicitation/complete', params: { elicitationId: 'elicit-1' } })
+    emit({ method: 'elicitation/complete', params: { elicitationId: 'elicit-1' } })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    emit({ id: promptId, result: { stopReason: 'end_turn' } })
+    await runningPrompt
+    expect(completedIds).toContain('elicit-1')
+    expect(elicitationReplies).toEqual([{ action: 'cancel' }])
+  } finally {
+    await client.shutdown()
+  }
+})
+
+it('accumulates compaction_summary_chunk across agent-initiated and compact() flows', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+  const update = (payload: object) =>
+    emit({ method: 'session/update', params: { sessionId: 'session', update: payload } })
+  const request = z.object({ id: z.union([z.string(), z.number()]), method: z.string() })
+  let compactCall = 0
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const { id, method } = request.parse(JSON.parse(line))
+      if (method === 'initialize') emit({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
+      else if (method === 'session/new') emit({ id, result: { sessionId: 'session' } })
+      else if (method === '_fixture/compact') {
+        compactCall++
+        update({ sessionUpdate: 'compaction_update', compactionId: 'c-manual', status: 'in_progress' })
+        update({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'c-manual',
+          content: { type: 'text', text: 'Manual ' }
+        })
+        update({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'c-manual',
+          content: { type: 'text', text: 'summary' }
+        })
+        update({ sessionUpdate: 'compaction_update', compactionId: 'c-manual', status: 'completed' })
+        emit({ id, result: { ok: true } })
+      }
+    }
+  })
+
+  const compactionEvents: Parameters<AcpDesktopEvents['compaction']>[0][] = []
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: () => {},
+    callbacks: {},
+    harness: {
+      bind({ agent }) {
+        return {
+          async compact() {
+            await agent.request('_fixture/compact', {})
+            return { status: 'confirmed', value: undefined }
+          }
+        }
+      }
+    },
+    events: {
+      opened() {},
+      content() {},
+      tool() {},
+      plan() {},
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction(event) {
+        compactionEvents.push(event)
+      }
+    }
+  })
+
+  try {
+    const agent = await client.initialize()
+    const session = await agent.create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+
+    // Agent-initiated compaction starting with a chunk before compaction_update
+    update({
+      sessionUpdate: 'compaction_summary_chunk',
+      compactionId: 'c-auto',
+      content: { type: 'text', text: 'Part 1 + ' }
+    })
+    update({ sessionUpdate: 'compaction_update', compactionId: 'c-auto', status: 'in_progress' })
+    update({
+      sessionUpdate: 'compaction_summary_chunk',
+      compactionId: 'c-auto',
+      content: { type: 'text', text: 'Part 2' }
+    })
+    update({ sessionUpdate: 'compaction_update', compactionId: 'c-auto', status: 'completed' })
+    await expect.poll(() => compactionEvents.length).toBe(2)
+    expect(compactionEvents).toEqual([
+      { type: 'compaction-start' },
+      { type: 'compaction-complete', compacted: true, summary: 'Part 1 + Part 2' }
+    ])
+
+    compactionEvents.length = 0
+    expect(await session.compact?.()).toMatchObject({ status: 'confirmed', value: { summary: 'Manual summary' } })
+    expect(compactCall).toBe(1)
+    expect(compactionEvents).toEqual([])
+  } finally {
+    await client.shutdown()
+  }
 })

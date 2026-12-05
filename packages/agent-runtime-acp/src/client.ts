@@ -47,6 +47,7 @@ const legacyModelsSchema = z.object({
 
 export interface AcpClientOptions {
   clientInfo: NonNullable<InitializeRequest['clientInfo']>
+  authCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['auth']
   sessionCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['session']
   /** Reject unsolicited host writes and terminal creation when the host advertises read-only access. */
   denyMutation?(sessionId: string): Error
@@ -75,6 +76,9 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
         }
       }
     })
+    .onNotification(methods.client.elicitation.complete, ({ params }) => {
+      callbacks.elicitationComplete?.(params)
+    })
     .onRequest(
       methods.client.session.requestPermission,
       ({ params, signal }) => callbacks.permission?.(params, { signal }) ?? { outcome: { outcome: 'cancelled' } }
@@ -91,9 +95,17 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       return run(params, { signal })
     }
   }
-  if (callbacks.elicitation || confirmLoginInBrowser) {
+  if (callbacks.elicitation || callbacks.urlElicitation || confirmLoginInBrowser) {
     app.onRequest(methods.client.elicitation.create, async ({ params, signal }) => {
       if (CreateElicitationRequest.isUrl(params)) {
+        if ('sessionId' in params) {
+          if (callbacks.urlElicitation) return callbacks.urlElicitation(params, { signal })
+          if (confirmLoginInBrowser) {
+            const action = await confirmLoginInBrowser({ url: params.url, message: params.message }, signal)
+            return { action }
+          }
+          throw RequestError.invalidParams('Session-scoped URL elicitation is not supported')
+        }
         if (!confirmLoginInBrowser || !authenticating || !('requestId' in params))
           throw RequestError.invalidParams('URL elicitation requires an active login request')
         const action = await confirmLoginInBrowser({ url: params.url, message: params.message }, signal)
@@ -180,8 +192,12 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
           clientCapabilities: {
             fs: { readTextFile: !!callbacks.readTextFile, writeTextFile: !!callbacks.writeTextFile && !denyMutation },
             terminal: !!callbacks.terminal && !denyMutation,
-            ...((callbacks.elicitation || confirmLoginInBrowser) && {
-              elicitation: { ...(callbacks.elicitation && { form: {} }), ...(confirmLoginInBrowser && { url: {} }) }
+            ...(options.authCapabilities && { auth: options.authCapabilities }),
+            ...((callbacks.elicitation || callbacks.urlElicitation || confirmLoginInBrowser) && {
+              elicitation: {
+                ...(callbacks.elicitation && { form: {} }),
+                ...((callbacks.urlElicitation || confirmLoginInBrowser) && { url: {} })
+              }
             }),
             ...(options.sessionCapabilities && { session: options.sessionCapabilities })
           }
@@ -253,6 +269,11 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
             authenticating = false
           }
         },
+        logout: capabilities?.auth?.logout
+          ? async (signal?: AbortSignal) => {
+              await agent.request(methods.agent.logout, {}, requestOptions(signal))
+            }
+          : undefined,
         async create(config: NewSessionRequest, signal?: AbortSignal) {
           const configuration = await agent.request(methods.agent.session.new, config, requestOptions(signal))
           if (typeof configuration.sessionId !== 'string' || configuration.sessionId.length === 0)
@@ -325,12 +346,16 @@ export function acpModelCatalog(options: AcpSessionConfiguration['configOptions'
 }
 
 export function acpAuthMethods(response: InitializeResponse) {
-  return (response.authMethods ?? []).map((method) => ({
-    id: method.id,
-    name: method.name,
-    type:
-      ('type' in method && method.type === 'terminal') || method._meta?.['terminal-auth']
-        ? ('terminal' as const)
-        : ('agent' as const)
-  }))
+  return (response.authMethods ?? []).map((method) => {
+    const terminal = 'type' in method && method.type === 'terminal'
+    const legacyTerminal = !terminal && !!method._meta?.['terminal-auth']
+    return {
+      id: method.id,
+      name: method.name,
+      type: terminal || legacyTerminal ? ('terminal' as const) : ('agent' as const),
+      ...(method.description != null && { description: method.description }),
+      ...(terminal && method.args !== undefined && { args: [...method.args] }),
+      ...(terminal && method.env !== undefined && { env: { ...method.env } })
+    }
+  })
 }
