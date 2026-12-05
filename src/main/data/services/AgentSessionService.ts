@@ -107,6 +107,13 @@ type JoinedSessionRow = {
   workspace: AgentWorkspaceRow
 }
 
+/**
+ * Caller-supplied hook run inside the trash transaction with the root sessions
+ * whose system workspace needs a background archive. Lets the lifecycle layer
+ * enqueue jobs atomically without this data service owning the side effect.
+ */
+export type ArchivedSystemWorkspacesHook = (tx: DbOrTx, sessionIds: string[]) => void
+
 export type AgentSessionDeletionOutcome = {
   deletedIds: string[]
   taskScheduleIds: string[]
@@ -1161,7 +1168,6 @@ export class AgentSessionService {
           )
         )
         .all()
-      if (owners.some((owner) => owner.type === 'local')) this.assertSessionHasNoMessagesTx(tx, id)
       const target = owners.find((owner) => owner.id === patch.agentId)
       if (target?.type === 'local' && !agentProviderService.isEnabledTx(tx, target.id)) {
         throw DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled')
@@ -1174,10 +1180,7 @@ export class AgentSessionService {
           if (typeOf.get(previousAgentId) !== typeOf.get(patch.agentId as string)) {
             patch.model = null
           }
-        } else if (
-          ['pi', 'pi-durable'].includes(typeOf.get(patch.agentId as string) ?? '') &&
-          !isPiServableUniqueModel(current.model)
-        ) {
+        } else if (typeOf.get(patch.agentId as string) === 'pi-durable' && !isPiServableUniqueModel(current.model)) {
           // A deleted parent leaves no runtime type to compare; discard an override the new Pi agent
           // cannot serve so the session can use its default.
           patch.model = null
@@ -1379,7 +1382,11 @@ export class AgentSessionService {
 
   deleteByIdsWithImpact(
     ids: string[],
-    options: { permanent?: boolean; targetState?: 'active' | 'trashed' } = {}
+    options: {
+      permanent?: boolean
+      targetState?: 'active' | 'trashed'
+      onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
+    } = {}
   ): AgentSessionBatchDeletionOutcome {
     const uniqueIds = Array.from(new Set(ids))
     if (uniqueIds.length === 0) {
@@ -1388,7 +1395,9 @@ export class AgentSessionService {
 
     const result = application.get('DbService').withWriteTx((tx) => {
       if (options.permanent !== true) {
-        const { trashedIds, taskScheduleIds, deliveryResults } = this.trashByIdsTx(tx, uniqueIds)
+        const { trashedIds, taskScheduleIds, deliveryResults } = this.trashByIdsTx(tx, uniqueIds, {
+          onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
+        })
         return { deletedIds: trashedIds, taskScheduleIds, deliveryResults, purgedSystemWorkspacePaths: [] }
       }
 
@@ -1451,7 +1460,11 @@ export class AgentSessionService {
   trashByIdsTx(
     tx: DbOrTx,
     ids: string[],
-    options: { requireAll?: boolean; deletedAt?: number } = {}
+    options: {
+      requireAll?: boolean
+      deletedAt?: number
+      onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
+    } = {}
   ): { trashedIds: string[]; taskScheduleIds: string[]; deliveryResults: AgentSessionMessageEntity[] } {
     const children = chunk(ids, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
       tx
@@ -1489,13 +1502,38 @@ export class AgentSessionService {
       tx.update(sessionsTable).set({ deletedAt }).where(inArray(sessionsTable.id, idChunk)).run()
     }
     pinService.purgeForEntitiesTx(tx, 'session', trashedIds)
+    if (options.onArchivedSystemWorkspacesTx) {
+      const archivedSystemWorkspaceSessionIds = chunk(trashedIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
+        tx
+          .select({ id: sessionsTable.id })
+          .from(sessionsTable)
+          .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+          .where(
+            and(
+              inArray(sessionsTable.id, idChunk),
+              isNull(sessionsTable.ownerSessionId),
+              eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM)
+            )
+          )
+          .all()
+          .map((row) => row.id)
+      )
+      if (archivedSystemWorkspaceSessionIds.length > 0) {
+        options.onArchivedSystemWorkspacesTx(tx, archivedSystemWorkspaceSessionIds)
+      }
+    }
     return { trashedIds, taskScheduleIds, deliveryResults }
   }
 
   trashByAgentIdTx(
     tx: DbOrTx,
     agentId: string,
-    options: { validateAgent?: boolean; deletedAt?: number; sessionTypes?: readonly AgentSessionType[] } = {}
+    options: {
+      validateAgent?: boolean
+      deletedAt?: number
+      sessionTypes?: readonly AgentSessionType[]
+      onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
+    } = {}
   ): { trashedIds: string[]; taskScheduleIds: string[]; deliveryResults: AgentSessionMessageEntity[] } {
     if (options.validateAgent ?? true) this.assertAgentExistsTx(tx, agentId)
     const ids = tx
@@ -1511,7 +1549,8 @@ export class AgentSessionService {
       .all()
       .map((row) => row.id)
     return this.trashByIdsTx(tx, ids, {
-      deletedAt: options.deletedAt
+      deletedAt: options.deletedAt,
+      onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
     })
   }
 
@@ -1672,12 +1711,19 @@ export class AgentSessionService {
   /** Session type filtering applies only to trash moves; permanent deletion always includes all types. */
   deleteByAgentIdWithImpact(
     agentId: string,
-    options: { permanent?: boolean; sessionTypes?: readonly AgentSessionType[] } = {}
+    options: {
+      permanent?: boolean
+      sessionTypes?: readonly AgentSessionType[]
+      onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
+    } = {}
   ): AgentSessionDeletionOutcome {
     const deliveryResults: AgentSessionMessageEntity[] = []
     const result = application.get('DbService').withWriteTx((tx) => {
       if (options.permanent !== true) {
-        const trashed = this.trashByAgentIdTx(tx, agentId, { sessionTypes: options.sessionTypes })
+        const trashed = this.trashByAgentIdTx(tx, agentId, {
+          sessionTypes: options.sessionTypes,
+          onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
+        })
         deliveryResults.push(...trashed.deliveryResults)
         return { deletedIds: trashed.trashedIds, taskScheduleIds: trashed.taskScheduleIds, deliveryResults }
       }

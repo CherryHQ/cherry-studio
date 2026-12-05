@@ -7,13 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import {
-  callKeyOf,
-  createFakeHarness,
-  createScriptedHost,
-  install,
-  type GateHandlers
-} from '@cherrystudio/agent-behavior'
+import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behavior'
+import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentService } from '@data/services/AgentService'
@@ -23,7 +18,7 @@ import type { McpConnection } from '@main/ai/mcp/connections/McpConnection'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { CLAUDE_TOOL_GUARD_RULES } from '@main/ai/runtime/claudeCode/guardRules'
-import { createPiInteractionPorts } from '@main/ai/runtime/pi/piBehaviorHost'
+import { createPiInteractionPorts } from '@main/ai/runtime/piDurable/piBehaviorHost'
 import { listBuiltinToolPolicies, toMcpRuntimeName } from '@main/ai/toolApproval/builtinToolPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'

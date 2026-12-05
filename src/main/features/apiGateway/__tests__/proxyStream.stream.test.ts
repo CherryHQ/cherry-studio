@@ -1399,6 +1399,39 @@ describe('processMessage (tool-input-error & file startup commitment)', () => {
   }
 
   it.each([
+    { format: 'anthropic', deltaKey: 'partial_json', done: 'content_block_stop' },
+    { format: 'openai', deltaKey: 'arguments', done: '"finish_reason":"tool_calls"' },
+    { format: 'openai-responses', deltaKey: 'delta', done: 'response.function_call_arguments.done' }
+  ] as const)(
+    '$format exposes a tool-first partial argument while upstream is still running',
+    async ({ format, deltaKey, done }) => {
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat: format
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+      const toolCallId = 'call-1'
+      const toolName = 'Write'
+      listener.onChunk({ type: 'tool-input-start', toolCallId, toolName })
+      const response = await waitStartup(pending)
+      listener.onChunk({ type: 'tool-input-delta', toolCallId, inputTextDelta: '{"content":"第一段' })
+      const partial = await waitStartup(readUntil(response.body!, toolName, deltaKey, '第一段'))
+      expect(partial).toContain('第一段')
+      expect(partial).not.toContain(done)
+
+      listener.onChunk({ type: 'tool-input-delta', toolCallId, inputTextDelta: '第二段"}' })
+      listener.onChunk({ type: 'tool-input-available', toolCallId, toolName, input: { content: '第一段第二段' } })
+      listener.onChunk({ type: 'finish', finishReason: 'tool-calls' })
+      await listener.onDone({ status: 'success' } as never)
+      const rest = await waitStartup(readUntil(response.body!, done))
+      expect(rest).toContain('第二段')
+      expect(rest).toContain(done)
+    }
+  )
+
+  it.each([
     { format: 'openai', argsKey: 'arguments' },
     { format: 'anthropic', argsKey: 'partial_json' },
     { format: 'openai-responses', argsKey: 'arguments' },
@@ -1637,5 +1670,165 @@ describe('processMessage (tool-input-error & file startup commitment)', () => {
       expect(body).not.toContain('data: [DONE]')
       expect(listener.isAlive?.()).toBe(false)
     }
+  })
+})
+
+describe('processMessage (release and terminal callback invariants)', () => {
+  it.each(['pre-commit-error', 'pre-commit-pause', 'pre-commit-adapter-error', 'non-streaming-error'] as const)(
+    'invokes release exactly once without inflating semaphore capacity (%s)',
+    async (scenario) => {
+      const budget = new Semaphore(1)
+      const [, semaphoreRelease] = await budget.acquire()
+      const release = vi.fn(() => semaphoreRelease())
+      const streaming = scenario !== 'non-streaming-error'
+
+      const pending = processMessage(
+        {
+          params: { model: 'openai:gpt-4', stream: streaming, messages: [] },
+          inputFormat: 'openai',
+          outputFormat: 'openai'
+        },
+        release
+      )
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      if (scenario === 'pre-commit-error' || scenario === 'non-streaming-error') {
+        void listener.onError({
+          status: 'error',
+          error: { name: 'AI_APICallError', message: 'boom', stack: null, statusCode: 500 }
+        } as any)
+      } else if (scenario === 'pre-commit-pause') {
+        await listener.onPaused({ status: 'paused' } as any)
+      } else {
+        listener.onChunk({
+          type: 'tool-input-error',
+          toolCallId: 'bad',
+          toolName: 'read',
+          input: null,
+          errorText: 'Invalid tool arguments'
+        })
+      }
+
+      await expect(pending).rejects.toBeDefined()
+      expect(release).toHaveBeenCalledTimes(1)
+      expect(budget.getValue()).toBe(1)
+    }
+  )
+
+  it.each(['before-commit', 'after-commit'] as const)(
+    'invokes onError and never onComplete on streaming failure (%s)',
+    async (stage) => {
+      const onError = vi.fn()
+      const onComplete = vi.fn()
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat: 'openai',
+        onError,
+        onComplete
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+      const error = { name: 'AI_APICallError', message: 'Upstream failed', stack: null, statusCode: 502 }
+
+      if (stage === 'after-commit') {
+        commit(listener)
+        const res = await pending
+        await listener.onError({ status: 'error', error } as any)
+        const body = await readAll(res.body)
+        expect(body).toContain('"error"')
+      } else {
+        await listener.onError({ status: 'error', error } as any)
+        await expect(pending).rejects.toBe(error)
+      }
+
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(onComplete).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['before-commit', 'after-commit'] as const)(
+    'invokes onError and never onComplete on streaming idle-timeout pause (%s)',
+    async (stage) => {
+      const onError = vi.fn()
+      const onComplete = vi.fn()
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat: 'openai',
+        onError,
+        onComplete
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      if (stage === 'after-commit') {
+        commit(listener)
+        const res = await pending
+        await listener.onPaused({ status: 'paused' } as any)
+        const body = await readAll(res.body)
+        expect(body).toContain('"error"')
+      } else {
+        await listener.onPaused({ status: 'paused' } as any)
+        await expect(pending).rejects.toMatchObject({ status: 504 })
+      }
+
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(onError).toHaveBeenCalledWith(expect.objectContaining({ status: 504 }))
+      expect(onComplete).not.toHaveBeenCalled()
+    }
+  )
+
+  it('invokes onComplete once on clean streaming completion even without prior semantic chunks', async () => {
+    const onError = vi.fn()
+    const onComplete = vi.fn()
+    const release = vi.fn()
+    const pending = processMessage(
+      {
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat: 'openai',
+        onError,
+        onComplete
+      },
+      release
+    )
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const listener = captured.listener!
+
+    listener.onChunk({ type: 'start' } as any)
+    await listener.onDone({} as any)
+
+    const res = await pending
+    const body = await readAll(res.body)
+    expect(body).toContain('[DONE]')
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    expect(onError).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not invoke onComplete when a non-streaming request is aborted by client disconnect', async () => {
+    const controller = new AbortController()
+    const onComplete = vi.fn()
+    const release = vi.fn()
+    const pending = processMessage(
+      {
+        params: { model: 'openai:gpt-4', messages: [] },
+        inputFormat: 'openai',
+        outputFormat: 'openai',
+        signal: controller.signal,
+        onComplete
+      },
+      release
+    )
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+
+    controller.abort()
+    await captured.listener!.onPaused({ status: 'paused' } as any)
+
+    await pending
+    expect(onComplete).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalledTimes(1)
   })
 })

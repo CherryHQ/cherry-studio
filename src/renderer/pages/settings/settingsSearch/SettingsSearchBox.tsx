@@ -207,6 +207,7 @@ const SettingsSearchBox = ({ onCollapse }: { onCollapse: () => void }) => {
           if (!value && !isSearchPage) onCollapse()
         }}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return
           if (e.key === 'ArrowDown') {
             e.preventDefault()
             moveActiveIndex(1)
