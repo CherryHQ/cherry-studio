@@ -43,6 +43,9 @@ export default defineProvider({
     'openai-responses': {
       adapterFamily: 'newapi'
     },
+    'openai-embeddings': {
+      adapterFamily: 'newapi'
+    },
     'google-generate-content': {
       adapterFamily: 'newapi'
     },
