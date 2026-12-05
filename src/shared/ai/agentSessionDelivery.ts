@@ -39,6 +39,20 @@ export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   sourceMessageId: z.string().nullable(),
   outcome: AgentSessionDeliveryOutcomeSchema.nullable(),
   error: AgentSessionDeliveryErrorSchema.nullable(),
+  /**
+   * Set when this failed attempt was superseded by a retry: the follow-up request
+   * row that carries the redelivery. A retry mints a new request instead of
+   * flipping this row back so the single frozen result per request (and the unique
+   * `delivery_in_reply_to` index) stays intact.
+   */
+  retriedAsRequestId: z.string().nullable().optional(),
+  /**
+   * Set when the failure was recorded after the request had already been
+   * admitted by the runtime. Retrying such a row would run the input twice,
+   * so the service refuses it. Absent for pre-admission failures, which stay
+   * eligible for retry.
+   */
+  admittedBeforeFailure: z.boolean().optional(),
   statusAt: z.iso.datetime()
 })
 export type AgentSessionDeliveryEnvelope = z.infer<typeof AgentSessionDeliveryEnvelopeSchema>
@@ -62,6 +76,15 @@ export interface AgentDelegationSnapshot {
   approvals: Array<{ approvalId: string; toolCallId: string; toolName: string; input: Record<string, unknown> }>
 }
 
+/** Live read model for a `session_send` (or any non-delegation) delivery, polled by the sender card. */
+export interface AgentSessionDeliveryReadSnapshot {
+  requestId: string
+  originSessionId: string
+  sessionId: string
+  delivery: AgentSessionDelivery
+  terminal: boolean
+}
+
 export const SESSION_LIST_TOOL_NAME = 'session_list'
 export const SESSION_SEARCH_TOOL_NAME = 'session_search'
 export const SESSION_READ_TOOL_NAME = 'session_read'
@@ -71,5 +94,21 @@ export const AGENT_DELEGATE_TOOL_NAME = 'agent_delegate'
 export const DELEGATION_CANCEL_TOOL_NAME = 'delegation_cancel'
 export const SESSION_DELIVERIES_TOOL_NAME = 'session_deliveries'
 export const SESSION_SEND_TOOL_NAME = 'session_send'
+
+/**
+ * Delivery failures that prove the turn already ran past admission (or the
+ * caller is gone) must never requeue: retrying them would run the input twice
+ * or queue work for a deleted session.
+ */
+export const NON_RETRYABLE_DELIVERY_ERROR_CODES = [
+  'CALLER_SESSION_DELETED',
+  'DELIVERY_TURN_DELETED',
+  'TARGET_EXECUTION_FAILED'
+] as const
+
+export function isDeliveryErrorRetryable(code: string | null | undefined): boolean {
+  if (!code) return true
+  return !(NON_RETRYABLE_DELIVERY_ERROR_CODES as readonly string[]).includes(code)
+}
 
 export const AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES = ['accepted', 'delivering'] as const
