@@ -317,6 +317,22 @@ const composerFollowupEditOutgoingSchema = z.strictObject({
   payload: composerFollowupPayloadSchema
 })
 
+const agentSessionTransitionAgentSchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  type: z.string().optional(),
+  emoji: z.string().optional(),
+  avatarFileId: z.string().optional()
+})
+
+export const AgentSessionTransitionPreviewSchema = z.strictObject({
+  kind: z.enum(['none', 'full', 'delta', 'native_reuse']),
+  fromAgent: agentSessionTransitionAgentSchema.extend({ id: z.string().optional() }).optional(),
+  toAgent: agentSessionTransitionAgentSchema.optional(),
+  deltaMessageCount: z.number().int().nonnegative().optional()
+})
+export type AgentSessionTransitionPreview = z.infer<typeof AgentSessionTransitionPreviewSchema>
+
 export const aiRequestSchemas = {
   'ai.agent.delegation.read': defineRoute({
     input: z.strictObject({ originSessionId: z.string().min(1), requestId: z.string().min(1) }),
@@ -925,6 +941,13 @@ export const aiRequestSchemas = {
   'ai.agent.session.open_path': defineRoute({
     input: z.strictObject({ sessionId: z.string().min(1), path: z.string().min(1) }),
     output: z.void()
+  }),
+  'ai.agent.session.get_transition_preview': defineRoute({
+    input: z.strictObject({
+      sessionId: z.string().min(1),
+      branchHeadId: z.string().min(1).optional()
+    }),
+    output: AgentSessionTransitionPreviewSchema
   }),
 
   // ── Agent scheduled-task commands (AgentJobsService is the sole command owner) ──

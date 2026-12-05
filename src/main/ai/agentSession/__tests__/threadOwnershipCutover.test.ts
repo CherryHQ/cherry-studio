@@ -37,7 +37,9 @@ import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/Ag
 import { RootMessageProjection } from '@main/ai/agentSession/RootMessageProjection'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import {
+  asHarnessContextId,
   asProductMessageId,
+  planSessionTransitionTx,
   resolveBranchOwnership,
   resolveExecutionTransition
 } from '@main/ai/agentSession/threadOwnership'
@@ -415,10 +417,20 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     })
 
     const h2Active = contexts.context(h2.id)
-    const h1Reclaimable = contexts.context(h1.id)
+    const h1Retained = contexts.context(h1.id)
     expect(h2Active.status).toBe('active')
     expect(h2Active.handoffStatus).toBe('delivered')
-    expect(h1Reclaimable.status).toBe('reclaimable')
+    // Cross-backend switch retains H1 as active for A -> B -> A resume_with_delta.
+    expect(h1Retained.status).toBe('active')
+    expect(
+      planSessionTransitionTx(dbh.db, sessionId, { kind: 'pi-durable', agentId: 'ag-dur', agentUpdatedAt: '1' }, a2.id)
+        .plan
+    ).toMatchObject({
+      kind: 'resume_with_delta',
+      context: { id: asHarnessContextId(h1.id) },
+      lastSeenMessageId: asProductMessageId(a1.id),
+      deltaMessageCount: 2
+    })
 
     // Second turn must NOT re-inject handoff history
     const u3 = messages.saveMessage({
@@ -429,13 +441,28 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     })
     expect(await readSessionHistory(sessionId, u3.id, h2.id)).toBeUndefined()
 
-    // Prior H1 message stays readable but rejects fork as legacy_history
+    // Prior H1 message stays readable; while H1 is active on another runtime, Claude reports unsupported_checkpoint
+    // and u2 (first input after switch) remains editable (boundary a1 is from H1 while u2 belongs to H2).
     expect(messages.getSessionMessage(sessionId, a1.id).data.parts).toEqual([{ type: 'text', text: 'durable answer' }])
-    expect(readHistoryActions(sessionId, [a1.id, u2.id]).get(a1.id)?.fork).toBe('legacy_history')
-    // u2 (first input after switch) is editable (boundary a1 is from H1 while u2 belongs to H2)!
+    expect(readHistoryActions(sessionId, [a1.id, u2.id]).get(a1.id)?.fork).toBe('unsupported_checkpoint')
     expect(readHistoryActions(sessionId, [a1.id, u2.id]).get(u2.id)?.edit).toBeNull()
 
-    // Orphan keep-set excludes H1's reclaimable nativeThreadId while keeping active native contexts!
+    // Both active contexts remain in the orphan keep-set until same-backend replacement or explicit reclaim.
+    expect(messages.listAllRuntimeResumeTokens().has('1')).toBe(true)
+    expect(messages.listAllRuntimeResumeTokens().has('cc-cutover-2')).toBe(true)
+
+    // Superseding H1 with a fresh same-backend Pi Durable root marks H1 reclaimable and drops it from the keep-set.
+    const h1Replacement = contexts.reserveBranchTx(dbh.db, {
+      sessionId,
+      runtimeKind: 'pi-durable',
+      durableStoreId: contexts.createDurableStoreTx(dbh.db, 'dur-replacement.sqlite', 'bound').id
+    })
+    const h1Reclaimable = application
+      .get('DbService')
+      .withWriteTx((tx) => contexts.activateContextTx(tx, h1Replacement.id, 'dur-replacement-1'))
+      .superseded.find((row) => row.id === h1.id)!
+    expect(h1Reclaimable.status).toBe('reclaimable')
+    expect(readHistoryActions(sessionId, [a1.id]).get(a1.id)?.fork).toBe('legacy_history')
     expect(messages.listAllRuntimeResumeTokens().has('1')).toBe(false)
     expect(messages.listAllRuntimeResumeTokens().has('cc-cutover-2')).toBe(true)
 
@@ -706,7 +733,8 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     })
     const settled = application.get('DbService').withWriteTx((tx) => contexts.activateContextTx(tx, h2.id, '1'))
 
-    expect(settled.superseded.some((row) => row.id === h1.id)).toBe(true)
+    expect(settled.superseded).toEqual([])
+    expect(contexts.context(h1.id).status).toBe('active')
     expect(messageContextId(dispatched.userMessage.id)).toBe(h2.id)
     expect(messageContextId(dispatched.assistantMessageId)).toBe(h2.id)
     const checkpoints = dbh.db
@@ -941,7 +969,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     expect(codexHandoff?.[0]).toMatchObject({ type: 'text', text: expect.stringContaining('durable reply') })
 
     contexts.confirmNativeAdmission(hCodex.id)
-    expect(contexts.context(hDur.id).status).toBe('reclaimable')
+    expect(contexts.context(hDur.id).status).toBe('active')
     expect(contexts.context(hCodex.id)).toMatchObject({ status: 'active', handoffStatus: 'delivered' })
     const a2 = messages.saveMessage({
       sessionId,
@@ -983,7 +1011,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     expect(cursorHandoff?.[0]).toMatchObject({ type: 'text', text: expect.stringContaining('codex reply') })
 
     contexts.confirmNativeAdmission(hCursor.id)
-    expect(contexts.context(hCodex.id).status).toBe('reclaimable')
+    expect(contexts.context(hCodex.id).status).toBe('active')
     expect(contexts.context(hCursor.id)).toMatchObject({
       status: 'active',
       handoffStatus: 'delivered',
@@ -1053,6 +1081,20 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       facts: []
     })
 
+    // Cross-backend post-/clear admission keeps prior Claude transcript active until same-backend supersession,
+    // while /clear isolates pathRows so switching back to Claude creates a fresh context rather than reusing h1.
+    expect(contexts.context(h1.id).status).toBe('active')
+    expect(
+      planSessionTransitionTx(
+        dbh.db,
+        sessionId,
+        { kind: 'claude-code', agentId: 'ag-cc', agentUpdatedAt: '1', claudeConfigDir: tempRoot },
+        u2.id
+      ).plan
+    ).toMatchObject({ kind: 'create_fresh', supersedesPriorSessionContexts: false })
+
+    const h3 = prepareClaudeBranch(sessionId, tempRoot, 'cc-clear-2', u2.id)
+    application.get('DbService').withWriteTx((tx) => contexts.activateContextTx(tx, h3.id, 'cc-clear-2'))
     expect(contexts.context(h1.id).status).toBe('reclaimable')
     expect(contexts.isNativeThreadClaimed('claude-code', 'cc-clear-1')).toBe(false)
     await runScopedAutoGc([contexts.context(h1.id)])

@@ -9,6 +9,22 @@ import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
 import { isPersistedToolOutput, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { stripContextHandoffPart } from '@shared/data/types/uiParts'
+
+const DEFAULT_HANDOFF_MAX_TOKENS = 16_000
+const CHARS_PER_TOKEN = 4
+const BUDGET_OMITTED_MARKER = '[Earlier turns omitted due to handoff context budget]'
+
+export interface ReadSessionHistoryOptions {
+  readonly afterMessageId?: string
+  readonly maxTokens?: number
+}
+
+interface SerializedHistoryEntry {
+  readonly role: string
+  readonly line: string
+  readonly files: CherryMessagePart[]
+}
 
 function formatToolExcerpt({ head, tail }: Pick<ReturnType<typeof computeHeadTailExcerpt>, 'head' | 'tail'>) {
   return `${head}\n[Historical tool output truncated; middle omitted]\n${tail}`
@@ -28,54 +44,123 @@ function historyToolOutput(output: unknown): unknown {
   return formatToolExcerpt(computeHeadTailExcerpt(text, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS))
 }
 
-/** Reuse product history only before this branch has submitted native input. */
+function fitEntriesToBudget(
+  entries: readonly SerializedHistoryEntry[],
+  header: string,
+  footer: string,
+  charBudget: number,
+  preserveFirstUser: boolean
+): { lines: string[]; files: CherryMessagePart[] } {
+  const fullLines = entries.map((entry) => entry.line)
+  if ([header, ...fullLines, footer].join('\n').length <= charBudget) {
+    return {
+      lines: [header, ...fullLines, footer],
+      files: entries.flatMap((entry) => entry.files)
+    }
+  }
+
+  const baseOverhead = header.length + 1 + BUDGET_OMITTED_MARKER.length + 1 + footer.length
+  let remaining = charBudget - baseOverhead
+
+  const firstUserIdx = preserveFirstUser ? entries.findIndex((entry) => entry.role === 'user') : -1
+  let headEntry: SerializedHistoryEntry | undefined
+  let tailStartBoundary = 0
+  if (firstUserIdx >= 0 && entries[firstUserIdx].line.length + 1 <= remaining) {
+    headEntry = entries[firstUserIdx]
+    remaining -= headEntry.line.length + 1
+    tailStartBoundary = firstUserIdx + 1
+  }
+
+  const tailReversed: SerializedHistoryEntry[] = []
+  for (let i = entries.length - 1; i >= tailStartBoundary; i -= 1) {
+    const entry = entries[i]
+    const cost = (tailReversed.length > 0 ? 1 : 0) + entry.line.length
+    if (cost > remaining) break
+    tailReversed.push(entry)
+    remaining -= cost
+  }
+  const tailEntries = tailReversed.reverse()
+
+  const lines: string[] = [header]
+  const files: CherryMessagePart[] = []
+  if (headEntry) {
+    lines.push(headEntry.line)
+    files.push(...headEntry.files)
+  }
+  lines.push(BUDGET_OMITTED_MARKER)
+  for (const entry of tailEntries) {
+    lines.push(entry.line)
+    files.push(...entry.files)
+  }
+  lines.push(footer)
+  return { lines, files }
+}
+
+/** Reuse product history before native input, or read a delta slice after `afterMessageId`. */
 export async function readSessionHistory(
   sessionId: string,
   beforeMessageId: string,
   contextId?: string,
-  includeBoundary = false
+  includeBoundary = false,
+  options?: ReadSessionHistoryOptions
 ): Promise<CherryMessagePart[] | undefined> {
-  if (contextId && messages.hasContextModelInput(sessionId, contextId)) return
+  const isDelta = options?.afterMessageId !== undefined
+  if (!isDelta && contextId && messages.hasContextModelInput(sessionId, contextId)) return
   const path = readAgentSessionPath(application.get('DbService').getDb(), sessionId, beforeMessageId)
   const before = path.findIndex((row) => row.id === beforeMessageId)
   if (before < 0) return
   const contextRow = contextId ? contexts.context(contextId) : undefined
-  if (contextRow?.handoffStatus === 'delivered') return
-  const hasPendingHandoff = contextRow?.handoffStatus === 'pending' && contextRow.handoffCutoffMessageId !== null
+  if (!isDelta && contextRow?.handoffStatus === 'delivered') return
+  const hasPendingHandoff =
+    !isDelta && contextRow?.handoffStatus === 'pending' && contextRow.handoffCutoffMessageId !== null
   const maxEnd = before + Number(includeBoundary)
   const cutoffIndex = hasPendingHandoff ? path.findIndex((row) => row.id === contextRow.handoffCutoffMessageId!) : -1
   const sliceEnd = cutoffIndex >= 0 ? Math.min(cutoffIndex + 1, maxEnd) : maxEnd
-  let locallyHandled = false
   const boundary = path.findLastIndex(
     (row, index) => index < sliceEnd && row.data.parts?.some((part) => part.type === 'data-clear')
   )
-  const prefix = path.slice(boundary + 1, sliceEnd).filter((row) => {
+  const afterIndex = isDelta ? path.findIndex((row) => row.id === options.afterMessageId) : -1
+  if (isDelta && (afterIndex < 0 || afterIndex < boundary)) return
+
+  let locallyHandled = false
+  const prefix = path.slice(boundary + 1, sliceEnd).filter((row, index) => {
     if (row.role === 'user') locallyHandled = row.data.locallyHandled === true
+    if (isDelta && boundary + 1 + index <= afterIndex) return false
     return !locallyHandled
   })
   if (
+    !isDelta &&
     prefix.some((row) => Boolean(row.contextId || row.inputContextId)) &&
     !(contextRow?.handoffStatus === 'pending' || contextRow?.projectionState?.referenceHistory)
-  )
+  ) {
     return
-  const history: string[] = []
-  const files: CherryMessagePart[] = []
+  }
+
+  const entries: SerializedHistoryEntry[] = []
   for (const row of prefix) {
     if (
       row.status === 'pending' ||
       row.status === 'streaming' ||
       (row.deliveryStatus && row.deliveryStatus !== 'consumed')
-    )
+    ) {
       continue
+    }
     if (row.role !== 'user' && row.role !== 'assistant') {
       if (row.role === 'system' && row.provenance) {
         const parts = row.data.parts?.filter((part) => part.type === 'text' && matchImportedToolText(part.text))
-        if (parts?.length) history.push(JSON.stringify({ role: 'tool', status: row.status, parts }))
+        if (parts?.length) {
+          entries.push({
+            role: 'tool',
+            line: JSON.stringify({ role: 'tool', status: row.status, parts }),
+            files: []
+          })
+        }
       }
       continue
     }
-    const parts = (row.data.parts ?? []).map((part) => {
-      if (part.type === 'file') files.push(part)
+    const rowFiles: CherryMessagePart[] = []
+    const parts = stripContextHandoffPart(row.data.parts ?? []).map((part) => {
+      if (part.type === 'file') rowFiles.push(part)
       if (!isToolUIPart(part)) return part
       return {
         type: part.type,
@@ -87,18 +172,27 @@ export async function readSessionHistory(
         errorText: part.state === 'output-error' ? part.errorText.slice(0, 256) : undefined
       }
     })
-    history.push(JSON.stringify({ role: row.role, status: row.status, parts }))
+    entries.push({
+      role: row.role,
+      line: JSON.stringify({ role: row.role, status: row.status, parts }),
+      files: rowFiles
+    })
   }
-  if (!history.length) return
-  return [
-    {
-      type: 'text',
-      text: [
-        'Previous conversation history (reference only; historical tool calls are already completed):',
-        ...history,
-        'End of previous conversation. Continue with the new user message below.'
-      ].join('\n')
-    },
-    ...files
-  ]
+  if (!entries.length) return
+
+  const header = isDelta
+    ? 'Conversation updates handled by another agent since your last turn (reference only; historical tool calls are already completed):'
+    : 'Previous conversation history (reference only; historical tool calls are already completed):'
+  const footer = isDelta
+    ? 'End of conversation updates. Continue with the new user message below.'
+    : 'End of previous conversation. Continue with the new user message below.'
+  const maxTokens = options?.maxTokens ?? DEFAULT_HANDOFF_MAX_TOKENS
+  const { lines, files } = fitEntriesToBudget(
+    entries,
+    header,
+    footer,
+    Math.max(0, maxTokens * CHARS_PER_TOKEN),
+    !isDelta
+  )
+  return [{ type: 'text', text: lines.join('\n') }, ...files]
 }

@@ -1,15 +1,20 @@
 import { randomUUID } from 'node:crypto'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { application } from '@application'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
+import { agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
+import type { MessageSnapshot } from '@shared/data/types/message'
 
 describe('native association transactions', () => {
   const dbh = setupTestDatabase()
@@ -123,5 +128,270 @@ describe('native association transactions', () => {
     expect(contexts.context(target.id)).toMatchObject({ status: 'active' })
     expect(contexts.readCheckpointTx(dbh.db, target.id, edited.id)).toEqual({ checkpoint: editedCheckpoint })
     expect(messages.hasRuntimeResumeToken('session', '2', target.id)).toBe(true)
+  })
+
+  it('retains active root contexts across distinct backends and supersedes only matching backend tuples', () => {
+    dbh.db
+      .insert(agentProviderTable)
+      .values([
+        { id: 'prov-codex', presetId: 'codex', createdAt: 100, updatedAt: 100 },
+        { id: 'prov-cursor', presetId: 'cursor', createdAt: 100, updatedAt: 100 }
+      ])
+      .run()
+    const store1 = contexts.createDurableStoreTx(dbh.db, 'dur-1.sqlite', 'bound')
+    const store2 = contexts.createDurableStoreTx(dbh.db, 'dur-2.sqlite', 'bound')
+
+    const dur1 = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'pi-durable',
+      durableStoreId: store1.id
+    })
+    const ccDirA1 = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'claude-code',
+      runtimeMeta: { configDir: '/tmp/claude-a' }
+    })
+    const ccDirB = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'claude-code',
+      runtimeMeta: { configDir: '/tmp/claude-b' }
+    })
+    const codex1 = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'local',
+      localProviderId: 'prov-codex'
+    })
+    const cursor1 = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'local',
+      localProviderId: 'prov-cursor'
+    })
+
+    expect(contexts.activateContext(dur1.id, 'dur-thread-1').superseded).toEqual([])
+    expect(contexts.activateContext(ccDirA1.id, 'cc-a-1').superseded).toEqual([])
+    expect(contexts.activateContext(ccDirB.id, 'cc-b-1').superseded).toEqual([])
+    expect(contexts.activateContext(codex1.id, 'codex-1').superseded).toEqual([])
+    expect(contexts.activateContext(cursor1.id, 'cursor-1').superseded).toEqual([])
+
+    for (const id of [dur1.id, ccDirA1.id, ccDirB.id, codex1.id, cursor1.id]) {
+      expect(contexts.context(id).status).toBe('active')
+    }
+
+    // Same backend tuple supersedes ONLY its matching prior root, leaving all other backends active.
+    const dur2 = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'pi-durable',
+      durableStoreId: store2.id
+    })
+    expect(contexts.activateContext(dur2.id, 'dur-thread-2').superseded.map((c) => c.id)).toEqual([dur1.id])
+    expect(contexts.context(dur1.id).status).toBe('reclaimable')
+    expect(contexts.context(ccDirA1.id).status).toBe('active')
+    expect(contexts.context(ccDirB.id).status).toBe('active')
+    expect(contexts.context(codex1.id).status).toBe('active')
+    expect(contexts.context(cursor1.id).status).toBe('active')
+
+    const ccDirA2 = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'claude-code',
+      runtimeMeta: { configDir: '/tmp/claude-a' }
+    })
+    expect(contexts.activateContext(ccDirA2.id, 'cc-a-2').superseded.map((c) => c.id)).toEqual([ccDirA1.id])
+    expect(contexts.context(ccDirA1.id).status).toBe('reclaimable')
+    expect(contexts.context(ccDirB.id).status).toBe('active')
+
+    const codex2 = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'local',
+      localProviderId: 'prov-codex'
+    })
+    expect(contexts.activateContext(codex2.id, 'codex-2').superseded.map((c) => c.id)).toEqual([codex1.id])
+    expect(contexts.context(codex1.id).status).toBe('reclaimable')
+    expect(contexts.context(cursor1.id).status).toBe('active')
+  })
+
+  it('resolves delta counts, branch divergence, lastCommittedAgent, and /clear isolation via resolveBranchContextsTx', () => {
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
+    const store = contexts.createDurableStoreTx(dbh.db, 'dur.sqlite', 'bound')
+    const snapA: MessageSnapshot = { id: 'ag-cc', name: 'Claude Agent', emoji: '🧠' }
+    const snapB: MessageSnapshot = { id: 'ag-dur', name: 'Durable Agent', emoji: '🤖' }
+
+    const hClaude = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'session',
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: '/tmp/claude' }
+      }).id,
+      'cc-1'
+    ).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: rootId,
+      contextId: hClaude.id,
+      message: { role: 'user', messageSnapshot: snapA, data: { parts: [{ type: 'text', text: 'u1' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: u1.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: snapA,
+        data: { parts: [{ type: 'text', text: 'a1' }] }
+      }
+    })
+
+    // Switch to Pi Durable and add settled turns, a locallyHandled pair, and a pending assistant message.
+    const hDur = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'session',
+        runtimeKind: 'pi-durable',
+        durableStoreId: store.id,
+        handoffCutoffMessageId: a1.id,
+        handoffStatus: 'pending'
+      }).id,
+      'dur-1'
+    ).activated
+    const u2 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: a1.id,
+      contextId: hDur.id,
+      message: { role: 'user', messageSnapshot: snapB, data: { parts: [{ type: 'text', text: 'u2' }] } }
+    })
+    const a2 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: u2.id,
+      contextId: hDur.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: snapB,
+        data: { parts: [{ type: 'text', text: 'a2' }] }
+      }
+    })
+    const uLocal = messages.saveMessage({
+      sessionId: 'session',
+      parentId: a2.id,
+      contextId: hDur.id,
+      message: {
+        role: 'user',
+        data: { parts: [{ type: 'text', text: '/goal' }] }
+      }
+    })
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ data: { locallyHandled: true } })
+      .where(eq(agentSessionMessageTable.id, uLocal.id))
+      .run()
+    const aLocal = messages.saveMessage({
+      sessionId: 'session',
+      parentId: uLocal.id,
+      contextId: hDur.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'goal notice' }] } }
+    })
+    const u3 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: aLocal.id,
+      contextId: hDur.id,
+      message: { role: 'user', messageSnapshot: snapB, data: { parts: [{ type: 'text', text: 'u3' }] } }
+    })
+    const a3Pending = messages.saveMessage({
+      sessionId: 'session',
+      parentId: u3.id,
+      contextId: hDur.id,
+      message: {
+        role: 'assistant',
+        status: 'pending',
+        messageSnapshot: { id: 'pending-agent', name: 'Pending' },
+        data: { parts: [] }
+      }
+    })
+
+    const resolved = contexts.resolveBranchContextsTx(dbh.db, 'session', a3Pending.id, {
+      runtimeKind: 'claude-code',
+      configDir: '/tmp/claude'
+    })
+    expect(resolved.latestContext?.row.id).toBe(hDur.id)
+    expect(resolved.matchingActiveContext?.row.id).toBe(hClaude.id)
+    expect(resolved.lastSeenMessageId).toBe(a1.id)
+    // Settled visible messages after a1 excluding locallyHandled (uLocal + aLocal) and pending (a3Pending): u2, a2, u3.
+    expect(resolved.deltaMessageCount).toBe(3)
+    expect(resolved.hasDivergedOutsideBranch).toBe(false)
+    expect(resolved.hasVisibleHistory).toBe(true)
+    expect(resolved.lastCommittedAgent).toEqual(snapB)
+
+    // Diverge hClaude on a sibling branch outside pathRows -> hasDivergedOutsideBranch must flip to true.
+    messages.saveMessage({
+      sessionId: 'session',
+      parentId: a1.id,
+      contextId: hClaude.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'sibling claude turn' }] } }
+    })
+    const diverged = contexts.resolveBranchContextsTx(dbh.db, 'session', a3Pending.id, {
+      runtimeKind: 'claude-code',
+      configDir: '/tmp/claude'
+    })
+    expect(diverged.hasDivergedOutsideBranch).toBe(true)
+
+    // /clear boundary stops pathRows cleanly.
+    const clearMsg = messages.saveMessage({
+      sessionId: 'session',
+      parentId: a2.id,
+      message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+    })
+    const postClear = contexts.resolveBranchContextsTx(dbh.db, 'session', clearMsg.id, {
+      runtimeKind: 'claude-code',
+      configDir: '/tmp/claude'
+    })
+    expect(postClear).toEqual({
+      latestContext: undefined,
+      matchingActiveContext: undefined,
+      lastSeenMessageId: null,
+      deltaMessageCount: 0,
+      hasDivergedOutsideBranch: false,
+      hasVisibleHistory: false,
+      lastCommittedAgent: null
+    })
+  })
+
+  it('attaches data-handoff idempotently onto bound user messages without indexing it in searchableText or FTS', () => {
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
+    const h = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'session',
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: '/tmp/claude' }
+      }).id,
+      'cc-handoff-fts'
+    ).activated
+    const userMsg = messages.saveMessage({
+      sessionId: 'session',
+      parentId: rootId,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Visible user prompt' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => messages.bindInputContextTx(tx, 'session', userMsg.id, h.id))
+
+    const handoff = {
+      mode: 'delta' as const,
+      fromAgentId: 'ag-prev',
+      fromAgentName: 'HandoffSecretFromAgent',
+      toAgentId: 'ag-next',
+      toAgentName: 'HandoffSecretToAgent',
+      deltaMessageCount: 2
+    }
+    expect(messages.attachContextHandoffPart('session', userMsg.id, handoff)).toBe(true)
+    expect(messages.attachContextHandoffPart('session', userMsg.id, handoff)).toBe(false)
+
+    const updated = messages.getSessionMessage('session', userMsg.id)
+    expect(updated.data.parts).toEqual([
+      { type: 'text', text: 'Visible user prompt' },
+      { type: 'data-handoff', data: handoff }
+    ])
+    expect(updated.searchableText).toBe('Visible user prompt')
+
+    const ftsMatches = dbh.sqlite
+      .prepare('SELECT searchable_text FROM agent_session_message_fts WHERE agent_session_message_fts MATCH ?')
+      .all('HandoffSecretFromAgent')
+    expect(ftsMatches).toEqual([])
   })
 })

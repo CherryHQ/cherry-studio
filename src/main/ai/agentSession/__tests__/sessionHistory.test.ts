@@ -17,6 +17,7 @@ import { buildAgentUserContent, withAgentContext } from '@main/ai/runtime/agentU
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { MessageDataSchema, type CherryMessagePart } from '@shared/data/types/message'
+import { createContextHandoffPart } from '@shared/data/types/uiParts'
 
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '../nativeSubmission'
 import { readSessionHistory } from '../sessionHistory'
@@ -357,3 +358,113 @@ it.each(['pi-durable', 'claude-code'] as const)(
     expect(historical.map((row) => row.data.runtimeAnchor)).toEqual([undefined, undefined])
   }
 )
+
+it('reads delta updates after afterMessageId, bypassing native-input early returns and stripping data-handoff', async () => {
+  const hClaude = contexts.activateContext(
+    prepareClaudeBranch('session', '/test/cc', 'cc-delta-1', head).id,
+    'cc-delta-1'
+  ).activated
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ contextId: hClaude.id })
+    .where(eq(agentSessionMessageTable.id, head))
+    .run()
+
+  // Another agent handles turns after `head`, including a data-handoff part, locallyHandled turn, and pending reply.
+  save('user', [
+    { type: 'text', text: 'Delta question 1' },
+    createContextHandoffPart({
+      mode: 'full',
+      fromAgentName: 'Claude',
+      toAgentId: 'ag-dur',
+      toAgentName: 'Durable'
+    })
+  ])
+  const aDelta1 = save('assistant', [{ type: 'text', text: 'Delta answer 1' }])
+  const uLocal = save('user', [{ type: 'text', text: '/goal' }])
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ data: { locallyHandled: true } })
+    .where(eq(agentSessionMessageTable.id, uLocal.id))
+    .run()
+  save('assistant', [{ type: 'text', text: 'Local goal notice' }])
+  const uPending = messages.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'pending', data: { parts: [{ type: 'text', text: 'Unsettled prompt' }] } }
+  })
+  expect(uLocal).toBeDefined()
+  expect(uPending).toBeDefined()
+
+  const nextUser = save('user', [{ type: 'text', text: 'Back to Claude' }])
+  const delta = await readSessionHistory('session', nextUser.id, hClaude.id, false, { afterMessageId: head })
+  expect(delta).toHaveLength(1)
+  const text = delta![0].type === 'text' ? delta![0].text : ''
+  expect(text).toContain('Conversation updates handled by another agent since your last turn')
+  expect(text).toContain('End of conversation updates. Continue with the new user message below.')
+  expect(text).toContain('Delta question 1')
+  expect(text).toContain('Delta answer 1')
+  expect(text).not.toContain('Remember mango')
+  expect(text).not.toContain('Mango recorded')
+  expect(text).not.toContain('data-handoff')
+  expect(text).not.toContain('/goal')
+  expect(text).not.toContain('Local goal notice')
+  expect(text).not.toContain('Unsettled prompt')
+  expect(text).not.toContain('Back to Claude')
+  expect(aDelta1).toBeDefined()
+
+  // Missing afterMessageId or afterMessageId before data-clear returns undefined.
+  expect(
+    await readSessionHistory('session', nextUser.id, hClaude.id, false, { afterMessageId: randomUUID() })
+  ).toBeUndefined()
+  const clearMsg = messages.saveMessage({
+    sessionId: 'session',
+    message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+  })
+  const afterClearUser = save('user', [{ type: 'text', text: 'Fresh after clear' }])
+  expect(clearMsg).toBeDefined()
+  expect(
+    await readSessionHistory('session', afterClearUser.id, hClaude.id, false, { afterMessageId: head })
+  ).toBeUndefined()
+})
+
+it('strips data-handoff in full mode and trims oversized history within maxTokens while keeping first user and newest turns', async () => {
+  const firstUser = save('user', [
+    { type: 'text', text: 'FIRST_USER_ANCHOR' },
+    createContextHandoffPart({
+      mode: 'full',
+      fromAgentName: 'Old',
+      toAgentId: 'ag-2',
+      toAgentName: 'New'
+    })
+  ])
+  expect(firstUser).toBeDefined()
+  for (let i = 0; i < 6; i += 1) {
+    save('user', [{ type: 'text', text: `TURN_${i}_USER_${'u'.repeat(180)}` }])
+    save('assistant', [{ type: 'text', text: `TURN_${i}_ASSISTANT_${'a'.repeat(180)}` }])
+  }
+  const current = save('user', [{ type: 'text', text: 'CURRENT_UNTRUNCATED_PROMPT' }])
+
+  // Full mode budget trim: keeps Remember mango (first user turn in session) + newest turns + omission marker.
+  const fullHistory = await readSessionHistory('session', current.id, undefined, false, { maxTokens: 300 })
+  const fullText = fullHistory?.[0].type === 'text' ? fullHistory[0].text : ''
+  expect(fullText.length).toBeLessThanOrEqual(300 * 4)
+  expect(fullText).toContain('Remember mango')
+  expect(fullText).toContain('[Earlier turns omitted due to handoff context budget]')
+  expect(fullText).toContain('TURN_5_ASSISTANT_')
+  expect(fullText).not.toContain('TURN_0_USER_')
+  expect(fullText).not.toContain('data-handoff')
+
+  const content = buildAgentUserContent(current, fullHistory)
+  expect(content).toContain('CURRENT_UNTRUNCATED_PROMPT')
+
+  // Delta mode budget trim: keeps newest turns + omission marker without duplicating earlier anchor.
+  const deltaHistory = await readSessionHistory('session', current.id, undefined, false, {
+    afterMessageId: head,
+    maxTokens: 250
+  })
+  const deltaText = deltaHistory?.[0].type === 'text' ? deltaHistory[0].text : ''
+  expect(deltaText.length).toBeLessThanOrEqual(250 * 4)
+  expect(deltaText).toContain('[Earlier turns omitted due to handoff context budget]')
+  expect(deltaText).toContain('TURN_5_ASSISTANT_')
+  expect(deltaText).not.toContain('FIRST_USER_ANCHOR')
+})
