@@ -921,8 +921,13 @@ function resolveEffectiveThinkingBudget(
  * ceiling (#26372). Mirrors `resolveModeBudget`'s `clampToMaxTokens`, which
  * explicit provider-option overrides bypass. Returns `undefined` when no
  * thinking budget can fit (the caller then omits thinking rather than sending
- * an invalid `budget >= max_tokens` request). Exported for unit testing.
+ * an invalid `budget >= max_tokens` request). Anthropic also rejects
+ * `budget_tokens` below 1024, so a bound that would land below that minimum
+ * (e.g. a 1024-token cap leaving a 1023-token remainder) omits thinking
+ * instead of sending a request the API would reject. Exported for unit testing.
  */
+export const ANTHROPIC_THINKING_MIN_BUDGET = 1024
+
 export function boundAnthropicThinkingBudget(
   budgetTokens: number | undefined,
   requestedMaxOutputTokens: number | undefined,
@@ -933,8 +938,10 @@ export function boundAnthropicThinkingBudget(
   if (!Number.isSafeInteger(budgetTokens) || budgetTokens <= 0) return undefined
   const cap = requestedMaxOutputTokens !== undefined ? Math.min(requestedMaxOutputTokens, outputCeiling) : outputCeiling
   const maxBudget = cap - 1
-  if (maxBudget < 1) return undefined
-  return budgetTokens > maxBudget ? maxBudget : budgetTokens
+  if (maxBudget < ANTHROPIC_THINKING_MIN_BUDGET) return undefined
+  const bounded = budgetTokens > maxBudget ? maxBudget : budgetTokens
+  if (bounded < ANTHROPIC_THINKING_MIN_BUDGET) return undefined
+  return bounded
 }
 
 function withThinkingBudget(
@@ -958,8 +965,8 @@ function withThinkingBudget(
     ...providerOptions,
     [providerOptionsKey]: {
       ...(namespace as Record<string, unknown>),
-      thinking: { ...(thinkingRecord as Record<string, unknown>), budgetTokens }
-    } as ProviderOptions[string]
+      thinking: { ...thinkingRecord, budgetTokens }
+    }
   }
 }
 
