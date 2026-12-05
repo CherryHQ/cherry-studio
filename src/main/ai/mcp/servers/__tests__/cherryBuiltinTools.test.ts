@@ -582,21 +582,24 @@ describe('cherry-tools builtin tools', () => {
     expect(schema.properties.image_ids).toBeUndefined()
   })
 
-  it('resolves image ids and calls the edit mode with edit-specific params', async () => {
+  it('passes multiple edit references to the painting model and enforces its input limit', async () => {
     const support = {
       modes: {
         generate: { supports: { size: { type: 'enum', options: ['1024x1024'] } } },
-        edit: { supports: { quality: { type: 'enum', options: ['low', 'high'] } } }
+        edit: { maxInputImages: 2, supports: { quality: { type: 'enum', options: ['low', 'high'] } } }
       }
     } satisfies ImageGenerationSupport
     getPreference.mockReturnValue('openai::gpt-image-1')
     getImageGenerationSupport.mockReturnValue(support)
-    fileRead.mockResolvedValue({ content: 'AAAA', mime: 'image/png' })
+    fileRead.mockImplementation(async (id: string) => ({
+      content: id === 'f1' ? 'AAAA' : 'BBBB',
+      mime: 'image/png'
+    }))
     generateImage.mockResolvedValue({ files: [] })
 
     const result = await callCherryTool('generate_image', {
       prompt: 'make it blue',
-      image_ids: ['f1'],
+      image_ids: ['f1', 'f2'],
       quality: 'high'
     })
 
@@ -605,10 +608,17 @@ describe('cherry-tools builtin tools', () => {
     expect(generateImage).toHaveBeenCalledWith(
       expect.objectContaining({
         mode: 'edit',
-        inputImages: ['data:image/png;base64,AAAA'],
+        inputImages: ['data:image/png;base64,AAAA', 'data:image/png;base64,BBBB'],
         paramValues: { quality: 'high' }
       })
     )
+
+    const overflow = await callCherryTool('generate_image', {
+      prompt: 'make it blue',
+      image_ids: ['f1', 'f2', 'f3']
+    })
+    expect(overflow.isError).toBe(true)
+    expect(generateImage).toHaveBeenCalledTimes(1)
   })
 
   it('still summarizes generate_image when reading the file back for inline rendering fails', async () => {
