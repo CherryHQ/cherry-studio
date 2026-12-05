@@ -28,7 +28,6 @@
     "src/renderer/ui/**",
     "packages/**/dist",
     "native/system-speech/dist",
-    "eslint.config.mjs",
     "scripts/data-classify/**"
   ],
   "options": {

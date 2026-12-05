@@ -36,7 +36,7 @@ import {
   toolCallPart
 } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
+// oxlint-disable-next-line no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { eq } from 'drizzle-orm'
 import { v7 as uuid } from 'uuid'
@@ -85,7 +85,7 @@ import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
 import { getShellEnv } from '@main/utils/shellEnv'
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
+// oxlint-disable-next-line no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
@@ -115,6 +115,7 @@ import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 const modelId = 'test::test-model'
 
 vi.mock('@renderer/data/DataApiService', async () => {
+  // oxlint-disable-next-line no-restricted-imports -- The integration test wires the renderer IPC fixture.
   const { MockDataApiService } = await import('@test-mocks/renderer/DataApiService')
   return MockDataApiService
 })

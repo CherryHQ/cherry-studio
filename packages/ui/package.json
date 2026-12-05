@@ -29,52 +29,52 @@
     "**/*.css",
     "./src/components/composites/markdown/styles.ts"
   ],
-  "main": "dist/index.js",
+  "main": "dist/index.cjs",
   "module": "dist/index.mjs",
-  "types": "dist/index.d.ts",
-  "react-native": "dist/index.js",
+  "types": "dist/index.d.cts",
+  "react-native": "dist/index.cjs",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "react-native": "./dist/index.js",
+      "types": "./dist/index.d.cts",
+      "react-native": "./dist/index.cjs",
       "import": "./dist/index.mjs",
-      "require": "./dist/index.js",
-      "default": "./dist/index.js"
+      "require": "./dist/index.cjs",
+      "default": "./dist/index.cjs"
     },
     "./components": {
-      "types": "./dist/components/index.d.ts",
-      "react-native": "./dist/components/index.js",
+      "types": "./dist/components/index.d.cts",
+      "react-native": "./dist/components/index.cjs",
       "import": "./dist/components/index.mjs",
-      "require": "./dist/components/index.js",
-      "default": "./dist/components/index.js"
+      "require": "./dist/components/index.cjs",
+      "default": "./dist/components/index.cjs"
     },
     "./hooks": {
-      "types": "./dist/hooks/index.d.ts",
-      "react-native": "./dist/hooks/index.js",
+      "types": "./dist/hooks/index.d.cts",
+      "react-native": "./dist/hooks/index.cjs",
       "import": "./dist/hooks/index.mjs",
-      "require": "./dist/hooks/index.js",
-      "default": "./dist/hooks/index.js"
+      "require": "./dist/hooks/index.cjs",
+      "default": "./dist/hooks/index.cjs"
     },
     "./utils": {
-      "types": "./dist/utils/index.d.ts",
-      "react-native": "./dist/utils/index.js",
+      "types": "./dist/utils/index.d.cts",
+      "react-native": "./dist/utils/index.cjs",
       "import": "./dist/utils/index.mjs",
-      "require": "./dist/utils/index.js",
-      "default": "./dist/utils/index.js"
+      "require": "./dist/utils/index.cjs",
+      "default": "./dist/utils/index.cjs"
     },
     "./icons": {
-      "types": "./dist/icons/index.d.ts",
-      "react-native": "./dist/icons/index.js",
+      "types": "./dist/icons/index.d.cts",
+      "react-native": "./dist/icons/index.cjs",
       "import": "./dist/icons/index.mjs",
-      "require": "./dist/icons/index.js",
-      "default": "./dist/icons/index.js"
+      "require": "./dist/icons/index.cjs",
+      "default": "./dist/icons/index.cjs"
     },
     "./icons/providers": {
-      "types": "./dist/icons/providers/index.d.ts",
-      "react-native": "./dist/icons/providers/index.js",
+      "types": "./dist/icons/providers/index.d.cts",
+      "react-native": "./dist/icons/providers/index.cjs",
       "import": "./dist/icons/providers/index.mjs",
-      "require": "./dist/icons/providers/index.js",
-      "default": "./dist/icons/providers/index.js"
+      "require": "./dist/icons/providers/index.cjs",
+      "default": "./dist/icons/providers/index.cjs"
     },
     "./styles/tokens.css": "./dist/styles/tokens.css",
     "./styles/theme.css": "./dist/styles/theme.css",
@@ -113,10 +113,10 @@
     "build": "pnpm theme:build && tsdown && mkdir -p dist/styles && cp -R src/styles/. dist/styles/",
     "build:storybook": "storybook build",
     "clean": "rm -rf dist",
-    "dev": "pnpm --workspace-root exec tsc -w -p packages/ui/tsconfig.json",
+    "dev": "pnpm --workspace-root exec node ./node_modules/@typescript/native/bin/tsc -w -p packages/ui/tsconfig.json",
     "icons:generate": "tsx scripts/icons-generate.ts",
-    "lint": "eslint src --ext .ts,.tsx --fix",
-    "posticons:generate": "pnpm --workspace-root exec eslint packages/ui/src/components/icons --ext .ts,.tsx --fix && pnpm --workspace-root format",
+    "lint": "pnpm --workspace-root exec oxlint -c oxlint.repository.config.mjs --fix packages/ui/src",
+    "posticons:generate": "pnpm --workspace-root exec oxlint -c oxlint.repository.config.mjs --fix packages/ui/src/components/icons && pnpm --workspace-root format",
     "storybook": "storybook dev -p 6006",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -205,16 +205,16 @@
     "@types/react": "^19.0.12",
     "@types/react-dom": "^19.0.4",
     "@types/unist": "3.0.3",
-    "@typescript/typescript6": "6.0.2",
+    "@typescript/native": "npm:typescript@7.1.1-rc",
     "motion": "^12.42.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "storybook": "^10.5.5",
     "svgo": "^3.3.2",
     "ts-morph": "^27.0.2",
-    "tsdown": "^0.22.14",
+    "tsdown": "0.23.8",
     "tsx": "^4.20.6",
-    "typescript": "5.9.3",
+    "typescript": "7.1.1-rc",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {

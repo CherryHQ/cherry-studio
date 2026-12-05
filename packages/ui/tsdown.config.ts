@@ -18,6 +18,8 @@ export default defineConfig({
   dts: true,
   tsconfig: 'tsconfig.json',
   deps: {
+    // These packages only declare an import condition in their exports.
+    alwaysBundle: ['remark-mark-highlight', 'streamdown', '@streamdown/cjk', '@streamdown/math'],
     neverBundle: ['react', 'react-dom', 'motion', 'tailwindcss', 'unist-util-visit']
   }
 })

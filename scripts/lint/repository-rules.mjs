@@ -3,19 +3,11 @@ import { builtinModules } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import tseslint from '@electron-toolkit/eslint-config-ts'
-import eslintReact from '@eslint-react/eslint-plugin'
-import eslint from '@eslint/js'
 import { createTypeScriptImportResolver } from 'eslint-import-resolver-typescript'
 import importX from 'eslint-plugin-import-x'
-import importZod from 'eslint-plugin-import-zod'
-import oxlint from 'eslint-plugin-oxlint'
-import reactHooks from 'eslint-plugin-react-hooks'
-import unusedImports from 'eslint-plugin-unused-imports'
-import { defineConfig } from 'eslint/config'
 
 // --- renderer dependency-direction boundary gate (import-x/no-restricted-paths) ---
-const RENDERER_DIRNAME = path.dirname(fileURLToPath(import.meta.url))
+const RENDERER_DIRNAME = fileURLToPath(new URL('../..', import.meta.url))
 const PAGE_DOMAINS = fs
   .readdirSync(path.join(RENDERER_DIRNAME, 'src/renderer/pages'), { withFileTypes: true })
   .filter((d) => d.isDirectory())
@@ -70,12 +62,8 @@ const boundarySettings = {
 const RENDERER_BOUNDARY = 'error'
 const PAGE_SIBLING = process.env.RENDERER_PAGE_SIBLING_ERROR ? 'error' : 'warn'
 
-// --- import bans (@typescript-eslint/no-restricted-imports) ---
-// Flat config replaces a rule wholesale rather than merging it, so every ban that
-// applies to the same files must live in ONE `patterns` array under ONE rule name.
-// To add a ban: define it here and list it in the scope block(s) below — never reach
-// for a second rule name (e.g. the base `no-restricted-imports`) to dodge the override.
-// To exempt a single sanctioned call site, put an eslint-disable comment on its import.
+// Put import bans for the same files in one `patterns` array because overrides replace rule options.
+// Use a line-level lint directive for an approved exception.
 const BAN_RENDERER_FROM_MAIN = {
   group: ['@renderer', '@renderer/**', '**/renderer/**'],
   message:
@@ -522,12 +510,7 @@ const barrelPlugin = {
 }
 
 // --- directory & file naming rules (naming-conventions.md §3–§4, §6.6) ---
-// Inline custom plugin (like `barrel` above). ESLint is per-file, so a directory name is checked by
-// deriving each ancestor segment from the linted file's path (a dir with no linted file is thus
-// invisible — acceptable: every code dir has a .ts/.tsx). Only zones where path → role is
-// deterministic are enforced; the semantic splits left to review are bucket-vs-domain plural/singular
-// (§4.9) and class-file PascalCase vs function-file camelCase (§3.2). Acronym-internal casing (§6.1)
-// is also out of scope here.
+// Oxlint invokes rules per file, so directory checks derive each ancestor name from the file path.
 const isKebabName = (s) => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s)
 const isCamelName = (s) => /^[a-z][a-zA-Z0-9]*$/.test(s)
 const isPascalName = (s) => /^[A-Z][a-zA-Z0-9]*$/.test(s)
@@ -622,7 +605,7 @@ const namingPlugin = {
                 message: `Directory \`${dirRel}\`: segment \`${seg}\` must be ${zone.dirExpect} under ${zone.label} (naming-conventions.md §4).`
               })
             }
-            if (/^index\.tsx?$/.test(fileName) || /\.d\.ts$/.test(fileName)) return // index.* owned by barrel/*; *.d.ts by §3.5
+            if (/^index\.tsx?$/.test(fileName) || fileName.endsWith('.d.ts')) return // index.* owned by barrel/*; *.d.ts by §3.5
             const stem = fileName.split('.')[0]
             if (!stem || zone.file(stem)) return
             ctx.report({
@@ -636,85 +619,12 @@ const namingPlugin = {
   }
 }
 
-export default defineConfig([
-  eslint.configs.recommended,
-  tseslint.configs.recommended,
-  eslintReact.configs['recommended-typescript'],
-  // The v7 presets also enable React Compiler rules; this app does not use the compiler.
-  {
-    plugins: { 'react-hooks': reactHooks },
-    rules: {
-      'react-hooks/rules-of-hooks': 'error',
-      'react-hooks/exhaustive-deps': 'warn'
-    }
-  },
-  {
-    plugins: {
-      'unused-imports': unusedImports,
-      'import-zod': importZod
-    },
-    rules: {
-      '@typescript-eslint/explicit-function-return-type': 'off',
-      '@typescript-eslint/no-explicit-any': 'off',
-      '@typescript-eslint/no-non-null-asserted-optional-chain': 'off',
-      'unused-imports/no-unused-imports': 'error',
-      '@eslint-react/no-prop-types': 'error',
-      'import-zod/prefer-zod-namespace': 'error'
-    }
-  },
-  // Configuration for ensuring compatibility with the original ESLint(8.x) rules
-  {
-    rules: {
-      '@typescript-eslint/no-require-imports': 'off',
-      '@typescript-eslint/no-unused-vars': ['error', { caughtErrors: 'none' }],
-      '@typescript-eslint/no-unused-expressions': 'off',
-      '@typescript-eslint/no-empty-object-type': 'off',
-      '@eslint-react/hooks-extra/no-direct-set-state-in-use-effect': 'off',
-      '@eslint-react/web-api/no-leaked-event-listener': 'off',
-      '@eslint-react/web-api/no-leaked-timeout': 'off',
-      '@eslint-react/no-unknown-property': 'off',
-      '@eslint-react/no-nested-component-definitions': 'off',
-      '@eslint-react/dom/no-dangerously-set-innerhtml': 'off',
-      '@eslint-react/no-array-index-key': 'off',
-      '@eslint-react/no-unstable-default-props': 'off',
-      '@eslint-react/no-unstable-context-value': 'off',
-      '@eslint-react/hooks-extra/prefer-use-state-lazy-initialization': 'off',
-      '@eslint-react/hooks-extra/no-unnecessary-use-prefix': 'off',
-      '@eslint-react/no-children-to-array': 'off'
-    }
-  },
-  {
-    ignores: [
-      'node_modules/**',
-      'build/**',
-      'dist/**',
-      'out/**',
-      'local/**',
-      'tests/**',
-      '.yarn/**',
-      '.gitignore',
-      '.conductor/**',
-      'scripts/cloudflare-worker.js',
-      'src/main/services/nutstore/sso/lib/**',
-      'src/renderer/ui/**',
-      'src/renderer/routeTree.gen.ts',
-      'packages/**/dist',
-      'native/system-speech/dist',
-      'packages/**/storybook-static/**',
-      'scripts/data-classify/**'
-    ]
-  },
-  // turn off oxlint supported rules.
-  ...oxlint.configs['flat/eslint'],
-  ...oxlint.configs['flat/typescript'],
-  ...oxlint.configs['flat/unicorn'],
-  // Custom rules should be after oxlint to overwrite
-  // LoggerService and lifecycle Emitter Custom Rules - only apply to src directory
+export const overrides = [
   {
     files: ['src/**/*.{ts,tsx,js,jsx}'],
-    ignores: ['src/**/__tests__/**', 'src/**/__mocks__/**', 'src/**/*.test.*', 'src/preload/**'],
+    excludeFiles: ['src/**/__tests__/**', 'src/**/__mocks__/**', 'src/**/*.test.*', 'src/preload/**'],
     rules: {
-      'no-restricted-syntax': [
+      'repository/no-restricted-syntax': [
         process.env.CI ? 'error' : 'warn',
         {
           selector: 'CallExpression[callee.object.name="console"]',
@@ -728,23 +638,13 @@ export default defineConfig([
       ]
     }
   },
-  // Seeder write integrity — a seeder runs again whenever its `version` changes
-  // (SeedRunner journal), so an overwrite-style upsert silently rewrites data
-  // the user or a later seeder already established. This is how the legacy
-  // web-search preference upgrade clobbered `chat.web_search.model_tools_
-  // preferred` (fixed in #20686): `onConflictDoUpdate` force-wrote `!legacy`
-  // over the renamed key on every re-run. Seeders must insert-if-absent, guard
-  // on absence, or scope the conflict with `setWhere`. Sanctioned overwrites
-  // are exempted inline with a reason.
   {
     files: ['src/main/data/db/seeding/**/*.ts'],
-    ignores: ['src/main/data/db/seeding/**/__tests__/**', 'src/main/data/db/seeding/**/*.test.ts'],
+    excludeFiles: ['src/main/data/db/seeding/**/__tests__/**', 'src/main/data/db/seeding/**/*.test.ts'],
     rules: {
-      'no-restricted-syntax': [
+      'repository/no-restricted-syntax': [
         process.env.CI ? 'error' : 'warn',
-        // Flat-config rule arrays replace the earlier src-wide entry instead of
-        // merging, so the LoggerService restriction is restated here to keep
-        // applying to production seeder files.
+        // Reapply the LoggerService restriction because this override replaces the src-wide rule options.
         {
           selector: 'CallExpression[callee.object.name="console"]',
           message: '❗CherryStudio uses unified LoggerService: 📖 docs/dev/references/logging/README.md\n\n'
@@ -757,344 +657,55 @@ export default defineConfig([
       ]
     }
   },
-  // Path brand integrity — `as AbsoluteFilePath` / `as CanonicalFilePath` forge the
-  // brands, skipping the validation each asserts. `AbsoluteFilePath` asserts shape
-  // validation (build via AbsoluteFilePathSchema.parse); `CanonicalFilePath` asserts
-  // the byte-faithful lexical form that backs the external-path dedup key
-  // (build via the canonicalizeFilePath() factory). A forged
-  // `as CanonicalFilePath` silently bypasses canonicalization and can write a
-  // ghost-duplicate key, so the stronger brand is guarded too.
-  // Exemptions: test fixtures; and one deliberate raw-OS-path regime — the
-  // tree builder (tree/**) holds raw chokidar/OS event paths that are compared
-  // byte-for-byte against event paths and are trusted as-is, so they `as AbsoluteFilePath`
-  // rather than routing through validation.
   {
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/main/services/file/tree/**', 'src/**/__tests__/**', 'src/**/__mocks__/**', 'src/**/*.test.*'],
-    plugins: {
-      'filepath-brand': {
-        rules: {
-          'no-as-filepath': {
-            meta: {
-              type: 'problem',
-              docs: {
-                description:
-                  'Disallow `as AbsoluteFilePath` / `as CanonicalFilePath` casts. Both are Zod-derived brands: AbsoluteFilePath asserts shape validation (absolute path, no null bytes), CanonicalFilePath additionally asserts the byte-faithful lexical form backing the dedup key. Forging either bypasses its validation. Construct via AbsoluteFilePathSchema.parse() / canonicalizeFilePath().',
-                recommended: true
-              },
-              messages: {
-                noAsFilePath:
-                  "`as AbsoluteFilePath` forges the brand, skipping AbsoluteFilePathSchema's absolute-path validation. Build it with AbsoluteFilePathSchema.parse(value) instead. If this is a deliberate raw-path regime, move it under an exempted path or justify with an eslint-disable + reason.",
-                noAsCanonicalFilePath:
-                  '`as CanonicalFilePath` forges the brand, skipping canonicalization — a non-canonical value silently becomes a ghost-duplicate dedup key. Build it with canonicalizeFilePath(value) instead, or justify the sanctioned producer with an eslint-disable + reason.'
-              }
-            },
-            create(context) {
-              // Matches both `x as T` (TSAsExpression) and `<T>x` (TSTypeAssertion).
-              // Limitation: name-based, so an aliased import (`import { AbsoluteFilePath as AFP }`
-              // then `x as AFP`) is not caught — aliasing a brand solely to forge it is not a
-              // real-world pattern, and resolving aliases would require full scope analysis.
-              function checkAssertion(node) {
-                const ann = node.typeAnnotation
-                if (ann?.type !== 'TSTypeReference' || ann.typeName?.type !== 'Identifier') return
-                if (ann.typeName.name === 'AbsoluteFilePath') {
-                  context.report({ node, messageId: 'noAsFilePath' })
-                } else if (ann.typeName.name === 'CanonicalFilePath') {
-                  context.report({ node, messageId: 'noAsCanonicalFilePath' })
-                }
-              }
-              return {
-                TSAsExpression: checkAssertion,
-                TSTypeAssertion: checkAssertion
-              }
-            }
-          }
-        }
-      }
-    },
+    excludeFiles: ['src/main/services/file/tree/**', 'src/**/__tests__/**', 'src/**/__mocks__/**', 'src/**/*.test.*'],
     rules: {
-      'filepath-brand/no-as-filepath': process.env.CI ? 'error' : 'warn'
+      'repository/filepath-brand-no-as-filepath': process.env.CI ? 'error' : 'warn'
     }
   },
-  // Application lifecycle - all quit-related APIs and events are managed by Application.ts
   {
     files: ['src/main/**/*.{ts,tsx,js,jsx}'],
-    ignores: [
+    excludeFiles: [
       'src/main/core/application/Application.ts',
       'src/main/data/migration/**',
       'src/main/**/__tests__/**',
       'src/main/**/__mocks__/**',
       'src/main/**/*.test.*'
     ],
-    plugins: {
-      lifecycle: {
-        rules: {
-          'no-direct-quit': {
-            meta: {
-              type: 'problem',
-              docs: {
-                description:
-                  'Disallow direct use of quit-related Electron/Node.js APIs. All quit handling is centralized in Application.ts.',
-                recommended: true
-              },
-              messages: {
-                restricted:
-                  'Quit-related APIs and events are managed by the Application lifecycle. Do not use "{{name}}" directly. See docs/dev/references/lifecycle/application-overview.md'
-              }
-            },
-            create(context) {
-              const RESTRICTED_APP_METHODS = new Set(['quit', 'exit', 'relaunch'])
-              const RESTRICTED_APP_EVENTS = new Set(['before-quit', 'will-quit', 'window-all-closed'])
-              const RESTRICTED_SIGNALS = new Set(['SIGINT', 'SIGTERM'])
-
-              return {
-                CallExpression(node) {
-                  const { callee } = node
-                  if (callee.type !== 'MemberExpression') return
-                  if (callee.object.type !== 'Identifier') return
-
-                  const obj = callee.object.name
-                  const prop = callee.property.type === 'Identifier' ? callee.property.name : null
-                  if (!prop) return
-
-                  // app.quit() / app.exit() / app.relaunch()
-                  if (obj === 'app' && RESTRICTED_APP_METHODS.has(prop)) {
-                    context.report({ node, messageId: 'restricted', data: { name: `app.${prop}()` } })
-                    return
-                  }
-
-                  // app.on/once('before-quit'|'will-quit'|'window-all-closed', ...)
-                  if (obj === 'app' && (prop === 'on' || prop === 'once')) {
-                    const firstArg = node.arguments[0]
-                    if (firstArg?.type === 'Literal' && RESTRICTED_APP_EVENTS.has(firstArg.value)) {
-                      context.report({
-                        node,
-                        messageId: 'restricted',
-                        data: { name: `app.${prop}('${firstArg.value}')` }
-                      })
-                    }
-                    return
-                  }
-
-                  // process.on/once('SIGINT'|'SIGTERM', ...)
-                  if (obj === 'process' && (prop === 'on' || prop === 'once')) {
-                    const firstArg = node.arguments[0]
-                    if (firstArg?.type === 'Literal' && RESTRICTED_SIGNALS.has(firstArg.value)) {
-                      context.report({
-                        node,
-                        messageId: 'restricted',
-                        data: { name: `process.${prop}('${firstArg.value}')` }
-                      })
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     rules: {
-      'lifecycle/no-direct-quit': 'warn'
+      'repository/lifecycle-no-direct-quit': 'warn'
     }
   },
-  // Transaction callers keep their database handle through same-class helpers.
-  // Registry resolution accepts explicit context and is covered by the no-global-DB regressions.
   {
     files: ['src/main/**/*.{ts,tsx}'],
-    ignores: ['src/main/**/__tests__/**', 'src/main/**/__mocks__/**', 'src/main/**/*.test.*'],
-    plugins: {
-      'tx-boundary': {
-        rules: {
-          'no-ambient-db-in-tx': {
-            meta: {
-              type: 'problem',
-              schema: [
-                {
-                  type: 'object',
-                  properties: {
-                    followHelpers: { type: 'boolean' },
-                    databaseFreeMethods: { type: 'array', items: { type: 'string' } }
-                  },
-                  additionalProperties: false
-                }
-              ],
-              docs: {
-                description: 'Disallow ambient database access in transaction methods and their same-class helpers.'
-              },
-              messages: {
-                ambientDb:
-                  '"{{name}}" is reachable from `{{fn}}` and depends on DbService being ready. Use the `tx` parameter.',
-                contextLookup: '`{{fn}}` must resolve supplied context without looking up another data service.',
-                serviceEscape:
-                  '`{{name}}` is reachable from `{{fn}}`. Use a `*Tx` method or an explicit-context resolver.'
-              }
-            },
-            create(context) {
-              const { followHelpers = false, databaseFreeMethods = [] } = context.options[0] ?? {}
-              const functions = new Map()
-              const scopes = []
-              const declaredName = (node) => {
-                const parent = node.parent
-                if (parent?.type === 'MethodDefinition' || parent?.type === 'Property') {
-                  return parent.key?.type === 'Identifier' ? parent.key.name : null
-                }
-                if (parent?.type === 'VariableDeclarator') {
-                  return parent.id?.type === 'Identifier' ? parent.id.name : null
-                }
-                return node.id?.type === 'Identifier' ? node.id.name : null
-              }
-              const enter = (node) => {
-                const parent = scopes.at(-1)
-                const classBody = node.parent?.type === 'MethodDefinition' ? node.parent.parent : parent?.classBody
-                const scope = { name: declaredName(node), classBody, calls: [], members: [], children: [] }
-                if (parent && parent.classBody === classBody) parent.children.push(scope)
-                functions.set(node, scope)
-                scopes.push(scope)
-              }
-              const exit = () => scopes.pop()
-
-              const inspectCall = (node, fn) => {
-                const { callee } = node
-                if (
-                  callee.type === 'Identifier' &&
-                  callee.name === 'getDataService' &&
-                  databaseFreeMethods.includes(fn)
-                ) {
-                  return { node, messageId: 'contextLookup', data: { fn } }
-                }
-                if (callee.type !== 'MemberExpression' || callee.property.type !== 'Identifier') return
-                const method = callee.property.name
-                if (method === 'getDb') {
-                  return { node, messageId: 'ambientDb', data: { name: 'getDb()', fn } }
-                }
-                if (callee.object.type !== 'Identifier') return
-                const receiver = callee.object.name
-                if (receiver === 'application' && method === 'get' && node.arguments[0]?.value === 'DbService') {
-                  return { node, messageId: 'ambientDb', data: { name: "application.get('DbService')", fn } }
-                }
-                if (receiver === 'providerRegistryService' && method === 'resolveModel') return
-                if (receiver.endsWith('Service') && !method.endsWith('Tx')) {
-                  return { node, messageId: 'serviceEscape', data: { name: `${receiver}.${method}()`, fn } }
-                }
-              }
-
-              return {
-                FunctionDeclaration: enter,
-                'FunctionDeclaration:exit': exit,
-                FunctionExpression: enter,
-                'FunctionExpression:exit': exit,
-                ArrowFunctionExpression: enter,
-                'ArrowFunctionExpression:exit': exit,
-                CallExpression(node) {
-                  scopes.at(-1)?.calls.push(node)
-                },
-                MemberExpression(node) {
-                  if (node.object.type === 'ThisExpression' && node.property.type === 'Identifier') {
-                    scopes.at(-1)?.members.push(node.property.name)
-                  }
-                },
-                'Program:exit'() {
-                  const reported = new Set()
-                  for (const root of functions.values()) {
-                    if (!root.name?.endsWith('Tx') && !databaseFreeMethods.includes(root.name)) continue
-                    const visited = new Set()
-                    const visit = (scope) => {
-                      if (!scope || visited.has(scope)) return
-                      visited.add(scope)
-                      for (const call of scope.calls) {
-                        const diagnostic = inspectCall(call, root.name)
-                        if (diagnostic && !reported.has(call)) {
-                          context.report(diagnostic)
-                          reported.add(call)
-                        }
-                      }
-                      for (const child of scope.children) visit(child)
-                      if (!followHelpers) return
-                      for (const name of scope.members) {
-                        const method = scope.classBody?.body.find(
-                          (member) =>
-                            member.type === 'MethodDefinition' &&
-                            member.key.type === 'Identifier' &&
-                            member.key.name === name
-                        )
-                        if (method) visit(functions.get(method.value))
-                      }
-                    }
-                    visit(root)
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
+    excludeFiles: ['src/main/**/__tests__/**', 'src/main/**/__mocks__/**', 'src/main/**/*.test.*'],
     rules: {
-      'tx-boundary/no-ambient-db-in-tx': 'error'
+      'repository/tx-boundary-no-ambient-db-in-tx': 'error'
     }
   },
   {
     files: ['src/main/data/services/ModelService.ts', 'src/main/data/services/ProviderRegistryService.ts'],
     rules: {
-      'tx-boundary/no-ambient-db-in-tx': ['error', { followHelpers: true, databaseFreeMethods: ['resolveModel'] }]
+      'repository/tx-boundary-no-ambient-db-in-tx': [
+        'error',
+        { followHelpers: true, databaseFreeMethods: ['resolveModel'] }
+      ]
     }
   },
-  // i18n
   {
     files: ['**/*.{ts,tsx,js,jsx}'],
-    languageOptions: {
-      ecmaVersion: 2022,
-      sourceType: 'module'
-    },
-    plugins: {
-      i18n: {
-        rules: {
-          'no-template-in-t': {
-            meta: {
-              type: 'problem',
-              docs: {
-                description: '⚠️ Avoid template literals in t() — they make rendering output unpredictable',
-                recommended: true
-              },
-              messages: {
-                noTemplateInT: '⚠️ Avoid template literals in t() — they make rendering output unpredictable'
-              }
-            },
-            create(context) {
-              return {
-                CallExpression(node) {
-                  const { callee, arguments: args } = node
-                  const isTFunction =
-                    (callee.type === 'Identifier' && callee.name === 't') ||
-                    (callee.type === 'MemberExpression' &&
-                      callee.property.type === 'Identifier' &&
-                      callee.property.name === 't')
-
-                  if (isTFunction && args[0]?.type === 'TemplateLiteral') {
-                    context.report({
-                      node: args[0],
-                      messageId: 'noTemplateInT'
-                    })
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     rules: {
-      'i18n/no-template-in-t': 'warn'
+      'repository/i18n-no-template-in-t': 'warn'
     }
   },
   {
     // Bundle guard: the IpcApi zod schema *values* must never enter the renderer
     // bundle. Renderer code may only `import type` from the schema modules.
     files: ['src/renderer/**/*.{ts,tsx,js,jsx}'],
-    ignores: ['src/renderer/**/*.test.*', 'src/renderer/**/__tests__/**', 'src/renderer/**/__mocks__/**'],
+    excludeFiles: ['src/renderer/**/*.test.*', 'src/renderer/**/__tests__/**', 'src/renderer/**/__mocks__/**'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': [
+      'eslint/no-restricted-imports': [
         'error',
         {
           patterns: [
@@ -1114,7 +725,7 @@ export default defineConfig([
   {
     files: ['src/shared/**/*.{ts,tsx,js,jsx}'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': [
+      'eslint/no-restricted-imports': [
         'error',
         {
           patterns: [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS]
@@ -1126,7 +737,7 @@ export default defineConfig([
     // Renderer tests are excluded from the bundle-value guard above, but still must not use MCP v1.
     files: ['src/renderer/**/*.test.*', 'src/renderer/**/__tests__/**', 'src/renderer/**/__mocks__/**'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': [
+      'eslint/no-restricted-imports': [
         'error',
         {
           patterns: [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS]
@@ -1144,7 +755,7 @@ export default defineConfig([
     // catalog data read it from disk (fs) rather than importing it.
     files: ['src/main/**/*.{ts,tsx,js,jsx}', 'src/preload/**/*.{ts,tsx,js,jsx}'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': [
+      'eslint/no-restricted-imports': [
         'error',
         {
           patterns: [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS, BAN_RENDERER_FROM_MAIN, BAN_DRIZZLE_MIGRATOR]
@@ -1157,14 +768,12 @@ export default defineConfig([
     // after the src/main block — flat config replaces a rule wholesale, so the main bans are
     // repeated here; the child-only fence is the resolved-path zone.
     files: UTILITY_CHILD_FILES,
-    plugins: { 'import-x': importX },
-    settings: mainBoundarySettings,
     rules: {
-      '@typescript-eslint/no-restricted-imports': [
+      'eslint/no-restricted-imports': [
         'error',
         { patterns: [BAN_WEB_SEARCH_INTERNALS, BAN_RENDERER_FROM_MAIN, BAN_DRIZZLE_MIGRATOR] }
       ],
-      'import-x/no-restricted-paths': ['error', { basePath: RENDERER_DIRNAME, zones: [UTILITY_CHILD_ZONE] }]
+      'repository/import-x-no-restricted-paths': ['error', { basePath: RENDERER_DIRNAME, zones: [UTILITY_CHILD_ZONE] }]
     }
   },
   {
@@ -1177,7 +786,7 @@ export default defineConfig([
       'v2-refactor-temp/**/*.{ts,tsx}'
     ],
     rules: {
-      '@typescript-eslint/no-restricted-imports': [
+      'eslint/no-restricted-imports': [
         'error',
         {
           patterns: [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS]
@@ -1187,9 +796,9 @@ export default defineConfig([
   },
   {
     files: ['packages/web-search/src/**/*.ts'],
-    ignores: ['packages/web-search/src/**/__tests__/**'],
+    excludeFiles: ['packages/web-search/src/**/__tests__/**'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': [
+      'eslint/no-restricted-imports': [
         'error',
         {
           patterns: [
@@ -1226,7 +835,7 @@ export default defineConfig([
   {
     files: ['packages/file-preview/src/**/*.{ts,tsx}'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': [
+      'eslint/no-restricted-imports': [
         'error',
         {
           patterns: [
@@ -1239,7 +848,7 @@ export default defineConfig([
           ]
         }
       ],
-      'no-restricted-syntax': [
+      'repository/no-restricted-syntax': [
         'error',
         {
           selector: 'MemberExpression[object.name="window"][property.name="api"]',
@@ -1252,14 +861,11 @@ export default defineConfig([
       ]
     }
   },
-  // The app resolves @cherrystudio/ui from src through root node_modules, so a missing declaration
-  // only surfaces when tsdown inlines that package into dist next to the externalized ones.
   {
     files: ['packages/ui/src/**/*.{ts,tsx}'],
-    ignores: ['packages/ui/src/**/*.test.*', 'packages/ui/src/**/__tests__/**'],
-    plugins: { 'import-x': importX },
+    excludeFiles: ['packages/ui/src/**/*.test.*', 'packages/ui/src/**/__tests__/**'],
     rules: {
-      'import-x/no-extraneous-dependencies': [
+      'repository/import-x-no-extraneous-dependencies': [
         'error',
         { devDependencies: false, packageDir: path.join(RENDERER_DIRNAME, 'packages/ui') }
       ]
@@ -1268,7 +874,7 @@ export default defineConfig([
   {
     files: ['packages/file-preview/src/{core,source,selection,documentAnchor,officeZipPreflight}.ts'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': [
+      'eslint/no-restricted-imports': [
         'error',
         {
           patterns: [
@@ -1297,18 +903,18 @@ export default defineConfig([
   {
     files: ['packages/agent-behavior/src/**/*.ts'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': ['error', AGENT_BEHAVIOR_IMPORTS],
-      'no-restricted-syntax': ['error', ...AGENT_RUNTIME_SELECTORS]
+      'eslint/no-restricted-imports': ['error', AGENT_BEHAVIOR_IMPORTS],
+      'repository/no-restricted-syntax': ['error', ...AGENT_RUNTIME_SELECTORS]
     }
   },
   {
     files: ['packages/agent-behavior/src/core/**/*.ts'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': agentBehaviorLayer(
+      'eslint/no-restricted-imports': agentBehaviorLayer(
         '(?:^|/)(?:ports|orchestration|fake|contract|index)(?:[./]|$)|^(?:\\.\\./)*\\.\\.?/?$',
         'core/ imports only core/.'
       ),
-      'no-restricted-syntax': [
+      'repository/no-restricted-syntax': [
         'error',
         ...AGENT_RUNTIME_SELECTORS,
         ...KEY_MINT_SELECTORS,
@@ -1333,11 +939,11 @@ export default defineConfig([
   {
     files: ['packages/agent-behavior/src/ports/**/*.ts'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': agentBehaviorLayer(
+      'eslint/no-restricted-imports': agentBehaviorLayer(
         '(?:^|/)(?:orchestration|fake|contract|index)(?:[./]|$)|^(?:\\.\\./)*\\.\\.?/?$',
         'ports/ depends only on core/ types.'
       ),
-      'no-restricted-syntax': [
+      'repository/no-restricted-syntax': [
         'error',
         ...AGENT_RUNTIME_SELECTORS,
         {
@@ -1352,11 +958,11 @@ export default defineConfig([
   {
     files: ['packages/agent-behavior/src/orchestration/**/*.ts'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': agentBehaviorLayer(
+      'eslint/no-restricted-imports': agentBehaviorLayer(
         '(?:^|/)(?:fake|contract|index)(?:[./]|$)|^(?:\\.\\./)*\\.\\.?/?$',
         'Orchestration never depends on the fake or the contract.'
       ),
-      'no-restricted-syntax': [
+      'repository/no-restricted-syntax': [
         'error',
         ...AGENT_RUNTIME_SELECTORS,
         ...KEY_MINT_SELECTORS,
@@ -1389,7 +995,7 @@ export default defineConfig([
   {
     files: ['packages/agent-behavior/src/contract/**/*.ts'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': agentBehaviorLayer(
+      'eslint/no-restricted-imports': agentBehaviorLayer(
         '(?:^|/)(?:orchestration|fake|index)(?:[./]|$)|^(?:\\.\\./)*\\.\\.?/?$',
         'contract/ depends only on core/ and ports/.'
       )
@@ -1397,23 +1003,17 @@ export default defineConfig([
   },
   {
     files: ['src/renderer/**/*.{ts,tsx,js,jsx}'],
-    ignores: RENDERER_IGNORES,
-    plugins: { 'import-x': importX },
-    settings: { ...boundarySettings, 'import-x/extensions': ['.js', '.jsx', '.ts', '.tsx'] },
+    excludeFiles: RENDERER_IGNORES,
     rules: {
-      'import-x/no-cycle': ['error', { ignoreExternal: true }],
-      'import-x/no-self-import': 'error'
+      'import/no-cycle': ['error', { ignoreExternal: true }],
+      'import/no-self-import': 'error'
     }
   },
-  // Renderer boundary block L: layer edges into shared buckets — Zone A (shared→pages/windows) + Zone C (utils impurity).
-  // Scoped to shared-bucket files so it never collides with block P on a pages file. Flips to error once A+C clear.
   {
     files: SHARED_BUCKET_FILES,
-    ignores: RENDERER_IGNORES,
-    plugins: { 'import-x': importX },
-    settings: boundarySettings,
+    excludeFiles: RENDERER_IGNORES,
     rules: {
-      'import-x/no-restricted-paths': [
+      'repository/import-x-no-restricted-paths': [
         RENDERER_BOUNDARY,
         {
           basePath: RENDERER_DIRNAME,
@@ -1450,16 +1050,11 @@ export default defineConfig([
       ]
     }
   },
-  // Renderer boundary block P: page-targeted edges — B-pw (page→window) + B-pp (page→sibling-page).
-  // Scoped to pages files; both share one severity (one no-restricted-paths instance = one severity), held at warn
-  // until features-ization clears the sibling-page edges.
   {
     files: PAGE_FILES,
-    ignores: RENDERER_IGNORES,
-    plugins: { 'import-x': importX },
-    settings: boundarySettings,
+    excludeFiles: RENDERER_IGNORES,
     rules: {
-      'import-x/no-restricted-paths': [
+      'repository/import-x-no-restricted-paths': [
         PAGE_SIBLING,
         {
           basePath: RENDERER_DIRNAME,
@@ -1476,16 +1071,11 @@ export default defineConfig([
       ]
     }
   },
-  // Renderer boundary block B: topic-barrel guard for the importer regions blocks L/P do not cover
-  // (windows, routes, data, ipc, workers, …). Its `files` ignore the L and P scopes so it never shares a
-  // file with them — avoiding the flat-config last-wins collision noted above. Held at error like block L.
   {
     files: ['src/renderer/**/*.{ts,tsx,js,jsx}'],
-    ignores: [...RENDERER_IGNORES, ...SHARED_BUCKET_FILES, ...PAGE_FILES],
-    plugins: { 'import-x': importX },
-    settings: boundarySettings,
+    excludeFiles: [...RENDERER_IGNORES, ...SHARED_BUCKET_FILES, ...PAGE_FILES],
     rules: {
-      'import-x/no-restricted-paths': [
+      'repository/import-x-no-restricted-paths': [
         RENDERER_BOUNDARY,
         {
           basePath: RENDERER_DIRNAME,
@@ -1494,44 +1084,31 @@ export default defineConfig([
       ]
     }
   },
-  // Barrel / module-boundary rules (naming-conventions.md §6.4) — inline custom plugin, all error.
   {
     files: ['src/**/*.{ts,tsx}', ...RUNTIME_PACKAGES.map((name) => `packages/${name}/src/**/*.ts`)],
     // tests are exempt by design: white-box tests may deep-import a barrel's internals
-    ignores: ['src/**/*.test.*', 'src/**/__tests__/**', 'src/**/__mocks__/**'],
-    plugins: { barrel: barrelPlugin },
+    excludeFiles: ['src/**/*.test.*', 'src/**/__tests__/**', 'src/**/__mocks__/**'],
     rules: {
-      'barrel/no-export-star': 'error',
-      'barrel/index-no-impl': 'error',
-      'barrel/no-index-tsx': 'error',
-      'barrel/named-only': 'error',
-      'barrel/closed': 'error',
-      'barrel/no-nesting': 'error',
-      'barrel/no-bucket-root': 'error'
+      'repository/barrel-no-export-star': 'error',
+      'repository/barrel-index-no-impl': 'error',
+      'repository/barrel-no-index-tsx': 'error',
+      'repository/barrel-named-only': 'error',
+      'repository/barrel-closed': 'error',
+      'repository/barrel-no-nesting': 'error',
+      'repository/barrel-no-bucket-root': 'error'
     }
   },
   {
     files: ['packages/*/src/**/*.{ts,tsx}', 'native/system-speech/src/**/*.{ts,tsx}'],
-    ignores: [...RUNTIME_PACKAGES.map((name) => `packages/${name}/**`), '**/*.test.*', '**/__tests__/**'],
-    plugins: { barrel: barrelPlugin },
-    rules: { 'barrel/closed': 'error' }
+    excludeFiles: [...RUNTIME_PACKAGES.map((name) => `packages/${name}/**`), '**/*.test.*', '**/__tests__/**'],
+    rules: { 'repository/barrel-closed': 'error' }
   },
-  // Directory & file naming rules (naming-conventions.md §3–§4, §6.6) — inline custom plugin.
-  // Not tests-exempt (test file names follow the convention too); the __tests__/__mocks__/__snapshots__
-  // directory segments are allow-listed inside the rule.
   {
     files: ['src/**/*.{ts,tsx}', 'packages/ui/**/*.{ts,tsx}'],
-    plugins: { naming: namingPlugin },
     rules: {
-      'naming/path-case': 'error'
+      'repository/naming-path-case': 'error'
     }
   },
-  // Schema key naming convention (cache, preferences, paths & IPC route/event keys)
-  // Supports both fixed keys and template keys:
-  // - Fixed: 'app.user.avatar', 'chat.multi_select_mode'
-  // - Template: 'scroll.position.${topicId}', 'entity.cache.${type}_${id}'
-  // Template keys must follow the same dot-separated pattern as fixed keys.
-  // When ${xxx} placeholders are treated as literal strings, the key must match: xxx.yyy.zzz_www
   {
     files: [
       'src/shared/data/cache/cacheSchemas.ts',
@@ -1540,164 +1117,457 @@ export default defineConfig([
       // IPC route/event keys — whole dir so future domains are auto-enforced (see ipc-schema-guide.md).
       'src/shared/ipc/schemas/**/*.ts'
     ],
-    plugins: {
-      'data-schema-key': {
-        rules: {
-          'valid-key': {
-            meta: {
-              type: 'problem',
-              docs: {
-                description:
-                  'Enforce schema key naming convention: namespace.sub.key_name (template placeholders treated as literal strings)',
-                recommended: true
-              },
-              messages: {
-                invalidKey:
-                  'Schema key "{{key}}" must follow format: namespace.sub.key_name (e.g., app.user.avatar, scroll.position.${id}). Template ${xxx} is treated as a literal string segment.',
-                invalidTemplateVar:
-                  'Template variable in "{{key}}" must be a valid identifier (e.g., ${id}, ${topicId}).'
-              }
-            },
-            create(context) {
-              /**
-               * Validates a schema key for correct naming convention.
-               *
-               * Both fixed keys and template keys must follow the same pattern:
-               * - Lowercase segments separated by dots
-               * - Each segment: starts with letter, contains letters/numbers/underscores
-               * - At least two segments (must have at least one dot)
-               *
-               * Template keys: ${xxx} placeholders are treated as literal string segments.
-               * Example valid: 'scroll.position.${id}', 'entity.cache.${type}_${id}'
-               * Example invalid: 'cache:${type}' (colon not allowed), '${id}' (no dot)
-               *
-               * @param {string} key - The schema key to validate
-               * @returns {{ valid: boolean, error?: 'invalidKey' | 'invalidTemplateVar' }}
-               */
-              function validateKey(key) {
-                // Check if key contains template placeholders
-                const hasTemplate = key.includes('${')
-
-                if (hasTemplate) {
-                  // Validate template variable names first
-                  const templateVarPattern = /\$\{([^}]*)\}/g
-                  let match
-                  while ((match = templateVarPattern.exec(key)) !== null) {
-                    const varName = match[1]
-                    // Variable must be a valid identifier: start with letter, contain only alphanumeric and underscore
-                    if (!varName || !/^[a-zA-Z][a-zA-Z0-9_]*$/.test(varName)) {
-                      return { valid: false, error: 'invalidTemplateVar' }
-                    }
-                  }
-
-                  // Replace template placeholders with a valid segment marker
-                  // Use 'x' as placeholder since it's a valid segment character
-                  const keyWithoutTemplates = key.replace(/\$\{[^}]+\}/g, 'x')
-
-                  // Template key must follow the same pattern as fixed keys
-                  // when ${xxx} is treated as a literal string
-                  const fixedKeyPattern = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/
-                  if (!fixedKeyPattern.test(keyWithoutTemplates)) {
-                    return { valid: false, error: 'invalidKey' }
-                  }
-
-                  return { valid: true }
-                } else {
-                  // Fixed key validation: standard dot-separated format
-                  const fixedKeyPattern = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/
-                  if (!fixedKeyPattern.test(key)) {
-                    return { valid: false, error: 'invalidKey' }
-                  }
-                  return { valid: true }
-                }
-              }
-
-              return {
-                TSPropertySignature(node) {
-                  if (node.key.type === 'Literal' && typeof node.key.value === 'string') {
-                    const key = node.key.value
-                    const result = validateKey(key)
-                    if (!result.valid) {
-                      context.report({
-                        node: node.key,
-                        messageId: result.error,
-                        data: { key }
-                      })
-                    }
-                  }
-                },
-                Property(node) {
-                  if (node.key.type === 'Literal' && typeof node.key.value === 'string') {
-                    // Keys inside a `z.*(...)` object literal are zod data-field names
-                    // (e.g. z.object({ 'content-type': ... })), not route/schema keys, so the
-                    // namespace.action convention does not apply — skip them. Anchored on the
-                    // zod namespace `z`, this covers z.object/z.strictObject/etc. while leaving
-                    // Object.freeze(...) registries (pathRegistry.ts) still validated.
-                    const enclosing = node.parent
-                    if (
-                      enclosing?.parent?.type === 'CallExpression' &&
-                      enclosing.parent.callee?.type === 'MemberExpression' &&
-                      enclosing.parent.callee.object?.type === 'Identifier' &&
-                      enclosing.parent.callee.object.name === 'z'
-                    ) {
-                      return
-                    }
-                    const key = node.key.value
-                    const result = validateKey(key)
-                    if (!result.valid) {
-                      context.report({
-                        node: node.key,
-                        messageId: result.error,
-                        data: { key }
-                      })
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     rules: {
-      'data-schema-key/valid-key': 'error'
+      'repository/data-schema-key-valid-key': 'error'
     }
   },
   {
     files: ['src/renderer/**/*.{ts,tsx}', 'packages/ui/src/**/*.{ts,tsx}'],
-    ignores: [
+    excludeFiles: [
       'packages/ui/src/lib/code-highlight/**',
       'packages/ui/src/code-highlight.ts',
       'packages/ui/src/lib/code-block/**',
       'packages/ui/src/code-block.ts'
     ],
-    plugins: {
-      'highlight-boundary': {
-        rules: {
-          'public-entry': {
-            meta: {
-              type: 'problem',
-              schema: [],
-              messages: {
-                private:
-                  'Import highlighting APIs through @cherrystudio/ui/code-highlight or @cherrystudio/ui/code-block.'
-              }
+    rules: { 'repository/highlight-boundary-public-entry': 'error' }
+  }
+]
+
+export default {
+  meta: { name: 'repository' },
+  rules: Object.fromEntries(
+    Object.entries({
+      'filepath-brand': {
+        'no-as-filepath': {
+          meta: {
+            type: 'problem',
+            docs: {
+              description:
+                'Disallow `as AbsoluteFilePath` / `as CanonicalFilePath` casts. Both are Zod-derived brands: AbsoluteFilePath asserts shape validation (absolute path, no null bytes), CanonicalFilePath additionally asserts the byte-faithful lexical form backing the dedup key. Forging either bypasses its validation. Construct via AbsoluteFilePathSchema.parse() / canonicalizeFilePath().',
+              recommended: true
             },
-            create(context) {
-              return {
-                ImportDeclaration(node) {
-                  if (
-                    typeof node.source.value === 'string' &&
-                    /lib\/(code-highlight|code-block)/.test(node.source.value)
-                  )
-                    context.report({ node, messageId: 'private' })
+            messages: {
+              noAsFilePath:
+                "`as AbsoluteFilePath` forges the brand, skipping AbsoluteFilePathSchema's absolute-path validation. Build it with AbsoluteFilePathSchema.parse(value) instead. If this is a deliberate raw-path regime, move it under an exempted path or justify with an eslint-disable + reason.",
+              noAsCanonicalFilePath:
+                '`as CanonicalFilePath` forges the brand, skipping canonicalization — a non-canonical value silently becomes a ghost-duplicate dedup key. Build it with canonicalizeFilePath(value) instead, or justify the sanctioned producer with an eslint-disable + reason.'
+            }
+          },
+          create(context) {
+            // Matches both `x as T` (TSAsExpression) and `<T>x` (TSTypeAssertion).
+            // Limitation: name-based, so an aliased import (`import { AbsoluteFilePath as AFP }`
+            // then `x as AFP`) is not caught — aliasing a brand solely to forge it is not a
+            // real-world pattern, and resolving aliases would require full scope analysis.
+            function checkAssertion(node) {
+              const ann = node.typeAnnotation
+              if (ann?.type !== 'TSTypeReference' || ann.typeName?.type !== 'Identifier') return
+              if (ann.typeName.name === 'AbsoluteFilePath') {
+                context.report({ node, messageId: 'noAsFilePath' })
+              } else if (ann.typeName.name === 'CanonicalFilePath') {
+                context.report({ node, messageId: 'noAsCanonicalFilePath' })
+              }
+            }
+            return {
+              TSAsExpression: checkAssertion,
+              TSTypeAssertion: checkAssertion
+            }
+          }
+        }
+      },
+      lifecycle: {
+        'no-direct-quit': {
+          meta: {
+            type: 'problem',
+            docs: {
+              description:
+                'Disallow direct use of quit-related Electron/Node.js APIs. All quit handling is centralized in Application.ts.',
+              recommended: true
+            },
+            messages: {
+              restricted:
+                'Quit-related APIs and events are managed by the Application lifecycle. Do not use "{{name}}" directly. See docs/dev/references/lifecycle/application-overview.md'
+            }
+          },
+          create(context) {
+            const RESTRICTED_APP_METHODS = new Set(['quit', 'exit', 'relaunch'])
+            const RESTRICTED_APP_EVENTS = new Set(['before-quit', 'will-quit', 'window-all-closed'])
+            const RESTRICTED_SIGNALS = new Set(['SIGINT', 'SIGTERM'])
+
+            return {
+              CallExpression(node) {
+                const { callee } = node
+                if (callee.type !== 'MemberExpression') return
+                if (callee.object.type !== 'Identifier') return
+
+                const obj = callee.object.name
+                const prop = callee.property.type === 'Identifier' ? callee.property.name : null
+                if (!prop) return
+
+                // app.quit() / app.exit() / app.relaunch()
+                if (obj === 'app' && RESTRICTED_APP_METHODS.has(prop)) {
+                  context.report({ node, messageId: 'restricted', data: { name: `app.${prop}()` } })
+                  return
+                }
+
+                // app.on/once('before-quit'|'will-quit'|'window-all-closed', ...)
+                if (obj === 'app' && (prop === 'on' || prop === 'once')) {
+                  const firstArg = node.arguments[0]
+                  if (firstArg?.type === 'Literal' && RESTRICTED_APP_EVENTS.has(firstArg.value)) {
+                    context.report({
+                      node,
+                      messageId: 'restricted',
+                      data: { name: `app.${prop}('${firstArg.value}')` }
+                    })
+                  }
+                  return
+                }
+
+                // process.on/once('SIGINT'|'SIGTERM', ...)
+                if (obj === 'process' && (prop === 'on' || prop === 'once')) {
+                  const firstArg = node.arguments[0]
+                  if (firstArg?.type === 'Literal' && RESTRICTED_SIGNALS.has(firstArg.value)) {
+                    context.report({
+                      node,
+                      messageId: 'restricted',
+                      data: { name: `process.${prop}('${firstArg.value}')` }
+                    })
+                  }
                 }
               }
             }
           }
         }
-      }
-    },
-    rules: { 'highlight-boundary/public-entry': 'error' }
-  }
-])
+      },
+      'tx-boundary': {
+        'no-ambient-db-in-tx': {
+          meta: {
+            type: 'problem',
+            schema: [
+              {
+                type: 'object',
+                properties: {
+                  followHelpers: { type: 'boolean' },
+                  databaseFreeMethods: { type: 'array', items: { type: 'string' } }
+                },
+                additionalProperties: false
+              }
+            ],
+            docs: {
+              description: 'Disallow ambient database access in transaction methods and their same-class helpers.'
+            },
+            messages: {
+              ambientDb:
+                '"{{name}}" is reachable from `{{fn}}` and depends on DbService being ready. Use the `tx` parameter.',
+              contextLookup: '`{{fn}}` must resolve supplied context without looking up another data service.',
+              serviceEscape:
+                '`{{name}}` is reachable from `{{fn}}`. Use a `*Tx` method or an explicit-context resolver.'
+            }
+          },
+          create(context) {
+            const { followHelpers = false, databaseFreeMethods = [] } = context.options[0] ?? {}
+            const functions = new Map()
+            const scopes = []
+            const declaredName = (node) => {
+              const parent = node.parent
+              if (parent?.type === 'MethodDefinition' || parent?.type === 'Property') {
+                return parent.key?.type === 'Identifier' ? parent.key.name : null
+              }
+              if (parent?.type === 'VariableDeclarator') {
+                return parent.id?.type === 'Identifier' ? parent.id.name : null
+              }
+              return node.id?.type === 'Identifier' ? node.id.name : null
+            }
+            const enter = (node) => {
+              const parent = scopes.at(-1)
+              const classBody = node.parent?.type === 'MethodDefinition' ? node.parent.parent : parent?.classBody
+              const scope = { name: declaredName(node), classBody, calls: [], members: [], children: [] }
+              if (parent && parent.classBody === classBody) parent.children.push(scope)
+              functions.set(node, scope)
+              scopes.push(scope)
+            }
+            const exit = () => scopes.pop()
+
+            const inspectCall = (node, fn) => {
+              const { callee } = node
+              if (
+                callee.type === 'Identifier' &&
+                callee.name === 'getDataService' &&
+                databaseFreeMethods.includes(fn)
+              ) {
+                return { node, messageId: 'contextLookup', data: { fn } }
+              }
+              if (callee.type !== 'MemberExpression' || callee.property.type !== 'Identifier') return
+              const method = callee.property.name
+              if (method === 'getDb') {
+                return { node, messageId: 'ambientDb', data: { name: 'getDb()', fn } }
+              }
+              if (callee.object.type !== 'Identifier') return
+              const receiver = callee.object.name
+              if (receiver === 'application' && method === 'get' && node.arguments[0]?.value === 'DbService') {
+                return { node, messageId: 'ambientDb', data: { name: "application.get('DbService')", fn } }
+              }
+              if (receiver === 'providerRegistryService' && method === 'resolveModel') return
+              if (receiver.endsWith('Service') && !method.endsWith('Tx')) {
+                return { node, messageId: 'serviceEscape', data: { name: `${receiver}.${method}()`, fn } }
+              }
+            }
+
+            return {
+              FunctionDeclaration: enter,
+              'FunctionDeclaration:exit': exit,
+              FunctionExpression: enter,
+              'FunctionExpression:exit': exit,
+              ArrowFunctionExpression: enter,
+              'ArrowFunctionExpression:exit': exit,
+              CallExpression(node) {
+                scopes.at(-1)?.calls.push(node)
+              },
+              MemberExpression(node) {
+                if (node.object.type === 'ThisExpression' && node.property.type === 'Identifier') {
+                  scopes.at(-1)?.members.push(node.property.name)
+                }
+              },
+              'Program:exit'() {
+                const reported = new Set()
+                for (const root of functions.values()) {
+                  if (!root.name?.endsWith('Tx') && !databaseFreeMethods.includes(root.name)) continue
+                  const visited = new Set()
+                  const visit = (scope) => {
+                    if (!scope || visited.has(scope)) return
+                    visited.add(scope)
+                    for (const call of scope.calls) {
+                      const diagnostic = inspectCall(call, root.name)
+                      if (diagnostic && !reported.has(call)) {
+                        context.report(diagnostic)
+                        reported.add(call)
+                      }
+                    }
+                    for (const child of scope.children) visit(child)
+                    if (!followHelpers) return
+                    for (const name of scope.members) {
+                      const method = scope.classBody?.body.find(
+                        (member) =>
+                          member.type === 'MethodDefinition' &&
+                          member.key.type === 'Identifier' &&
+                          member.key.name === name
+                      )
+                      if (method) visit(functions.get(method.value))
+                    }
+                  }
+                  visit(root)
+                }
+              }
+            }
+          }
+        }
+      },
+      i18n: {
+        'no-template-in-t': {
+          meta: {
+            type: 'problem',
+            docs: {
+              description: '⚠️ Avoid template literals in t() — they make rendering output unpredictable',
+              recommended: true
+            },
+            messages: {
+              noTemplateInT: '⚠️ Avoid template literals in t() — they make rendering output unpredictable'
+            }
+          },
+          create(context) {
+            return {
+              CallExpression(node) {
+                const { callee, arguments: args } = node
+                const isTFunction =
+                  (callee.type === 'Identifier' && callee.name === 't') ||
+                  (callee.type === 'MemberExpression' &&
+                    callee.property.type === 'Identifier' &&
+                    callee.property.name === 't')
+
+                if (isTFunction && args[0]?.type === 'TemplateLiteral') {
+                  context.report({
+                    node: args[0],
+                    messageId: 'noTemplateInT'
+                  })
+                }
+              }
+            }
+          }
+        }
+      },
+      barrel: barrelPlugin.rules,
+      naming: namingPlugin.rules,
+      'data-schema-key': {
+        'valid-key': {
+          meta: {
+            type: 'problem',
+            docs: {
+              description:
+                'Enforce schema key naming convention: namespace.sub.key_name (template placeholders treated as literal strings)',
+              recommended: true
+            },
+            messages: {
+              invalidKey:
+                'Schema key "{{key}}" must follow format: namespace.sub.key_name (e.g., app.user.avatar, scroll.position.${id}). Template ${xxx} is treated as a literal string segment.',
+              invalidTemplateVar: 'Template variable in "{{key}}" must be a valid identifier (e.g., ${id}, ${topicId}).'
+            }
+          },
+          create(context) {
+            /**
+             * Validates a schema key for correct naming convention.
+             *
+             * Both fixed keys and template keys must follow the same pattern:
+             * - Lowercase segments separated by dots
+             * - Each segment: starts with letter, contains letters/numbers/underscores
+             * - At least two segments (must have at least one dot)
+             *
+             * Template keys: ${xxx} placeholders are treated as literal string segments.
+             * Example valid: 'scroll.position.${id}', 'entity.cache.${type}_${id}'
+             * Example invalid: 'cache:${type}' (colon not allowed), '${id}' (no dot)
+             *
+             * @param {string} key - The schema key to validate
+             * @returns {{ valid: boolean, error?: 'invalidKey' | 'invalidTemplateVar' }}
+             */
+            function validateKey(key) {
+              // Check if key contains template placeholders
+              const hasTemplate = key.includes('${')
+
+              if (hasTemplate) {
+                // Validate template variable names first
+                const templateVarPattern = /\$\{([^}]*)\}/g
+                let match
+                while ((match = templateVarPattern.exec(key)) !== null) {
+                  const varName = match[1]
+                  // Variable must be a valid identifier: start with letter, contain only alphanumeric and underscore
+                  if (!varName || !/^[a-zA-Z][a-zA-Z0-9_]*$/.test(varName)) {
+                    return { valid: false, error: 'invalidTemplateVar' }
+                  }
+                }
+
+                // Replace template placeholders with a valid segment marker
+                // Use 'x' as placeholder since it's a valid segment character
+                const keyWithoutTemplates = key.replace(/\$\{[^}]+\}/g, 'x')
+
+                // Template key must follow the same pattern as fixed keys
+                // when ${xxx} is treated as a literal string
+                const fixedKeyPattern = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/
+                if (!fixedKeyPattern.test(keyWithoutTemplates)) {
+                  return { valid: false, error: 'invalidKey' }
+                }
+
+                return { valid: true }
+              } else {
+                // Fixed key validation: standard dot-separated format
+                const fixedKeyPattern = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/
+                if (!fixedKeyPattern.test(key)) {
+                  return { valid: false, error: 'invalidKey' }
+                }
+                return { valid: true }
+              }
+            }
+
+            return {
+              TSPropertySignature(node) {
+                if (node.key.type === 'Literal' && typeof node.key.value === 'string') {
+                  const key = node.key.value
+                  const result = validateKey(key)
+                  if (!result.valid) {
+                    context.report({
+                      node: node.key,
+                      messageId: result.error,
+                      data: { key }
+                    })
+                  }
+                }
+              },
+              Property(node) {
+                if (node.key.type === 'Literal' && typeof node.key.value === 'string') {
+                  // Keys inside a `z.*(...)` object literal are zod data-field names
+                  // (e.g. z.object({ 'content-type': ... })), not route/schema keys, so the
+                  // namespace.action convention does not apply — skip them. Anchored on the
+                  // zod namespace `z`, this covers z.object/z.strictObject/etc. while leaving
+                  // Object.freeze(...) registries (pathRegistry.ts) still validated.
+                  const enclosing = node.parent
+                  if (
+                    enclosing?.parent?.type === 'CallExpression' &&
+                    enclosing.parent.callee?.type === 'MemberExpression' &&
+                    enclosing.parent.callee.object?.type === 'Identifier' &&
+                    enclosing.parent.callee.object.name === 'z'
+                  ) {
+                    return
+                  }
+                  const key = node.key.value
+                  const result = validateKey(key)
+                  if (!result.valid) {
+                    context.report({
+                      node: node.key,
+                      messageId: result.error,
+                      data: { key }
+                    })
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      'highlight-boundary': {
+        'public-entry': {
+          meta: {
+            type: 'problem',
+            schema: [],
+            messages: {
+              private:
+                'Import highlighting APIs through @cherrystudio/ui/code-highlight or @cherrystudio/ui/code-block.'
+            }
+          },
+          create(context) {
+            return {
+              ImportDeclaration(node) {
+                if (typeof node.source.value === 'string' && /lib\/(code-highlight|code-block)/.test(node.source.value))
+                  context.report({ node, messageId: 'private' })
+              }
+            }
+          }
+        }
+      },
+      repository: {
+        'no-restricted-syntax': {
+          meta: {
+            schema: {
+              type: 'array',
+              items: { type: 'object', properties: { selector: { type: 'string' }, message: { type: 'string' } } }
+            },
+            messages: { restricted: '{{message}}' }
+          },
+          create(context) {
+            return Object.fromEntries(
+              context.options.map(({ selector, message }) => [
+                selector,
+                (node) => context.report({ node, messageId: 'restricted', data: { message } })
+              ])
+            )
+          }
+        }
+      },
+      'import-x': Object.fromEntries(
+        ['no-restricted-paths', 'no-extraneous-dependencies'].map((name) => {
+          const rule = importX.rules[name]
+          return [
+            name,
+            {
+              ...rule,
+              create(context) {
+                const settings = context.filename.includes(path.join('src', 'renderer'))
+                  ? boundarySettings
+                  : mainBoundarySettings
+                return rule.create(Object.create(context, { settings: { value: settings } }))
+              }
+            }
+          ]
+        })
+      )
+    }).flatMap(([group, rules]) =>
+      Object.entries(rules).map(([name, rule]) => [group === 'repository' ? name : group + '-' + name, rule])
+    )
+  )
+}

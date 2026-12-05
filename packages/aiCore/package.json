@@ -62,11 +62,11 @@
   "scripts": {
     "build": "tsdown",
     "clean": "rm -rf dist",
-    "dev": "pnpm --workspace-root exec tsc -w -p packages/aiCore/tsconfig.json",
+    "dev": "pnpm --workspace-root exec node ./node_modules/@typescript/native/bin/tsc -w -p packages/aiCore/tsconfig.json",
     "format": "pnpm --workspace-root exec oxfmt --write packages/aiCore",
     "format:check": "pnpm --workspace-root exec oxfmt --check packages/aiCore",
-    "lint": "oxlint --fix && eslint . --fix --cache",
-    "lint:check": "oxlint && eslint . --cache",
+    "lint": "pnpm --workspace-root exec oxlint --fix packages/aiCore && pnpm --workspace-root exec oxlint -c oxlint.repository.config.mjs --fix packages/aiCore",
+    "lint:check": "pnpm --workspace-root exec oxlint packages/aiCore && pnpm --workspace-root exec oxlint -c oxlint.repository.config.mjs packages/aiCore",
     "prepublishOnly": "pnpm build",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -88,8 +88,8 @@
     "@cherrystudio/ai-sdk-provider": "workspace:*",
     "@types/node": "^24.10.4",
     "oxlint": "1.76.0",
-    "tsdown": "^0.22.14",
-    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "tsdown": "0.23.8",
+    "typescript": "7.1.1-rc",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {

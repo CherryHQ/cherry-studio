@@ -128,7 +128,7 @@ unstaged, and untracked files. Use `--base` for the parent of a stacked branch. 
 Markdown selects only formatting and documentation checks; runtime resources and unknown
 paths conservatively select more checks. Missing comparison history selects the full gate.
 
-`pnpm lint` only runs read-only Oxlint and ESLint checks. Use `pnpm lint:fix` to apply lint
+`pnpm lint` only runs read-only Oxlint checks. Use `pnpm lint:fix` to apply lint
 fixes and `pnpm format` to format files. Type checking and i18n validation are separate tasks
 selected by `check`. `pnpm typecheck` runs compilers serially. Local Vitest uses two workers;
 override with `--maxWorkers=N` when needed. CI retains its runner worker limit.

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import ts from 'typescript'
+import { API } from '@typescript/native/sync'
 import { expect, it } from 'vitest'
 
 it('restricts the installed live writers and selectors while permitting recovery in its own method', () => {
@@ -67,9 +67,11 @@ it('restricts the installed live writers and selectors while permitting recovery
 
 it('keeps the production paths covered by the incremental guards', () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url))
-  const { config, error } = ts.readConfigFile(join(root, '.oxlintrc.json'), ts.sys.readFile)
+  using api = new API()
+  const { config, error } = api.readConfigFile(join(root, '.oxlintrc.json'))
   expect(error).toBeUndefined()
-  for (const override of config.overrides) {
+  const { overrides } = config as { overrides: { rules?: Record<string, unknown>; files: string[] }[] }
+  for (const override of overrides) {
     if (!override.rules?.['incremental-projection/addressed-writes']) continue
     for (const file of override.files) expect(existsSync(join(root, file)), file).toBe(true)
   }
