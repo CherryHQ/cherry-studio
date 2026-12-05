@@ -4591,7 +4591,7 @@ describe('AgentSessionMessageService', () => {
       const stale = application.get('DbService').withWriteTx((tx) =>
         agentSessionContextService.reserveBranchTx(tx, {
           sessionId: SESSION_ID,
-          runtimeKind: 'pi',
+          runtimeKind: 'claude-code',
           nativeThreadId: 'stale-id',
           status: 'active'
         })
@@ -4599,7 +4599,7 @@ describe('AgentSessionMessageService', () => {
       const healthy = application.get('DbService').withWriteTx((tx) =>
         agentSessionContextService.reserveBranchTx(tx, {
           sessionId: SESSION_ID,
-          runtimeKind: 'pi',
+          runtimeKind: 'claude-code',
           nativeThreadId: 'healthy-id',
           status: 'active'
         })
@@ -4622,7 +4622,7 @@ describe('AgentSessionMessageService', () => {
       const stale = application.get('DbService').withWriteTx((tx) =>
         agentSessionContextService.reserveBranchTx(tx, {
           sessionId: SESSION_ID,
-          runtimeKind: 'pi',
+          runtimeKind: 'claude-code',
           nativeThreadId: 'native-stale',
           status: 'active'
         })
@@ -4630,7 +4630,7 @@ describe('AgentSessionMessageService', () => {
       const healthy = application.get('DbService').withWriteTx((tx) =>
         agentSessionContextService.reserveBranchTx(tx, {
           sessionId: SESSION_ID,
-          runtimeKind: 'pi',
+          runtimeKind: 'claude-code',
           nativeThreadId: 'native-healthy',
           status: 'active'
         })
@@ -4652,7 +4652,7 @@ describe('AgentSessionMessageService', () => {
         application.get('DbService').withWriteTx((tx) =>
           agentSessionContextService.reserveBranchTx(tx, {
             sessionId: SESSION_ID,
-            runtimeKind: 'pi',
+            runtimeKind: 'claude-code',
             nativeThreadId,
             status: 'active'
           })
@@ -4710,7 +4710,7 @@ describe('AgentSessionMessageService', () => {
         application.get('DbService').withWriteTx((tx) =>
           agentSessionContextService.reserveBranchTx(tx, {
             sessionId: SESSION_ID,
-            runtimeKind: 'pi',
+            runtimeKind: 'claude-code',
             nativeThreadId,
             status: 'active'
           })
@@ -4765,7 +4765,7 @@ describe('AgentSessionMessageService', () => {
         application.get('DbService').withWriteTx((tx) =>
           agentSessionContextService.reserveBranchTx(tx, {
             sessionId: SESSION_ID,
-            runtimeKind: 'pi',
+            runtimeKind: 'claude-code',
             nativeThreadId,
             status: 'active'
           })
@@ -4814,7 +4814,7 @@ describe('AgentSessionMessageService', () => {
         application.get('DbService').withWriteTx((tx) =>
           agentSessionContextService.reserveBranchTx(tx, {
             sessionId: SESSION_ID,
-            runtimeKind: 'pi',
+            runtimeKind: 'claude-code',
             nativeThreadId,
             status: 'active'
           })

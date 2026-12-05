@@ -884,8 +884,53 @@ class AgentSessionContextService {
     const reserved = application.get('DbService').withWriteTx((tx) => {
       const failedLatest = this.latestMessageIdForContextTx(tx, sessionId, failedContext.id)
       const sessionHead = getAgentSessionHead(tx, sessionId)
-      const selectedHead =
+      // A normal send hits a missing archive with `branchHead` as the pending
+      // assistant reply over an unbound user message. The retry (`prepareClaudeBranch`
+      // via `resolvePreTurnBranchHeadTx`) steps back to the settled pre-turn head,
+      // so the reset, reservation, and retry must all resolve the SAME settled head —
+      // otherwise the successor is reserved at the pending reply while the retry
+      // allocates a second context, and the unused handoff shadows the recovered
+      // binding on the next cold reconnect (#23519 review inv_b2632f8be1257d18).
+      // Duplicated from `resolvePreTurnBranchHeadTx` to avoid a service cycle.
+      const settleHead = (headId: string): string => {
+        const head = tx
+          .select({
+            role: messages.role,
+            status: messages.status,
+            parentId: messages.parentId
+          })
+          .from(messages)
+          .where(and(eq(messages.sessionId, sessionId), eq(messages.id, headId)))
+          .limit(1)
+          .get()
+        if (head?.role !== 'assistant' || head.status !== 'pending' || head.parentId === null) {
+          return headId
+        }
+        const parent = tx
+          .select({
+            role: messages.role,
+            parentId: messages.parentId,
+            inputContextId: messages.inputContextId,
+            nativeInputId: messages.nativeInputId,
+            pos: messages.pos
+          })
+          .from(messages)
+          .where(and(eq(messages.sessionId, sessionId), eq(messages.id, head.parentId)))
+          .limit(1)
+          .get()
+        if (
+          parent?.role !== 'user' ||
+          parent.inputContextId !== null ||
+          parent.nativeInputId !== null ||
+          parent.pos !== null
+        ) {
+          return headId
+        }
+        return parent.parentId ?? headId
+      }
+      const rawSelectedHead =
         branchHead ?? sessionHead ?? failedLatest ?? failedContext.handoffCutoffMessageId ?? undefined
+      const selectedHead = rawSelectedHead ? settleHead(rawSelectedHead) : undefined
       const current = selectedHead
         ? this.resolveBranchContextTx(tx, sessionId, selectedHead).branchContext?.row
         : undefined
@@ -911,7 +956,9 @@ class AgentSessionContextService {
           .run()
       }
       markBoundary(selectedHead)
-      const failedHead = failedLatest ?? branchHead ?? sessionHead ?? failedContext.handoffCutoffMessageId ?? undefined
+      const rawFailedHead =
+        failedLatest ?? branchHead ?? sessionHead ?? failedContext.handoffCutoffMessageId ?? undefined
+      const failedHead = rawFailedHead ? settleHead(rawFailedHead) : undefined
       if (failedHead && failedHead !== selectedHead) markBoundary(failedHead)
       if (current.id !== failedContext.id) return current
       const cutoff = selectedHead ?? null
