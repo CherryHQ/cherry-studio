@@ -169,7 +169,9 @@ const MessageErrorInfo: React.FC<{
     authentication?.providerId ??
     getMessageListItemModel(message)?.provider ??
     errorProviderId ??
-    (typeof failureProviderId === 'string' && failureProviderId ? failureProviderId : undefined)
+    (typeof failureProviderId === 'string' && failureProviderId && !failureProviderId.startsWith('runtime:')
+      ? failureProviderId
+      : undefined)
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
   // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
   // rejection; surface both numbers in the heading instead of the generic text.

@@ -313,6 +313,39 @@ required service tier.`
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/local-agents?id=codex')
   })
 
+  it('shows local-agent sign-in guidance for a persisted native authentication failure', async () => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations.set('error.diagnosis.local_agent_auth', enUS['error.diagnosis.local_agent_auth'])
+
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={{
+          name: 'Error',
+          message: 'Authentication required',
+          stack: null,
+          executionFailure: {
+            message: 'Authentication required',
+            retryable: false,
+            failure: {
+              version: 1,
+              reasonCode: 'auth',
+              source: { layer: 'runtime' },
+              context: { providerId: 'runtime:agent-1', modelId: 'runtime:agent-1' }
+            }
+          }
+        }}
+        message={{ ...message, model: undefined, status: 'error' }}
+      />
+    )
+
+    expect.soft(screen.queryByText(enUS['error.diagnosis.local_agent_auth'])).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider')
+  })
+
   it('opens Codex provider settings for an unmatched live reply', async () => {
     const user = userEvent.setup()
     const navigateErrorTarget = vi.fn()
