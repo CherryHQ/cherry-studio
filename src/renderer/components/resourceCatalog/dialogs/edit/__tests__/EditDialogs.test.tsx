@@ -2007,10 +2007,11 @@ describe('edit dialogs', () => {
     fireEvent.change(maxTokensInput, { target: { value: String(Number.MAX_SAFE_INTEGER + 1) } })
     fireEvent.blur(maxTokensInput)
 
-    expect(maxTokensInput).toHaveValue(String(Number.MAX_SAFE_INTEGER))
+    // Capped at the u32 wire maximum so the value can never deserialize-fail (#26372).
+    expect(maxTokensInput).toHaveValue(String(4294967295))
     await advanceAutosave()
     expect(updateAssistantMock).toHaveBeenCalledWith({
-      body: { settings: { maxTokens: Number.MAX_SAFE_INTEGER } }
+      body: { settings: { maxTokens: 4294967295 } }
     })
   })
 

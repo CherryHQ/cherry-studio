@@ -14,6 +14,7 @@ import type { Provider } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { getRawModelId } from '@shared/utils/model'
+import { clampOutputBudget } from '@shared/utils/outputBudget'
 import { resolveEndpointDialect } from '@shared/utils/provider'
 
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
@@ -105,7 +106,9 @@ export async function createPiGatewayModelBinding(
         input: modalities,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: resolveAgentContextWindow(model),
-        maxTokens: model.maxOutputTokens ?? 8_192,
+        // Clamp catalog values to the `u32` wire range so a stale row can
+        // never produce an HTTP 422 deserialization failure (#26372).
+        maxTokens: clampOutputBudget(model.maxOutputTokens ?? 8_192, model.maxOutputTokens) ?? 8_192,
         ...(Object.keys(compat).length > 0 ? { compat } : {})
       }
     ],
