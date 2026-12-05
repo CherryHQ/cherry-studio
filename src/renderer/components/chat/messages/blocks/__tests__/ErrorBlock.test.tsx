@@ -676,14 +676,22 @@ required service tier.`
     }
   )
 
-  it('shows the media size diagnosis and provider limits for a vLLM request rejection', () => {
-    const rejection = 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES=715827880 (717357620 bytes).'
+  it.each([
+    {
+      rejection: 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES=715827880 (717357620 bytes).',
+      hasStatus: true
+    },
+    { rejection: 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES.', hasStatus: true },
+    { rejection: 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES.', hasStatus: false }
+  ])('shows media size guidance for $rejection (has status: $hasStatus)', ({ rejection, hasStatus }) => {
     render(
       <ErrorBlock
         partId="message-1-part-0"
         error={{
           name: 'Error',
-          message: `400: ${JSON.stringify({ error: { message: rejection, code: 'bad_request' } })}`,
+          message: hasStatus
+            ? `400: ${JSON.stringify({ error: { message: rejection, code: 'bad_request' } })}`
+            : rejection,
           stack: null,
           streamStage: 'response-stream'
         }}

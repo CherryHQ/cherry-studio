@@ -287,7 +287,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     status === 413 ||
     /(?<!\bresponse\s+(?:body\s+)?)\bpayload (?:is )?too large/.test(msg) ||
     msg.includes('request entity too large') ||
-    msg.includes('request decoded media exceeds vllm_max_media_request_decode_bytes=') ||
+    /request decoded media exceeds vllm_max_media_request_decode_bytes[.=]/.test(msg) ||
     msg.includes('failed to buffer the request body: length limit exceeded')
   ) {
     return 'payload'
