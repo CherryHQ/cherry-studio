@@ -168,7 +168,7 @@ const KnowledgePageDetailSection = () => {
         onClose={() => handleRagConfigDrawerOpenChange(false)}
         title={t('knowledge.tabs.rag_config')}
         closeLabel={t('common.close')}
-        bodyClassName="px-0 py-0">
+        bodyClassName="h-full min-h-0 px-0 py-0">
         {isRagConfigDrawerOpen ? (
           <Suspense fallback={null}>
             <RagConfigPanel
@@ -185,7 +185,7 @@ const KnowledgePageDetailSection = () => {
         onClose={() => handleRecallTestDrawerOpenChange(false)}
         title={t('knowledge.tabs.recall_test')}
         closeLabel={t('common.close')}
-        bodyClassName="px-0 py-0">
+        bodyClassName="h-full min-h-0 px-0 py-0">
         {isRecallTestDrawerOpen ? (
           <Suspense fallback={null}>
             <RecallTestPanel baseId={selectedBaseId} />
