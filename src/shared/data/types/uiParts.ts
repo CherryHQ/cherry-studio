@@ -18,6 +18,7 @@
  * - data-compaction-anchor (timeline anchor for completed runtime compaction)
  * - data-agent-task-event (Claude Agent SDK task lifecycle event)
  * - data-knowledge-scope (knowledge bases available to this user turn)
+ * - data-handoff (context handoff divider on the triggering user message)
  * - data-clear (context boundary marker)
  * - data-code (code blocks)
  * - data-retry (transient model-retry/fallback status; shown live, never persisted)
@@ -99,6 +100,23 @@ export interface KnowledgeScopePartData {
   baseIds: string[]
 }
 
+/** Context handoff metadata persisted on the triggering user message when switching agents. */
+export const ContextHandoffPartDataSchema = z.strictObject({
+  mode: z.enum(['full', 'delta', 'native_reuse']),
+  fromAgentId: z.string().optional(),
+  fromAgentName: z.string(),
+  fromAgentType: z.string().optional(),
+  fromAgentEmoji: z.string().optional(),
+  fromAgentAvatarFileId: z.string().optional(),
+  toAgentId: z.string(),
+  toAgentName: z.string(),
+  toAgentType: z.string().optional(),
+  toAgentEmoji: z.string().optional(),
+  toAgentAvatarFileId: z.string().optional(),
+  deltaMessageCount: z.number().int().nonnegative().optional()
+})
+export type ContextHandoffPartData = z.infer<typeof ContextHandoffPartDataSchema>
+
 /** Context boundary marker. Hidden from both the transcript and the model. */
 export type ClearPartData = Record<string, never>
 
@@ -151,6 +169,7 @@ export type CherryDataPartTypes = {
   'agent-task-event': AgentTaskEventPartData
   'agent-session-fork': { sourceSessionId: string }
   'knowledge-scope': KnowledgeScopePartData
+  handoff: ContextHandoffPartData
   clear: ClearPartData
   code: CodePartData
   retry: RetryPartData
@@ -375,7 +394,35 @@ function schemaForPartType(type: string): z.ZodTypeAny | null {
 }
 
 const KNOWLEDGE_SCOPE_PART_TYPE = 'data-knowledge-scope'
+const CONTEXT_HANDOFF_PART_TYPE = 'data-handoff'
 const CLEAR_CONTEXT_PART_TYPE = 'data-clear'
+
+export type ContextHandoffPart = Extract<CherryMessagePart, { type: typeof CONTEXT_HANDOFF_PART_TYPE }>
+
+/** Create a validated `data-handoff` DataUIPart for a user message. */
+export function createContextHandoffPart(data: ContextHandoffPartData): ContextHandoffPart {
+  return {
+    type: CONTEXT_HANDOFF_PART_TYPE,
+    data: ContextHandoffPartDataSchema.parse(data)
+  }
+}
+
+/** Read and validate the `data-handoff` DataUIPart from a message's parts, if present. */
+export function getContextHandoffPart(parts: readonly CherryMessagePart[] | undefined): ContextHandoffPart | undefined {
+  if (!parts) return undefined
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index]
+    if (part.type !== CONTEXT_HANDOFF_PART_TYPE || !('data' in part)) continue
+    const result = ContextHandoffPartDataSchema.safeParse(part.data)
+    if (result.success) return { ...part, data: result.data }
+  }
+  return undefined
+}
+
+/** Remove all `data-handoff` parts while preserving every other part in order. */
+export function stripContextHandoffPart<T extends { type: string }>(parts: readonly T[]): T[] {
+  return parts.filter((part) => part.type !== CONTEXT_HANDOFF_PART_TYPE)
+}
 
 export type ClearContextPart = Extract<CherryMessagePart, { type: typeof CLEAR_CONTEXT_PART_TYPE }>
 

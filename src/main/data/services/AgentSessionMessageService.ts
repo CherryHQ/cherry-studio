@@ -108,7 +108,12 @@ import {
   coerceSearchRole,
   type MessageRuntimeStatsInput
 } from '@shared/data/types/message'
-import { readCherryMeta } from '@shared/data/types/uiParts'
+import {
+  type ContextHandoffPartData,
+  ContextHandoffPartDataSchema,
+  createContextHandoffPart,
+  readCherryMeta
+} from '@shared/data/types/uiParts'
 
 import { agentSessionContextService, type RootProjectionCheckpoint } from './AgentSessionContextService'
 import { AgentSessionEditError } from './AgentSessionEditError'
@@ -1499,6 +1504,52 @@ export class AgentSessionMessageService {
       .where(eq(sessionMessagesTable.id, messageId))
       .run()
     return row
+  }
+
+  /** Persist a `data-handoff` part onto an existing user message without duplicating it. */
+  attachContextHandoffPartTx(
+    tx: DbOrTx,
+    sessionId: string,
+    messageId: string,
+    handoff: ContextHandoffPartData
+  ): boolean {
+    const parsed = ContextHandoffPartDataSchema.parse(handoff)
+    this.assertActiveSession(tx, sessionId)
+    const row = this.findExistingMessageRow(tx, sessionId, messageId, true)
+    if (!row) throw DataApiErrorFactory.notFound('Message', messageId)
+    if (row.role !== 'user') throw new Error('Context handoff attachment requires a user message')
+    if (row.data.parts.some((part) => part.type === 'data-handoff')) return false
+
+    const updatedAt = Date.now()
+    const body = MessagePartBody.fromParallel(row.data.parts, row.partIds, undefined, {
+      sessionId,
+      messageId
+    }).appendIfAbsent([[newMessagePartId(), { payload: createContextHandoffPart(parsed), pos: null }]])
+    tx.update(sessionMessagesTable)
+      .set({ updatedAt })
+      .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
+      .run()
+    replaceAgentSessionMessagePartsTx(tx, { sessionId, messageId, body, timestampMs: updatedAt })
+    agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
+    return true
+  }
+
+  attachContextHandoffPart(sessionId: string, messageId: string, handoff: ContextHandoffPartData): boolean {
+    const attached = application
+      .get('DbService')
+      .withWriteTx((tx) => this.attachContextHandoffPartTx(tx, sessionId, messageId, handoff))
+    if (attached) {
+      agentSessionService.notifyReadModelChange([sessionId], 'projection')
+      notifyDataApiDataChange([
+        {
+          endpoint: '/agent-sessions/:sessionId/messages',
+          kind: 'projection',
+          routeParams: { sessionId },
+          entityIds: [messageId]
+        }
+      ])
+    }
+    return attached
   }
 
   releaseInputBindingTx(tx: DbOrTx, sessionId: string, messageId: string, contextId: string): boolean {

@@ -8,13 +8,17 @@ import {
   CherryReasoningMetaSchema,
   CherryTextMetaSchema,
   CherryToolMetaSchema,
+  ContextHandoffPartDataSchema,
   createClearContextPart,
+  createContextHandoffPart,
   type DiagnosisResult,
+  getContextHandoffPart,
   getKnowledgeBaseIdsFromParts,
   hasClearContextPart,
   isBlankUserTurn,
   KnowledgeScopePartDataSchema,
   readCherryMeta,
+  stripContextHandoffPart,
   withCherryMeta,
   withKnowledgeScopePart
 } from '../uiParts'
@@ -167,6 +171,66 @@ describe('clear context parts', () => {
     expect(hasClearContextPart([{ type: 'text', text: 'before' }, part])).toBe(true)
     expect(hasClearContextPart([{ type: 'text', text: 'before' }])).toBe(false)
     expect(hasClearContextPart(undefined)).toBe(false)
+  })
+})
+
+describe('context handoff parts', () => {
+  const sampleData = {
+    mode: 'delta' as const,
+    fromAgentId: 'agent-a',
+    fromAgentName: 'Claude Agent',
+    fromAgentType: 'claude-code',
+    fromAgentEmoji: '🧠',
+    toAgentId: 'agent-b',
+    toAgentName: 'Durable Agent',
+    toAgentType: 'pi-durable',
+    toAgentAvatarFileId: '019606a0-0000-7000-8000-00000000aa01',
+    deltaMessageCount: 3
+  }
+
+  it('validates ContextHandoffPartDataSchema strictly across modes and rejects malformed payloads', () => {
+    expect(ContextHandoffPartDataSchema.safeParse(sampleData).success).toBe(true)
+    expect(
+      ContextHandoffPartDataSchema.safeParse({
+        mode: 'full',
+        fromAgentName: 'Previous',
+        toAgentId: 'a2',
+        toAgentName: 'Next'
+      }).success
+    ).toBe(true)
+    expect(
+      ContextHandoffPartDataSchema.safeParse({
+        mode: 'native_reuse',
+        fromAgentName: 'Previous',
+        toAgentId: 'a2',
+        toAgentName: 'Next'
+      }).success
+    ).toBe(true)
+
+    expect(ContextHandoffPartDataSchema.safeParse({ ...sampleData, mode: 'unknown' }).success).toBe(false)
+    expect(ContextHandoffPartDataSchema.safeParse({ ...sampleData, deltaMessageCount: -1 }).success).toBe(false)
+    expect(ContextHandoffPartDataSchema.safeParse({ ...sampleData, deltaMessageCount: 1.5 }).success).toBe(false)
+    expect(ContextHandoffPartDataSchema.safeParse({ ...sampleData, extra: true }).success).toBe(false)
+  })
+
+  it('creates, reads, and strips data-handoff parts cleanly', () => {
+    const handoff = createContextHandoffPart(sampleData)
+    expect(handoff).toEqual({ type: 'data-handoff', data: sampleData })
+
+    const parts: CherryMessagePart[] = [
+      { type: 'text', text: 'Follow up' },
+      handoff,
+      { type: 'data-knowledge-scope', data: { baseIds: ['kb-1'] } }
+    ]
+    expect(getContextHandoffPart(parts)).toEqual(handoff)
+    expect(getContextHandoffPart([{ type: 'text', text: 'plain' }])).toBeUndefined()
+    expect(
+      getContextHandoffPart([{ type: 'data-handoff', data: { mode: 'bad' } } as unknown as CherryMessagePart])
+    ).toBeUndefined()
+    expect(stripContextHandoffPart(parts)).toEqual([
+      { type: 'text', text: 'Follow up' },
+      { type: 'data-knowledge-scope', data: { baseIds: ['kb-1'] } }
+    ])
   })
 })
 

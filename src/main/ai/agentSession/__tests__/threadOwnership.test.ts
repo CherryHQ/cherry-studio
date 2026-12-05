@@ -1,7 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { setupTestDatabase } from '@test-helpers/db'
+import { beforeEach, describe, expect, it } from 'vitest'
 
+import { application } from '@application'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { AgentSessionMessageStoredData } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { mintVerifiedStorageReclaim, type VerifiedStorageReclaim } from '@main/ai/runtime/verifiedStorageUnlink'
 
 import {
@@ -16,6 +23,7 @@ import {
   type HistoricalProvenance,
   mintVerifiedContextCheckpoint,
   type PendingHarnessContext,
+  planSessionTransitionTx,
   type ReclaimableHarnessContext,
   resolveExecutionTransition,
   type TargetAgentRuntime,
@@ -285,5 +293,175 @@ describe('agent thread ownership contracts', () => {
 
     const full: HarnessContext = active
     expect(full.id).toBe(asHarnessContextId('ctx-1'))
+  })
+})
+
+describe('planSessionTransitionTx', () => {
+  const dbh = setupTestDatabase()
+
+  beforeEach(() => {
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-plan', name: 'Work', path: '/test', type: 'user', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'sess-plan', workspaceId: 'ws-plan', name: 'Plan', orderKey: 'a0' })
+      .run()
+  })
+
+  const targetClaude: TargetAgentRuntime = {
+    kind: 'claude-code',
+    agentId: 'ag-cc',
+    agentUpdatedAt: '2026-01-01',
+    claudeConfigDir: '/tmp/claude'
+  }
+  const targetDurable: TargetAgentRuntime = {
+    kind: 'pi-durable',
+    agentId: 'ag-dur',
+    agentUpdatedAt: '2026-01-01'
+  }
+
+  it('plans empty-session create_fresh, same-backend reuse, A->B->A resume_with_delta, uncommitted retry reuse, and divergence create_fresh', () => {
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'sess-plan'))
+
+    // 1. Empty session -> create_fresh with null cutoff
+    const emptyPlan = planSessionTransitionTx(dbh.db, 'sess-plan', targetClaude)
+    expect(emptyPlan.hasVisibleHistory).toBe(false)
+    expect(emptyPlan.lastCommittedAgent).toBeNull()
+    expect(emptyPlan.plan).toMatchObject({
+      kind: 'create_fresh',
+      handoffCutoffMessageId: null,
+      supersedesPriorSessionContexts: false
+    })
+
+    // 2. Active Claude context on turn 1 -> reuse
+    const hClaude = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'sess-plan',
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: '/tmp/claude' }
+      }).id,
+      'cc-1'
+    ).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: rootId,
+      contextId: hClaude.id,
+      message: {
+        role: 'user',
+        messageSnapshot: { id: 'ag-cc', name: 'Claude' },
+        data: { parts: [{ type: 'text', text: 'hi' }] }
+      }
+    })
+    const a1 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: u1.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-cc', name: 'Claude' },
+        data: { parts: [{ type: 'text', text: 'hello' }] }
+      }
+    })
+    expect(planSessionTransitionTx(dbh.db, 'sess-plan', targetClaude, a1.id).plan).toMatchObject({
+      kind: 'reuse',
+      context: { id: asHarnessContextId(hClaude.id) }
+    })
+
+    // 3. Switch to Pi Durable while a pending turn was dispatched -> preTurnBranchHead steps back,
+    // and since Durable has no active context yet, plans create_fresh with handoffCutoffMessageId = a1.
+    const uPending = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: a1.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'new turn' }] } }
+    })
+    const aPending = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: uPending.id,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    const toDurable = planSessionTransitionTx(dbh.db, 'sess-plan', targetDurable, aPending.id)
+    expect(toDurable.preTurnBranchHead).toBe(asProductMessageId(a1.id))
+    expect(toDurable.plan).toMatchObject({
+      kind: 'create_fresh',
+      handoffCutoffMessageId: asProductMessageId(a1.id),
+      supersedesPriorSessionContexts: false
+    })
+
+    // If a pending Pi Durable context was created at a1 with deltaMessageCount === 0 and user switches back to Claude -> reuse!
+    const hDurPending = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'sess-plan',
+      runtimeKind: 'pi-durable',
+      durableStoreId: contexts.createDurableStoreTx(dbh.db, 'dur-plan.sqlite', 'bound').id,
+      handoffCutoffMessageId: a1.id,
+      handoffStatus: 'pending'
+    })
+    expect(planSessionTransitionTx(dbh.db, 'sess-plan', targetClaude, a1.id)).toMatchObject({
+      latestContext: { row: { id: hDurPending.id } },
+      plan: { kind: 'reuse', context: { id: asHarnessContextId(hClaude.id) } }
+    })
+
+    // Activate Pi Durable and settle u2 + a2 -> switching back to Claude plans resume_with_delta!
+    const hDur = contexts.activateContext(hDurPending.id, 'dur-1').activated
+    messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: a1.id,
+      contextId: hDur.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'durable q' }] } }
+    })
+    const a2 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: uPending.id,
+      contextId: hDur.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-dur', name: 'Durable' },
+        data: { parts: [{ type: 'text', text: 'durable a' }] }
+      }
+    })
+    // Ensure a2 is child of u2 on a clean chain
+    const u2Clean = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: a1.id,
+      contextId: hDur.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'durable q2' }] } }
+    })
+    const a2Clean = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: u2Clean.id,
+      contextId: hDur.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-dur', name: 'Durable' },
+        data: { parts: [{ type: 'text', text: 'durable a2' }] }
+      }
+    })
+    expect(a2).toBeDefined()
+
+    const backToClaude = planSessionTransitionTx(dbh.db, 'sess-plan', targetClaude, a2Clean.id)
+    expect(backToClaude.lastCommittedAgent).toEqual({ id: 'ag-dur', name: 'Durable' })
+    expect(backToClaude.plan).toMatchObject({
+      kind: 'resume_with_delta',
+      context: { id: asHarnessContextId(hClaude.id) },
+      lastSeenMessageId: asProductMessageId(a1.id),
+      deltaMessageCount: 2
+    })
+
+    // 4. Diverge hClaude on a sibling branch -> planSessionTransitionTx refuses delta and returns create_fresh.
+    messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: a1.id,
+      contextId: hClaude.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'sibling fork' }] } }
+    })
+    expect(planSessionTransitionTx(dbh.db, 'sess-plan', targetClaude, a2Clean.id).plan).toMatchObject({
+      kind: 'create_fresh',
+      handoffCutoffMessageId: asProductMessageId(a2Clean.id),
+      supersedesPriorSessionContexts: false
+    })
   })
 })

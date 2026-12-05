@@ -7,9 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vite
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentSessionRuntimeDriver } from '@main/ai/runtime/types'
 
@@ -280,6 +282,41 @@ describe('sweepAgentOrphans', () => {
 
       expect(failedDrivers).toEqual(['failing-runtime'])
       expect(removed).toContain('/tmp/claude.jsonl')
+    })
+
+    it('keeps all retained active backend tokens protected in the orphan keep-set until session purge', async () => {
+      await seedSessionWithToken('session-multi', 'claude-token-1')
+      const store = agentSessionContextService.createDurableStoreTx(dbh.db, 'multi.sqlite', 'bound')
+      dbh.db
+        .insert(agentSessionContextTable)
+        .values({
+          sessionId: 'session-multi',
+          runtimeKind: 'pi-durable',
+          durableStoreId: store.id,
+          nativeThreadId: 'durable-token-1',
+          status: 'active'
+        })
+        .run()
+
+      let seen: ReadonlySet<string> | undefined
+      registerDriver('claude-code', async (tokens) => {
+        seen = tokens
+        return { removed: [] }
+      })
+
+      await sweepAgentOrphans()
+      expect(seen?.has('claude-token-1')).toBe(true)
+      expect(seen?.has('durable-token-1')).toBe(true)
+
+      await dbh.db.delete(agentSessionTable)
+      expect(dbh.db.select().from(agentSessionContextTable).all()).toEqual([])
+      expect(agentSessionContextService.isDurableStoreClaimed(store.id)).toBe(false)
+      expect(agentSessionContextService.listActiveNativeThreadIds().size).toBe(0)
+      expect(seen?.has('claude-token-1')).toBe(true)
+
+      await sweepAgentOrphans()
+      expect(seen?.size).toBe(0)
+      expect(dbh.db.select().from(agentDurableStoreTable).all()).toHaveLength(1)
     })
   })
 })
