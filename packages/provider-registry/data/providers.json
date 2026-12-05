@@ -769,6 +769,34 @@
       "name": "AMD GPU Cloud"
     },
     {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "MegaBrain - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://getmegabrain.com/api/anthropic"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://getmegabrain.com/api/gateway/v1",
+          "reasoningFormat": {
+            "type": "openai-chat"
+          }
+        }
+      },
+      "id": "megabrain",
+      "metadata": {
+        "website": {
+          "apiKey": "https://getmegabrain.com/keys",
+          "docs": "https://getmegabrain.com/docs/gateway",
+          "models": "https://getmegabrain.com/models",
+          "official": "https://getmegabrain.com"
+        }
+      },
+      "name": "MegaBrain"
+    },
+    {
       "availableInEditions": ["global", "cn"],
       "defaultChatEndpoint": "openai-chat-completions",
       "description": "TokenDance - AI model provider",
@@ -3001,5 +3029,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "33afaa982cda66c7"
 }
