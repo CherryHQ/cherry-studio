@@ -153,7 +153,8 @@ export function resolveLocalAgentBrowserControl(
 export const LocalAgentLaunchSettingsSchema = LocalAgentConfigurationSchema.pick({
   executableOverride: true,
   args: true,
-  env: true
+  env: true,
+  browserControl: true
 })
 export type LocalAgentLaunchSettings = z.infer<typeof LocalAgentLaunchSettingsSchema>
 

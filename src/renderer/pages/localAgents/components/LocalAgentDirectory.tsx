@@ -1044,7 +1044,8 @@ export function LocalAgentDetails({
                     launchSettings: LocalAgentLaunchSettingsSchema.parse({
                       executableOverride: configuration.executableOverride,
                       args: configuration.args,
-                      env: configuration.env
+                      env: configuration.env,
+                      browserControl: configuration.browserControl
                     })
                   }
                 : {})
