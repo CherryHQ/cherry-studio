@@ -2673,7 +2673,7 @@ describe('AiService tool approval', () => {
         reasoning: { selectableEfforts: ['none', 'low', 'medium', 'xhigh'] }
       })
     )
-    const runProbe = async ({ reasoningEffort }: Parameters<AiService['generateText']>[0]) => {
+    const runProbe = async ({ reasoningEffort }: Parameters<typeof service.generateText>[0]) => {
       if (!preset && reasoningEffort === 'none') throw new Error('Unexpected reasoning effort none')
       expect(reasoningEffort).toBe(preset ? 'none' : 'default')
       return { text: 'ok', finishReason: 'stop' } as const

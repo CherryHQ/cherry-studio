@@ -2066,10 +2066,11 @@ describe('buildAgentParams assistant-less reasoning', () => {
   it('leaves reasoning_effort out of generic Chat Completions requests using the server default', async () => {
     const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
     const provider = makeProvider({ id: 'self-hosted', defaultChatEndpoint: endpoint })
+    const apiModelId = 'qwen3.8-27b'
     const model = makeModel({
-      id: 'self-hosted::qwen3.8-27b',
+      id: `self-hosted::${apiModelId}`,
       providerId: provider.id,
-      apiModelId: 'qwen3.8-27b',
+      apiModelId,
       capabilities: [MODEL_CAPABILITY.REASONING],
       reasoning: { selectableEfforts: ['none', 'low', 'medium', 'xhigh'] }
     })
@@ -2091,7 +2092,7 @@ describe('buildAgentParams assistant-less reasoning', () => {
         body = JSON.parse(String(init?.body))
         throw new Error('request captured')
       }
-    }).chatModel(model.apiModelId)
+    }).chatModel(apiModelId)
 
     await expect(
       sdkModel.doGenerate({
@@ -2099,7 +2100,7 @@ describe('buildAgentParams assistant-less reasoning', () => {
         providerOptions: options.providerOptions
       })
     ).rejects.toThrow('request captured')
-    expect(body).toMatchObject({ model: model.apiModelId })
+    expect(body).toMatchObject({ model: apiModelId })
     expect(body).not.toHaveProperty('reasoning_effort')
   })
 
