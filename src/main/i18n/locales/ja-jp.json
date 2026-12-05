@@ -56,6 +56,7 @@
   "agent.session.workspace_status.inaccessible": "ワークスペースパスにアクセスできません: {{path}}",
   "agent.session.workspace_status.missing": "ワークスペースパスが存在しません: {{path}}",
   "agent.session.workspace_status.not_directory": "ワークスペースパスがフォルダーではありません: {{path}}",
+  "agent.session.workspace_system_prompt_unreadable": "ワークスペースの system.md プロンプトを読み込めませんでした。通常の Markdown ファイルとして復元するか、項目をワークスペースの外に移動して既定のプロンプトを使用してください。",
   "agent.tools.to_markdown.unsupported_windows_arm64": "同梱のドキュメント変換ツールにはこのプラットフォーム向けのネイティブビルドがないため、Windows ARM64 では to_markdown を利用できません。依存関係を再インストールしても、この制限は解消されません。",
   "apiGateway.docs.description": "OpenAI・Anthropic・Gemini 互換の Cherry Studio HTTP API と、Cherry 独自のエンドポイント（モデル、ナレッジベース）",
   "apiGateway.docs.language_switcher_label": "ドキュメントの言語",

@@ -45,7 +45,9 @@ precedence hierarchy is injected.
 ## Workspace Instructions
 
 For open Agents, an explicit `system.md` selects a custom base across runtimes,
-including an empty custom base when the file is empty. The common prompt builder
+including an empty custom base when the file is empty. An unreadable entry stops
+prompt construction with recovery instructions and preserves the filesystem cause
+for diagnostics. The common prompt builder
 skips the file lookup for sealed Agents. Each driver maps the common
 `{ base, append }` result into its SDK: Claude Code uses its preset/custom base,
 Pi uses system/append overrides. Runtime-

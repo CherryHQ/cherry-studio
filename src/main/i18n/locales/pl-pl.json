@@ -56,6 +56,7 @@
   "agent.session.workspace_status.inaccessible": "Ścieżka obszaru roboczego jest niedostępna: {{path}}",
   "agent.session.workspace_status.missing": "Ścieżka obszaru roboczego nie istnieje: {{path}}",
   "agent.session.workspace_status.not_directory": "Ścieżka obszaru roboczego nie jest katalogiem: {{path}}",
+  "agent.session.workspace_system_prompt_unreadable": "Nie można odczytać promptu system.md w obszarze roboczym. Przywróć go jako zwykły plik Markdown lub przenieś ten element poza obszar roboczy, aby użyć domyślnego promptu.",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Narzędzie to_markdown nie jest obsługiwane w systemie Windows ARM64, ponieważ dołączony konwerter dokumentów nie ma natywnej kompilacji dla tej platformy. Ponowna instalacja zależności nie usunie tego ograniczenia.",
   "apiGateway.docs.description": "Zgodne z OpenAI, Anthropic i Gemini API HTTP dla Cherry Studio oraz punkty końcowe specyficzne dla Cherry (modele, bazy wiedzy)",
   "apiGateway.docs.language_switcher_label": "Język dokumentacji",
