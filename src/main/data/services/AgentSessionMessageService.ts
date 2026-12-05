@@ -1746,7 +1746,20 @@ export class AgentSessionMessageService {
       eq(sessionMessagesTable.sessionId, sessionId),
       inArray(sessionMessagesTable.id, agentSessionDescendantIds(sessionId, plan.targetInputId))
     )
-    const rows = tx.select({ id: sessionMessagesTable.id }).from(sessionMessagesTable).where(replaced).all()
+    const rows = tx
+      .select({
+        id: sessionMessagesTable.id,
+        contextId: sessionMessagesTable.contextId,
+        inputContextId: sessionMessagesTable.inputContextId
+      })
+      .from(sessionMessagesTable)
+      .where(replaced)
+      .all()
+    const truncatedContextIds = new Set<string>()
+    for (const row of rows) {
+      if (row.contextId) truncatedContextIds.add(row.contextId)
+      if (row.inputContextId) truncatedContextIds.add(row.inputContextId)
+    }
     agentSessionContextService.removeRootMessagesTx(
       tx,
       sessionId,
@@ -1759,6 +1772,7 @@ export class AgentSessionMessageService {
     tx.delete(sessionMessagesTable).where(replaced).run()
     for (const row of rows) deleteMessageProvenanceTx(tx, sessionId, row.id)
     if (rows.length) refreshImportedHistoryMessageCountTx(tx, sessionId)
+    agentSessionContextService.markNativePrefixDivergedTx(tx, sessionId, [...truncatedContextIds])
     return agentSessionContextService.markOrphanedSessionContextsReclaimableTx(tx, sessionId)
   }
 

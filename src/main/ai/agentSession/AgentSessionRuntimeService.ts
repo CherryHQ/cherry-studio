@@ -1,4 +1,3 @@
-import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { type Span, SpanStatusCode } from '@opentelemetry/api'
@@ -24,6 +23,7 @@ import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions } from '@main/ai/agentSession/fork'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
+import { resolveClaudeLoginConfigDir } from '@main/ai/runtime/claudeCode'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { serializeError } from '@main/ai/utils/serializeError'
@@ -41,7 +41,8 @@ import {
 import { t } from '@main/i18n'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { getFullChromeWindowInfos } from '@main/utils/fullChromeWindows'
-import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
+import { MessagePartBody, asMessagePartId } from '@main/utils/MessagePartBody'
+import { getShellEnv } from '@main/utils/shellEnv'
 import { AGENT_RUNTIME_BUILTIN_COMMANDS } from '@shared/ai/agentRuntimeCapabilities'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY, type AgentSessionApiRetryInfo } from '@shared/ai/agentSessionApiRetry'
 import {
@@ -1271,7 +1272,7 @@ export class AgentSessionRuntimeService extends BaseService {
     return turn
   }
 
-  getTransitionPreview(sessionId: string, branchHeadId?: string): AgentSessionTransitionPreview {
+  async getTransitionPreview(sessionId: string, branchHeadId?: string): Promise<AgentSessionTransitionPreview> {
     let session: ReturnType<typeof agentSessionService.getById>
     try {
       session = agentSessionService.getById(sessionId)
@@ -1286,7 +1287,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const head = branchHeadId ?? getAgentSessionHead(db, sessionId)
     if (!head) return { kind: 'none' }
 
-    const target = this.resolveTargetAgentRuntime(sessionId, agent, {
+    const target = await this.resolveTargetAgentRuntime(sessionId, agent, {
       sessionModel: session.model ?? null,
       headless: false
     })
@@ -1314,12 +1315,12 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
-  private resolveClaudeConfigDirForTarget(
+  private async resolveClaudeConfigDirForTarget(
     agent: AgentEntity,
     sessionModel?: string | null,
     headless = false,
     activeContextId?: string
-  ): string | null {
+  ): Promise<string | null> {
     if (activeContextId) {
       try {
         const active = childContexts.context(activeContextId)
@@ -1336,12 +1337,8 @@ export class AgentSessionRuntimeService extends BaseService {
         const { providerId } = parseUniqueModelId(uniqueModelId)
         const provider = providerService.getByProviderId(providerId)
         if (provider && isExternalCliProvider(provider)) {
-          if (process.platform === 'darwin') {
-            return process.env.HOME
-              ? path.join(process.env.HOME, '.claude')
-              : application.getPath('external.claude.config')
-          }
-          return process.env.CLAUDE_CONFIG_DIR || path.join(application.getPath('sys.home'), '.claude')
+          const loginShellEnv = await getShellEnv().catch(() => process.env)
+          return resolveClaudeLoginConfigDir(loginShellEnv)
         }
       } catch {
         // Provider lookup can fail in unit tests or for deleted providers; fall back to default Claude root.
@@ -1354,11 +1351,11 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
-  private resolveTargetAgentRuntime(
+  private async resolveTargetAgentRuntime(
     sessionId: string,
     agent: AgentEntity,
     options: { headless?: boolean; sessionModel?: string | null; activeContextId?: string } = {}
-  ): TargetAgentRuntime | undefined {
+  ): Promise<TargetAgentRuntime | undefined> {
     if (!isLiveRuntimeKind(agent.type)) return undefined
     if (agent.type === 'pi-durable') {
       return { kind: 'pi-durable', agentId: agent.id, agentUpdatedAt: agent.updatedAt }
@@ -1383,7 +1380,7 @@ export class AgentSessionRuntimeService extends BaseService {
       kind: 'claude-code',
       agentId: agent.id,
       agentUpdatedAt: agent.updatedAt,
-      claudeConfigDir: this.resolveClaudeConfigDirForTarget(
+      claudeConfigDir: await this.resolveClaudeConfigDirForTarget(
         agent,
         sessionModel,
         options.headless === true,
@@ -4597,7 +4594,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const db = application.get('DbService').getDb()
     const currentAgent = agentService.getAgent(entry.agentId)
     const target = currentAgent
-      ? this.resolveTargetAgentRuntime(entry.sessionId, currentAgent, {
+      ? await this.resolveTargetAgentRuntime(entry.sessionId, currentAgent, {
           headless: turn.headless === true,
           activeContextId: connection.contextId
         })
@@ -4627,14 +4624,21 @@ export class AgentSessionRuntimeService extends BaseService {
         preTurnHead
       )
       if (plan.kind === 'resume_with_delta') {
-        historyOptions = { afterMessageId: plan.lastSeenMessageId, maxTokens: 16_000 }
-        pendingHandoff = buildContextHandoffData(
-          'delta',
-          lastCommittedAgent,
-          latestContext,
-          currentAgent,
-          plan.deltaMessageCount
-        )
+        const connectionMatchesPlan = !connection.contextId || connection.contextId === plan.context.id
+        historyOptions = connectionMatchesPlan
+          ? { afterMessageId: plan.lastSeenMessageId, maxTokens: 16_000 }
+          : { maxTokens: 16_000 }
+        if (connectionMatchesPlan) {
+          pendingHandoff = buildContextHandoffData(
+            'delta',
+            lastCommittedAgent,
+            latestContext,
+            currentAgent,
+            plan.deltaMessageCount
+          )
+        } else {
+          pendingHandoff = buildContextHandoffData('full', lastCommittedAgent, latestContext, currentAgent)
+        }
       } else if (plan.kind === 'create_fresh' && plan.handoffCutoffMessageId !== null) {
         historyOptions = { maxTokens: 16_000 }
         pendingHandoff = buildContextHandoffData('full', lastCommittedAgent, latestContext, currentAgent)

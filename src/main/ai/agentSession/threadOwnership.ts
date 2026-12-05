@@ -240,19 +240,21 @@ export function resolvePreTurnBranchHeadTx(tx: DbOrTx, sessionId: string, branch
     .select({
       role: agentSessionMessageTable.role,
       status: agentSessionMessageTable.status,
-      parentId: agentSessionMessageTable.parentId
+      parentId: agentSessionMessageTable.parentId,
+      contextId: agentSessionMessageTable.contextId
     })
     .from(agentSessionMessageTable)
     .where(and(eq(agentSessionMessageTable.sessionId, sessionId), eq(agentSessionMessageTable.id, branchHeadId)))
     .limit(1)
     .get()
-  if (head?.role !== 'assistant' || head.status !== 'pending' || head.parentId === null) {
+  if (head?.role !== 'assistant' || head.status !== 'pending' || head.parentId === null || head.contextId !== null) {
     return branchHeadId
   }
   const parent = tx
     .select({
       role: agentSessionMessageTable.role,
       parentId: agentSessionMessageTable.parentId,
+      contextId: agentSessionMessageTable.contextId,
       inputContextId: agentSessionMessageTable.inputContextId,
       nativeInputId: agentSessionMessageTable.nativeInputId,
       pos: agentSessionMessageTable.pos
@@ -263,6 +265,7 @@ export function resolvePreTurnBranchHeadTx(tx: DbOrTx, sessionId: string, branch
     .get()
   if (
     parent?.role !== 'user' ||
+    parent.contextId !== null ||
     parent.inputContextId !== null ||
     parent.nativeInputId !== null ||
     parent.pos !== null
@@ -368,7 +371,11 @@ export function planSessionTransitionTx(
             handoffCutoffMessageId: null,
             supersedesPriorSessionContexts: false
           }
-  } else if (latestContext?.context.status === 'active' && matchesTargetRuntime(latestContext.context, target)) {
+  } else if (
+    latestContext?.context.status === 'active' &&
+    matchesTargetRuntime(latestContext.context, target) &&
+    !resolution.hasDivergedOutsideBranch
+  ) {
     plan = { [executionPlanProof]: true, kind: 'reuse', target, context: latestContext.context }
   } else if (
     activeMatch &&

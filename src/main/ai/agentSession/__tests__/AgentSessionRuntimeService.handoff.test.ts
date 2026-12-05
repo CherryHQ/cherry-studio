@@ -16,6 +16,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { providerService } from '@data/services/ProviderService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
@@ -25,6 +26,8 @@ import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManag
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import type * as ShellEnv from '@main/utils/shellEnv'
+import { getShellEnv } from '@main/utils/shellEnv'
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import type { MessageSnapshot } from '@shared/data/types/message'
@@ -33,6 +36,14 @@ import { IpcChannel } from '@shared/IpcChannel'
 import { AsyncEventQueue } from '@shared/utils/async'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
+
+vi.mock('@main/utils/shellEnv', async (importOriginal) => {
+  const actual = await importOriginal<typeof ShellEnv>()
+  return {
+    ...actual,
+    getShellEnv: vi.fn(actual.getShellEnv)
+  }
+})
 
 const dbh = setupTestDatabase()
 beforeEach(() => {
@@ -1383,7 +1394,7 @@ it('preserves warm connections on reassign, previews transitions read-only, disp
   }
 
   // 1. Empty session preview is 'none' and performs zero context mutations.
-  expect(service.getTransitionPreview('switch-session')).toEqual({ kind: 'none' })
+  await expect(service.getTransitionPreview('switch-session')).resolves.toEqual({ kind: 'none' })
   expect(dbh.db.select().from(agentSessionContextTable).all()).toHaveLength(0)
 
   // 2. First Pi turn activates H_Pi without a data-handoff part.
@@ -1399,7 +1410,7 @@ it('preserves warm connections on reassign, previews transitions read-only, disp
   await lifecycle.reassignSession('switch-session', { agentId: 'ag-cc' })
   expect(closeCount).toBe(0)
   expect(cacheDeletes).toEqual([AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('switch-session')])
-  expect(service.getTransitionPreview('switch-session')).toEqual({
+  await expect(service.getTransitionPreview('switch-session')).resolves.toEqual({
     kind: 'full',
     fromAgent: { id: 'ag-pi-1', name: 'Pi One', type: 'pi-durable', emoji: '🤖' },
     toAgent: { id: 'ag-cc', name: 'Claude Two', type: 'claude-code', emoji: '🧠' }
@@ -1407,7 +1418,7 @@ it('preserves warm connections on reassign, previews transitions read-only, disp
 
   // 4. Reassigning back before send keeps no-op preview and Pi connection alive (closeCount still 0).
   await lifecycle.reassignSession('switch-session', { agentId: 'ag-pi-1' })
-  expect(service.getTransitionPreview('switch-session')).toEqual({ kind: 'none' })
+  await expect(service.getTransitionPreview('switch-session')).resolves.toEqual({ kind: 'none' })
   expect(closeCount).toBe(0)
 
   // 5. Switch to Claude and send: closes incompatible Pi connection at cutover, injects full history, writes data-handoff(full).
@@ -1425,7 +1436,7 @@ it('preserves warm connections on reassign, previews transitions read-only, disp
 
   // 6. Switch back to Pi One: preview shows delta=2, Turn 3 reuses H_Pi and injects ONLY Claude delta (not Turn 1).
   await lifecycle.reassignSession('switch-session', { agentId: 'ag-pi-1' })
-  expect(service.getTransitionPreview('switch-session')).toEqual({
+  await expect(service.getTransitionPreview('switch-session')).resolves.toEqual({
     kind: 'delta',
     fromAgent: { id: 'ag-cc', name: 'Claude Two', type: 'claude-code', emoji: '🧠' },
     toAgent: { id: 'ag-pi-1', name: 'Pi One', type: 'pi-durable', emoji: '🤖' },
@@ -1446,7 +1457,7 @@ it('preserves warm connections on reassign, previews transitions read-only, disp
 
   // 7. Switch to another Pi Durable agent (ag-pi-2): preview is native_reuse and Turn 4 records native_reuse.
   await lifecycle.reassignSession('switch-session', { agentId: 'ag-pi-2' })
-  expect(service.getTransitionPreview('switch-session')).toEqual({
+  await expect(service.getTransitionPreview('switch-session')).resolves.toEqual({
     kind: 'native_reuse',
     fromAgent: { id: 'ag-pi-1', name: 'Pi One', type: 'pi-durable', emoji: '🤖' },
     toAgent: { id: 'ag-pi-2', name: 'Pi Three', type: 'pi-durable', emoji: '🚀' }
@@ -1690,4 +1701,114 @@ it('preserves lazy cutover on refreshSessionCommands after reassign, then cuts o
   expect(claudeConnectInputs[0]?.resumeToken).toBeUndefined()
   expect(claudeExecutedCommands).toEqual([{ name: 'clear', args: '' }])
   expect(slashResult).toMatchObject({ accepted: true, notice: { title: 'Ran /clear' } })
+})
+
+it('uses captured login-shell CLAUDE_CONFIG_DIR on Linux so preview matches Claude login admission', async () => {
+  dbh.db.insert(userProviderTable).values({ providerId: 'claude-login', name: 'Claude Login', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'claude-login::sonnet',
+      providerId: 'claude-login',
+      modelId: 'sonnet',
+      name: 'Sonnet',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values([
+      {
+        id: 'ag-cc-1',
+        type: 'claude-code',
+        name: 'Claude One',
+        instructions: '',
+        model: 'claude-login::sonnet',
+        configuration: { avatar: '🧠' },
+        orderKey: 'a0'
+      },
+      {
+        id: 'ag-cc-2',
+        type: 'claude-code',
+        name: 'Claude Two',
+        instructions: '',
+        model: 'claude-login::sonnet',
+        configuration: { avatar: '🚀' },
+        orderKey: 'a1'
+      }
+    ])
+    .run()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-linux-login', name: 'Workspace', path: '/test-linux-login', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({
+      id: 'linux-login-session',
+      agentId: 'ag-cc-2',
+      workspaceId: 'ws-linux-login',
+      name: 'Linux Login',
+      orderKey: 'a0'
+    })
+    .run()
+
+  const shellConfigDir = '/shell-env/.claude'
+  const ctx = prepareClaudeBranch('linux-login-session', shellConfigDir, 'cc-login-thread')
+  contexts.activateContext(ctx.id, 'cc-login-thread', { supersedeSession: false })
+  const user = messages.saveMessage({
+    sessionId: 'linux-login-session',
+    contextId: ctx.id,
+    message: {
+      role: 'user',
+      status: 'success',
+      messageSnapshot: { id: 'ag-cc-1', name: 'Claude One', emoji: '🧠' },
+      data: { parts: [{ type: 'text', text: 'hi' }] }
+    }
+  })
+  const reply = messages.saveMessage({
+    sessionId: 'linux-login-session',
+    parentId: user.id,
+    contextId: ctx.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      messageSnapshot: { id: 'ag-cc-1', name: 'Claude One', emoji: '🧠' },
+      data: { parts: [{ type: 'text', text: 'hello', state: 'done' }] }
+    }
+  })
+
+  const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+  const prevClaudeDir = process.env.CLAUDE_CONFIG_DIR
+  process.env.CLAUDE_CONFIG_DIR = '/electron-env/.claude'
+  vi.mocked(getShellEnv).mockResolvedValue({ CLAUDE_CONFIG_DIR: shellConfigDir })
+  const origGetByProviderId = providerService.getByProviderId.bind(providerService)
+  const providerSpy = vi.spyOn(providerService, 'getByProviderId').mockImplementation((id) =>
+    id === 'claude-login'
+      ? ({
+          id: 'claude-login',
+          name: 'Claude Login',
+          authMethods: ['external-cli']
+        } as unknown as ReturnType<typeof providerService.getByProviderId>)
+      : origGetByProviderId(id)
+  )
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+
+  onTestFinished(() => {
+    platformSpy.mockRestore()
+    providerSpy.mockRestore()
+    if (prevClaudeDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
+    else process.env.CLAUDE_CONFIG_DIR = prevClaudeDir
+    MockApplicationUtils.resetServices()
+  })
+
+  await expect(service.getTransitionPreview('linux-login-session', reply.id)).resolves.toEqual({
+    kind: 'native_reuse',
+    fromAgent: { id: 'ag-cc-1', name: 'Claude One', type: 'claude-code', emoji: '🧠' },
+    toAgent: { id: 'ag-cc-2', name: 'Claude Two', type: 'claude-code', emoji: '🚀' }
+  })
 })

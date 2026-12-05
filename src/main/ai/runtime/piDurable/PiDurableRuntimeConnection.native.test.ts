@@ -1056,6 +1056,131 @@ describe('desktop Pi Durable connection', () => {
     expect(JSON.stringify(script.calls[0].messages)).toContain('second edited question')
   })
 
+  it('edits the first turn after Pi -> Claude -> Pi switch-back into a fresh context without leaking the superseded turn', async () => {
+    sharedHosts()
+    // 1. Initial Pi Durable turn
+    const pi1 = await connect()
+    const piUser1 = message('pi turn 1')
+    setScript([assistantReply('pi answer 1')])
+    await pi1.connection.send({ message: piUser1 })
+    const piAnswer1 = await savedAnswer(pi1)
+    const hPi = contexts.context(pi1.connection.contextId!)
+    await pi1.connection.close()
+
+    // 2. Switch to Claude Code and commit Turn 2
+    const hClaude = contexts.activateContext(
+      prepareClaudeBranch(input.sessionId, '', 'cc-turn-2', piAnswer1.id).id,
+      'cc-turn-2',
+      { supersedeSession: false }
+    ).activated
+    const claudeUser2 = messages.saveMessage({
+      sessionId: input.sessionId,
+      parentId: piAnswer1.id,
+      contextId: hClaude.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'claude turn 2' }] } }
+    })
+    const claudeAnswer2 = messages.saveMessage({
+      sessionId: input.sessionId,
+      parentId: claudeUser2.id,
+      contextId: hClaude.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'claude answer 2' }] } }
+    })
+
+    // 3. Switch back to Pi Durable (omitting branchHead resolves the retained H_Pi store/thread)
+    const resumedBranch = prepareDurableBranch(input.sessionId)
+    expect(resumedBranch.id).toBe(hPi.id)
+    expect(resumedBranch.durableStoreId).toBe(hPi.durableStoreId)
+
+    input = { ...input, branchHead: claudeAnswer2.id }
+    const pi2 = await connect()
+    expect(pi2.connection.contextId).toBe(hPi.id)
+    const piUser3 = message('original pi turn 3')
+    const delta = await readSessionHistory(input.sessionId, piUser3.id, pi2.connection.contextId, false, {
+      afterMessageId: piAnswer1.id,
+      maxTokens: 16_000
+    })
+    setScript([assistantReply('pi answer 3')])
+    await pi2.connection.send({ message: piUser3, ...(delta ? { context: delta } : {}) })
+    await savedAnswer(pi2)
+
+    // 4. Edit and resend Turn 3 (the first turn back on Pi)
+    const target = {
+      messageId: piUser3.id,
+      version: messages.readEditSnapshotTx(dbh.db, input.sessionId, piUser3.id).version
+    }
+    const edited = await new AgentSessionForkOperations().edit(
+      input.sessionId,
+      target,
+      async () => {
+        for (const connection of connections) await connection.close()
+      },
+      (tx, nativeId, contextId) => {
+        const [editedUser, editedAssistant] = messages.saveMessagesTx(tx, {
+          sessionId: input.sessionId,
+          messages: [
+            { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'edited pi turn 3' }] } },
+            { role: 'assistant', status: 'pending', data: { parts: [] } }
+          ]
+        })
+        const reserved = reserveDurableBranchTx(tx, input.sessionId, editedUser.id, nativeId, contextId)
+        messages.stampMessageContextTx(tx, input.sessionId, [editedUser.id, editedAssistant.id], reserved.id)
+        return { editedUser, editedAssistant, reserved }
+      }
+    )
+
+    // Prior Pi thread is marked diverged; omitted-branchHead lookup allocates the reserved replacement store.
+    expect(contexts.context(hPi.id).projectionState?.nativePrefixDiverged).toBe(true)
+    const activeAfterEdit = prepareDurableBranch(input.sessionId)
+    expect(activeAfterEdit.id).toBe(edited.reserved.id)
+    expect(activeAfterEdit.durableStoreId).not.toBe(hPi.durableStoreId)
+    expect(activeAfterEdit.handoffCutoffMessageId).toBe(claudeAnswer2.id)
+    expect(activeAfterEdit.handoffStatus).toBe('pending')
+
+    // 5. Connect and send the replacement turn; verify model history excludes the superseded Pi turn.
+    input = { ...input, branchHead: edited.editedAssistant.id }
+    const replacement = await connect()
+    expect(replacement.connection.contextId).toBe(edited.reserved.id)
+    const history = await readSessionHistory(
+      input.sessionId,
+      edited.editedUser.id,
+      replacement.connection.contextId,
+      false,
+      { maxTokens: 16_000 }
+    )
+    setScript([assistantReply('edited pi answer 3')])
+    await replacement.connection.send({ message: edited.editedUser, ...(history ? { context: history } : {}) })
+    await done(replacement.events)
+    const complete = replacement.events.findLast((event) => event.type === 'turn-complete')!
+    if (complete.type !== 'turn-complete' || !complete.forkAnchor) throw new Error('Missing committed checkpoint')
+    messages.saveMessage({
+      sessionId: input.sessionId,
+      nativeContextId: replacement.connection.contextId,
+      nativeThreadId: replacement.handle.thread.id,
+      runtimeAnchor: complete.forkAnchor,
+      message: {
+        id: edited.editedAssistant.id,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: text(replacement.events) }] }
+      }
+    })
+
+    const submittedMessages = JSON.stringify(script.calls[0].messages)
+    expect(submittedMessages).toContain('pi turn 1')
+    expect(submittedMessages).toContain('claude turn 2')
+    expect(submittedMessages).toContain('claude answer 2')
+    expect(submittedMessages).toContain('edited pi turn 3')
+    expect(submittedMessages).not.toContain('original pi turn 3')
+    expect(submittedMessages).not.toContain('pi answer 3')
+    await replacement.connection.close()
+
+    // 6. Cold reopen omitting branchHead preserves the replacement store and thread.
+    const coldReopenBranch = prepareDurableBranch(input.sessionId)
+    expect(coldReopenBranch.id).toBe(edited.reserved.id)
+    expect(coldReopenBranch.durableStoreId).toBe(edited.reserved.durableStoreId)
+    expect(coldReopenBranch.nativeThreadId).toBe(replacement.handle.thread.id)
+  })
+
   // Prepared native forks must stay inert when close, publication, or receipt delivery fails.
   it.each(['close', 'commit', 'receipt'] as const)(
     'keeps the original durable branch after failed edit: %s',

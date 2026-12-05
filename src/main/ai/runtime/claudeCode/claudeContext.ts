@@ -46,6 +46,7 @@ export function prepareClaudeBranch(
     if (
       existing &&
       existing.status !== 'reclaimable' &&
+      !existing.projectionState?.nativePrefixDiverged &&
       existing.runtimeKind === 'claude-code' &&
       (existing.runtimeMeta?.configDir ?? null) === normalizedConfigDir
     ) {

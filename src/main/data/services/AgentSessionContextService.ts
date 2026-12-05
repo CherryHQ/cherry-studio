@@ -254,8 +254,8 @@ class AgentSessionContextService {
       }
     }
 
-    let hasDivergedOutsideBranch = false
-    if (matchingActiveRow) {
+    let hasDivergedOutsideBranch = Boolean(matchingActiveRow?.projectionState?.nativePrefixDiverged)
+    if (matchingActiveRow && !hasDivergedOutsideBranch) {
       const pathIdSet = new Set(pathRows.map((row) => row.id))
       const contextMessages = tx
         .select({ id: messages.id })
@@ -289,7 +289,7 @@ class AgentSessionContextService {
     const attachedRows = tx
       .select({ contextId: messages.contextId, inputContextId: messages.inputContextId })
       .from(messages)
-      .where(eq(messages.sessionId, sessionId))
+      .where(and(eq(messages.sessionId, sessionId), sql`json_extract(${messages.data}, '$.stagedFollowup') IS NULL`))
       .all()
     const attachedIds = new Set<string>()
     for (const row of attachedRows) {
@@ -303,6 +303,33 @@ class AgentSessionContextService {
         ctx.handoffCutoffMessageId === null &&
         !attachedIds.has(ctx.id)
     )
+  }
+
+  /**
+   * Mark non-reclaimable contexts as diverged from product history when an edit truncates committed
+   * messages out from under a retained native thread.
+   */
+  markNativePrefixDivergedTx(tx: DbOrTx, sessionId: string, contextIds: readonly string[]): void {
+    const uniqueIds = [...new Set(contextIds.filter(Boolean))]
+    if (uniqueIds.length === 0) return
+    const rows = tx
+      .select()
+      .from(contexts)
+      .where(
+        and(eq(contexts.sessionId, sessionId), inArray(contexts.id, uniqueIds), ne(contexts.status, 'reclaimable'))
+      )
+      .all()
+    const now = Date.now()
+    for (const row of rows) {
+      if (row.projectionState?.nativePrefixDiverged) continue
+      tx.update(contexts)
+        .set({
+          projectionState: { ...row.projectionState, nativePrefixDiverged: true },
+          updatedAt: now
+        })
+        .where(eq(contexts.id, row.id))
+        .run()
+    }
   }
 
   private readBranchPathRowsTx(tx: DbOrTx, sessionId: string, branchHeadId: string): BranchPathRow[] {
