@@ -192,6 +192,12 @@ export class AgentSubscriptions {
     }
   }
 
+  resume(): void {
+    for (const subscription of this.subscriptions.values()) {
+      if (subscription.phase === 'active') this.schedule(subscription)
+    }
+  }
+
   dispose(): void {
     for (const id of [...this.subscriptions.keys()]) this.close(id)
   }
@@ -241,10 +247,11 @@ export class AgentSubscriptions {
       }
       const bytes = Buffer.byteLength(JSON.stringify(params))
       const lastSeq = Number(events[events.length - 1].seq)
+      await this.send({ jsonrpc: '2.0', method: 'agent.events', params })
+      if (subscription.phase !== 'active') return
       subscription.lastSent = lastSeq
       subscription.sent.set(lastSeq, bytes)
       subscription.unackedBytes += bytes
-      await this.send({ jsonrpc: '2.0', method: 'agent.events', params })
     }
   }
 }

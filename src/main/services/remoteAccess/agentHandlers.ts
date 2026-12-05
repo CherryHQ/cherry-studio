@@ -220,7 +220,7 @@ export function registerAgentMethods(
   on('agent.content.read', async ({ sessionId, contentId, revision, offset, maxBytes }) => {
     getSession(sessionId)
     const bytes =
-      hub.journal(sessionId).pins.get(`${contentId}:${revision}`) ??
+      hub.journal(sessionId).readPin(contentId, revision) ??
       subscriptions.readContent(sessionId, contentId, revision) ??
       readPersistedContent(sessionId, contentId, revision)
     const file = !bytes?.length
@@ -345,12 +345,13 @@ export function registerAgentMethods(
           : resolveLegacyInteractionResponse(interaction.kind, rawInput, response)
       const settled = application
         .get('AgentSessionRuntimeService')
-        .respondToolApproval(params.interactionId, decision, anchorId)
-      if (!settled.ok) {
+        .respondToolApproval(params.interactionId, decision, anchorId, buildAgentSessionTopicId(params.sessionId))
+      if (!settled.ok && settled.reason !== 'undelivered') {
         return { status: 'rejected', error: { reason: 'NOT_FOUND', message: 'Interaction is no longer pending' } }
       }
-      const appliedApproval = decision.approved && settled.approved !== false
+      const appliedApproval = decision.approved && (!settled.ok || settled.approved !== false)
       journal.markInteraction(params.interactionId, appliedApproval ? 'approved' : 'denied')
+      if (!journal.liveInteraction(params.interactionId)) journal.publishSession()
       return {
         status: 'applied',
         executionId: interaction.executionId,

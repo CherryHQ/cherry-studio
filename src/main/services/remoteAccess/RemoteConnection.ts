@@ -108,7 +108,9 @@ export class RemoteConnection {
     )
     this.rpc.addMethod('connection.refresh', connectionSchemas['connection.refresh'], () => {
       const auth = this.requireAuthentication(true)
-      return authenticate(auth.deviceId)
+      const result = authenticate(auth.deviceId)
+      setImmediate(() => this.subscriptions.resume())
+      return result
     })
     this.rpc.addMethod('connection.endpoints', connectionSchemas['connection.endpoints'], async ({ domain }) => {
       this.requireCapability(domain)
@@ -238,7 +240,7 @@ export class RemoteConnection {
   }
   send(value: unknown): Promise<void> {
     const write = this.writes.then(() => {
-      this.checkAuthorization(false)
+      this.checkAuthorization(true)
       return this.channel.write(value)
     })
     // Keep the chain resolved: a rejected link would make every later send skip

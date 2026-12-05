@@ -42,8 +42,22 @@ import { describeInteraction, interactionCommandPolicy } from './interactionProj
 
 export { inputDigest } from './interactionProjection'
 
-/** Text above this many UTF-16 units travels as a content reference so records stay under the wire budget. */
+/** Text above this many UTF-16 units travels as a content reference so live event batches stay under the 16 KiB limit. */
 export const INLINE_TEXT_LIMIT = 4096
+/** Persisted history reads use agent.parts.list (62,279 B page budget), allowing larger inline text without N+1 content reads. */
+export const PERSISTED_INLINE_TEXT_LIMIT = 16_384
+export const PERSISTED_INLINE_JSON_BYTES = 32_768
+
+export interface InlineLimit {
+  maxChars: number
+  maxJsonBytes?: number
+}
+
+const DEFAULT_INLINE_LIMIT: InlineLimit = { maxChars: INLINE_TEXT_LIMIT }
+const PERSISTED_INLINE_LIMIT: InlineLimit = {
+  maxChars: PERSISTED_INLINE_TEXT_LIMIT,
+  maxJsonBytes: PERSISTED_INLINE_JSON_BYTES
+}
 
 export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
 export const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text)
@@ -51,8 +65,18 @@ export const revisionOf = (iso: string): string => String(Date.parse(iso))
 
 export type PartContent = { text: string } | { ref: ContentRef }
 
-export function contentOf(contentId: string, revision: string, text: string, mediaType = 'text/plain'): PartContent {
-  if (text.length <= INLINE_TEXT_LIMIT) return { text }
+export function contentOf(
+  contentId: string,
+  revision: string,
+  text: string,
+  mediaType = 'text/plain',
+  inlineLimit: InlineLimit = DEFAULT_INLINE_LIMIT
+): PartContent {
+  const fitsChars = text.length <= inlineLimit.maxChars
+  const fitsBytes =
+    inlineLimit.maxJsonBytes === undefined ||
+    Buffer.byteLength(JSON.stringify(text), 'utf8') <= inlineLimit.maxJsonBytes
+  if (fitsChars && fitsBytes) return { text }
   const bytes = utf8(text)
   return {
     ref: { contentId, revision, byteLength: String(bytes.length), mediaType, sha256: sha256(bytes) }
@@ -135,25 +159,42 @@ export function getSession(sessionId: string): AgentSessionEntity {
 
 export type ProjectedPart = { part: AgentPart; text: string }
 
-function dataPart(partId: string, revision: string, name: string, value: unknown): ProjectedPart {
+function dataPart(
+  partId: string,
+  revision: string,
+  name: string,
+  value: unknown,
+  inlineLimit: InlineLimit = DEFAULT_INLINE_LIMIT
+): ProjectedPart {
   const text = JSON.stringify(value)
-  return { part: { partId, revision, kind: 'data', name, content: contentOf(partId, revision, text) }, text }
+  return {
+    part: {
+      partId,
+      revision,
+      kind: 'data',
+      name,
+      content: contentOf(partId, revision, text, 'text/plain', inlineLimit)
+    },
+    text
+  }
 }
 
 /** Persisted parts get index-based IDs; live parts use stream IDs and are tombstoned once history commits. */
 export function projectPersistedParts(message: AgentSessionMessageEntity): ProjectedPart[] {
   return projectMessageParts(
     { id: message.id, parts: message.data.parts ?? [], modelId: message.modelId },
-    revisionOf(message.updatedAt)
+    revisionOf(message.updatedAt),
+    PERSISTED_INLINE_LIMIT
   )
 }
 
 export function projectMessageParts(
   message: { id: string; parts: CherryMessagePart[]; modelId?: string | null },
-  revision: string
+  revision: string,
+  inlineLimit: InlineLimit = DEFAULT_INLINE_LIMIT
 ): ProjectedPart[] {
   return message.parts.flatMap((part, index) =>
-    projectMessagePart(part, `${message.id}:${index}`, revision, message.modelId)
+    projectMessagePart(part, `${message.id}:${index}`, revision, message.modelId, inlineLimit)
   )
 }
 
@@ -161,7 +202,8 @@ export function projectMessagePart(
   part: CherryMessagePart,
   partId: string,
   revision: string,
-  modelId?: string | null
+  modelId?: string | null,
+  inlineLimit: InlineLimit = DEFAULT_INLINE_LIMIT
 ): ProjectedPart[] {
   const projected: ProjectedPart[] = []
   if (part.type === 'text' || part.type === 'reasoning') {
@@ -170,7 +212,7 @@ export function projectMessagePart(
         partId,
         revision,
         kind: part.type,
-        content: contentOf(partId, revision, part.text),
+        content: contentOf(partId, revision, part.text, 'text/plain', inlineLimit),
         state: 'completed'
       },
       text: part.text
@@ -184,13 +226,19 @@ export function projectMessagePart(
         kind: 'tool-input',
         toolName: getToolName(part),
         toolCallId: part.toolCallId,
-        content: contentOf(`${partId}:in`, revision, input),
+        content: contentOf(`${partId}:in`, revision, input, 'text/plain', inlineLimit),
         state: 'completed'
       },
       text: input
     })
-    if (part.state === 'output-available' || part.state === 'output-error') {
-      const output = JSON.stringify(part.state === 'output-error' ? part.errorText : (part.output ?? null))
+    if (part.state === 'output-available' || part.state === 'output-error' || part.state === 'output-denied') {
+      const output = JSON.stringify(
+        part.state === 'output-available'
+          ? (part.output ?? null)
+          : part.state === 'output-error'
+            ? part.errorText
+            : part.approval?.reason?.trim() || 'denied'
+      )
       projected.push({
         part: {
           partId: `${partId}:out`,
@@ -198,8 +246,8 @@ export function projectMessagePart(
           kind: 'tool-output',
           toolName: getToolName(part),
           toolCallId: part.toolCallId,
-          content: contentOf(`${partId}:out`, revision, output),
-          state: part.state === 'output-error' ? 'failed' : 'completed'
+          content: contentOf(`${partId}:out`, revision, output, 'text/plain', inlineLimit),
+          state: part.state === 'output-available' ? 'completed' : 'failed'
         },
         text: output
       })
@@ -207,7 +255,13 @@ export function projectMessagePart(
   } else if (part.type === 'data-error') {
     const failure = toExecutionFailure(part.data as SerializedError, modelId ?? undefined)
     projected.push(
-      dataPart(partId, revision, 'data-error', { data: { message: failure.message, executionFailure: failure } })
+      dataPart(
+        partId,
+        revision,
+        'data-error',
+        { data: { message: failure.message, executionFailure: failure } },
+        inlineLimit
+      )
     )
   } else if (part.type === 'file') {
     const metadata = readCherryMeta(part)?.remoteAttachment
@@ -229,10 +283,12 @@ export function projectMessagePart(
         }
       })
     } else
-      projected.push(dataPart(partId, revision, 'file', { mediaType: part.mediaType, filename: part.filename ?? null }))
+      projected.push(
+        dataPart(partId, revision, 'file', { mediaType: part.mediaType, filename: part.filename ?? null }, inlineLimit)
+      )
   } else if (part.type !== 'step-start') {
     const { type, ...rest } = part as { type: string }
-    projected.push(dataPart(partId, revision, type, rest))
+    projected.push(dataPart(partId, revision, type, rest, inlineLimit))
   }
   return projected
 }

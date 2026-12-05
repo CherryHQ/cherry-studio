@@ -1412,6 +1412,9 @@ export class AiStreamManager extends BaseService {
         exec.finalMessage = withResolvedApprovals(exec.finalMessage, exec)
         this.projections.get(topicId)?.accumulate(exec.modelId, exec.attemptId, exec.finalMessage)
       }
+      for (const listener of stream.listeners.values()) {
+        if (listener.isAlive()) listener.onApprovalResolved?.(approvalId, toolCallId, approved)
+      }
       if (pendingApprovals.size === 0) pendingApprovalFlipped = true
     }
     if (pendingApprovalFlipped && isLiveStatus(stream.status)) stream.lifecycle.onApprovalPendingChanged(stream)

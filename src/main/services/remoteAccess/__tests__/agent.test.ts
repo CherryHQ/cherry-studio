@@ -1800,7 +1800,8 @@ describe('remote agent access', () => {
     expect(fake.runtime.respondToolApproval).toHaveBeenCalledWith(
       'question',
       { approved: true, updatedInput: { ...input, answers: params.response.answers } },
-      anchor
+      anchor,
+      `agent-session:${sessionId}`
     )
     expect(await call('agent.interactions.respond', params)).toEqual(receipt)
     expect(fake.runtime.respondToolApproval).toHaveBeenCalledTimes(1)
@@ -1906,7 +1907,8 @@ describe('remote agent access', () => {
     expect(fake.runtime.respondToolApproval).toHaveBeenCalledWith(
       'read-approval',
       { approved: false, reason: '请勿读取', reasonSource: 'user' },
-      anchor
+      anchor,
+      `agent-session:${sessionId}`
     )
   })
 
@@ -1975,7 +1977,8 @@ describe('remote agent access', () => {
     expect(fake.runtime.respondToolApproval).toHaveBeenCalledExactlyOnceWith(
       'permissions',
       { approved: true, updatedInput: { localPermissionOption: 'session-only' } },
-      anchor
+      anchor,
+      `agent-session:${sessionId}`
     )
   })
 
@@ -2009,7 +2012,8 @@ describe('remote agent access', () => {
     expect(fake.runtime.respondToolApproval).toHaveBeenCalledExactlyOnceWith(
       'native-question',
       { approved: true, updatedInput: { ...input, answers, action: 'submit', selections: [{ selected: ['src'] }] } },
-      anchor
+      anchor,
+      `agent-session:${sessionId}`
     )
   })
 
@@ -2079,7 +2083,8 @@ describe('remote agent access', () => {
       expect(fake.runtime.respondToolApproval).toHaveBeenCalledExactlyOnceWith(
         approval.id,
         { approved: false, reason: 'Too much output', reasonSource: 'user' },
-        anchor
+        anchor,
+        `agent-session:${sessionId}`
       )
     }
   )
@@ -2155,6 +2160,7 @@ describe('remote agent access', () => {
       state.parts = new Proxy<typeof state.parts>(state.parts, guard)
       row.partIds = new Proxy([...Array.from({ length: siblings }, (_, i) => `sibling-${i}`), active], { get: visited })
       sink.part({ type: 'part-append', partId: 'tail', text: '世界' })
+      await settleDeltas()
       expect(journal.projection.parts[active]).toMatchObject({ content: { text: '世界' } })
     }
   )
@@ -2626,7 +2632,12 @@ describe('remote agent access', () => {
       decision: 'approve'
     })
     expect(respond.status).toBe('applied')
-    expect(fake.runtime.respondToolApproval).toHaveBeenCalledWith('approval-1', { approved: true }, assistantId)
+    expect(fake.runtime.respondToolApproval).toHaveBeenCalledWith(
+      'approval-1',
+      { approved: true },
+      assistantId,
+      `agent-session:${sessionId}`
+    )
     emit({ type: 'tool-output-available', toolCallId: 'call-1', output: 'x'.repeat(5000) }, assistantId)
     projection = await drain(projection)
     expect(projection.interactions['approval-1'].status).toBe('approved')
