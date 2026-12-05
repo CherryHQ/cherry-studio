@@ -3327,6 +3327,75 @@ describe('ChatComposer', () => {
     })
   })
 
+  it('keeps draftTokens paired with the text when the surface syncs a knowledge chip itself', () => {
+    // A quote chip lives only in the editor until the next rebuild. When a knowledge base is
+    // picked, the managed sync prepends its chip and reports the new text without an
+    // onTokensChange report. The restore seed must follow that same serialization, otherwise a
+    // later rebuild restores the knowledge prompt sentence as visible prose (#26416).
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    expect(mocks.surfaceProps?.draftTokens).toBeUndefined()
+
+    const quoteToken = {
+      id: 'quote-1',
+      kind: 'quote',
+      label: 'Quote',
+      promptText: 'quoted text',
+      index: 0,
+      textOffset: 0
+    } as ComposerSerializedToken
+    mocks.getDraft.mockReturnValue({ text: 'quoted text', tokens: [quoteToken] })
+    act(() => {
+      mocks.surfaceProps?.onTokensChange([quoteToken])
+    })
+    expect(mocks.surfaceProps?.draftTokens).toEqual([quoteToken])
+
+    const knowledgePrompt = 'The user attached knowledge base "Base 1" (id: base-1).'
+    const knowledgeToken = {
+      id: 'knowledge:base-1',
+      kind: 'knowledge',
+      label: 'Base 1',
+      promptText: knowledgePrompt,
+      index: 0,
+      textOffset: 0
+    } as ComposerSerializedToken
+    const movedQuoteToken = {
+      ...quoteToken,
+      index: 1,
+      textOffset: `${knowledgePrompt} `.length
+    }
+    const mixedText = `${knowledgePrompt} quoted text`
+    mocks.getDraft.mockReturnValue({ text: mixedText, tokens: [knowledgeToken, movedQuoteToken] })
+    act(() => {
+      mocks.surfaceProps?.onTextChange(mixedText)
+    })
+
+    expect(mocks.surfaceProps?.text).toBe(mixedText)
+    expect(mocks.surfaceProps?.draftTokens).toEqual([knowledgeToken, movedQuoteToken])
+  })
+
+  it('leaves draftTokens alone when the reported text is not the surface draft', () => {
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    mocks.getDraft.mockReturnValue({
+      text: 'other text',
+      tokens: [
+        {
+          id: 'knowledge:base-1',
+          kind: 'knowledge',
+          label: 'Base 1',
+          index: 0,
+          textOffset: 0
+        } as ComposerSerializedToken
+      ]
+    })
+
+    act(() => {
+      mocks.surfaceProps?.onTextChange('typed in the fallback')
+    })
+
+    expect(mocks.surfaceProps?.text).toBe('typed in the fallback')
+    expect(mocks.surfaceProps?.draftTokens).toBeUndefined()
+  })
+
   it('persists the live draft snapshot when the chat composer unmounts', () => {
     const knowledgePrompt = 'The user attached knowledge base "Base 1" (id: base-1).'
     const liveDraft = {

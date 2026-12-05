@@ -240,6 +240,14 @@ export function serializeComposerDocument(source: ComposerSerializableSource): C
   return { text, tokens }
 }
 
+/** Whether two serialized token lists restore the same chips at the same places of the text. */
+export function areComposerSerializedTokensEqual(
+  left: readonly ComposerSerializedToken[],
+  right: readonly ComposerSerializedToken[]
+): boolean {
+  return left.length === right.length && JSON.stringify(left) === JSON.stringify(right)
+}
+
 /**
  * Drops the tokens a persistence layer cannot carry, taking the prompt text each one contributed with
  * it. `serializeComposerDocument` folds `promptText` into the draft text, so filtering the token alone
