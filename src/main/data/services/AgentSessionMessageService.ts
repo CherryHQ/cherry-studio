@@ -68,6 +68,7 @@ import {
 import { AgentSessionCostSnapshotSchema, type AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import {
   AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES,
+  hasPreAdmissionFailureProof,
   isDeliveryErrorRetryable,
   type AgentSessionDeliveryEnvelope,
   type AgentSessionDeliveryError,
@@ -4258,8 +4259,10 @@ export class AgentSessionMessageService {
       if (request.deliveryStatus !== 'failed') return null
       if (!isDeliveryErrorRetryable(request.delivery.error?.code)) return null
       // A failure recorded after admission (already executed, reply linked, or
-      // caller gone) must not run the input twice.
-      if (request.delivery.admittedBeforeFailure) return null
+      // caller gone) must not run the input twice. Legacy rows without
+      // provenance only requeue when their error code proves the failure
+      // predates admission.
+      if (!hasPreAdmissionFailureProof(request.delivery)) return null
       if (request.delivery.retriedAsRequestId) return null
       const [stamped] = tx
         .update(sessionMessagesTable)
