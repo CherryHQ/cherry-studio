@@ -109,6 +109,17 @@ export async function readChunk(
   }
 }
 
+/** The whole lines within the last `maxBytes` of a UTF-8 text file, oldest first, without the trailing empty line. */
+export async function readTailLines(path: AbsoluteFilePath, maxBytes: number): Promise<string[]> {
+  const { size } = await fsStat(path)
+  // One byte before the window tells whether its first line starts exactly at the edge.
+  const start = Math.max(0, size - maxBytes - 1)
+  const lines = new TextDecoder().decode(await readChunk(path, start, size - start)).split('\n')
+  if (start > 0) lines.shift()
+  if (lines.at(-1) === '') lines.pop()
+  return lines
+}
+
 /** Returns true iff the path exists and is readable by the current process. */
 export async function exists(path: AbsoluteFilePath): Promise<boolean> {
   try {
