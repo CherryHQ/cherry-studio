@@ -1436,6 +1436,7 @@ describe('local protocol processes', () => {
     'uses the bound gateway model in Codex with resume token %s',
     async (resume) => {
       const model = 'openai:gpt-6-luna'
+      const modelProvider = 'cherry-studio'
       const dispose = vi.fn(async () => {})
       const resolveLaunch = codexLaunch.resolveCodexLaunch
       const launch = vi.spyOn(codexLaunch, 'resolveCodexLaunch').mockImplementationOnce(async (...args) => ({
@@ -1449,7 +1450,9 @@ describe('local protocol processes', () => {
 
         const method = resume ? 'thread/resume' : 'thread/start'
         const wire = await readWire()
-        expect(wire).toContainEqual(expect.objectContaining({ method, params: expect.objectContaining({ model }) }))
+        expect(wire).toContainEqual(
+          expect.objectContaining({ method, params: expect.objectContaining({ model, modelProvider }) })
+        )
         expect(connection.localSessionInfo.activeModel?.id).toBe(model)
 
         await closeAndDrain()
@@ -1459,6 +1462,69 @@ describe('local protocol processes', () => {
       }
     }
   )
+
+  it('rejects resuming a native Codex thread with a gateway provider so the caller rebuilds with history', async () => {
+    const model = 'openai:gpt-6-luna'
+    const modelProvider = 'cherry-studio'
+    const dispose = vi.fn(async () => {})
+    const resolveLaunch = codexLaunch.resolveCodexLaunch
+    const launch = vi.spyOn(codexLaunch, 'resolveCodexLaunch').mockImplementation(async (...args) => ({
+      ...(await resolveLaunch(...args)),
+      modelBinding: { model, args: [], env: {}, files: {}, dispose }
+    }))
+
+    try {
+      const { connection } = create('codex', 'codex-provider-mismatch', 'gpt-6-luna')
+      await expect(connection.start(cwd, 'native-session')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+      const wire = await readWire()
+      expect(wire).toContainEqual(
+        expect.objectContaining({
+          method: 'thread/resume',
+          params: expect.objectContaining({ model, modelProvider, threadId: 'native-session' })
+        })
+      )
+      expect(wire.some(({ method }) => method === 'thread/start')).toBe(false)
+      expect(dispose).toHaveBeenCalledTimes(1)
+    } finally {
+      launch.mockRestore()
+    }
+  })
+
+  it('starts a fresh Codex thread with the gateway provider when prewarm resume mismatches', async () => {
+    const model = 'openai:gpt-6-luna'
+    const modelProvider = 'cherry-studio'
+    const dispose = vi.fn(async () => {})
+    const resolveLaunch = codexLaunch.resolveCodexLaunch
+    const launch = vi.spyOn(codexLaunch, 'resolveCodexLaunch').mockImplementationOnce(async (...args) => ({
+      ...(await resolveLaunch(...args)),
+      modelBinding: { model, args: [], env: {}, files: {}, dispose }
+    }))
+
+    try {
+      const { connection, closeAndDrain } = create('codex', 'codex-provider-mismatch')
+      await connection.start(cwd, { kind: 'empty-prewarm', threadId: 'stale-prewarm-thread' })
+
+      const wire = await readWire()
+      expect(wire).toContainEqual(
+        expect.objectContaining({
+          method: 'thread/resume',
+          params: expect.objectContaining({ model, modelProvider, threadId: 'stale-prewarm-thread' })
+        })
+      )
+      expect(wire).toContainEqual(
+        expect.objectContaining({
+          method: 'thread/start',
+          params: expect.objectContaining({ model, modelProvider })
+        })
+      )
+      expect(connection.localSessionInfo.activeModel?.id).toBe(model)
+
+      await closeAndDrain()
+      expect(dispose).toHaveBeenCalledTimes(1)
+    } finally {
+      launch.mockRestore()
+    }
+  })
 
   it('sends the advertised ACP model ID for a provider-configured model', async () => {
     const { connection, text, closeAndDrain } = create(
