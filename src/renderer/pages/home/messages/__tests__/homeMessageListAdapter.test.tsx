@@ -715,6 +715,38 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     }
   )
 
+  it.each([
+    ['length', 'Partial translation', true],
+    ['length', '', false],
+    [undefined, 'Partial translation', false]
+  ])('handles a translation failure with finish reason %s and output %j', async (finishReason, partial, keepText) => {
+    const sourcePart: CherryMessagePart = { type: 'text', text: 'Original reply' }
+    let value: MessageListProviderValue | undefined
+    vi.mocked(translateText).mockImplementationOnce(async (_text, _language, onResponse) => {
+      if (partial) onResponse?.(partial, false)
+      throw Object.assign(new Error('Translation failed'), { finishReason })
+    })
+
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        partsByMessageId={{ 'message-1': [sourcePart] }}
+        onValue={(nextValue) => (value = nextValue)}
+      />
+    )
+
+    await act(async () => {
+      await value?.actions.translateMessage?.('message-1', { langCode: 'en-us' } as TranslateLanguage, 'Original reply')
+    })
+
+    const expected = keepText
+      ? [sourcePart, { type: 'data-translation', data: { content: partial, targetLanguage: 'en-us' } }]
+      : [sourcePart]
+    expect(chatWriteMock.editMessage).toHaveBeenLastCalledWith('message-1', expected)
+    expect(toast.error).toHaveBeenCalledWith('translate.error.failed: Error: Translation failed')
+    expect(value?.state.isMessageTranslating?.('message-1')).toBe(false)
+  })
+
   it('reports a failure without writing when the edited code block cannot be located', async () => {
     const textPart = {
       type: 'text',
