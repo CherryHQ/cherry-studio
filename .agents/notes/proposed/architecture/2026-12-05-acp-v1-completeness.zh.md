@@ -9,8 +9,8 @@ Status: proposed
 Cherry Studio 的 [ACP v1 运行时适配器](../../implemented/architecture/2026-11-09-agent-runtime-acp-v1.md)及其桌面宿主（`AcpConnection`、`AcpManagement`、共享 schema 与渲染组件）目前固定依赖 `@agentclientprotocol/sdk@2.4.0`。将稳定版 SDK 升级至 `2.12.1`（对应 ACP v1.35）会引入一批 ACP 栈尚未声明、协商、路由或渲染的协议能力与消息变体；同时，代码审查也暴露出现有实现存在未接入既有稳定能力与多项跨层正确性缺陷：
 
 1. **SDK 版本滞后与既有稳定接口未接线**：`packages/agent-runtime-acp` 与 `packages/agent-runtime-pi-acp` 仍锁定 `2.4.0`。虽然稳定版 SDK `2.4.0` 已导出 `logout`、`elicitation/complete`、认证终端元数据、`additionalDirectories`、`compaction_summary_chunk` 与 `model_config` 等方法/类型，但升级至 `2.12.1` 后才在稳定默认入口新增提供 `systemPrompt`、`plan_update`/`plan_removed`、`subagent_update`/`session_message`/`session_message_chunk` 与 `ToolCallContent.session`（并通过通用字符串类别分支兼容 `speed`）。
-2. **`Projection` 数据丢失与重复块垃圾**：`packages/agent-runtime-acp/src/projection.ts` 中的 `Projection` 使用浅对象展开（`{ ...prev, ...update }`）合并 `tool_call_update`，导致 `null`/`undefined` 字段覆盖既有值；在每次更新时重复发送冗余的 `tool-input-available` chunk；并在 `filePart` 中丢弃 `resource` 与 `resource_link` 内容块。
-3. **`AcpConnection` 状态、文件系统、用量、会话信息与拒答缺陷**：`src/main/ai/runtime/acp/AcpConnection.ts` 仅在本地策略评估时使用 `session/request_permission` 的 `params.toolCall`，未将其合并回 `this.toolInputs` 与时间线；在交互模式 `fs/read_text_file` 中跳过基于 `cwd` 的路径解析、缺少 `line <= 0` 校验，且在 `fs/write_text_file` 中直接写入原始 `params.path` 而未解析 `cwd` 或创建父目录；在投影工具结果时于存在 `rawOutput` 时丢失 `content`/`diff`；在 `usage_update` 上输出静态 `revision: model` 且模型变更时不使旧读数失效；忽略 `session_info_update` 的 `title: null` 清除语义与 `updatedAt`；并在交互模式下将 `stopReason: 'refusal'` 在下游静默视为正常 `success` 轮次。
+2. **`Projection` 数据丢失与重复块垃圾**：`packages/agent-runtime-acp/src/projection.ts` 中的 `Projection` 使用浅对象展开（`{ ...prev, ...update }`）合并 `tool_call_update`，导致 `null`/`undefined` 字段覆盖既有值；在每次更新时重复发送冗余的 `tool-input-available` chunk；在 `filePart` 中丢弃 `resource` 与 `resource_link` 内容块；且需验证 `Projection` 在收到 `compaction_summary_chunk` 与 `compaction_update` 时保留相关元数据。
+3. **`AcpConnection` 状态、文件系统、用量、会话信息与拒答缺陷**：`src/main/ai/runtime/acp/AcpConnection.ts` 仅在本地策略评估时使用 `session/request_permission` 的 `params.toolCall`，未将其合并回 `this.toolInputs` 与时间线；在已合入主干的工作区路径解析（`#26387`）与读取字节上限（`#26390`）之外，`fs/read_text_file` 仍缺少 `line <= 0` 校验，且 `fs/write_text_file` 写入前未创建父目录；在投影工具结果时于存在 `rawOutput` 时丢失 `content`/`diff`；在 `usage_update` 上输出静态 `revision: model` 且模型变更时不使旧读数失效；忽略 `session_info_update` 的 `title: null` 清除语义与 `updatedAt`；并在交互模式下将 `stopReason: 'refusal'` 在下游静默视为正常 `success` 轮次。
 4. **缺少请求级取消信号透传**：`packages/agent-runtime-acp/src/client.ts` 未将 `AbortSignal` 传入 `agent.request(...)`，导致中止请求无法在底层发出出站 `$/cancel_request`。
 5. **认证、elicitation、压缩与会话配置遗漏**：`initialize` 缺少可配置的 `authCapabilities`（且在 Cherry UI 尚未实现终端拉起时不应默认声明 `auth.terminal: true`），`logout()` 未暴露；`acpAuthMethods` 丢弃了 `AuthMethodTerminal` 的 `description`/`args`/`env`；未处理 `elicitation/complete`，且活跃对话期间禁止会话级 URL elicitation；`compaction_summary_chunk` 被直接丢弃；`systemPrompt` 与 `additionalDirectories` 缺少端到端校验、变量解析与透传；`speed` 与 `model_config` 类别未被识别；且 `readModels` 缺少当前激活模型推理档位附加行为的显式验证。
 6. **计划与子智能体缺口**：未声明 `clientCapabilities.plan` 与 `clientCapabilities.subagents`；`AcpConnection` 仅维护单个 `planPart`/`planId` 并忽略 `plan_update`/`plan_removed`；`runtime.ts` 将子会话通知当作未归属会话报错丢弃；且 `AcpTool.tsx` 对 `ToolCallContent` `type: "session"` 回退渲染原始 JSON。
@@ -35,10 +35,9 @@ Cherry Studio 的 [ACP v1 运行时适配器](../../implemented/architecture/202
 ### (c) AcpConnection 协议与宿主回调修复
 
 - **将权限请求 `params.toolCall` 按接收顺序合并到已跟踪状态与时间线**：在 `AcpConnection.hostCallbacks().permission` 中，于收到请求时将 `params.toolCall`（忽略 `null`/`undefined` 字段）一次性非破坏性地合并到 `this.toolInputs.get(id)`，关联/解绑引用的终端，更新 `this.toolInputs`，并在审批返回时不回写覆盖审批期间到达的新通知；同时在提示轮次完成后为尚未终结的工具保留原始时间线槽位以接收晚到的终态完成更新。
-- **文件系统 `cwd` 解析、写入前创建父目录与 `line <= 0` 防护**：
-  - 在交互模式与无头模式的 `readTextFile` 和 `writeTextFile` 处理器中，均通过 `path.resolve(cwd, params.path)` 基于会话 `cwd` 解析路径，并继续保留无头模式下的工作区边界校验。
-  - 在 `readTextFile` 中，当 `params.line != null && params.line <= 0` 时直接返回 `acpHostError.invalidRequest(...)`，避免算出负数切片偏移或错位 `limit`。
-  - 在 `writeTextFile` 中，向解析后的 `writePath` 写入，并在调用 `fs.writeFile` 前先执行 `await fs.mkdir(path.dirname(writePath), { recursive: true })`。
+- **文件系统 `line <= 0` 防护与写入前创建父目录**：
+  - 在保留主干既有的基于 `cwd` 路径解析（`#26387`）与读取字节限制（`#26390`）的前提下，在 `readTextFile` 中遇到 `params.line != null && params.line <= 0` 时直接返回 `acpHostError.invalidRequest(...)`，避免算出负数切片偏移或错位 `limit`。
+  - 在 `writeTextFile` 中调用 `fs.writeFile` 前先执行 `await fs.mkdir(path.dirname(targetPath), { recursive: true })`。
 - **在存在 `rawOutput` 时保留 `content`/`diff`**：在 `AcpConnection.publishTool`、`Projection` 与 `LocalAcpTool` 中，当两者同时存在时同时保留 `content`（包括 `diff`、`content`、`terminal` 项及 `diffPaths`）与 `rawOutput`，使 `AcpTool.tsx` 能在展示 `rawOutput` 的同时继续渲染文件差异和富内容块。
 - **`usage_update` 单调修订号并在模型变更或后置发现时失效**：将 `AcpConnection.liveEvents.usage` 中的静态 `revision: model` 替换为绑定已确认用量所属模型身份的单调递增修订计数；每次接纳新的 `usage_update` 时递增计数，并在模型发现或切换产生不同激活模型时使旧读数失效直至新模型收到新的用量更新。
 - **`session_info_update` 的 `title: null` 清除与 `updatedAt`**：更新 `desktopUpdates.ts`（`AcpDesktopEvents`）、`AcpConnection.ts`、`AgentSessionService.ts` 与 `AgentSessionRuntimeService.ts`，使 `session_info_update` 既处理非空字符串标题，也通过受控清除流程响应 `title: null`（清除智能体生成的会话标题，而不是忽略 `null`），并将 `updatedAt` 推进至会话元数据。
@@ -58,7 +57,7 @@ Cherry Studio 的 [ACP v1 运行时适配器](../../implemented/architecture/202
 
 - **`elicitation/complete` 通知**：在 `client.ts` 注册 `methods.client.elicitation.complete` 通知处理，并通过 `runtime.ts` 与 `desktopUpdates.ts` 转发至 `AcpConnection`，以便服务端通知完成时正确结束/清理挂起的 URL elicitation 等待器。
 - **活跃聊天中的会话级 URL elicitation**：放宽 `client.ts`、`runtime.ts` 与 `AcpConnection.ts` 对 `CreateElicitationRequest.isUrl(params)` 的限制，当 `sessionId` 指向活跃交互会话且宿主提供了 URL 确认回调时允许会话级 URL elicitation（绑定会话/请求的 `AbortSignal`）；若未配置回调或处于无头（`headless`）模式，则以 `RequestError.invalidParams` / `acpHostError.invalidRequest` 拒绝。
-- **`compaction_summary_chunk` 累积与转发**：在 `desktopUpdates.ts`（覆盖首条即 `completed` 的 upsert 更新以及并发压缩下前项已完成、后续被取消时的摘要保留）与 `Projection` 中按压缩 ID 累积 `compaction_summary_chunk` 内容而非直接丢弃，并在压缩完成或通知更新时随 `compaction_update` / `compaction-complete` 一并转发至 `AcpConnection`（含空闲时独立 `/compact` 的锚点持久化落点）与 `Projection`。
+- **`compaction_summary_chunk` 对齐与复用**：上游主干（`#26309`）已在 `desktopUpdates.ts`、`AcpConnection.ts`、`compaction.ts` 与 `AgentSessionRuntimeService.ts` 中实现桌面端 `compaction_summary_chunk` 累积、upsert `completed`、并发摘要保留与空闲 `/compact` 锚点持久化；本栈完整保留该上游实现不做重复改写，并补充验证 `Projection`／回放路径保留 `compaction_summary_chunk` 与 `compaction_update` 元数据。
 
 ### (g) 启动参数、配置类别与 readModels
 
@@ -89,11 +88,11 @@ Cherry Studio 的 [ACP v1 运行时适配器](../../implemented/architecture/202
 
 - AC1 — `@agentclientprotocol/sdk` 在 ACP 相关包中升级至 `2.12.1`；构建、类型检查与现有 v1 测试全部通过。(verification: unit)
 - AC2 — `Projection` 在合并 `tool_call_update` 时不因 `null`/`undefined` 擦除既有字段，避免冗余重复发送 `tool-input-available`，并保留携带源元数据的 `resource`/`resource_link` 内容块。(verification: unit)
-- AC3 — `AcpConnection` 按接收顺序合并 `session/request_permission` 中的 `params.toolCall` 至已跟踪工具状态、保持轮次结束后晚到工具完成的槽位可更新、基于 `cwd` 解析 `fs/read_text_file` 与 `fs/write_text_file`（写入时创建父目录并拒绝 `line <= 0`）、与 `rawOutput` 并存保留 `content`/`diff`、依据当前激活模型身份使旧 `usage_update` 失效，并将 `session_info_update` 的 `title: null` 与 `updatedAt` 透传至会话状态。(verification: unit)
+- AC3 — `AcpConnection` 按接收顺序合并 `session/request_permission` 中的 `params.toolCall` 至已跟踪工具状态、保持轮次结束后晚到工具完成的槽位可更新、在主干 `cwd` 解析（`#26387`）与读取上限（`#26390`）之上于 `fs/read_text_file` 拒绝 `line <= 0` 并在 `fs/write_text_file` 创建父目录、与 `rawOutput` 并存保留 `content`/`diff`、依据当前激活模型身份使旧 `usage_update` 失效，并将 `session_info_update` 的 `title: null` 与 `updatedAt` 透传至会话状态。(verification: unit)
 - AC4 — `client.ts` 将 `AbortSignal`（`{ cancellationSignal: signal }`）透传至 `agent.request(...)`，使被中止的请求发出出站 `$/cancel_request`。(verification: unit)
 - AC5 — `initialize` 仅在支持交互式终端拉起的宿主显式传入时声明 `clientCapabilities.auth.terminal`（默认管理端与桌面端握手不声明），`acpAuthMethods` 保留 `AuthMethodTerminal` 的 `description`/`args`/`env`，且在声明 `agentCapabilities.auth.logout` 时暴露 `logout()`。(verification: unit)
 - AC6 — 处理 `elicitation/complete` 通知，并在宿主提供确认回调时于活跃聊天会话中支持会话级 URL elicitation。(verification: unit)
-- AC7 — `compaction_summary_chunk` 与 upsert 语义的 `compaction_update` 在并发场景及空闲独立 `/compact` 下均能正确累积并转发／持久化摘要，不再被丢弃。(verification: unit)
+- AC7 — 在保留上游主干桌面压缩实现（`#26309`）且不回退的前提下，验证 `Projection` 在回放路径中保留 `compaction_summary_chunk` 与 `compaction_update` 元数据。(verification: unit)
 - AC8 — 在能力声明时端到端支持 `systemPrompt`（含共享提示词模板变量解析）与 `additionalDirectories`，未声明支持时显式报错拒绝。(verification: unit)
 - AC9 — 识别 `speed`（经 SDK `2.12.1` 通用字符串类别分支）与 `model_config` 配置类别，并确保 `readModels` 仅向当前激活模型附加会话 `thought_level` 推理档位选项，不泄漏至未选中模型。(verification: unit)
 - AC10 — 声明 `clientCapabilities.plan: {}`；`plan_update`（按 `planId` 索引的 `items` 与 `markdown`）与 `plan_removed` 在 runtime、`AcpConnection` 与渲染层中干净管理多计划生命周期。(verification: unit, renderer)
