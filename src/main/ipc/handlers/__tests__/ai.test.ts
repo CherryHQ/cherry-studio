@@ -21,6 +21,7 @@ const {
   createBuiltinAssistantSession,
   createBuiltinSkillSession,
   createBuiltinSupportSession,
+  localAgentAuthService,
   openRequestPath
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
@@ -36,6 +37,11 @@ const {
   createBuiltinAssistantSession: vi.fn(),
   createBuiltinSkillSession: vi.fn(),
   createBuiltinSupportSession: vi.fn(),
+  localAgentAuthService: {
+    invalidateAgentSubscriptionUsage: vi.fn(),
+    onLocalAgentEnabled: vi.fn(),
+    onLocalAgentDisabled: vi.fn()
+  },
   openRequestPath: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
@@ -151,6 +157,8 @@ beforeEach(() => {
         return windowManager
       case 'FileManager':
         return fileManager
+      case 'LocalAgentAuthService':
+        return localAgentAuthService
       case 'IpcApiService':
         return ipcApiService
       default:
