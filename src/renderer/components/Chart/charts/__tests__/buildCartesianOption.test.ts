@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { type EChartsCoreOption, init, use } from 'echarts/core'
+import { type EChartsCoreOption, init, use as registerEchartsModules } from 'echarts/core'
 import { SVGRenderer } from 'echarts/renderers'
 import { describe, expect, it } from 'vitest'
 
@@ -7,7 +7,7 @@ import type { ChartTheme } from '../../useChartTheme'
 import { buildCartesianChart } from '../buildCartesianChart'
 import { buildCartesianOption } from '../buildCartesianOption'
 
-use([SVGRenderer])
+registerEchartsModules([SVGRenderer])
 
 const THEME: ChartTheme = {
   background: '#background',
