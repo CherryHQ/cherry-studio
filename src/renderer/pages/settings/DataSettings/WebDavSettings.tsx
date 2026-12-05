@@ -20,10 +20,13 @@ import { useBackupSyncState } from '@renderer/hooks/useBackupSyncState'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 
+import BackupScheduleSettings, { isBackupScheduleActive } from './BackupScheduleSettings'
+
 const SYNC_STATUS_COLOR = 'var(--muted-foreground)'
 
 const WebDavSettings: FC = () => {
   const [, setWebdavAutoSync] = usePreference('data.backup.webdav.auto_sync')
+  const [backupSchedule] = usePreference('data.backup.webdav.schedule')
   const [webdavAllowSelfSignedTls, setWebdavAllowSelfSignedTls] = usePreference(
     'data.backup.webdav.allow_self_signed_tls'
   )
@@ -161,27 +164,29 @@ const WebDavSettings: FC = () => {
           </RowFlex>
         </SettingRow>
         <SettingDivider />
-        <SettingRow>
-          <SettingRowTitle>{t('settings.data.webdav.autoSync.label')}</SettingRowTitle>
-          <Selector
-            size={14}
-            value={webdavSyncInterval}
-            onChange={onSyncIntervalChange}
-            disabled={!webdavHost}
-            options={[
-              { label: t('settings.data.webdav.autoSync.off'), value: 0 },
-              { label: t('settings.data.webdav.minute_interval', { count: 1 }), value: 1 },
-              { label: t('settings.data.webdav.minute_interval', { count: 5 }), value: 5 },
-              { label: t('settings.data.webdav.minute_interval', { count: 15 }), value: 15 },
-              { label: t('settings.data.webdav.minute_interval', { count: 30 }), value: 30 },
-              { label: t('settings.data.webdav.hour_interval', { count: 1 }), value: 60 },
-              { label: t('settings.data.webdav.hour_interval', { count: 2 }), value: 120 },
-              { label: t('settings.data.webdav.hour_interval', { count: 6 }), value: 360 },
-              { label: t('settings.data.webdav.hour_interval', { count: 12 }), value: 720 },
-              { label: t('settings.data.webdav.hour_interval', { count: 24 }), value: 1440 }
-            ]}
-          />
-        </SettingRow>
+        <BackupScheduleSettings scheduleKey="data.backup.webdav.schedule" disabled={!webdavHost}>
+          <SettingRow>
+            <SettingRowTitle>{t('settings.data.webdav.autoSync.label')}</SettingRowTitle>
+            <Selector
+              size={14}
+              value={webdavSyncInterval}
+              onChange={onSyncIntervalChange}
+              disabled={!webdavHost}
+              options={[
+                { label: t('settings.data.webdav.autoSync.off'), value: 0 },
+                { label: t('settings.data.webdav.minute_interval', { count: 1 }), value: 1 },
+                { label: t('settings.data.webdav.minute_interval', { count: 5 }), value: 5 },
+                { label: t('settings.data.webdav.minute_interval', { count: 15 }), value: 15 },
+                { label: t('settings.data.webdav.minute_interval', { count: 30 }), value: 30 },
+                { label: t('settings.data.webdav.hour_interval', { count: 1 }), value: 60 },
+                { label: t('settings.data.webdav.hour_interval', { count: 2 }), value: 120 },
+                { label: t('settings.data.webdav.hour_interval', { count: 6 }), value: 360 },
+                { label: t('settings.data.webdav.hour_interval', { count: 12 }), value: 720 },
+                { label: t('settings.data.webdav.hour_interval', { count: 24 }), value: 1440 }
+              ]}
+            />
+          </SettingRow>
+        </BackupScheduleSettings>
         <SettingDivider />
         <SettingRow>
           <SettingRowTitle>{t('settings.data.webdav.maxBackups')}</SettingRowTitle>
@@ -229,7 +234,7 @@ const WebDavSettings: FC = () => {
             onCheckedChange={(value) => void setWebdavAllowSelfSignedTls(value)}
           />
         </SettingRow>
-        {webdavSync && webdavSyncInterval > 0 && (
+        {isBackupScheduleActive(backupSchedule, webdavSync && webdavSyncInterval > 0) && (
           <>
             <SettingDivider />
             <SettingRow>
