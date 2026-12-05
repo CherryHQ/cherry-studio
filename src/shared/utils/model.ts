@@ -14,7 +14,7 @@
 import { endpointImpliedCapability, MODALITY, VENDOR_PATTERNS } from '@cherrystudio/provider-registry'
 import { CHERRYAI_PROVIDER_ID, isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
 import type { Model, ParameterSupport, RuntimeParameterSupport } from '@shared/data/types/model'
-import { MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
 
 /** Check if model has reasoning capability */
 export const isReasoningModel = (model: Model): boolean =>
@@ -31,7 +31,9 @@ export const isAudioModel = (model: Model): boolean =>
   !!(model.capabilities.includes(MODEL_CAPABILITY.AUDIO_RECOGNITION) || model.inputModalities?.includes(MODALITY.AUDIO))
 
 /** Check if model is an embedding model */
-export const isEmbeddingModel = (model: Model): boolean => model.capabilities.includes(MODEL_CAPABILITY.EMBEDDING)
+export const isEmbeddingModel = (model: Model): boolean =>
+  model.capabilities.includes(MODEL_CAPABILITY.EMBEDDING) ||
+  model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_EMBEDDINGS) === true
 
 /** Check if model is a reranking model */
 export const isRerankModel = (model: { capabilities?: readonly unknown[] | null }): boolean =>
@@ -87,7 +89,8 @@ export const isTextToImageModel = (model: Model): boolean =>
 
 export const isNonChatModel = (model: Model): boolean =>
   endpointImpliedCapability(model.endpointTypes?.[0]) != null ||
-  isEmbeddingModel(model) ||
+  (model.capabilities.includes(MODEL_CAPABILITY.EMBEDDING) &&
+    !model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_EMBEDDINGS)) ||
   isRerankModel(model) ||
   isGenerateImageModel(model) ||
   isGenerateVideoModel(model) ||

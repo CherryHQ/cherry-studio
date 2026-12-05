@@ -72,6 +72,19 @@ describe('shared model capability helpers', () => {
     expect(isGenerateImageModel(createModel([MODEL_CAPABILITY.IMAGE_GENERATION]))).toBe(true)
   })
 
+  it.each([{ capabilities: [] }, { capabilities: [MODEL_CAPABILITY.EMBEDDING] }] satisfies Pick<
+    Model,
+    'capabilities'
+  >[])('keeps a model declaring both Responses and embeddings available for both operations', ({ capabilities }) => {
+    const model: Model = {
+      ...createModel(capabilities),
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+    }
+
+    expect(isEmbeddingModel(model)).toBe(true)
+    expect(isNonChatModel(model)).toBe(false)
+  })
+
   describe('audio/video modality vs. dedicated-model classification', () => {
     // A multimodal chat LLM (e.g. Gemini / GPT-4o): takes audio/video/image as input and
     // can emit audio, while still being a general chat model.

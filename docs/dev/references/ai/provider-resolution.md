@@ -31,7 +31,7 @@ See [Adapter Family](./adapter-family.md) for the full design.
 
 ```ts
 resolveEffectiveEndpoint(provider, model): { endpointType, baseUrl, providerOptionsKey? }
-resolveEmbeddingEndpoint(provider, model): { endpointType, baseUrl, providerOptionsKey? }
+resolveEmbeddingEndpoint(provider, model): ResolvedEndpoint | undefined
 resolveProviderVariant(baseProviderId, endpointType): AppProviderId
 resolveAiSdkProviderId(provider, endpointType): AppProviderId
 resolveProviderOptionsKey(aiSdkProviderId, context): string
@@ -94,7 +94,16 @@ rule — it is selected inside `buildAzureConfig` when the model is a Claude
 model (see below). `resolveProviderVariant(baseId, endpointType)` is
 idempotent when the base id is already a variant.
 
-Embedding requests select `openai-embeddings` when the resolved model declares it, even if a chat endpoint comes first. They use the embedding endpoint URL when configured. Models without an explicit embedding endpoint keep standard resolution.
+Embedding requests require an embedding capability or an explicit `openai-embeddings`
+model endpoint. They prefer the embeddings endpoint when the model declares it
+or the provider configures it. A dedicated URL takes precedence over the provider
+base URL, and the endpoint config selects the adapter that formats it.
+
+Compatibility for older embedding models uses the existing provider adapter.
+When that resolves to the standalone Responses adapter, the request uses
+OpenAI-compatible embeddings at the same base URL. A missing capability fails
+before SDK construction. A missing embedding model factory or HTTP 404 reports
+the selected model and provider so the user can check the configuration.
 
 ## Provider config
 

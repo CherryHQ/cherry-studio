@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { appProviderIds } from '@main/ai/types'
-import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type EndpointType, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import { makeModel, makeProvider } from '../../__tests__/fixtures'
@@ -703,21 +703,28 @@ describe('resolveEmbeddingEndpoint', () => {
     const model = makeModel({
       endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
     })
-    const resolved = resolveEmbeddingEndpoint(provider, model)
-    expect(resolved.endpointType).toBe(ENDPOINT_TYPE.OPENAI_EMBEDDINGS)
-    expect(resolved.baseUrl).toBe('https://chat.fixture.invalid/v1')
-    expect(resolveAiSdkProviderId(provider, resolved.endpointType)).toBe(appProviderIds['openai-compatible'])
+    expect(resolveEmbeddingEndpoint(provider, model)).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_EMBEDDINGS,
+      baseUrl: 'https://chat.fixture.invalid/v1'
+    })
   })
 
-  it('keeps standard resolution for models without an explicit embeddings endpoint', () => {
-    const provider = makeProvider({
-      id: 'fixture',
-      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-      endpointConfigs: {
-        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://chat.fixture.invalid/v1' }
-      }
-    })
-    const model = makeModel({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
-    expect(resolveEmbeddingEndpoint(provider, model)).toMatchObject(resolveEffectiveEndpoint(provider, model))
-  })
+  it.each([
+    { endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, adapterFamily: 'google' },
+    { endpointType: ENDPOINT_TYPE.OLLAMA_CHAT, adapterFamily: 'ollama' }
+  ])(
+    'preserves the native $adapterFamily adapter for a model with legacy metadata',
+    ({ endpointType, adapterFamily }) => {
+      const provider = makeProvider({
+        defaultChatEndpoint: endpointType,
+        endpointConfigs: { [endpointType]: { baseUrl: 'https://embedding.fixture.invalid', adapterFamily } }
+      })
+      const model = makeModel({ capabilities: [MODEL_CAPABILITY.EMBEDDING] })
+
+      const result = resolveEmbeddingEndpoint(provider, model)
+
+      expect(result).toMatchObject({ endpointType, baseUrl: 'https://embedding.fixture.invalid' })
+      expect(resolveAiSdkProviderId(provider, result?.endpointType)).toBe(adapterFamily)
+    }
+  )
 })
