@@ -17,6 +17,11 @@ const CODE_MODE_USAGE = `4. ${CODE_MODE_BODY}`
  * Code Mode with no deferred pool: there is nothing to search, inspect, or
  * invoke, so name only `tool_exec` — advertising the other three meta-tools
  * would waste model calls on tools that were never injected.
+ *
+ * NOTE: citable web/KB lookups run inside `tool_exec` return only through the
+ * outer `tool_exec` result, so `renderer/utils/message/citations.ts` cannot
+ * resolve their IDs. Models needing citations should call those lookups via
+ * `tool_invoke` or directly.
  */
 const CODE_MODE_ONLY_HEADER = `<code-mode>
 Code Mode (opt-in) is enabled. Chain multiple tool calls in one round through a single cell.
