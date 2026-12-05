@@ -82,7 +82,10 @@ describe('normalizeImageUrlForOpenAIWire', () => {
 
   it('wraps scheme-less base64 image bytes as a data URL', () => {
     expect(normalizeImageUrlForOpenAIWire(PNG)).toEqual({ kind: 'dataUrl', url: `data:image/png;base64,${PNG}` })
-    expect(normalizeImageUrlForOpenAIWire(JPEG)).toEqual({ kind: 'dataUrl', url: expect.stringMatching(/^data:image\/jpeg;base64,/) })
+    expect(normalizeImageUrlForOpenAIWire(JPEG)).toEqual({
+      kind: 'dataUrl',
+      url: expect.stringMatching(/^data:image\/jpeg;base64,/)
+    })
   })
 
   it.each([[''], ['   '], [undefined], [null], [123]])('drops %j', (url) => {

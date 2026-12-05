@@ -6,8 +6,7 @@ import { normalizeImageUrlForOpenAIWire } from '../utils/imageUrl'
  * and the model sees that an image was omitted rather than a dangling
  * "attached in the following message" placeholder with no image.
  */
-export const DROPPED_IMAGE_URL_NOTE =
-  '[image omitted: the image reference was not a usable http(s), data, or file URL]'
+export const DROPPED_IMAGE_URL_NOTE = '[image omitted: the image reference was not a usable http(s), data, or file URL]'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
