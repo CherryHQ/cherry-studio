@@ -15,6 +15,7 @@ import type { AgentConversationBootstrap } from '../useAgentConversationBootstra
 
 const history = vi.hoisted(() => ({
   messages: [] as CherryUIMessage[],
+  hasOlder: false,
   persistedPartsByMessageId: {},
   refresh: vi.fn()
 }))
@@ -42,7 +43,7 @@ vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
     messages: history.messages,
     persistedPartsByMessageId: history.persistedPartsByMessageId,
     isLoading: false,
-    hasOlder: false,
+    hasOlder: history.hasOlder,
     refresh: history.refresh
   })
 }))
@@ -121,6 +122,7 @@ describe('AgentChat top-bar workspace identity', () => {
   beforeEach(async () => {
     HTMLElement.prototype.scrollIntoView = () => {}
     history.messages = []
+    history.hasOlder = false
     history.refresh.mockReset()
     MockUseCacheUtils.resetMocks()
     MockUseDataApiUtils.resetMocks()
@@ -166,6 +168,19 @@ describe('AgentChat top-bar workspace identity', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Change directory' }))
 
     await waitFor(() => expect(onSessionWorkspaceChange).toHaveBeenCalledWith(nextWorkspace.id))
+    expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('external_app.target.open', expect.anything())
+  })
+
+  it('keeps the workspace picker available when older history pages are still unloaded', async () => {
+    history.messages = startedConversation
+    history.hasOlder = true
+    const user = userEvent.setup()
+    renderConversation(vi.fn())
+
+    const topBar = within(screen.getByRole('banner'))
+    await user.click(topBar.getByRole('button', { name: workspace.name }))
+
+    expect(await screen.findByRole('listbox')).toBeVisible()
     expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('external_app.target.open', expect.anything())
   })
 

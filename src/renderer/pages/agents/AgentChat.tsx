@@ -350,8 +350,14 @@ const AgentChat = ({
     !runtime.hasOlder &&
     runtime.uiMessages.length === 0
   )
+  // A loaded message already proves the conversation has started; pagination only
+  // matters for telling an empty conversation from one whose messages are all older.
   const conversationSettled = Boolean(
-    sessionSnapshot && sessionMessagesEnabled && !runtime.isLoading && !runtime.isPending && !runtime.hasOlder
+    sessionSnapshot &&
+    sessionMessagesEnabled &&
+    !runtime.isLoading &&
+    !runtime.isPending &&
+    (!runtime.hasOlder || runtime.uiMessages.length > 0)
   )
   const canChangeWorkspace = Boolean(onSessionWorkspaceChange && conversationSettled)
   const runAfterFileNavigation = useCallback(
