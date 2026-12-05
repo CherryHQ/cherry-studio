@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { type ComponentProps, createContext, use } from 'react'
+import { Activity, type ComponentProps, createContext, use } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -530,6 +530,25 @@ describe('MessageAnchorLine', () => {
   })
 
   describe('strip geometry', () => {
+    it('updates the active turn without measuring the strip again when the reply changes', () => {
+      restoreGeometry = installRailGeometry({ scrollHeight: 400, clientHeight: RAIL_VIEWPORT_PX }).restore
+      const initial = makeTurnMessages(40)
+      const { container, rerender } = renderRail({ messages: initial, activeMessageId: 'turn-assistant-39' })
+      const strip = container.querySelector<HTMLElement>('.overflow-y-auto')!
+      const readHeight = vi.fn(() => 400)
+      Object.defineProperty(strip, 'scrollHeight', { configurable: true, get: readHeight })
+      const reply = makeMessage({ id: 'replacement-reply', role: 'assistant', parentId: 'turn-user-37' })
+      const next = initial.map((message) => (message.id === 'turn-assistant-37' ? reply : message))
+
+      rerender(rail({ messages: next, activeMessageId: reply.id }))
+
+      expect(container.querySelector('[aria-current="true"]')).toHaveAccessibleName(
+        'chat.navigation.anchor.jump_to_turn 38'
+      )
+      expect(strip.scrollTop).toBe(400 - RAIL_VIEWPORT_PX)
+      expect(readHeight).not.toHaveBeenCalled()
+    })
+
     it('centers a short strip while older history loads and after resizing', () => {
       const metrics = { wrapperHeight: RAIL_HEIGHT_PX, scrollHeight: 50, clientHeight: RAIL_VIEWPORT_PX }
       const geometry = installRailGeometry(metrics)
@@ -660,6 +679,33 @@ describe('MessageAnchorLine', () => {
       })
 
       expect(strip.scrollTop).toBe(400 - 252)
+    })
+
+    it('restores a deliberate unpinned scroll position after Activity hides and reveals the rail', () => {
+      const metrics: StripMetrics = { wrapperHeight: RAIL_HEIGHT_PX, scrollHeight: 400, clientHeight: RAIL_VIEWPORT_PX }
+      restoreGeometry = installRailGeometry(metrics).restore
+      const animationFrame = installDeferredAnimationFrame()
+      const turns40 = makeTurnMessages(40)
+
+      function ActivityHost({ visible }: { visible: boolean }) {
+        return <Activity mode={visible ? 'visible' : 'hidden'}>{rail({ messages: turns40, hasOlder: true })}</Activity>
+      }
+
+      const { container, rerender } = render(<ActivityHost visible />)
+      const strip = container.querySelector<HTMLElement>('.overflow-y-auto') as HTMLElement
+
+      strip.scrollTop = 40
+      fireEvent.scroll(strip)
+      expect(strip.scrollTop).toBe(40)
+
+      rerender(<ActivityHost visible={false} />)
+      // Simulate browser resetting scrollTop to 0 while hidden under display:none
+      strip.scrollTop = 0
+
+      rerender(<ActivityHost visible />)
+      animationFrame.flushNext()
+
+      expect(strip.scrollTop).toBe(40)
     })
   })
 })

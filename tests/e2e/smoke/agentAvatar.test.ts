@@ -130,6 +130,7 @@ async function catalog(page: Page, name: string) {
 
 async function openSession(page: Page, agentName: string, sessionName: string) {
   const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
+  await view.getByRole('button', { name: 'Back', exact: true }).click()
   const sessions = view.getByTestId('resource-list-session')
   const agentHeader = sessions.getByRole('button', { name: agentName, exact: true })
   await agentHeader.click()
@@ -246,7 +247,7 @@ test('persists an uploaded agent avatar and updates past message avatars after r
   const created = await page.evaluate(
     ({ model }) =>
       window.api.ipcApi.request('ai.agent.create', {
-        type: 'pi',
+        type: 'pi-durable',
         name: 'Avatar Agent Probe',
         model,
         instructions: 'Answer briefly without using tools.'
@@ -279,8 +280,12 @@ test('persists an uploaded agent avatar and updates past message avatars after r
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" fill="#ff2d9b"/><circle cx="64" cy="64" r="52" fill="none" stroke="white" stroke-width="8"/><text x="64" y="87" text-anchor="middle" font-family="sans-serif" font-size="64" fill="white">A</text></svg>`
   await sharp(Buffer.from(svg)).png().toFile(fixture)
   await testInfo.attach('avatar-fixture', { path: fixture, contentType: 'image/png' })
-  const input = page.getByLabel('Image Upload', { exact: true })
+  const input = dialog.locator('input[type="file"]').and(page.getByLabel('Upload image', { exact: true }))
   await input.setInputFiles(fixture)
+  await page
+    .getByRole('dialog', { name: 'Crop avatar', exact: true })
+    .getByRole('button', { name: 'Confirm', exact: true })
+    .click()
   await expectDecodedImage(picker.locator('img'))
   const uploaded = await readAgent(page, agent.id)
   expect(uploaded.avatarFileId).toBeTruthy()
@@ -293,9 +298,10 @@ test('persists an uploaded agent avatar and updates past message avatars after r
   await screenshot(page, testInfo, 'agent-avatar-catalog')
   let view = await openSession(page, agent.name, 'Avatar session')
   const label = view.locator('[data-ui~="agent.composer.label"]').filter({ visible: true }).first()
-  await expectDecodedImage(label.locator('img'))
-  await expect(label.locator('img')).toHaveAttribute('src', uploaded.avatarSrc!)
-  await screenshot(page, testInfo, 'agent-avatar-label')
+  const profileAvatar = view.getByRole('button', { name: `View ${agent.name}'s profile`, exact: true }).locator('img')
+  await expectDecodedImage(profileAvatar)
+  await expect(profileAvatar).toHaveAttribute('src', uploaded.avatarSrc!)
+  await screenshot(page, testInfo, 'agent-avatar-profile')
   await label.click()
   const option = page.locator(`[data-option-row="${agent.id}"]`)
   await expectDecodedImage(option.locator('img'))
@@ -319,7 +325,7 @@ test('persists an uploaded agent avatar and updates past message avatars after r
   await card.click()
   dialog = page.getByRole('dialog', { name: 'Edit Agent', exact: true })
   await dialog.getByRole('button', { name: 'Choose avatar', exact: true }).first().click()
-  await page.getByRole('button', { name: 'Reset avatar', exact: true }).click()
+  await page.getByRole('button', { name: 'Remove image', exact: true }).click()
   await expect.poll(async () => (await readAgent(page, agent.id)).avatarFileId).toBeUndefined()
   expect((await readAgent(page, agent.id)).configuration?.avatar?.trim() || '🤖').toBe(emoji)
   await closeAgentDialog(page)
@@ -383,7 +389,7 @@ test('applies an image selected after the avatar menu is dismissed', async ({ ma
   const created = await page.evaluate(
     ({ model }) =>
       window.api.ipcApi.request('ai.agent.create', {
-        type: 'pi',
+        type: 'pi-durable',
         name: 'Avatar Agent Probe',
         model,
         instructions: 'Answer briefly without using tools.'
@@ -404,13 +410,20 @@ test('applies an image selected after the avatar menu is dismissed', async ({ ma
   await sharp(Buffer.from(svg)).png().toFile(fixture)
   await testInfo.attach('avatar-fixture', { path: fixture, contentType: 'image/png' })
   await picker.click()
-  const upload = page.getByRole('button', { name: 'Image Upload', exact: true })
+  const upload = page.getByRole('button', { name: 'Upload image', exact: true })
   await expect(upload).toBeVisible()
-  await dialog.getByRole('textbox', { name: 'Avatar and name', exact: true }).click()
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).click()
   await expect(upload).toBeHidden()
   // Before the fix, closing the popover removed its file input, silently dropping a late selection.
   // Re-resolving the locator after dismissal would fail because the input was gone.
-  await page.getByLabel('Image Upload', { exact: true }).setInputFiles(fixture)
+  await dialog
+    .locator('input[type="file"]')
+    .and(page.getByLabel('Upload image', { exact: true }))
+    .setInputFiles(fixture)
+  await page
+    .getByRole('dialog', { name: 'Crop avatar', exact: true })
+    .getByRole('button', { name: 'Confirm', exact: true })
+    .click()
   await expect
     .poll(
       async () => {

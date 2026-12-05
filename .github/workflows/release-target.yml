@@ -6,9 +6,6 @@ on:
       target:
         required: true
         type: string
-      edition:
-        required: true
-        type: string
       source-sha:
         required: true
         type: string
@@ -101,9 +98,9 @@ jobs:
       - name: Download JS bundle
         uses: actions/download-artifact@v8
         with:
-          name: release-js-${{ inputs.edition }}
+          name: release-js
       - name: Verify JS bundle
-        run: node scripts/release/js-bundle.js verify ${{ inputs.edition }}
+        run: node scripts/release/js-bundle.js verify
 
       - name: Locate bundled tool asset cache
         id: tools
@@ -125,7 +122,7 @@ jobs:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
 
       - name: Save bundled tool assets
-        if: inputs.edition == 'global' && fromJSON(inputs.target).platform != 'windows' && steps.tool-assets.outputs.cache-hit != 'true'
+        if: fromJSON(inputs.target).platform != 'windows' && steps.tool-assets.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.tools.outputs.path }}
@@ -141,7 +138,7 @@ jobs:
         if: fromJSON(inputs.target).platform == 'linux'
         run: |
           sudo apt-get install -y rpm libglib2.0-dev libgdk-pixbuf-2.0-dev libevdev-dev libxtst-dev libx11-dev libxfixes-dev libwayland-dev
-          pnpm exec electron-builder --linux --${{ fromJSON(inputs.target).arch }} --publish never ${{ inputs.edition == 'cn' && '--config electron-builder.cn.config.cjs' || '' }}
+          pnpm exec electron-builder --linux --${{ fromJSON(inputs.target).arch }} --publish never
 
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
@@ -152,7 +149,7 @@ jobs:
         if: fromJSON(inputs.target).platform == 'mac'
         run: |
           sudo -H pip install setuptools
-          pnpm exec electron-builder --mac --${{ fromJSON(inputs.target).arch }} --publish never ${{ inputs.edition == 'cn' && '--config electron-builder.cn.config.cjs' || '' }}
+          pnpm exec electron-builder --mac --${{ fromJSON(inputs.target).arch }} --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
           CSC_FOR_PULL_REQUEST: true
@@ -167,7 +164,7 @@ jobs:
       - name: Build Windows
         if: fromJSON(inputs.target).platform == 'windows'
         run: |
-          pnpm exec electron-builder --win --x64 --arm64 --publish never ${{ inputs.edition == 'cn' && '--config electron-builder.cn.config.cjs' || '' }}
+          pnpm exec electron-builder --win --x64 --arm64 --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
           ELECTRON_BUILDER_7Z_FILTER: BCJ
@@ -194,7 +191,7 @@ jobs:
 
       - name: Set up isolated Python on Windows
         if: fromJSON(inputs.target).platform == 'windows'
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.11.16"
           python-version: "3.12"
@@ -219,17 +216,17 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           export NODE_PATH="$(node -p "require('node:path').resolve('node_modules')")"
-          node release-tools/scripts/release/select-release-upload.js "${{ inputs.edition }}" "${{ fromJSON(inputs.target).platform }}" "${{ fromJSON(inputs.target).arch }}"
+          node release-tools/scripts/release/select-release-upload.js "${{ fromJSON(inputs.target).platform }}" "${{ fromJSON(inputs.target).arch }}"
 
       - name: Upload release files directly to COS
         env:
           TAG: ${{ inputs.tag }}
           TENCENT_CLOUD_SECRET_ID: ${{ secrets.TENCENT_CLOUD_SECRET_ID }}
           TENCENT_CLOUD_SECRET_KEY: ${{ secrets.TENCENT_CLOUD_SECRET_KEY }}
-        run: python release-tools/scripts/release/release-cos.py upload "${{ inputs.edition }}" "${{ fromJSON(inputs.target).platform }}" "${{ fromJSON(inputs.target).arch }}"
+        run: python release-tools/scripts/release/release-cos.py upload "${{ fromJSON(inputs.target).platform }}" "${{ fromJSON(inputs.target).arch }}"
 
       - name: Save pnpm dependencies
-        if: inputs.edition == 'global' && fromJSON(inputs.target).platform == 'mac' && fromJSON(inputs.target).arch == 'x64' && steps.dependencies.outputs.cache-hit != 'true'
+        if: fromJSON(inputs.target).platform == 'mac' && fromJSON(inputs.target).arch == 'x64' && steps.dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
@@ -238,7 +235,6 @@ jobs:
   upload-draft:
     name: Upload draft target
     needs: package
-    if: inputs.edition == 'global'
     runs-on: ubuntu-latest
     permissions:
       contents: write

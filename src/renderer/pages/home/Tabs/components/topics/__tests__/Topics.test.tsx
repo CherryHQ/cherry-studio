@@ -3136,6 +3136,22 @@ describe('Topics', () => {
     expect(onNewTopic).toHaveBeenCalledWith({ assistantId: 'assistant-1' })
   })
 
+  it('keeps the group new-topic action persistently laid out with a larger target', () => {
+    renderTopicList()
+
+    const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
+    expect(assistantHeader).toBeInTheDocument()
+
+    const createButton = within(assistantHeader as HTMLElement).getByRole('button', { name: 'chat.conversation.new' })
+    // 28px target for discoverability (#18168).
+    expect(createButton.className).toContain('size-7')
+
+    const cluster = createButton.closest('div.-ml-1\\.5')
+    expect(cluster).not.toBeNull()
+    expect(cluster!.className).toContain('opacity-100')
+    expect(cluster!.className).not.toContain('opacity-0')
+  })
+
   it('uses a generic header create action in time display mode', () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
     const { onNewTopic } = renderTopicList()
@@ -4335,6 +4351,46 @@ describe('Topics', () => {
       })
     )
     expect(topicDataMocks.moveTopic).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps topic order and persists nothing when dropped on its own assistant header', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
+    renderTopicList()
+    const originalRows = listedRowTexts()
+
+    await dragRow({ source: 'item:topic-c', target: 'group:topic:assistant:assistant-2', side: 'before' })
+
+    expect(topicDataMocks.moveTopic).not.toHaveBeenCalled()
+    expect(listedRowTexts()).toEqual(originalRows)
+  })
+
+  it('appends a topic dropped on another assistant header using the last topic anchor', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
+    renderTopicList({
+      assistantTopicsSource: createAssistantTopicsSource([
+        createApiTopic(),
+        createApiTopic({ id: 'topic-c', name: 'Gamma topic', assistantId: 'assistant-2', orderKey: 'c' }),
+        createApiTopic({ id: 'topic-d', name: 'Delta archive', assistantId: 'assistant-2', orderKey: 'd' })
+      ])
+    })
+
+    await dragRow({ source: 'item:topic-a', target: 'group:topic:assistant:assistant-2', side: 'before' })
+
+    await vi.waitFor(() =>
+      expect(topicDataMocks.moveTopic).toHaveBeenCalledExactlyOnceWith('topic-a', {
+        assistantId: 'assistant-2',
+        anchor: { after: 'topic-d' }
+      })
+    )
+    const targetHeader = getByRowText('Beta Assistant')
+    for (const name of ['Gamma topic', 'Delta archive', 'Alpha topic']) {
+      const row = getTopicRow(name)
+      expect(targetHeader.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    }
+    const rows = listedRowTexts()
+    expect(rows.findIndex((text) => text.includes('Delta archive'))).toBeLessThan(
+      rows.findIndex((text) => text.includes('Alpha topic'))
+    )
   })
 
   it('keeps assistant grouped topics stable during cross-group drag hover', async () => {
