@@ -1123,3 +1123,123 @@ it('attaches session effort options to the active model without leaking onto uns
     stdout.destroy()
   }
 })
+
+it('forwards plan_update and plan_removed and isolates child-session updates from the parent desktop turn', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+  const notify = (sessionId: string, update: object) =>
+    emit({ method: 'session/update', params: { sessionId, update } })
+
+  const planUpdates: unknown[] = []
+  const removedPlans: string[] = []
+  const subagentEvents: unknown[] = []
+  const childTraffic: unknown[] = []
+  const sessionMessages: unknown[] = []
+  const parentText: string[] = []
+  const parentTitles: string[] = []
+
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const { id, method, params } = JSON.parse(line) as {
+        id: number
+        method: string
+        params?: { clientCapabilities?: Record<string, unknown> }
+      }
+      if (method === 'initialize') {
+        expect(params?.clientCapabilities).toMatchObject({ plan: {}, subagents: {} })
+        emit({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
+      }
+      if (method === 'session/new') emit({ id, result: { sessionId: 'parent' } })
+      if (method === 'session/prompt') {
+        notify('parent', {
+          sessionUpdate: 'plan_update',
+          plan: { type: 'markdown', planId: 'p1', content: '- Draft', path: '/tmp/p1.md' }
+        })
+        notify('parent', { sessionUpdate: 'plan_removed', planId: 'p1' })
+        notify('parent', {
+          sessionUpdate: 'subagent_update',
+          sessionId: 'child-1',
+          title: 'Child',
+          state: { state: 'running' }
+        })
+        notify('child-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'child noise' } })
+        notify('child-1', { sessionUpdate: 'session_info_update', title: 'Child title' })
+        notify('parent', {
+          sessionUpdate: 'session_message',
+          messageId: 'm1',
+          senderSessionId: 'parent',
+          recipientSessionId: 'child-1'
+        })
+        notify('parent', {
+          sessionUpdate: 'session_message_chunk',
+          messageId: 'm1',
+          content: { type: 'text', text: 'handoff' }
+        })
+        notify('parent', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'parent reply' } })
+        emit({ id, result: { stopReason: 'end_turn' } })
+      }
+    }
+  })
+
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: (error) => {
+      throw error
+    },
+    callbacks: {},
+    events: {
+      opened() {},
+      content(_kind, part) {
+        if (part.type === 'text') parentText.push(part.text)
+      },
+      tool() {},
+      plan() {},
+      planUpdate(plan) {
+        planUpdates.push(plan)
+      },
+      planRemoved(planId) {
+        removedPlans.push(planId)
+      },
+      subagent(update, parentId) {
+        subagentEvents.push({ update, parentId })
+      },
+      subagentUpdate(sessionId, update) {
+        childTraffic.push({ sessionId, update })
+      },
+      sessionMessage(update, sessionId) {
+        sessionMessages.push({ sessionId, update })
+      },
+      title(title) {
+        parentTitles.push(title)
+      },
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    }
+  })
+
+  try {
+    const session = await (await client.initialize()).create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+    await session.acp.runPrompt({
+      inputId: runtimeId<'input'>('turn-1'),
+      content: [{ type: 'text', text: 'go' }]
+    })
+    expect(planUpdates).toEqual([{ type: 'markdown', planId: 'p1', content: '- Draft', path: '/tmp/p1.md' }])
+    expect(removedPlans).toEqual(['p1'])
+    expect(parentText).toEqual(['parent reply'])
+    expect(parentTitles).toEqual([])
+    expect(subagentEvents).toMatchObject([{ parentId: 'parent', update: { sessionId: 'child-1', title: 'Child' } }])
+    expect(childTraffic).toHaveLength(2)
+    expect(sessionMessages).toHaveLength(2)
+  } finally {
+    await client.shutdown()
+  }
+})

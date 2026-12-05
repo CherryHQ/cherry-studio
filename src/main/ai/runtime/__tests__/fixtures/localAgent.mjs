@@ -367,6 +367,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       return emit({ id, error: { code: -32602, message: 'Boolean capability required' } })
     if (scenario === 'notices' && !message.params.clientCapabilities?.session?.notices)
       return emit({ id, error: { code: -32602, message: 'Notice capability required' } })
+    if (
+      scenario === 'plans-and-subagents' &&
+      (!message.params.clientCapabilities?.plan || !message.params.clientCapabilities?.subagents)
+    )
+      return emit({ id, error: { code: -32602, message: 'Plan and subagent capabilities required' } })
     reply(
       id,
       protocol === 'acp'
@@ -1796,6 +1801,67 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       finish()
       return
     }
+    if (scenario === 'plans-and-subagents') {
+      update({
+        sessionUpdate: 'plan_update',
+        plan: {
+          type: 'items',
+          planId: 'plan-a',
+          entries: [{ content: 'Step A', priority: 'high', status: 'in_progress' }]
+        }
+      })
+      update({
+        sessionUpdate: 'plan_update',
+        plan: { type: 'markdown', planId: 'plan-b', content: '- Markdown plan', path: `${cwd}/plan.md` }
+      })
+      update({
+        sessionUpdate: 'plan_update',
+        plan: {
+          type: 'items',
+          planId: 'plan-a',
+          entries: [{ content: 'Step A', priority: 'high', status: 'completed' }]
+        }
+      })
+      update({ sessionUpdate: 'plan_removed', planId: 'plan-b' })
+      update({ sessionUpdate: 'plan_removed', planId: 'unknown-plan' })
+      update({
+        sessionUpdate: 'subagent_update',
+        sessionId: 'child-session',
+        title: 'Research helper',
+        state: { state: 'running' }
+      })
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'delegate-1',
+        title: 'Delegate task',
+        status: 'in_progress',
+        content: [{ type: 'session', sessionId: 'child-session' }]
+      })
+      emit({
+        method: 'session/update',
+        params: {
+          sessionId: 'child-session',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'CHILD LEAK' } }
+        }
+      })
+      update({
+        sessionUpdate: 'session_message',
+        messageId: 'msg-1',
+        senderSessionId: 'native-session',
+        recipientSessionId: 'child-session'
+      })
+      update({
+        sessionUpdate: 'session_message_chunk',
+        messageId: 'msg-1',
+        content: { type: 'text', text: 'SESSION MSG LEAK' }
+      })
+      emit({
+        id: 'child-read',
+        method: 'fs/read_text_file',
+        params: { sessionId: 'child-session', path: `${cwd}/child.txt` }
+      })
+      return
+    }
     if (scenario === 'rich-output') {
       update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Inspect first' } })
       update({ sessionUpdate: 'plan', entries: [{ content: 'Inspect', priority: 'high', status: 'in_progress' }] })
@@ -2006,6 +2072,26 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       text('hello')
       finish()
     }
+  } else if (id === 'child-read') {
+    text(`child-read:${message.result.content}`)
+    emit({
+      id: 'foreign-read',
+      method: 'fs/read_text_file',
+      params: { sessionId: 'foreign-session', path: `${cwd}/child.txt` }
+    })
+  } else if (id === 'foreign-read') {
+    text(`|foreign-code:${message.error?.code}`)
+    update({
+      sessionUpdate: 'subagent_update',
+      sessionId: 'child-session',
+      state: { state: 'idle', stopReason: 'end_turn' }
+    })
+    update({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'delegate-1',
+      status: 'completed'
+    })
+    finish()
   } else if (id === 'write-permission') {
     if (scenario === 'approved-write-later-turn') {
       finish()

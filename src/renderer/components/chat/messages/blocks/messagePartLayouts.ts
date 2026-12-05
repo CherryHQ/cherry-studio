@@ -9,7 +9,7 @@ import { agentInlineResultPresentationRegistry } from '../tools/agent'
 import { isChannelAuthQrPart } from '../tools/channelConfigTool'
 import { isGeneratedImageResultPart } from '../tools/painting/generateImageTool'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
-import { isHiddenPart } from './messagePartPresentation'
+import { isHiddenPart, isVisibleAgentPlan } from './messagePartPresentation'
 
 export { isHiddenPart, isTimelineMarkerPart } from './messagePartPresentation'
 
@@ -149,7 +149,7 @@ function isVisibleProcessPart(part: CherryMessagePart): boolean {
     isVisibleReasoningPart(part) ||
     isProcessToolPart(part) ||
     (part.type === 'data-acp-content' && part.data.reasoning) ||
-    (part.type === 'data-agent-plan' && part.data.entries.length > 0)
+    (part.type === 'data-agent-plan' && isVisibleAgentPlan(part.data))
   )
 }
 
