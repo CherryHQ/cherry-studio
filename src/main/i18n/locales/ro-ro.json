@@ -259,6 +259,7 @@
   "file_processing.errors.open_mineru_unreachable": "Conectarea la Open MinerU a eșuat. Verificați dacă serverul rulează și adresa este corectă.",
   "file_processing.errors.pdf_page_limit_exceeded": "Acest PDF depășește limita de {{maxPages}} pagini pentru serviciul curent de analiză a documentelor. Împarte manual PDF-ul, apoi adaugă-l din nou.",
   "knowledge.source.invalid_url": "Introduceți un URL valid care începe cu http:// sau https://.",
+  "knowledge.source.target_http_error": "Importul de la {{host}} a eșuat (HTTP {{status}}). Folosește un link accesibil public sau lipește conținutul într-o notiță.",
   "local_agent.configuration_required": "Configurați un model și o cheie API în terminalul agentului, apoi încercați din nou.",
   "local_agent.host_required": "{{agent}} necesită instalarea {{host}} și disponibilitatea acestuia în PATH.",
   "local_agent.host_required_with_env": "{{agent}} necesită instalarea {{host}} (sau configurarea prin {{envVar}}).",
