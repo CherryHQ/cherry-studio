@@ -9,7 +9,6 @@ import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import {
   getLocalAgentModelSelection,
-  localAgentModelConfig,
   type LocalAgentAccount,
   type LocalAgentConfiguration,
   type LocalAgentModelSelection
@@ -27,7 +26,8 @@ export type LocalLaunchTarget = {
   model: LocalAgentModelSelection
   env: LocalAgentConfiguration['env']
   account?: LocalAgentAccount
-  encryptedEnv: string | null
+  encryptedEnv: string | null | undefined
+  providerUpdatedAt?: number
 } & (
   | {
       kind: 'new'
@@ -56,18 +56,17 @@ export function resolveLocalContext(sessionId: string, head?: string) {
 }
 
 export function resolveLocalLaunch(sessionId: string, agentId: string, head?: string) {
-  const binding = agentProviderService.getProjection(agentId)
+  const binding = agentProviderService.getBinding(agentId)
   if (!binding?.enabled) return
   const providerId = binding.providerId
-  const provider = agentProviderService.getProviderConfiguration(providerId)
-  if (!provider) return
   const model = getLocalAgentModelSelection(binding)
   const identity = {
     providerId,
     model,
-    env: provider.env,
-    account: provider.account,
-    encryptedEnv: provider.encryptedEnv
+    env: binding.env,
+    account: binding.account,
+    encryptedEnv: binding.encryptedEnv,
+    providerUpdatedAt: binding.providerUpdatedAt
   }
   const db = application.get('DbService').getDb()
   const ownership = sessionId ? resolveLocalOwnershipTx(db, sessionId, head) : undefined
@@ -97,13 +96,7 @@ export function resolveLocalLaunch(sessionId: string, agentId: string, head?: st
         }
   return {
     target,
-    config: {
-      ...resolveLocalAgentCredentials(provider),
-      ...localAgentModelConfig(model),
-      enabled: binding.enabled,
-      browserControl: binding.browserControl,
-      providerId
-    }
+    config: resolveLocalAgentCredentials(binding)
   }
 }
 
@@ -121,6 +114,7 @@ export function localBindingMatches(
   }
   if (
     target.encryptedEnv !== binding.encryptedEnv ||
+    target.providerUpdatedAt !== binding.providerUpdatedAt ||
     !isDeepStrictEqual(target.account, binding.account) ||
     !isDeepStrictEqual(target.env, binding.env)
   ) {

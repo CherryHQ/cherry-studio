@@ -14,13 +14,17 @@ import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { bindLocalContext, localContext, type LocalLaunchTarget } from '@main/ai/agentSession/localContext'
+import {
+  bindLocalContext,
+  localContext,
+  type LocalLaunchTarget,
+  resolveLocalLaunch
+} from '@main/ai/agentSession/localContext'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { assistantMessage, wireProcess } from '../../../../../../packages/agent-runtime-claude-code/tests/wireFixture'
 import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
-import { localLaunch } from '../../__tests__/fixtures/localLaunch'
 import type { AgentRuntimeEvent } from '../../types'
 import { LocalClaudeConnection, probeLocalClaude } from '../LocalClaudeConnection'
 import { resolveClaudeLaunch } from '../localClaudeLaunch'
@@ -105,8 +109,8 @@ async function session(headless = false, resumeToken?: string) {
     .values({ id: agentId, type: 'local', name: 'Claude', instructions: '', orderKey: 'a0' })
     .run()
   db.db.insert(agentSessionTable).values({ id: sessionId, agentId, workspaceId, name: 'Local', orderKey: 'a0' }).run()
-  const runtime = agentProviderService.setBindingTx(db.db, agentId, config)
-  const launch = localLaunch(runtime, runtime.providerId)
+  agentProviderService.setBindingTx(db.db, agentId, config)
+  const launch = resolveLocalLaunch(sessionId, agentId)!
   let localTarget: LocalLaunchTarget = launch.target
   if (resumeToken) {
     const project = join(test.launch.env.CLAUDE_CONFIG_DIR, 'projects', test.directory.replace(/[^a-zA-Z0-9]/g, '-'))

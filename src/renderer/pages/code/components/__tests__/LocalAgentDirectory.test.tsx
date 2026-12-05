@@ -10,7 +10,7 @@ import { TabIdContext, TabsContext, type Tab, type TabsContextValue } from '@ren
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import type { LocalAgentConfiguration, LocalAgentDetection } from '@shared/ai/localAgent'
+import type { LocalAgentDetection } from '@shared/ai/localAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
 import { LocalAgentDirectory } from '../LocalAgentDirectory'
@@ -18,7 +18,7 @@ import { clearLocalAgentAuthStatusCache } from '../LocalAgentLogin'
 
 function localAgent(
   name: string,
-  configuration: Partial<LocalAgentConfiguration> = {},
+  configuration: Partial<NonNullable<AgentEntity['localRuntime']>> = {},
   id = 'test-local'
 ): AgentEntity {
   return {
@@ -77,6 +77,32 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('local agent settings navigation', () => {
+  it('clears the selected connection after confirmation even when the CLI is undetected', async () => {
+    publishAgent(localAgent('Claude Code', { presetId: 'claude', authorizationStatus: 'saved' }))
+    vi.mocked(popup.confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+      if (route === 'ai.local_agents.detect') return [] as never
+      if (
+        route === 'ai.local_agents.clear_authorization' &&
+        (input as { providerId: string }).providerId === 'test-local-provider'
+      ) {
+        publishAgent(localAgent('Claude Code', { presetId: 'claude', authorizationStatus: 'cleared' }))
+        return { cleared: true } as never
+      }
+      throw new Error(`Unexpected request: ${route}`)
+    })
+    const { rerender } = render(<LocalAgentDirectory />)
+    const clear = await screen.findByRole('button', { name: '清除本连接保存的凭据' })
+    await userEvent.click(clear)
+    expect(vi.mocked(popup.confirm).mock.lastCall?.[0].content).toMatch(/共用.*CLI/)
+    expect(clear).toBeEnabled()
+    expect(screen.queryByText('需要登录或配置')).not.toBeInTheDocument()
+
+    await userEvent.click(clear)
+    rerender(<LocalAgentDirectory />)
+    expect(await screen.findByText('需要登录或配置')).toBeVisible()
+    expect(clear).not.toBeInTheDocument()
+  })
   it('shows the Qoder edition when an earlier default name was saved', () => {
     publishAgent(localAgent('Qoder', { presetId: 'qoder' }))
     render(<LocalAgentDirectory />)

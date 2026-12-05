@@ -3448,11 +3448,8 @@ describe('local protocol processes', () => {
       description: 'Deepest'
     })
     await known.connection.send(input)
-    await vi.waitFor(() =>
-      expect(known.events.some((event) => event.type === 'context-usage' && event.result.status === 'confirmed')).toBe(
-        true
-      )
-    )
+    // Turn completion can precede consumption of the last usage update.
+    await known.closeAndDrain()
     expect(known.events).toContainEqual({
       type: 'context-usage',
       result: {
@@ -3465,16 +3462,10 @@ describe('local protocol processes', () => {
         }
       }
     })
-    await known.closeAndDrain()
-
     const nativeWindow = create('codex', 'codex-usage-native-window', 'codex/gpt-6.2-sol')
     await nativeWindow.connection.start(cwd)
     await nativeWindow.connection.send(input)
-    await vi.waitFor(() =>
-      expect(
-        nativeWindow.events.some((event) => event.type === 'context-usage' && event.result.status === 'confirmed')
-      ).toBe(true)
-    )
+    await nativeWindow.closeAndDrain()
     expect(nativeWindow.events).toContainEqual({
       type: 'context-usage',
       result: {
@@ -3486,7 +3477,6 @@ describe('local protocol processes', () => {
         })
       }
     })
-    await nativeWindow.closeAndDrain()
   })
 
   it('preserves ACP context occupancy when the agent reports no window', async () => {

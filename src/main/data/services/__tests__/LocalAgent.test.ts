@@ -1,14 +1,20 @@
 import '@data/services/AgentGlobalSkillService'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { safeStorage } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentProviderTable } from '@data/db/schemas/agentProvider'
+import {
+  agentProviderAuthorizationTable,
+  agentProviderBindingTable,
+  agentProviderTable
+} from '@data/db/schemas/agentProvider'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { agentProviderService } from '@data/services/AgentProviderService'
@@ -22,6 +28,8 @@ import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/Ag
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { AgentChatContextProvider } from '@main/ai/streamManager/context/AgentChatContextProvider'
+import { aiHandlers } from '@main/ipc/handlers/ai'
+import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import { getProviderModelId } from '@shared/ai/executionIdentity'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import { CreateAgentCommandSchema } from '@shared/ipc/schemas/ai'
@@ -37,6 +45,7 @@ describe('local agents on migrated SQLite', () => {
     runtimeDriverRegistry.register(new LocalRuntimeDriver())
   })
   afterEach(async () => {
+    vi.restoreAllMocks()
     await rm(directory, { recursive: true, force: true })
   })
 
@@ -45,6 +54,85 @@ describe('local agents on migrated SQLite', () => {
     name: 'Codex',
     model: null,
     localRuntime: { ...config }
+  })
+
+  it('blocks native model discovery on a cleared connection while preserving ACP sign-in methods', async () => {
+    const wire = path.join(directory, 'wire.jsonl')
+    const localRuntime = {
+      executableOverride: process.execPath,
+      args: [
+        fileURLToPath(new URL('../../../ai/runtime/__tests__/fixtures/localAgent.mjs', import.meta.url)),
+        'acp',
+        'auth-required'
+      ],
+      env: { FIXTURE_LOG: wire },
+      enabled: true
+    }
+    const agent = await createAgent({ ...request(), localRuntime })
+    const providerId = agent.localRuntime!.providerId
+    const input = { ...localRuntime, agentId: agent.id }
+    const context = { senderId: 'main' }
+    const check = aiHandlers['ai.local_agents.check']
+    const models = aiHandlers['ai.local_agents.models']
+    expect(await check(input, context)).toMatchObject({ ok: true, status: 'ready' })
+    database.db.insert(agentProviderAuthorizationTable).values({ providerId, encryptedEnv: null }).run()
+
+    await expect(models(input, context)).rejects.toMatchObject({ code: 'authentication-required' })
+    expect(await check(input, context)).toMatchObject({
+      ok: false,
+      status: 'authentication-required',
+      protocolInfo: { authMethods: [{ id: 'oauth-personal', name: 'Google', type: 'agent' }] }
+    })
+    const methods = (await readFile(wire, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line).method)
+    expect(methods).not.toContain('session/new')
+  })
+
+  it('clears only the selected provider authorization through IPC and preserves its shared bindings', async () => {
+    const first = await createAgent(request())
+    const providerId = first.localRuntime!.providerId
+    const second = await createAgent(
+      CreateAgentCommandSchema.parse({
+        type: 'local',
+        name: 'Shared connection',
+        model: null,
+        localRuntime: { providerId, enabled: true }
+      })
+    )
+    const other = await createAgent({
+      type: 'local',
+      name: 'Other connection',
+      model: null,
+      localRuntime: { executableOverride: '/test/agent', enabled: true, args: [], env: {} }
+    })
+    database.db.insert(agentProviderAuthorizationTable).values({ providerId, encryptedEnv: 'test-envelope' }).run()
+    const providers = database.db.select().from(agentProviderTable).all()
+    const bindings = database.db.select().from(agentProviderBindingTable).all()
+    const clear = aiHandlers['ai.local_agents.clear_authorization']
+    const context = { senderId: 'main' }
+    vi.spyOn(application.get('WindowManager'), 'getWindow').mockReturnValue({
+      webContents: {}
+    } as Electron.BrowserWindow)
+    const otherProviderId = other.localRuntime!.providerId
+    expect(await clear({ providerId: otherProviderId }, context)).toEqual({ cleared: false })
+    database.db
+      .insert(agentProviderAuthorizationTable)
+      .values({ providerId: otherProviderId, encryptedEnv: 'other-envelope' })
+      .run()
+
+    expect(await clear({ providerId }, context)).toEqual({ cleared: true })
+    expect(await clear({ providerId }, context)).toEqual({ cleared: true })
+    await expect(clear({ providerId: 'missing-provider' }, context)).rejects.toThrow('Local Agent connection not found')
+    const authorizations = database.db.select().from(agentProviderAuthorizationTable).all()
+    expect(authorizations).toContainEqual({ providerId, encryptedEnv: null })
+    expect(authorizations).toContainEqual({ providerId: otherProviderId, encryptedEnv: 'other-envelope' })
+    expect(database.db.select().from(agentProviderTable).all()).toEqual(providers)
+    expect(database.db.select().from(agentProviderBindingTable).all()).toEqual(bindings)
+    for (const agentId of [first.id, second.id]) {
+      expect(agentService.getAgent(agentId)?.localRuntime).toMatchObject({ providerId, authorizationStatus: 'cleared' })
+    }
   })
 
   it('creates one preset identity under concurrent enables and retains it across disable/re-enable', async () => {
@@ -220,8 +308,8 @@ describe('local agents on migrated SQLite', () => {
     ).toMatchObject({ presetId: 'auggie', executable: null, args: null, env: null })
   })
 
-  it('keeps the provider when replacing the confirmed login', async () => {
-    const browserAccount = { methodId: 'cursor_login', accountId: 'account-a' }
+  it('keeps a compatible login on the original connection and isolates a known account change', async () => {
+    const browserAccount = { methodId: 'cursor_login', accountId: 'account-a', profileRef: 'same-profile' }
     const agent = await createAgent({
       type: 'local',
       name: 'Cursor',
@@ -234,12 +322,104 @@ describe('local agents on migrated SQLite', () => {
 
     const apiKeyAccount = { methodId: 'cursor_api_key', accountId: 'account-b' }
     const changed = agentService.updateAgent(agent.id, {}, { localAccount: apiKeyAccount })
-    expect(changed?.localRuntime?.account).toEqual(apiKeyAccount)
-    expect(changed?.localRuntime?.providerId).toBe(browserProvider)
-    expect(agentProviderService.getProviderConfiguration(browserProvider)?.account).toEqual(apiKeyAccount)
+    expect(changed?.localRuntime?.account).toEqual({ ...apiKeyAccount, profileRef: 'same-profile' })
+    expect(changed?.localRuntime?.providerId).not.toBe(browserProvider)
+    expect(agentProviderService.getProviderConfiguration(browserProvider)).toBeUndefined()
 
     const edited = agentService.updateAgent(agent.id, { localRuntime: { env: { DEBUG: '1' } } })
     expect(edited?.localRuntime?.account).toEqual({ methodId: 'cursor_api_key' })
+  })
+
+  it.each([
+    { identity: 'missing', account: { methodId: 'codex_login' }, reuse: false },
+    { identity: 'different', account: { methodId: 'codex_login', accountId: 'account-b' }, reuse: false },
+    { identity: 'omitted', account: undefined, reuse: true },
+    { identity: 'equal', account: { methodId: 'codex_login', accountId: 'account-a' }, reuse: true }
+  ])('saves unchanged launch settings with a $identity account identity', async ({ account, reuse }) => {
+    vi.spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(true)
+    vi.spyOn(safeStorage, 'getSelectedStorageBackend').mockReturnValue('gnome_libsecret')
+    vi.spyOn(safeStorage, 'encryptString').mockImplementation((value) => Buffer.from(value).reverse())
+    vi.spyOn(safeStorage, 'decryptString').mockImplementation((value) => Buffer.from(value).reverse().toString())
+    const storedAccount = { methodId: 'codex_login', accountId: 'account-a' }
+    const agent = await createAgent({
+      ...request(),
+      localRuntime: { ...config, account: storedAccount, env: { OPENAI_API_KEY: 'test-old-key' } }
+    })
+    const providerId = agent.localRuntime!.providerId
+
+    await createAgent({
+      ...request(),
+      localRuntime: { ...config, account, env: { OTHER_TOKEN: 'test-new-token' } }
+    })
+
+    const binding = agentProviderService.getBinding(agent.id)!
+    expect(binding.account).toEqual(account ?? storedAccount)
+    if (reuse) {
+      expect(binding.providerId).toBe(providerId)
+      expect(resolveLocalAgentCredentials(binding).env).toEqual({
+        OPENAI_API_KEY: 'test-old-key',
+        OTHER_TOKEN: 'test-new-token'
+      })
+    } else {
+      expect(binding.providerId).not.toBe(providerId)
+      expect(resolveLocalAgentCredentials(binding).env).toEqual({ OTHER_TOKEN: 'test-new-token' })
+    }
+  })
+
+  it('keeps protected keys out of settings and isolates a new launch from the old secrets', async () => {
+    vi.spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(true)
+    vi.spyOn(safeStorage, 'getSelectedStorageBackend').mockReturnValue('gnome_libsecret')
+    vi.spyOn(safeStorage, 'encryptString').mockImplementation((value) => Buffer.from(value).reverse())
+    vi.spyOn(safeStorage, 'decryptString').mockImplementation((value) => Buffer.from(value).reverse().toString())
+    const agent = await createAgent({
+      ...request(),
+      localRuntime: { ...config, env: { OPENAI_API_KEY: 'test-old-key', OTHER_TOKEN: 'test-private-token' } }
+    })
+    const originalBinding = agentProviderService.getBinding(agent.id)!
+    expect(resolveLocalAgentCredentials(originalBinding).env).toEqual({
+      OPENAI_API_KEY: 'test-old-key',
+      OTHER_TOKEN: 'test-private-token'
+    })
+    expect(agent.localRuntime?.env).toEqual({})
+    expect(database.db.select().from(agentProviderTable).get()?.env).toBeNull()
+    expect(JSON.stringify(database.db.select().from(agentProviderAuthorizationTable).all())).not.toContain(
+      'test-old-key'
+    )
+    agentService.updateAgent(agent.id, { localRuntime: { browserControl: 'readonly' } })
+    expect(agentProviderService.getBinding(agent.id)?.encryptedEnv).toBe(originalBinding.encryptedEnv)
+
+    const updated = await aiHandlers['ai.local_agents.update_settings'](
+      { agentId: agent.id, settings: { env: { PROFILE: 'different', OPENAI_API_KEY: 'test-new-key' } } },
+      { senderId: 'main' }
+    )
+    const current = agentProviderService.getBinding(agent.id)!
+    expect(current.providerId).not.toBe(originalBinding.providerId)
+    expect(resolveLocalAgentCredentials(current).env).toEqual({ PROFILE: 'different', OPENAI_API_KEY: 'test-new-key' })
+    expect(updated?.localRuntime?.env).toEqual({ PROFILE: 'different' })
+    expect(database.db.select().from(agentProviderTable).get()?.env).toEqual({ PROFILE: 'different' })
+
+    vi.mocked(safeStorage.isEncryptionAvailable).mockReturnValueOnce(false)
+    expect(() =>
+      protectLocalAgentEnvironment({ env: { PROFILE: 'different', OPENAI_API_KEY: 'cannot-save' } }, agent.id)
+    ).toThrow('Secure storage is unavailable')
+    expect(agentProviderService.getBinding(agent.id)?.encryptedEnv).toBe(current.encryptedEnv)
+    expect(database.db.select().from(agentProviderTable).get()?.env).toEqual({ PROFILE: 'different' })
+
+    agentService.updateAgent(agent.id, {}, { localAccount: { methodId: 'codex_login', accountId: 'account-a' } })
+    const changedAccount = await createAgent({
+      ...request(),
+      localRuntime: {
+        ...config,
+        env: { PROFILE: 'different', OTHER_TOKEN: 'test-account-b-token' },
+        account: { methodId: 'codex_login', accountId: 'account-b' }
+      }
+    })
+    const newAccountBinding = agentProviderService.getBinding(changedAccount.id)!
+    expect(newAccountBinding.providerId).not.toBe(current.providerId)
+    expect(resolveLocalAgentCredentials(newAccountBinding).env).toEqual({
+      PROFILE: 'different',
+      OTHER_TOKEN: 'test-account-b-token'
+    })
   })
 
   it('routes and persists a native-model reply without a provider/model foreign key', async () => {

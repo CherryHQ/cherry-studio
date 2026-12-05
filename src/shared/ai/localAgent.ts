@@ -92,6 +92,7 @@ export const LocalAgentRuntimeSchema = LocalAgentConfigurationSchema.extend({
   args: LocalAgentConfigurationSchema.shape.args.removeDefault(),
   env: LocalAgentConfigurationSchema.shape.env.removeDefault(),
   providerId: z.string(),
+  authorizationStatus: z.enum(['saved', 'cleared']).optional(),
   account: LocalAgentAccountSchema.optional()
 })
 export type LocalAgentRuntime = z.infer<typeof LocalAgentRuntimeSchema>
