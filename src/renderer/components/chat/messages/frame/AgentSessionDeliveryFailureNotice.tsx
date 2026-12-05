@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { ipcApi } from '@renderer/ipc'
-import { isDeliveryErrorRetryable } from '@shared/ai/agentSessionDelivery'
+import { hasPreAdmissionFailureProof, isDeliveryErrorRetryable } from '@shared/ai/agentSessionDelivery'
 import { extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 
 import type { MessageListItem } from '../types'
@@ -45,12 +45,12 @@ export function AgentSessionDeliveryFailureNotice({ message }: { message: Messag
   // Only rows still in failed status can requeue. A result row reporting the target's
   // failure (accepted + outcome failed) has nothing to retry from this session, and
   // neither do permanent failures the service refuses to retry, failures recorded
-  // after admission (retrying would run the input twice), nor attempts that
-  // already produced a follow-up request.
+  // after admission (retrying would run the input twice), legacy interruptions
+  // without pre-admission proof, nor attempts that already produced a follow-up.
   const canRetry =
     delivery.status === 'failed' &&
     isDeliveryErrorRetryable(delivery.error?.code) &&
-    !delivery.admittedBeforeFailure &&
+    hasPreAdmissionFailureProof(delivery) &&
     !delivery.retriedAsRequestId
   const sessionId = (() => {
     try {
