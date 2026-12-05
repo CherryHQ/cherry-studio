@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises'
 
-import type { Cursor, Storage } from '@earendil-works/pi-durable'
+import type { ConversationId, Cursor, LiveRun, Storage } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
@@ -11,12 +11,15 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
-import { openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
+import { matchesDurableContext, openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
 import { asDurableStoreId } from '@main/ai/agentSession/threadOwnership'
 import { mintVerifiedStorageReclaim, unlinkVerifiedStorage } from '@main/ai/runtime/verifiedStorageUnlink'
+import { DataApiErrorFactory, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import { SequencerByKey } from '@shared/utils/async'
 
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
@@ -25,6 +28,7 @@ import { type AgentRuntimeConnectInput, type AgentSessionRuntimeDriver, unavaila
 import { DurableBackend, type DurableRoot } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
 import { forkDurable } from './durableFork'
+import { readDurableRequest } from './durableRequest'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
 import { piCommandCapabilities } from './piCommandCatalog'
 import { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
@@ -142,6 +146,108 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     }
   }
 
+  private async settleDeletedModels(
+    store: AgentDurableStoreRow,
+    storage: Storage,
+    roots: readonly AgentSessionContextRow[],
+    canWrite: () => boolean
+  ): Promise<boolean> {
+    const [{ createSession, GenerationTask, LiveDoc, settleMissingModelRun }, { BACKGROUND_CONTEXT: ctx }] =
+      await Promise.all([import('@earendil-works/pi-durable'), import('@earendil-works/chord/context')])
+    let settled = false
+    for (const root of roots) {
+      if (!canWrite()) break
+      const conversationId = Number(root.nativeThreadId) as ConversationId
+      const scope = { kind: 'conversation' as const, conversationId }
+      const address = await storage.findDocument({ scope, kind: LiveDoc.definition.kind }, 'current', ctx)
+      const doc = address && (await storage.document(address.id, 'current', ctx))
+      const run = doc?.value.run as LiveRun | undefined
+      if (!run?.inputs.length) continue
+      const task = await storage.task(run.taskId, ctx)
+      if (task?.kind !== GenerationTask.definition.name || task.state.status === 'terminal') continue
+      const inputs = (await Promise.all(run.inputs.map((id) => storage.submission(id, ctx)))).filter(
+        (input) => input?.status === 'placed' && input.type === 'input'
+      )
+      if (!inputs.length) continue
+      if (!(await matchesDurableContext(storage, conversationId, root.id, ctx)))
+        throw new Error('Durable generation does not match its product context')
+      const saved = await readDurableRequest(storage, String(conversationId))
+      if (!saved || modelService.hasCatalogRow(saved.modelId)) continue
+      const { providerId, modelId } = parseUniqueModelId(saved.modelId)
+      const detail = DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`).message
+      await DurableBackend.restoredInput(root, storage)
+      if (!canWrite()) break
+      const session = createSession(await openDurableStorage(store))
+      try {
+        if (
+          !canWrite() ||
+          !(await session.commit(
+            (tx) => settleMissingModelRun(tx, conversationId, run.taskId, { modelId: saved.modelId, message: detail }),
+            ctx
+          ))
+        )
+          continue
+      } finally {
+        await session.close(ctx)
+      }
+      settled = true
+      const pending = messages.pendingReplyInputs({ sessionId: root.sessionId, contextId: root.id })
+      const replies = new Set(
+        pending
+          .filter(({ inputId, nativeInputId }) =>
+            inputs.some((input) => (input.requestId ? input.requestId === inputId : String(input.id) === nativeInputId))
+          )
+          .map(({ runId }) => runId)
+      )
+      for (const runId of replies) {
+        if (!canWrite()) break
+        await this.recoverReply({ sessionId: root.sessionId, runId })
+      }
+    }
+    return settled
+  }
+
+  private async readWork(storeId: string, storage: Storage) {
+    const { readDurableWork } = await import('@cherrystudio/agent-runtime-pi-durable')
+    return readDurableWork(
+      storage,
+      (id) => !!contexts.rootForThread(storeId, id),
+      (key) => {
+        if (!isUniqueModelId(key)) return true
+        const { providerId, modelId } = parseUniqueModelId(key)
+        try {
+          modelService.getByKey(providerId, modelId)
+          return true
+        } catch (error) {
+          if (
+            (isDataApiResourceNotFoundError(error, 'Model') && error.details?.id === `${providerId}/${modelId}`) ||
+            (isDataApiResourceNotFoundError(error, 'Provider') && error.details?.id === providerId)
+          )
+            return false
+          throw error
+        }
+      }
+    )
+  }
+
+  private async saveRecoveryInventory(store: AgentDurableStoreRow, work: DurableRecoveryWork, initialize: boolean) {
+    const [{ createSession }, { recoveryIndex }, { BACKGROUND_CONTEXT }] = await Promise.all([
+      import('@earendil-works/pi-durable'),
+      import('@cherrystudio/agent-runtime-pi-durable'),
+      import('@earendil-works/chord/context')
+    ])
+    const session = createSession(await openDurableStorage(store))
+    try {
+      await session.commit(async (tx) => {
+        const index = await tx.doc(recoveryIndex)
+        for (const id of work.suppressedLegacyArchives) index.archives[id] = true
+        if (initialize) index.initialized = true
+      }, BACKGROUND_CONTEXT)
+    } finally {
+      await session.close(BACKGROUND_CONTEXT)
+    }
+  }
+
   recoverBackend(
     store: AgentDurableStoreRow,
     blockedSessions: ReadonlySet<string>,
@@ -184,24 +290,30 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
           }
           cursor = page.next
         } while (cursor)
-        work = await DurableBackend.readWork(store.id, storage)
-        const roots = [...new Set(work.roots.values())].map((id) => contexts.rootForThread(store.id, id))
+        work = await this.readWork(store.id, storage)
+        const bindings = () => [...new Set(work.roots.values())].map((id) => contexts.rootForThread(store.id, id))
+        let roots = bindings()
+        if (roots.some((binding) => !binding || blockedSessions.has(binding.sessionId))) return
+        if (
+          roots.length &&
+          (await this.settleDeletedModels(
+            store,
+            storage,
+            roots.filter((root) => !!root),
+            canWrite
+          ))
+        ) {
+          work = await this.readWork(store.id, storage)
+          roots = bindings()
+        }
         if (!roots.length) {
-          if (work.needsInventory && canWrite()) {
-            const [{ createSession }, { recoveryIndex }] = await Promise.all([
-              import('@earendil-works/pi-durable'),
-              import('@cherrystudio/agent-runtime-pi-durable')
-            ])
-            const session = createSession(await openDurableStorage(store))
-            try {
-              await session.commit(async (tx) => {
-                ;(await tx.doc(recoveryIndex)).initialized = true
-              }, BACKGROUND_CONTEXT)
-            } finally {
-              await session.close(BACKGROUND_CONTEXT)
-            }
-          }
-          if (!blockedWithdrawal && canWrite() && !(await readFollowupProjections(storage)).length)
+          if (work.needsInventory && canWrite()) await this.saveRecoveryInventory(store, work, true)
+          if (
+            !work.hasSuppressedWork &&
+            !blockedWithdrawal &&
+            canWrite() &&
+            !(await readFollowupProjections(storage)).length
+          )
             contexts.markDurableStoreRecoveryCheck(store.id, false)
           return
         }
@@ -254,27 +366,32 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       return unavailableNativeContext(context, 'Durable branch binding was replaced')
     }
     const storeId = current.durableStoreId
+    let discovered = recovery
     if (!slot.owner && !recovery) {
       const inputIds: string[] = []
       for (const { contextId, messageId } of messages.stagedFollowups(current.sessionId)) {
         if (!contextId) messages.markUserMessageUnsent(current.sessionId, messageId, null)
         else if (contextId === current.id) inputIds.push(messageId)
       }
-      if (current.nativeThreadId && inputIds.length) {
+      const store = contexts.durableStore(storeId)
+      if (store.state === 'bound') {
         const { BACKGROUND_CONTEXT } = await import('@earendil-works/chord/context')
-        const store = contexts.durableStore(storeId)
         const storage = await openDurableStorage(store, 'ro').catch(() => undefined)
         if (storage) {
           try {
-            await this.recoverProjections(store, storage, () => true, { context: current, inputIds })
+            if (current.nativeThreadId && inputIds.length)
+              await this.recoverProjections(store, storage, () => true, { context: current, inputIds })
+            discovered = await this.readWork(storeId, storage)
           } finally {
             await storage.close(BACKGROUND_CONTEXT)
           }
         }
       }
     }
+    if (!slot.owner && discovered?.suppressedLegacyArchives.length)
+      await this.saveRecoveryInventory(contexts.durableStore(storeId), discovered, false)
     contexts.markDurableStoreRecoveryCheck(storeId, true)
-    const created = slot.owner ? undefined : await DurableBackend.open(input, current, recovery)
+    const created = slot.owner ? undefined : await DurableBackend.open(input, current, discovered)
     if (created && 'status' in created) return created
     const owner = (slot.owner ??= created!.owner)
     this.backends.set(storeId, slot)

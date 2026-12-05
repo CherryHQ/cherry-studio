@@ -78,7 +78,9 @@ export async function acknowledgeFollowupProjections(tx: Tx, projected: readonly
 
 export interface DurableRecoveryWork {
   readonly needsInventory: boolean
+  readonly hasSuppressedWork: boolean
   readonly legacyBehavior: readonly ThreadId[]
+  readonly suppressedLegacyArchives: readonly ConversationId[]
   readonly roots: Map<ThreadId, ThreadId>
   readonly executingRoots: ReadonlySet<ThreadId>
   readonly abandoned: Set<TaskId>
@@ -108,14 +110,61 @@ async function needsBehaviorRecovery(storage: Storage, id: ConversationId) {
   return needsReopen(history)
 }
 
+async function hasDeletedQueueModel(
+  storage: Storage,
+  conversationId: ConversationId,
+  isModelAvailable: (modelId: string) => boolean
+) {
+  if ((await storage.conversation(conversationId, ctx))?.owner) return false
+  const scope = { kind: 'conversation' as const, conversationId }
+  const liveAddress = await storage.findDocument({ scope, kind: LiveDoc.definition.kind }, 'current', ctx)
+  const live = liveAddress && (await storage.document(liveAddress.id, 'current', ctx))
+  if (live?.value.run) return false
+  const failure = live?.value.runFailure
+  const taskId =
+    live?.value.catalogFailureTaskId ??
+    (failure && typeof failure === 'object' && !Array.isArray(failure) && failure.reason === 'no_model'
+      ? failure.taskId
+      : undefined)
+  if (typeof taskId !== 'number') return false
+  const task = await storage.task(taskId as TaskId, ctx)
+  if (
+    task?.conversationId !== conversationId ||
+    task.kind !== GenerationTask.definition.name ||
+    task.state.status !== 'terminal' ||
+    task.state.outcome.status !== 'failed'
+  )
+    return false
+  const detail = task.state.outcome.error.detail
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail) || detail.reason !== 'no_model') return false
+  const cause = detail.catalogCause
+  if (!cause || typeof cause !== 'object' || Array.isArray(cause) || typeof cause.modelId !== 'string') return false
+  const requestAddress = await storage.findDocument({ scope, kind: 'cherry.desktop-request' }, 'current', ctx)
+  const doc = requestAddress && (await storage.document(requestAddress.id, 'current', ctx))
+  const request = doc?.value.request
+  return (
+    doc?.version === 1 &&
+    !!request &&
+    typeof request === 'object' &&
+    !Array.isArray(request) &&
+    request.modelId === cause.modelId &&
+    !isModelAvailable(cause.modelId)
+  )
+}
+
 export async function readDurableWork(
   storage: Storage,
-  hasProductHost: (root: ThreadId) => boolean = () => true
+  hasProductHost: (root: ThreadId) => boolean = () => true,
+  isModelAvailable: (modelId: string) => boolean = () => true
 ): Promise<DurableRecoveryWork> {
   const archives = new Set<ConversationId>()
   const behavior = new Set<ConversationId>()
   const legacyBehavior: ThreadId[] = []
+  const legacyArchives = new Set<ConversationId>()
+  const suppressedLegacyArchives: ConversationId[] = []
   const ids = new Set<ConversationId>()
+  const queued = new Set<ConversationId>()
+  const suppressed = new Set<ConversationId>()
   const pinnedModels: { conversation: ConversationId; model: ModelRef }[] = []
   const abandoned = new Set<TaskId>()
   for (const status of nonterminalTaskStates) {
@@ -144,7 +193,7 @@ export async function readDurableWork(
     let cursor: Cursor | undefined
     do {
       const page = await storage.scanSubmissions({ status }, 128, cursor, ctx)
-      for (const record of page.items) ids.add(record.conversationId)
+      for (const record of page.items) (status === 'queued' ? queued : ids).add(record.conversationId)
       cursor = page.next
     } while (cursor)
   }
@@ -166,6 +215,16 @@ export async function readDurableWork(
     for (const key of Object.keys(doc.value.behavior)) behavior.add(Number(key) as ConversationId)
     for (const key of Object.keys(doc.value.archives)) archives.add(Number(key) as ConversationId)
   }
+  async function suppress(id: ConversationId) {
+    if (suppressed.has(id)) return true
+    if (!(await hasDeletedQueueModel(storage, id, isModelAvailable))) return false
+    suppressed.add(id)
+    return true
+  }
+  for (const id of new Set([...queued, ...behavior])) {
+    if (ids.has(id)) continue
+    if (!(await suppress(id)) && queued.has(id)) ids.add(id)
+  }
   if (doc?.value.initialized !== true) {
     let cursor: Cursor | undefined
     do {
@@ -173,6 +232,7 @@ export async function readDurableWork(
       for (const conversation of conversations.items) {
         // Old children may have completed after their last product archive write.
         if (conversation.owner) {
+          if (!archives.has(conversation.id)) legacyArchives.add(conversation.id)
           archives.add(conversation.id)
           continue
         }
@@ -184,14 +244,24 @@ export async function readDurableWork(
     } while (cursor)
   }
   const roots = new Map<ThreadId, ThreadId>()
-  async function resolve(id: ConversationId, skipUnhosted: boolean): Promise<ThreadId | undefined> {
+  let hasSuppressedArchive = false
+  async function resolve(
+    id: ConversationId,
+    skipUnhosted: boolean,
+    archive?: ConversationId
+  ): Promise<ThreadId | undefined> {
     const thread = runtimeId<'thread'>(String(id))
     const known = roots.get(thread)
     if (known) return known
     const conversation = await storage.conversation(id, ctx)
     if (!conversation) throw new Error('Durable work lost its original conversation')
-    const root = conversation.owner ? await resolve(conversation.owner.conversationId, skipUnhosted) : thread
+    const root = conversation.owner ? await resolve(conversation.owner.conversationId, skipUnhosted, archive) : thread
     if (!root || (skipUnhosted && !conversation.owner && !hasProductHost(root))) return
+    if (archive !== undefined && !conversation.owner && (await suppress(id))) {
+      hasSuppressedArchive = true
+      if (legacyArchives.has(archive)) suppressedLegacyArchives.push(archive)
+      return
+    }
     roots.set(thread, root)
     return root
   }
@@ -200,9 +270,10 @@ export async function readDurableWork(
   for (const id of legacyBehavior) await resolve(Number(id) as ConversationId, false)
   for (const id of behavior) {
     // A behavior hint can outlive the goal or child that recorded it until the next clean close.
+    if (suppressed.has(id) && !(await needsBehaviorRecovery(storage, id))) continue
     if (!(await resolve(id, true)) && (await needsBehaviorRecovery(storage, id))) await resolve(id, false)
   }
-  for (const id of archives) await resolve(id, true)
+  for (const id of archives) await resolve(id, true, id)
   const modelRefs = new Map<ThreadId, ModelRef[]>()
   const owners = new Map<string, { root: ThreadId; modelId: string }>()
   for (const { conversation, model } of pinnedModels) {
@@ -224,6 +295,8 @@ export async function readDurableWork(
     abandoned,
     modelRefs,
     legacyBehavior,
+    suppressedLegacyArchives,
+    hasSuppressedWork: hasSuppressedArchive || [...queued].some((id) => suppressed.has(id)),
     needsInventory: doc?.value.initialized !== true
   }
 }

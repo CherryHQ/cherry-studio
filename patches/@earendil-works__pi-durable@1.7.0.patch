@@ -368,7 +368,7 @@ index cb9461c..d9121e5 100644
  }
  /**
   * Start a run for `inputs`, placed input submissions, whose first entry is `first` (`LiveRun.first`): a new generation
-@@ -1081,18 +1103,21 @@ async function appendAssistant(tx, conversationId, message) {
+@@ -1081,18 +1103,22 @@ async function appendAssistant(tx, conversationId, message) {
   */
  export async function startRun(tx, conversationId, live, run, options) {
      const { inputs, first } = run;
@@ -377,6 +377,7 @@ index cb9461c..d9121e5 100644
 +    const taskId = await createGeneration(tx, conversationId, undefined, { submissionIds: inputs });
 +    live.run = { id: taskId, taskId, inputs, turns: 0, ...(first === undefined ? {} : { first }) };
 +    for (const id of inputs) tx.bindSubmissionRun(id, taskId);
++    delete live.catalogFailureTaskId;
      if (options?.keepFailure !== true)
          delete live.runFailure;
  }
@@ -621,6 +622,14 @@ index e3b8d23..051a57c 100644
          };
          /** Provider-side deferred response being polled. */
          deferred?: {
+@@ -179,6 +184,7 @@ export type LiveState = {
+      * `afterFailedRun: "continue"` or after a reset, keeps it.
+      */
+     runFailure?: RunFailure;
++    catalogFailureTaskId?: TaskId;
+ };
+ export declare const LiveDoc: import("../types.ts").ConversationDocToken<LiveState>;
+ /**
 diff --git a/dist/harness/prompt.js b/dist/harness/prompt.js
 index d9433a8..fb0690c 100644
 --- a/dist/harness/prompt.js
@@ -682,10 +691,22 @@ index d9433a8..fb0690c 100644
      if (head !== undefined && !view.entries.some((entry) => SystemEntry.is(entry) && entry.id > head.id)) {
          const edits = view.entries
 diff --git a/dist/harness/scheduler.js b/dist/harness/scheduler.js
-index 64e6e6e..e56a547 100644
+index 64e6e6e..1da60cb 100644
 --- a/dist/harness/scheduler.js
 +++ b/dist/harness/scheduler.js
-@@ -2912,7 +2912,7 @@ function interruptionOf(error) {
+@@ -7,8 +7,11 @@ import { ALL_KEYS, conversationKey, INTENT_KEY, ownedKey, ROOTS_KEY, taskKey } f
+ import { checkSleep, readSignal, sleepDue, sleepWake } from "../signals.js";
+ import { agentHooks, DEFAULT_RESTART_LIMIT } from "./agent.js";
+ import { advanceRange, rangeEntry, readContextFrom } from "./context.js";
++import { convertPartial } from "./generation.js";
++import { endRun, LiveDoc, settleSchedulerOutcome } from "./live.js";
+ import { providerSessionsByRuntime } from "./provider.js";
+ import { DURABLE_TELEMETRY_SCHEMA } from "./telemetry.js";
++import { settleRetainedToolResult } from "./tool.js";
+ import { closedError, conversationEntries, optionalExtension, scanAll, Waiters } from "./util.js";
+ const SCAN_PAGE_SIZE = 256;
+ const NO_KEYS = [];
+@@ -2912,7 +2915,7 @@ function interruptionOf(error) {
          return undefined;
      return detail.reason === "restart_limit" || detail.reason === "interrupted" ? detail.reason : undefined;
  }
@@ -694,6 +715,68 @@ index 64e6e6e..e56a547 100644
      const { abortReason: _reason, restarts: _restarts, ...rest } = record;
      return { ...rest, abortRequested: true, ...(reason === undefined ? {} : { abortReason: reason }) };
  }
+@@ -2999,6 +3002,61 @@ function withState(record, state) {
+     const { memos: _memos, restarts: _restarts, ...rest } = record;
+     return { ...rest, state };
+ }
++/** Settle an interrupted generation before any scheduler can resume it. */
++export async function settleMissingModelRun(tx, conversationId, expectedTaskId, catalogCause) {
++    const live = await tx.doc(LiveDoc, conversationId);
++    const run = live.run;
++    if (run?.taskId !== expectedTaskId)
++        return false;
++    const task = await tx.task(expectedTaskId);
++    if (task?.kind !== "pi.generation" || task.conversationId !== conversationId || task.state.status === "terminal")
++        return false;
++    const inputs = await Promise.all(run.inputs.map((id) => tx.submission(id)));
++    if (!inputs.some((input) => input?.status === "placed" && input.type === "input"))
++        return false;
++    const { message } = catalogCause;
++    const outcome = { status: "failed", error: { message, detail: { reason: "no_model", catalogCause } } };
++    const owned = new Map([[task.id, true]]);
++    async function belongs(record) {
++        const known = owned.get(record.id);
++        if (known !== undefined)
++            return known;
++        if (record.background)
++            return false;
++        const edge = parentOf(record);
++        const owner = edge.kind === "task" ? edge.task : (await tx.conversation(edge.conversation))?.owner?.taskId;
++        const parent = owner === undefined ? undefined : await tx.task(owner);
++        const inside = parent !== undefined && await belongs(parent);
++        owned.set(record.id, inside);
++        return inside;
++    }
++    const descendants = [];
++    for (const status of LIVE_STATUSES) {
++        const records = await scanAll((cursor) => tx.scanTasks({ status }, SCAN_PAGE_SIZE, cursor));
++        for (const record of records)
++            if (record.id !== task.id && await belongs(record))
++                descendants.push(record);
++    }
++    for (const record of descendants.sort((a, b) => b.id - a.id)) {
++        const end = record.state.status === "completing"
++            ? record.state.outcome : { status: "orphaned", reason: outcome.error.message };
++        if (end.status === "orphaned" && record.kind === "pi.tool")
++            await settleRetainedToolResult(tx, await tx.doc(LiveDoc, record.conversationId), record, message);
++        tx.setTask(withState(record, { status: "terminal", outcome: end }));
++        if (end.status === "faulted" || end.status === "orphaned")
++            await settleSchedulerOutcome(tx, record, end);
++    }
++    tx.setTask(withState(task, { status: "terminal", outcome }));
++    const answer = run.yield?.answer;
++    if (answer !== undefined) {
++        endRun(tx, live, expectedTaskId, { status: "done", answer });
++    } else {
++        await convertPartial(tx, live, conversationId);
++        endRun(tx, live, expectedTaskId, { status: "unanswered", reason: "no_model", detail: message });
++    }
++    live.catalogFailureTaskId = expectedTaskId;
++    return true;
++}
+ /** Whether a definition can take the task at reservation: same version, or newer with a migration. */
+ /**
+  * Why a replacement definition cannot take a running task, in `#fit()`'s words: none is registered, it is older than
 diff --git a/dist/harness/submissions.d.ts b/dist/harness/submissions.d.ts
 index 9497423..3f56fdb 100644
 --- a/dist/harness/submissions.d.ts
@@ -799,7 +882,7 @@ index 908492f..b584b82 100644
              const entry = draft.entry === undefined ? {} : { entry: pickInputEntry(draft.entry) };
              items.push({ id, mode, content, ...entry, ...(draft.onAbort === "keep" ? { onAbort: "keep" } : {}) });
 diff --git a/dist/harness/tool.js b/dist/harness/tool.js
-index 83571ac..3665eea 100644
+index 83571ac..e693ee5 100644
 --- a/dist/harness/tool.js
 +++ b/dist/harness/tool.js
 @@ -1,3 +1,4 @@
@@ -807,44 +890,128 @@ index 83571ac..3665eea 100644
  import { awaitWithContext, withAbortSignal, withoutAbortSignal } from "@earendil-works/chord/context";
  import { overlap, ownedSlice } from "@earendil-works/chord/delta";
  import { copyJson } from "@earendil-works/chord/json";
-@@ -907,8 +908,27 @@ async function settle(runtime, input, call, ending, result, context, measured) {
+@@ -905,42 +906,8 @@ async function settle(runtime, input, call, ending, result, context, measured) {
+         // The call's whole span, parks, reruns, and downtime included (spec suspendable §4.2); a record from before
+         // lifecycle times keeps the last attempt's execution time.
          const durationMs = current.startedAt === undefined ? measured : runtime.now() - current.startedAt;
-         const live = await tx.doc(LiveDoc, conversationId);
-         const found = findSlot(live, runtime.taskId);
-+        const slot = found?.slot;
-         let settled;
-         if (input.kind === "nested") {
-+            const parentSlot = toolSlot(live, input.parent);
-+            if (parentSlot) {
-+                const record = {
-+                    id: call.id, parentToolCallId: input.parentCallId, name: call.name,
-+                    arguments: slot?.arguments ?? call.arguments,
-+                    status: result.isError || ending.status !== "completed" ? "error" : "ok",
-+                    result: { content: result.output ?? [], details: result.details, structuredContent: result.structuredOutput },
-+                    ...(durationMs === undefined ? {} : { durationMs }),
-+                    ...(result.isError ? { error: errorTextOf({ diagnostics: result.diagnostics ?? [] }, result.output ?? []).slice(0, 500) } : {})
-+                };
-+                parentSlot.nestedCalls = retainNestedToolCall(parentSlot.nestedCalls, record);
-+                for (const child of slot?.nestedCalls?.calls ?? [])
-+                    parentSlot.nestedCalls = retainNestedToolCall(parentSlot.nestedCalls, child);
-+                if (slot?.nestedCalls?.omittedCalls) {
-+                    parentSlot.nestedCalls.omittedCalls = (parentSlot.nestedCalls.omittedCalls ?? 0) + slot.nestedCalls.omittedCalls;
-+                    parentSlot.nestedCalls.complete = false;
-+                }
-+            }
-             const nested = nestedResult(runtime.taskId, result, durationMs);
-             if (nested.usage !== undefined)
-                 await recordUsage(tx, conversationId, "tools", call.name, nested.usage);
-@@ -926,7 +946,7 @@ async function settle(runtime, input, call, ending, result, context, measured) {
-         }
-         else {
-             const timing = { timestamp: runtime.now(), durationMs };
+-        const live = await tx.doc(LiveDoc, conversationId);
+-        const found = findSlot(live, runtime.taskId);
+-        let settled;
+-        if (input.kind === "nested") {
+-            const nested = nestedResult(runtime.taskId, result, durationMs);
+-            if (nested.usage !== undefined)
+-                await recordUsage(tx, conversationId, "tools", call.name, nested.usage);
+-            // The caller is never terminal before its owned nested calls, so its document is open; another task in it is a
+-            // bug, not a race.
+-            const state = await tx.doc(NestedCallDoc, input.parent, input.key, null);
+-            if (state.taskId !== runtime.taskId)
+-                throw new Error(`Nested call ${call.id} is not in its caller's index`);
+-            state.result = nested;
+-            if (found?.kind === "nested") {
+-                finishSlot(found.slot);
+-                found.slot.summary = summaryOf(nested, result.output ?? []);
+-            }
+-            settled = { kind: "nested" };
+-        }
+-        else {
+-            const timing = { timestamp: runtime.now(), durationMs };
 -            const entry = await appendToolResult(tx, conversationId, call, result, timing);
-+            const entry = await appendToolResult(tx, conversationId, call, { ...result, nestedCalls: slot?.nestedCalls }, timing);
-             if (found?.kind === "model") {
-                 finishSlot(found.slot);
-                 found.slot.entry = entry.id;
-@@ -1123,6 +1143,7 @@ export async function appendToolResult(tx, conversationId, call, result, meta) {
+-            if (found?.kind === "model") {
+-                finishSlot(found.slot);
+-                found.slot.entry = entry.id;
+-            }
+-            // Tools build control objects freely; drop keys set to undefined so the task result is strict JSON.
+-            const control = result.control === undefined || ending.status !== "completed"
+-                ? {}
+-                : { control: copyJson(result.control, { omitUndefinedProperties: true }) };
+-            settled = { kind: "model", entryId: entry.id, ...control };
+-        }
+-        // A call that made no nested calls, in any attempt, has no slots below it; skipping the scan keeps many leaves
+-        // linear. Committed before the read: no nested call is admitted after `ended`.
+-        if (madeNested)
+-            removeNestedSlots(live, runtime.taskId);
++        const settled = await writeToolResult(tx, conversationId, runtime.taskId, input, call, ending, result,
++            runtime.now(), durationMs, madeNested);
+         if (ending.status === "aborted")
+             return { status: "terminal", outcome: { status: "aborted", result: settled } };
+         if (ending.status === "failed") {
+@@ -953,6 +920,75 @@ async function settle(runtime, input, call, ending, result, context, measured) {
+         return { status: "terminal", outcome: { status: "completed", result: settled } };
+     }, context);
+ }
++async function writeToolResult(tx, conversationId, taskId, input, call, ending, result, timestamp, durationMs, madeNested) {
++    const live = await tx.doc(LiveDoc, conversationId);
++    const found = findSlot(live, taskId);
++    const slot = found?.slot;
++    let settled;
++    if (input.kind === "nested") {
++        const parentSlot = toolSlot(live, input.parent);
++        if (parentSlot) {
++            const record = {
++                id: call.id, parentToolCallId: input.parentCallId, name: call.name,
++                arguments: slot?.arguments ?? call.arguments,
++                status: result.isError || ending.status !== "completed" ? "error" : "ok",
++                result: { content: result.output ?? [], details: result.details, structuredContent: result.structuredOutput },
++                ...(durationMs === undefined ? {} : { durationMs }),
++                ...(result.isError ? { error: errorTextOf({ diagnostics: result.diagnostics ?? [] }, result.output ?? []).slice(0, 500) } : {})
++            };
++            parentSlot.nestedCalls = retainNestedToolCall(parentSlot.nestedCalls, record);
++            for (const child of slot?.nestedCalls?.calls ?? [])
++                parentSlot.nestedCalls = retainNestedToolCall(parentSlot.nestedCalls, child);
++            if (slot?.nestedCalls?.omittedCalls) {
++                parentSlot.nestedCalls.omittedCalls = (parentSlot.nestedCalls.omittedCalls ?? 0) + slot.nestedCalls.omittedCalls;
++                parentSlot.nestedCalls.complete = false;
++            }
++        }
++        const nested = nestedResult(taskId, result, durationMs);
++        if (nested.usage !== undefined)
++            await recordUsage(tx, conversationId, "tools", call.name, nested.usage);
++        // The caller is never terminal before its owned nested calls, so its document is open; another task in it is a
++        // bug, not a race.
++        const state = await tx.doc(NestedCallDoc, input.parent, input.key, null);
++        if (state.taskId !== taskId)
++            throw new Error(`Nested call ${call.id} is not in its caller's index`);
++        state.result = nested;
++        if (found?.kind === "nested") {
++            finishSlot(found.slot);
++            found.slot.summary = summaryOf(nested, result.output ?? []);
++        }
++        settled = { kind: "nested" };
++    }
++    else {
++        const timing = { timestamp: timestamp, durationMs };
++        const entry = await appendToolResult(tx, conversationId, call, { ...result, nestedCalls: slot?.nestedCalls }, timing);
++        if (found?.kind === "model") {
++            finishSlot(found.slot);
++            found.slot.entry = entry.id;
++        }
++        // Tools build control objects freely; drop keys set to undefined so the task result is strict JSON.
++        const control = result.control === undefined || ending.status !== "completed"
++            ? {}
++            : { control: copyJson(result.control, { omitUndefinedProperties: true }) };
++        settled = { kind: "model", entryId: entry.id, ...control };
++    }
++    // A call that made no nested calls, in any attempt, has no slots below it; skipping the scan keeps many leaves
++    // linear. Committed before the read: no nested call is admitted after `ended`.
++    if (madeNested)
++        removeNestedSlots(live, taskId);
++    return settled;
++}
++export async function settleRetainedToolResult(tx, live, record, message) {
++    const slot = toolSlot(live, record.id);
++    if (slot?.nestedCalls === undefined || slot.status === "done")
++        return;
++    const { result, truncation } = fromSlot(slot, "no_model", message);
++    if (truncation !== undefined)
++        result.diagnostics.push(truncation);
++    const call = record.input.kind === "nested" ? record.input.call : { id: slot.callId, name: slot.name };
++    await writeToolResult(tx, record.conversationId, record.id, record.input, call, { status: "aborted" }, result,
++        Date.now(), undefined, true);
++}
+ /**
+  * A nested call's result, as stored and returned: strict JSON, without `output`, which only the model reads, and
+  * without `control`, which only model-issued calls apply.
+@@ -1123,6 +1159,7 @@ export async function appendToolResult(tx, conversationId, call, result, meta) {
          content.push({ type: "text", text: renderDiagnostics(diagnostics) });
      const message = {
          role: "toolResult",
@@ -1117,7 +1284,7 @@ index 7b5dbf2..bead6b7 100644
  }
  /** `op` moved under `prefix`; a root replacement becomes a set of the prefix. */
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 0131504..1a701b4 100644
+index 01315042a7..2d880dbbc4 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -1,3 +1,4 @@
@@ -1125,7 +1292,7 @@ index 0131504..1a701b4 100644
  export type { NativeWatchCall, WatchCall, WatchEnd, WatchHandle } from "@earendil-works/chord/watch";
  export { defineDoc, defineDocFamily } from "./documents.ts";
  export { AssistantEntry, CompactionEntry, defineEntry, ResetEntry, SystemEntry, ToolResultEntry, UserEntry, } from "./entries.ts";
-@@ -8,6 +9,10 @@ export { defineExtension, defineTool, hook, hookTask, section, wrapSection, wrap
+@@ -8,6 +9,17 @@ export { defineExtension, defineTool, hook, hookTask, section, wrapSection, wrap
  export { type GenerationCheckpoint, type GenerationInput, type GenerationResult, GenerationTask, } from "./harness/generation.ts";
  export { DEFAULT_HARNESS_IDENTITY, Harness } from "./harness/harness.ts";
  export { InboxDoc, type InboxItem, type InboxState } from "./harness/inbox.ts";
@@ -1133,10 +1300,17 @@ index 0131504..1a701b4 100644
 +    tx: import("./types.ts").Tx,
 +    conversationId: import("./types.ts").ConversationId
 +): Promise<void>;
++/** Settle a catalog-deleted model's interrupted generation before resuming the scheduler. */
++export declare function settleMissingModelRun(
++    tx: import("./types.ts").Tx,
++    conversationId: import("./types.ts").ConversationId,
++    expectedTaskId: import("./types.ts").TaskId,
++    catalogCause: { readonly modelId: string; readonly message: string }
++): Promise<boolean>;
  export { type CompactionFailure, type CompactionStatus, LiveDoc, type LiveRun, type LiveState, type NestedToolSlot, type NestedToolSummary, type RunFailure, type RunFailureReason, type ToolSlot, } from "./harness/live.ts";
  export { ProviderDoc, type ProviderState } from "./harness/provider.ts";
  export { createRegistry } from "./harness/registry.ts";
-@@ -19,7 +24,7 @@ export { NestedCallDoc, type NestedCallState, ToolTask, type ToolTaskCheckpoint,
+@@ -19,7 +31,7 @@ export { NestedCallDoc, type NestedCallState, ToolTask, type ToolTaskCheckpoint,
  export { ConversationTranscript, type ConversationTranscriptOptions, type EntryLoader, type TranscriptItem, type TranscriptView, } from "./harness/transcript.ts";
  export type { AfterFailedRun, AfterToolsDecision, Agent, AgentChange, AgentState, AnyTask, CompactionHooks, CompactionPolicy, CompactionReason, CompactionResult, CompactionSettings, ContextView, Conversation, ConversationAbortOptions, ConversationCreateOptions, ConversationHandle, ConversationInit, ConversationRetryPolicy, ConversationStreamOptions, ConversationWatch, EnvTarget, Extension, GenerationHooks, HarnessInspection, HarnessOptions, HarnessSettings, HookApi, HookRegistration, HookResult, HooksOf, HookTask, InputEntry, InputSubmissionDraft, ModelRef, NestedToolCall, NestedToolExecutionResult, ProgressPolicy, PromptInput, PromptSection, QueueMode, Registry, RegistryReader, RegistrySnapshot, RunSummary, Settings, SettledSubmissionRecord, SettledTask, Submission, SubmissionDraft, TaskInspection, ToolControl, ToolDiagnostic, ToolExecutionApi, ToolExecutionMode, ToolExecutionResult, ToolHookCall, ToolHooks, ToolNamespace, ToolPark, ToolRegistration, UserInput, Wake, Wrap, YieldDecision, } from "./harness/types.ts";
  export { UsageDoc, type UsageState } from "./harness/usage.ts";
@@ -1146,7 +1320,7 @@ index 0131504..1a701b4 100644
  export { defineSignal, type SignalDefinition, type SignalKey, type SignalResult, type SignalState, type SignalToken, SubmissionSettled, } from "./signals.ts";
  export { MemoryStorage } from "./storage/memory.ts";
 diff --git a/dist/index.js b/dist/index.js
-index 44f61db..2f03119 100644
+index 44f61dbb91..d95fb3e109 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,3 +1,4 @@
@@ -1154,14 +1328,16 @@ index 44f61db..2f03119 100644
  export { defineDoc, defineDocFamily } from "./documents.js";
  export { AssistantEntry, CompactionEntry, defineEntry, ResetEntry, SystemEntry, ToolResultEntry, UserEntry, } from "./entries.js";
  export { ConversationBusy, ConversationIdle, ReadAfterWrite, ReadOnlySession, SessionFailed, StorageRequestError, } from "./errors.js";
-@@ -7,6 +8,7 @@ export { defineExtension, defineTool, hook, hookTask, section, wrapSection, wrap
+@@ -7,7 +8,9 @@ export { defineExtension, defineTool, hook, hookTask, section, wrapSection, wrap
  export { GenerationTask, } from "./harness/generation.js";
  export { DEFAULT_HARNESS_IDENTITY, Harness } from "./harness/harness.js";
  export { InboxDoc } from "./harness/inbox.js";
 +export { pauseFollowUpsForStop } from "./harness/submissions.js";
  export { LiveDoc, } from "./harness/live.js";
++export { settleMissingModelRun } from "./harness/scheduler.js";
  export { ProviderDoc } from "./harness/provider.js";
  export { createRegistry } from "./harness/registry.js";
+ export { registryReader } from "./harness/registry-reader.js";
 diff --git a/dist/session/transaction.d.ts b/dist/session/transaction.d.ts
 index 8bdc817..2a51af7 100644
 --- a/dist/session/transaction.d.ts
