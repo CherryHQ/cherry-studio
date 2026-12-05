@@ -243,7 +243,9 @@ export default defineConfig({
         ['agent-runtime-claude-code', 'tests'],
         ['ai-sdk-provider', 'src'],
         ['remote-protocol', 'tests'],
-        ['remote-transport', 'tests']
+        ['remote-transport', 'tests'],
+        ['protocol', 'tests'],
+        ['plugin-sdk', 'tests']
       ].map(([name, directory]) => ({
         extends: true as const,
         test: {
