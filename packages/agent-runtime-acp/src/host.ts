@@ -54,7 +54,6 @@ export function connectAcpManagementStdio(
     clientInfo,
     callbacks: {},
     confirmLoginInBrowser,
-    authCapabilities: { terminal: true },
     sessionCapabilities: { configOptions: { boolean: {} } },
     update({ sessionId, update }) {
       if (update.sessionUpdate === 'config_option_update') optionsBySession?.set(sessionId, update.configOptions)

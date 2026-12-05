@@ -20,6 +20,7 @@ import {
   type ThreadContextUsage
 } from '@cherrystudio/agent-runtime'
 
+import { updateAcpCompactionSummary } from './compactionSummary'
 import type { AcpSessionControls } from './configuration'
 import { unavailable } from './result'
 import type { AcpNativeMessage, AcpSessionState } from './types'
@@ -219,7 +220,25 @@ export class Projection {
         event = this.observeMessage(await stream.append(chunks, 'partial'))
       }
     } else {
-      this.metadata.set(update.sessionUpdate, update)
+      if (update.sessionUpdate === 'compaction_summary_chunk') {
+        const prev = this.metadata.get('compaction_summary_chunk')
+        const mergedSummary = updateAcpCompactionSummary(
+          prev?.sessionUpdate === 'compaction_summary_chunk' &&
+            prev.compactionId === update.compactionId &&
+            prev.content.type === 'text'
+            ? prev.content.text
+            : undefined,
+          update
+        )
+        this.metadata.set(
+          update.sessionUpdate,
+          mergedSummary !== undefined && update.content.type === 'text'
+            ? { ...update, content: { ...update.content, text: mergedSummary } }
+            : update
+        )
+      } else {
+        this.metadata.set(update.sessionUpdate, update)
+      }
       if (update.sessionUpdate === 'usage_update')
         this.usage = { value: update, modelRevision: this.controls.modelRevision }
       if (update.sessionUpdate === 'usage_update' || update.sessionUpdate === 'config_option_update')

@@ -616,12 +616,14 @@ display and gateway attribution.
 
 ## Structured questions
 
-ACP `elicitation/create` form mode uses the AskUserQuestion composer. The request
-must match the active connection and turn. URL mode is unsupported and requests
-outside a conversation return `cancel`. Flat fields keep native IDs and types.
-Users can review defaults and explicitly submit, decline or cancel. Renderer and
-Main validate against the schema. Cancellation and shutdown release pending
-questions.
+ACP `elicitation/create` form mode uses the AskUserQuestion composer, and active
+interactive sessions also support URL mode (`elicitation.url`) by asking the user
+to approve before opening the `http`/`https` link in the system browser. Both
+modes require the active connection and turn; headless/scheduled runs do not
+advertise URL elicitation, and requests outside a conversation return `cancel`.
+Flat fields keep native IDs and types. Users can review defaults and explicitly
+submit, decline or cancel. `notifications/elicitation/complete`, turn cancellation,
+and shutdown release pending questions and URL prompts.
 
 Grok Build uses two native reverse requests. For `ask_user_question`, Cherry
 returns the selected labels as an array for each answered question. A free-text
