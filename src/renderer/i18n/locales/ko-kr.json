@@ -6347,6 +6347,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.label": "이미지 생성 기본 URL",
   "settings.provider.logo_upload_failed": "선택한 이미지를 처리하지 못했습니다",
   "settings.provider.misc": "기타",
+  "settings.provider.more_actions": "{{name}}의 추가 작업",
   "settings.provider.more_endpoints.add": "엔드포인트 추가",
   "settings.provider.more_endpoints.anthropic": "Anthropic",
   "settings.provider.more_endpoints.gemini": "Gemini",

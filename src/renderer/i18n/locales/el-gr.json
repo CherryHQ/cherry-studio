@@ -6347,6 +6347,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.label": "Βασική διεύθυνση URL δημιουργίας εικόνας",
   "settings.provider.logo_upload_failed": "Αποτυχία επεξεργασίας της επιλεγμένης εικόνας",
   "settings.provider.misc": "Άλλο",
+  "settings.provider.more_actions": "Περισσότερες ενέργειες για {{name}}",
   "settings.provider.more_endpoints.add": "Προσθήκη endpoint",
   "settings.provider.more_endpoints.anthropic": "Μηνύματα Anthropic",
   "settings.provider.more_endpoints.gemini": "Google Gemini",

@@ -6347,6 +6347,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.label": "URL Base de Geração de Imagem",
   "settings.provider.logo_upload_failed": "Falha ao processar a imagem selecionada",
   "settings.provider.misc": "outro",
+  "settings.provider.more_actions": "Mais ações para {{name}}",
   "settings.provider.more_endpoints.add": "Adicionar Endpoint",
   "settings.provider.more_endpoints.anthropic": "Mensagens da Anthropic",
   "settings.provider.more_endpoints.gemini": "Google Gemini",

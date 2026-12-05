@@ -6347,6 +6347,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.label": "Image Generation Base URL",
   "settings.provider.logo_upload_failed": "Failed to process the selected image",
   "settings.provider.misc": "Other",
+  "settings.provider.more_actions": "More actions for {{name}}",
   "settings.provider.more_endpoints.add": "Add Endpoint",
   "settings.provider.more_endpoints.anthropic": "Anthropic",
   "settings.provider.more_endpoints.gemini": "Gemini",

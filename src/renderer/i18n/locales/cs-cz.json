@@ -6351,6 +6351,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.label": "Base URL pro generování obrázků",
   "settings.provider.logo_upload_failed": "Vybraný obrázek se nepodařilo zpracovat",
   "settings.provider.misc": "Ostatní",
+  "settings.provider.more_actions": "Další akce pro {{name}}",
   "settings.provider.more_endpoints.add": "Přidat koncový bod",
   "settings.provider.more_endpoints.anthropic": "Anthropic",
   "settings.provider.more_endpoints.gemini": "Gemini",

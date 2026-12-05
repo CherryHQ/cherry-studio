@@ -6347,6 +6347,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.label": "URL de base de la génération d'images",
   "settings.provider.logo_upload_failed": "Échec du traitement de l'image sélectionnée",
   "settings.provider.misc": "autre",
+  "settings.provider.more_actions": "Plus d’actions pour {{name}}",
   "settings.provider.more_endpoints.add": "Ajouter un point de terminaison",
   "settings.provider.more_endpoints.anthropic": "Messages Anthropic",
   "settings.provider.more_endpoints.gemini": "Google Gemini",
