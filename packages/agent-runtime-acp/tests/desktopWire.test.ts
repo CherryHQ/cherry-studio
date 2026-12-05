@@ -701,6 +701,11 @@ it('does not advertise auth.terminal by default, preserves AuthMethodTerminal me
                     id: 'agent-auth',
                     name: 'Agent Auth',
                     description: null
+                  },
+                  {
+                    id: 'env-auth',
+                    name: 'Env Var Auth',
+                    type: 'env_var'
                   }
                 ]
               }
