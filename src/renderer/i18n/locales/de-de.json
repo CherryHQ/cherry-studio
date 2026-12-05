@@ -1771,6 +1771,8 @@
   "error.diagnostics.result": "Diagnoseergebnis",
   "error.diagnostics.result_summary": "<fixed>Behoben: {{fixed}}; </fixed><attention>Handlungsbedarf: {{attention}}</attention>.",
   "error.durable_storage_failed": "Auf lokale Agentendaten konnte nicht zugegriffen werden. Prüfen Sie den Speicherplatz und die Ordnerberechtigungen und versuchen Sie es erneut. Den Pfad finden Sie in den Fehlerdetails.",
+  "error.empty_response": "Das Modell hat eine leere Antwort zurückgegeben. Generieren Sie die Antwort erneut oder versuchen Sie die Anfrage erneut.",
+  "error.empty_response_after_reasoning": "Das Modell hat die Denkphase abgeschlossen, aber keine endgültige Antwort zurückgegeben. Generieren Sie die Antwort erneut oder versuchen Sie die Anfrage erneut.",
   "error.errors": "Fehler",
   "error.finishReason": "Beendigungsgrund",
   "error.functionality": "Funktion",

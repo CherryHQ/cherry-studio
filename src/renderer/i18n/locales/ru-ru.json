@@ -1795,6 +1795,8 @@
   "error.diagnostics.result": "Результат диагностики",
   "error.diagnostics.result_summary": "<fixed>Исправлено: {{fixed}}; </fixed><attention>требует внимания: {{attention}}</attention>.",
   "error.durable_storage_failed": "Не удалось получить доступ к локальным данным агента. Проверьте свободное место на диске и права доступа к папке, затем повторите попытку. Путь указан в сведениях об ошибке.",
+  "error.empty_response": "Модель вернула пустой ответ. Повторно сгенерируйте ответ или повторите запрос.",
+  "error.empty_response_after_reasoning": "Модель завершила рассуждение, но не вернула итоговый ответ. Повторно сгенерируйте ответ или повторите запрос.",
   "error.errors": "ошибка",
   "error.finishReason": "Причина завершения",
   "error.functionality": "функция",

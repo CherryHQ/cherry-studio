@@ -20,7 +20,9 @@ import type { SerializedError } from '@shared/types/error'
 
 import {
   dropEmptyContentParts,
+  emptyAnswerError,
   finalizeInterruptedParts,
+  isReasoningWithoutAnswer,
   type PersistenceBackend,
   stripTransientStatusParts
 } from '../persistence/PersistenceBackend'
@@ -66,6 +68,29 @@ export class PersistenceListener implements StreamListener {
 
   async onDone(result: StreamDoneResult): Promise<void> {
     if (!this.owns(result.modelId)) return
+    // #19314 fallback: a direct `onDone` with reasoning but no answer (e.g. a
+    // caller bypassing `AiStreamManager.runExecutionLoop`) must not persist as
+    // a silent blank `success`. Empty turns without reasoning (agent control
+    // flows) stay on the `success` path. Fold the same retryable error the
+    // manager uses.
+    const doneParts = (result.finalMessage?.parts ?? []) as CherryMessagePart[]
+    if (result.finalMessage && isReasoningWithoutAnswer(doneParts)) {
+      const emptyError = emptyAnswerError(true) as unknown as SerializedError
+      logger.warn('Terminal reasoning without answer, persisting as error', {
+        backend: this.opts.backend.kind,
+        topicId: this.opts.topicId,
+        hasReasoning: true
+      })
+      const failure = toExecutionFailure(emptyError, result.modelId)
+      const withErrorPart = mergeErrorIntoMessage(result.finalMessage, emptyError, failure, result.anchorMessageId)
+      return this.persistAssistant(withErrorPart, 'error', result.runtimeTiming, {
+        ...result,
+        status: 'error',
+        error: emptyError,
+        failure,
+        finalMessage: withErrorPart
+      })
+    }
     return this.persistAssistant(result.finalMessage, 'success', result.runtimeTiming, result)
   }
 

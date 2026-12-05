@@ -643,6 +643,29 @@ describe('MessageService', () => {
       expect(invalidatedRows.find((row) => row.id === 'm-a1-child-user')?.updatedAt).toBe(400)
       expect(invalidatedRows.find((row) => row.id === 'm-a1-child-assistant')?.updatedAt).toBe(500)
     })
+
+    it('retries legacy reasoning-only success rows in place (#25868)', async () => {
+      await seedMultiModelTree()
+      dbh.db
+        .update(messageTable)
+        .set({
+          data: {
+            parts: [{ type: 'reasoning', text: 'deep thought' }, { type: 'step-start' }, { type: 'text', text: '   ' }]
+          },
+          status: 'success'
+        })
+        .where(eq(messageTable.id, 'm-a1'))
+        .run()
+
+      const reset = messageService.resetAssistantForRetry('m-a1')
+
+      expect(reset).toMatchObject({ id: 'm-a1', status: 'pending', data: { parts: [] } })
+    })
+
+    it('still rejects success rows with a visible answer', async () => {
+      await seedMultiModelTree()
+      expect(() => messageService.resetAssistantForRetry('m-a1')).toThrow(/not failed/)
+    })
   })
 
   describe('findPendingAssistantMessageIds', () => {

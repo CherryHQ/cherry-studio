@@ -13,6 +13,7 @@ import type { Assistant } from '@renderer/types/assistant'
 import type { Topic } from '@renderer/types/topic'
 import { sharedMessageToUIMessage } from '@renderer/utils/message/messageProjection'
 import { resolveUniqueModelId } from '@renderer/utils/message/modelIdentity'
+import { hasRenderableAnswerParts } from '@renderer/utils/message/partsHelpers'
 import type { AiStreamOpenResponse } from '@shared/ai/transport'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type {
@@ -318,10 +319,18 @@ export function useChatWriteActions(params: Params): Result {
           : (target.metadata?.parentId ?? undefined)
         : undefined
       const targetStatus = target?.metadata?.status
+      // #19314: legacy reasoning-only `success` rows (persisted before the
+      // empty-answer guard) have parts but no visible answer and must retry in
+      // place instead of forking a sibling. New blank turns are `error`, which
+      // the first clause already covers.
+      const hasVisibleAnswer = hasRenderableAnswerParts(target?.parts)
       const isFailedAssistant =
         target?.role === 'assistant' &&
         targetStatus !== 'pending' &&
-        (targetStatus === 'error' || targetStatus === 'paused' || (target.parts?.length ?? 0) === 0)
+        (targetStatus === 'error' ||
+          targetStatus === 'paused' ||
+          (target.parts?.length ?? 0) === 0 ||
+          !hasVisibleAnswer)
       // Pending replies are not a regeneration target; otherwise use the current composer selection.
       const regenerateModelId = options?.modelId ?? (targetStatus === 'pending' ? undefined : composerModelId)
       const retryModelId =

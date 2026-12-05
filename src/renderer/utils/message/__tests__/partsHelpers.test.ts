@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { canEditAssistantMessageParts } from '../partsHelpers'
+import { canEditAssistantMessageParts, hasRenderableAnswerParts } from '../partsHelpers'
 
 const parts = (...items: Array<Record<string, unknown>>) => items as CherryMessagePart[]
 
@@ -199,5 +199,44 @@ describe('canEditAssistantMessageParts', () => {
     }
   ])('is not editable when the message has no text or a file outside the run after it', ({ messageParts }) => {
     expect(canEditAssistantMessageParts(messageParts)).toBe(false)
+  })
+})
+
+describe('hasRenderableAnswerParts (#19314)', () => {
+  it('treats non-empty text as an answer', () => {
+    expect(hasRenderableAnswerParts(parts({ type: 'text', text: 'answer' }))).toBe(true)
+  })
+
+  it('treats reasoning-only and empty turns as blank', () => {
+    expect(hasRenderableAnswerParts(parts({ type: 'reasoning', text: 'thought' }))).toBe(false)
+    expect(hasRenderableAnswerParts(parts({ type: 'reasoning', text: 'thought' }, { type: 'text', text: '  ' }))).toBe(
+      false
+    )
+    expect(hasRenderableAnswerParts([])).toBe(false)
+    expect(hasRenderableAnswerParts(undefined)).toBe(false)
+  })
+
+  it('treats tool parts as visible progress', () => {
+    expect(
+      hasRenderableAnswerParts(
+        parts({ type: 'dynamic-tool', toolCallId: 't', toolName: 'read', state: 'output-available' })
+      )
+    ).toBe(true)
+  })
+
+  it('ignores step boundaries, source citations and hidden markers (#25868)', () => {
+    expect(hasRenderableAnswerParts(parts({ type: 'step-start' }))).toBe(false)
+    expect(hasRenderableAnswerParts(parts({ type: 'reasoning', text: 'thought' }, { type: 'step-start' }))).toBe(false)
+    expect(hasRenderableAnswerParts(parts({ type: 'source-url' }, { type: 'source-document' }))).toBe(false)
+    expect(
+      hasRenderableAnswerParts(
+        parts(
+          { type: 'reasoning', text: 'thought' },
+          { type: 'data-citation', data: {} },
+          { type: 'data-compaction-anchor', data: {} },
+          { type: 'data-clear', data: {} }
+        )
+      )
+    ).toBe(false)
   })
 })

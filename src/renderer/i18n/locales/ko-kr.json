@@ -1771,6 +1771,8 @@
   "error.diagnostics.result": "진단 결과",
   "error.diagnostics.result_summary": "<fixed>수정됨: {{fixed}}; </fixed><attention>주의 필요: {{attention}}</attention>.",
   "error.durable_storage_failed": "로컬 에이전트 데이터에 접근하지 못했습니다. 디스크 공간과 폴더 권한을 확인한 후 다시 시도하세요. 경로는 오류 상세 정보에서 확인하세요.",
+  "error.empty_response": "모델이 빈 응답을 반환했습니다. 다시 생성하거나 요청을 다시 시도하세요.",
+  "error.empty_response_after_reasoning": "모델이 추론을 완료했지만 최종 답변을 반환하지 않았습니다. 다시 생성하거나 요청을 다시 시도하세요.",
   "error.errors": "오류",
   "error.finishReason": "종료 이유",
   "error.functionality": "기능",

@@ -11,7 +11,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { dropEmptyContentParts, finalizeInterruptedParts, stripTransientStatusParts } from '../PersistenceBackend'
+import {
+  dropEmptyContentParts,
+  emptyAnswerError,
+  finalizeInterruptedParts,
+  hasRenderableAnswer,
+  isReasoningWithoutAnswer,
+  stripTransientStatusParts
+} from '../PersistenceBackend'
 
 // AI SDK tool-call UIMessagePart shapes. The non-terminal states the helper
 // targets are anything NOT in {output-available, output-error, output-denied}.
@@ -300,5 +307,89 @@ describe('dropEmptyContentParts', () => {
     const result = dropEmptyContentParts([reasoning, textPart('')])
 
     expect(result).toEqual([reasoning])
+  })
+})
+
+describe('hasRenderableAnswer / isReasoningWithoutAnswer (#19314)', () => {
+  it('treats non-empty text as an answer', () => {
+    expect(hasRenderableAnswer([textPart('answer')])).toBe(true)
+    expect(hasRenderableAnswer([reasoningPart('thought'), textPart('answer')])).toBe(true)
+  })
+
+  it('treats reasoning-only and empty turns as blank', () => {
+    expect(hasRenderableAnswer([reasoningPart('deep thought')])).toBe(false)
+    expect(hasRenderableAnswer([reasoningPart('deep thought'), textPart('   ')])).toBe(false)
+    expect(hasRenderableAnswer([])).toBe(false)
+    expect(hasRenderableAnswer([textPart('   ')])).toBe(false)
+  })
+
+  it('treats tool and file parts as visible progress, not blank', () => {
+    const toolPart = {
+      type: 'tool-search',
+      toolCallId: 't',
+      toolName: 'search',
+      state: 'output-available',
+      output: {}
+    } as unknown as CherryMessagePart
+    expect(hasRenderableAnswer([reasoningPart('thought'), toolPart])).toBe(true)
+    expect(
+      hasRenderableAnswer([
+        { type: 'file', mediaType: 'image/png', url: 'file:///a.png' } as unknown as CherryMessagePart
+      ])
+    ).toBe(true)
+  })
+
+  it('ignores transient retry parts', () => {
+    const retry = {
+      type: 'data-retry',
+      id: 'retry',
+      data: { state: 'retrying' }
+    } as unknown as CherryMessagePart
+    expect(hasRenderableAnswer([retry])).toBe(false)
+  })
+
+  it('ignores AI SDK step boundaries, source citations and hidden timeline markers (#25868)', () => {
+    const hidden = (type: string): CherryMessagePart => ({ type }) as unknown as CherryMessagePart
+    // `start-step` chunk accumulates as a `step-start` part — must not count as an answer.
+    expect(hasRenderableAnswer([reasoningPart('thought'), hidden('step-start')])).toBe(false)
+    expect(isReasoningWithoutAnswer([reasoningPart('thought'), hidden('step-start')])).toBe(true)
+    expect(hasRenderableAnswer([hidden('step-start')])).toBe(false)
+    expect(hasRenderableAnswer([hidden('source-url'), hidden('source-document')])).toBe(false)
+    expect(
+      hasRenderableAnswer([
+        reasoningPart('thought'),
+        hidden('data-citation'),
+        hidden('data-knowledge-scope'),
+        hidden('data-clear'),
+        hidden('data-agent-task-event'),
+        hidden('data-compaction-anchor'),
+        hidden('data-conversation-reset'),
+        hidden('data-agent-session-fork')
+      ])
+    ).toBe(false)
+    expect(
+      isReasoningWithoutAnswer([
+        reasoningPart('thought'),
+        hidden('step-start'),
+        { type: 'text', text: '   ' } as unknown as CherryMessagePart
+      ])
+    ).toBe(true)
+  })
+
+  it('detects reasoning-without-answer and builds a retryable error', () => {
+    expect(isReasoningWithoutAnswer([reasoningPart('thought')])).toBe(true)
+    expect(isReasoningWithoutAnswer([reasoningPart('thought'), textPart('answer')])).toBe(false)
+    expect(isReasoningWithoutAnswer([textPart('')])).toBe(false)
+    expect(emptyAnswerError(true)).toMatchObject({
+      name: 'EmptyResponseError',
+      streamStage: 'response-stream',
+      isRetryable: true,
+      i18nKey: 'empty_response_after_reasoning'
+    })
+    expect(emptyAnswerError(true).message).toMatch(/reasoning/i)
+    expect(emptyAnswerError(false)).toMatchObject({
+      name: 'EmptyResponseError',
+      i18nKey: 'empty_response'
+    })
   })
 })
