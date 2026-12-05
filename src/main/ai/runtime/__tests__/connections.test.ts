@@ -27,7 +27,12 @@ import { MB } from '@shared/utils/constants'
 
 import { LocalAgentAuthService } from '../../../services/LocalAgentAuthService'
 import { AcpConnection } from '../acp/AcpConnection'
-import { connect as connectAcp, resolveAcpTerminalAuth } from '../acp/acpDriver'
+import {
+  connect as connectAcp,
+  listModels as listAcpModels,
+  logoutLocalAcp,
+  resolveAcpTerminalAuth
+} from '../acp/acpDriver'
 import { AcpManagement } from '../acp/AcpManagement'
 import { isInjectedAcpAutomationTool } from '../acp/acpPermissionPolicy'
 import { CodexSessionHost } from '../codex/CodexSessionHost'
@@ -334,6 +339,18 @@ describe('local protocol processes', () => {
       await advertised.close()
     }
     expect((await readWire()).some((entry) => entry.method === 'logout')).toBe(true)
+  })
+
+  it('advertises logout in catalog only when agentCapabilities.auth.logout is present and enforces support in logoutLocalAcp', async () => {
+    const unsupportedCatalog = await listAcpModels(fixtureConfig('acp', 'auth-success'))
+    expect(unsupportedCatalog.logout).toBeUndefined()
+    await expect(logoutLocalAcp(fixtureConfig('acp', 'auth-success'))).rejects.toThrow(
+      'Sign-out is not supported by this agent'
+    )
+
+    const supportedCatalog = await listAcpModels(fixtureConfig('acp', 'auth-logout'))
+    expect(supportedCatalog.logout).toBe(true)
+    await expect(logoutLocalAcp(fixtureConfig('acp', 'auth-logout'))).resolves.toBeUndefined()
   })
 
   it('authenticates with advertised native IDs without creating a conversation', async () => {

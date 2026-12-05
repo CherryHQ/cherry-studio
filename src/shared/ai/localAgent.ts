@@ -158,6 +158,7 @@ export type LocalAgentAuthMethod = z.infer<typeof LocalAgentAuthMethodSchema>
 
 export const LocalAgentModelCatalogSchema = z.object({
   subscriptionUsage: z.literal(true).optional(),
+  logout: z.literal(true).optional(),
   authMethods: z.array(LocalAgentAuthMethodSchema).optional(),
   models: z.array(
     z.object({

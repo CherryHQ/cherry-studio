@@ -736,4 +736,52 @@ describe('external authentication', () => {
     expect(onAcpTerminalLogin).toHaveBeenCalledWith('opencode-login')
     expect(onTerminalLogin).not.toHaveBeenCalled()
   })
+
+  it('shows sign out in the signed-in menu only when logout is supported, handles errors, and resets state on success', async () => {
+    statusRequest.mockResolvedValue({ status: 'signed-in', account: { email: 'user@example.test' } })
+    const onLogout = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Logout failed'))
+      .mockImplementationOnce(async () => {
+        statusRequest.mockResolvedValue({ status: 'signed-out' })
+      })
+
+    const { rerender } = render(
+      <LocalAgentLogin
+        {...props}
+        config={{ ...config, presetId: 'kimi' }}
+        authMethods={[{ id: 'oauth-personal', name: 'Google', type: 'agent' }]}
+        canLogout={false}
+        onLogout={onLogout}
+      />
+    )
+    await userEvent.click(await screen.findByRole('button', { name: '已登录' }))
+    expect(screen.queryByRole('menuitem', { name: '退出登录' })).not.toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+
+    rerender(
+      <>
+        <ToastViewport />
+        <LocalAgentLogin
+          {...props}
+          config={{ ...config, presetId: 'kimi' }}
+          authMethods={[{ id: 'oauth-personal', name: 'Google', type: 'agent' }]}
+          canLogout={true}
+          onLogout={onLogout}
+        />
+      </>
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: '已登录' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: '退出登录' }))
+    expect(onLogout).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('Logout failed')).toBeVisible()
+    expect(screen.getByRole('button', { name: '已登录' })).toBeVisible()
+
+    await userEvent.click(screen.getByRole('button', { name: '已登录' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: '退出登录' }))
+    expect(onLogout).toHaveBeenCalledTimes(2)
+    expect(await screen.findByRole('button', { name: '登录' })).toBeVisible()
+    expect(request).not.toHaveBeenCalled()
+  })
 })
