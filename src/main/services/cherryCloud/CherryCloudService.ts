@@ -43,6 +43,7 @@ import { Sequencer } from '@shared/utils/async'
 
 import { cherryAccountCredentialStore } from './CherryAccountCredentialStore'
 import { CherryCloudLoopbackCallback } from './CherryCloudLoopbackCallback'
+import { adoptCloudDefaultModel } from './cloudDefaultModel'
 import {
   CLOUD_API_ORIGINS,
   getAccountEdition,
@@ -56,6 +57,7 @@ import {
   cloudModelListSchema,
   createDesktopAuthorizationResponseSchema,
   exchangeDesktopAuthorizationResponseSchema,
+  gatewayModelListSchema,
   refreshProductSessionResponseSchema
 } from './contracts'
 import { createAuthorizationSecrets, createDeviceKeyPair, createDeviceSignature, createIdempotencyKey } from './crypto'
@@ -67,6 +69,7 @@ const CLOUD_CONTROL_REQUEST_TIMEOUT_MS = 30_000
 const CLOUD_MODEL_SYNC_CACHE_TTL_MS = 60_000
 // `catalog=full` asks for every published model; servers keep the legacy entitled-only list for older clients.
 const CLOUD_MODEL_CATALOG_PATH = '/v1/models?limit=1000&catalog=full'
+const CLOUD_GATEWAY_MODELS_PATH = '/v1/gateway/models'
 const AMD_MODEL_PROVIDER = 'amd'
 type CloudCatalogModel = Infer<typeof cloudModelListSchema>['data'][number]
 const isAmdModel = (model: CloudCatalogModel) => model.provider === AMD_MODEL_PROVIDER
@@ -614,7 +617,9 @@ export class CherryCloudService extends BaseService {
             reason: error instanceof Error ? error.message : String(error)
           })
         })
-      void this.syncEntitledModels().catch(() => undefined)
+      void Promise.all([this.syncEntitledModels(), this.getGatewayDefaultModelIds()])
+        .then(([models, defaultModelIds]) => adoptCloudDefaultModel(models, defaultModelIds))
+        .catch(() => undefined)
     } catch (error) {
       this.clearPendingAuthorization(pending, null)
       if (pending.operation.cancelled) return
@@ -1095,6 +1100,29 @@ export class CherryCloudService extends BaseService {
     }
 
     return this.projectEntitledModels(account, catalog)
+  }
+
+  /**
+   * Model IDs the gateway catalog marks `is_default`. Global accounts keep the built-in Qwen default, so only China
+   * accounts read the catalog; an empty set leaves the default model as it is.
+   */
+  private async getGatewayDefaultModelIds(): Promise<ReadonlySet<string>> {
+    // A configured origin override has no known region, so it follows the desktop region.
+    const edition =
+      getAccountEdition(this.cloudState.session?.apiOrigin) ?? application.get('DesktopRegionService').getEdition()
+    if (edition !== 'cn') return new Set()
+    try {
+      const { data } = await this.getAuthenticatedJson(CLOUD_GATEWAY_MODELS_PATH, gatewayModelListSchema, {
+        headers: { 'anthropic-version': '2023-06-01' },
+        signal: AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)
+      })
+      return new Set(data.filter((model) => model.is_default === true).map((model) => model.id))
+    } catch (error) {
+      logger.warn('Cherry Cloud gateway model catalog is unavailable', {
+        reason: error instanceof Error ? error.message : String(error)
+      })
+      return new Set()
+    }
   }
 
   private projectEntitledModels(
