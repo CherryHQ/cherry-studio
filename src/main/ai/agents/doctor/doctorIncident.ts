@@ -5,6 +5,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import readline from 'node:readline'
 
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
@@ -219,7 +220,7 @@ function truncateStrings(value: unknown): unknown {
  * App log entries (oldest first) that name this conversation, from the most recent log files. Entries stay
  * parsed: text redaction on a raw JSON line treats a leading `agentSessionId` key as a secret and eats the line.
  */
-export function incidentLogs(incident: DoctorAgentIncident, limit: number): unknown {
+export async function incidentLogs(incident: DoctorAgentIncident, limit: number): Promise<unknown> {
   const ids = new Set([incident.topicId, conversationIdOf(incident.topicId)])
   const logsDir = application.getPath('app.logs')
   const files = fs.existsSync(logsDir)
@@ -232,7 +233,11 @@ export function incidentLogs(incident: DoctorAgentIncident, limit: number): unkn
     : []
   const matches: Record<string, unknown>[] = []
   for (const file of files) {
-    for (const line of fs.readFileSync(path.join(logsDir, file.name), 'utf-8').split('\n')) {
+    const lines = readline.createInterface({
+      input: fs.createReadStream(path.join(logsDir, file.name), 'utf-8'),
+      crlfDelay: Infinity
+    })
+    for await (const line of lines) {
       if (!line.startsWith('{')) continue
       let entry: Record<string, unknown>
       try {

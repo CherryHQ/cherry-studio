@@ -174,7 +174,7 @@ describe('incidentRequest', () => {
 })
 
 describe('incidentLogs', () => {
-  it('keeps only lines naming this conversation, including the API gateway hop, with keys redacted', () => {
+  it('keeps only lines naming this conversation, including the API gateway hop, with keys redacted', async () => {
     // The logger writes keys alphabetically, so an id key like `agentSessionId` leads the line.
     const lines = [
       {
@@ -197,7 +197,7 @@ describe('incidentLogs', () => {
       path.join(logsDir, 'app.2026-10-09.log'),
       ['not json', ...lines.map((line) => JSON.stringify(line))].join('\n')
     )
-    const result = incidentLogs(incident, 100) as { count: number; entries: Record<string, unknown>[] }
+    const result = (await incidentLogs(incident, 100)) as { count: number; entries: Record<string, unknown>[] }
     expect(result.count).toBe(3)
     expect(result.entries.at(-1)).toMatchObject({
       message: 'Gateway stream failed',

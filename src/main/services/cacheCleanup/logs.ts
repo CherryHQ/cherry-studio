@@ -20,8 +20,8 @@ import {
 
 const logger = loggerService.withContext('CacheCleanup')
 
-// `.log.3` is a size-rolled shard of the same day: file-stream-rotator appends the
-// counter after the name, because our `filename` carries the extension and its own is empty.
+// `.log.3` is a size-rolled shard written before the transports set `extension`;
+// current shards are `.3.log`. Old ones stay matched until they age out.
 const LOG_FILE_PATTERN = /\.log(\.\d+)?(\.gz)?$/
 const LOG_STAMP_PATTERN = /(\d{4})-(\d{2})-(\d{2})/
 const DAY_MS = 24 * 60 * 60 * 1000
