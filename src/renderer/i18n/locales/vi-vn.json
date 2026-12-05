@@ -3579,6 +3579,7 @@
   "notes.encoding_dialog.file_label": "Tệp",
   "notes.encoding_dialog.preview_error": "Không thể giải mã tệp này bằng bảng mã đã chọn.",
   "notes.encoding_dialog.preview_label": "Xem trước",
+  "notes.encoding_dialog.review_all_hint": "Hãy xem trước cả {{total}} tệp trước khi nhập (đã xem {{reviewed}}/{{total}}).",
   "notes.encoding_dialog.title": "Chọn bảng mã tệp",
   "notes.exportToPDF": "Xuất ra PDF",
   "notes.exportToWord": "Xuất ra Word",

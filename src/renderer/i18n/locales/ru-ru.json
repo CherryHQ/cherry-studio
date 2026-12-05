@@ -3623,6 +3623,7 @@
   "notes.encoding_dialog.file_label": "Файл",
   "notes.encoding_dialog.preview_error": "Не удалось декодировать этот файл с выбранной кодировкой.",
   "notes.encoding_dialog.preview_label": "Предпросмотр",
+  "notes.encoding_dialog.review_all_hint": "Просмотрите все {{total}} файлов перед импортом (просмотрено {{reviewed}}/{{total}}).",
   "notes.encoding_dialog.title": "Выбор кодировки файла",
   "notes.exportToPDF": "Экспорт в PDF",
   "notes.exportToWord": "Экспорт в Word",

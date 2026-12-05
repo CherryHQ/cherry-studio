@@ -45,6 +45,12 @@ describe('decodeMarkdownNote', () => {
     expect(decodeMarkdownNote(frenchWin1252, 'windows-1252')).toBe('# Café\nRésumé du projet : coût prévu, 20 €.')
   })
 
+  it('decodes Windows-1252 C1 bytes explicitly and rejects the duplicate iso-8859-1 label', () => {
+    const ellipsisWin1252 = Uint8Array.from([0x23, 0x20, 0x85])
+    expect(decodeMarkdownNote(ellipsisWin1252, 'windows-1252')).toBe('# \u2026')
+    expect(() => decodeMarkdownNote(ellipsisWin1252, 'iso-8859-1' as never)).toThrow(MarkdownNoteEncodingError)
+  })
+
   it('rejects truncated UTF-16 and NUL bytes even when a fallback encoding is provided', () => {
     const truncatedUtf16 = Uint8Array.from([0xff, 0xfe, 0x41])
     const nulBytes = Uint8Array.from([0x23, 0x20, 0x00, 0xcf, 0xee])

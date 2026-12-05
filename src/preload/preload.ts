@@ -28,7 +28,7 @@ import type {
 import type { ShortcutPreferenceKey } from '@shared/types/shortcut'
 import type { CommandId } from '@shared/utils/command'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
-import type { MarkdownNoteLegacyEncoding } from '@shared/utils/markdownNotes'
+import type { MarkdownNoteFallbackEncodingMap } from '@shared/utils/markdownNotes'
 
 import { ipcApi } from './ipc'
 
@@ -124,8 +124,11 @@ const api = {
     // `getDirectoryStructure` were removed alongside the Notes migration
     // to `DirectoryTreeBuilder` (see docs/dev/references/file/directory-tree.md).
     // mutations via `window.api.tree.onMutation` instead.
-    batchUploadMarkdown: (filePaths: string[], targetPath: string, fallbackEncoding?: MarkdownNoteLegacyEncoding) =>
-      ipcRenderer.invoke(IpcChannel.File_BatchUploadMarkdown, filePaths, targetPath, fallbackEncoding)
+    batchUploadMarkdown: (
+      filePaths: string[],
+      targetPath: string,
+      fallbackEncodings?: MarkdownNoteFallbackEncodingMap
+    ) => ipcRenderer.invoke(IpcChannel.File_BatchUploadMarkdown, filePaths, targetPath, fallbackEncodings)
   },
   fs: {
     read: (pathOrUrl: string, encoding?: BufferEncoding) => ipcRenderer.invoke(IpcChannel.Fs_Read, pathOrUrl, encoding),

@@ -3579,6 +3579,7 @@
   "notes.encoding_dialog.file_label": "Archivo",
   "notes.encoding_dialog.preview_error": "No se puede decodificar este archivo con la codificación seleccionada.",
   "notes.encoding_dialog.preview_label": "Vista previa",
+  "notes.encoding_dialog.review_all_hint": "Previsualiza los {{total}} archivos antes de importar ({{reviewed}}/{{total}} revisados).",
   "notes.encoding_dialog.title": "Seleccionar codificación de archivo",
   "notes.exportToPDF": "Exportar a PDF",
   "notes.exportToWord": "Exportar a Word",

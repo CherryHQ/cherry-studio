@@ -3583,6 +3583,7 @@
   "notes.encoding_dialog.file_label": "Fișier",
   "notes.encoding_dialog.preview_error": "Nu se poate decodifica acest fișier cu codificarea selectată.",
   "notes.encoding_dialog.preview_label": "Previzualizare",
+  "notes.encoding_dialog.review_all_hint": "Previzualizați toate cele {{total}} fișiere înainte de import ({{reviewed}}/{{total}} verificate).",
   "notes.encoding_dialog.title": "Selectați codificarea fișierului",
   "notes.exportToPDF": "Exportă în PDF",
   "notes.exportToWord": "Exportă în Word",

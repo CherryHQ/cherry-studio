@@ -3579,6 +3579,7 @@
   "notes.encoding_dialog.file_label": "ファイル",
   "notes.encoding_dialog.preview_error": "選択したエンコーディングでこのファイルをデコードできません。",
   "notes.encoding_dialog.preview_label": "プレビュー",
+  "notes.encoding_dialog.review_all_hint": "インポート前に全 {{total}} 件のファイルをプレビューしてください（{{reviewed}}/{{total}} 件確認済み）。",
   "notes.encoding_dialog.title": "ファイルエンコーディングを選択",
   "notes.exportToPDF": "PDFにエクスポート",
   "notes.exportToWord": "Wordにエクスポート",

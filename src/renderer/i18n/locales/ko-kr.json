@@ -3579,6 +3579,7 @@
   "notes.encoding_dialog.file_label": "파일",
   "notes.encoding_dialog.preview_error": "선택한 인코딩으로 이 파일을 디코딩할 수 없습니다.",
   "notes.encoding_dialog.preview_label": "미리보기",
+  "notes.encoding_dialog.review_all_hint": "가져오기 전에 {{total}}개의 파일을 모두 미리보기하세요({{reviewed}}/{{total}} 확인됨).",
   "notes.encoding_dialog.title": "파일 인코딩 선택",
   "notes.exportToPDF": "PDF로 내보내기",
   "notes.exportToWord": "Word로 내보내기",

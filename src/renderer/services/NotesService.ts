@@ -10,7 +10,7 @@ import {
   decodeMarkdownNote,
   isMarkdownNote,
   MarkdownNoteEncodingError,
-  type MarkdownNoteLegacyEncoding
+  type MarkdownNoteFallbackEncodingMap
 } from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('NotesService')
@@ -229,20 +229,28 @@ export async function renameNode(node: NotesTreeNode, newName: string): Promise<
 }
 
 export interface PendingEncodingNote {
+  fileIndex: number
   name: string
   bytes: Uint8Array
 }
 
 export async function findNotesNeedingEncoding(files: File[]): Promise<PendingEncodingNote[]> {
   const pending: PendingEncodingNote[] = []
-  for (const file of files) {
+  for (const [fileIndex, file] of files.entries()) {
     if (!isMarkdownNote(file.name) || typeof file.arrayBuffer !== 'function') continue
-    const bytes = new Uint8Array(await file.arrayBuffer())
+    let bytes: Uint8Array
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer())
+    } catch (error) {
+      // Let the uploader report unreadable files individually instead of aborting the batch.
+      logger.warn('Failed to pre-scan Markdown note encoding:', error as Error)
+      continue
+    }
     try {
       decodeMarkdownNote(bytes)
     } catch (error) {
       if (error instanceof MarkdownNoteEncodingError) {
-        pending.push({ name: file.webkitRelativePath || file.name, bytes })
+        pending.push({ fileIndex, name: file.webkitRelativePath || file.name, bytes })
       }
     }
   }
@@ -252,7 +260,7 @@ export async function findNotesNeedingEncoding(files: File[]): Promise<PendingEn
 export async function uploadNotes(
   files: File[],
   targetPath: string,
-  fallbackEncoding?: MarkdownNoteLegacyEncoding
+  fallbackEncodings?: MarkdownNoteFallbackEncodingMap
 ): Promise<UploadResult> {
   const basePath = normalizePath(targetPath)
   const totalFiles = files.length
@@ -283,7 +291,7 @@ export async function uploadNotes(
         // For browser File API, we'd need to use FileReader and create temp files
         // For now, fall back to the old method for these cases
         logger.warn('File without path detected, using fallback method')
-        return uploadNotesLegacy(files, targetPath, fallbackEncoding)
+        return uploadNotesLegacy(files, targetPath, fallbackEncodings)
       }
     }
 
@@ -292,7 +300,7 @@ export async function uploadNotes(
     // gone with the FileStorage chokidar singleton. The new per-tree
     // chokidar instance still fires N `add` events; the renderer's
     // projection effect debounces them implicitly via React batching.
-    const result = await window.api.file.batchUploadMarkdown(filePaths, basePath, fallbackEncoding)
+    const result = await window.api.file.batchUploadMarkdown(filePaths, basePath, fallbackEncodings)
 
     return {
       uploadedNodes: [],
@@ -315,13 +323,18 @@ export async function uploadNotes(
 async function uploadNotesLegacy(
   files: File[],
   targetPath: string,
-  fallbackEncoding?: MarkdownNoteLegacyEncoding
+  fallbackEncodings?: MarkdownNoteFallbackEncodingMap
 ): Promise<UploadResult> {
   const basePath = normalizePath(targetPath)
-  const markdownFiles = files.filter((file) => isMarkdownNote(file.name))
-  const skippedFiles = files.length - markdownFiles.length
+  const markdownEntries: Array<{ file: File; sourceIndex: number }> = []
+  for (const [sourceIndex, file] of files.entries()) {
+    if (isMarkdownNote(file.name)) {
+      markdownEntries.push({ file, sourceIndex })
+    }
+  }
+  const skippedFiles = files.length - markdownEntries.length
 
-  if (markdownFiles.length === 0) {
+  if (markdownEntries.length === 0) {
     return {
       uploadedNodes: [],
       totalFiles: files.length,
@@ -332,7 +345,10 @@ async function uploadNotesLegacy(
     }
   }
 
-  const folders = collectFolders(markdownFiles, basePath)
+  const folders = collectFolders(
+    markdownEntries.map(({ file }) => file),
+    basePath
+  )
   await createFolders(folders)
 
   let fileCount = 0
@@ -340,14 +356,14 @@ async function uploadNotesLegacy(
   const BATCH_SIZE = 5 // Process 5 files concurrently to balance performance and responsiveness
 
   // Process files in batches to avoid blocking the UI thread
-  for (let i = 0; i < markdownFiles.length; i += BATCH_SIZE) {
-    const batch = markdownFiles.slice(i, i + BATCH_SIZE)
+  for (let i = 0; i < markdownEntries.length; i += BATCH_SIZE) {
+    const batch = markdownEntries.slice(i, i + BATCH_SIZE)
 
     // Process current batch in parallel
     const results = await Promise.allSettled(
-      batch.map(async (file) => {
+      batch.map(async ({ file, sourceIndex }) => {
         const { dir, name } = resolveFileTarget(file, basePath)
-        const content = decodeMarkdownNote(new Uint8Array(await file.arrayBuffer()), fallbackEncoding)
+        const content = decodeMarkdownNote(new Uint8Array(await file.arrayBuffer()), fallbackEncodings?.[sourceIndex])
         // Two accepted extensions can map to the same note. Let the next name check see this write.
         await importWriteLock.runExclusive(async () => {
           const { safeName } = await window.api.file.checkFileName(dir, name, true)
@@ -367,7 +383,7 @@ async function uploadNotesLegacy(
     })
 
     // Yield to the event loop between batches to keep UI responsive
-    if (i + BATCH_SIZE < markdownFiles.length) {
+    if (i + BATCH_SIZE < markdownEntries.length) {
       await new Promise((resolve) => setTimeout(resolve, 0))
     }
   }

@@ -333,36 +333,42 @@ describe('FileStorage', () => {
         strictOutput.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).sort()
       ).toEqual(names.slice(0, 2))
 
-      const gbkTarget = path.join(root, 'notes-gbk')
-      const gbkResult = await fileStorage.batchUploadMarkdownFiles(
-        event,
-        [sources[0], sources[3], sources[5], sources[6]],
-        gbkTarget,
-        'gb18030'
-      )
-      expect(gbkResult).toMatchObject({ fileCount: 3, failedFiles: 1, skippedFiles: 0 })
-      const gbkOutput = fs
-        .readdirSync(gbkTarget, { recursive: true, withFileTypes: true })
+      const mixedBatchTarget = path.join(root, 'notes-mixed-batch')
+      const mixedBatchResult = await fileStorage.batchUploadMarkdownFiles(event, sources, mixedBatchTarget, {
+        4: 'windows-1252',
+        5: 'gb18030',
+        6: 'gb18030'
+      })
+      expect(mixedBatchResult).toMatchObject({ fileCount: 5, failedFiles: 1, skippedFiles: 1 })
+      const mixedBatchOutput = fs
+        .readdirSync(mixedBatchTarget, { recursive: true, withFileTypes: true })
         .filter((entry) => entry.isFile())
-      expect(gbkOutput.map((entry) => entry.name).sort()).toEqual(['manual.md', 'mixed.md', 'short.md'])
-      expect(gbkOutput.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).sort()).toEqual(
-        ['# 项目\n', '## Renderer 消费者', names[0]]
-      )
-
-      const win1252Target = path.join(root, 'notes-win1252')
-      const win1252Result = await fileStorage.batchUploadMarkdownFiles(
-        event,
-        [sources[4]],
-        win1252Target,
-        'windows-1252'
-      )
-      expect(win1252Result).toMatchObject({ fileCount: 1, failedFiles: 0, skippedFiles: 0 })
-      const win1252Output = fs
-        .readdirSync(win1252Target, { recursive: true, withFileTypes: true })
-        .filter((entry) => entry.isFile())
-      expect(win1252Output.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8'))).toEqual([
-        minutes
+      expect(mixedBatchOutput.map((entry) => entry.name).sort()).toEqual([
+        'manual.md',
+        'manual1.md',
+        'minutes.md',
+        'mixed.md',
+        'short.md'
       ])
+      expect(
+        mixedBatchOutput.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).sort()
+      ).toEqual([minutes, '# 项目\n', '## Renderer 消费者', ...names.slice(0, 2)])
+
+      const partialConfirmedTarget = path.join(root, 'notes-partial-confirmed')
+      const partialConfirmedResult = await fileStorage.batchUploadMarkdownFiles(
+        event,
+        [sources[4], sources[6]],
+        partialConfirmedTarget,
+        { 0: 'windows-1252' }
+      )
+      expect(partialConfirmedResult).toMatchObject({ fileCount: 1, failedFiles: 1, skippedFiles: 0 })
+      const partialConfirmedOutput = fs
+        .readdirSync(partialConfirmedTarget, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+      expect(partialConfirmedOutput.map((entry) => entry.name)).toEqual(['minutes.md'])
+      expect(
+        partialConfirmedOutput.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8'))
+      ).toEqual([minutes])
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }

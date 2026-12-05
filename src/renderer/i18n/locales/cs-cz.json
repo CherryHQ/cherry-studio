@@ -3583,6 +3583,7 @@
   "notes.encoding_dialog.file_label": "Soubor",
   "notes.encoding_dialog.preview_error": "Tento soubor nelze dekódovat vybraným kódováním.",
   "notes.encoding_dialog.preview_label": "Náhled",
+  "notes.encoding_dialog.review_all_hint": "Před importem zobrazte náhled všech {{total}} souborů (zkontrolováno {{reviewed}}/{{total}}).",
   "notes.encoding_dialog.title": "Vybrat kódování souboru",
   "notes.exportToPDF": "Exportovat do PDF",
   "notes.exportToWord": "Exportovat do Wordu",

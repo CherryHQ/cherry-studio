@@ -3623,6 +3623,7 @@
   "notes.encoding_dialog.file_label": "Plik",
   "notes.encoding_dialog.preview_error": "Nie można zdekodować tego pliku przy użyciu wybranego kodowania.",
   "notes.encoding_dialog.preview_label": "Podgląd",
+  "notes.encoding_dialog.review_all_hint": "Sprawdź podgląd wszystkich {{total}} plików przed importem (sprawdzono {{reviewed}}/{{total}}).",
   "notes.encoding_dialog.title": "Wybierz kodowanie pliku",
   "notes.exportToPDF": "Eksportuj do PDF",
   "notes.exportToWord": "Eksportuj do Worda",

@@ -3579,6 +3579,7 @@
   "notes.encoding_dialog.file_label": "ไฟล์",
   "notes.encoding_dialog.preview_error": "ไม่สามารถถอดรหัสไฟล์นี้ด้วยการเข้ารหัสที่เลือกได้",
   "notes.encoding_dialog.preview_label": "ตัวอย่าง",
+  "notes.encoding_dialog.review_all_hint": "ดูตัวอย่างทั้ง {{total}} ไฟล์ก่อนนำเข้า (ตรวจสอบแล้ว {{reviewed}}/{{total}})",
   "notes.encoding_dialog.title": "เลือกการเข้ารหัสไฟล์",
   "notes.exportToPDF": "ส่งออกเป็น PDF",
   "notes.exportToWord": "ส่งออกเป็น Word",

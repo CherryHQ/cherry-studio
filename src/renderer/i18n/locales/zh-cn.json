@@ -3579,6 +3579,7 @@
   "notes.encoding_dialog.file_label": "文件",
   "notes.encoding_dialog.preview_error": "无法使用所选编码解码此文件。",
   "notes.encoding_dialog.preview_label": "内容预览",
+  "notes.encoding_dialog.review_all_hint": "导入前请预览全部 {{total}} 个文件（已预览 {{reviewed}}/{{total}}）。",
   "notes.encoding_dialog.title": "选择文件编码",
   "notes.exportToPDF": "导出为 PDF",
   "notes.exportToWord": "导出为 Word",

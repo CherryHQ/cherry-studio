@@ -3579,6 +3579,7 @@
   "notes.encoding_dialog.file_label": "Αρχείο",
   "notes.encoding_dialog.preview_error": "Δεν είναι δυνατή η αποκωδικοποίηση αυτού του αρχείου με την επιλεγμένη κωδικοποίηση.",
   "notes.encoding_dialog.preview_label": "Προεπισκόπηση",
+  "notes.encoding_dialog.review_all_hint": "Κάντε προεπισκόπηση και των {{total}} αρχείων πριν από την εισαγωγή ({{reviewed}}/{{total}} ελέγχθηκαν).",
   "notes.encoding_dialog.title": "Επιλογή κωδικοποίησης αρχείου",
   "notes.exportToPDF": "Εξαγωγή σε PDF",
   "notes.exportToWord": "Εξαγωγή σε Word",

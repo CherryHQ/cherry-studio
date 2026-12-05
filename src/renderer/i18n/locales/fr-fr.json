@@ -3579,6 +3579,7 @@
   "notes.encoding_dialog.file_label": "Fichier",
   "notes.encoding_dialog.preview_error": "Impossible de décoder ce fichier avec l'encodage sélectionné.",
   "notes.encoding_dialog.preview_label": "Aperçu",
+  "notes.encoding_dialog.review_all_hint": "Prévisualisez les {{total}} fichiers avant d'importer ({{reviewed}}/{{total}} vérifiés).",
   "notes.encoding_dialog.title": "Sélectionner l'encodage du fichier",
   "notes.exportToPDF": "Exporter en PDF",
   "notes.exportToWord": "Exporter vers Word",

@@ -42,7 +42,7 @@ import type { NoteRenameResult, NotesSortType, NotesTreeNode } from '@renderer/t
 import type { Note } from '@shared/data/types/note'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle, type DirectoryTreeOptions } from '@shared/utils/file'
-import type { MarkdownNoteLegacyEncoding } from '@shared/utils/markdownNotes'
+import type { MarkdownNoteFallbackEncodingMap } from '@shared/utils/markdownNotes'
 
 import HeaderNavbar from './HeaderNavbar'
 import NoteEncodingDialog, { getDefaultLegacyEncoding } from './NoteEncodingDialog'
@@ -801,11 +801,11 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   )
 
   const performUploadFiles = useCallback(
-    async (files: File[], targetFolderPath: string, fallbackEncoding?: MarkdownNoteLegacyEncoding) => {
+    async (files: File[], targetFolderPath: string, fallbackEncodings?: MarkdownNoteFallbackEncodingMap) => {
       try {
         let result: Awaited<ReturnType<typeof uploadNotes>>
         try {
-          result = await uploadNotes(files, targetFolderPath, fallbackEncoding)
+          result = await uploadNotes(files, targetFolderPath, fallbackEncodings)
         } catch (uploadError) {
           logger.error('Upload operation failed:', uploadError as Error)
           throw uploadError
@@ -1218,10 +1218,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           files={pendingEncodingUpload.legacyFiles}
           defaultEncoding={getDefaultLegacyEncoding(i18n?.language ?? '')}
           onCancel={() => setPendingEncodingUpload(null)}
-          onConfirm={(encoding) => {
+          onConfirm={(encodings) => {
             const { files, targetFolderPath } = pendingEncodingUpload
             setPendingEncodingUpload(null)
-            void performUploadFiles(files, targetFolderPath, encoding)
+            void performUploadFiles(files, targetFolderPath, encodings)
           }}
         />
       )}

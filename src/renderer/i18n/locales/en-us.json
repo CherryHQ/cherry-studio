@@ -3579,6 +3579,7 @@
   "notes.encoding_dialog.file_label": "File",
   "notes.encoding_dialog.preview_error": "Cannot decode this file with the selected encoding.",
   "notes.encoding_dialog.preview_label": "Preview",
+  "notes.encoding_dialog.review_all_hint": "Preview all {{total}} files before importing ({{reviewed}}/{{total}} reviewed).",
   "notes.encoding_dialog.title": "Select file encoding",
   "notes.exportToPDF": "Export to PDF",
   "notes.exportToWord": "Export to Word",

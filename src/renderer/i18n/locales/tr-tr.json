@@ -3579,6 +3579,7 @@
   "notes.encoding_dialog.file_label": "Dosya",
   "notes.encoding_dialog.preview_error": "Bu dosya seçilen kodlama ile çözülemiyor.",
   "notes.encoding_dialog.preview_label": "Önizleme",
+  "notes.encoding_dialog.review_all_hint": "İçe aktarmadan önce tüm {{total}} dosyayı önizleyin ({{reviewed}}/{{total}} incelendi).",
   "notes.encoding_dialog.title": "Dosya kodlamasını seçin",
   "notes.exportToPDF": "PDF'ye Aktar",
   "notes.exportToWord": "Word'e Aktar",

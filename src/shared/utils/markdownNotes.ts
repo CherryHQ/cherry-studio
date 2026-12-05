@@ -8,11 +8,12 @@ export const markdownNoteLegacyEncodings = [
   'euc-kr',
   'windows-1252',
   'windows-1251',
-  'windows-1250',
-  'iso-8859-1'
+  'windows-1250'
 ] as const
 
 export type MarkdownNoteLegacyEncoding = (typeof markdownNoteLegacyEncodings)[number]
+
+export type MarkdownNoteFallbackEncodingMap = Partial<Record<number, MarkdownNoteLegacyEncoding>>
 
 export class MarkdownNoteEncodingError extends Error {
   constructor(message = 'Markdown note requires an explicit legacy encoding') {
