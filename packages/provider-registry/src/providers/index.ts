@@ -50,6 +50,7 @@ import p_openrouter from './openrouter'
 import p_ovms from './ovms'
 import p_perplexity from './perplexity'
 import p_ph8 from './ph8'
+import p_phase_router from './phase-router'
 import p_poe from './poe'
 import p_ppio from './ppio'
 import p_qiniu from './qiniu'
@@ -139,5 +140,6 @@ export const PROVIDERS: Provider[] = [
   p_mimo,
   p_zai,
   p_minimax_global,
-  p_commandcode
+  p_commandcode,
+  p_phase_router
 ]
