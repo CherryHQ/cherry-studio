@@ -16,6 +16,7 @@ import { resolveRequiredRuntime } from '@main/ai/runtime/cli/runtimeDependency'
 import { resolveCodexLaunch } from '@main/ai/runtime/codex/codexLaunch'
 import { BaseService } from '@main/core/lifecycle'
 import type { LocalAgentConfiguration, LocalAgentRuntime } from '@shared/ai/localAgent'
+import type { BinaryToolSnapshot } from '@shared/types/binary'
 
 import { detectLocalAgents } from '../localAgentCli'
 import { formatInstallErrorDetail, LocalAgentInstallService, mergeInstallProxyEnv } from '../LocalAgentInstallService'
@@ -30,6 +31,8 @@ const state = vi.hoisted(() => ({
   target: '',
   existing: '',
   managed: {} as Record<string, string>,
+  snapshots: {} as Record<string, BinaryToolSnapshot>,
+  getLatestVersion: vi.fn(),
   exit: '0',
   busy: false,
   openSessions: [] as string[],
@@ -44,6 +47,7 @@ vi.mock('@application', async () => {
   const fs = await import('node:fs')
   return mockApplicationFactory({
     BinaryManager: {
+      getLatestVersion: state.getLatestVersion,
       removeTool: async ({ name }: { name: string }) => {
         if (name !== 'kilo' || state.removeBlocked) return { status: 'cleanup_blocked', reason: 'conflict' }
         fs.unlinkSync(state.existing)
@@ -54,7 +58,7 @@ vi.mock('@application', async () => {
         Object.fromEntries(
           names.map((name) => [
             name,
-            {
+            state.snapshots[name] ?? {
               name,
               availability:
                 name === 'bun' && state.runtimeAvailable
@@ -124,6 +128,8 @@ describe('local agent system installation', () => {
     state.target = state.root
     state.existing = ''
     state.managed = {}
+    state.snapshots = {}
+    state.getLatestVersion.mockReset()
     state.exit = '0'
     state.busy = false
     state.openSessions = []
@@ -462,6 +468,49 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     expect(await service.getVersion('kilo', true)).toEqual({ current: '7.7.0', latest: '7.8.1', canUpgrade: true })
     vi.mocked(fetch).mockRejectedValue(new Error('offline'))
     expect(await service.getVersion('kilo', true)).toEqual({ current: '7.7.0', canUpgrade: false })
+  })
+
+  describe('mise-managed version availability', () => {
+    const current = { current: '0.2.2-rc.5', canUpgrade: false }
+
+    beforeEach(() => {
+      state.snapshots.dsh = {
+        name: 'dsh',
+        availability: { source: 'mise', path: '/legacy/dsh', version: current.current },
+        application: { status: 'applied' }
+      }
+    })
+
+    it('checks DSH prereleases by executable and keeps current-only checks local', async () => {
+      const service = new LocalAgentInstallService()
+      await expect(service.getVersion('deepseek-harness', false)).resolves.toEqual(current)
+      expect(state.getLatestVersion).not.toHaveBeenCalled()
+      state.getLatestVersion.mockResolvedValue('0.2.2-rc.6')
+
+      await expect(service.getVersion('deepseek-harness', true)).resolves.toEqual({ ...current, latest: '0.2.2-rc.6' })
+      expect(state.getLatestVersion).toHaveBeenCalledWith('dsh', state.snapshots.dsh)
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it.each(['offline', 'rejected'])('keeps the installed DSH version when lookup is %s', async (outcome) => {
+      if (outcome === 'rejected') state.getLatestVersion.mockRejectedValue(new Error('Registry unavailable'))
+      else state.getLatestVersion.mockResolvedValue(undefined)
+
+      await expect(new LocalAgentInstallService().getVersion('deepseek-harness', true)).resolves.toEqual(current)
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it.each<Partial<BinaryToolSnapshot>>([
+      { application: { status: 'broken' } },
+      { application: { status: 'conflict' } },
+      { operation: { status: 'installing' } },
+      { operation: { status: 'failed', action: 'install', error: 'Install failed' } }
+    ])('keeps a runnable DSH shim current-only for %j', async (snapshot) => {
+      Object.assign(state.snapshots.dsh, snapshot)
+      await expect(new LocalAgentInstallService().getVersion('deepseek-harness', true)).resolves.toEqual(current)
+      expect(state.getLatestVersion).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+    })
   })
 
   it('finds an update for incompatible Copilot without upgrading through a different npm prefix', async () => {
