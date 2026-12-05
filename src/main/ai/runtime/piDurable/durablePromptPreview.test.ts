@@ -258,10 +258,18 @@ describe('previewAgentSystemPrompt', () => {
     expect(text).toBe(runtime)
   })
 
-  it.each(['pi', 'pi-durable', 'claude-code'] as const)(
+  it.each(['local', 'pi-durable', 'claude-code'] as const)(
     'preserves the stored Agent name in %s previews',
     async (type) => {
-      const agent = agentService.createAgentWithId(randomUUID(), { type, name: 'Configured Reviewer', model })
+      // Local agents own their model and resources and are not created through the service.
+      const agent =
+        type === 'local'
+          ? dbh.db
+              .insert(agentTable)
+              .values({ type, name: 'Configured Reviewer', instructions: '', orderKey: 'a0' })
+              .returning()
+              .get()
+          : agentService.createAgentWithId(randomUUID(), { type, name: 'Configured Reviewer', model })
       const preview = await previewAgentSystemPrompt(draft({ agentId: agent.id }))
 
       expect(block(preview, 'bootstrap')?.text).toContain('Your name is already configured: "Configured Reviewer"')
