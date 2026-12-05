@@ -1754,6 +1754,7 @@
   "error.diagnosis.server": "Server error, please retry later",
   "error.diagnosis.stream": "Response interrupted, check network stability or retry",
   "error.diagnosis.unknown": "An error occurred",
+  "error.diagnosis.unknown_tool_name": "The provider rejected a call to an unrecognized tool. Check the enabled tools or try another model.",
   "error.diagnosis.view_details": "View Details",
   "error.diagnostic_report.action": "Report a problem",
   "error.diagnostic_report.location": "Location",

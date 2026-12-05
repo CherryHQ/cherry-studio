@@ -1754,6 +1754,7 @@
   "error.diagnosis.server": "Erreur serveur, veuillez réessayer plus tard",
   "error.diagnosis.stream": "Réponse interrompue, vérifiez la stabilité du réseau ou réessayez",
   "error.diagnosis.unknown": "Une erreur est survenue",
+  "error.diagnosis.unknown_tool_name": "Le fournisseur a rejeté l’appel à un outil inconnu. Vérifiez les outils activés ou essayez un autre modèle.",
   "error.diagnosis.view_details": "Voir les détails",
   "error.diagnostic_report.action": "Signaler un problème",
   "error.diagnostic_report.location": "Emplacement",

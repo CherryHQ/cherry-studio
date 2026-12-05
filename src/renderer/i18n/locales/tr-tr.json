@@ -1754,6 +1754,7 @@
   "error.diagnosis.server": "Sunucu hatası; daha sonra yeniden deneyin",
   "error.diagnosis.stream": "Yanıt kesintiye uğradı; ağ kararlılığını kontrol edin veya yeniden deneyin",
   "error.diagnosis.unknown": "Bir hata oluştu",
+  "error.diagnosis.unknown_tool_name": "Sağlayıcı, tanınmayan bir araca yapılan çağrıyı reddetti. Etkin araçları kontrol edin veya başka bir model deneyin.",
   "error.diagnosis.view_details": "Ayrıntıları Görüntüle",
   "error.diagnostic_report.action": "Sorun bildir",
   "error.diagnostic_report.location": "Konum",

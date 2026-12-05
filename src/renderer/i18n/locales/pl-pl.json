@@ -1778,6 +1778,7 @@
   "error.diagnosis.server": "Błąd serwera, spróbuj ponownie później",
   "error.diagnosis.stream": "Odpowiedź została przerwana, sprawdź stabilność połączenia sieciowego lub spróbuj ponownie",
   "error.diagnosis.unknown": "Wystąpił błąd",
+  "error.diagnosis.unknown_tool_name": "Dostawca odrzucił wywołanie nieznanego narzędzia. Sprawdź włączone narzędzia lub wypróbuj inny model.",
   "error.diagnosis.view_details": "Wyświetl szczegóły",
   "error.diagnostic_report.action": "Zgłoś problem",
   "error.diagnostic_report.location": "Lokalizacja",

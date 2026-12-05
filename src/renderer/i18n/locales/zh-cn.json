@@ -1754,6 +1754,7 @@
   "error.diagnosis.server": "服务器错误，请稍后重试",
   "error.diagnosis.stream": "响应传输中断，请检查网络稳定性或重试",
   "error.diagnosis.unknown": "发生未知错误",
+  "error.diagnosis.unknown_tool_name": "服务商拒绝了对未知工具的调用。请检查已启用的工具，或尝试其他模型。",
   "error.diagnosis.view_details": "查看详情",
   "error.diagnostic_report.action": "报告问题",
   "error.diagnostic_report.location": "发生位置",
