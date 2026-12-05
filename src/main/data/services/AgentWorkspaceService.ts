@@ -329,7 +329,9 @@ export class AgentWorkspaceService {
     const [row] = tx
       .select()
       .from(agentWorkspaceTable)
-      .where(and(eq(agentWorkspaceTable.path, workspacePath), eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM)))
+      .where(
+        and(eq(agentWorkspaceTable.path, workspacePath), eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM))
+      )
       .limit(1)
       .all()
     return row ? rowToAgentWorkspace(row) : undefined

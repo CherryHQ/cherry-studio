@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentProviderService } from '@data/services/AgentProviderService'
@@ -32,7 +33,6 @@ import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionS
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
-import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { bindLocalContext, localContext, resolveLocalContext, resolveLocalLaunch } from '../localContext'
 
 vi.mock('@main/utils/shellEnv', async (importOriginal) => ({
