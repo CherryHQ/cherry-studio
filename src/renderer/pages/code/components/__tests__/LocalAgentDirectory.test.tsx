@@ -1031,7 +1031,8 @@ describe('local agent settings navigation', () => {
         nativeModel: 'saved-model',
         executableOverride: '/test/saved-cli',
         args: ['saved-arg'],
-        env: { SAVED: 'yes' }
+        env: { SAVED: 'yes' },
+        browserControl: 'readonly'
       }),
       deletedAt: new Date().toISOString()
     }
@@ -1050,7 +1051,8 @@ describe('local agent settings navigation', () => {
             enabled: true,
             executableOverride: '/test/edited-cli',
             args: ['edited-arg'],
-            env: { EDITED: '1' }
+            env: { EDITED: '1' },
+            browserControl: 'readonly'
           }
         }
         publishAgent(agent)
@@ -1069,7 +1071,12 @@ describe('local agent settings navigation', () => {
     await waitFor(() => expect(restores).toHaveLength(1))
     expect(restores[0]).toEqual({
       agentId: 'test-local',
-      launchSettings: { executableOverride: '/test/edited-cli', args: ['edited-arg'], env: { EDITED: '1' } }
+      launchSettings: {
+        executableOverride: '/test/edited-cli',
+        args: ['edited-arg'],
+        env: { EDITED: '1' },
+        browserControl: 'readonly'
+      }
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
