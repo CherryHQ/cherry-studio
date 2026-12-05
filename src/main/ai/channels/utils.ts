@@ -9,24 +9,26 @@ export function splitMessage(text: string, maxLength: number): string[] {
 
   while (remaining.length > maxLength) {
     const prefix = remaining.slice(0, clampSurrogateBoundary(remaining, maxLength))
-    let end = prefix.length
-    const firstNonWhitespace = prefix.search(/\S/)
-    if (firstNonWhitespace !== -1) {
-      // Keep the separator with the preceding text. A break inside leading indentation would send a blank message.
-      for (const separator of ['\n\n', '\n', ' ']) {
-        const index = prefix.lastIndexOf(separator)
-        if (index > firstNonWhitespace) {
-          end = index + separator.length
-          break
-        }
-      }
-      chunks.push(prefix.slice(0, end))
-    }
+    const end = findMessageSplitIndex(prefix)
+    if (prefix.trim()) chunks.push(prefix.slice(0, end))
     remaining = remaining.slice(end)
   }
 
   if (remaining.trim()) chunks.push(remaining)
   return chunks
+}
+
+/** Prefer a paragraph, line or word break within a prefix that fits the delivery limit. */
+export function findMessageSplitIndex(prefix: string): number {
+  const firstNonWhitespace = prefix.search(/\S/)
+  if (firstNonWhitespace !== -1) {
+    // Leave the separator with the preceding text and keep leading indentation intact.
+    for (const separator of ['\n\n', '\n', ' ']) {
+      const index = prefix.lastIndexOf(separator)
+      if (index > firstNonWhitespace) return index + separator.length
+    }
+  }
+  return prefix.length
 }
 
 /** Common MIME type lookup by file extension. */
