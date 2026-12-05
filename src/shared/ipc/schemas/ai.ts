@@ -613,6 +613,10 @@ export const aiRequestSchemas = {
     input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
     output: z.void()
   }),
+  'ai.local_agents.web_open': defineRoute({
+    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
+    output: z.string()
+  }),
   'ai.codebuddy_web.status': defineRoute({ input: z.void(), output: z.custom<CodeBuddyWebUiStatus>() }),
   'ai.codebuddy_web.start': defineRoute({
     input: localAgentRequestConfigSchema,

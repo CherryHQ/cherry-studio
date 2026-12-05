@@ -100,14 +100,23 @@ export class LocalAgentWebUiService extends BaseService {
           env.QWEN_SERVER_TOKEN = randomBytes(24).toString('base64url')
           url.hash = `token=${env.QWEN_SERVER_TOKEN}`
         }
-        const password = id === 'opencode' ? getEnvironmentValue(env, 'OPENCODE_SERVER_PASSWORD') : undefined
-        instance.authentication = password
-          ? {
-              origin: url.origin,
-              username: getEnvironmentValue(env, 'OPENCODE_SERVER_USERNAME') || 'opencode',
-              password
-            }
-          : undefined
+        instance.authentication = undefined
+        if (id === 'opencode' || id === 'kilo') {
+          const prefix = id.toUpperCase()
+          const passwordKey = `${prefix}_SERVER_PASSWORD`
+          // Older serve builds run unauthenticated without a password; Cherry must also know it to sign the page in.
+          const password =
+            getEnvironmentValue(env, passwordKey) || (env[passwordKey] = randomBytes(24).toString('base64url'))
+          const username = getEnvironmentValue(env, `${prefix}_SERVER_USERNAME`) || id
+          instance.authentication = { origin: url.origin, username, password }
+          if (id === 'kilo') {
+            // Kilo Console sends its own Basic header (default kilo:kilo) built from the `server` URL's userinfo.
+            const server = new URL(url.origin)
+            server.username = username
+            server.password = password
+            url.searchParams.set('server', server.href)
+          }
+        }
         const child = crossPlatformSpawn(launch.executable, args, {
           env,
           cwd: application.getPath('sys.home'),
@@ -137,9 +146,7 @@ export class LocalAgentWebUiService extends BaseService {
           abort.signal.throwIfAborted()
           const response = await fetch(url, {
             headers: instance.authentication
-              ? {
-                  Authorization: `Basic ${Buffer.from(`${instance.authentication.username}:${instance.authentication.password}`).toString('base64')}`
-                }
+              ? { Authorization: basicAuthorization(instance.authentication) }
               : undefined,
             signal: AbortSignal.any([abort.signal, AbortSignal.timeout(1000)]),
             redirect: 'error'
@@ -165,6 +172,28 @@ export class LocalAgentWebUiService extends BaseService {
         instance.startup = undefined
       }
     })
+  }
+
+  async openUrl(id: LocalAgentWebUiId): Promise<string> {
+    const entry = this.processes.get(id)
+    const url = entry?.status.status === 'running' ? entry.status.url : undefined
+    if (!entry?.child || !url) throw new Error('Web UI is not running')
+    const credentials = entry.authentication
+    if (id !== 'opencode' || !credentials) return url
+    // OpenCode 2.x's web app ignores Basic auth and signs in only through a single-use pairing link.
+    const response = await fetch(new URL('/api/pair', credentials.origin), {
+      method: 'POST',
+      headers: { Authorization: basicAuthorization(credentials) },
+      signal: AbortSignal.timeout(5000)
+    }).catch(() => undefined)
+    if (!response?.ok) {
+      await response?.body?.cancel()
+      return url
+    }
+    const { code } = ((await response.json().catch(() => undefined)) ?? {}) as { code?: unknown }
+    return typeof code === 'string'
+      ? new URL(`/auth/connect/${encodeURIComponent(code)}`, credentials.origin).href
+      : url
   }
 
   async stop(id: LocalAgentWebUiId): Promise<void> {
@@ -195,6 +224,10 @@ export class LocalAgentWebUiService extends BaseService {
     if (entry.child === child) entry.child = undefined
     entry.authentication = undefined
   }
+}
+
+function basicAuthorization({ username, password }: { username: string; password: string }) {
+  return `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`
 }
 
 async function availablePort(): Promise<number> {
