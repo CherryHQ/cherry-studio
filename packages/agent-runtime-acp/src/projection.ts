@@ -466,6 +466,10 @@ export class Projection {
     }
   }
 
+  clearHistoricalSubagentState(): void {
+    for (const child of this.subagents.values()) child.state = undefined
+  }
+
   async close(): Promise<void> {
     await Promise.all(Array.from(this.streams.values(), (stream) => stream.close()))
   }

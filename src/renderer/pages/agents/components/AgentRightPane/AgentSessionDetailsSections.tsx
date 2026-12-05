@@ -157,7 +157,9 @@ function RunTaskList({
             ) : (
               content
             )}
-            {task.status === 'in_progress' && <RunTaskStopButton sessionId={sessionId} taskId={task.id} />}
+            {task.status === 'in_progress' && task.canStop !== false && (
+              <RunTaskStopButton sessionId={sessionId} taskId={task.id} />
+            )}
           </div>
         )
       })}
@@ -196,7 +198,9 @@ function WorkflowRunTaskList({ tasks, sessionId }: { tasks: AgentRunTask[]; sess
               ) : null}
               {metadata ? <div className="mt-0.5 truncate text-xs text-muted-foreground">{metadata}</div> : null}
             </div>
-            {task.status === 'in_progress' && <RunTaskStopButton sessionId={sessionId} taskId={task.id} />}
+            {task.status === 'in_progress' && task.canStop !== false && (
+              <RunTaskStopButton sessionId={sessionId} taskId={task.id} />
+            )}
           </div>
         )
       })}

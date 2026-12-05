@@ -1335,4 +1335,50 @@ describe('plans and subagents', () => {
       f.peer.client.request(methods.client.fs.readTextFile, { sessionId: 'child-1', path: '/after-shutdown' })
     ).rejects.toBeDefined()
   })
+
+  it('clears historical replayed subagent state at the session/load boundary while accepting post-load live status', async () => {
+    const f = setup({
+      'session/load': async ({ client, params }) => {
+        await client.notify(methods.client.session.update, {
+          sessionId: params.sessionId,
+          update: {
+            sessionUpdate: 'subagent_update',
+            sessionId: 'child-replay',
+            title: 'History Child',
+            state: { state: 'running' }
+          }
+        })
+        await client.notify(methods.client.session.update, {
+          sessionId: 'child-replay',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'historical child output' } }
+        })
+        return {}
+      }
+    })
+    const thread = { backendId: runtimeId<'backend'>('fixture'), id: runtimeId<'thread'>('loaded-session') }
+    const handle = confirmed(await f.runtime.open(thread))
+
+    expect(handle.acp.state().subagents).toMatchObject([
+      {
+        sessionId: 'child-replay',
+        title: 'History Child',
+        messages: [{ chunks: [{ content: { type: 'text', text: 'historical child output' } }] }]
+      }
+    ])
+    expect(handle.acp.state().subagents[0].state).toBeUndefined()
+
+    await f.peer.client.notify(methods.client.session.update, {
+      sessionId: 'loaded-session',
+      update: {
+        sessionUpdate: 'subagent_update',
+        sessionId: 'child-replay',
+        state: { state: 'running' }
+      }
+    })
+    await vi.waitFor(() =>
+      expect(handle.acp.state().subagents[0].state).toEqual({
+        state: 'running'
+      })
+    )
+  })
 })

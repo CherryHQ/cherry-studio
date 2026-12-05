@@ -1524,4 +1524,22 @@ describe('agent right pane projections', () => {
       expect.objectContaining({ id: 'agent-1', status: 'pending', activeText: undefined })
     ])
   })
+
+  it('propagates canStop capability flag onto projected runTasks', () => {
+    const parts = [
+      {
+        type: 'data-agent-task-event',
+        data: { event: 'started', taskId: 'c-no', status: 'in_progress', title: 'No stop', canStop: false }
+      },
+      {
+        type: 'data-agent-task-event',
+        data: { event: 'started', taskId: 'c-yes', status: 'in_progress', title: 'Can stop', canStop: true }
+      }
+    ] as unknown as CherryMessagePart[]
+    const status = buildAgentRightPaneStatus([message('m1', parts)], { m1: parts })
+    expect(status.runTasks).toEqual([
+      expect.objectContaining({ id: 'c-no', canStop: false }),
+      expect.objectContaining({ id: 'c-yes', canStop: true })
+    ])
+  })
 })

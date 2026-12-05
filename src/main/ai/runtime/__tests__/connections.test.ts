@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -4676,5 +4676,222 @@ describe('local protocol processes', () => {
       ]
     })
     expect('parentToolCallId' in rootMessages[0].data).toBe(false)
+  })
+
+  it('uses announced child and inherited grandchild cwd for terminal/create approval and spawn', async () => {
+    const childDir = await mkdtemp(path.join(tmpdir(), 'cherry-acp-child-'))
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'child-terminal-cwd',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-root' })
+        if (method === 'session/prompt') {
+          void (async () => {
+            update('s-root', {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'child-1',
+              title: 'Child worker',
+              cwd: ${JSON.stringify(childDir)},
+              state: { state: 'running' }
+            })
+            update('child-1', {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'grandchild-1',
+              title: 'Grandchild worker',
+              state: { state: 'running' }
+            })
+            const first = await requestClient('terminal/create', {
+              sessionId: 'child-1',
+              command: process.execPath,
+              args: ['-e', 'process.stdout.write(process.cwd())']
+            })
+            await requestClient('terminal/wait_for_exit', {
+              sessionId: 'child-1',
+              terminalId: first.result.terminalId
+            })
+            const firstOut = await requestClient('terminal/output', {
+              sessionId: 'child-1',
+              terminalId: first.result.terminalId
+            })
+            await requestClient('terminal/release', {
+              sessionId: 'child-1',
+              terminalId: first.result.terminalId
+            })
+            const second = await requestClient('terminal/create', {
+              sessionId: 'grandchild-1',
+              command: process.execPath,
+              args: ['-e', 'process.stdout.write(process.cwd())']
+            })
+            await requestClient('terminal/wait_for_exit', {
+              sessionId: 'grandchild-1',
+              terminalId: second.result.terminalId
+            })
+            const secondOut = await requestClient('terminal/output', {
+              sessionId: 'grandchild-1',
+              terminalId: second.result.terminalId
+            })
+            await requestClient('terminal/release', {
+              sessionId: 'grandchild-1',
+              terminalId: second.result.terminalId
+            })
+            update('s-root', {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: firstOut.result.output + '|' + secondOut.result.output }
+            })
+            reply(id, { stopReason: 'end_turn' })
+          })()
+        }
+      }
+      `
+    )
+    try {
+      await connection.start(cwd)
+      const sending = connection.send(input)
+      const firstApproval = await waitForApproval(events, 0)
+      expect(firstApproval.request.input).toMatchObject({ cwd: childDir })
+      toolApprovalRegistry.dispatch(firstApproval.request.approvalId, { approved: true })
+
+      const secondApproval = await waitForApproval(events, 1)
+      expect(secondApproval.request.input).toMatchObject({ cwd: childDir })
+      toolApprovalRegistry.dispatch(secondApproval.request.approvalId, { approved: true })
+
+      await sending
+      await closeAndDrain()
+      const text = observedParts(events)
+        .flatMap((part) => (part.type === 'append' && part.kind === 'text' ? [part.text] : []))
+        .join('')
+      const realChildDir = await realpath(childDir)
+      expect(text).toBe(`${realChildDir}|${realChildDir}`)
+    } finally {
+      await rm(childDir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps parent and child permission tool cards collision-free when toolCallIds match', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'permission-id-collision',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-root' })
+        if (method === 'session/prompt') {
+          void (async () => {
+            update('s-root', {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'shared-call',
+              title: 'Parent tool',
+              status: 'in_progress'
+            })
+            update('s-root', {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'child-1',
+              title: 'Child worker',
+              state: { state: 'running' }
+            })
+            await requestClient('session/request_permission', {
+              sessionId: 'child-1',
+              toolCall: { toolCallId: 'shared-call', title: 'Child sensitive command' },
+              options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }]
+            })
+            update('s-root', {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'shared-call',
+              status: 'completed',
+              rawOutput: 'parent-ok'
+            })
+            reply(id, { stopReason: 'end_turn' })
+          })()
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    const sending = connection.send(input)
+    const { request } = await waitForApproval(events)
+    expect(request.toolCallId).not.toBe('shared-call')
+    toolApprovalRegistry.dispatch(request.approvalId, {
+      approved: true,
+      updatedInput: { localPermissionOption: 'once' }
+    })
+    await sending
+    await closeAndDrain()
+
+    const parts = observedParts(events).filter((part) => part.type === 'dynamic-tool')
+    const parentFinal = parts.filter((part) => part.toolCallId === 'shared-call').at(-1)
+    const childFinal = parts.filter((part) => part.toolCallId === request.toolCallId).at(-1)
+    expect(parentFinal).toMatchObject({ state: 'output-available', output: 'parent-ok' })
+    expect(childFinal).toMatchObject({
+      state: 'output-available',
+      output: { outcome: 'selected', optionId: 'once' }
+    })
+  })
+
+  it('routes stopTask to session/cancel only for the targeted cancel-capable ACP subagent', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'subagent-stop-capability',
+      `
+      let cancelledSessions = []
+      let holdPrompt = null
+      function handleMessage(msg) {
+        const { id, method, params } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-root' })
+        if (method === 'session/cancel') {
+          cancelledSessions.push(params.sessionId)
+          if (params.sessionId === 'child-stoppable') {
+            update('s-root', {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'child-stoppable',
+              state: { state: 'idle', stopReason: 'cancelled' }
+            })
+            if (holdPrompt) {
+              update('s-root', {
+                sessionUpdate: 'agent_message_chunk',
+                content: { type: 'text', text: cancelledSessions.join(',') }
+              })
+              reply(holdPrompt, { stopReason: 'end_turn' })
+              holdPrompt = null
+            }
+          }
+        }
+        if (method === 'session/prompt') {
+          holdPrompt = id
+          update('s-root', {
+            sessionUpdate: 'subagent_update',
+            sessionId: 'child-stoppable',
+            title: 'Stoppable Child',
+            capabilities: { cancel: {} },
+            state: { state: 'running' }
+          })
+          update('s-root', {
+            sessionUpdate: 'subagent_update',
+            sessionId: 'child-plain',
+            title: 'Plain Child',
+            state: { state: 'running' }
+          })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    const sending = connection.send(input)
+    await vi.waitFor(() => {
+      const taskEvents = events.filter((event) => event.type === 'background-task-event').map((event) => event.data)
+      expect(taskEvents.some((item) => item.taskId === 'child-stoppable' && item.canStop === true)).toBe(true)
+      expect(taskEvents.some((item) => item.taskId === 'child-plain' && item.canStop === false)).toBe(true)
+    })
+
+    expect(await connection.stopTask('child-plain')).toBe(false)
+    expect(await connection.stopTask('child-stoppable')).toBe(true)
+    await sending
+    await closeAndDrain()
+
+    const text = observedParts(events)
+      .flatMap((part) => (part.type === 'append' && part.kind === 'text' ? [part.text] : []))
+      .join('')
+    expect(text).toBe('child-stoppable')
   })
 })

@@ -155,6 +155,7 @@ interface AcpDesktopAccess extends Pick<AcpHarnessSession, 'legacyEffort' | 'pre
   runPrompt(draft: AcpInputDraft): Promise<AcpPromptOutcome>
   executeCommand(command: RuntimeCommandInvocation): Promise<AcpPromptOutcome>
   selectInitialModel(selection: AcpModelSelection & { model: string }): Promise<OperationResult<void>>
+  cancelSubagent(childSessionId: string): Promise<boolean>
   readonly awaitingNativeTurn: boolean
   drainNativeTurn(): void
 }

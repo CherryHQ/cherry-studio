@@ -223,6 +223,8 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
           prompt: (prompt: PromptRequest['prompt'], metadata?: PromptRequest['_meta'], signal?: AbortSignal) =>
             sendPrompt(id, prompt, metadata, signal),
           cancel: () => agent.notify(methods.agent.session.cancel, { sessionId: id }),
+          cancelSession: (targetSessionId: string) =>
+            agent.notify(methods.agent.session.cancel, { sessionId: targetSessionId }),
           close: capabilities?.sessionCapabilities?.close
             ? (signal?: AbortSignal) =>
                 agent.request(methods.agent.session.close, { sessionId: id }, requestOptions(signal))

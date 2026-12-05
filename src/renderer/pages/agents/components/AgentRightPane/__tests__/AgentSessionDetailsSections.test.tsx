@@ -114,6 +114,28 @@ describe('runtime-owned task settlement', () => {
     expect(screen.getByText('Review')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'message.tools.cancelled' })).toBeInTheDocument()
   })
+
+  it('hides Stop for running subagents that declare canStop: false', () => {
+    const unstoppable: AgentRunTask = {
+      id: 'u',
+      title: 'Read-only child',
+      status: 'in_progress',
+      taskType: 'subagent',
+      canStop: false
+    }
+    const stoppable: AgentRunTask = {
+      id: 's',
+      title: 'Cancellable child',
+      status: 'in_progress',
+      taskType: 'subagent',
+      canStop: true
+    }
+    render(<AgentSessionDetailsSections sessionId="session" status={status([unstoppable, stoppable])} />)
+    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
+    expect(screen.getByText('Read-only child')).toBeInTheDocument()
+    expect(screen.getByText('Cancellable child')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'agent.right_pane.status.stop_run_task' })).toHaveLength(1)
+  })
 })
 
 // Catches disclosure or presentation unmounts permitting a duplicate outstanding Stop request.

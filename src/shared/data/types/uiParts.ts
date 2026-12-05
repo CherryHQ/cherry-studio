@@ -86,6 +86,7 @@ export interface AgentTaskEventPartData {
   error?: string
   /** Per-task edge authority for whether this task has detached from its spawning turn. */
   isBackgrounded?: boolean
+  canStop?: boolean
   skipTranscript?: boolean
   usage?: {
     totalTokens?: number

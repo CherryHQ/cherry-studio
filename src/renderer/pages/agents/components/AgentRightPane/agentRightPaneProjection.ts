@@ -80,6 +80,7 @@ export interface AgentRunTask {
   summary?: string
   lastToolName?: string
   outputFile?: string
+  canStop?: boolean
   usage?: AgentTaskEventPartData['usage']
 }
 
@@ -778,6 +779,7 @@ function applyAgentTaskEvent(
     summary: data.summary ?? existing?.summary,
     lastToolName: data.lastToolName ?? existing?.lastToolName,
     outputFile: data.outputFile ?? existing?.outputFile,
+    canStop: data.canStop ?? existing?.canStop,
     usage: data.usage ?? existing?.usage
   })
   if (originMessageId && !originMessageIds?.has(data.taskId)) {

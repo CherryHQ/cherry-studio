@@ -143,7 +143,7 @@ export function bindDesktopUpdates(
     summaries.clear()
   }
 
-  function receive(update: SessionUpdate, sessionId = session.id) {
+  function receive(update: SessionUpdate, sessionId = session.id, replayed = false) {
     if (native && !native.observing && !acpSetupUpdate(update)) {
       if (!events) return
       // Bound the overlap while the preceding prompt waits for its RPC response.
@@ -160,14 +160,15 @@ export function bindDesktopUpdates(
     }
     if (sessionId !== session.id) {
       if (update.sessionUpdate === 'subagent_update') {
-        events?.subagent?.(update, sessionId)
+        events?.subagent?.(replayed ? { ...update, state: undefined } : update, sessionId)
         return
       }
+      if (replayed) return
       if (update.sessionUpdate === 'session_message' || update.sessionUpdate === 'session_message_chunk') {
         events?.sessionMessage?.(update, sessionId)
         return
       }
-      if (prompting() || native?.observing || ready) events?.subagentUpdate?.(sessionId, update)
+      events?.subagentUpdate?.(sessionId, update)
       return
     }
     harness?.observeUpdate?.(update)
@@ -309,11 +310,11 @@ export function bindDesktopUpdates(
         }
         return
       case 'subagent_update':
-        events?.subagent?.(update, sessionId)
+        events?.subagent?.(replayed ? { ...update, state: undefined } : update, sessionId)
         return
       case 'session_message':
       case 'session_message_chunk':
-        events?.sessionMessage?.(update, sessionId)
+        if (!replayed) events?.sessionMessage?.(update, sessionId)
         return
       case 'user_message_chunk':
         return

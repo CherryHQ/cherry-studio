@@ -172,6 +172,8 @@ function mergeAcpTool(previous: LocalAcpTool | undefined, patch: Record<string, 
 type SubagentEntry = {
   sessionId: string
   parentSessionId: string
+  cwd?: string
+  capabilities?: AcpSubagentUpdate['capabilities']
   title?: string
   description?: string
   state?: AcpSubagentUpdate['state']
@@ -732,16 +734,24 @@ export class AcpConnection extends LocalConnection {
               : { outcome: 'cancelled' as const }
           }
         }
+        const isPrimarySession = params.sessionId === this.session?.thread.id
         const id = params.toolCall.toolCallId
+        const approvalId = isPrimarySession ? id : `acp-subagent:${params.sessionId}:${id}:${randomUUID()}`
         const signal = AbortSignal.any([this.turnAbort.signal, requestSignal])
         const question = this.harness?.permissionQuestion?.(params)
         if (question) {
           const answer = await this.approve(
-            id,
+            approvalId,
             'AskUserQuestion',
             {
               questions: [
-                { id, question: question.text, header: 'Question', multiSelect: false, options: question.options }
+                {
+                  id: approvalId,
+                  question: question.text,
+                  header: 'Question',
+                  multiSelect: false,
+                  options: question.options
+                }
               ],
               responseMode: 'native-request'
             },
@@ -754,10 +764,10 @@ export class AcpConnection extends LocalConnection {
             optionId && params.options.some((option) => option.optionId === optionId)
               ? { outcome: 'selected' as const, optionId }
               : { outcome: 'cancelled' as const }
-          if (this.active) this.result(id, outcome)
+          if (this.active) this.result(approvalId, outcome)
           return { outcome }
         }
-        const isPrimarySession = params.sessionId === this.session?.thread.id
+        const sessionCwd = this.effectiveSessionCwd(params.sessionId, cwd)
         const knownTool = isPrimarySession && this.tools.has(id)
         const options = params.options
         const previousTool = isPrimarySession ? this.toolInputs.get(id) : undefined
@@ -781,7 +791,7 @@ export class AcpConnection extends LocalConnection {
             : evaluateAcpPermissionRequest({
                 mode: this.hostPermissionMode,
                 tool,
-                cwd,
+                cwd: sessionCwd,
                 grants: this.permissionGrants
               })
         const autoSelected = policyDecision === 'allow' ? selectAutoAllowPermissionOption(options) : undefined
@@ -805,7 +815,7 @@ export class AcpConnection extends LocalConnection {
             })
           }
           const answer = await this.approve(
-            id,
+            approvalId,
             acpToolName(tool.name ?? previousTool?.name),
             {
               localAcpTool: tool,
@@ -848,10 +858,10 @@ export class AcpConnection extends LocalConnection {
           }
           for (const content of params.toolCall.content ?? []) {
             if (content.type === 'diff')
-              this.approvedWrites.push({ path: path.resolve(cwd, content.path), content: content.newText })
+              this.approvedWrites.push({ path: path.resolve(sessionCwd, content.path), content: content.newText })
           }
         }
-        if (this.active && (knownTool || previousTool)) {
+        if (isPrimarySession && this.active && (knownTool || previousTool)) {
           const currentTool = this.toolInputs.get(id) ?? tool
           this.publishTool(id, currentTool)
         } else if (
@@ -860,13 +870,13 @@ export class AcpConnection extends LocalConnection {
           this.active &&
           (!isPrimarySession || this.toolInputs.get(id) === tool)
         ) {
-          this.result(id, outcome)
+          this.result(approvalId, outcome)
         }
         return { outcome }
       },
       readTextFile: async (params, { signal }) => {
         this.requireSession(params.sessionId)
-        const readPath = path.resolve(cwd, params.path)
+        const readPath = path.resolve(this.effectiveSessionCwd(params.sessionId, cwd), params.path)
         if (this.headless && !isPathWithinWorkspace(readPath, cwd)) {
           throw acpHostError.invalidRequest(this.denyUnattendedRequest().reason)
         }
@@ -899,7 +909,8 @@ export class AcpConnection extends LocalConnection {
         if (!this.active) throw acpHostError.invalidRequest('Inactive ACP session')
         const id = randomUUID()
         const signal = AbortSignal.any([this.turnAbort.signal, requestSignal])
-        const targetPath = path.resolve(cwd, params.path)
+        const sessionCwd = this.effectiveSessionCwd(params.sessionId, cwd)
+        const targetPath = path.resolve(sessionCwd, params.path)
         const grant = this.approvedWrites.findIndex(
           (write) => write.path === targetPath && write.content === params.content
         )
@@ -907,7 +918,7 @@ export class AcpConnection extends LocalConnection {
         const decision = evaluateAcpClientWrite({
           mode: this.hostPermissionMode,
           targetPath,
-          cwd,
+          cwd: sessionCwd,
           hasExactApprovedWrite: grant >= 0,
           grants: this.permissionGrants
         })
@@ -945,6 +956,7 @@ export class AcpConnection extends LocalConnection {
           this.requireSession(params.sessionId)
           const id = randomUUID()
           const signal = AbortSignal.any([this.turnAbort.signal, requestSignal])
+          const terminalCwd = params.cwd ?? this.effectiveSessionCwd(params.sessionId, cwd)
           const decision = evaluateAcpClientTerminal({
             mode: this.hostPermissionMode,
             grants: this.permissionGrants
@@ -957,7 +969,7 @@ export class AcpConnection extends LocalConnection {
               {
                 command: params.command,
                 args: params.args,
-                cwd: params.cwd ?? cwd,
+                cwd: terminalCwd,
                 env: params.env ?? [],
                 localPermissionOptions: HOST_SCOPED_PERMISSION_OPTIONS
               },
@@ -973,7 +985,6 @@ export class AcpConnection extends LocalConnection {
             }
           }
           const terminalId = randomUUID()
-          const terminalCwd = params.cwd ?? cwd
           const terminalEnv = Object.fromEntries(
             Object.entries({ ...env, ...Object.fromEntries((params.env ?? []).map((e) => [e.name, e.value])) }).filter(
               (entry): entry is [string, string] => typeof entry[1] === 'string'
@@ -1462,6 +1473,18 @@ export class AcpConnection extends LocalConnection {
   private isOwnedSession(sessionId: string): boolean {
     return sessionId === this.session?.thread.id || this.subagents.has(sessionId)
   }
+  private effectiveSessionCwd(sessionId: string, rootCwd: string): string {
+    let current = sessionId
+    const seen = new Set<string>()
+    while (current && current !== this.session?.thread.id && !seen.has(current)) {
+      seen.add(current)
+      const entry = this.subagents.get(current)
+      if (!entry) break
+      if (entry.cwd) return entry.cwd
+      current = entry.parentSessionId
+    }
+    return rootCwd
+  }
   private requireSession(sessionId: string) {
     if (!this.isOwnedSession(sessionId) || this.closed || this.abort.signal.aborted)
       throw acpHostError.invalidRequest('Inactive ACP session')
@@ -1527,7 +1550,8 @@ export class AcpConnection extends LocalConnection {
         ...(entry.lastToolName && { lastToolName: entry.lastToolName }),
         ...(entry.usage && { usage: entry.usage }),
         status,
-        isBackgrounded: true
+        isBackgrounded: true,
+        canStop: entry.capabilities?.cancel != null
       }
     })
   }
@@ -1886,6 +1910,8 @@ export class AcpConnection extends LocalConnection {
       entry.parentSessionId = parentSessionId
       if (update.title !== undefined) entry.title = update.title ?? undefined
       if (update.description !== undefined) entry.description = update.description ?? undefined
+      if (update.cwd !== undefined) entry.cwd = update.cwd ?? undefined
+      if (update.capabilities !== undefined) entry.capabilities = update.capabilities ?? undefined
       if (update.state !== undefined) entry.state = update.state ?? undefined
       this.subagents.set(update.sessionId, entry)
       this.publishSubagentTasks()
@@ -2293,6 +2319,26 @@ export class AcpConnection extends LocalConnection {
       }
     })
     if (summary.success) this.events.push({ type: 'local-turn-usage', summary: summary.data })
+  }
+
+  async stopTask(taskId: string): Promise<boolean> {
+    const entry = this.subagents.get(taskId)
+    if (
+      !this.session ||
+      this.closed ||
+      this.abort.signal.aborted ||
+      !entry ||
+      entry.capabilities?.cancel == null ||
+      (entry.state?.state !== 'running' && entry.state?.state !== 'requires_action')
+    ) {
+      return false
+    }
+    try {
+      return await this.session.acp.cancelSubagent(taskId)
+    } catch (error) {
+      logger.warn('Failed to cancel ACP subagent', { sessionId: this.sessionId, taskId, error })
+      return false
+    }
   }
 
   protected override finish(error?: unknown, finishReason: FinishReason | 'cancelled' = 'stop', publish = true) {

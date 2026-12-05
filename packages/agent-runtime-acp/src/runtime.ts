@@ -43,6 +43,7 @@ interface Prompt {
 }
 type Frame = SessionNotification | AcpNativeTurn
 interface Setup {
+  readonly mode: 'create' | 'load' | 'resume'
   frames: Frame[]
   bytes: number
   overflow: boolean
@@ -167,13 +168,13 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     owner.projection?.publish({ type: 'activity.changed', activity: { state: 'unknown' } })
   }
 
-  function deliver(owner: Owner, frame: Frame) {
+  function deliver(owner: Owner, frame: Frame, replayed = false) {
     if (owner.lost) return
     const desktopUpdates = owner.desktop
     if (desktopUpdates) {
       // Desktop consumers take incremental facts synchronously in wire order.
       try {
-        if ('update' in frame) desktopUpdates.receive(frame.update, frame.sessionId)
+        if ('update' in frame) desktopUpdates.receive(frame.update, frame.sessionId, replayed)
         else desktopUpdates.acceptNativeTurn(frame)
       } catch (error) {
         report(error)
@@ -209,7 +210,15 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     }
     if (desktop) {
       if ('update' in frame) {
-        if (setup.nativeTurn !== frame.sessionId && !acpSetupUpdate(frame.update, owner ? undefined : desktop.harness))
+        const isChildFrame = owner ? frame.sessionId !== owner.thread.id : childToParent.has(frame.sessionId)
+        const isSessionMessage =
+          frame.update.sessionUpdate === 'session_message' || frame.update.sessionUpdate === 'session_message_chunk'
+        const keepForLiveSetup = setup.mode !== 'load' && (isChildFrame || isSessionMessage)
+        if (
+          setup.nativeTurn !== frame.sessionId &&
+          !keepForLiveSetup &&
+          !acpSetupUpdate(frame.update, owner ? undefined : desktop.harness)
+        )
           return
       } else if (frame.state === 'started') setup.nativeTurn = frame.sessionId
       else if (setup.nativeTurn === frame.sessionId) setup.nativeTurn = undefined
@@ -629,7 +638,18 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
         selectInitialModel: (selection) =>
           runControl('selectInitialModel', () =>
             owner.controls.selectModel(owner.session!, selection.model, commit, selection)
+          ),
+        cancelSubagent: async (childSessionId: string) => {
+          if (
+            !available() ||
+            !owner.session ||
+            !childToParent.has(childSessionId) ||
+            rootSessionId(childSessionId) !== owner.thread.id
           )
+            return false
+          await owner.session.cancelSession(childSessionId)
+          return true
+        }
       }
     }
   }
@@ -652,11 +672,18 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       handle = desktopAccess(owner, true)
       desktop.events.opened(handle, { ...configuration, configOptions: owner.controls.extraOptions })
     }
+    const replayed = setup.mode === 'load'
     for (const frame of setup.frames) {
-      if (frame.sessionId === session.id || rootSessionId(frame.sessionId) === session.id) deliver(owner, frame)
+      if (frame.sessionId === session.id || rootSessionId(frame.sessionId) === session.id)
+        deliver(owner, frame, replayed)
       else report(new Error(`Setup update belongs to a different session: ${frame.sessionId}`))
     }
     setup.frames.length = 0
+    if (replayed && owner.projection) {
+      void enqueue(owner, () => {
+        owner.projection?.clearHistoricalSubagentState()
+      })
+    }
     await owner.work
     if (owner.lost) throw new Error('ACP connection closed')
     if (handle) await configure?.(handle)
@@ -669,7 +696,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     const work = creating.then(async () => {
       const agent = await start()
       validateConfiguration(config)
-      const setup: Setup = { frames: [], bytes: 0, overflow: false }
+      const setup: Setup = { mode: 'create', frames: [], bytes: 0, overflow: false }
       provisional = setup
       try {
         const opened = await agent.create(config)
@@ -705,8 +732,18 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   }
 
   function restoreMethod(agent: AcpAgent) {
-    if (!desktop) return agent.load
-    return desktop.harness?.preferredRestore === 'load' ? (agent.load ?? agent.resume) : (agent.resume ?? agent.load)
+    if (!desktop) return agent.load ? { mode: 'load' as const, restore: agent.load } : undefined
+    return desktop.harness?.preferredRestore === 'load'
+      ? agent.load
+        ? { mode: 'load' as const, restore: agent.load }
+        : agent.resume
+          ? { mode: 'resume' as const, restore: agent.resume }
+          : undefined
+      : agent.resume
+        ? { mode: 'resume' as const, restore: agent.resume }
+        : agent.load
+          ? { mode: 'load' as const, restore: agent.load }
+          : undefined
   }
 
   async function open(thread: Thread, config?: NewSessionRequest, configure?: Configure) {
@@ -719,19 +756,24 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       if (live) return { owner: live, handle: live.desktop ? desktopAccess(live) : undefined }
       pending = (async () => {
         const agent = await start()
-        const restore = restoreMethod(agent)
+        const selected = restoreMethod(agent)
         const params = config ?? (await options.loadConfiguration?.(thread))
-        if (!restore || !params)
+        if (!selected || !params)
           throw new AcpControlError('unsupported', 'native-load-unavailable', 'ACP session restoration is unavailable')
         if (state !== 'running') throw new Error('Runtime is shutting down')
         validateConfiguration(params)
         clearChildren(thread.id)
         const owner = newOwner(thread.id)
-        const setup: Setup = { frames: [], bytes: 0, overflow: false }
+        const setup: Setup = { mode: selected.mode, frames: [], bytes: 0, overflow: false }
         owner.setup = setup
         owner.projection?.publish({ type: 'gap', reason: 'mapping-reset' })
         try {
-          const handle = await bind(owner, await restore({ ...params, sessionId: thread.id }), setup, configure)
+          const handle = await bind(
+            owner,
+            await selected.restore({ ...params, sessionId: thread.id }),
+            setup,
+            configure
+          )
           await owner.projection?.finish('complete')
           return { owner, handle }
         } catch (error) {

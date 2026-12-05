@@ -1258,3 +1258,194 @@ it('forwards plan_update and plan_removed and isolates child-session updates fro
     await client.shutdown()
   }
 })
+
+it('preserves live child updates across session/resume setup and configure before ready()', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+  const notify = (sessionId: string, update: object) =>
+    emit({ method: 'session/update', params: { sessionId, update } })
+
+  const configureGate = Promise.withResolvers<void>()
+  const configureStarted = Promise.withResolvers<void>()
+  const cancelled: string[] = []
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const { id, method, params } = JSON.parse(line) as {
+        id?: number
+        method: string
+        params?: { sessionId?: string }
+      }
+      if (method === 'initialize') {
+        emit({ id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } })
+      }
+      if (method === 'session/resume') {
+        notify('resumed-root', {
+          sessionUpdate: 'subagent_update',
+          sessionId: 'child-1',
+          title: 'Resumed Child',
+          state: { state: 'running' }
+        })
+        notify('child-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'during-setup' } })
+        notify('child-1', { sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'Child Tool', status: 'in_progress' })
+        emit({ id, result: {} })
+      }
+      if (method === 'session/cancel' && params?.sessionId) {
+        cancelled.push(params.sessionId)
+      }
+    }
+  })
+
+  const subagentEvents: unknown[] = []
+  const childTraffic: Array<{ sessionId: string; update: object }> = []
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: (error) => {
+      throw error
+    },
+    callbacks: {},
+    events: {
+      opened() {},
+      content() {},
+      tool() {},
+      plan() {},
+      subagent(update, parentId) {
+        subagentEvents.push({ parentId, update })
+      },
+      subagentUpdate(sessionId, update) {
+        childTraffic.push({ sessionId, update })
+      },
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    }
+  })
+
+  try {
+    const agent = await client.initialize()
+    const restoring = agent.restore!({ sessionId: 'resumed-root', cwd: '/fixture', mcpServers: [] }, async () => {
+      configureStarted.resolve()
+      await configureGate.promise
+    })
+    await configureStarted.promise
+    notify('child-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'during-configure' } })
+    await vi.waitFor(() => expect(childTraffic).toHaveLength(3))
+    configureGate.resolve()
+    const handle = await restoring
+
+    expect(subagentEvents).toMatchObject([
+      { parentId: 'resumed-root', update: { sessionId: 'child-1', state: { state: 'running' } } }
+    ])
+    expect(childTraffic).toMatchObject([
+      {
+        sessionId: 'child-1',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'during-setup' } }
+      },
+      { sessionId: 'child-1', update: { sessionUpdate: 'tool_call', toolCallId: 'c1' } },
+      {
+        sessionId: 'child-1',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'during-configure' } }
+      }
+    ])
+    expect(await handle.acp.cancelSubagent('child-1')).toBe(true)
+    expect(await handle.acp.cancelSubagent('unknown-child')).toBe(false)
+    await vi.waitFor(() => expect(cancelled).toEqual(['child-1']))
+  } finally {
+    configureGate.resolve()
+    await client.shutdown()
+  }
+})
+
+it('keeps replayed session/load subagent history out of live state while delivering post-load live updates', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+  const notify = (sessionId: string, update: object) =>
+    emit({ method: 'session/update', params: { sessionId, update } })
+
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const { id, method } = JSON.parse(line) as { id?: number; method: string }
+      if (method === 'initialize')
+        emit({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } })
+      if (method === 'session/load') {
+        notify('loaded-root', {
+          sessionUpdate: 'subagent_update',
+          sessionId: 'child-hist',
+          title: 'Historical Child',
+          state: { state: 'running' }
+        })
+        notify('child-hist', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'replayed-only' } })
+        emit({ id, result: {} })
+      }
+    }
+  })
+
+  const subagentEvents: Array<{
+    parentId: string
+    update: Parameters<NonNullable<AcpDesktopEvents['subagent']>>[0]
+  }> = []
+  const childTraffic: Array<{ sessionId: string; update: object }> = []
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: (error) => {
+      throw error
+    },
+    callbacks: {},
+    events: {
+      opened() {},
+      content() {},
+      tool() {},
+      plan() {},
+      subagent(update, parentId) {
+        subagentEvents.push({ parentId, update })
+      },
+      subagentUpdate(sessionId, update) {
+        childTraffic.push({ sessionId, update })
+      },
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    }
+  })
+
+  try {
+    const agent = await client.initialize()
+    await agent.restore!({ sessionId: 'loaded-root', cwd: '/fixture', mcpServers: [] }, async () => {})
+    expect(subagentEvents).toHaveLength(1)
+    expect(subagentEvents[0].update.title).toBe('Historical Child')
+    expect(subagentEvents[0].update.state).toBeUndefined()
+    expect(childTraffic).toEqual([])
+
+    notify('loaded-root', {
+      sessionUpdate: 'subagent_update',
+      sessionId: 'child-hist',
+      state: { state: 'running' }
+    })
+    notify('child-hist', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'live-after-load' } })
+    await vi.waitFor(() => expect(childTraffic).toHaveLength(1))
+    expect(subagentEvents[1].update.state).toEqual({ state: 'running' })
+    expect(childTraffic[0]).toMatchObject({
+      sessionId: 'child-hist',
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'live-after-load' } }
+    })
+  } finally {
+    await client.shutdown()
+  }
+})
