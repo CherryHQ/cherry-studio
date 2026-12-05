@@ -92,7 +92,11 @@ const toolPart = (toolCallId: string, output: unknown) => ({
 const fileManager = { read: vi.fn(), readChunk: vi.fn() }
 
 const claudeCodeWarmQueryManager = { prewarmAgentSession: vi.fn() }
-const agentSessionRuntimeService = { listSessionCommands: vi.fn(), forkSession: vi.fn() }
+const agentSessionRuntimeService = {
+  listSessionCommands: vi.fn(),
+  forkSession: vi.fn(),
+  getTransitionPreview: vi.fn()
+}
 const agentLifecycleService = {
   archiveSessions: vi.fn(),
   deleteActiveSessionsPermanently: vi.fn(),
@@ -176,6 +180,20 @@ describe('aiHandlers', () => {
       )
     ).resolves.toEqual({ sessionId: 'child' })
     expect(agentSessionRuntimeService.forkSession).toHaveBeenCalledWith('source', 'selected')
+  })
+
+  it('forwards transition preview requests with sessionId and optional branchHeadId', async () => {
+    const preview = {
+      kind: 'delta' as const,
+      fromAgent: { id: 'agent-a', name: 'Agent A', type: 'pi-durable' },
+      toAgent: { id: 'agent-b', name: 'Agent B', type: 'pi-durable' },
+      deltaMessageCount: 3
+    }
+    agentSessionRuntimeService.getTransitionPreview.mockResolvedValue(preview)
+    await expect(
+      aiHandlers['ai.agent.session.get_transition_preview']({ sessionId: 'session-1', branchHeadId: 'msg-2' }, ctx)
+    ).resolves.toEqual(preview)
+    expect(agentSessionRuntimeService.getTransitionPreview).toHaveBeenCalledWith('session-1', 'msg-2')
   })
 
   it.each([

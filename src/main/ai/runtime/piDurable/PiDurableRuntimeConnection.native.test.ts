@@ -2177,6 +2177,15 @@ describe('desktop Pi Durable connection', () => {
       await reopened.connection.send({ message: message('first durable turn after clear') })
       await savedAnswer(reopened)
 
+      expect(contexts.context(hClaude.id).status).toBe('active')
+      expect(contexts.isNativeThreadClaimed('claude-code', 'cc-before-compact')).toBe(true)
+      await runScopedAutoGc([contexts.context(hClaude.id)])
+      expect(existsSync(transcriptPath)).toBe(true)
+
+      contexts.activateContext(
+        prepareClaudeBranch(input.sessionId, '', 'cc-after-clear', clearMsg.id).id,
+        'cc-after-clear'
+      )
       expect(contexts.context(hClaude.id).status).toBe('reclaimable')
       expect(contexts.isNativeThreadClaimed('claude-code', 'cc-before-compact')).toBe(false)
       await runScopedAutoGc([contexts.context(hClaude.id)])

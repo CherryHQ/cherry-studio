@@ -69,11 +69,14 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     this.validateSession(session)
     const launch = resolveLocalLaunch(input.sessionId, input.agentId, input.branchHead)
     const context = launch?.target.kind === 'resume' ? launch.target.context : undefined
+    const hasLocalOrVisibleHistory =
+      Boolean(launch?.hasVisibleHistory) || launch?.latestContext?.row.runtimeKind === 'local'
     if (
       !launch ||
       (context && !context.nativeThreadId) ||
       (!context &&
         input.nativeSessionId &&
+        hasLocalOrVisibleHistory &&
         (launch.target.kind !== 'new' ||
           (!launch.target.handoffCutoffMessageId && !launch.target.supersedesPriorSessionContexts)))
     ) {

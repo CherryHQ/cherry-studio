@@ -500,6 +500,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       channel: 'ai.agent.session.open_path'
     })
   },
+  'ai.agent.session.get_transition_preview': async ({ sessionId, branchHeadId }) =>
+    application.get('AgentSessionRuntimeService').getTransitionPreview(sessionId, branchHeadId),
 
   // ── Agent scheduled-task commands — thin delegation to the owning AgentJobsService. ──
   'ai.agent.heartbeat.read': ({ agentId }) => application.get('AgentJobsService').readHeartbeatDocument(agentId),
