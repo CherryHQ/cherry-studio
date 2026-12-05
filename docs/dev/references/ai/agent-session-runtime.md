@@ -1552,13 +1552,21 @@ through its stream-manager handoff. New-turn admission through `prepareDispatch`
 write and `startRuntimeTurn` handoff — plus runtime close barriers that may still flush external state
 after their entry is removed. Native projection refreshes replace saved bodies synchronously; root
 terminal writes belong to `AiStreamManager`'s drain. Child input is rejected while paused or shutting
-down and is registered before dispatch. The runtime drain waits for admitted child input, then asks
-the owning connection to settle native work, await queued observation delivery and in-flight callbacks,
-then read committed archives and perform the final flush, including work continuing after an
-input acknowledgement. No projection writer may run after that flush until resume. Closing
-also detaches observation and releases access last; `Observation.stop()` alone is not a drain. Timeouts and failed archive flushes report the root as a straggler;
-a later drain can retry. Retained root delivery failures and unsuccessful session closes also report
-the session as a straggler rather than a successful drain. This is distinct from the BaseService lifecycle pause and never touches service state.
+down. The runtime registers admitted child input and queue changes (Resume, Save, and cancel edit)
+before dispatch and waits for them before draining the owning connection. In write-quiesce mode,
+native queued follow-ups at a confirmed user-action boundary remain in the snapshot without counting
+as stragglers. Each submission ID must match a follow-up in its own conversation's inbox. That inbox
+must record either `followUpsPaused` or `followUpsDeferred` with an `editHold` on the first queued
+follow-up. Missing inboxes, mismatched IDs, and other modes still require settlement. The connection
+settles native work, awaits queued observation delivery and in-flight callbacks, then reads committed
+archives and performs the final flush. The barrier covers work continuing after an input
+acknowledgement and the final projection flush and native archive acknowledgement of child threads
+being released. No projection writer may run after that flush until resume. Closing also detaches
+observation and releases access last.
+`Observation.stop()` alone is insufficient for draining. Timeouts and failed archive flushes report
+the root as a straggler, and a later drain can retry. Retained root delivery failures and unsuccessful
+session closes also report the session as a straggler. The write-quiesce barrier operates independently
+of the BaseService lifecycle pause and leaves service state untouched.
 The repository's Claude Agent SDK 0.3.311 patch forwards the existing host-only native idle event
 after background work. The adapter needs that authoritative fact to release background occupancy;
 missing idle evidence remains a straggler instead of allowing backup. The patch changes only the
