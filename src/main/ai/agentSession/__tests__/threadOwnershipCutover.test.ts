@@ -52,6 +52,7 @@ import {
   agentChatContextProvider,
   type ValidatedAgentDispatch
 } from '@main/ai/streamManager/context/AgentChatContextProvider'
+import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
 import type { UniqueModelId } from '@shared/data/types/model'
 
 function releaseBaselineFolder(into: string, baselineTag: string): string {
@@ -1150,8 +1151,10 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
 
     const assertSessionEditable = vi.fn()
     const closeSessionForArchive = vi.fn().mockResolvedValue(undefined)
+    const deleteShared = vi.fn()
     vi.spyOn(application, 'isReady').mockReturnValue(true)
     MockApplicationUtils.setService('AiStreamManager', { isWriteQuiesced: false })
+    MockApplicationUtils.setService('CacheService', { deleteShared })
     MockApplicationUtils.setService('AgentSessionRuntimeService', {
       assertSessionEditable,
       closeSessionForArchive
@@ -1188,16 +1191,17 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       message: { id: pendingTurn.id, role: 'assistant', status: 'success', data: { parts: [] } }
     })
 
-    // 3. Cross-runtime switch closes live connection without touching DB context.
+    // 3. Cross-runtime switch keeps live connection warm without closing it and clears slash commands cache.
     await lifecycle.reassignSession(sessionId, { agentId: 'ag-loc-codex' })
-    expect(closeSessionForArchive).toHaveBeenCalledTimes(1)
-    expect(closeSessionForArchive).toHaveBeenLastCalledWith(sessionId)
+    expect(closeSessionForArchive).not.toHaveBeenCalled()
+    expect(deleteShared).toHaveBeenCalledWith(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId))
     expect(sessions.getById(sessionId).agentId).toBe('ag-loc-codex')
     expect(contexts.context(hClaude.id).status).toBe('active')
 
-    // 4. Same-type agent switch (local Codex agent -> local Cursor agent) also closes live connection.
+    // 4. Same-type agent switch (local Codex agent -> local Cursor agent) also preserves warm connection and clears cache.
     await lifecycle.reassignSession(sessionId, { agentId: 'ag-loc-cursor' })
-    expect(closeSessionForArchive).toHaveBeenCalledTimes(2)
+    expect(closeSessionForArchive).not.toHaveBeenCalled()
+    expect(deleteShared).toHaveBeenCalledTimes(2)
     expect(sessions.getById(sessionId).agentId).toBe('ag-loc-cursor')
     expect(contexts.context(hClaude.id).status).toBe('active')
   })

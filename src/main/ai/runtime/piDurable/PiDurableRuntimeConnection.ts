@@ -550,7 +550,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       if (!handle || !send) throw new Error('Pi Durable input operation is unavailable')
       if (input.context?.length)
         await handle.durable.initializeContext(
-          buildAgentUserContent({ ...input.message, data: { parts: input.context } })
+          buildAgentUserContent({ ...input.message, data: { parts: input.context } }),
+          `cherry.context-sync:${input.message.id}`
         )
       const draft = prepareNativeSubmission(this.input.sessionId, input.message.id, this.context!.id, {
         text,

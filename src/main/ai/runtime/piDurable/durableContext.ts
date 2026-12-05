@@ -7,9 +7,8 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import {
-  asProductMessageId,
+  planSessionTransitionTx,
   resolveBranchOwnershipTx,
-  resolveExecutionTransition,
   resolvePreTurnBranchHeadTx
 } from '@main/ai/agentSession/threadOwnership'
 
@@ -60,15 +59,30 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
         return existing
       }
     }
-    const plan = resolveExecutionTransition({
-      target: { kind: 'pi-durable', agentId: '', agentUpdatedAt: '' },
-      branchContext: existing?.id === missingContextId ? undefined : resolution.branchContext,
-      branchHead: asProductMessageId(branchHead),
-      hasVisibleHistory: resolution.hasVisibleHistory
-    })
+    let transition = planSessionTransitionTx(
+      tx,
+      sessionId,
+      { kind: 'pi-durable', agentId: '', agentUpdatedAt: '' },
+      branchHead
+    )
+    if (
+      (transition.plan.kind === 'reuse' || transition.plan.kind === 'resume_with_delta') &&
+      transition.plan.context.id === missingContextId
+    ) {
+      detached = contexts.detachBranchTx(tx, missingContextId)
+      transition = planSessionTransitionTx(
+        tx,
+        sessionId,
+        { kind: 'pi-durable', agentId: '', agentUpdatedAt: '' },
+        branchHead
+      )
+    }
+    if (transition.plan.kind === 'reuse' || transition.plan.kind === 'resume_with_delta') {
+      return contexts.contextTx(tx, transition.plan.context.id)
+    }
     const cutoff =
-      plan.kind === 'create_fresh' && plan.handoffCutoffMessageId
-        ? plan.handoffCutoffMessageId
+      transition.plan.kind === 'create_fresh' && transition.plan.handoffCutoffMessageId
+        ? transition.plan.handoffCutoffMessageId
         : resolution.hasVisibleHistory
           ? branchHead
           : null

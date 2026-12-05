@@ -9,11 +9,24 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import {
-  asProductMessageId,
+  planSessionTransition,
+  planSessionTransitionTx,
   resolveBranchOwnershipTx,
-  resolveExecutionTransition,
   resolvePreTurnBranchHeadTx
 } from '@main/ai/agentSession/threadOwnership'
+
+export function resolveClaudeResumeToken(
+  sessionId: string,
+  configDir: string,
+  branchHead?: string
+): string | undefined {
+  const { plan } = planSessionTransition(
+    sessionId,
+    { kind: 'claude-code', agentId: '', agentUpdatedAt: '', claudeConfigDir: configDir || null },
+    branchHead
+  )
+  return plan.kind === 'reuse' || plan.kind === 'resume_with_delta' ? plan.context.nativeThreadId : undefined
+}
 
 export function prepareClaudeBranch(
   sessionId: string,
@@ -40,22 +53,28 @@ export function prepareClaudeBranch(
         return existing
       }
     }
-    const plan = resolveExecutionTransition({
-      target: {
+    const transition = planSessionTransitionTx(
+      tx,
+      sessionId,
+      {
         kind: 'claude-code',
         agentId: '',
         agentUpdatedAt: '',
         claudeConfigDir: normalizedConfigDir
       },
-      branchContext: resolution.branchContext,
-      branchHead: asProductMessageId(anchor),
-      hasVisibleHistory: resolution.hasVisibleHistory
-    })
+      anchor
+    )
+    if (transition.plan.kind === 'reuse' || transition.plan.kind === 'resume_with_delta') {
+      const matched = contexts.contextTx(tx, transition.plan.context.id)
+      if (opening || !nativeId || matched.nativeThreadId === nativeId) {
+        return matched
+      }
+    }
     const cutoff =
-      plan.kind === 'create_fresh' &&
-      plan.handoffCutoffMessageId &&
+      transition.plan.kind === 'create_fresh' &&
+      transition.plan.handoffCutoffMessageId &&
       (Boolean(resolution.branchContext) || !nativeId || opening)
-        ? plan.handoffCutoffMessageId
+        ? transition.plan.handoffCutoffMessageId
         : opening && !nativeId && resolution.hasVisibleHistory
           ? anchor
           : null

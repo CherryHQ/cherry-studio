@@ -492,7 +492,7 @@ describe('AgentChannelService', () => {
       })
 
       expect(agentChannelService.getActiveSessionId(channel.id, 'dm-alice')).toBe(second.id)
-      expect(agentChannelService.findBySessionId(first.id)?.id).toBe(channel.id)
+      expect(agentChannelService.findBySessionId(first.id)).toBeNull()
       expect(agentChannelService.findBySessionId(second.id)?.id).toBe(channel.id)
       const rows = dbh.db
         .select()
