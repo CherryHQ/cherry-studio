@@ -187,7 +187,7 @@ describe('Agent import publication', () => {
     expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(1)
     expect(dbh.db.select().from(agentSessionMessageTable).all()).toHaveLength(4)
   })
-  it('rejects conflicting attachment IDs before publishing any session', async () => {
+  it('isolates a conflicting attachment conversation and still publishes the rest', async () => {
     const source = conversation()
     const attachment = {
       id: 'shared',
@@ -207,8 +207,10 @@ describe('Agent import publication', () => {
       3,
       source
     )
-    await expect(service.prepare(file)).rejects.toThrow('Conflicting DeepSeek attachment ID')
-    expect(dbh.db.select().from(agentTable).all()).toEqual([])
+    const preview = await service.prepare(file)
+    expect(preview).toMatchObject({ conversations: 1, status: 'ready' })
+    service.start(preview.id)
+    expect(await settle(service)).toMatchObject({ status: 'failed', imported: 0, failed: 1 })
     expect(dbh.db.select().from(agentSessionTable).all()).toEqual([])
     expect(dbh.db.select().from(agentSessionMessageTable).all()).toEqual([])
     expect(dbh.db.select().from(agentSessionContextTable).all()).toEqual([])
@@ -217,7 +219,7 @@ describe('Agent import publication', () => {
     'keeps consecutive users before the answer across pages when its timestamp is %s',
     async (answerTime) => {
       const source = conversation()
-      source.current_message_id = 3
+      source.current_message_id = '3'
       source.messages = [message(1, null, 'USER', 'u1'), message(2, 1, 'USER', 'u2'), message(3, 2, 'ASSISTANT', 'a1')]
       source.messages[2].inserted_at = answerTime
       const service = new AgentImportService()
@@ -396,6 +398,28 @@ describe('Agent import publication', () => {
     const reopened = new AgentImportService()
     reopened.start(preview.id)
     expect(await settle(reopened)).toMatchObject({ status: 'completed', skipped: 1 })
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(1)
+  })
+  it('completes with partial results when one conversation is malformed', async () => {
+    const { archiveFixtureMulti, conversation } = await import('./fixtures')
+    const valid = conversation()
+    valid.id = 'valid'
+    const broken = conversation()
+    broken.id = 'broken'
+    // Missing parent aborts only this conversation, not the whole archive.
+    broken.messages = [{ ...broken.messages[1], parent_id: 'missing-parent' }]
+    const service = new AgentImportService()
+    const preview = await service.prepare(await archiveFixtureMulti([valid, broken]))
+    expect(preview).toMatchObject({ conversations: 2, status: 'ready' })
+    service.start(preview.id)
+    const result = await settle(service)
+    expect(result).toMatchObject({ status: 'completed', imported: 1, failed: 1, remaining: 0 })
+    expect(result.error).toContain('broken')
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(1)
+    expect(result.sessionIds).toHaveLength(1)
+    // Retry reuses the published receipt and reports the same partial completion.
+    service.start(preview.id)
+    expect(await settle(service)).toMatchObject({ status: 'completed', skipped: 1, failed: 1, remaining: 0 })
     expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(1)
   })
 })

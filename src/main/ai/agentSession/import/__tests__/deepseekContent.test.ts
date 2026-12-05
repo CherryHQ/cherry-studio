@@ -160,3 +160,24 @@ it('stores an independent image and keeps reasoning, missing files, and searches
     expect.arrayContaining([expect.objectContaining({ type: 'reasoning', text: 'Historical thought' })])
   )
 })
+
+it('keeps malformed and unknown fragments inert without completed tool records', async () => {
+  const source = message(2, 1, 'ASSISTANT', 'Answer with bad fragments')
+  source.fragments.push(
+    { type: 'UNKNOWN', originalType: 'FILE', files: [null] },
+    { type: 'UNKNOWN', originalType: 'TOOL_SEARCH', queries: ['q'], results: ['bad'] },
+    { type: 'PATTERN', stage: 'agent-run' }
+  )
+  const result = await deepseekContent(
+    source,
+    async () => {
+      throw new Error('Inert fragments must not read the archive')
+    },
+    {},
+    () => {
+      throw new Error('Inert fragments must not create managed files')
+    }
+  )
+  expect(result.parts).toEqual([{ type: 'text', text: 'Answer with bad fragments' }])
+  expect(result.parts.filter((part) => part.type === 'dynamic-tool')).toEqual([])
+})
