@@ -284,6 +284,7 @@ patchedDependencies:
   docx-preview@0.3.7: 2a780ab6775f1223fd4fb6f344769f949bdf72d851058935b3f34e59b25cfabb
   electron-updater@6.7.0: 53f7dc3250a3610f90f538a7daa71d2eea5b5efef44e0eb22deb0921a40df522
   emoji-picker-react@4.19.1: ba04440e6cf4cbf02fe55453d84c4fcf318bc83f6481fc7e5e5b3d5e29af3649
+  epub@2.1.1: 538be7d53aec9e9e8ac3edf0d4daebd52f8e48df341199ecd9d84c698e4ae2a1
   file-stream-rotator@0.6.1: 40d59705d29163ef409027f9558e88101f422adb4fa6c6d991e5d8dd1bdc8b1a
   motion-dom@12.42.0: 5c9bfe486d8d0472ab803d31133ec3a7e34aa8cadde01fdd9923e2dbbc170014
   ollama-ai-provider-v2@3.3.1: cdb5584635d0af18825b289f32f904dd939cca73d2a799115ee5737e651e1ff2
@@ -1206,7 +1207,7 @@ importers:
         version: 0.2.1
       epub:
         specifier: 2.1.1
-        version: 2.1.1
+        version: 2.1.1(patch_hash=538be7d53aec9e9e8ac3edf0d4daebd52f8e48df341199ecd9d84c698e4ae2a1)
       es-toolkit:
         specifier: ^1.49.0
         version: 1.49.0
@@ -26779,7 +26780,7 @@ snapshots:
 
   env-paths@3.0.0: {}
 
-  epub@2.1.1:
+  epub@2.1.1(patch_hash=538be7d53aec9e9e8ac3edf0d4daebd52f8e48df341199ecd9d84c698e4ae2a1):
     dependencies:
       fast-xml-parser: 5.12.1
       jszip: 3.10.1
