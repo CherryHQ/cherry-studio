@@ -48,7 +48,7 @@ function MainContentReady(): null {
     const logo = document.getElementById('spinner')
     if (logo) {
       logo.remove()
-      // eslint-disable-next-line no-restricted-syntax -- Paired with the startup timer in index.html.
+      // oxlint-disable-next-line repository/no-restricted-syntax -- Paired with the startup timer in index.html.
       console.timeEnd('init')
     }
     void ipcApi.request('window.main.report_startup_state', 'mounted')

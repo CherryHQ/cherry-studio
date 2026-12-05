@@ -18,6 +18,7 @@ Run `pnpm install` first. Read `package.json` for script definitions and the [de
 - Use `pnpm check --plan` to inspect affected checks. Pass `--base <verified-ref>` for a stacked branch. The planner can select whole projects or the full gate. Choose focused local checks after reading the plan.
 - For local PR work, pass explicit test files to the affected project wrappers, such as `pnpm test:main <file>` or `pnpm test:renderer <file>`, or use `pnpm exec vitest run <file>`. Cover affected consumers as well as edited files. If the scope is uncertain or relevant tests are missing, report the gap and let CI cover the broader scope.
 - Keep lint and formatting scoped to changed files. Format with `pnpm exec oxfmt --write <files>`. For docs-only changes, use `pnpm docs:check` and changed-file formatting as the local gate. Leave full local test and validation gates to explicit user requests.
+- Run `pnpm lint` for a read-only check or `pnpm lint:fix` to apply Oxlint fixes. The CI lint gate blocks on Oxlint warnings and errors, then checks for filename case collisions.
 - Keep the project and file filters when adding `--since-last-run`. Use an ordinary filtered run for final verification. Report the commands and results in the PR.
 - Assert observable contracts with real inputs, including relevant failures and edge cases. Add tests only when you can name the regression they catch. Remove tests that only pin implementation details within test files you already edit.
 

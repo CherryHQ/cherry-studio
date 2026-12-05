@@ -148,10 +148,10 @@ Utility processes are Node contexts with Electron's `net` module available, so `
 
 ## Lint boundary
 
-Child code is bundled for a process with no lifecycle container, no logger, and no database. `eslint.config.mjs` fences four globs — `core/utilityProcess/protocol/**`, `core/utilityProcess/runtime/**`, `src/main/**/utilityEntries/**`, and the smoke harness entries — with an `import-x/no-restricted-paths` zone resolved against `tsconfig.node.json`: `@application`, `@logger`, `@data/*`, and any relative path into `core/application`, `core/lifecycle`, `core/logger`, `core/paths`, `data`, `ipc`, or the host half of this module (`host/**`, `UtilityProcessManager`) are judged by where they resolve, not by how they are spelled.
+Child code is bundled for a process with no lifecycle container, no logger, and no database. The repository Oxlint config applies `repository/import-x-no-restricted-paths` to `core/utilityProcess/protocol/**`, `core/utilityProcess/runtime/**`, `src/main/**/utilityEntries/**`, and the smoke harness entries. It uses `tsconfig.node.json` to resolve `@application`, `@logger`, `@data/*`, and relative paths into `core/application`, `core/lifecycle`, `core/logger`, `core/paths`, `data`, `ipc`, or the host side of this module (`host/**`, `UtilityProcessManager`).
 
-That rule only sees direct imports. The transitive case — an innocent helper that pulls in `@logger` three modules down — is caught at build time by `scripts/utilityProcessEntryGuard.ts`, installed by both the production entries build and the smoke harness. To check a boundary by hand:
+The rule checks direct imports. Both the production entries build and the smoke harness use `scripts/utilityProcessEntryGuard.ts` to check transitive imports. Run Oxlint against the source file to check its direct imports.
 
 ```bash
-pnpm exec eslint --stdin --stdin-filename src/main/core/utilityProcess/runtime/probe.ts < probe.ts
+pnpm exec oxlint src/main/core/utilityProcess/runtime/probe.ts
 ```

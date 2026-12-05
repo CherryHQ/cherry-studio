@@ -551,6 +551,24 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
   )
 }
 
+const toolDescriptionKeys = new Map([
+  ['babeldoc-stream', 'settings.dependencies.tools.babeldoc-stream'],
+  ['bun', 'settings.dependencies.tools.bun'],
+  ['claude', 'settings.dependencies.tools.claude'],
+  ['codex', 'settings.dependencies.tools.codex'],
+  ['fd', 'settings.dependencies.tools.fd'],
+  ['gh', 'settings.dependencies.tools.gh'],
+  ['hermes', 'settings.dependencies.tools.hermes'],
+  ['lark-cli', 'settings.dependencies.tools.lark-cli'],
+  ['ntn', 'settings.dependencies.tools.ntn'],
+  ['openclaw', 'settings.dependencies.tools.openclaw'],
+  ['opencode', 'settings.dependencies.tools.opencode'],
+  ['pi', 'settings.dependencies.tools.pi'],
+  ['rg', 'settings.dependencies.tools.rg'],
+  ['rtk', 'settings.dependencies.tools.rtk'],
+  ['uv', 'settings.dependencies.tools.uv']
+])
+
 const BinaryToolPresetCard: FC<{
   tool: BinaryToolPreset
   source: ToolSource
@@ -581,7 +599,8 @@ const BinaryToolPresetCard: FC<{
   onRemove
 }) => {
   const { t } = useTranslation()
-  const description = t(`settings.dependencies.tools.${tool.name}`)
+  const descriptionKey = toolDescriptionKeys.get(tool.name)
+  const description = descriptionKey ? t(descriptionKey) : `settings.dependencies.tools.${tool.name}`
   const present = source !== 'none'
   const isBundled = source === 'bundled'
   const isSystem = source === 'system'

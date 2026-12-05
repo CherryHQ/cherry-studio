@@ -499,7 +499,7 @@ Naming a new DIRECTORY
 
 ## 8. Lint Enforcement
 
-The `naming/path-case` rule (inline plugin in `eslint.config.mjs`, modeled on the barrel rules of §6.4) enforces the **casing** of directory segments and file stems, per zone, at `error` in `pnpm lint` / `test:lint` / `ci:basic-check`. It scopes to `src/**` and `packages/ui/**`.
+The `repository/naming-path-case` rule in `scripts/lint/repository-rules.mjs` enforces the **casing** of directory segments and file stems, per zone, at `error` in `pnpm lint` / `test:lint` / `ci:basic-check`. It scopes to `src/**` and `packages/ui/**`.
 
 ### 8.1 Enforced
 

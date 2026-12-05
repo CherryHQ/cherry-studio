@@ -1,4 +1,4 @@
-/* eslint-disable no-restricted-syntax */
+/* oxlint-disable repository/no-restricted-syntax */
 import os from 'os'
 import path from 'path'
 import { isMainThread } from 'worker_threads'
