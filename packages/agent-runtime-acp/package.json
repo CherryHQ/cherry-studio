@@ -20,7 +20,7 @@
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/agent-runtime-acp/tsconfig.json"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "2.4.0",
+    "@agentclientprotocol/sdk": "2.12.1",
     "@cherrystudio/agent-runtime": "workspace:*",
     "yaml": "^2.8.1",
     "zod": "4.6.6"
