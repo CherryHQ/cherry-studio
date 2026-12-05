@@ -27,6 +27,7 @@ import {
   type ModelSelectorFilter
 } from '@renderer/components/ModelSelector'
 import { AgentLanguageField } from '@renderer/components/resourceCatalog/dialogs/components/AgentLanguageField'
+import Selector from '@renderer/components/Selector'
 import {
   SettingDescription,
   SettingDivider,
@@ -102,7 +103,7 @@ const GeneralSettings: FC = () => {
   const [launchOnBoot, setLaunchOnBoot] = usePreference('app.launch_on_boot')
   const [trayPreferences, setTrayPreferences] = useMultiplePreferences(TRAY_PREFERENCE_KEYS)
   const { enabled: tray, onClose: trayOnClose, onLaunch: launchToTray } = trayPreferences
-  const [preventSleepWhenBusy, setPreventSleepWhenBusy] = usePreference('app.power.prevent_sleep_when_busy')
+  const [preventSleepMode, setPreventSleepMode] = usePreference('app.power.prevent_sleep_mode')
   const [allowPrivateNetworkFetch, setAllowPrivateNetworkFetch] = usePreference('app.fetch.allow_private_network')
   const [commitAttribution, setCommitAttribution] = usePreference('agent.commit_attribution.enabled')
   const [storeProxyMode, setProxyMode] = usePreference('app.proxy.mode')
@@ -180,6 +181,15 @@ const GeneralSettings: FC = () => {
     { value: 'system', label: t('settings.proxy.mode.system') },
     { value: 'custom', label: t('settings.proxy.mode.custom') },
     { value: 'none', label: t('settings.proxy.mode.none') }
+  ]
+
+  const preventSleepOptions: {
+    value: typeof preventSleepMode
+    label: string
+  }[] = [
+    { value: 'off', label: t('settings.power.prevent_sleep.off') },
+    { value: 'tasks', label: t('settings.power.prevent_sleep.tasks') },
+    { value: 'always', label: t('settings.power.prevent_sleep.always') }
   ]
 
   const updateTray = (isShowTray: boolean) => {
@@ -539,10 +549,18 @@ const GeneralSettings: FC = () => {
           <SettingRowTitle>{t('settings.hardware_acceleration.title')}</SettingRowTitle>
           <Switch checked={disableHardwareAcceleration} onCheckedChange={handleHardwareAccelerationChange} />
         </SettingRow>
+      </SettingGroup>
+
+      <SettingGroup theme={theme}>
+        <SettingTitle>{t('settings.general.sections.power')}</SettingTitle>
         <SettingDivider />
-        <SettingRow id="setting-general-prevent-sleep-when-busy" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.power.prevent_sleep_when_busy')}</SettingRowTitle>
-          <Switch checked={preventSleepWhenBusy} onCheckedChange={(checked) => void setPreventSleepWhenBusy(checked)} />
+        <SettingRow id="setting-general-prevent-sleep" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.power.prevent_sleep.title')}</SettingRowTitle>
+          <Selector
+            value={preventSleepMode}
+            onChange={(mode) => void setPreventSleepMode(mode)}
+            options={preventSleepOptions}
+          />
         </SettingRow>
       </SettingGroup>
       <ContextManagementSettings />

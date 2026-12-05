@@ -69,6 +69,33 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: ipcRequestMock }
 }))
 
+vi.mock('@renderer/components/Selector', () => ({
+  default: ({
+    value,
+    onChange,
+    options
+  }: {
+    value: string | null
+    onChange: (value: string) => void
+    options: Array<{ value: string; label: string }>
+  }) => (
+    <select
+      aria-label={
+        options.some((option) => option.value === 'custom')
+          ? 'settings.proxy.mode.title'
+          : 'settings.power.prevent_sleep.title'
+      }
+      value={value ?? ''}
+      onChange={(event) => onChange(event.target.value)}>
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  )
+}))
+
 vi.mock('@renderer/components/ModelSelector', async () => {
   const selection = await import('@renderer/components/ModelSelector/selection')
   return {
