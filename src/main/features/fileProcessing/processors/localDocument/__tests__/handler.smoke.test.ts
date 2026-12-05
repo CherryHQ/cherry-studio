@@ -5,12 +5,18 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 import { isScannedPdfError } from '@main/utils/pdfText'
-import { PRESETS_FILE_PROCESSORS } from '@shared/data/presets/fileProcessing'
+import { FileProcessorMergedSchema, PRESETS_FILE_PROCESSORS } from '@shared/data/presets/fileProcessing'
 import { FileInfoSchema } from '@shared/types/file'
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
-  return mockApplicationFactory({ LocalModelService: { isDefaultModelReady: () => true } })
+  const result = mockApplicationFactory()
+  const originalGet = result.application.get.getMockImplementation()!
+  result.application.get.mockImplementation((name: string) => {
+    if (name === 'LocalModelService') return { isDefaultModelReady: () => true }
+    return originalGet(name)
+  })
+  return result
 })
 
 import { localDocumentToMarkdownHandler } from '../documentToMarkdown/handler'
@@ -136,7 +142,9 @@ describe.skipIf(!hasNativeBinding)('anydoc scanned-PDF detection', () => {
         createdAt: 1,
         modifiedAt: 1
       })
-      const config = PRESETS_FILE_PROCESSORS.find((preset) => preset.id === 'local-document')!
+      const config = FileProcessorMergedSchema.parse(
+        PRESETS_FILE_PROCESSORS.find((preset) => preset.id === 'local-document')
+      )
       const prepared = await localDocumentToMarkdownHandler.prepare(file, config)
       if (prepared.mode !== 'background') throw new Error('Expected a background job')
 
