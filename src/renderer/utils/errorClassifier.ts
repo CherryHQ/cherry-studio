@@ -1,7 +1,12 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
-import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
+import {
+  classifyErrorCategory,
+  isBusyErrorMessage,
+  type ErrorCategory,
+  isErrorCategory
+} from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
 
@@ -291,9 +296,32 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       // Ignore non-serializable provider data.
     }
   }
+  const codeText = errorBag.code !== undefined && errorBag.code !== null ? String(errorBag.code) : ''
+
+  // Agent-session busy rejections (RequestError -32600 / turn.agent_busy) must
+  // never surface as network/stream interruptions. Detect structurally as well
+  // as textually: serialized `code` is preserved by the main-process serializer
+  // and `data` carries the native `turn.agent_busy` code.
+  const isBusyRequest =
+    errorBag.code === -32600 ||
+    errorBag.code === '-32600' ||
+    (typeof dataText === 'string' &&
+      (dataText.toLowerCase().includes('turn.agent_busy') || dataText.toLowerCase().includes('agent_busy')))
+  if (isBusyRequest) {
+    // Only claim busy when the payload actually names a busy condition or the
+    // message does; a bare -32600 from another RPC surface must not hijack diagnosis.
+    const busyText = [error.message ?? '', responseBodyText, dataText, codeText].filter(Boolean).join('\n')
+    if (
+      busyText.toLowerCase().includes('busy') ||
+      busyText.toLowerCase().includes('already in progress') ||
+      isBusyErrorMessage(busyText)
+    ) {
+      return classify('busy')
+    }
+  }
 
   const category = classifyErrorCategory({
-    text: [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n'),
+    text: [error.message ?? '', responseBodyText, dataText, codeText].filter(Boolean).join('\n'),
     status: numStatus,
     finishReason: String(errorBag.finishReason ?? '')
   })
