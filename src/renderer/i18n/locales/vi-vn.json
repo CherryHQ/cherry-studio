@@ -1727,6 +1727,7 @@
   "error.diagnosis.default_model_unavailable": "Chẩn đoán bằng AI không thể chạy với mô hình mặc định. Hãy kiểm tra mô hình trong phần Cài đặt và thử lại.",
   "error.diagnosis.deprecated": "Mô hình này đã ngừng hoạt động, vui lòng chuyển sang mô hình khác",
   "error.diagnosis.dsh": "Runtime của agent không khởi động được. Thử lại, hoặc khởi động lại ứng dụng nếu vẫn lỗi",
+  "error.diagnosis.dsh_route_conflict": "Một tuyến của DeepSeek Harness xung đột với cấu hình cục bộ. Hãy kiểm tra cài đặt DeepSeek Harness hoặc chọn mô hình trực tiếp từ nhà cung cấp.",
   "error.diagnosis.free_model_unavailable": "Chẩn đoán AI tạm thời không khả dụng",
   "error.diagnosis.go_to_settings": "Đi tới Cài đặt",
   "error.diagnosis.knowledge": "Vector hóa cơ sở tri thức thất bại",

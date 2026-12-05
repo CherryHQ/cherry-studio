@@ -1729,6 +1729,7 @@
   "error.diagnosis.default_model_unavailable": "Diagnosticul AI nu a putut fi rulat cu modelul implicit. Verificați modelul în Setări și încercați din nou.",
   "error.diagnosis.deprecated": "Acest model a fost retras, te rugăm să treci la alt model",
   "error.diagnosis.dsh": "Runtime-ul agentului nu a pornit. Reîncearcă sau repornește aplicația dacă problema persistă",
+  "error.diagnosis.dsh_route_conflict": "O rută DeepSeek Harness intră în conflict cu configurația locală. Verificați setările DeepSeek Harness sau selectați un model direct de la un furnizor.",
   "error.diagnosis.free_model_unavailable": "Diagnosticul AI este temporar indisponibil",
   "error.diagnosis.go_to_settings": "Mergi la setări",
   "error.diagnosis.knowledge": "Vectorizarea bazei de cunoștințe a eșuat",
