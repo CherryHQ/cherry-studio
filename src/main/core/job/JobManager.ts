@@ -21,6 +21,7 @@ import type { JobPayloadOf, JobType } from './jobRegistry'
 import { computeBackoff } from './runtime/backoff'
 import { computeCatchUpAction } from './runtime/catchUp'
 import { DispatchQueue } from './runtime/DispatchQueue'
+import { scheduleExecutionTimeout } from './runtime/executionTimeout'
 import { abandonLeftovers, runStartupRecovery } from './runtime/recovery'
 import {
   type EnqueueOptions,
@@ -1885,12 +1886,11 @@ export class JobManager extends BaseService {
     })
     this.inFlightExecuted.set(row.id, executed)
 
-    let timeoutHandle: ReturnType<typeof setTimeout> | undefined
+    let cancelTimeout: (() => void) | undefined
     if (row.timeoutMs && row.timeoutMs > 0) {
-      timeoutHandle = setTimeout(() => {
-        controller.abort(new JobHandlerTimeoutError())
-      }, row.timeoutMs)
-      timeoutHandle.unref?.()
+      cancelTimeout = scheduleExecutionTimeout(row.timeoutMs, () => controller.abort(new JobHandlerTimeoutError()), {
+        ref: false
+      })
     }
 
     const initialMetadata = Object.freeze(row.metadata)
@@ -1921,10 +1921,10 @@ export class JobManager extends BaseService {
       const activity = application.get('RuntimeActivityService').begin(`job:${row.type}:${row.id}`)
       try {
         const output = await handler.execute(ctx)
-        if (timeoutHandle) clearTimeout(timeoutHandle)
+        cancelTimeout?.()
         await this.finalizeJob(row.id, 'completed', output, null)
       } catch (err) {
-        if (timeoutHandle) clearTimeout(timeoutHandle)
+        cancelTimeout?.()
         // Classify via controller state, not error message — handler errors with
         // strings like "abort" or "timeout" cannot fool the classifier this way.
         const isAbort = controller.signal.aborted

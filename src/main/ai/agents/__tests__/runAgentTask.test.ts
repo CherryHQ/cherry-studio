@@ -921,7 +921,7 @@ describe('runAgentTask', () => {
   // agents-jobs-5: a non-zero `timeoutMinutes` arms a per-task timeout timer in
   // makeRunSignal. When the stream never settles, the timer must fire, abort the
   // upstream stream, and reject the handler with the timeout error.
-  it('aborts the upstream stream and rejects when the per-task timeout fires', async () => {
+  it.each([1, 36_000])('aborts the upstream stream at the configured %i-minute timeout', async (timeoutMinutes) => {
     vi.useFakeTimers()
     try {
       vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
@@ -929,16 +929,16 @@ describe('runAgentTask', () => {
       vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
       vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
 
-      const promise = runAgentTask(makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 1 } }))
-      const assertion = expect(promise).rejects.toThrow('Task timed out after 1 minute(s)')
+      const promise = runAgentTask(makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes } }))
+      const reason = `Task timed out after ${timeoutMinutes} minute(s)`
+      const assertion = expect(promise).rejects.toThrow(reason)
 
-      // Flush the awaited setup chain (getById/getAgent/createSession/startRun) and
-      // arm the timer, then advance past the 1-minute timeout so it fires. Never
-      // settle the stream — the timeout is the only thing that resolves the run.
-      await vi.advanceTimersByTimeAsync(60_000)
+      await vi.advanceTimersByTimeAsync(timeoutMinutes * 60_000 - 1)
+      expect.soft(mockAbort).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
 
       await assertion
-      expect(mockAbort).toHaveBeenCalledWith(buildAgentSessionTopicId('sess-new'), 'Task timed out after 1 minute(s)')
+      expect(mockAbort).toHaveBeenCalledWith(buildAgentSessionTopicId('sess-new'), reason)
     } finally {
       vi.useRealTimers()
     }
