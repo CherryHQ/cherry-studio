@@ -53,6 +53,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-durable-desktop-'))
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
     vi.spyOn(application, 'getPath').mockImplementation((key, file) => {
+      if (key === 'feature.agents.command_parser_assets') return getPath(key, file)
       if (key.startsWith('feature.agents.')) return path.join(root, key, file ?? '')
       if (key === 'feature.provider_registry.data') return path.resolve('packages/provider-registry/data', file ?? '')
       return getPath(key, file)
@@ -108,12 +109,12 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       hostRewrite.mockReset().mockResolvedValue(candidate)
     })
 
-    async function openDesktop(rtkInPrefix = false) {
+    async function openDesktop(rtkInPrefix = false, bashEnv = '') {
       const bin = path.join(root, 'bin')
       fs.mkdirSync(bin)
       fs.symlinkSync('/bin/ls', path.join(bin, 'ls'))
       fs.writeFileSync(path.join(root, 'listing-marker.txt'), '')
-      vi.mocked(getShellEnv).mockResolvedValueOnce({ PATH: bin, BASH_ENV: '/dev/null' })
+      vi.mocked(getShellEnv).mockResolvedValueOnce({ PATH: bin, BASH_ENV: bashEnv })
       if (rtkInPrefix) {
         const loginBin = path.join(root, 'login bin')
         fs.mkdirSync(loginBin)
@@ -174,6 +175,46 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(pathAfter).toEqual(pathBefore)
     })
 
+    it('keeps the original command when target Bash finds a non-executable rtk', async () => {
+      await openDesktop()
+      fs.writeFileSync(path.join(root, 'bin', 'rtk'), '#!/bin/bash\nexit 126\n', { mode: 0o644 })
+
+      const facts = await readPiApprovalFacts(desktop.approval, 'bash', input)
+      const selected = facts.rewrittenArgs ?? input
+
+      expect(hostRewrite).toHaveBeenCalledExactlyOnceWith(input.command)
+      expect(facts).not.toHaveProperty('rewrittenArgs')
+      expect(selected).toEqual(input)
+      expect(await runBash(selected)).toMatchObject({
+        structuredOutput: { exitCode: 0, output: expect.stringContaining('listing-marker.txt') }
+      })
+    })
+
+    it('skips discovery shell startup hooks before a Bash command is denied', async () => {
+      const hook = path.join(root, 'bash-env')
+      const marker = path.join(root, 'hook-ran.txt')
+      fs.writeFileSync(hook, ': > hook-ran.txt\n')
+      await openDesktop(true, hook)
+      const lookup = vi.spyOn(desktop.environment, 'exec')
+      const command = `${input.command} && rm -rf build`
+      hostRewrite.mockResolvedValueOnce(`${candidate} && rm -rf build`)
+
+      const facts = await readPiApprovalFacts({ ...desktop.approval, builtinRole: 'assistant' }, 'bash', { command })
+
+      expect(hostRewrite).toHaveBeenCalledExactlyOnceWith(command)
+      expect(facts).toMatchObject({
+        mandatoryBlock: expect.any(String),
+        commandPolicy: {
+          details: {
+            rules: expect.arrayContaining([expect.objectContaining({ ruleId: 'builtin-destructive-command' })])
+          }
+        }
+      })
+      expect(fs.existsSync(marker)).toBe(false)
+      expect(lookup).not.toHaveBeenCalled()
+      expect(facts).not.toHaveProperty('rewrittenArgs')
+    })
+
     it.each([input.command, 'printf "%s\\n" "$PATH" && ls -la'])(
       'keeps the rewrite when the Bash prefix makes rtk visible for %s',
       async (command) => {
@@ -231,8 +272,8 @@ describe('Pi Durable desktop tools of a user Agent', () => {
 
       expect(await readPiApprovalFacts(desktop.approval, 'bash', input)).not.toHaveProperty('rewrittenArgs')
       expect(lookup).toHaveBeenCalledExactlyOnceWith(
-        'command -v rtk',
-        { cwd: desktop.environment.cwd, env: {}, inheritEnv: true, timeout: 2 },
+        'rtk_path=$(command -v rtk) && [[ "$rtk_path" == */* && -f "$rtk_path" && -x "$rtk_path" ]]',
+        { cwd: desktop.environment.cwd, env: { BASH_ENV: '' }, inheritEnv: true, timeout: 2 },
         BACKGROUND_CONTEXT
       )
     })

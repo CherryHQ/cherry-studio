@@ -174,10 +174,13 @@ export async function prepareDurableDesktop(
           try {
             const candidate = await rtkRewrite(command)
             if (candidate === null) return null
-            const lookup = commandPrefix ? `${commandPrefix}\ncommand -v rtk` : 'command -v rtk'
+            // A startup hook can change what the approved Bash would resolve.
+            if ((env.BASH_ENV ?? process.env.BASH_ENV)?.trim()) return null
+            const probe = 'rtk_path=$(command -v rtk) && [[ "$rtk_path" == */* && -f "$rtk_path" && -x "$rtk_path" ]]'
+            const lookup = commandPrefix ? `${commandPrefix}\n${probe}` : probe
             const result = await environment.exec(
               lookup,
-              { cwd, env: {}, inheritEnv: true, timeout: 2 },
+              { cwd, env: { BASH_ENV: '' }, inheritEnv: true, timeout: 2 },
               BACKGROUND_CONTEXT
             )
             return result.ok && result.value.exitCode === 0 ? candidate : null
