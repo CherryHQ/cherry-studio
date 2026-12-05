@@ -2422,6 +2422,8 @@
   "library.config.agent.section.tools.tab.mcp": "MCP",
   "library.config.agent.section.tools.tab.skills": "스킬",
   "library.config.agent.section.tools.tab.tools": "내장 도구",
+  "library.config.basic.code_mode": "코드 모드",
+  "library.config.basic.code_mode_hint": "하나의 JavaScript 셀에서 여러 도구 호출을 연결하여 소형 로컬 모델의 컨텍스트를 절약하세요. 승인이 필요한 도구는 계속 인라인으로 실행됩니다.",
   "library.config.basic.context_compress_enabled": "자동 압축",
   "library.config.basic.context_compress_model": "압축 모델",
   "library.config.basic.context_compress_model_follow": "현재 모델 따름",

@@ -104,6 +104,7 @@ type AssistantEditFormValues = {
   streamOutput: boolean
   maxToolCalls: number
   enableMaxToolCalls: boolean
+  enableCodeMode: boolean
   customParameters: AssistantFormState['customParameters']
   enableBrowser: boolean
   mcpMode: AssistantFormState['mcpMode']
@@ -146,6 +147,7 @@ function defaultValuesForAssistant(resource: AssistantEditDialogResource): Assis
     streamOutput: form.streamOutput,
     maxToolCalls: form.maxToolCalls,
     enableMaxToolCalls: form.enableMaxToolCalls,
+    enableCodeMode: form.enableCodeMode,
     customParameters: form.customParameters.map((parameter) => ({ ...parameter })),
     enableBrowser: form.enableBrowser,
     mcpMode: form.mcpMode,
@@ -188,6 +190,7 @@ function buildAssistantFormState(baseline: AssistantFormState, values: Assistant
     streamOutput: values.streamOutput,
     maxToolCalls: values.maxToolCalls,
     enableMaxToolCalls: values.enableMaxToolCalls,
+    enableCodeMode: values.enableCodeMode,
     customParameters: values.customParameters,
     enableBrowser: values.enableBrowser,
     mcpMode: values.mcpMode,
@@ -638,6 +641,8 @@ function AssistantSettingsCards({
     maxTokens: t('library.config.basic.max_tokens'),
     stream: t('library.config.basic.stream_output'),
     maxToolCalls: t('library.config.basic.max_tool_calls'),
+    codeMode: t('library.config.basic.code_mode'),
+    codeModeHint: t('library.config.basic.code_mode_hint'),
     context: t('library.config.dialogs.edit.page.context'),
     parameters: t('library.config.basic.custom_params'),
     prompt: t('library.config.prompt.label'),
@@ -811,6 +816,14 @@ function AssistantSettingsCards({
             aria-label={labels.maxToolCalls}
             checked={values.enableMaxToolCalls}
             onCheckedChange={(checked) => set('enableMaxToolCalls', checked)}
+          />
+        </SettingsRow>
+        <SettingsRow label={labels.codeMode} hint={labels.codeModeHint}>
+          <Switch
+            size="sm"
+            aria-label={labels.codeMode}
+            checked={values.enableCodeMode}
+            onCheckedChange={(checked) => set('enableCodeMode', checked)}
           />
         </SettingsRow>
         <SettingsRow label={labels.context}>

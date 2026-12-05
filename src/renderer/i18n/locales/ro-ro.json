@@ -2425,6 +2425,8 @@
   "library.config.agent.section.tools.tab.mcp": "Server MCP",
   "library.config.agent.section.tools.tab.skills": "Abilități",
   "library.config.agent.section.tools.tab.tools": "Instrumente integrate",
+  "library.config.basic.code_mode": "Modul cod",
+  "library.config.basic.code_mode_hint": "Înlănțuiți mai multe apeluri de instrumente într-o singură celulă JavaScript pentru a economisi context pe modele locale mici. Instrumentele care necesită aprobare continuă să ruleze inline.",
   "library.config.basic.context_compress_enabled": "Comprimare automată",
   "library.config.basic.context_compress_model": "Model de compresie",
   "library.config.basic.context_compress_model_follow": "Implicit",

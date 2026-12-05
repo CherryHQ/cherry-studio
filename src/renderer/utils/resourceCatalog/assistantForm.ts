@@ -44,6 +44,7 @@ export interface AssistantFormState {
   streamOutput: boolean
   maxToolCalls: number
   enableMaxToolCalls: boolean
+  enableCodeMode: boolean
   customParameters: CustomParameter[]
   enableBrowser: boolean
   mcpMode: AssistantSettings['mcpMode']
@@ -97,6 +98,7 @@ export function initialAssistantFormState(assistant: Assistant): AssistantFormSt
     streamOutput: settings.streamOutput ?? true,
     maxToolCalls: settings.maxToolCalls ?? DEFAULT_ASSISTANT_SETTINGS.maxToolCalls,
     enableMaxToolCalls: settings.enableMaxToolCalls ?? true,
+    enableCodeMode: settings.enableCodeMode ?? false,
     customParameters: settings.customParameters ?? [],
     enableBrowser: settings.enableBrowser ?? true,
     mcpMode: mcpMode.success ? mcpMode.data : DEFAULT_ASSISTANT_SETTINGS.mcpMode,
@@ -180,6 +182,7 @@ export function diffAssistantUpdate(
     ...(baseline.streamOutput !== form.streamOutput ? { streamOutput: form.streamOutput } : {}),
     ...(baseline.maxToolCalls !== form.maxToolCalls ? { maxToolCalls: form.maxToolCalls } : {}),
     ...(baseline.enableMaxToolCalls !== form.enableMaxToolCalls ? { enableMaxToolCalls: form.enableMaxToolCalls } : {}),
+    ...(baseline.enableCodeMode !== form.enableCodeMode ? { enableCodeMode: form.enableCodeMode } : {}),
     ...(baseline.enableBrowser !== form.enableBrowser ? { enableBrowser: form.enableBrowser } : {}),
     ...(baseline.mcpMode !== form.mcpMode ? { mcpMode: form.mcpMode } : {}),
     ...(replyLanguage ? { replyLanguage } : {}),

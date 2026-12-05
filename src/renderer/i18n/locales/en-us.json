@@ -2422,6 +2422,8 @@
   "library.config.agent.section.tools.tab.mcp": "MCP",
   "library.config.agent.section.tools.tab.skills": "Skills",
   "library.config.agent.section.tools.tab.tools": "Built-in tools",
+  "library.config.basic.code_mode": "Code Mode",
+  "library.config.basic.code_mode_hint": "Chain multiple tool calls in one JavaScript cell to cut context on small local models. Approval-gated tools still run inline.",
   "library.config.basic.context_compress_enabled": "Auto-compress",
   "library.config.basic.context_compress_model": "Compression model",
   "library.config.basic.context_compress_model_follow": "Follow current model",

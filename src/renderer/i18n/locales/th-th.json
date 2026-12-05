@@ -2422,6 +2422,8 @@
   "library.config.agent.section.tools.tab.mcp": "MCP",
   "library.config.agent.section.tools.tab.skills": "สกิล",
   "library.config.agent.section.tools.tab.tools": "เครื่องมือในตัว",
+  "library.config.basic.code_mode": "โหมดโค้ด",
+  "library.config.basic.code_mode_hint": "เชื่อมการเรียกใช้เครื่องมือหลายรายการในเซลล์ JavaScript เดียวเพื่อประหยัดคอนเท็กซ์บนโมเดลภายในขนาดเล็ก เครื่องมือที่ต้องได้รับการอนุมัติจะยังคงทำงานแบบอินไลน์",
   "library.config.basic.context_compress_enabled": "บีบอัดอัตโนมัติ",
   "library.config.basic.context_compress_model": "โมเดลบีบอัด",
   "library.config.basic.context_compress_model_follow": "ติดตามโมเดลปัจจุบัน",
