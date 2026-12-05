@@ -15,6 +15,7 @@ import { providerService } from '@main/data/services/ProviderService'
 import type { Assistant } from '@shared/data/types/assistant'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
+import { clampOutputBudget } from '@shared/utils/outputBudget'
 
 import { resolveEffectiveEndpoint } from '../provider/endpoint'
 
@@ -43,6 +44,10 @@ export function boundAnthropicDefaultMaxOutputTokens(model: Model): number | und
  * Anthropic endpoint, whose API requires the field. The Anthropic default is
  * window-bounded so a window-sized catalogue ceiling does not reserve the whole
  * window (or, on OpenRouter, more credit than the balance holds).
+ *
+ * Every value is clamped to the provider-accepted range: catalog rows, custom
+ * parameters, call overrides, and stored assistant limits can all exceed the
+ * `u32` range providers deserialize into (#26372) or the model's own ceiling.
  */
 export function resolveRequestedMaxOutputTokens(
   requestMaxOutputTokens: number | undefined,
@@ -51,14 +56,45 @@ export function resolveRequestedMaxOutputTokens(
   model: Model,
   endpointType: EndpointType | undefined
 ): number | undefined {
-  if (requestMaxOutputTokens !== undefined) return requestMaxOutputTokens
-  if (typeof customMaxOutputTokens === 'number') return customMaxOutputTokens
+  if (requestMaxOutputTokens !== undefined) {
+    const clamped = clampOutputBudget(requestMaxOutputTokens, model.maxOutputTokens)
+    if (clamped !== requestMaxOutputTokens) {
+      logger.warn('clamped per-request max output tokens to the provider-accepted range', {
+        modelId: model.id,
+        requested: requestMaxOutputTokens,
+        clamped
+      })
+    }
+    return clamped
+  }
+  if (typeof customMaxOutputTokens === 'number') {
+    const clamped = clampOutputBudget(customMaxOutputTokens, model.maxOutputTokens)
+    if (clamped !== customMaxOutputTokens) {
+      logger.warn('clamped custom max output tokens to the provider-accepted range', {
+        modelId: model.id,
+        requested: customMaxOutputTokens,
+        clamped
+      })
+    }
+    return clamped
+  }
 
   const enableMaxTokens = assistant?.settings.enableMaxTokens ?? DEFAULT_ASSISTANT_SETTINGS.enableMaxTokens
-  if (enableMaxTokens) return assistant?.settings.maxTokens ?? DEFAULT_ASSISTANT_SETTINGS.maxTokens
+  if (enableMaxTokens) {
+    const requested = assistant?.settings.maxTokens ?? DEFAULT_ASSISTANT_SETTINGS.maxTokens
+    const clamped = clampOutputBudget(requested, model.maxOutputTokens)
+    if (clamped !== requested) {
+      logger.warn('clamped assistant max tokens to the provider-accepted range', {
+        modelId: model.id,
+        requested,
+        clamped
+      })
+    }
+    return clamped
+  }
 
   if (endpointType !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return undefined
-  return boundAnthropicDefaultMaxOutputTokens(model)
+  return clampOutputBudget(boundAnthropicDefaultMaxOutputTokens(model), model.maxOutputTokens)
 }
 
 /**
