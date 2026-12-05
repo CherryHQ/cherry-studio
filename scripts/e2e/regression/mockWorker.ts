@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -48,7 +49,11 @@ async function main() {
               ? body.messages.slice(-4).map(({ role, content }) => {
                   const text =
                     typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? '').join('')
-                  return { role, text: text.length > 400 ? `${text.slice(0, 400)}…` : text, chars: text.length }
+                  return {
+                    role,
+                    chars: text.length,
+                    digest: createHash('sha256').update(text).digest('hex').slice(0, 12)
+                  }
                 })
               : undefined
             if (messages) {

@@ -170,7 +170,8 @@ export async function agentRuntimeMessages(app: RegressionApp, page: Page, testI
     await send(second)
     await expect(queue).toHaveText('Queued (2)')
     if ((await queue.getAttribute('aria-expanded')) === 'false') await queue.click()
-    const row = (text: string) => view.getByText(text, { exact: true }).filter({ visible: true }).locator('..').locator('..')
+    const row = (text: string) =>
+      view.getByText(text, { exact: true }).filter({ visible: true }).locator('..').locator('..')
     await row(first).hover()
     await row(first).getByRole('button', { name: 'Edit', exact: true }).click()
     await expect(composer).toHaveText(first)
