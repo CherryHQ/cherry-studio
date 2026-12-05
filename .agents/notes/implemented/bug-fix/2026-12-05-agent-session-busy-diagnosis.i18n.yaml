@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-agent-session-busy-diagnosis.md
+2026-12-05-agent-session-busy-diagnosis.md: 451015cfc0213ef29b56d53c77773a4c7e3f8f59
+2026-12-05-agent-session-busy-diagnosis.zh.md: 9b5b767ba77039c68f2bb9579f6aa657efef55eb

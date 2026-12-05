@@ -1787,7 +1787,10 @@ export class AgentSessionRuntimeService extends BaseService {
       : this.currentTurn(entry)
     if (!completedTurn || entry.closing) return
     const reply = getAgentSessionRuntimeReply(entry.runtimeState, completedTurn)
-    if (!reply || ['suspending', 'settled', 'failed'].includes(reply.delivery.kind)) return
+    // A `failed` delivery (reply-delivery-failed) still owns a live execution and
+    // keeps `isSessionBusy` true. Terminalizing it releases the session instead
+    // of leaving it permanently busy after a stream error (#26463).
+    if (!reply || ['suspending', 'settled'].includes(reply.delivery.kind)) return
     const isRowRoll =
       entry.runtimeState.execution.kind === 'run-handoff' && entry.runtimeState.execution.source.turn === completedTurn
     this.applyRuntimeStateEvent(entry, { type: 'turn-terminal', turn: completedTurn, status })

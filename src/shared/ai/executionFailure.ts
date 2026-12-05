@@ -20,6 +20,7 @@ const reasons: Partial<Record<ErrorCategory, AiFailureReason>> = {
   network: 'network',
   proxy: 'proxy_tls',
   stream: 'stream_interrupted',
+  busy: 'internal',
   content: 'content_filter',
   server: 'provider_unavailable',
   mcp: 'mcp',
@@ -44,11 +45,23 @@ export function toExecutionFailure(
   if (stored.success && !layer) return stored.data
   const raw = typeof error.message === 'string' ? error.message : ''
   const status = typeof error.statusCode === 'number' ? error.statusCode : extractHttpStatus(raw)
+  let dataText = ''
+  try {
+    dataText =
+      error.data !== undefined && error.data !== null
+        ? typeof error.data === 'string'
+          ? error.data
+          : JSON.stringify(error.data)
+        : ''
+  } catch {
+    dataText = ''
+  }
+  const codeText = error.code !== undefined && error.code !== null ? String(error.code) : ''
   const category = isErrorCategory(error.providerErrorCategory)
     ? error.providerErrorCategory
     : isErrorCategory(error.claudeCodeExitCategory)
       ? error.claudeCodeExitCategory
-      : classifyErrorCategory({ text: raw, status })
+      : classifyErrorCategory({ text: [raw, codeText, dataText].filter(Boolean).join('\n'), status })
   const message =
     safeText(
       getSafeProviderErrorMessage({

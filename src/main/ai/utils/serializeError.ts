@@ -56,6 +56,7 @@ export function serializeError(error: unknown): SerializedError {
     if ('url' in e) serialized.url = String(e.url ?? '')
     if ('requestBodyValues' in e) serialized.requestBodyValues = toSerializable(e.requestBodyValues)
     if ('statusCode' in e) serialized.statusCode = (e.statusCode as number) ?? null
+    if ('code' in e && (typeof e.code === 'number' || typeof e.code === 'string')) serialized.code = e.code
     if ('responseBody' in e) serialized.responseBody = e.responseBody != null ? String(e.responseBody) : null
     if ('isRetryable' in e) serialized.isRetryable = Boolean(e.isRetryable)
     if ('data' in e) serialized.data = toSerializable(e.data)
