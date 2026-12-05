@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { useState } from 'react'
+import userEvent from '@testing-library/user-event'
+import { Activity, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { DIALOG_UNMOUNT_DELAY_MS } from '../../../utils'
@@ -63,7 +64,7 @@ function DialogWithSelect({ onOpenChange }: { onOpenChange: (open: boolean) => v
       <DialogContent aria-describedby={undefined}>
         <DialogTitle>Configure item</DialogTitle>
         <input aria-label="Name" />
-        <Select open={selectOpen} value="alpha" onOpenChange={setSelectOpen}>
+        <Select open={selectOpen} defaultValue="alpha" onOpenChange={setSelectOpen}>
           <SelectTrigger aria-label="Mode">
             <SelectValue />
           </SelectTrigger>
@@ -520,6 +521,23 @@ describe('Dialog primitive', () => {
     expect(handleOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it('closes a select on a second trigger click without changing the selection or closing the dialog', async () => {
+    const user = userEvent.setup()
+    const handleOpenChange = vi.fn()
+    render(<DialogWithSelect onOpenChange={handleOpenChange} />)
+
+    const trigger = screen.getByRole('combobox', { name: 'Mode' })
+    await user.click(trigger)
+    expect(await screen.findByRole('option', { name: 'Beta' })).toBeInTheDocument()
+
+    await user.click(trigger)
+
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveTextContent('Alpha')
+    expect(handleOpenChange).not.toHaveBeenCalledWith(false)
+    await waitFor(() => expect(trigger).toHaveFocus())
+  })
+
   it('keeps the dialog open when dismissing an in-dialog select from another dialog field', async () => {
     const handleOpenChange = vi.fn()
 
@@ -561,5 +579,36 @@ describe('Dialog primitive', () => {
 
     expect(screen.getByRole('button', { name: '关闭' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the inner dialog interactive when an Activity-hidden tab is shown again', () => {
+    function NestedDialogs({ visible, inner }: { visible: boolean; inner: boolean }) {
+      return (
+        <Activity mode={visible ? 'visible' : 'hidden'}>
+          <Dialog open>
+            <DialogContent aria-describedby={undefined}>
+              <DialogTitle>Presets</DialogTitle>
+              {inner && (
+                <Dialog open>
+                  <DialogContent aria-describedby={undefined}>
+                    <DialogTitle>Add prompt</DialogTitle>
+                  </DialogContent>
+                </Dialog>
+              )}
+            </DialogContent>
+          </Dialog>
+        </Activity>
+      )
+    }
+
+    // The inner dialog opens after the outer one, then its tab is hidden and shown again.
+    const { rerender } = render(<NestedDialogs visible inner={false} />)
+    rerender(<NestedDialogs visible inner />)
+    expect(getDialogContent('Add prompt')).toHaveStyle({ pointerEvents: 'auto' })
+
+    rerender(<NestedDialogs visible={false} inner />)
+    rerender(<NestedDialogs visible inner />)
+
+    expect(getDialogContent('Add prompt')).toHaveStyle({ pointerEvents: 'auto' })
   })
 })

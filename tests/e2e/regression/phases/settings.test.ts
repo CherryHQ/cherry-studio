@@ -268,8 +268,9 @@ test(...caseDefinition('MP-105'), async ({ app, mainWindow }, testInfo) => {
       style: await window.api.preference.get('ui.window_style')
     }))
   const original = await readAppearance()
-  const color = original.color.toUpperCase() === '#3B82F6' ? '#8B5CF6' : '#3B82F6'
-  const rgb = color === '#3B82F6' ? 'rgb(59, 130, 246)' : 'rgb(139, 92, 246)'
+  // #26278 replaced the primary-color presets; pick two distinct swatches from the current palette.
+  const color = original.color.toUpperCase() === '#3B66B8' ? '#525CC4' : '#3B66B8'
+  const rgb = color === '#3B66B8' ? 'rgb(59, 102, 184)' : 'rgb(82, 92, 196)'
   const finalTransparent = original.style !== 'transparent'
   const themeButton = (name: string) =>
     page.locator('#setting-appearance-theme-mode').getByRole('button', { name, exact: true })
@@ -961,7 +962,7 @@ test(...caseDefinition('MP-109'), async ({ app, mainWindow: page }, testInfo) =>
     create: await window.api.preference.get('shortcut.topic.create'),
     search: await window.api.preference.get('shortcut.app.search')
   }))
-  const custom = { binding: ['CommandOrControl', 'Shift', 'Y'], enabled: true }
+  const custom = { binding: ['CommandOrControl', 'Shift', 'J'], enabled: true }
   const defaults = { binding: ['CommandOrControl', 'N'], enabled: true }
   const assistantName = app.resourceName('Shortcut assistant')
   const topicName = app.resourceName('Shortcut starting topic')
@@ -979,7 +980,7 @@ test(...caseDefinition('MP-109'), async ({ app, mainWindow: page }, testInfo) =>
   const openShortcut = async () => {
     await openSettingsSection(page, 'Keyboard Shortcuts')
     const settings = page.locator('[data-ui~="settings.view"]:visible')
-    await settings.getByRole('button', { name: 'Search', exact: true }).click()
+    // #26278 replaced the Search button with a persistent search input.
     await settings.getByPlaceholder('Search shortcuts...').fill('New Conversation')
     await expect(row).toBeVisible()
     await expect(settings.locator('[id^="setting-shortcut-"]')).toHaveCount(1)
@@ -1031,9 +1032,9 @@ test(...caseDefinition('MP-109'), async ({ app, mainWindow: page }, testInfo) =>
     await showStartingTopic()
     await openShortcut()
     await row.locator('kbd').first().locator('..').click()
-    await row.getByRole('button', { name: 'Press Shortcut', exact: true }).press(`${primary}+Shift+Y`)
+    await row.getByRole('button', { name: 'Press Shortcut', exact: true }).press(`${primary}+Shift+J`)
     await expect.poll(readShortcut).toEqual(custom)
-    await expect(row.locator('kbd').last()).toHaveText('Y')
+    await expect(row.locator('kbd').last()).toHaveText('J')
     await screenshot('MP-109 custom shortcut saved')
 
     const chat = await showStartingTopic()
@@ -1073,7 +1074,7 @@ test(...caseDefinition('MP-109'), async ({ app, mainWindow: page }, testInfo) =>
       await input.press('Enter')
       await expect(topic).toContainText(app.resourceName(name))
     }
-    let createdId = await createWithShortcut(`${primary}+Shift+Y`)
+    let createdId = await createWithShortcut(`${primary}+Shift+J`)
     await expect(chat.getByRole('heading', { name: 'What should we talk about today?', exact: true })).toBeVisible()
     await screenshot('MP-109 custom shortcut creates conversation immediately')
     await nameCreatedTopic(createdId, 'Custom shortcut conversation')
@@ -1085,7 +1086,7 @@ test(...caseDefinition('MP-109'), async ({ app, mainWindow: page }, testInfo) =>
     await screenshot('MP-109 occupied shortcut rejected')
     expect(await readShortcut()).toEqual(custom)
     await page.keyboard.press('Escape')
-    await expect(row.locator('kbd').last()).toHaveText('Y')
+    await expect(row.locator('kbd').last()).toHaveText('J')
 
     await row.locator('.shortcut-undo-icon').click()
     await expect.poll(readShortcut).toEqual(defaults)

@@ -11,6 +11,9 @@ import {
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { AgentSessionMessageTreeSeeder } from '@data/db/seeding/seeders/AgentSessionMessageTreeSeeder'
 import { agentSessionMessageService as service } from '@data/services/AgentSessionMessageService'
+import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode'
+import { LocalInvariantError } from '@main/utils/LocalInvariantError'
+import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
 
 // Catch lost branches, orphaned descendants, and output retargeted by a later UI selection.
 describe('Agent message tree', () => {
@@ -162,10 +165,10 @@ describe('Agent message tree', () => {
     service.selectBranch(sessionId, original.id)
     const target = {
       messageId: original.id,
-      version: service.readEditSnapshotTx(dbh.db, sessionId, original.id).version
+      plan: service.readEditSnapshotTx(dbh.db, sessionId, original.id).plan
     }
     const replacement = dbh.db.transaction((tx) => {
-      service.replaceEditBranchTx(tx, sessionId, target)
+      service.replaceEditBranchTx(tx, sessionId, target.plan)
       return service.saveMessagesTx(tx, {
         sessionId,
         messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Replacement' }] } }]
@@ -177,6 +180,16 @@ describe('Agent message tree', () => {
     expect(service.listSessionMessages(sessionId).items[0].siblings).toEqual([sibling.id, replacement.id])
     service.selectBranch(sessionId, sibling.id)
     expect(visibleIds()).toEqual([prefix.id, sibling.id])
+  })
+
+  it('rejects a captured edit plan after history changes without deleting any rows', () => {
+    const original = append('Original')
+    const plan = service.readEditSnapshotTx(dbh.db, sessionId, original.id).plan
+    const later = append('Later')
+    expect(() => dbh.db.transaction((tx) => service.replaceEditBranchTx(tx, sessionId, plan))).toThrow(
+      'history_changed'
+    )
+    expect(visibleIds()).toEqual([original.id, later.id])
   })
 
   it('rejects an edit while an outgoing delivery still needs its original reply anchor', () => {
@@ -393,5 +406,75 @@ describe('Agent message tree', () => {
     new AgentSessionMessageTreeSeeder().run(dbh.db)
     expect(dbh.db.select().from(messages).all()).toEqual(rows)
     expect(dbh.db.select().from(sessions).where(eq(sessions.id, sessionId)).get()).toEqual(session)
+  })
+
+  it('names the session, message, and duplicate partId as a local error when part IDs collide', () => {
+    const messageId = crypto.randomUUID()
+    const duplicatePartId = 'dup-part-id'
+    let caught: unknown
+    try {
+      service.saveMessage({
+        sessionId,
+        partIds: [duplicatePartId, duplicatePartId],
+        message: {
+          id: messageId,
+          role: 'assistant',
+          status: 'success',
+          data: {
+            parts: [
+              { type: 'text', text: 'first' },
+              { type: 'text', text: 'second' }
+            ]
+          }
+        }
+      })
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(LocalInvariantError)
+    const err = caught as LocalInvariantError
+    expect(err.message).toContain('Message part IDs must be unique')
+    expect(err.message).toContain(sessionId)
+    expect(err.message).toContain(messageId)
+    expect(err.message).toContain(duplicatePartId)
+    expect(err.errorSource).toBe('local')
+  })
+
+  it('does not duplicate a stored data part ID when replaceMessageParts updates that part ID in place', () => {
+    const context = prepareClaudeBranch(sessionId, '/work')
+    const partId = asMessagePartId(crypto.randomUUID())
+    const saved = service.saveMessage({
+      sessionId,
+      partIds: [partId],
+      message: {
+        role: 'assistant',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'data-error',
+              id: 'old-id',
+              data: { name: 'Error', message: 'old', stack: null }
+            }
+          ]
+        }
+      }
+    })
+    const updated = service.replaceMessageParts(
+      sessionId,
+      saved.id,
+      MessagePartBody.fromEntries([
+        [
+          partId,
+          {
+            payload: { type: 'data-error', id: 'new-id', data: { name: 'Error', message: 'new', stack: null } },
+            pos: null
+          }
+        ]
+      ]),
+      { contextId: context.id, root: { version: 3, sources: {}, removed: [] } }
+    )
+    expect(updated.data.parts).toHaveLength(1)
+    expect(service.getSessionMessage(sessionId, saved.id, { deferToolOutputs: true }).partIds).toEqual([partId])
   })
 })

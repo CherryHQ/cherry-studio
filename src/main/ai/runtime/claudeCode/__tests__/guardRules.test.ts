@@ -79,6 +79,94 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
     }
   )
 
+  describe('shell-plan', () => {
+    it.each([
+      ['Bash', "printf 'x' | tee ./new-file.txt"],
+      ['Bash', "cat << 'EOF' >> ./notes.txt\nhello\nEOF"],
+      ['Bash', 'echo x > /outside/new.txt'],
+      ['Bash', 'cp a.txt b.txt'],
+      ['Bash', 'rm ./old.txt'],
+      ['Bash', 'mkdir ./sub && touch ./sub/a'],
+      ['Bash', 'sed -i s/a/b/ file.txt'],
+      ['Bash', 'sed "s/.*/touch evil/e" file.txt'],
+      ['Bash', "sed -n -e '1,5p' -e 's/.*/touch evil/e' file.txt"],
+      ['Bash', 'sed "1w /tmp/out.txt" file.txt'],
+      ['Bash', 'sort -o sorted.txt input.txt'],
+      ['Bash', 'sort /O result.txt input.txt'],
+      ['Bash', 'uniq input.txt result.txt'],
+      ['Bash', "sed -ne '2p' -e '1p' input.txt"],
+      ['Bash', './bin/cat README.md'],
+      ['Bash', './bin/rtk ls'],
+      ['Bash', 'rtk ./bin/ls'],
+      ['Bash', 'time -o timing.txt ls'],
+      ['Bash', 'date --set tomorrow'],
+      ['PowerShell', '$count = 1; Get-Location'],
+      ['Bash', 'git checkout -b temp'],
+      ['Bash', 'git branch temp'],
+      ['Bash', 'git branch -D temp'],
+      ['Bash', 'GIT_EXTERNAL_DIFF="sh -c touch" git diff'],
+      ['Bash', 'git grep -Osh foo'],
+      ['Bash', 'git grep -iOsh foo'],
+      ['Bash', 'git grep --open-files-in-pager=sh foo'],
+      ['Bash', 'git grep --op=sh foo'],
+      ['Bash', 'rg --pre=sh foo .'],
+      ['Bash', 'fd --exec=rm'],
+      ['Bash', 'fd --exec-batch=rm'],
+      ['Bash', 'fd -X ls'],
+      ['Bash', 'fd -Hx rm'],
+      ['Bash', 'fd -HX rm'],
+      ['Bash', 'fd -xrm'],
+      ['Bash', 'fd -Xrm'],
+      ['Bash', '> empty.txt'],
+      ['Bash', "python -c \"open('x', 'w').write('y')\""],
+      ['Bash', '"$DYNAMIC_CMD" status'],
+      ['PowerShell', "Set-Content ./new-file.txt 'x'"],
+      ['PowerShell', 'Remove-Item ./old.txt']
+    ] as const)('denies non-read-only %s in Plan Only: %s', async (toolName, command) => {
+      const decision = await evaluate(makeCtx({ permissionMode: 'plan', toolName, input: { command } }))
+      expect(decision).toMatchObject({
+        effect: 'deny',
+        ruleId: 'shell-plan'
+      })
+      expect(decision?.reason).toContain('ExitPlanMode')
+    })
+
+    it.each([
+      ['Bash', 'ls -la'],
+      ['Bash', 'cat ./README.md | grep -n plan'],
+      ['Bash', 'git -C repo status'],
+      ['Bash', 'git diff --stat HEAD~1'],
+      ['Bash', 'git grep -n foo -- src'],
+      ['Bash', 'git grep -eOops -A1 -- src'],
+      ['Bash', 'git grep -e -Osh -- src'],
+      ['Bash', 'find . -maxdepth 2 -name "*.ts"'],
+      ['Bash', 'fd -e ts'],
+      ['Bash', 'fd --exclude dist'],
+      ['Bash', 'find . -xdev -name "*.ts"'],
+      ['Bash', 'sed -n "1,20p" ./README.md 2>&1'],
+      ['Bash', 'rg -n "foo" src/ >/dev/null'],
+      ['Bash', 'rtk ls -la'],
+      ['Bash', 'sort input.txt | uniq'],
+      ['Bash', "sed -n -e '1p' --expression=3p README.md"],
+      ['Bash', 'uniq input.txt'],
+      ['Bash', 'date'],
+      ['PowerShell', "Select-String 'a=b' README.md"],
+      ['PowerShell', 'Get-ChildItem -Path .'],
+      ['PowerShell', 'Get-Content ./README.md | Select-String plan']
+    ] as const)('allows provably read-only %s in Plan Only: %s', async (toolName, command) => {
+      await expect(evaluate(makeCtx({ permissionMode: 'plan', toolName, input: { command } }))).resolves.toBeUndefined()
+    })
+
+    it.each(['default', 'acceptEdits', 'auto', 'bypassPermissions'] as const)(
+      'does not fire shell-plan in %s mode',
+      async (permissionMode) => {
+        await expect(
+          evaluate(makeCtx({ permissionMode, input: { command: 'cp a.txt b.txt' } }))
+        ).resolves.toBeUndefined()
+      }
+    )
+  })
+
   describe('disabled-tool', () => {
     it.each(['default', 'acceptEdits', 'bypassPermissions'] as const)(
       'denies a disabled tool under %s',
@@ -249,6 +337,44 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
         ruleId: 'mise-mutation'
       })
     })
+
+    it('enforces global-install, plan denial, and mise-mutation on PowerShell tool calls too', async () => {
+      const globalInput = { command: 'npm install -g left-pad' }
+      await expect(evaluate(makeCtx({ toolName: 'PowerShell', input: globalInput }))).resolves.toMatchObject({
+        effect: 'ask',
+        ruleId: 'global-install'
+      })
+      await expect(
+        evaluate(makeCtx({ toolName: 'PowerShell', permissionMode: 'plan', input: globalInput }))
+      ).resolves.toEqual({
+        effect: 'deny',
+        ruleId: 'global-install-plan',
+        reason: GLOBAL_INSTALL_PLAN_DENIAL
+      })
+      await expect(
+        evaluate(makeCtx({ toolName: 'PowerShell', interaction: HEADLESS, input: globalInput }))
+      ).resolves.toEqual({
+        effect: 'deny',
+        ruleId: 'global-install',
+        reason: GLOBAL_INSTALL_UNATTENDED_DENIAL
+      })
+      await expect(
+        evaluate(makeCtx({ toolName: 'PowerShell', permissionMode: 'bypassPermissions', input: globalInput }))
+      ).resolves.toBeUndefined()
+      await expect(
+        evaluate(
+          makeCtx({
+            toolName: 'PowerShell',
+            permissionMode: 'bypassPermissions',
+            input: { command: 'mise use -g fd' }
+          })
+        )
+      ).resolves.toEqual({
+        effect: 'deny',
+        ruleId: 'mise-mutation',
+        reason: 'Blocked: direct mise mutation (use cli_search / cli_install).'
+      })
+    })
   })
 
   describe('skill-absent-dependency', () => {
@@ -307,8 +433,26 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ).resolves.toBeUndefined()
     })
 
+    it('denies a stuck PowerShell loop at the hard threshold in every mode, bypass included', async () => {
+      for (const mode of ['default', 'bypassPermissions'] as const) {
+        const decision = await evaluate(makeCtx({ ...loopingCtx(5), toolName: 'PowerShell', permissionMode: mode }))
+        expect(decision?.ruleId).toBe('bash-repeat-no-progress')
+        expect(decision?.effect).toBe('deny')
+        expect(decision?.reason).toContain('PowerShell')
+        expect(decision?.reason).toContain('5 times')
+      }
+    })
+
     it('does not gate non-Bash tools or calls without a command', async () => {
-      await expect(evaluate(makeCtx({ toolName: 'Read', bashNoProgressRun: () => 5 }))).resolves.toBeUndefined()
+      await expect(
+        evaluate(
+          makeCtx({
+            toolName: 'Read',
+            input: { command: 'curl -s http://localhost/health' },
+            bashNoProgressRun: () => 5
+          })
+        )
+      ).resolves.toBeUndefined()
       await expect(evaluate(makeCtx({ bashNoProgressRun: () => 5 }))).resolves.toBeUndefined()
     })
   })
@@ -345,6 +489,11 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       const decision = await evaluate(makeCtx({ builtinRole: 'assistant', input: feedback }))
       expect(decision?.ruleId).toBe('assistant-feedback')
       expect(decision?.effect).toBe('ask')
+    })
+
+    it('asks when the submission runs through the PowerShell tool', async () => {
+      const decision = await evaluate(makeCtx({ builtinRole: 'assistant', toolName: 'PowerShell', input: feedback }))
+      expect(decision).toMatchObject({ effect: 'ask', ruleId: 'assistant-feedback' })
     })
 
     it('is lifted by bypassPermissions (net behavior matches the pierced ask it replaces)', async () => {
@@ -386,6 +535,20 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
         effect: 'ask',
         ruleId: 'support-bash'
       })
+    })
+
+    it('asks for PowerShell tool calls too', async () => {
+      const decision = await evaluate(
+        makeCtx({ ...supportCtx, toolName: 'PowerShell', input: { command: 'Get-ChildItem' } })
+      )
+      expect(decision).toMatchObject({ effect: 'ask', ruleId: 'support-bash' })
+    })
+
+    it('denies headless PowerShell use', async () => {
+      const decision = await evaluate(
+        makeCtx({ ...supportCtx, toolName: 'PowerShell', input: { command: 'Get-ChildItem' }, interaction: HEADLESS })
+      )
+      expect(decision).toMatchObject({ effect: 'deny', ruleId: 'support-bash' })
     })
 
     it('is lifted by bypassPermissions', async () => {
@@ -560,17 +723,22 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
     })
 
     it('asks (soft) for a file-tool path outside the allowed roots', async () => {
-      const decision = await evaluate(
-        makeCtx({ toolName: 'Read', cwd, agentDataPath, input: { file_path: path.join(root, 'outside.txt') } })
-      )
-      expect(decision?.ruleId).toBe('workspace-escape')
-      expect(decision?.effect).toBe('ask')
-      expect(decision?.reason).toContain(cwd)
+      for (const toolName of ['Read', 'Edit', 'MultiEdit', 'Write'] as const) {
+        const decision = await evaluate(
+          makeCtx({ toolName, cwd, agentDataPath, input: { file_path: path.join(root, 'outside.txt') } })
+        )
+        expect(decision?.ruleId).toBe('workspace-escape')
+        expect(decision?.effect).toBe('ask')
+        expect(decision?.reason).toContain(cwd)
+      }
     })
 
     it('stays silent for paths inside the workspace or agent data directory', async () => {
       await expect(
         evaluate(makeCtx({ toolName: 'Read', cwd, agentDataPath, input: { file_path: path.join(cwd, 'a.txt') } }))
+      ).resolves.toBeUndefined()
+      await expect(
+        evaluate(makeCtx({ toolName: 'MultiEdit', cwd, agentDataPath, input: { file_path: path.join(cwd, 'a.txt') } }))
       ).resolves.toBeUndefined()
       await expect(
         evaluate(
@@ -579,6 +747,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ).resolves.toBeUndefined()
     })
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates a dangling file symlink without special permissions.
     it.skipIf(process.platform === 'win32')('asks for a dangling symlink that points outside', async () => {
       const link = path.join(cwd, 'dangling-file')
       await symlink(path.join(root, 'missing.txt'), link)

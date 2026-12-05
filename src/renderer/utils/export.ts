@@ -44,9 +44,13 @@ export function getTitleFromString(str: string, length: number = 80): string {
  * @param mode 处理模式：'remove' 移除引用，'normalize' 标准化为Markdown格式
  * @returns 处理后的文本
  */
-export const processCitations = (content: string, mode: 'remove' | 'normalize' = 'remove'): string => {
+export const processCitations = (
+  content: string,
+  mode: 'remove' | 'normalize' = 'remove',
+  formatFootnoteLabel: (num: string) => string = (num) => num
+): string => {
   // 使用正则表达式匹配Markdown代码块
-  const codeBlockRegex = /(```[a-zA-Z]*\n[\s\S]*?\n```)/g
+  const codeBlockRegex = /(```[\w+#.-]*[ \t]*\r?\n[\s\S]*?\r?\n```)/g
   const parts = content.split(codeBlockRegex)
 
   const processedParts = parts.map((part, index) => {
@@ -55,7 +59,13 @@ export const processCitations = (content: string, mode: 'remove' | 'normalize' =
       return part
     }
 
-    let result = part
+    const inlineCode: string[] = []
+    let sentinel = '\uE000'
+    while (part.includes(sentinel)) sentinel += '\uE000'
+    let result = part.replace(/(`+)[^\r\n]+?\1/g, (match) => {
+      inlineCode.push(match)
+      return `${sentinel}${inlineCode.length - 1}${sentinel}`
+    })
 
     if (mode === 'remove') {
       // 移除各种形式的引用标记
@@ -68,13 +78,13 @@ export const processCitations = (content: string, mode: 'remove' | 'normalize' =
       // 标准化引用格式为Markdown脚注格式
       result = result
         // 将 [<sup data-citation='...'>数字</sup>](链接) 转换为 [^数字]
-        .replace(/\[<sup[^>]*data-citation[^>]*>(\d+)<\/sup>\]\([^)]*\)/g, '[^$1]')
+        .replace(/\[<sup[^>]*data-citation[^>]*>(\d+)<\/sup>\]\([^)]*\)/g, (_, num) => `[^${formatFootnoteLabel(num)}]`)
         // 将 [<sup>数字</sup>](链接) 转换为 [^数字]
-        .replace(/\[<sup[^>]*>(\d+)<\/sup>\]\([^)]*\)/g, '[^$1]')
+        .replace(/\[<sup[^>]*>(\d+)<\/sup>\]\([^)]*\)/g, (_, num) => `[^${formatFootnoteLabel(num)}]`)
         // 将独立的 <sup data-citation='...'>数字</sup> 转换为 [^数字]
-        .replace(/<sup[^>]*data-citation[^>]*>(\d+)<\/sup>/g, '[^$1]')
+        .replace(/<sup[^>]*data-citation[^>]*>(\d+)<\/sup>/g, (_, num) => `[^${formatFootnoteLabel(num)}]`)
         // 将 [数字] 转换为 [^数字]（但要小心不要转换其他方括号内容）
-        .replace(/\[(\d+)\](?!\()/g, '[^$1]')
+        .replace(/\[(\d+)\](?!\()/g, (_, num) => `[^${formatFootnoteLabel(num)}]`)
     }
 
     // 按行处理，保留Markdown结构
@@ -88,7 +98,9 @@ export const processCitations = (content: string, mode: 'remove' | 'normalize' =
       return line.replace(/[ ]+/g, ' ').trim()
     })
 
-    return processedLines.join('\n')
+    const restored = processedLines.join('\n')
+    if (inlineCode.length === 0) return restored
+    return restored.replace(new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g'), (_, idx) => inlineCode[Number(idx)])
   })
 
   return processedParts.join('').trim()

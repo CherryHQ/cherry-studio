@@ -32,6 +32,14 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
           : [{ id: 'other', role: 'user', data: {} }]
       const anchor = items.findIndex((item) => item.id === messageId)
       return { items: items.slice(Math.max(anchor, 0), Math.max(anchor, 0) + limit) }
+    },
+    getNativeSessionId: (sessionId: string, messageId?: string) => {
+      const items =
+        sessionId === 'session-1' ? (mocks.sessionMessages as { id: string; runtimeResumeToken?: string }[]) : []
+      return (
+        (messageId ? items.find((item) => item.id === messageId) : items.find((item) => item.runtimeResumeToken))
+          ?.runtimeResumeToken ?? null
+      )
     }
   }
 }))
