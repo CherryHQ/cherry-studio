@@ -69,7 +69,11 @@ export function toCreateModelDto(
     ...(resolvedEndpointTypes?.length ? { endpointTypes: [...resolvedEndpointTypes] } : {}),
     // Discovered rather than registry-supplied for local providers — Ollama's window comes from
     // `/api/show`, and dropping it here leaves the row without one, so no `num_ctx` is ever sent.
-    ...(model.contextWindow ? { contextWindow: model.contextWindow } : {})
+    ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+    // Same for the other limits a provider lists: without them a catalog-only model is saved with
+    // no cap, and a preset-backed one falls back to the registry value on reload.
+    ...(model.maxInputTokens ? { maxInputTokens: model.maxInputTokens } : {}),
+    ...(model.maxOutputTokens ? { maxOutputTokens: model.maxOutputTokens } : {})
   }
 }
 
@@ -78,7 +82,8 @@ export function toCreateModelDto(
  * metadata fetched via `/providers/:id/models:resolve`. The IPC already
  * returns v2 `Partial<Model>` (with `apiModelId`, `endpointTypes`, etc.)
  * — this layer overlays preset capabilities/limits/pricing that aren't
- * available from the upstream provider SDK.
+ * available from the upstream provider SDK. Token limits the provider did
+ * list are kept as listed.
  */
 async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Model>[]): Promise<Model[]> {
   const filteredModels = fetchedModels.filter((model) => !isEmpty(model.name))
@@ -118,6 +123,9 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
     'family',
     'ownedBy'
   ] as const
+  // A limit the provider lists is what that provider serves, which can be lower than the registry's
+  // value for the same model elsewhere. It is kept; the registry only fills a limit the provider omits.
+  const PROVIDER_LIMIT_FIELDS = ['contextWindow', 'maxOutputTokens', 'maxInputTokens'] as const
 
   return filteredModels.map((fetched) => {
     const base = fetched as Model
@@ -140,6 +148,9 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
         continue
       }
       if (field === 'name' && keepFetchedName) {
+        continue
+      }
+      if (PROVIDER_LIMIT_FIELDS.some((limit) => limit === field && base[limit])) {
         continue
       }
       const value = registry[field]
