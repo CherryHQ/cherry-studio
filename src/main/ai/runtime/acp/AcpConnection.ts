@@ -5,6 +5,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import type { DynamicToolUIPart, FinishReason } from 'ai'
+import { shell } from 'electron'
 
 import {
   runtimeId,
@@ -211,6 +212,7 @@ export class AcpConnection extends LocalConnection {
   private readonly permissionGrants = createAcpSessionPermissionGrants()
   private readonly toolInputs = new Map<string, LocalAcpTool>()
   private readonly lateTools = new Map<string, { part: number; source: LocalSource; tool: LocalAcpTool }>()
+  private readonly pendingUrlElicitations = new Map<string, AbortController>()
   private hasContextUsageReading = false
   private contextUsageModel?: string
   private usageRevision = 0
@@ -570,6 +572,30 @@ export class AcpConnection extends LocalConnection {
           throw error
         }
       },
+      ...(!this.headless && {
+        urlElicitation: async (params, { signal: requestSignal }) => {
+          if (
+            !this.active ||
+            !('sessionId' in params) ||
+            params.sessionId !== this.session?.thread.id ||
+            this.abort.signal.aborted
+          )
+            return { action: 'cancel' }
+          const target = URL.parse(params.url)
+          if (
+            !target ||
+            (target.protocol !== 'https:' && target.protocol !== 'http:') ||
+            target.username ||
+            target.password
+          )
+            throw acpHostError.invalidRequest('Invalid elicitation URL')
+          this.openCommandReply()
+          return this.elicitUrl(params.elicitationId, target.href, params.message, requestSignal)
+        }
+      }),
+      elicitationComplete: (params) => {
+        this.pendingUrlElicitations.get(params.elicitationId)?.abort()
+      },
       permission: async (params, { signal: requestSignal }) => {
         if (
           !this.active ||
@@ -926,6 +952,52 @@ export class AcpConnection extends LocalConnection {
           return {}
         }
       }
+    }
+  }
+
+  private async elicitUrl(
+    elicitationId: string,
+    url: string,
+    message: string,
+    requestSignal: AbortSignal
+  ): Promise<{ action: 'accept' | 'decline' | 'cancel' }> {
+    const completion = new AbortController()
+    this.pendingUrlElicitations.get(elicitationId)?.abort()
+    this.pendingUrlElicitations.set(elicitationId, completion)
+    const id = randomUUID()
+    const input = {
+      url,
+      message,
+      elicitationId,
+      localPermissionOptions: [
+        { optionId: 'accept', decision: 'accept' as const, label: 'allow', name: 'Allow' },
+        { optionId: 'decline', decision: 'decline' as const, label: 'deny', name: 'Decline' }
+      ]
+    }
+    const turn = this.turnAbort.signal
+    const signal = AbortSignal.any([turn, requestSignal, completion.signal])
+    try {
+      const answer = await this.approve(id, 'ACP: Open URL', input, signal)
+      const requested = answer.updatedInput?.localPermissionOption
+      const action =
+        signal.aborted || this.abort.signal.aborted
+          ? 'cancel'
+          : answer.approved && requested !== 'decline'
+            ? 'accept'
+            : 'decline'
+      if (action === 'accept') {
+        try {
+          await shell.openExternal(url)
+        } catch (error) {
+          if (this.active && !turn.aborted) this.result(id, String(error), true)
+          throw error
+        }
+      }
+      if (this.active && !turn.aborted) this.result(id, { ...input, elicitationOutcome: { action } })
+      return { action }
+    } finally {
+      if (this.pendingUrlElicitations.get(elicitationId) === completion)
+        this.pendingUrlElicitations.delete(elicitationId)
     }
   }
 

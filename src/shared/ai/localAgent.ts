@@ -148,7 +148,10 @@ export interface LocalAgentDetection {
 export const LocalAgentAuthMethodSchema = z.object({
   id: z.string(),
   name: z.string(),
-  type: z.enum(['agent', 'terminal']).default('agent')
+  type: z.enum(['agent', 'terminal']).default('agent'),
+  description: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional()
 })
 export type LocalAgentAuthMethod = z.infer<typeof LocalAgentAuthMethodSchema>
 

@@ -940,4 +940,74 @@ describe('projection and observation', () => {
       appendSpy.mockRestore()
     }
   })
+
+  it('negotiates logout against agentCapabilities.auth.logout', async () => {
+    let logoutCalls = 0
+    const unadvertised = setup({
+      initialize: () => ({ protocolVersion: 1, agentCapabilities: {}, authMethods: [] }),
+      logout: () => {
+        logoutCalls++
+        return {}
+      }
+    })
+    expect(await unadvertised.runtime.logout()).toMatchObject({ status: 'unsupported' })
+    expect(logoutCalls).toBe(0)
+
+    const advertised = setup({
+      initialize: () => ({ protocolVersion: 1, agentCapabilities: { auth: { logout: {} } }, authMethods: [] }),
+      logout: () => {
+        logoutCalls++
+        return {}
+      }
+    })
+    expect(await advertised.runtime.logout()).toMatchObject({ status: 'confirmed' })
+    expect(logoutCalls).toBe(1)
+  })
+
+  it('supports session-scoped URL elicitation and elicitation/complete notifications when callbacks are wired', async () => {
+    let initCapabilities: unknown
+    const completed: string[] = []
+    const f = setup(
+      {
+        initialize: ({ params }) => {
+          initCapabilities = params.clientCapabilities
+          return { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+        }
+      },
+      {
+        callbacks: {
+          urlElicitation: async (params, context) => {
+            expect(context.thread.id).toBe('session-1')
+            expect(params.url).toBe('https://example.com/login')
+            return { action: 'accept' }
+          },
+          elicitationComplete: ({ elicitationId }) => {
+            completed.push(elicitationId)
+          }
+        }
+      }
+    )
+    const handle = confirmed(await f.runtime.create(configuration))
+    expect(initCapabilities).toMatchObject({ elicitation: { url: {} } })
+    expect(
+      await f.peer.client.request(methods.client.elicitation.create, {
+        mode: 'url',
+        sessionId: handle.thread.id,
+        elicitationId: 'elicit-1',
+        url: 'https://example.com/login',
+        message: 'Open browser to sign in'
+      })
+    ).toEqual({ action: 'accept' })
+    await expect(
+      f.peer.client.request(methods.client.elicitation.create, {
+        mode: 'url',
+        sessionId: 'foreign-session',
+        elicitationId: 'elicit-2',
+        url: 'https://example.com/login',
+        message: 'Foreign'
+      })
+    ).rejects.toMatchObject({ code: -32002 })
+    await f.peer.client.notify(methods.client.elicitation.complete, { elicitationId: 'elicit-1' })
+    await expect.poll(() => completed).toEqual(['elicit-1'])
+  })
 })

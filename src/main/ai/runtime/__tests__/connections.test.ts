@@ -28,6 +28,7 @@ import { MB } from '@shared/utils/constants'
 import { LocalAgentAuthService } from '../../../services/LocalAgentAuthService'
 import { AcpConnection } from '../acp/AcpConnection'
 import { connect as connectAcp } from '../acp/acpDriver'
+import { AcpManagement } from '../acp/AcpManagement'
 import { isInjectedAcpAutomationTool } from '../acp/acpPermissionPolicy'
 import { CodexSessionHost } from '../codex/CodexSessionHost'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
@@ -254,7 +255,14 @@ describe('local protocol processes', () => {
       const config = fixtureConfig('acp', scenario)
       const result = await checkLocalAgent(config)
       expect(result.protocolInfo?.verified).toEqual(['handshake'])
-      expect(result.protocolInfo?.authMethods).toEqual([{ id: 'oauth-personal', name: 'Google', type: 'terminal' }])
+      expect(result.protocolInfo?.authMethods).toEqual([
+        {
+          id: 'oauth-personal',
+          name: 'Google',
+          type: 'terminal',
+          ...(scenario === 'auth-terminal' ? { args: ['--login'] } : {})
+        }
+      ])
       await expect(
         new LocalAgentAuthService().authenticate('terminal-login', config, 'oauth-personal')
       ).rejects.toThrow('requires external setup')
@@ -262,6 +270,36 @@ describe('local protocol processes', () => {
       expect(log).not.toContain('"method":"authenticate"')
     }
   )
+
+  it('preserves AuthMethodTerminal description, args, and env and negotiates logout in AcpManagement', async () => {
+    const richInfo = await checkLocalAgent(fixtureConfig('acp', 'auth-terminal-metadata'))
+    expect(richInfo.protocolInfo?.authMethods).toEqual([
+      {
+        id: 'oauth-personal',
+        name: 'Google',
+        type: 'terminal',
+        description: 'Authenticate via interactive terminal',
+        args: ['auth', '--sso'],
+        env: { ACP_ENV: 'prod' }
+      }
+    ])
+
+    const unadvertised = new AcpManagement(fixtureConfig('acp', 'auth-success'))
+    try {
+      expect(await unadvertised.logout(cwd)).toMatchObject({ status: 'unsupported' })
+    } finally {
+      await unadvertised.close()
+    }
+    expect((await readWire()).some((entry) => entry.method === 'logout')).toBe(false)
+
+    const advertised = new AcpManagement(fixtureConfig('acp', 'auth-logout'))
+    try {
+      expect(await advertised.logout(cwd)).toMatchObject({ status: 'confirmed' })
+    } finally {
+      await advertised.close()
+    }
+    expect((await readWire()).some((entry) => entry.method === 'logout')).toBe(true)
+  })
 
   it('authenticates with advertised native IDs without creating a conversation', async () => {
     const config = fixtureConfig('acp', 'auth-success')
@@ -1593,6 +1631,50 @@ describe('local protocol processes', () => {
     }
   )
 
+  it.each(['accept', 'decline', 'complete', 'unsafe', 'headless'] as const)(
+    'handles active-chat URL elicitation (%s)',
+    async (mode) => {
+      const { shell } = await import('electron')
+      vi.mocked(shell.openExternal).mockClear()
+      const scenario =
+        mode === 'complete'
+          ? 'elicitation-url-complete'
+          : mode === 'unsafe'
+            ? 'elicitation-url-unsafe'
+            : 'elicitation-url-valid'
+      const { connection, events, text } = create('acp', scenario, undefined, undefined, undefined, mode === 'headless')
+      await connection.start(cwd)
+      const sending = connection.send(input)
+      if (mode === 'unsafe' || mode === 'headless') {
+        await sending
+        expect(events.some((event) => event.type === 'tool-approval-request')).toBe(false)
+        expect(text()).toContain('-32602')
+        expect(shell.openExternal).not.toHaveBeenCalled()
+        return
+      }
+      const approval = await waitForApproval(events)
+      expect(approval.request.toolName).toBe('ACP: Open URL')
+      if (mode === 'accept' || mode === 'decline') {
+        toolApprovalRegistry.dispatch(approval.request.approvalId, {
+          approved: mode === 'accept',
+          updatedInput: { localPermissionOption: mode }
+        })
+      }
+      await sending
+      if (mode === 'accept') {
+        expect(shell.openExternal).toHaveBeenCalledWith('https://example.com/oauth')
+        expect(JSON.parse(text().replace('turn 1: ', ''))).toEqual({ action: 'accept' })
+      } else if (mode === 'decline') {
+        expect(shell.openExternal).not.toHaveBeenCalled()
+        expect(JSON.parse(text().replace('turn 1: ', ''))).toEqual({ action: 'decline' })
+      } else {
+        expect(shell.openExternal).not.toHaveBeenCalled()
+        expect(events.some((event) => event.type === 'tool-approval-withdrawn')).toBe(true)
+        expect(JSON.parse(text().replace('turn 1: ', ''))).toEqual({ action: 'cancel' })
+      }
+    }
+  )
+
   it('preserves ACP permission option identity and scope', async () => {
     const { connection, events, text } = create('acp', 'permission')
     await connection.start(cwd)
@@ -2243,6 +2325,20 @@ describe('local protocol processes', () => {
       ])
     }
   )
+
+  it('surfaces accumulated compaction_summary_chunk on compaction-complete anchor', async () => {
+    const { connection, events, closeAndDrain } = create('acp', 'compaction-summary')
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+    expect(events.filter((event) => event.type.startsWith('compaction-'))).toEqual([
+      { type: 'compaction-start' },
+      {
+        type: 'compaction-complete',
+        anchor: { status: 'done', phase: 'agent-session', summary: 'First chunk. Second chunk.' }
+      }
+    ])
+  })
 
   it('keeps overlapping compactions busy across duplicate, old and unrelated-session events', async () => {
     const { connection, events, drained, text } = create('acp', 'compaction-overlap')
