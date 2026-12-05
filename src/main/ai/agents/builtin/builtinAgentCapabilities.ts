@@ -36,13 +36,15 @@ export interface AgentCapabilities {
   allKnowledgeBases: boolean
   /** Offer cherry-tools `agent_create` / `assistant_create`. Cherry Assistant creates through its host tools. */
   createResources: boolean
+  /** Stop recovered turns when their authority was held only in the previous process. */
+  resumeInterruptedTurns?: false
   /** Tools that act on Cherry Studio itself. Absent for an Agent with no host access. */
   hostTools?: {
     /** Omit for the default assistant tool set. */
     tools?: readonly AssistantToolName[]
     /** Channel-safe subset. Omit to disable host access when the Session is channel-linked. */
     toolsInChannelSessions?: readonly AssistantToolName[]
-    /** Runtimes that mount them. Support is claude-code-only today — historical, not by design. */
+    /** Runtimes that mount them. */
     runtimes: readonly AgentType[]
     /** `false` leaves the workspace file tools unmounted for an Agent that never touches files. */
     files?: false
@@ -73,18 +75,19 @@ const CAPABILITIES_BY_ROLE: Record<BuiltinAgentRole, AgentCapabilities> = {
     hostTools: {
       tools: ['navigate', 'diagnose', 'product_info', 'apply_setting', 'prepare_diagnostic_report'],
       toolsInChannelSessions: ['navigate', 'diagnose', 'product_info', 'apply_setting', 'prepare_diagnostic_report'],
-      runtimes: ['claude-code']
+      runtimes: ['claude-code', 'pi-durable']
     }
   },
   [BUILTIN_AGENT_ROLE.DOCTOR]: {
     environment: 'sealed',
     allKnowledgeBases: false,
     createResources: false,
+    resumeInterruptedTurns: false,
     // Runs headless inside the System Doctor panel: reads through diagnose + the doctor server,
     // writes only through bounded proposals the user applies from the panel.
     hostTools: {
       tools: ['diagnose', 'product_info'],
-      runtimes: ['claude-code'],
+      runtimes: ['pi-durable'],
       files: false,
       doctor: true
     }

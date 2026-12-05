@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { AlertTriangle, ChevronRight, X } from 'lucide-react'
 import React, { useCallback, useMemo, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
@@ -16,8 +17,11 @@ import {
   type ErrorCategory,
   getClaudeCodeExitCategory,
   getClaudeCodeExitInfo,
-  getLocalModelResolutionFailure
+  getLocalModelResolutionFailure,
+  getProviderAuthenticationFailure,
+  isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
+import { parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
@@ -38,17 +42,22 @@ const ErrorBlock: React.FC<Props> = ({ partId, error, message }) => {
   return <MessageErrorInfo partId={partId} error={error} message={message} />
 }
 
+function getClaudeCodeExitMessage(error: Props['error'], t: TFunction): string | undefined {
+  const exit = getClaudeCodeExitInfo(error)
+  if (!exit) return undefined
+  const { reference, exitCode, exitSignal } = exit
+  if (exitCode !== undefined) return t('error.claude_code_exit.code', { code: exitCode, reference })
+  if (exitSignal !== undefined) return t('error.claude_code_exit.signal', { signal: exitSignal, reference })
+  return t('error.claude_code_exit.start', { reference })
+}
+
 const ErrorMessage: React.FC<{ error: Props['error']; category: ErrorCategory }> = ({ error, category }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
 
-  const claudeCodeExit = getClaudeCodeExitInfo(error)
-  if (claudeCodeExit) {
-    const { reference, exitCode, exitSignal } = claudeCodeExit
-    if (exitCode !== undefined) return t('error.claude_code_exit.code', { code: exitCode, reference })
-    if (exitSignal !== undefined) return t('error.claude_code_exit.signal', { signal: exitSignal, reference })
-    return t('error.claude_code_exit.start', { reference })
-  }
+  if (getProviderAuthenticationFailure(error) || isUnattributedClaudeCodeExit(error)) return null
+  const claudeCodeExitMessage = getClaudeCodeExitMessage(error, t)
+  if (claudeCodeExitMessage !== undefined) return claudeCodeExitMessage
 
   const i18nKey = error && 'i18nKey' in error ? `error.${(error as Record<string, unknown>).i18nKey}` : ''
   const errorKey = `error.${error?.message}`
@@ -131,8 +140,14 @@ const MessageErrorInfo: React.FC<{
   error: Props['error']
   message: MessageListItem
 }> = ({ partId, error, message }) => {
-  const { diagnoseMessageError, removeMessageErrorPart, openErrorDetail, navigateErrorTarget, notifyError } =
-    useMessageListActions()
+  const {
+    diagnoseMessageError,
+    removeMessageErrorPart,
+    openErrorDetail,
+    navigateErrorTarget,
+    notifyError,
+    renderLocalAgentUpgrade
+  } = useMessageListActions()
   const { setTimeoutTimer } = useTimer()
   const { t, i18n } = useTranslation()
   const [dataCollectionEnabled] = usePreference('app.privacy.data_collection.enabled')
@@ -147,8 +162,25 @@ const MessageErrorInfo: React.FC<{
   const appOwnedErrorKey = typeof errorI18nKey === 'string' ? `error.${errorI18nKey}` : ''
   const hasAppOwnedI18nKey = appOwnedErrorKey !== '' && i18n.exists(appOwnedErrorKey)
 
-  const providerId = getMessageListItemModel(message)?.provider ?? errorProviderId
+  const authentication = getProviderAuthenticationFailure(error)
+  const providerId = authentication?.providerId ?? getMessageListItemModel(message)?.provider ?? errorProviderId
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
+  // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
+  // rejection; surface both numbers in the heading instead of the generic text.
+  const creditReservation = useMemo(() => {
+    if (classification.category !== 'quota') return undefined
+    const bag = error as Record<string, unknown> | undefined
+    const responseBodyText = typeof bag?.responseBody === 'string' ? bag.responseBody : ''
+    let dataText = ''
+    if (bag?.data !== undefined && bag.data !== null) {
+      try {
+        dataText = typeof bag.data === 'string' ? bag.data : JSON.stringify(bag.data)
+      } catch {
+        // Ignore non-serializable provider data.
+      }
+    }
+    return parseInsufficientCreditMaxTokens([errorMessage ?? '', responseBodyText, dataText].filter(Boolean).join('\n'))
+  }, [classification.category, error, errorMessage])
   const localModelFailure = useMemo(() => getLocalModelResolutionFailure(error), [error])
   const cloudPresentation = getCherryCloudErrorPresentation(error, providerId, classification.category)
   const cherryCloudQuotaRejection = cloudPresentation.quota
@@ -163,9 +195,24 @@ const MessageErrorInfo: React.FC<{
     if (hasAppOwnedI18nKey && !providerId) return t(appOwnedErrorKey)
     if (localModelFailure) {
       const { providerId: failedProviderId, modelId } = localModelFailure
-      if (!modelId) return t('code.select_provider_model')
-      return t('error.diagnosis.model_unavailable', {
-        model: failedProviderId ? `${failedProviderId}/${modelId}` : modelId
+      if (modelId) {
+        return t('error.diagnosis.model_unavailable', {
+          model: failedProviderId ? `${failedProviderId}/${modelId}` : modelId
+        })
+      }
+      if (failedProviderId) {
+        const labelKey = getProviderLabelKey(failedProviderId, '')
+        return t('error.diagnosis.provider_unavailable', {
+          provider: labelKey ? t(labelKey) : failedProviderId
+        })
+      }
+      return t('code.select_provider_model')
+    }
+    if (isUnattributedClaudeCodeExit(error)) return getClaudeCodeExitMessage(error, t)
+    if (creditReservation) {
+      return t('error.diagnosis.quota_insufficient_credit_max_tokens', {
+        requested: String(creditReservation.requested),
+        affordable: String(creditReservation.affordable)
       })
     }
     return t(classification.i18nKey, providerId ? { provider: t(getProviderLabelKey(providerId)) } : undefined)
@@ -174,6 +221,8 @@ const MessageErrorInfo: React.FC<{
     hasAppOwnedI18nKey,
     appOwnedErrorKey,
     classification.i18nKey,
+    creditReservation,
+    error,
     localModelFailure,
     providerId,
     t
@@ -256,7 +305,7 @@ const MessageErrorInfo: React.FC<{
       {canRemoveErrorPart && (
         <button
           type="button"
-          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150"
+          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error"
           onClick={onRemoveErrorPart}
           aria-label="close"
           title={t('common.close')}>
@@ -288,7 +337,8 @@ const MessageErrorInfo: React.FC<{
       )}
 
       {/* Footer */}
-      <div className="mt-2.5 ml-5.75 flex items-center gap-2">
+      <div className="mt-2.5 ml-5.75 flex flex-wrap items-center gap-2">
+        {classification.i18nKey === 'error.diagnosis.codex_model_unsupported' && renderLocalAgentUpgrade?.()}
         {canDiagnose && (
           <Button size="sm" type="button" variant="outline" disabled={isDiagnosing} onClick={onDiagnose}>
             {t(isDiagnosing ? 'error.diagnosis.ai_loading' : 'error.diagnosis.ai_button')}

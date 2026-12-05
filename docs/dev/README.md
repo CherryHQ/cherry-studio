@@ -35,6 +35,7 @@
 | [Agent Lifecycle](./references/ai/agent-lifecycle.md) | Agent lifecycle command ownership, atomic archive and restore, schedule recovery, purge, and backup quiescing |
 | [Agent Loop](./references/ai/agent-loop.md) | The Agent class wrapping single-pass AI SDK streaming with composeHooks-merged hook contributions and error semantics |
 | [Agent Prompt Layers](./references/ai/agent-prompt-layers.md) | Precedence and lifecycle of agent prompt sources — System Prompt, workspace system.md, SOUL.md persona, and variables |
+| [Agent Session Architecture](./references/ai/agent-session-architecture.md) | End-to-end Agent Session architecture — Product vs. Harness Thread ownership, schema, transition policy, handoff, scoped autoGC, and module boundaries |
 | [Agent Session Fork](./references/ai/agent-session-fork.md) | Native Agent history operations — service ownership, opaque checkpoints, workspace handling, publication, and recovery |
 | [Agent Session Runtime](./references/ai/agent-session-runtime.md) | Host/driver split for agent sessions — turn lifecycle, follow-up queue, resume tokens, and shared prompt materializer |
 | [AI Usage Records](./references/ai/ai-usage-records.md) | Immutable ai_usage_record analytics — capture ownership, frozen attribution snapshots, and MessageStats projection |
@@ -45,6 +46,7 @@
 | [Execution Overlay](./references/ai/execution-overlay.md) | Shared root and child message projections, bounded attachment recovery, and root overlay handoff |
 | [Image-Generation Parameterized Architecture](./references/ai/image-generation-parameters.md) | Data-driven image-generation params — registry supports to form fields, canonical bag to vendor wire via WireProfile |
 | [IPC Transport](./references/ai/ipc-transport.md) | Desktop AI commands and shared root/child message projection subscriptions over IpcApi |
+| [Local Agent Runtime](./references/ai/local-agent-runtime.md) | Local CLI agent configuration, native model ownership, protocol drivers, installation reuse, and compatibility verification |
 | [Local Models](./references/ai/local-models.md) | Local model subsystem — the bundle catalog, on-disk installation state, verified acquisition, and the worker runtime that infers over installed models |
 | [MCP Skills Client](./references/ai/mcp-skills-client.md) | On-demand MCP Skills discovery, verified file reads, and ordinary tool approval in Agent sessions |
 | [Model Retry & Fallback](./references/ai/model-retry.md) | User-configurable same-model retry plus fallback models via ai-retry wrapModel, driven by chat.retry.* preferences |
@@ -65,7 +67,7 @@
 
 | Document | Description |
 |----------|-------------|
-| [API Gateway Reference](./references/api-gateway/README.md) | API gateway purpose, start and stop controls, automatic startup, and HTTP protocol reference |
+| [Unified Gateway Reference](./references/api-gateway/README.md) | Unified Gateway purpose, start and stop controls, automatic startup, and HTTP protocol reference |
 | [Remote Agent Access (Design)](./references/api-gateway/remote-agent-access.md) | JSON-RPC remote access architecture, device-level authorization, shared protocol package, and staged desktop/mobile implementation plan |
 | [Remote Connectivity Design](./references/api-gateway/remote-connectivity.md) | Identity-based remote connectivity design and first implementation boundaries for DNS-SD discovery, configured endpoints and serial reconnect |
 

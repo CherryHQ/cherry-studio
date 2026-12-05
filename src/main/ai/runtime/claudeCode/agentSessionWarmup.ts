@@ -26,7 +26,7 @@ import {
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
-import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
+import { createAiUsageCaptureContext, resolveUsageFreeQuota } from '@main/ai/utils/usageCapture'
 import {
   createAgentProxyEnvironmentFingerprint,
   isAgentProxyEnvironmentKey,
@@ -209,7 +209,12 @@ function buildUsageModels(
                 resolveEffectiveEndpoint(ref.provider, ref.model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES).baseUrl
               )
             : undefined),
-        invocationStartedAt: null
+        invocationStartedAt: null,
+        isFreeQuota: resolveUsageFreeQuota({
+          providerId: ref.providerId,
+          modelId: ref.modelId,
+          hasCustomPricing: ref.model?.hasCustomPricing
+        })
       }).pricingSnapshot,
       aliases: new Set<string>()
     }
@@ -461,6 +466,7 @@ async function deriveConnectionConfigFromSnapshot(
       .sort(([a], [b]) => a.localeCompare(b)),
     proxyEnvironment: proxyEnvironmentFingerprint,
     disabledTools: [...(agent.disabledTools ?? [])].sort(),
+    hideFileWriteTools: agent.configuration?.permission_mode === 'plan',
     knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
     mcp: materialized?.mcp ?? deriveMcpDefinitionFacts(agent.mcps),
     notificationContext
@@ -931,6 +937,11 @@ function mergeRuntimeSettings(
             CLAUDE_STREAM_IDLE_TIMEOUT_MS: settings.env?.CLAUDE_STREAM_IDLE_TIMEOUT_MS ?? String(DEFAULT_TIMEOUT)
           }
         : {}),
+      // Auto-mode permission classifier (SDK 0.3.284+, see anthropics/claude-code#101083 and
+      // CherryHQ/cherry-studio#21325): the CLI resolves it from ANTHROPIC_DEFAULT_SONNET_MODEL when set
+      // (else the main model) and no longer consults ANTHROPIC_DEFAULT_HAIKU_MODEL, which only serves
+      // background titles/summaries. CLAUDE_CODE_AUTO_MODE_MODEL and
+      // CLAUDE_INTERNAL_FC_OVERRIDES.tengu_auto_mode_config are currently unread — re-measure on SDK upgrades.
       ANTHROPIC_MODEL: route.modelIds.primary,
       ANTHROPIC_DEFAULT_OPUS_MODEL: route.modelIds.opus,
       ANTHROPIC_DEFAULT_SONNET_MODEL: route.modelIds.sonnet,

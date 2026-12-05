@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
-import type { ConversationView, EntryRecord, LiveState, ToolSlot, TaskId } from '@earendil-works/pi-durable'
+import type { ConversationView, EntryRecord, LiveRun, LiveState, ToolSlot, TaskId } from '@earendil-works/pi-durable'
 
 import { subagentResults, type HistoryEntry, type SubagentResults } from '@cherrystudio/agent-behavior'
 import {
@@ -10,6 +10,7 @@ import {
   messageObservation,
   textEdits,
   type RuntimePartEdit,
+  type Activity,
   runtimeId,
   ThreadFeed,
   type InputId,
@@ -25,18 +26,25 @@ import {
 import { ContentProjection, entryMessageId, messagePart, previewToolOutput } from './content'
 import type { PreviewTextAppend } from './previewTextAppends'
 
+type AnswerPosition = { readonly inputId: InputId; readonly entryId: string }
+
 export interface DurableObservation {
   readonly events: ProjectionEvents
   readonly aliases: Readonly<Record<string, string>>
   readonly live: readonly string[]
+  readonly answers?: readonly AnswerPosition[]
   readonly resumedInput?: InputId
-  readonly completion?: { readonly inputs: readonly InputState[]; readonly entryId?: string }
+  readonly completion?: {
+    readonly inputs: readonly InputState[]
+    readonly entryId?: string
+    readonly nextRunId?: TaskId
+  }
   readonly backgroundResults: OperationResult<SubagentResults>
 }
 
 type InputPublication =
-  | { type: 'snapshot'; inputs: readonly InputState[] }
-  | { type: 'commit'; changes: readonly InputState[]; revision: number }
+  | { type: 'snapshot'; inputs: readonly InputState[]; answers?: readonly AnswerPosition[] }
+  | { type: 'commit'; changes: readonly InputState[]; answers?: readonly AnswerPosition[] }
 
 /** One normalized source shared by every access to a native conversation. */
 export class DurableProjection {
@@ -46,12 +54,10 @@ export class DurableProjection {
   private previewSequence = 0
   readonly aliases: Record<string, string> = {}
 
-  private nativeBusy = false
-  private revision?: number
-  private pending = false
-  private readonly admitting = new Set<InputId>()
-  private readonly cycle = new Set<string>()
+  private run?: { id: TaskId; inputs: Set<string> }
   private completion?: DurableObservation['completion']
+  private readonly answers = new Map<InputId, string>()
+  private answerChanges?: readonly AnswerPosition[]
   private history: readonly HistoryEntry[] = []
   private committed?: { readonly entries: readonly EntryRecord[]; readonly content: ContentProjection }
   private backgroundResults: DurableObservation['backgroundResults'] = immutable({
@@ -79,9 +85,13 @@ export class DurableProjection {
     this.feed.close(reason)
     this.committed = undefined
     this.history = []
+    this.answers.clear()
   }
 
-  observe(sink: (batch: DurableObservation) => void | Promise<void>): Observation {
+  observe(
+    sink: (batch: DurableObservation) => void | Promise<void>,
+    knownSources: readonly string[] = []
+  ): Observation {
     const active = this.preview?.id
     const snapshot = this.feed.snapshot
     const pending = snapshot.inputs.findLast((input) => !input.outcome && input.facts.includes('placed'))
@@ -96,6 +106,8 @@ export class DurableProjection {
         .filter((message, index) => message.id === active || (index > boundary && message.role === 'assistant'))
         .map((message) => message.id)
     )
+    const recoveredAliases =
+      pending && knownSources.length ? this.recoverInterruptedPreviews(knownSources, baseline) : {}
     const historical = new Set(
       snapshot.messages.filter((message) => !baseline.has(message.id)).map((message) => message.id)
     )
@@ -103,7 +115,7 @@ export class DurableProjection {
       const replaced = event.type === 'message.reconcile' ? this.aliases[event.message.id] : undefined
       const aliases =
         event.type === 'snapshot'
-          ? this.aliases
+          ? { ...recoveredAliases, ...this.aliases }
           : event.type === 'message.reconcile' && replaced
             ? { [event.message.id]: replaced }
             : {}
@@ -117,47 +129,74 @@ export class DurableProjection {
               ? [event.ref.id]
               : []
       const completion = delivery === 'baseline' ? undefined : this.completion
+      const answers =
+        delivery === 'baseline'
+          ? [...this.answers].map(([inputId, entryId]) => ({ inputId, entryId }))
+          : this.answerChanges
       return {
         value: {
           aliases,
           ...(delivery === 'baseline' && pending?.inputId && { resumedInput: pending.inputId }),
           live: ids.filter((id) => (delivery === 'baseline' ? baseline.has(id) : !historical.has(id))),
           completion,
+          ...(answers?.length && { answers }),
           backgroundResults: this.backgroundResults
         },
-        retain: Boolean(completion)
+        retain: Boolean(completion || answers?.length)
       }
     })
+  }
+
+  private recoverInterruptedPreviews(knownSources: readonly string[], baseline: ReadonlySet<string>) {
+    const previews = new Map<number, { id: string; attempt: number }>()
+    const known = new Set(knownSources)
+    for (const id of knownSources) {
+      const match = /^live:[^:]+:(\d+):(\d+):\d+$/.exec(id)
+      if (match) previews.set(Number(match[1]), { id, attempt: Number(match[2]) })
+    }
+    const aliases: Record<string, string> = {}
+    const active = this.preview
+    const saved = active && previews.get(active.task)
+    if (active && saved?.attempt === active.attempt) {
+      if (!known.has(active.id)) aliases[active.id] = saved.id
+      previews.delete(active.task)
+    }
+    // A generation may already have committed its interrupted output before the initial observation.
+    const entries = this.committed?.entries ?? []
+    for (let index = entries.length - 1; index >= 0 && previews.size; index--) {
+      const entry = entries[index]
+      if (entry.byTaskId === undefined) continue
+      const preview = previews.get(entry.byTaskId)
+      if (!preview) continue
+      const position = entry.model?.findIndex(
+        (message) => message.role === 'assistant' && message.stopReason === 'aborted'
+      )
+      if (position === undefined || position < 0) continue
+      const committed = entryMessageId(entry, position)
+      if (!baseline.has(committed)) continue
+      if (!known.has(committed) && !this.aliases[committed]) aliases[committed] = preview.id
+      previews.delete(entry.byTaskId)
+    }
+    return aliases
   }
 
   input(input: InputState): void {
     if (!this.committed) return
     const known = this.feed.state.inputs.find((value) => value.inputId && value.inputId === input.inputId)
     if (known && !input.nativeInput && (known.nativeInput || known.outcome)) return
-    this.updateInputState([input])
+    const { events } = this.acceptInputFacts(this.feed.state.inputs, [input])
+    this.publish(events, undefined)
   }
 
-  beginAdmission(inputId: InputId): void {
-    this.admitting.add(inputId)
-    this.updateInputState()
+  completeLocalInput(inputId: InputId): void {
+    if (this.run) return
+    const { activity, inputs } = this.feed.state
+    const input = inputs.find((value) => value.inputId === inputId)
+    if (!input) return
+    this.publish([{ type: 'activity.changed', activity }], { inputs: [input] })
   }
 
-  endAdmission(inputId: InputId, accepted: boolean): void {
-    this.admitting.delete(inputId)
-    if (!accepted && !this.cycle.size) this.pending = false
-    this.updateInputState()
-  }
-
-  private updateInputState(changed: readonly InputState[] = []): void {
-    if (!this.committed) return
-    const state = this.feed.state
-    const { inputs, events } = this.acceptInputFacts(state.inputs, changed, this.revision)
-    const completion = this.takeCompletion(inputs, this.revision, this.committed?.entries.at(-1)?.id)
-    if (completion && !events.length) events.push({ type: 'activity.changed', activity: state.activity })
-    this.publish(events, completion)
-  }
-
-  private acceptInputFacts(before: readonly InputState[], changed: readonly InputState[], revision?: number) {
+  private acceptInputFacts(before: readonly InputState[], changed: readonly InputState[]) {
     let inputs = before
     const events: ObservationPayload[] = []
     for (const input of changed) {
@@ -170,48 +209,49 @@ export class DurableProjection {
         ),
         input
       ]
-      if (revision !== undefined) this.cycle.add(input.nativeInput?.id ?? input.inputId!)
       events.push({ type: 'input.changed', input })
     }
     return { inputs, events }
   }
 
-  private takeCompletion(
+  private advanceRun(
+    next: LiveRun | undefined,
     inputs: readonly InputState[],
-    revision: number | undefined,
+    publication: InputPublication['type'],
     head: EntryRecord['id'] | undefined
   ): DurableObservation['completion'] {
-    let unfinished = false
-    for (const input of inputs) {
-      if (input.outcome || input.facts.includes('locally-handled')) continue
-      this.cycle.add(input.nativeInput?.id ?? input.inputId!)
-      unfinished = true
+    const previous = this.run
+    if (next) {
+      const nextId = next.id ?? next.taskId
+      const run = previous?.id === nextId ? previous : { id: nextId, inputs: new Set<string>() }
+      for (const id of next.inputs) run.inputs.add(String(id))
+      this.run = run
+    } else {
+      this.run = undefined
     }
-    const pending = Boolean(this.admitting.size || this.nativeBusy || unfinished)
-    const complete = !pending && (this.pending || this.cycle.size > 0) && revision !== undefined
-    this.pending = pending
-    if (!complete) return
-    const completion = {
-      inputs: inputs.filter((input) => this.cycle.has(input.nativeInput?.id ?? input.inputId!)),
-      entryId: head?.toString()
+    const nextId = this.run?.id
+    if (!previous || previous.id === nextId || publication !== 'commit') return
+    return {
+      inputs: inputs.filter((input) => input.nativeInput && previous.inputs.has(input.nativeInput.id)),
+      ...(nextId === undefined ? { entryId: head?.toString() } : { nextRunId: nextId })
     }
-    this.cycle.clear()
-    return completion
   }
 
   private publish(
     events: readonly ObservationPayload[],
     completion: DurableObservation['completion'],
-    carrier = events.length - 1
+    answers?: readonly AnswerPosition[]
   ): void {
     try {
       events.forEach((event, index) => {
-        this.completion = index === carrier ? completion : undefined
+        this.completion = index === events.length - 1 ? completion : undefined
+        this.answerChanges = index === events.length - 1 ? answers : undefined
         if (isLivePartInput(event)) this.feed.publishPart(event)
         else this.feed.publish(event)
       })
     } finally {
       this.completion = undefined
+      this.answerChanges = undefined
     }
   }
 
@@ -219,7 +259,6 @@ export class DurableProjection {
     const preview = this.preview
     if (!preview || task !== preview.task || attempt !== preview.attempt) return false
     if (!appends.every(({ part }) => this.feed.hasStreamingText(preview.id, part))) return false
-    this.revision = undefined
     const ref = { session: this.ref, id: runtimeId<'item'>(preview.id) }
     for (const append of appends) this.feed.publishPart({ type: 'message.text-append', ref, ...append })
     return true
@@ -242,7 +281,6 @@ export class DurableProjection {
       else if (!isDeepStrictEqual(old, next)) changes.push({ type: 'put', part: index, value: next })
     }
     if (changes.length && !this.feed.publishPart({ type: 'message.parts', ref, changes })) return false
-    this.revision = undefined
     return true
   }
 
@@ -260,18 +298,11 @@ export class DurableProjection {
         tool: previewToolOutput(tool.part, slot.output)
       })
     }
-    this.revision = undefined
     for (const change of changes) this.feed.publishPart(change)
     return true
   }
 
-  commitToolResult(
-    before: ConversationView,
-    view: ConversationView,
-    entry: EntryRecord,
-    revision: number,
-    slotIndex: number
-  ): boolean {
+  commitToolResult(before: ConversationView, view: ConversationView, entry: EntryRecord, slotIndex: number): boolean {
     const committed = this.committed
     if (!committed || committed.entries !== before.entries) return false
     if (view.entries.length !== before.entries.length + 1 || view.entries.at(-1)?.id !== entry.id) return false
@@ -284,7 +315,6 @@ export class DurableProjection {
     if (!tool) return false
     committed.content.seal()
     this.committed = { entries: view.entries, content: committed.content }
-    this.revision = revision
     this.feed.publishPart({
       type: 'message.tool-output',
       ref: { session: this.ref, id: runtimeId(tool.id) },
@@ -295,16 +325,16 @@ export class DurableProjection {
   }
 
   update(view: ConversationView, publication?: InputPublication, history = this.history): void {
-    const revision = publication?.type === 'commit' ? publication.revision : undefined
-    this.revision = revision
     this.history = history
+    const answers = (publication?.answers ?? []).filter((answer) => this.answers.get(answer.inputId) !== answer.entryId)
+    for (const answer of answers) this.answers.set(answer.inputId, answer.entryId)
     const previousState = this.feed.state
     const { inputs, events: inputEvents } =
       publication?.type === 'snapshot'
         ? { inputs: publication.inputs, events: [] }
-        : this.acceptInputFacts(previousState.inputs, publication?.changes ?? [], revision)
+        : this.acceptInputFacts(previousState.inputs, publication?.changes ?? [])
     const live = view.docs['pi.live'] as LiveState | undefined
-    this.nativeBusy = Boolean(live?.run || live?.compactions?.length)
+    const completion = publication && this.advanceRun(live?.run, inputs, publication.type, view.entries.at(-1)?.id)
     const content = this.committedContent(view.entries)
     const generation = live?.generation
     const previous = this.preview
@@ -334,7 +364,6 @@ export class DurableProjection {
             }
           }
     )
-    const completion = this.takeCompletion(inputs, revision, view.entries.at(-1)?.id)
     let reset = false
     if (previous && previous !== preview) {
       const candidates = view.entries.flatMap((entry) =>
@@ -350,7 +379,14 @@ export class DurableProjection {
     }
     if (reset) this.feed.publish({ type: 'gap', reason: 'mapping-reset' })
     this.preview = preview
-    const activity = { state: live?.run ? ('active' as const) : ('idle' as const) }
+    const retry = generation?.retry
+    const activity: Activity = {
+      state: live?.run ? 'active' : 'idle',
+      ...(retry?.model !== undefined &&
+        retry.nextAttempt !== undefined && {
+          modelRetry: { modelId: retry.model, attempt: retry.nextAttempt, reason: retry.error }
+        })
+    }
     // A run start sends a snapshot so observers see its inputs and activity in one frame; so do the first
     // publication and a reset. Other updates carry only changes.
     const messages =
@@ -366,12 +402,13 @@ export class DurableProjection {
     ]
     if (
       messages &&
-      (previousState.activity.state !== activity.state ||
-        (!events.length && (completion || !isDeepStrictEqual(previousResults, this.backgroundResults))))
+      (!isDeepStrictEqual(previousState.activity, activity) ||
+        (!events.length &&
+          (completion || answers.length || !isDeepStrictEqual(previousResults, this.backgroundResults))))
     )
       events.push({ type: 'activity.changed', activity })
-    // Completion rides the first frame after which an observer holds the whole update.
-    this.publish(events, completion, messages ? events.length - 1 : 0)
+    // Deliver the boundary after its content and individual input outcomes.
+    this.publish(events, completion, answers)
   }
 
   /** Native views append the same entry records; project only appended entries and share the rest. */

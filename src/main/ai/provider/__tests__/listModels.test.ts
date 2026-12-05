@@ -720,6 +720,14 @@ describe('listModels — Ollama capabilities', () => {
 })
 
 describe('listModels — geminiFetcher API key transport', () => {
+  it('rejects a repeated page token instead of treating a partial catalog as complete', async () => {
+    const page = { value: { models: [], nextPageToken: 'same-page' } }
+    aiSdkGetFromApiMock.mockResolvedValueOnce(page).mockResolvedValueOnce(page)
+    await expect(listModels(makeGeminiProvider(), undefined, { throwOnError: true })).rejects.toThrow(
+      'repeated page token'
+    )
+  })
+
   it('passes the API key via the x-goog-api-key header, never the ?key= query (REGRESSION)', async () => {
     const provider = makeGeminiProvider()
 
@@ -2305,5 +2313,109 @@ describe('listModels — Poe declared chat endpoints', () => {
     aiSdkGetFromApiMock.mockRejectedValue(new Error('listing failed'))
     expect(await listModels(provider)).toEqual({ models: [] })
     await expect(listModels(provider, undefined, { throwOnError: true })).rejects.toThrow('listing failed')
+  })
+})
+
+describe('listModels — Command Code advertised routes', () => {
+  const provider = makeProvider({
+    id: 'commandcode',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://api.commandcode.ai/provider/v1',
+        modelsApiUrls: { default: 'https://api.commandcode.ai/provider/v1/models' }
+      },
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://api.commandcode.ai/provider/v1' },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.commandcode.ai/provider/v1' }
+    }
+  })
+
+  it.each([
+    ['claude-sonnet-4-6', ['/messages'], [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]],
+    [
+      'gpt-5.5',
+      ['/chat/completions', '/responses'],
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES]
+    ],
+    [
+      'deepseek/deepseek-v4-flash',
+      ['/chat/completions', '/responses', '/messages'],
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    ],
+    [
+      'z-ai/glm-5.3-flash',
+      ['/chat/completions', '/messages'],
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    ],
+    ['legacy-bot', ['/v1/messages'], [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]],
+    ['empty-bot', [], [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]],
+    ['unknown-bot', ['/future/path'], undefined]
+  ] satisfies [string, string[] | undefined, EndpointType[] | undefined][])(
+    'maps %s declaring %j to %j',
+    async (id, supported_endpoints, endpointTypes) => {
+      aiSdkGetFromApiMock.mockResolvedValueOnce({
+        value: {
+          data: [{ id, name: id, owned_by: 'command-code', context_length: 1000000, supported_endpoints }]
+        }
+      })
+      const { models } = await listModels(provider, undefined, { throwOnError: true })
+      expect(models).toHaveLength(1)
+      expect(models[0]).toMatchObject({ apiModelId: id, ownedBy: 'command-code', contextWindow: 1000000 })
+      expect(models[0].endpointTypes).toEqual(endpointTypes)
+    }
+  )
+
+  it('routes a Messages-only model to the Anthropic endpoint instead of the chat default', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'claude-sonnet-4-6',
+            name: 'Claude Sonnet 4.6',
+            owned_by: 'command-code',
+            context_length: 1000000,
+            supported_endpoints: ['/messages']
+          },
+          {
+            id: 'gpt-5.5',
+            name: 'GPT-5.5',
+            owned_by: 'command-code',
+            context_length: 400000,
+            supported_endpoints: ['/chat/completions', '/responses']
+          }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models).toHaveLength(2)
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+    expect(resolveEffectiveEndpoint(provider, makeModel({ ...models[0] }))).toMatchObject({
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      baseUrl: 'https://api.commandcode.ai/provider/v1'
+    })
+    expect(models[1].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES])
+    expect(resolveEffectiveEndpoint(provider, makeModel({ ...models[1] }))).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    })
+  })
+
+  it('uses the configured models URL, credentials and abort signal', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'bot', supported_endpoints: [] }] } })
+    const signal = new AbortController().signal
+    const { models } = await listModels(
+      makeProvider({
+        ...provider,
+        id: 'commandcode-copy',
+        presetProviderId: 'commandcode',
+        settings: { extraHeaders: { 'X-Custom': 'keep' } }
+      }),
+      signal
+    )
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+    const request = aiSdkGetFromApiMock.mock.calls[0][0]
+    expect(request.url).toBe('https://api.commandcode.ai/provider/v1/models')
+    expect(request.abortSignal).toBe(signal)
+    expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
+    expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 })

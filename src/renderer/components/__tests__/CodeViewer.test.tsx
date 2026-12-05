@@ -651,7 +651,7 @@ describe('CodeViewer', () => {
     expect(queryByText('line 2')).toBeNull()
     expect(selection.isCollapsed).toBe(true)
     fireEvent(document, new Event('selectionchange'))
-    await new Promise((resolve) => setTimeout(resolve, 120))
+    await act(() => vi.advanceTimersByTimeAsync(120))
     const copy = () => {
       let copied = ''
       const event = new Event('copy', { bubbles: true, cancelable: true })
@@ -929,5 +929,24 @@ describe('CodeViewer', () => {
       restore()
       clientWidth = 640
     }
+  })
+
+  it('selects a closer overflow-auto container inside an outer scroll-area-viewport and skips horizontal-only viewports', async () => {
+    const lines = Array.from({ length: 200 }, (_, index) => `line ${index}`)
+    const { getByTestId, getByText } = render(
+      <div data-slot="scroll-area-viewport" style={{ overflowY: 'auto', height: 600 }}>
+        <div data-testid="outer" style={{ overflowY: 'auto', height: 300 }}>
+          <div data-slot="scroll-area-viewport" style={{ overflowX: 'scroll', overflowY: 'hidden' }}>
+            <CodeViewer value={lines.join('\n')} language="text" expanded wrapped={false} />
+          </div>
+        </div>
+      </div>
+    )
+
+    const innerScroller = getByTestId('outer')
+    innerScroller.scrollTop = 1050
+    fireEvent.scroll(innerScroller)
+
+    await waitFor(() => expect(getByText('line 50')).toBeInTheDocument())
   })
 })

@@ -19,6 +19,74 @@ const call: UIMessageChunk = {
 }
 
 describe('gateway protocol fidelity', () => {
+  it('preserves native Anthropic stop sequences in SSE and JSON without overriding truncation', () => {
+    const metadata = { rawFinishReason: 'stop_sequence', providerMetadata: { anthropic: { stopSequence: 'END' } } }
+    for (const [finishReason, stop_reason, stop_sequence] of [
+      ['stop', 'stop_sequence', 'END'],
+      ['length', 'max_tokens', null]
+    ] as const) {
+      const adapter = new AiSdkToAnthropicSse({ model: 'anthropic:claude' })
+      const output = events(adapter, [
+        { type: 'message-metadata', messageMetadata: metadata },
+        { type: 'finish', finishReason }
+      ])
+      expect(output).toContainEqual(
+        expect.objectContaining({
+          type: 'message_delta',
+          delta: expect.objectContaining({ stop_reason, stop_sequence })
+        })
+      )
+      expect(adapter.buildNonStreamingResponse()).toMatchObject({ stop_reason, stop_sequence })
+    }
+  })
+
+  it('preserves Responses item order, phases and citations across a tool call', () => {
+    const adapter = new AiSdkToOpenAiResponsesSse({ model: 'openai:codex' })
+    const annotation = {
+      type: 'url_citation',
+      url: 'https://example.test',
+      title: 'Source',
+      start_index: 0,
+      end_index: 4
+    }
+    const output = events(adapter, [
+      { type: 'text-start', id: 'preamble', providerMetadata: { openai: { itemId: 'msg_pre', phase: 'commentary' } } },
+      { type: 'text-delta', id: 'preamble', delta: 'Checking.' },
+      { type: 'text-end', id: 'preamble' },
+      { type: 'tool-input-available', toolCallId: 'call', toolName: 'lookup', input: {} },
+      { type: 'text-start', id: 'answer', providerMetadata: { openai: { itemId: 'msg_final' } } },
+      { type: 'text-delta', id: 'answer', delta: 'Done.' },
+      {
+        type: 'text-end',
+        id: 'answer',
+        providerMetadata: { openai: { phase: 'final_answer', annotations: [annotation] } }
+      },
+      { type: 'finish', finishReason: 'stop' }
+    ])
+    const items = [
+      expect.objectContaining({
+        id: 'msg_pre',
+        phase: 'commentary',
+        content: [expect.objectContaining({ text: 'Checking.' })]
+      }),
+      expect.objectContaining({ type: 'function_call', call_id: 'call' }),
+      expect.objectContaining({
+        id: 'msg_final',
+        phase: 'final_answer',
+        content: [expect.objectContaining({ text: 'Done.', annotations: [annotation] })]
+      })
+    ]
+    expect(output).toContainEqual(
+      expect.objectContaining({
+        type: 'response.output_text.annotation.added',
+        item_id: 'msg_final',
+        annotation
+      })
+    )
+    expect(output.at(-1)).toMatchObject({ type: 'response.completed', response: { output: items } })
+    expect(adapter.buildNonStreamingResponse().output).toEqual(items)
+  })
+
   it.each(['stop', 'tool-calls', 'other'] as const)('retains complete tools with a final %s', (reason) => {
     const chunks: UIMessageChunk[] = [call, { type: 'finish', finishReason: reason }]
     expect(events(new AiSdkToOpenAiSse({ model: 'test' }), chunks).at(-1)?.choices[0].finish_reason).toBe('tool_calls')
@@ -89,6 +157,24 @@ describe('gateway protocol fidelity', () => {
     })
   })
 
+  it('keeps Chat ciphertext in one stream frame and in the assembled assistant message', () => {
+    const ciphertext = 'opaque-state'
+    const providerMetadata = { openaiCompatible: { reasoningEncryptedContent: ciphertext } }
+    const adapter = new AiSdkToOpenAiSse({ model: 'test' })
+    const output = events(adapter, [
+      { type: 'reasoning-end', id: 'r1', providerMetadata },
+      { ...call, providerMetadata },
+      { type: 'finish', finishReason: 'tool-calls' }
+    ])
+    expect(output.map((event) => event.choices[0].delta).filter((delta) => delta.encrypted_content)).toEqual([
+      { encrypted_content: ciphertext }
+    ])
+    expect(adapter.buildNonStreamingResponse().choices[0].message).toMatchObject({
+      encrypted_content: ciphertext,
+      tool_calls: [expect.objectContaining({ id: 'lookup_1' })]
+    })
+  })
+
   it('keeps cache writes distinct from cache reads and cache-inclusive input totals', () => {
     const chunks: UIMessageChunk[] = [
       {
@@ -103,7 +189,7 @@ describe('gateway protocol fidelity', () => {
       },
       { type: 'finish', finishReason: 'stop' }
     ]
-    const chat = events(new AiSdkToOpenAiSse({ model: 'openrouter:claude' }), chunks)
+    const chat = events(new AiSdkToOpenAiSse({ model: 'openrouter:claude', includeUsage: true }), chunks)
     expect(chat.at(-1)?.usage).toMatchObject({
       prompt_tokens: 100,
       completion_tokens: 10,
@@ -161,7 +247,7 @@ describe('gateway protocol fidelity', () => {
       },
       { type: 'finish', finishReason: 'stop' }
     ]
-    const chat = events(new AiSdkToOpenAiSse({ model: 'test' }), chunks).at(-1)
+    const chat = events(new AiSdkToOpenAiSse({ model: 'test', includeUsage: true }), chunks).at(-1)
     expect(chat?.usage?.prompt_tokens_details).toEqual({ cache_write_tokens: 0 })
     const response = new AiSdkToOpenAiResponsesSse({ model: 'test' })
     events(response, chunks)

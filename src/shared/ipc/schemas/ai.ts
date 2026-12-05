@@ -1,11 +1,28 @@
 import type { EmbeddingModelUsage, LanguageModelUsage, ModelMessage } from 'ai'
 import * as z from 'zod'
 
+import type { RuntimeAccountResult, SubscriptionUsageResult } from '@cherrystudio/agent-runtime'
 import { imageParamsSchema } from '@cherrystudio/provider-registry'
 import type { AgentAttachmentSelection } from '@cherrystudio/remote-protocol/agent'
 import { AgentConfigChangePreviewSchema } from '@shared/ai/agentConfigToolOutput'
 import { agentImportSnapshotSchema, type AgentImportSnapshot } from '@shared/ai/agentImport'
+import type { AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
 import type { ClaudeCodeBinaryStatus } from '@shared/ai/claudeCodeBinary'
+import type { ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
+import {
+  LocalAgentAccountSchema,
+  LocalAgentConfigurationSchema,
+  LocalAgentLaunchSettingsSchema,
+  LocalAgentInstallResultSchema,
+  LocalAgentModelCatalogSchema,
+  LocalAgentUninstallResultSchema,
+  LocalAgentUninstallComponentSchema,
+  LocalAgentCheckResultSchema,
+  type LocalAgentSessionInfo,
+  type LocalAgentSessionView,
+  type LocalAgentNotice,
+  type LocalAgentDetection
+} from '@shared/ai/localAgent'
 import type { ProjectionNotification, MessageProjectionView, ProjectionTarget } from '@shared/ai/messageProjection'
 import { ProfileStarterModeSchema, ProfileStartersSchema } from '@shared/ai/profileStarters'
 import type {
@@ -24,8 +41,11 @@ import {
   AgentBaseSchema,
   AgentEntitySchema,
   AgentSkillIdSetSchema,
+  CreateLocalAgentBindingSchema,
   ScheduledTaskEntitySchema,
-  TimeoutMinutesAtomSchema
+  TimeoutMinutesAtomSchema,
+  UpdateAgentSchema,
+  UpdateLocalAgentBindingSchema
 } from '@shared/data/api/schemas/agents'
 import {
   AgentSessionEntitySchema,
@@ -50,9 +70,15 @@ import {
 import { MODEL_METADATA_FIELDS } from '@shared/data/types/modelMetadata'
 import { TopicSchema } from '@shared/data/types/topic'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
-import { AbsoluteFilePathSchema, FileVersionSchema } from '@shared/types/file'
+import { AbsoluteFilePathSchema, FileTypeSchema, FileVersionSchema } from '@shared/types/file'
+import {
+  LOCAL_AGENT_WEB_UI_IDS,
+  type ManagedToolStatusState,
+  type CodeBuddyWebUiStatus
+} from '@shared/types/managedTool'
 
 import { defineRoute } from '../define'
+import { uint8ArraySchema } from './common'
 import { ImageBytesSchema } from './entityImage'
 
 /**
@@ -86,8 +112,12 @@ export type HeartbeatDocument = z.infer<typeof HeartbeatDocumentSchema>
 export const HeartbeatRunResultSchema = z.enum(['started', 'empty', 'disabled', 'busy', 'paused'])
 export type HeartbeatRunResult = z.infer<typeof HeartbeatRunResultSchema>
 
+const localAgentRequestConfigSchema = LocalAgentConfigurationSchema.extend({ agentId: z.string().min(1).optional() })
+
 export const CreateAgentCommandSchema = AgentBaseSchema.extend({
+  model: UniqueModelIdSchema.nullable(),
   type: AgentEntitySchema.shape.type,
+  localRuntime: CreateLocalAgentBindingSchema.optional(),
   avatarImage: ImageBytesSchema.optional(),
   /**
    * Create-only: ids of pre-existing global skills to enable for the new
@@ -99,7 +129,11 @@ export const CreateAgentCommandSchema = AgentBaseSchema.extend({
    * QR-login channels are always created inactive.
    */
   channels: z.array(AgentChannelDraftSchema).optional()
-})
+}).refine(
+  (value) =>
+    value.type === 'local' ? !!value.localRuntime && value.model === null : !value.localRuntime && value.model !== null,
+  { message: 'Local agents require localRuntime; provider agents require a model' }
+)
 export type CreateAgentCommand = z.infer<typeof CreateAgentCommandSchema>
 
 /**
@@ -219,14 +253,96 @@ const projectionTargetSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('child'), sessionId: z.string().min(1), toolCallId: z.string().min(1) })
 ]) satisfies z.ZodType<ProjectionTarget>
 
+const predictionRequest = z.strictObject({
+  sessionId: z.string().min(1),
+  replyId: z.string().min(1),
+  requestId: z.uuid()
+})
+
+const composerFollowupItemInput = z.strictObject({
+  topicId: z.string().min(1),
+  id: z.uuid()
+})
+const composerFollowupDraftSchema = z.strictObject({
+  text: z.string(),
+  tokens: z.array(
+    z.strictObject({
+      id: z.string(),
+      kind: z.string(),
+      label: z.string(),
+      icon: z.string().optional(),
+      description: z.string().optional(),
+      sourceMessageId: z.string().optional(),
+      promptText: z.string().optional(),
+      payload: z.unknown().optional(),
+      index: z.number(),
+      textOffset: z.number()
+    })
+  )
+})
+const composerQueuedAttachmentSchema = z.strictObject({
+  fileTokenSourceId: z.string().min(1),
+  path: AbsoluteFilePathSchema.optional(),
+  data: uint8ArraySchema.optional(),
+  previewUrl: z.string().optional(),
+  name: z.string(),
+  origin_name: z.string(),
+  ext: z.string(),
+  size: z.number().nonnegative(),
+  type: FileTypeSchema,
+  composerFileKind: z.literal('pasted-text').optional()
+})
+const composerMessagePartSchema = z.custom<CherryMessagePart>(
+  (value) => typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string',
+  { message: 'Expected a message part object' }
+)
+
+const composerFollowupPayloadSchema = z.strictObject({
+  text: z.string(),
+  userMessageParts: z.array(composerMessagePartSchema),
+  attachments: z.array(composerQueuedAttachmentSchema).optional(),
+  mentionedModels: mentionedModelIdsSchema,
+  reasoningEffort: ReasoningEffortOptionSchema.optional(),
+  serviceTier: ServiceTierSelectionSchema.optional(),
+  fastMode: z.boolean().optional(),
+  chatTarget: z
+    .strictObject({
+      parentAnchorId: z.string().nullable(),
+      mode: z.enum(['active-path', 'reserved-branch'])
+    })
+    .optional()
+})
+const composerFollowupEditOutgoingSchema = z.strictObject({
+  id: z.uuid(),
+  draft: composerFollowupDraftSchema,
+  payload: composerFollowupPayloadSchema
+})
+
 export const aiRequestSchemas = {
-  'ai.agent.session.predict_prompt': defineRoute({
+  'ai.agent.delegation.read': defineRoute({
+    input: z.strictObject({ originSessionId: z.string().min(1), requestId: z.string().min(1) }),
+    output: z.custom<AgentDelegationSnapshot>()
+  }),
+  'ai.agent.delegation.cancel': defineRoute({
+    input: z.strictObject({ originSessionId: z.string().min(1), requestId: z.string().min(1) }),
+    output: z.void()
+  }),
+  'ai.agent.delegation.respond': defineRoute({
     input: z.strictObject({
-      sessionId: z.string().min(1),
-      replyId: z.string().min(1),
-      modelId: UniqueModelIdSchema,
-      requestId: z.uuid()
+      originSessionId: z.string().min(1),
+      requestId: z.string().min(1),
+      approvalId: z.string().min(1),
+      approved: z.boolean(),
+      reason: z.string().optional(),
+      updatedInput: z.record(z.string(), z.unknown()).optional()
     }),
+    output: z.boolean()
+  }),
+  'ai.agent.session.predict_prompt': defineRoute({
+    input: z.union([
+      predictionRequest.extend({ modelId: UniqueModelIdSchema }),
+      predictionRequest.extend({ localModelId: z.string().min(1) })
+    ]),
     output: z.object({ supported: z.boolean(), text: z.string() })
   }),
   'ai.agent.session.abort_prediction': defineRoute({
@@ -271,6 +387,7 @@ export const aiRequestSchemas = {
       // With a requestId: also push each text delta to the caller as `ai.text.delta` while generating.
       streamDeltas: z.boolean().optional(),
       ...aiChatRequestShape,
+      utilityTask: z.boolean().optional(),
       disableTools: z.boolean().optional(),
       reasoningEffort: ReasoningEffortOptionSchema.optional(),
       serviceTier: ServiceTierSelectionSchema.optional(),
@@ -365,7 +482,8 @@ export const aiRequestSchemas = {
           reasoningEffort: ReasoningEffortOptionSchema.optional(),
           serviceTier: ServiceTierSelectionSchema.optional(),
           fastMode: z.boolean().optional(),
-          followUp: z.boolean().optional()
+          followUp: z.boolean().optional(),
+          resendUnsentMessageId: z.uuid().optional()
         }),
         z.object({
           ...aiStreamRegenerateShape,
@@ -397,6 +515,40 @@ export const aiRequestSchemas = {
   'ai.stream.abort': defineRoute({
     input: z.strictObject({ topicId: z.string().min(1) }),
     output: z.void()
+  }),
+
+  // ── Composer follow-up queue (main-process memory) ──
+  'ai.followups.enqueue': defineRoute({
+    input: z.strictObject({
+      topicId: z.string().min(1),
+      statusTopicId: z.string().min(1).optional(),
+      draft: composerFollowupDraftSchema,
+      payload: composerFollowupPayloadSchema,
+      consumeEditId: z.uuid().optional()
+    }),
+    output: z.custom<ComposerFollowupQueueItem>()
+  }),
+  'ai.followups.remove': defineRoute({ input: composerFollowupItemInput, output: z.boolean() }),
+  'ai.followups.reorder': defineRoute({
+    input: z.strictObject({
+      topicId: z.string().min(1),
+      before: z.array(z.uuid()),
+      after: z.array(z.uuid())
+    }),
+    output: z.boolean()
+  }),
+  'ai.followups.set_paused': defineRoute({
+    input: z.strictObject({ topicId: z.string().min(1), paused: z.boolean() }),
+    output: z.boolean()
+  }),
+  'ai.followups.send': defineRoute({ input: composerFollowupItemInput, output: z.boolean() }),
+  'ai.followups.begin_edit': defineRoute({
+    input: composerFollowupItemInput.extend({ outgoing: composerFollowupEditOutgoingSchema.optional() }),
+    output: z.custom<ComposerFollowupQueueItem>().nullable()
+  }),
+  'ai.followups.release_edit': defineRoute({
+    input: composerFollowupItemInput.extend({ consume: z.boolean().optional() }),
+    output: z.boolean()
   }),
 
   // ── Tool calls: deferred results + approval decisions. Spans two owners
@@ -436,6 +588,174 @@ export const aiRequestSchemas = {
   }),
 
   // ── Agent session warm-connection lifecycle ──
+  'ai.local_agents.select_session_model': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), modelId: z.string().min(1) }),
+    output: z.custom<LocalAgentSessionInfo>()
+  }),
+  'ai.local_agents.set_config_option': defineRoute({
+    input: z.strictObject({
+      sessionId: z.string().min(1),
+      configId: z.string().min(1),
+      value: z.union([z.string(), z.boolean()])
+    }),
+    output: z.custom<LocalAgentSessionInfo>()
+  }),
+  'ai.local_agents.set_thought_level': defineRoute({
+    input: z.strictObject({
+      sessionId: z.string().min(1),
+      configId: z.string().min(1),
+      value: z.string(),
+      modelId: z.string().min(1).optional()
+    }),
+    output: z.custom<LocalAgentSessionInfo>()
+  }),
+  'ai.local_agents.session_info': defineRoute({
+    input: z.object({ sessionId: z.string() }),
+    output: z.custom<LocalAgentSessionView>()
+  }),
+  'ai.local_agents.set_session_interactive': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), active: z.boolean() }),
+    output: z.void()
+  }),
+  'ai.local_agents.detect': defineRoute({ input: z.object({}), output: z.custom<LocalAgentDetection[]>() }),
+  'ai.local_agents.web_start': defineRoute({
+    input: localAgentRequestConfigSchema,
+    output: z.custom<ManagedToolStatusState>()
+  }),
+  'ai.local_agents.web_stop': defineRoute({
+    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
+    output: z.void()
+  }),
+  'ai.codebuddy_web.status': defineRoute({ input: z.void(), output: z.custom<CodeBuddyWebUiStatus>() }),
+  'ai.codebuddy_web.start': defineRoute({
+    input: localAgentRequestConfigSchema,
+    output: z.custom<CodeBuddyWebUiStatus>()
+  }),
+  'ai.codebuddy_web.stop': defineRoute({ input: z.void(), output: z.void() }),
+  'ai.local_agents.uninstall_components': defineRoute({
+    input: z.object({ presetId: z.string().min(1), expectedPath: z.string().min(1) }),
+    output: z.array(LocalAgentUninstallComponentSchema)
+  }),
+  'ai.local_agents.uninstall': defineRoute({
+    input: z.object({
+      presetId: z.string().min(1),
+      expectedPath: z.string().min(1),
+      expectedComponents: z.array(LocalAgentUninstallComponentSchema).min(1)
+    }),
+    output: LocalAgentUninstallResultSchema
+  }),
+  'ai.local_agents.version': defineRoute({
+    input: z.object({ presetId: z.string().min(1), latest: z.boolean() }),
+    output: z.object({ current: z.string().optional(), latest: z.string().optional(), canUpgrade: z.boolean() })
+  }),
+  'ai.local_agents.install': defineRoute({
+    input: z.object({
+      presetId: z.string().min(1),
+      targetVersion: z.string().optional(),
+      systemOnly: z.boolean().optional()
+    }),
+    output: LocalAgentInstallResultSchema
+  }),
+  'ai.local_agents.subscription_usage': defineRoute({
+    input: z.strictObject({ agentId: z.string().min(1), sessionId: z.string().min(1).optional() }),
+    output: z.discriminatedUnion('status', [
+      z.object({
+        status: z.literal('available'),
+        readAt: z.number(),
+        balances: z
+          .array(
+            z.object({
+              id: z.string(),
+              label: z.string(),
+              amount: z.number().nonnegative(),
+              currency: z.string().regex(/^[A-Z]{3}$/)
+            })
+          )
+          .optional(),
+        windows: z.array(
+          z.object({
+            id: z.string(),
+            label: z.string(),
+            groupLabel: z.string().optional(),
+            usedRatio: z.number().nonnegative(),
+            durationMinutes: z.number().positive().optional(),
+            resetsAt: z.number().optional()
+          })
+        )
+      }),
+      z.object({ status: z.literal('signed-out') }),
+      z.object({ status: z.literal('unsupported') }),
+      z.object({ status: z.literal('unavailable') })
+    ]) satisfies z.ZodType<SubscriptionUsageResult>
+  }),
+  'ai.local_agents.read_account': defineRoute({
+    input: localAgentRequestConfigSchema,
+    output: z.discriminatedUnion('status', [
+      z.object({
+        status: z.literal('signed-in'),
+        account: z
+          .object({
+            id: z.string().optional(),
+            email: z.string().optional(),
+            displayName: z.string().optional(),
+            workspace: z.object({ id: z.string().optional(), name: z.string().optional() }).optional()
+          })
+          .optional()
+      }),
+      z.object({ status: z.enum(['signed-out', 'unknown', 'unsupported']) })
+    ]) satisfies z.ZodType<RuntimeAccountResult>
+  }),
+  'ai.local_agents.authenticate': defineRoute({
+    input: z.strictObject({
+      requestId: z.uuid(),
+      agentId: z.string().min(1).optional(),
+      config: LocalAgentConfigurationSchema,
+      methodId: z.string().min(1),
+      secret: z.string().min(1).optional(),
+      provider: z
+        .string()
+        .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/)
+        .optional()
+    }),
+    output: LocalAgentAccountSchema.optional()
+  }),
+  'ai.local_agents.cancel_auth': defineRoute({ input: z.strictObject({ requestId: z.uuid() }), output: z.void() }),
+  'ai.local_agents.respond_auth_consent': defineRoute({
+    input: z.strictObject({ requestId: z.uuid(), promptId: z.uuid(), decision: z.enum(['accept', 'decline']) }),
+    output: z.void()
+  }),
+  'ai.local_agents.select_model': defineRoute({
+    input: z.strictObject({
+      agentId: z.string().min(1),
+      nativeModel: z.string().min(1).optional(),
+      sourceModelId: LocalAgentConfigurationSchema.shape.sourceModelId,
+      sourceModelViaGateway: LocalAgentConfigurationSchema.shape.sourceModelViaGateway
+    }),
+    output: AgentEntitySchema
+  }),
+  'ai.local_agents.models': defineRoute({ input: localAgentRequestConfigSchema, output: LocalAgentModelCatalogSchema }),
+  'ai.local_agents.open_terminal': defineRoute({
+    input: localAgentRequestConfigSchema.extend({
+      login: z
+        .union([z.boolean(), z.strictObject({ provider: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) })])
+        .optional(),
+      directory: AbsoluteFilePathSchema.optional(),
+      terminal: z.string().optional()
+    }),
+    output: z.object({ success: z.boolean(), message: z.string().optional() })
+  }),
+  'ai.local_agents.check': defineRoute({
+    input: localAgentRequestConfigSchema,
+    output: LocalAgentCheckResultSchema
+  }),
+  'ai.local_agents.update_settings': defineRoute({
+    input: z.strictObject({
+      agentId: z.string().min(1),
+      name: UpdateAgentSchema.shape.name,
+      settings: UpdateLocalAgentBindingSchema
+    }),
+    output: AgentEntitySchema
+  }),
   'ai.agent.create': defineRoute({
     input: CreateAgentCommandSchema,
     output: AgentEntitySchema
@@ -446,7 +766,7 @@ export const aiRequestSchemas = {
     output: AgentConfigChangePreviewSchema
   }),
   'ai.agent.restore': defineRoute({
-    input: z.object({ agentId: z.string() }),
+    input: z.object({ agentId: z.string(), launchSettings: LocalAgentLaunchSettingsSchema.optional() }),
     output: AgentEntitySchema
   }),
   'ai.agent.delete': defineRoute({
@@ -478,7 +798,7 @@ export const aiRequestSchemas = {
     output: z.strictObject({ sessionId: z.string().min(1) })
   }),
   'ai.agent.session.commands': defineRoute({
-    input: z.strictObject({ sessionId: z.string().min(1) }),
+    input: z.strictObject({ sessionId: z.string().min(1), refresh: z.boolean().optional() }),
     output: z.void()
   }),
   'ai.agent.session.fork': defineRoute({
@@ -492,9 +812,31 @@ export const aiRequestSchemas = {
     input: z.strictObject({ sessionId: z.uuid(), messageId: z.uuid() }),
     output: z.strictObject({ messageId: z.uuid(), version: z.string(), parts: z.array(z.custom<CherryMessagePart>()) })
   }),
-  'ai.agent.session.set_pending_input_count': defineRoute({
-    input: z.strictObject({ sessionId: z.uuid(), count: z.number().int().nonnegative() }),
-    output: z.void()
+  'ai.agent.session.change_followups': defineRoute({
+    input: z.strictObject({
+      topicId: z.string().min(1),
+      change: z.discriminatedUnion('type', [
+        z.strictObject({
+          type: z.literal('begin-edit'),
+          inputId: z.uuid(),
+          revision: z.int().nonnegative(),
+          token: z.uuid()
+        }),
+        z.strictObject({ type: z.literal('cancel-edit'), inputId: z.uuid(), token: z.uuid() }),
+        z.strictObject({
+          type: z.literal('edit'),
+          inputId: z.uuid(),
+          revision: z.int().nonnegative(),
+          token: z.uuid(),
+          parts: z.array(z.custom<CherryMessagePart>())
+        }),
+        z.strictObject({ type: z.literal('reorder'), before: z.array(z.uuid()), after: z.array(z.uuid()) }),
+        z.strictObject({ type: z.literal('withdraw'), inputId: z.uuid() }),
+        z.strictObject({ type: z.literal('steer'), inputId: z.uuid() }),
+        z.strictObject({ type: z.literal('resume') })
+      ])
+    }),
+    output: z.boolean()
   }),
   'ai.agent.session.edit_resend': defineRoute({
     input: z.strictObject({
@@ -539,6 +881,41 @@ export const aiRequestSchemas = {
   }),
 
   // ── Agent session runtime queries & commands ──
+  'ai.agent.session.refresh_goal': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1) }),
+    output: z.void()
+  }),
+  'ai.agent.session.run_slash_command': defineRoute({
+    input: z.strictObject({
+      sessionId: z.string().min(1),
+      text: z.string().min(1),
+      generation: z.string().min(1).optional(),
+      commandName: z.string().min(1).optional(),
+      contextId: z.string().min(1).optional()
+    }),
+    output: z.strictObject({
+      accepted: z.boolean(),
+      unrecognized: z.literal(true).optional(),
+      submitAsMessage: z.literal(true).optional(),
+      commandName: z.string().optional(),
+      generation: z.string().optional(),
+      notice: z
+        .strictObject({
+          severity: z.enum(['info', 'warning', 'error']),
+          title: z.string(),
+          description: z.string().optional()
+        })
+        .optional()
+    })
+  }),
+  'ai.agent.session.compact': defineRoute({
+    input: z.strictObject({
+      sessionId: z.string().min(1),
+      generation: z.string().min(1),
+      instructions: z.string().trim().min(1).optional()
+    }),
+    output: z.boolean()
+  }),
   // Takes a fresh context-usage reading for a UI about to show it. Best-effort and throttled in main:
   // a session with no live connection keeps its last published value. The result arrives on the
   // session's shared-cache key, not here.
@@ -613,6 +990,13 @@ export const aiRequestSchemas = {
  * its coalescing/liveness intact — it does not `broadcast`.
  */
 export type AiEventSchemas = {
+  'ai.local_agents.auth_prompt': { requestId: string; url?: string; code?: string }
+  'ai.local_agents.auth_consent': { requestId: string; promptId: string; prompt?: { url: string; message: string } }
+  'ai.local_agents.notice': { sessionId: string; notice: LocalAgentNotice }
+  'ai.local_agents.session_updated': LocalAgentSessionView & {
+    sessionId: string
+    restoreUnavailable?: boolean
+  }
   'ai.agent.import.progress': AgentImportSnapshot
   'ai.projection.changed': { subscriptionId: string; update: ProjectionNotification }
   'ai.claude_code.binary.changed': ClaudeCodeBinaryStatus
