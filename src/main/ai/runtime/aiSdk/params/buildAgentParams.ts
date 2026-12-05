@@ -34,7 +34,7 @@ import {
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { getBaseModelName, isFunctionCallingModel } from '@shared/utils/model'
-import { clampOutputBudget } from '@shared/utils/outputBudget'
+import { clampOutputBudget, resolveOutputBudgetCeiling } from '@shared/utils/outputBudget'
 import {
   finalizeWebToolRoutes,
   isSupportFastMode,
@@ -853,8 +853,26 @@ function buildAgentOptions(
     sdkConfig.providerOptionsKey,
     reasoning.budgetTokens
   )
+  // Explicit thinking overrides bypass `resolveModeBudget`'s `clampToMaxTokens`,
+  // so bound them here: the Anthropic adapter sends
+  // `max_tokens = remainder + thinking`, and an unbounded override would push
+  // that total above the requested total / model ceiling (#26372).
+  const outputCeiling = resolveOutputBudgetCeiling(model.maxOutputTokens)
+  const boundedBudgetTokens = boundAnthropicThinkingBudget(
+    effectiveBudgetTokens,
+    requestedMaxOutputTokens,
+    outputCeiling,
+    endpointType
+  )
+  if (boundedBudgetTokens !== effectiveBudgetTokens) {
+    effectiveProviderOptions = withThinkingBudget(
+      effectiveProviderOptions,
+      sdkConfig.providerOptionsKey,
+      boundedBudgetTokens
+    )
+  }
   const adjustedMaxOutputTokens = adjustMaxOutputTokensForReasoning(requestedMaxOutputTokens, endpointType, {
-    budgetTokens: effectiveBudgetTokens
+    budgetTokens: boundedBudgetTokens
   })
   // Defense in depth: `requestedMaxOutputTokens` is already clamped, but the
   // reasoning adjustment and custom `standardParams` merges run after it —
@@ -886,7 +904,8 @@ function buildAgentOptions(
     sdkConfig.providerSettings.fetch = createCustomParamsFetch(
       sdkConfig.providerSettings.fetch ?? globalThis.fetch,
       customBodyParams,
-      chatCompletions
+      chatCompletions,
+      model.maxOutputTokens
     )
   }
   const finalProviderOptions =
@@ -945,6 +964,54 @@ function resolveEffectiveThinkingBudget(
   return thinkingOptions.type === 'enabled' && typeof thinkingOptions.budgetTokens === 'number'
     ? thinkingOptions.budgetTokens
     : undefined
+}
+
+/**
+ * Bound an explicit Anthropic thinking budget so the adapter-serialized total
+ * (`remainder + thinking`) stays within the requested total and the model
+ * ceiling (#26372). Mirrors `resolveModeBudget`'s `clampToMaxTokens`, which
+ * explicit provider-option overrides bypass. Returns `undefined` when no
+ * thinking budget can fit (the caller then omits thinking rather than sending
+ * an invalid `budget >= max_tokens` request). Exported for unit testing.
+ */
+export function boundAnthropicThinkingBudget(
+  budgetTokens: number | undefined,
+  requestedMaxOutputTokens: number | undefined,
+  outputCeiling: number,
+  endpointType: EndpointType | undefined
+): number | undefined {
+  if (budgetTokens === undefined || endpointType !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return budgetTokens
+  if (!Number.isSafeInteger(budgetTokens) || budgetTokens <= 0) return undefined
+  const cap = requestedMaxOutputTokens !== undefined ? Math.min(requestedMaxOutputTokens, outputCeiling) : outputCeiling
+  const maxBudget = cap - 1
+  if (maxBudget < 1) return undefined
+  return budgetTokens > maxBudget ? maxBudget : budgetTokens
+}
+
+function withThinkingBudget(
+  providerOptions: ProviderOptions,
+  providerOptionsKey: string,
+  budgetTokens: number | undefined
+): ProviderOptions {
+  const namespace = providerOptions[providerOptionsKey]
+  const thinking = (namespace as Record<string, unknown> | undefined)?.thinking
+  if (thinking === null || typeof thinking !== 'object' || Array.isArray(thinking)) return providerOptions
+  const thinkingRecord = thinking as Record<string, unknown>
+  if (thinkingRecord.type !== 'enabled') return providerOptions
+  // No budget fits (e.g. the total cap is 1 token): drop thinking rather than
+  // send an invalid `budget >= max_tokens` request.
+  if (budgetTokens === undefined) {
+    const ns = { ...(namespace as Record<string, unknown>) }
+    delete ns.thinking
+    return { ...providerOptions, [providerOptionsKey]: ns as ProviderOptions[string] }
+  }
+  return {
+    ...providerOptions,
+    [providerOptionsKey]: {
+      ...(namespace as Record<string, unknown>),
+      thinking: { ...(thinkingRecord as Record<string, unknown>), budgetTokens }
+    } as ProviderOptions[string]
+  }
 }
 
 /**

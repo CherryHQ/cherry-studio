@@ -32,8 +32,10 @@ function budgetError(message: string, body: unknown, statusCode = 422, responseB
   return new APICallError({ message, url: 'https://api.test/v1', requestBodyValues: body, statusCode, responseBody })
 }
 
-function policy() {
-  return { enabled: false, maxAttempts: 2, backoffEnabled: false, fallbackModelIds: [] as string[] }
+import type { RetryPolicy } from '../retryPolicy'
+
+function policy(): RetryPolicy {
+  return { enabled: false, maxAttempts: 2, backoffEnabled: false, fallbackModelIds: [] }
 }
 
 describe('outputTokenRetry u32 deserialization (#26372)', () => {
