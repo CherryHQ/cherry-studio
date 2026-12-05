@@ -37,6 +37,7 @@ import { toCreateMcpServerDto } from '@renderer/utils/mcpServerDraft'
 import { objectKeys } from '@renderer/utils/object'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { MCP_PACKAGE_UPLOAD_MAX_BYTES, toMiB } from '@shared/ipc/limits'
 
 import { resolveMcpPackageIconUrl, resolveMcpPackagePathPlaceholders, resolveMcpPackageVersion } from './mcpPackage'
 
@@ -189,6 +190,18 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
 
         // Process package file
         try {
+          // Pre-check before `arrayBuffer()`: the whole package would otherwise
+          // cross IPC via structured clone (both processes holding a full copy).
+          // The route schema + service guard re-validate main-side regardless.
+          if (packageFile.size > MCP_PACKAGE_UPLOAD_MAX_BYTES) {
+            toast.error(
+              t('settings.mcp.addServer.importFrom.packageTooLarge', {
+                limit: toMiB(MCP_PACKAGE_UPLOAD_MAX_BYTES)
+              })
+            )
+            setLoading(false)
+            return
+          }
           const installTimestamp = Date.now()
           const packageBuffer = await packageFile.arrayBuffer()
           const result = isMcpbImport
