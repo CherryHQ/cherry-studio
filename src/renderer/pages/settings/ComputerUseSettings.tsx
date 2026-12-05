@@ -13,7 +13,8 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
-  SettingsPageHeader
+  SettingsPageHeader,
+  SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { ipcApi } from '@renderer/ipc'
 import { isLinux } from '@renderer/utils/platform'
@@ -59,7 +60,7 @@ export function ComputerUseSettings() {
 
   return (
     <SettingsContentColumn>
-      <SettingsPageHeader title={t('settings.computerUse.title')} help={t('settings.computerUse.description')} />
+      <SettingsPageHeader title={t('settings.computerUse.title')} description={t('settings.computerUse.description')} />
       <SettingGroup>
         <SettingRow className="flex-nowrap">
           <div className="min-w-0 flex-1">
@@ -91,7 +92,7 @@ export function ComputerUseSettings() {
           />
         </SettingRow>
         {saveError && (
-          <p role="alert" className="mt-2 text-error text-sm">
+          <p role="alert" className="mt-2 text-sm text-error">
             {t('settings.computerUse.controlError')}
           </p>
         )}
@@ -129,12 +130,31 @@ export function ComputerUseSettings() {
             </SettingRow>
           </>
         )}
+      </SettingGroup>
+      <SettingGroup>
+        <SettingTitle>
+          <span>{t('settings.computerUse.permissions')}</span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              reset()
+              void mutate()
+            }}>
+            {t('settings.computerUse.recheck')}
+          </Button>
+        </SettingTitle>
         <SettingDivider />
-        {busy && <SettingDescription role="status">{t('common.loading')}</SettingDescription>}
+        {busy && (
+          <SettingDescription role="status" className="mt-0">
+            {t('common.loading')}
+          </SettingDescription>
+        )}
         {!error && data && (
           <>
             {data.permissions.length === 0 && (
-              <SettingDescription>{t('settings.computerUse.noPermissions')}</SettingDescription>
+              <SettingDescription className="mt-0">{t('settings.computerUse.noPermissions')}</SettingDescription>
             )}
             {data.permissions.map((permission, index) => {
               const id = permission.id
@@ -171,32 +191,21 @@ export function ComputerUseSettings() {
             })}
           </>
         )}
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          {(error || requestError) && (
-            <p role="alert" className="text-error text-sm">
-              {t('settings.computerUse.error')}
-            </p>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => {
-              reset()
-              void mutate()
-            }}>
-            {t('settings.computerUse.recheck')}
-          </Button>
-        </div>
+        {(error || requestError) && (
+          <p role="alert" className="mt-3 text-sm text-error">
+            {t('settings.computerUse.error')}
+          </p>
+        )}
       </SettingGroup>
       <SettingGroup>
-        <SettingRowTitle>{t('settings.computerUse.approval.saved')}</SettingRowTitle>
+        <SettingTitle>{t('settings.computerUse.approval.saved')}</SettingTitle>
+        <SettingDivider />
         {approvedApps.length === 0 && (
-          <SettingDescription>{t('settings.computerUse.approval.empty')}</SettingDescription>
+          <SettingDescription className="mt-0">{t('settings.computerUse.approval.empty')}</SettingDescription>
         )}
         {approvedApps.map((identity) => (
           <SettingRow key={identity}>
-            <span className="min-w-0 flex-1 break-all text-sm">{identity}</span>
+            <span className="min-w-0 flex-1 text-sm break-all">{identity}</span>
             <Button
               variant="outline"
               size="sm"

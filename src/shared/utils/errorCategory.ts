@@ -70,8 +70,33 @@ function isQuotaExhaustionMessage(message: string): boolean {
     message.includes('insufficient credit') ||
     message.includes('credit balance is running low') ||
     message.includes('billing_hard_limit_reached') ||
+    message.includes('requires more credits') ||
+    message.includes('fewer max_tokens') ||
+    message.includes('fewer max tokens') ||
+    message.includes('can only afford') ||
     message.includes('余额不足')
   )
+}
+
+/**
+ * OpenRouter pre-authorises `input + max_tokens` at the output price and
+ * rejects with 402 when the remaining credit covers fewer output tokens than
+ * requested, e.g. "This request requires more credits, or fewer max_tokens.
+ * You requested up to 65536 tokens, but can only afford 64571."
+ * Returns the requested/affordable pair so callers can retry with the
+ * affordable budget and surface both numbers instead of a generic
+ * "quota exhausted" message (#25536).
+ */
+export function parseInsufficientCreditMaxTokens(text: string): { requested: number; affordable: number } | undefined {
+  const msg = text.toLowerCase()
+  if (!msg.includes('requires more credits') && !msg.includes('can only afford')) return undefined
+  const match = /you requested up to\s+(\d+)[\s\S]{0,120}?can only afford\s+(\d+)/i.exec(text)
+  if (!match) return undefined
+  const requested = Number(match[1])
+  const affordable = Number(match[2])
+  if (!Number.isSafeInteger(requested) || !Number.isSafeInteger(affordable) || requested <= 0 || affordable < 0)
+    return undefined
+  return { requested, affordable }
 }
 
 export function isQuotaErrorMessage(message: string): boolean {

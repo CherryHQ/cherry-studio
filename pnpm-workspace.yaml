@@ -239,3 +239,5 @@ minimumReleaseAgeExclude:
   - "@earendil-works/pi-schema@1.7.0"
   - "@earendil-works/pi-telemetry@1.7.0"
   - "@earendil-works/pi-tui@1.7.0"
+  - "@cherrystudio/relay-client@0.1.0"
+  - "@cherrystudio/relay-protocol@0.1.0"

@@ -147,7 +147,7 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
         const created = await page.evaluate(
           ({ name, model }) =>
             window.api.ipcApi.request('ai.agent.create', {
-              type: 'pi',
+              type: 'pi-durable',
               name,
               model,
               instructions: 'Answer briefly without using tools.'
@@ -229,11 +229,12 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
         await expect(list).not.toHaveAttribute('inert', '')
         return list
       }
-      const editRow = async (list: Locator, text: string) => {
+      const rowFor = (list: Locator, text: string) => {
         // Dock rows have no role; the unique preview anchors the nearest div containing Edit.
-        const row = list
-          .getByText(text, { exact: true })
-          .locator('xpath=ancestor::div[.//button[@aria-label="Edit"]][1]')
+        return list.getByText(text, { exact: true }).locator('xpath=ancestor::div[.//button[@aria-label="Edit"]][1]')
+      }
+      const editRow = async (list: Locator, text: string) => {
+        const row = rowFor(list, text)
         await row.hover()
         await row.getByRole('button', { name: 'Edit', exact: true }).click()
       }
@@ -241,19 +242,24 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
       await expect(list.getByText(b, { exact: true })).toBeVisible()
       await editRow(list, oldA)
       await expect(editor).toHaveText(oldA)
-      const remaining = await listFor(1)
-      await expect(remaining.getByText(oldA, { exact: true })).toHaveCount(0)
+      const remaining = await listFor(2)
+      await expect(remaining.getByText(oldA, { exact: true })).toBeVisible()
+      await expect(rowFor(remaining, oldA).getByText('Editing', { exact: true })).toBeVisible()
+      await expect(remaining.getByText(b, { exact: true })).toBeVisible()
+      await expect(rowFor(remaining, b).getByText('Editing', { exact: true })).toHaveCount(0)
       await editor.fill(editedA)
       await expect(editor).toHaveText(editedA)
       await editRow(remaining, b)
       await screenshot('queued-edit-switch.png')
-      const returned = await listFor(1)
+      const returned = await listFor(2)
       await expect(
         returned.getByText(editedA, { exact: true }),
         'Switching Edit must return the latest A draft to the dock'
       ).toBeVisible()
+      await expect(rowFor(returned, editedA).getByText('Editing', { exact: true })).toHaveCount(0)
       await expect(returned.getByText(oldA, { exact: true })).toHaveCount(0)
-      await expect(returned.getByText(b, { exact: true })).toHaveCount(0)
+      await expect(returned.getByText(b, { exact: true })).toBeVisible()
+      await expect(rowFor(returned, b).getByText('Editing', { exact: true })).toBeVisible()
       await expect(editor, 'B must be the new edited document').toHaveText(b)
       expect(heldClosed, 'The initial turn must remain held through both edits').toBe(false)
       held.complete()
@@ -265,7 +271,11 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
       expect(latest).not.toContain(b)
       drained.complete(finalMarker)
       await expect(uiLocator(view, 'chat.message').filter({ hasText: finalMarker })).toBeVisible({ timeout: 30_000 })
-      await expect(view.getByRole('button', { name: /^Queued \(/ })).toHaveCount(0)
+      const afterDrain = await listFor(1)
+      await expect(afterDrain.getByText(editedA, { exact: true })).toHaveCount(0)
+      await expect(afterDrain.getByText(oldA, { exact: true })).toHaveCount(0)
+      await expect(afterDrain.getByText(b, { exact: true })).toBeVisible()
+      await expect(rowFor(afterDrain, b).getByText('Editing', { exact: true })).toBeVisible()
       await expect(editor, 'Draining A must leave B editable').toHaveText(b)
       const extraDeadline = Date.now() + 500
       while (Date.now() < extraDeadline) {

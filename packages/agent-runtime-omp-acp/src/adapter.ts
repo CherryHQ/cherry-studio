@@ -1,4 +1,5 @@
-import { type AcpYamlModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
+import type { AcpYamlModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
+import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 export const ompModelProfile: AcpYamlModelProfile<'omp-settings'> = {
   format: 'yaml',
@@ -20,4 +21,10 @@ export const ompModelProfile: AcpYamlModelProfile<'omp-settings'> = {
       else if (doc.hasIn(['defaultModel'])) doc.deleteIn(['defaultModel'])
     }
   }
+}
+
+export const ompAcpAdapter: AcpHarnessAdapter = {
+  bind: () => ({
+    describeCommand: ({ name }) => (/^skill:\S+$/.test(name) ? { skill: true } : undefined)
+  })
 }

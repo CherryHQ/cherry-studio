@@ -43,7 +43,7 @@ describe('package boundary', () => {
 
   it('has no external executable dependency after TypeScript erases type imports', () => {
     const root = new URL('../../src/', import.meta.url)
-    const pending = [new URL('index.ts', root)]
+    const pending = [new URL('index.ts', root), new URL('testing.ts', root)]
     const seen = new Set<string>()
     while (pending.length > 0) {
       const file = pending.pop()!
@@ -75,8 +75,15 @@ describe('package boundary', () => {
     expect(seen.size).toBeGreaterThan(1)
   })
 
-  // Catches a second entry point (e.g. "./testing", §15 Q6) that would let adapters bypass the sealed barrel.
-  it('exports only "."', () => {
-    expect(Object.keys(manifest.exports ?? {})).toEqual(['.'])
+  // Catches a further entry point that would let adapters bypass the sealed barrel; "./testing" keeps the fake and
+  // contract cases out of the production entry.
+  it('exports only "." and "./testing"', () => {
+    expect(Object.keys(manifest.exports ?? {})).toEqual(['.', './testing'])
+  })
+
+  it('exposes only the fake and the contract cases through "./testing"', () => {
+    const specifiers = [...read('../../src/testing.ts').matchAll(/from '([^']+)'/g)].map(([, specifier]) => specifier)
+    expect(specifiers.length).toBeGreaterThan(0)
+    for (const specifier of specifiers) expect(specifier).toMatch(/^\.\/(contract|fake)\//)
   })
 })

@@ -78,6 +78,9 @@ their own tools.
 On `google-generate-content`, any tool `enum` or `const` the Google adapter would
 still reject moves into the description with a warning naming the tool, so one
 tool schema cannot abort the whole request.
+For native Gemini, the middleware also normalizes reachable `anyOf[*].required`
+constraints and reports the tool name and branch location before sending the
+request if a constraint cannot be safely normalized.
 
 Chat records the provider connection, protocol, SDK adapter, wire model, and
 Base URL with replayable state. `buildAgentParams` derives the route ID once
@@ -283,6 +286,9 @@ until sampling filtering finishes. Only then is a request-local fetch wrapper
 installed with the filtered body parameters; capturing them earlier would let
 body passthrough bypass the final capability check. Service tier values override
 custom body values, and SDK-produced fields override both.
+
+Native Gemini GenerateContent requests omit the flat assistant custom parameter
+`store`. Other custom body fields use the usual passthrough rules.
 
 On Responses requests, a flat assistant custom parameter named
 `reasoning_effort` uses the SDK reasoning option. The SDK serializes it as
