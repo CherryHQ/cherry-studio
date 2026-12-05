@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-03-joplin-export-notebook.md
+2026-12-03-joplin-export-notebook.md: f87bb3d653d0dc1a927c29281c7467631392b3be
+2026-12-03-joplin-export-notebook.zh.md: c17d91a83a7a82a39690f7e7a6295bba596a4d1d
