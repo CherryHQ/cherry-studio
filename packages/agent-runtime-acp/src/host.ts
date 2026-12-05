@@ -103,6 +103,7 @@ export function connectAcpManagementStdio(
                   : undefined
             return {
               activeModel,
+              // Session-level thought_level options apply only to activeModel; other models may expose different choices on switch.
               models: effortOptions?.length
                 ? models.map((model) =>
                     model.id === activeModel?.id ? { ...model, effort: { options: effortOptions } } : model

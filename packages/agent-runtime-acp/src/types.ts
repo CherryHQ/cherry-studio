@@ -5,9 +5,13 @@ import type {
   ContentBlock,
   CreateElicitationRequest,
   CreateElicitationResponse,
+  DeleteSessionRequest,
+  DeleteSessionResponse,
   ElicitationUrlMode,
   InitializeRequest,
   InitializeResponse,
+  ListSessionsRequest,
+  ListSessionsResponse,
   NewSessionRequest,
   NewSessionResponse,
   PromptResponse,
@@ -146,4 +150,6 @@ export interface AcpRuntime extends AgentRuntime {
   logout(): Promise<OperationResult<void>>
   create(configuration: NewSessionRequest): Promise<OperationResult<AcpThreadHandle>>
   open(thread: Thread): Promise<OperationResult<AcpThreadHandle>>
+  listSessions(params?: ListSessionsRequest): Promise<OperationResult<ListSessionsResponse>>
+  deleteSession(params: DeleteSessionRequest): Promise<OperationResult<DeleteSessionResponse>>
 }

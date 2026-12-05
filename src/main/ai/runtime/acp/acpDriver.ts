@@ -28,7 +28,11 @@ export async function connect(input: LocalRuntimeConnectInput, config: LocalAgen
     const live = new AcpConnection(input.sessionId, input.agentId, config, input.localTarget, input.headless)
     return withStartupSignal(
       AbortSignal.timeout(30_000),
-      () => live.start(cwd, input.resumeToken, bypass, input.localPermissionMode),
+      () =>
+        live.start(cwd, input.resumeToken, bypass, input.localPermissionMode, {
+          systemPrompt: input.systemPrompt,
+          additionalDirectories: input.additionalDirectories
+        }),
       () => live.close()
     )
   }
