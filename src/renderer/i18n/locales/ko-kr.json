@@ -3591,6 +3591,7 @@
   "notes.export_to_word_failed": "Word로 내보내지 못했습니다",
   "notes.favorites_empty": "즐겨찾기에 추가한 노트가 없습니다",
   "notes.file_removed_draft": "이 노트가 디스크에서 삭제되었습니다. 저장하지 않은 초안은 편집기에 남아 있습니다.",
+  "notes.insert_date_time": "날짜 및 시간 삽입",
   "notes.load_failed": "노트를 불러오지 못했습니다",
   "notes.load_failed_description": "파일을 읽지 못했습니다. 노트 내용을 보호하기 위해 편집이 비활성화되었습니다.",
   "notes.metadata_sync_failed": "파일은 업데이트되었지만 노트 상태를 동기화하지 못했습니다. 다시 시도하세요.",

@@ -3595,6 +3595,7 @@
   "notes.export_to_word_failed": "Exportul în Word a eșuat",
   "notes.favorites_empty": "Nicio notă favorită încă",
   "notes.file_removed_draft": "Această notă a fost eliminată de pe disc. Schița ta nesalvată este încă disponibilă în editor.",
+  "notes.insert_date_time": "Inserează data și ora",
   "notes.load_failed": "Nu s-a reușit încărcarea notei",
   "notes.load_failed_description": "Fișierul nu a putut fi citit. Editarea este dezactivată pentru a proteja conținutul notei.",
   "notes.metadata_sync_failed": "Fișierul a fost actualizat, dar sincronizarea stării notiței a eșuat. Încearcă din nou.",
