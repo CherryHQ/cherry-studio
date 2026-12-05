@@ -61,6 +61,13 @@ export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
    * `delivery_in_reply_to` index) stays intact.
    */
   retriedAsRequestId: z.string().nullable().optional(),
+  /**
+   * Set when the failure was recorded after the request had already been
+   * admitted by the runtime. Retrying such a row would run the input twice,
+   * so the service refuses it. Absent for pre-admission failures, which stay
+   * eligible for retry.
+   */
+  admittedBeforeFailure: z.boolean().optional(),
   statusAt: z.iso.datetime(),
   wakeupKind: z.enum(['mcp-task', 'mcp-events']).optional(),
   autoApproveHeadlessTools: z.boolean().optional(),
