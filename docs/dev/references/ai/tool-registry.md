@@ -140,7 +140,7 @@ assistant enables Code Mode:
 | `tool_search` | when deferring | Browse the deferred pool by namespace + query, returns brief descriptions |
 | `tool_inspect` | when deferring | Emit a JSDoc stub for one tool — enough to call it correctly |
 | `tool_invoke` | when deferring | Invoke any registry tool by name with a JSON arg blob |
-| `tool_exec` | Code Mode opt-in only | Sandboxed JS exec with the full registry as a global API (`meta/exec/runtime.ts` dispatch, `src/main/ai/tools/codeMode/worker.ts` sandbox) — chains calls in one round, returns only the filtered result |
+| `tool_exec` | Code Mode opt-in only | Worker-thread JS exec bridged to the full registry (`meta/exec/runtime.ts` validates params + refuses approval-gated tools; `src/main/ai/tools/codeMode/worker.ts` isolation is NOT a security sandbox) — chains calls in one round, returns only the filtered result |
 
 The injected search/inspect/invoke tools are added to the tool set by `applyDeferExposition` when
 (and only when) the request actually defers tools. `tool_exec` is added only when the
@@ -183,7 +183,8 @@ call `isApprovalGated` at execution time and refuse a gated tool (covering the
 `tool_exec` is injected **only** when Code Mode is enabled for the assistant
 (`settings.enableCodeMode`, issue #25379). The injection site
 (`applyDeferExposition.ts`) keeps it behind that explicit opt-in because its
-`worker_threads` + `new Function` sandbox runs model-authored code with full
+`worker_threads` + `new Function` worker-thread isolation (NOT a security
+sandbox — see `codeMode/runtime.ts:51`) runs model-authored code with full
 registry access, a privilege surface the default path deliberately avoids.
 With a deferred pool, the deferred-tools system prompt gains a `tool_exec`
 usage item; with Code Mode on and nothing deferred, the prompt carries a
@@ -193,7 +194,10 @@ Nested `tools.invoke` calls validate params against the target tool's input
 schema before the approval check and dispatch — mirroring `tool_invoke` Guard B
 so the nested path compares the same input the inline path would run.
 `timeout (60s)`, abort propagation, and approval refusal (gated tools must
-be called directly) apply as documented in `meta/exec/runtime.ts`.
+be called directly) apply as documented in `meta/exec/runtime.ts`. Citable
+web/KB lookups run inside `tool_exec` return only through the outer `tool_exec`
+result, so `citations.ts` cannot resolve their IDs — models needing citations
+should call those lookups via `tool_invoke` or directly.
 
 This statement is specific to the AI SDK registry. The Pi agent runtime has a
 native Pi 1.0 `codemode`, `tool_search`, and MCP extensions over its session tools;
