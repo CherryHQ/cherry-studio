@@ -4020,7 +4020,7 @@ describe('local protocol processes', () => {
       value: {
         type: 'dynamic-tool',
         toolCallId: 't-perm',
-        toolName: 'ACP: Edit file',
+        toolName: 'ACP: Tool',
         state: 'output-available',
         output: 'done',
         input: {
