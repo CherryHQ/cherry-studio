@@ -22,6 +22,33 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships IteraCompute as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('iteracompute')
+
+    expect(provider).toMatchObject({
+      name: 'IteraCompute',
+      availableInEditions: ['global', 'cn'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.iteracompute.com/v1',
+          modelsApiUrls: { default: 'https://api.iteracompute.com/v1/models' }
+        },
+        'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://api.iteracompute.com/v1' },
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://api.iteracompute.com/v1' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://iteracompute.com/',
+          docs: 'https://iteracompute.com/models/',
+          models: 'https://iteracompute.com/models/',
+          official: 'https://iteracompute.com'
+        }
+      }
+    })
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 

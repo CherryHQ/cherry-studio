@@ -68,6 +68,7 @@ import {
   CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
+  IteraComputeModelsResponseSchema,
   LMStudioModelsResponseSchema,
   NewApiModelsResponseSchema,
   OllamaShowResponseSchema,
@@ -1040,7 +1041,7 @@ function resolvePoeChatEndpointTypes(
   return preferred?.length ? [...new Set(preferred)] : declared
 }
 
-function resolveCommandCodeChatEndpointTypes(
+function resolveDeclaredChatEndpointTypes(
   supportedEndpoints: readonly string[] | undefined,
   registryEndpointTypes?: readonly EndpointType[]
 ): EndpointType[] | undefined {
@@ -1081,6 +1082,38 @@ function resolveCommandCodeChatEndpointTypes(
   return preferred?.length ? [...new Set(preferred)] : declared
 }
 
+const iteracomputeFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.iteracompute),
+  fetch: async (provider, signal) => {
+    const modelsUrl =
+      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
+      `${formatApiHost(getBaseUrl(provider))}/models`
+    const response = await getFromApi({
+      url: modelsUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: IteraComputeModelsResponseSchema,
+      abortSignal: signal
+    })
+    warnSkippedOpenAIModelEntries(provider.id, response)
+    return listing(
+      dedup(response.data, (m) => m.id)
+        .map((m) => {
+          const gatewayEndpoints = m.model_disclosure?.request_contract?.gateway_endpoints
+          const { registryOverride } = providerRegistryService.resolveModel(provider, m.id)
+          const endpointTypes = resolveDeclaredChatEndpointTypes(gatewayEndpoints, registryOverride?.endpointTypes)
+          // Keep video-only and other non-chat-only entries out of chat discovery.
+          if (gatewayEndpoints?.length && !endpointTypes) return undefined
+          return toModel(m.id, provider, {
+            name: m.name || m.id,
+            ownedBy: m.owned_by,
+            endpointTypes
+          })
+        })
+        .filter((model): model is Partial<Model> => Boolean(model))
+    )
+  }
+}
+
 const commandCodeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.commandcode),
   fetch: async (provider, signal) => {
@@ -1100,7 +1133,7 @@ const commandCodeFetcher: ModelFetcher = {
           name: m.name || m.id,
           ownedBy: m.owned_by,
           ...(m.context_length ? { contextWindow: m.context_length } : {}),
-          endpointTypes: resolveCommandCodeChatEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
+          endpointTypes: resolveDeclaredChatEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
         })
       })
     )
@@ -1320,6 +1353,7 @@ const fetchers: ModelFetcher[] = [
   huggingFaceFetcher,
   openAIFetcher,
   poeFetcher,
+  iteracomputeFetcher,
   commandCodeFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
