@@ -26,6 +26,7 @@ import { useProjectionPart, useProjectionPartValue } from '@renderer/hooks/agent
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
+import { getLocalAcpToolDisplayName } from '@shared/ai/localAgent'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
@@ -333,7 +334,10 @@ function getToolTitle(
   t: ReturnType<typeof useTranslation>['t'],
   withIntent: boolean
 ) {
-  const acpTitle = toolResponse.tool.name.startsWith('ACP: ') ? toolResponse.tool.name.slice(5).trim() : ''
+  const toolName = toolResponse.tool.name
+  const acpTitle = toolName.startsWith('ACP: ')
+    ? getLocalAcpToolDisplayName(toolName, toolResponse.arguments).slice(5).trim()
+    : ''
   if (acpTitle) return acpTitle
 
   const isActive = status === 'invoking' || status === 'streaming' || status === 'waiting'
