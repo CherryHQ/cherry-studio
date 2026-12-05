@@ -1018,8 +1018,12 @@ it('supersedes a prior Claude root only after a real post-/clear local prompt is
     prepareClaudeBranch('session', directory, 'cc-after-clear', clearMsg.id).id,
     'cc-after-clear'
   )
-  expect(replacementClaude.superseded.map((row) => row.id)).toContain(hClaude.id)
+  // Retained pre-/clear messages keep hClaude active until explicitly retired for GC.
+  expect(replacementClaude.superseded).toEqual([])
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  application.get('DbService').withWriteTx((tx) => agentSessionContextService.markReclaimableTx(tx, hClaude.id))
   expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-local')).toBe(false)
 })
 
 it('keeps a prior Claude transcript claimed through post-/clear Codex /review until a prompt is admitted', async () => {
@@ -1143,6 +1147,9 @@ it('keeps a prior Claude transcript claimed through post-/clear Codex /review un
     prepareClaudeBranch('session', '', 'cc-after-review', clearMsg.id).id,
     'cc-after-review'
   )
+  // Retained pre-/clear messages keep hClaude active until explicitly retired for GC.
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  application.get('DbService').withWriteTx((tx) => agentSessionContextService.markReclaimableTx(tx, hClaude.id))
   expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
   expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-review')).toBe(false)
 })
