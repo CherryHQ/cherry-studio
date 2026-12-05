@@ -7,7 +7,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
-import { generateText, InvalidToolInputError, type Tool, type ToolSet } from 'ai'
+import { generateText, InvalidToolInputError, type Tool, type ToolSet, type UIMessage } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -23,6 +23,7 @@ import {
   SERVER_TOOL
 } from '@shared/data/types/model'
 
+import { bundledCatalog } from '../../../../../../../packages/provider-registry/src/bundled-catalog'
 import { makeAssistant, makeModel, makeProvider } from '../../../../__tests__/fixtures'
 import { createDashScopeProvider } from '../../../../provider/custom/dashscope/dashscopeProvider'
 
@@ -82,6 +83,231 @@ beforeEach(() => {
 })
 
 describe('buildAgentParams provider resolution', () => {
+  it.each([false, true])('uses the stock Qwen route at request construction (native search: %s)', async (search) => {
+    const preset = bundledCatalog.providers.providers.find((p) => p.id === 'qwencloud')!
+    const offer = bundledCatalog.providerModels.overrides.find(
+      (m) => m.providerId === preset.id && m.modelId === 'deepseek-v4-pro'
+    )!
+    const provider = makeProvider({ ...preset, defaultChatEndpoint: preset.defaultChatEndpoint ?? undefined })
+    const model = makeModel({
+      apiModelId: 'deepseek-v4-pro',
+      endpointTypes: offer.endpointTypes,
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+    preferenceGetMock.mockImplementation((key) => (key === 'chat.web_search.model_tools_preferred' ? true : null))
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: search ? 'openai' : 'openai-compatible', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model,
+      assistant: makeAssistant({ settings: { enableWebSearch: search } })
+    })
+    expect(resolveProviderAiSdkConfigMock).toHaveBeenLastCalledWith(
+      provider,
+      model,
+      expect.objectContaining({
+        resolvedEndpoint: expect.objectContaining({
+          endpointType: search ? ENDPOINT_TYPE.OPENAI_RESPONSES : ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+        })
+      })
+    )
+  })
+
+  it.each(['approval-responded', 'output-available'] as const)(
+    'keeps the Qwen Responses route after search is disabled during %s',
+    async (state) => {
+      const preset = bundledCatalog.providers.providers.find((p) => p.id === 'qwencloud')!
+      const offer = bundledCatalog.providerModels.overrides.find(
+        (m) => m.providerId === preset.id && m.modelId === 'deepseek-v4-pro'
+      )!
+      const provider = makeProvider({
+        ...preset,
+        defaultChatEndpoint: preset.defaultChatEndpoint ?? undefined
+      })
+      const model = makeModel({
+        apiModelId: 'deepseek-v4-pro',
+        endpointTypes: offer.endpointTypes,
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+      })
+      preferenceGetMock.mockImplementation((key) => (key === 'chat.web_search.model_tools_preferred' ? true : null))
+      resolveProviderAiSdkConfigMock.mockImplementation(async (_provider, _model, { resolvedEndpoint }) => ({
+        config: {
+          providerId: resolvedEndpoint.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES ? 'openai' : 'openai-compatible',
+          providerSettings: {
+            baseURL: 'https://qwen.test/v1',
+            apiKey: 'fixture'
+          }
+        },
+        credentialReceipt: { attribution: 'unknown' }
+      }))
+      const build = (search: boolean, messages: UIMessage[] = []) =>
+        buildAgentParams({
+          request: { conversation: CONVERSATION, messages },
+          signal: undefined,
+          provider,
+          model,
+          assistant: makeAssistant({ settings: { enableWebSearch: search } })
+        })
+      const original = await build(true)
+      expect(original.endpointType).toBe(ENDPOINT_TYPE.OPENAI_RESPONSES)
+      const messages: UIMessage[] = [
+        {
+          id: 'user',
+          role: 'user',
+          parts: [{ type: 'text', text: 'Look up cedar' }]
+        },
+        {
+          id: 'reply',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'reasoning',
+              text: 'Use the approved tool',
+              providerMetadata: {
+                cherry: { replayRouteId: original.replayRouteId },
+                openai: { itemId: 'rs_original' }
+              }
+            },
+            {
+              type: 'dynamic-tool',
+              toolName: 'lookup',
+              toolCallId: 'lookup-1',
+              input: {},
+              ...(state === 'approval-responded'
+                ? { state, approval: { id: 'approval-1', approved: true } }
+                : { state, output: 'Cedar' })
+            }
+          ]
+        }
+      ]
+      const continued = await build(false, messages)
+      expect(continued.endpointType).toBe(ENDPOINT_TYPE.OPENAI_RESPONSES)
+      expect(continued.replayRouteId).toBe(original.replayRouteId)
+      const received: { url: string; body: Record<string, unknown> }[] = []
+      const sdkModel = createOpenAI({
+        apiKey: 'fixture',
+        baseURL: 'https://qwen.test/v1',
+        fetch: async (url, init) => {
+          received.push({ url: String(url), body: JSON.parse(String(init?.body)) })
+          return Response.json({
+            id: 'resp_continued',
+            created_at: 0,
+            model: model.apiModelId,
+            output: [
+              {
+                type: 'message',
+                id: 'msg_continued',
+                role: 'assistant',
+                content: [{ type: 'output_text', text: 'Cedar received', annotations: [] }]
+              }
+            ],
+            usage: { input_tokens: 1, output_tokens: 1 }
+          })
+        }
+      }).responses(continued.sdkConfig.modelId)
+      const wrap = createRetryableWrap({
+        primaryReplayRouteId: continued.replayRouteId,
+        fallbacks: [],
+        retryPolicy: {
+          enabled: false,
+          maxAttempts: 1,
+          backoffEnabled: false,
+          fallbackModelIds: []
+        }
+      })!
+      const prompt: LanguageModelV3CallOptions['prompt'] = [
+        { role: 'user', content: [{ type: 'text', text: 'Look up cedar' }] },
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 'lookup-1',
+              toolName: 'lookup',
+              input: {},
+              providerOptions: {
+                cherry: { replayRouteId: original.replayRouteId }
+              }
+            }
+          ]
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'lookup-1',
+              toolName: 'lookup',
+              output: { type: 'text', value: 'Cedar' }
+            }
+          ]
+        }
+      ]
+      await wrap(sdkModel).doGenerate({ prompt })
+      expect(received).toHaveLength(1)
+      expect(received[0].url).toBe('https://qwen.test/v1/responses')
+      expect(received[0].body.input).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'function_call_output', call_id: 'lookup-1', output: 'Cedar' })
+        ])
+      )
+      const noLongerConfigured = await buildAgentParams({
+        request: { conversation: CONVERSATION, messages },
+        signal: undefined,
+        provider,
+        model: { ...model, endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] },
+        assistant: makeAssistant({ settings: { enableWebSearch: false } })
+      })
+      const unavailable = createRetryableWrap({
+        primaryReplayRouteId: noLongerConfigured.replayRouteId,
+        fallbacks: [],
+        retryPolicy: { enabled: false, maxAttempts: 1, backoffEnabled: false, fallbackModelIds: [] }
+      })!
+      await expect(unavailable(sdkModel).doGenerate({ prompt })).rejects.toThrow('tool results were retained')
+      expect(received).toHaveLength(1)
+      const next = await build(false, [
+        ...messages,
+        { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Next' }] }
+      ])
+      expect(next.endpointType).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+      expect(next.replayRouteId).not.toBe(original.replayRouteId)
+    }
+  )
+
+  it.each([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, undefined])(
+    'uses the existing New API default in the production request builder (%s)',
+    async (defaultChatEndpoint) => {
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: { providerId: 'newapi', providerSettings: {} },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const provider = makeProvider({
+        id: 'aionly',
+        presetProviderId: 'aionly',
+        defaultChatEndpoint,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example/v1', adapterFamily: 'newapi' },
+          [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://relay.example/v1beta', adapterFamily: 'newapi' }
+        }
+      })
+      const model = makeModel({
+        apiModelId: 'gemini-3.8-flash',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
+      })
+      await buildAgentParams({ request: { conversation: CONVERSATION }, signal: undefined, provider, model })
+      expect(resolveProviderAiSdkConfigMock).toHaveBeenLastCalledWith(provider, model, {
+        apiKeyOverride: undefined,
+        resolvedEndpoint: expect.objectContaining({
+          endpointType: defaultChatEndpoint ?? ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+        })
+      })
+    }
+  )
+
   it('keeps the resolved replay route across credential and fetch changes and changes it for a new endpoint URL', async () => {
     const provider = makeProvider({ id: 'openai', defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS })
     const model = makeModel({ providerId: 'openai', apiModelId: 'gpt-4o' })
@@ -1931,7 +2157,7 @@ describe('buildAgentParams assistant-less reasoning', () => {
     })
     const provider = makeProvider({
       id: 'dashscope',
-      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
       endpointConfigs: {
         [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai-compatible' },
         [ENDPOINT_TYPE.OPENAI_RESPONSES]: { adapterFamily: 'openai' }
