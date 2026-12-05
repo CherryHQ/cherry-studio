@@ -209,9 +209,10 @@ Keyboard focus uses two channels, both colored by `--ring`:
   turns into a visible outline. Never write `outline-hidden` without a state variant: forced colors mode then draws
   it permanently. A control whose own focus cue is a border may use `focus-visible:outline-none` instead, because
   forced colors mode keeps borders.
-- Popup containers that receive focus programmatically (menus, popovers, dialogs, sheets, drawers, select content)
-  opt out with `outline-none` in their primitive. Popup list items (menu items, select options, command items) use
-  the `accent` highlight instead of the halo, and a checked option shows only its check mark.
+- Popup containers that receive focus programmatically (menus, dialogs, sheets, drawers, select content) opt out
+  with `outline-none` in their primitive. Popover and hover card content are the exception: they keep shadcn's bare
+  `outline-hidden`, so forced colors mode draws a frame around them. Popup list items (menu items, select options,
+  command items) use the `accent` highlight instead of the halo, and a checked option shows only its check mark.
 
 `--ring` derives from the brand color rather than the user's theme color, so no theme color can hide focus.
 
