@@ -24,4 +24,21 @@ describe('shouldPollSessionDelivery', () => {
       expect(shouldPollSessionDelivery({ status: 'failed', error: { code } })).toBe(false)
     }
   })
+
+  it('stops polling failures recorded after admission that retry cannot requeue', () => {
+    expect(
+      shouldPollSessionDelivery({
+        status: 'failed',
+        error: { code: 'TARGET_AGENT_DELETED' },
+        admittedBeforeFailure: true
+      })
+    ).toBe(false)
+    expect(
+      shouldPollSessionDelivery({
+        status: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE' },
+        admittedBeforeFailure: false
+      })
+    ).toBe(true)
+  })
 })

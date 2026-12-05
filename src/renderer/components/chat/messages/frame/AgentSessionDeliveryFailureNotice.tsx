@@ -44,10 +44,14 @@ export function AgentSessionDeliveryFailureNotice({ message }: { message: Messag
       : t(reasonKey)
   // Only rows still in failed status can requeue. A result row reporting the target's
   // failure (accepted + outcome failed) has nothing to retry from this session, and
-  // neither do permanent failures the service refuses to retry nor attempts that
+  // neither do permanent failures the service refuses to retry, failures recorded
+  // after admission (retrying would run the input twice), nor attempts that
   // already produced a follow-up request.
   const canRetry =
-    delivery.status === 'failed' && isDeliveryErrorRetryable(delivery.error?.code) && !delivery.retriedAsRequestId
+    delivery.status === 'failed' &&
+    isDeliveryErrorRetryable(delivery.error?.code) &&
+    !delivery.admittedBeforeFailure &&
+    !delivery.retriedAsRequestId
   const sessionId = (() => {
     try {
       return extractAgentSessionId(message.topicId)

@@ -40,6 +40,7 @@ export function shouldPollSessionDelivery(
   delivery?: {
     status?: string | null
     error?: { code?: string | null } | null
+    admittedBeforeFailure?: boolean | null
   } | null
 ): boolean {
   const status = delivery?.status
@@ -47,5 +48,7 @@ export function shouldPollSessionDelivery(
   if (!status) return true
   if (status === 'consumed') return false
   if (status === 'failed' && !isDeliveryErrorRetryable(delivery?.error?.code ?? null)) return false
+  // A failure recorded after admission can never flip back via retry.
+  if (status === 'failed' && delivery?.admittedBeforeFailure) return false
   return true
 }

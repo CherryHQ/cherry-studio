@@ -1459,6 +1459,59 @@ describe('AgentSessionDeliveryService', () => {
     expect(snapshot.delivery.status).toBe('failed')
   })
 
+  it('resolves the latest outcome through the original id after eleven retries', async () => {
+    const links: Record<string, any> = {}
+    for (let index = 2; index <= 11; index++) {
+      links[`request-${index}`] = {
+        ...accepted,
+        id: `request-${index}`,
+        sessionId: 'target',
+        delivery: {
+          ...accepted.delivery,
+          sender: { agentId: 'agent-a', sessionId: 'sender' },
+          status: 'failed',
+          outcome: 'failed',
+          error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
+          retriedAsRequestId: `request-${index + 1}`
+        }
+      }
+    }
+    links['request-12'] = {
+      ...accepted,
+      id: 'request-12',
+      sessionId: 'target',
+      delivery: {
+        ...accepted.delivery,
+        sender: { agentId: 'agent-a', sessionId: 'sender' },
+        status: 'consumed',
+        outcome: 'success',
+        error: null
+      }
+    }
+    const first = {
+      ...accepted,
+      id: 'request-1',
+      sessionId: 'target',
+      delivery: {
+        ...accepted.delivery,
+        sender: { agentId: 'agent-a', sessionId: 'sender' },
+        status: 'failed',
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
+        retriedAsRequestId: 'request-2'
+      }
+    }
+    mocks.listSessionDeliveries.mockReturnValue([first])
+    mocks.getMessage.mockImplementation((_sessionId: string, id: string) => links[id])
+    const service = new AgentSessionDeliveryService()
+
+    const snapshot = service.readDelivery('sender', 'request-1')
+
+    expect(snapshot).toMatchObject({ requestId: 'request-12', originSessionId: 'sender', terminal: true })
+    expect(snapshot.delivery.status).toBe('consumed')
+    expect(snapshot.delivery.outcome).toBe('success')
+  })
+
   it('re-queues a failed delivery and kicks its session', async () => {
     const retried = { ...accepted, id: 'request-1', sessionId: 'target' }
     mocks.retrySessionDelivery.mockReturnValue(retried)
