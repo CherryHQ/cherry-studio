@@ -1,4 +1,5 @@
 import { applyReasoningModelMaxTokensConversion } from '@cherrystudio/ai-sdk-provider'
+import { clampWireOutputBudget } from '@shared/utils/outputBudget'
 
 import { isCustomProviderNamespace } from '../../../utils/options'
 import { applyChatTokenFieldRetry } from '../retry/chatTokenFieldRetry'
@@ -8,6 +9,21 @@ const customParamsFetchCache = new WeakMap<typeof globalThis.fetch, Map<string, 
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * Last-resort wire guard: clamp raw `max_*` body fields to the `u32` range
+ * providers deserialize into. Model-aware callers clamp earlier with the
+ * model ceiling; here no model row is available, so only the wire maximum
+ * applies (#26372). Invalid values are dropped so the provider default wins.
+ */
+function sanitizeWireOutputBudgets(body: Record<string, unknown>): void {
+  for (const key of ['max_tokens', 'max_completion_tokens', 'max_output_tokens'] as const) {
+    if (!(key in body)) continue
+    const clamped = clampWireOutputBudget(body[key])
+    if (clamped === undefined) delete body[key]
+    else if (clamped !== body[key]) body[key] = clamped
+  }
 }
 
 /**
@@ -52,9 +68,16 @@ export function createCustomParamsFetch(
   }
 
   const customParamsSnapshot = JSON.parse(serializedCustomParams) as Record<string, unknown>
+  if (isRecord(customParamsSnapshot)) sanitizeWireOutputBudgets(customParamsSnapshot)
   const wrappedFetch: typeof globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method?.toUpperCase() === 'POST' && typeof init.body === 'string') {
-      if (!hasCustomParams && !init.body.includes('"max_tokens"')) return innerFetch(input, init)
+      if (
+        !hasCustomParams &&
+        !init.body.includes('"max_tokens"') &&
+        !init.body.includes('"max_completion_tokens"') &&
+        !init.body.includes('"max_output_tokens"')
+      )
+        return innerFetch(input, init)
       let body: unknown
       try {
         body = JSON.parse(init.body)
@@ -70,6 +93,7 @@ export function createCustomParamsFetch(
           }
           applyChatTokenFieldRetry(merged)
         }
+        sanitizeWireOutputBudgets(merged)
         return innerFetch(input, {
           ...init,
           body: JSON.stringify(merged)

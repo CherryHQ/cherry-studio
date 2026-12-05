@@ -15,6 +15,7 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { createLocalError } from '@shared/utils/localError'
 import { getRawModelId } from '@shared/utils/model'
+import { clampOutputBudget } from '@shared/utils/outputBudget'
 import { isExternalCliProvider, resolveEndpointDialect } from '@shared/utils/provider'
 
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
@@ -111,7 +112,12 @@ export async function createPiGatewayModelBinding(
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: resolveAgentContextWindow(model),
         // Durable treats zero as an unknown ceiling when budgeting summaries.
-        maxTokens: model.maxOutputTokens ?? 0,
+        // Clamp known catalog values to the `u32` wire range so a stale row
+        // can never produce an HTTP 422 deserialization failure (#26372).
+        maxTokens:
+          model.maxOutputTokens == null
+            ? 0
+            : (clampOutputBudget(model.maxOutputTokens, model.maxOutputTokens) ?? 0),
         ...(Object.keys(compat).length > 0 ? { compat } : {})
       }
     ],
