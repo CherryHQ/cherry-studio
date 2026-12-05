@@ -305,6 +305,8 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('"safety"') ||
     msg.includes('recitation') ||
     msg.includes('blocked by safety') ||
+    /\bblocked by (?:an? |the )?(?:upstream )?moderation (?:rules?|policy)\b/.test(msg) ||
+    /(?:审核|審核)(?:规则|規則|策略)(?:拦截|攔截|阻止)/.test(msg) ||
     /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(msg)
   ) {
     return 'content'
