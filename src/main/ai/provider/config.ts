@@ -876,8 +876,31 @@ function buildAzureConfig(
   }
 }
 
+function stripGroqReasoningHistory(body: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(body.messages)) return body
+
+  const messages = body.messages.map((message: unknown) => {
+    if (
+      !message ||
+      typeof message !== 'object' ||
+      !('role' in message) ||
+      message.role !== 'assistant' ||
+      !('reasoning_content' in message)
+    ) {
+      return message
+    }
+    const stripped: Record<string, unknown> = { ...message }
+    delete stripped.reasoning_content
+    return stripped
+  })
+  return { ...body, messages }
+}
+
 function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'openai-compatible'> {
   const commonOptions = buildCommonOptions(ctx)
+  const isDirectGroqChat =
+    ctx.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    URL.parse(ctx.baseConfig.baseURL)?.origin === 'https://api.groq.com'
 
   return {
     providerId: 'openai-compatible',
@@ -886,7 +909,8 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
       ...ctx.baseConfig,
       ...commonOptions,
       name: ctx.actualProvider.id,
-      includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions
+      includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions,
+      ...(isDirectGroqChat && { transformRequestBody: stripGroqReasoningHistory })
     }
   }
 }

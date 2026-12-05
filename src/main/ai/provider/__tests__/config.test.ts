@@ -1,3 +1,4 @@
+import { createOpenAICompatible, type OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
@@ -98,6 +99,59 @@ afterEach(() => {
 })
 
 describe('providerToAiSdkConfig — builder dispatch matrix', () => {
+  it.each(['api.groq.com', 'api.groq.com.example.test'])(
+    'serializes reasoning history according to the Chat Completions host %s',
+    async (host) => {
+      const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      const provider = makeProvider({
+        id: 'custom-openai',
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: { [endpoint]: { adapterFamily: 'openai-compatible', baseUrl: `https://${host}/openai/v1` } }
+      })
+      const config = await providerToAiSdkConfig(
+        provider,
+        makeModel({ providerId: provider.id, apiModelId: 'test-model' })
+      )
+      expect(config.providerId).toBe('openai-compatible')
+      if (config.providerId !== 'openai-compatible') throw new Error('Expected Chat Completions adapter')
+      let messages: unknown[] | undefined
+      const model = createOpenAICompatible({
+        ...(config.providerSettings as OpenAICompatibleProviderSettings),
+        fetch: async (_url, init) => {
+          messages = JSON.parse(String(init?.body)).messages
+          throw new Error('request captured')
+        }
+      }).chatModel('test-model')
+
+      await expect(
+        model.doGenerate({
+          prompt: [
+            { role: 'user', content: [{ type: 'text', text: 'Earlier prompt' }] },
+            { role: 'assistant', content: [{ type: 'text', text: 'Previous answer' }] },
+            { role: 'user', content: [{ type: 'text', text: 'Follow-up' }] },
+            {
+              role: 'assistant',
+              content: [
+                { type: 'reasoning', text: 'Previous reasoning' },
+                { type: 'text', text: 'Second answer' }
+              ]
+            },
+            { role: 'user', content: [{ type: 'text', text: 'Another question' }] }
+          ]
+        })
+      ).rejects.toThrow('request captured')
+      expect(messages?.[1]).toMatchObject({ role: 'assistant', content: 'Previous answer' })
+      expect(messages?.[3]).toMatchObject({ role: 'assistant', content: 'Second answer' })
+      if (host === 'api.groq.com') {
+        expect(messages?.[1]).not.toHaveProperty('reasoning_content')
+        expect(messages?.[3]).not.toHaveProperty('reasoning_content')
+      } else {
+        expect(messages?.[1]).toHaveProperty('reasoning_content', '')
+        expect(messages?.[3]).toHaveProperty('reasoning_content', 'Previous reasoning')
+      }
+    }
+  )
+
   it.each([ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])(
     'passes managed Cherry Cloud %s models to its credential-free transport',
     async (endpointType) => {
