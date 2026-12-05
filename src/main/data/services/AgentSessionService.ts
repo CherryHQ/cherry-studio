@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, notInArray, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, notInArray, or, type SQL, sql } from 'drizzle-orm'
 import { chunk } from 'es-toolkit'
 import { v4 as uuidv4 } from 'uuid'
 
@@ -12,6 +12,7 @@ import {
   type AgentSessionType,
   agentSessionTable as sessionsTable
 } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { type AgentWorkspaceRow, agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { artifactTable } from '@data/db/schemas/artifact'
@@ -1219,10 +1220,12 @@ export class AgentSessionService {
   }
 
   /**
-   * Replace a session's workspace. Only an empty session (no messages) may
-   * change its workspace; once a conversation has started the binding is
-   * permanent. Lives on `PUT /agent-sessions/:id/workspace` rather than the
-   * generic PATCH because it creates/deletes the backing system workspace row.
+   * Replace a session's workspace. An empty session swaps rows in place; a
+   * started conversation rebinds too, keeping any system workspace row so it
+   * can reattach on switch-back, and local root contexts are superseded so
+   * the next turn starts a fresh native session in the new directory. Lives
+   * on `PUT /agent-sessions/:id/workspace` rather than the generic PATCH
+   * because it creates/deletes the backing system workspace row.
    */
   setWorkspace(id: string, source: AgentSessionWorkspaceSource): AgentSessionEntity {
     withSqliteErrors(
@@ -1239,8 +1242,7 @@ export class AgentSessionService {
 
   setWorkspaceTx(tx: DbOrTx, id: string, source: AgentSessionWorkspaceSource): void {
     const current = this.getJoinedSessionRowTx(tx, id)
-    // The workspace binding is locked the moment a session has any message.
-    this.assertSessionHasNoMessagesTx(tx, id)
+    const hasMessages = this.sessionHasMessagesTx(tx, id)
 
     if (source.type === AGENT_WORKSPACE_TYPE.USER) {
       const workspace = agentWorkspaceService.getRowByIdTx(tx, source.workspaceId)
@@ -1248,18 +1250,54 @@ export class AgentSessionService {
       // Repoint first, then drop the old system workspace so the session FK never dangles.
       tx.update(sessionsTable).set({ workspaceId: workspace.id }).where(eq(sessionsTable.id, id)).run()
       if (current.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
-        agentWorkspaceService.deleteByIdTx(tx, current.session.workspaceId)
+        if (hasMessages) {
+          // A started conversation keeps its system workspace row so it can
+          // reattach if the user switches back; the orphan sweep leaves it
+          // alone because the session still references its deterministic path.
+          this.supersedeLocalRootsForWorkspaceChangeTx(tx, id)
+        } else {
+          agentWorkspaceService.deleteByIdTx(tx, current.session.workspaceId)
+        }
+      } else {
+        this.supersedeLocalRootsForWorkspaceChangeTx(tx, id)
       }
       return
     }
 
     // Target is a system workspace; an existing system workspace is already correct.
     if (current.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) return
-    const workspace = agentWorkspaceService.createSystemWorkspaceForSessionTx(tx, {
-      sessionId: id,
-      createdAt: current.session.createdAt
-    })
+    const workspace =
+      agentWorkspaceService.findSystemWorkspaceForSessionTx(tx, {
+        sessionId: id,
+        createdAt: current.session.createdAt
+      }) ??
+      agentWorkspaceService.createSystemWorkspaceForSessionTx(tx, {
+        sessionId: id,
+        createdAt: current.session.createdAt
+      })
     tx.update(sessionsTable).set({ workspaceId: workspace.id }).where(eq(sessionsTable.id, id)).run()
+    this.supersedeLocalRootsForWorkspaceChangeTx(tx, id)
+  }
+
+  /**
+   * Mark the session's local root contexts reclaimable so the next turn
+   * starts a fresh native session in the new workspace directory. ACP native
+   * sessions are bound to their start directory, so resuming the old root
+   * would silently keep working in the previous workspace. Durable and
+   * claude-code contexts resolve their workspace per run and are untouched.
+   */
+  private supersedeLocalRootsForWorkspaceChangeTx(tx: DbOrTx, sessionId: string): void {
+    tx.update(agentSessionContextTable)
+      .set({ status: 'reclaimable' })
+      .where(
+        and(
+          eq(agentSessionContextTable.sessionId, sessionId),
+          eq(agentSessionContextTable.runtimeKind, 'local'),
+          isNull(agentSessionContextTable.parentContextId),
+          ne(agentSessionContextTable.status, 'reclaimable')
+        )
+      )
+      .run()
   }
 
   private getJoinedSessionRowTx(tx: DbOrTx, id: string): JoinedSessionRow {
@@ -1278,19 +1316,14 @@ export class AgentSessionService {
     return row
   }
 
-  private assertSessionHasNoMessagesTx(tx: DbOrTx, sessionId: string): void {
+  private sessionHasMessagesTx(tx: DbOrTx, sessionId: string): boolean {
     const [message] = tx
       .select({ id: agentSessionMessageTable.id })
       .from(agentSessionMessageTable)
       .where(and(eq(agentSessionMessageTable.sessionId, sessionId), sql`${agentSessionMessageTable.role} != 'root'`))
       .limit(1)
       .all()
-    if (message) {
-      throw DataApiErrorFactory.invalidOperation(
-        'update session workspace',
-        'workspace cannot be changed after messages are sent'
-      )
-    }
+    return message !== undefined
   }
 
   private insertTx(

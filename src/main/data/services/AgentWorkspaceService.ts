@@ -308,6 +308,33 @@ export class AgentWorkspaceService {
     return rowToAgentWorkspace(row)
   }
 
+  /**
+   * Find the system workspace row that belongs to a session by its
+   * deterministic path, or undefined when it was already deleted. Used when a
+   * session with messages switches back to a system workspace: the row kept
+   * from the earlier user-workspace switch is reused instead of conflicting
+   * on the unique path.
+   */
+  findSystemWorkspaceForSessionTx(
+    tx: DbOrTx,
+    input: { sessionId: string; createdAt: number }
+  ): AgentWorkspaceEntity | undefined {
+    const workspacePath = this.normalizeWorkspacePath(
+      this.buildSystemWorkspacePath(
+        application.getPath('feature.agents.system_workspaces'),
+        input.sessionId,
+        input.createdAt
+      )
+    )
+    const [row] = tx
+      .select()
+      .from(agentWorkspaceTable)
+      .where(and(eq(agentWorkspaceTable.path, workspacePath), eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM)))
+      .limit(1)
+      .all()
+    return row ? rowToAgentWorkspace(row) : undefined
+  }
+
   update(id: string, dto: UpdateAgentWorkspaceDto): AgentWorkspaceEntity {
     const row = withSqliteErrors(
       () =>
