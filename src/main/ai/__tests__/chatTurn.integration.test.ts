@@ -5,9 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 
 import { markTrustedLocalToolTerminalFailure } from '../runtime/aiSdk/loop/localToolTerminalOutcome'
+import { PersistenceListener } from '../streamManager/listeners/PersistenceListener'
+import type { PersistAssistantInput } from '../streamManager/persistence/PersistenceBackend'
 import { makeModel, makeProvider } from './fixtures'
 
 const mockCreateAgent = vi.fn()
+const mockCreateExecutor = vi.fn()
 const sharedCache = new Map<string, unknown>()
 const cacheWrites: Array<{ key: string; value: unknown }> = []
 
@@ -34,6 +37,7 @@ vi.mock('@application', () => ({
 
 vi.mock('@cherrystudio/ai-core', () => ({
   createAgent: (...args: unknown[]) => mockCreateAgent(...args),
+  createExecutor: (...args: unknown[]) => mockCreateExecutor(...args),
   definePlugin: (plugin: unknown) => plugin
 }))
 
@@ -339,6 +343,90 @@ describe('chat turn integration trajectory', () => {
       i18nKey: 'web_search_provider_unavailable'
     })
   })
+
+  it.each([
+    { contextOwner: undefined, status: 'error' },
+    { contextOwner: 'caller' as const, status: 'success' }
+  ])(
+    'preserves partial text and persists a length finish as $status for contextOwner=$contextOwner',
+    async ({ contextOwner, status }) => {
+      const topicId = 'chat-integration-output-limit'
+      const modelId = 'test-provider::test-model' as const
+      const messageId = 'assistant-output-limit'
+      const listener = new FakeListener()
+      const writes: PersistAssistantInput[] = []
+      const persistence = new PersistenceListener({
+        topicId,
+        backend: {
+          kind: 'temp',
+          persistAssistant(input) {
+            writes.push(input)
+          }
+        },
+        onPersistFailed(error) {
+          throw new Error(error.message ?? 'Persistence failed')
+        }
+      })
+      const result = sdkStream([
+        { type: 'start', messageId },
+        { type: 'start-step' },
+        { type: 'text-start', id: 'text-1' },
+        { type: 'text-delta', id: 'text-1', delta: 'Partial response' },
+        { type: 'text-end', id: 'text-1' },
+        { type: 'finish-step' },
+        { type: 'finish', finishReason: 'length' }
+      ])
+      const stream = vi.fn().mockResolvedValue({ ...result, finishReason: Promise.resolve('length') })
+      mockCreateAgent.mockResolvedValue({ stream })
+      mockCreateExecutor.mockResolvedValue({ streamText: stream })
+      const manager = createManager()
+
+      if (contextOwner === 'caller') {
+        manager.streamPrompt({
+          streamId: topicId,
+          uniqueModelId: modelId,
+          contextOwner,
+          prompt: 'Write a long reply',
+          listener: [listener, persistence]
+        })
+      } else {
+        manager.send({
+          topicId,
+          models: [
+            {
+              modelId,
+              request: {
+                conversation: { id: topicId, topicId },
+                trigger: 'submit-message',
+                messageId,
+                uniqueModelId: modelId,
+                messages: [{ id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'Write a long reply' }] }]
+              }
+            }
+          ],
+          listeners: [listener, persistence]
+        })
+      }
+
+      await vi.waitFor(() => expect(listener.doneResults.length + listener.errorResults.length).toBe(1))
+      expect(writes).toHaveLength(1)
+      expect(writes[0].status).toBe(status)
+      const parts = writes[0].finalMessage?.parts ?? []
+      expect(parts).toContainEqual(expect.objectContaining({ type: 'text', text: 'Partial response' }))
+      if (contextOwner === 'caller') {
+        expect(listener.errorResults).toEqual([])
+        expect(listener.chunks).toContainEqual(expect.objectContaining({ type: 'finish', finishReason: 'length' }))
+        expect(parts.filter((part) => part.type === 'data-error')).toEqual([])
+      } else {
+        expect(listener.doneResults).toEqual([])
+        expect(parts.filter((part) => part.type === 'data-error')).toEqual([
+          expect.objectContaining({
+            data: expect.objectContaining({ finishReason: 'length', i18nKey: 'output_token_limit_reached' })
+          })
+        ])
+      }
+    }
+  )
 
   it('preserves partial content and identifies a stream that ends without a finish reason', async () => {
     const chunks = [

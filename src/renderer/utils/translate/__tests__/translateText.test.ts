@@ -297,6 +297,27 @@ describe('translateText (main-driven streaming)', () => {
   })
 
   describe('stream errors', () => {
+    it('reports a localized output limit after delivering the partial translation', async () => {
+      const onResponse = vi.fn()
+      const promise = translateText('source', TARGET, onResponse)
+      await waitForOpen(mockRequest)
+      const streamId = lastStreamId(mockRequest)
+      emitChunk(mockListeners, 'Partial translation', streamId)
+      const error = {
+        name: 'OutputTokenLimitError',
+        message: 'The response reached its output token limit before finishing.',
+        finishReason: 'length',
+        i18nKey: 'output_token_limit_reached'
+      }
+      emitError(mockListeners, error, streamId)
+
+      await expect(promise).rejects.toMatchObject({
+        message: 't(error.output_token_limit_reached)',
+        finishReason: 'length'
+      })
+      expect(onResponse.mock.calls).toEqual([['Partial translation', false]])
+    })
+
     it('rejects with the upstream error message', async () => {
       const promise = translateText('source', TARGET)
       await waitForOpen(mockRequest)

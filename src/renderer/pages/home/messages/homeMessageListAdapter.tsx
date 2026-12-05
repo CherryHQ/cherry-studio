@@ -617,14 +617,14 @@ export function useHomeMessageListProviderValue({
         await translationUpdater?.waitForPendingUpdates()
 
         const wasAborted = isAbortError(error)
+        const reachedOutputLimit = error instanceof Error && 'finishReason' in error && error.finishReason === 'length'
         if (!wasAborted) {
           logger.error('Message translation failed', error as Error)
           toast.error(formatErrorMessageWithPrefix(error, t('translate.error.failed')))
         }
-        // Keep already persisted text on Stop, even if the message query has not refreshed yet.
         if (
           translationAbortControllersRef.current.get(messageId) === controller &&
-          !(wasAborted && translationUpdater?.hasPersistedText())
+          !((wasAborted || reachedOutputLimit) && translationUpdater?.hasPersistedText())
         ) {
           const currentParts = messagePartsAt(partsByMessageIdRef.current, messageId)
           if (currentParts) {

@@ -3,7 +3,7 @@
  * Upstream failures close the input boundary normally so queued content can drain.
  */
 
-import { readUIMessageStream, type UIMessageChunk } from 'ai'
+import { type FinishReason, readUIMessageStream, type UIMessageChunk } from 'ai'
 
 import { type CherryUIMessage } from '@shared/data/types/message'
 
@@ -17,6 +17,7 @@ export interface PipeStreamLoopOptions {
 
 export interface PipeStreamLoopResult {
   finalMessage?: CherryUIMessage
+  finishReason?: FinishReason
   /** First in-stream error chunk's `errorText`. */
   streamErrorText?: string
   /** Upstream, setup or broadcast failure. Wrapped to distinguish a thrown `undefined` from no error. */
@@ -33,6 +34,7 @@ export async function pipeStreamLoop(
   options: PipeStreamLoopOptions
 ): Promise<PipeStreamLoopResult> {
   let finalMessage: CherryUIMessage | undefined
+  let finishReason: FinishReason | undefined
   let streamErrorText: string | undefined
   let threw: { error: unknown } | undefined
   let accumulationError: { error: unknown } | undefined
@@ -81,6 +83,7 @@ export async function pipeStreamLoop(
       const { done, value } = await broadcastReader.read()
       if (done) break
       if (value.type === 'error') streamErrorText ??= value.errorText
+      if (value.type === 'finish') finishReason = value.finishReason
       options.onChunk(value)
     }
     broadcastCompletedAt = performance.now()
@@ -96,7 +99,7 @@ export async function pipeStreamLoop(
 
   await forwarding
   await accumulator
-  return { finalMessage, streamErrorText, threw, accumulationError, broadcastCompletedAt }
+  return { finalMessage, finishReason, streamErrorText, threw, accumulationError, broadcastCompletedAt }
 }
 
 async function runAccumulator(

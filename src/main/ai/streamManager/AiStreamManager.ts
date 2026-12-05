@@ -2523,6 +2523,19 @@ export class AiStreamManager extends BaseService {
       const error = serializeError(result.accumulationError.error)
       error.executionFailure = toExecutionFailure(error, modelId, 'host')
       await this.onExecutionError(topicId, modelId, error, exec)
+    } else if (result.finishReason === 'length' && request.contextOwner !== 'caller') {
+      await this.onExecutionError(
+        topicId,
+        modelId,
+        {
+          name: 'OutputTokenLimitError',
+          message: 'The response reached its output token limit before finishing.',
+          stack: null,
+          finishReason: 'length',
+          i18nKey: 'output_token_limit_reached'
+        },
+        exec
+      )
     } else {
       await this.onExecutionDone(topicId, modelId, exec)
     }

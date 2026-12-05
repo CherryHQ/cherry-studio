@@ -86,9 +86,13 @@ export const translateText = async (
         cleanup()
         // Preserve error.name (e.g. 'AbortError') so downstream
         // `isAbortError(...)` classifies user stops correctly.
-        const err = new Error(error?.message ?? 'Translation stream error')
+        const message =
+          error?.i18nKey === 'output_token_limit_reached'
+            ? t('error.output_token_limit_reached')
+            : (error?.message ?? 'Translation stream error')
+        const err = new Error(message)
         if (error?.name) err.name = error.name
-        reject(err)
+        reject(Object.assign(err, { finishReason: error?.finishReason }))
       })
     )
 
