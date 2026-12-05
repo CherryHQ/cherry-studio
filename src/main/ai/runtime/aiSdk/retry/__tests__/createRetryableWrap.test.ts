@@ -5,6 +5,7 @@ import { APICallError, generateText, type ModelMessage, wrapLanguageModel } from
 import { describe, expect, it, vi } from 'vitest'
 
 import { resolveLanguageModel } from '@cherrystudio/ai-core'
+import { providerRegistryService } from '@data/services/ProviderRegistryService'
 
 import { routeToolResultMedia } from '../../../../messages/messageCapabilities'
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
@@ -242,6 +243,48 @@ describe('createRetryableWrap', () => {
     } else {
       await expect(result).rejects.toMatchObject({ statusCode: 422 })
       expect(budgets).toEqual([rejectedBudget])
+    }
+  })
+
+  it('uses the current DeepSeek catalog limit for an SDK budget overflow', async () => {
+    const modelId = 'deepseek-flash'
+    const preset = providerRegistryService.findPresetModel(modelId)
+    if (!preset) throw new Error('Expected the DeepSeek Flash catalog entry')
+    const ceiling = 200_000
+    const catalog = vi
+      .spyOn(providerRegistryService, 'findPresetModel')
+      .mockReturnValue({ ...preset, maxOutputTokens: ceiling })
+    const originalBudget = 9_999_998_385_071
+    const budgets: unknown[] = []
+    const model = createOpenAI({
+      apiKey: 'fixture',
+      baseURL: 'https://api.deepseek.com/v1',
+      fetch: async (_url, init) => {
+        const { max_tokens } = JSON.parse(String(init?.body))
+        budgets.push(max_tokens)
+        if (max_tokens > ceiling) {
+          return new Response('max_tokens: invalid value: integer `9999998385071`, expected u32', { status: 422 })
+        }
+        return Response.json({
+          id: 'completion',
+          created: 0,
+          model: modelId,
+          choices: [{ index: 0, message: { role: 'assistant', content: 'Recovered' }, finish_reason: 'stop' }]
+        })
+      }
+    }).chat(modelId)
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    try {
+      await expect(wrap(model).doGenerate({ prompt: [], maxOutputTokens: originalBudget })).resolves.toMatchObject({
+        content: [{ type: 'text', text: 'Recovered' }]
+      })
+      expect(budgets).toEqual([originalBudget, ceiling])
+    } finally {
+      catalog.mockRestore()
     }
   })
 

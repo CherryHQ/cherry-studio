@@ -20,7 +20,7 @@ Status: implemented
 
 [模型重试](../../../../docs/dev/references/ai/model-retry.md#output-token-limits)也处理 Chat 和可信 Work 请求的输出预算超限。模型目录记录的上限可能与服务端实际上限不同。重试先根据失败请求确认调整 SDK 参数可以降低预算，再以较小的值重发同一次模型调用，复用现有提供商中间件和重试状态。实际报错见 [Work 汇总](https://github.com/CherryHQ/cherry-studio/issues/20240)和 [Chat 汇总](https://github.com/CherryHQ/cherry-studio/issues/22197)。
 
-DeepSeek 官方 Chat Completions 端点可能在解析请求时拒绝越界的 `max_tokens`。`u32` 报错描述的是传输字段类型，并未提供模型上限。对于 `deepseek-flash`，如果被拒字段来自 SDK 输出预算，则按[文档规定的 393,216 token 上限](https://api-docs.deepseek.com/api/create-chat-completion/)重试。SDK 请求捕获测试覆盖此 [Work 故障](https://github.com/CherryHQ/cherry-studio/issues/26372)，并验证中转端点返回相同报错时不会触发此修复。
+DeepSeek 官方 Chat Completions 端点可能在解析请求时拒绝越界的 `max_tokens`。`u32` 报错描述的是传输字段类型，并未提供模型上限。对于 `deepseek-flash`，如果被拒字段来自 SDK 输出预算，则按模型目录中的输出上限重试，当前为[文档规定的 393,216 token](https://api-docs.deepseek.com/api/create-chat-completion/)。SDK 请求捕获测试覆盖此 [Work 故障](https://github.com/CherryHQ/cherry-studio/issues/26372)，并验证中转端点返回相同报错时不会触发此修复。
 
 Chat Completions 在发送前处理冲突的输出预算字段。显式设置的 completion 预算优先于旧字段。兼容转换识别带 OpenAI 前缀的中转模型别名，并保留发送时的模型 ID。自定义请求体参数合并后也应用同一规则。相关报告见[双字段拒绝](https://github.com/CherryHQ/cherry-studio/issues/24988)和[旧字段拒绝](https://github.com/CherryHQ/cherry-studio/issues/18765)。
 
