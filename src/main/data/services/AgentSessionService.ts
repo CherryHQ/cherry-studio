@@ -701,6 +701,12 @@ export class AgentSessionService {
         )
         .all()
         .map((row) => row.path)
+      purgedSystemWorkspacePaths.push(
+        ...this.detachedSystemWorkspacesTx(
+          tx,
+          sessions.map((session) => session.id)
+        ).map((workspace) => workspace.path)
+      )
       return {
         sessionIds: this.deleteByAgentIdTx(tx, agentId, { validateAgent: false, deliveryResults }),
         taskScheduleIds,
@@ -1296,11 +1302,13 @@ export class AgentSessionService {
   }
 
   /**
-   * Mark the session's local root contexts reclaimable so the next turn
-   * starts a fresh native session in the new workspace directory. ACP native
-   * sessions are bound to their start directory, so resuming the old root
-   * would silently keep working in the previous workspace. Durable and
-   * claude-code contexts resolve their workspace per run and are untouched.
+   * Mark the session's native contexts reclaimable so the next turn starts a
+   * fresh one in the new workspace directory. ACP native sessions are bound to
+   * their start directory, and Claude Code looks a transcript up under the
+   * directory it opens, so resuming the old context would either keep working
+   * in the previous workspace or fail to find its transcript. The fresh
+   * context is seeded from the stored conversation history. Durable contexts
+   * resolve their workspace per run and are untouched.
    */
   private supersedeLocalRootsForWorkspaceChangeTx(tx: DbOrTx, sessionId: string): void {
     tx.update(agentSessionContextTable)
@@ -1308,8 +1316,10 @@ export class AgentSessionService {
       .where(
         and(
           eq(agentSessionContextTable.sessionId, sessionId),
-          eq(agentSessionContextTable.runtimeKind, 'local'),
-          isNull(agentSessionContextTable.parentContextId),
+          or(
+            and(eq(agentSessionContextTable.runtimeKind, 'local'), isNull(agentSessionContextTable.parentContextId)),
+            eq(agentSessionContextTable.runtimeKind, 'claude-code')
+          ),
           ne(agentSessionContextTable.status, 'reclaimable')
         )
       )
@@ -1487,11 +1497,18 @@ export class AgentSessionService {
         }
       }
 
+      const detachedPaths = this.detachedSystemWorkspacesTx(
+        tx,
+        rows.map((row) => row.session.id)
+      ).map((workspace) => workspace.path)
       return {
         ...this.cascadeDeleteSessionRowsTx(tx, rows),
-        purgedSystemWorkspacePaths: rows
-          .filter((row) => row.session.ownerSessionId === null && row.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM)
-          .map((row) => row.workspace.path)
+        purgedSystemWorkspacePaths: [
+          ...rows
+            .filter((row) => row.session.ownerSessionId === null && row.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM)
+            .map((row) => row.workspace.path),
+          ...detachedPaths
+        ]
       }
     })
 
@@ -1689,9 +1706,12 @@ export class AgentSessionService {
     if (rows.length === 0) return []
 
     const purgedIds = rows.map((row) => row.session.id)
-    const systemWorkspaceIds = rows
-      .filter((row) => row.session.ownerSessionId === null && row.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM)
-      .map((row) => row.workspace.id)
+    const systemWorkspaceIds = [
+      ...rows
+        .filter((row) => row.session.ownerSessionId === null && row.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM)
+        .map((row) => row.workspace.id),
+      ...this.detachedSystemWorkspacesTx(tx, purgedIds).map((workspace) => workspace.workspaceId)
+    ]
     for (const idChunk of chunk(purgedIds, SQLITE_INARRAY_CHUNK)) {
       tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
     }
@@ -1840,8 +1860,75 @@ export class AgentSessionService {
     return this.listIdsByAgentTx(application.get('DbService').getDb(), agentId)
   }
 
-  listSystemWorkspaceSessions(ids?: readonly string[]) {
+  /**
+   * App-managed workspace rows a started root session left behind when it was
+   * switched to a user workspace. They are kept so a switch back can reattach,
+   * so deleting the session must release them too.
+   */
+  private detachedSystemWorkspacesTx(tx: DbOrTx, sessionIds: readonly string[]) {
+    if (sessionIds.length === 0) return []
+    const sessions = chunk([...new Set(sessionIds)], SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
+      tx
+        .select({
+          id: sessionsTable.id,
+          createdAt: sessionsTable.createdAt,
+          deletedAt: sessionsTable.deletedAt,
+          agentDeletedAt: agentsTable.deletedAt
+        })
+        .from(sessionsTable)
+        .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+        .leftJoin(agentsTable, eq(sessionsTable.agentId, agentsTable.id))
+        .where(
+          and(
+            inArray(sessionsTable.id, idChunk),
+            isNull(sessionsTable.ownerSessionId),
+            ne(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM)
+          )
+        )
+        .all()
+    )
+    const byPath = new Map(
+      sessions.map((session) => [
+        agentWorkspaceService.systemWorkspacePathForSession({ sessionId: session.id, createdAt: session.createdAt }),
+        session
+      ])
+    )
+    if (byPath.size === 0) return []
+    return chunk([...byPath.keys()], SQLITE_INARRAY_CHUNK)
+      .flatMap((pathChunk) =>
+        tx
+          .select({ workspaceId: agentWorkspaceTable.id, path: agentWorkspaceTable.path })
+          .from(agentWorkspaceTable)
+          .where(
+            and(eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM), inArray(agentWorkspaceTable.path, pathChunk))
+          )
+          .all()
+      )
+      .flatMap((row) => {
+        const session = byPath.get(row.path)
+        return session
+          ? [
+              {
+                id: session.id,
+                workspaceId: row.workspaceId,
+                path: row.path,
+                deletedAt: session.deletedAt,
+                agentDeletedAt: session.agentDeletedAt
+              }
+            ]
+          : []
+      })
+  }
+
+  listSystemWorkspaceSessions(ids?: readonly string[], options: { includeDetached?: boolean } = {}) {
     if (ids?.length === 0) return []
+    if (options.includeDetached && ids) {
+      const attached = this.listSystemWorkspaceSessions(ids)
+      const detached = this.detachedSystemWorkspacesTx(application.get('DbService').getDb(), ids).map(
+        ({ id, path, deletedAt, agentDeletedAt }) => ({ id, path, deletedAt, agentDeletedAt })
+      )
+      return [...attached, ...detached]
+    }
     const db = application.get('DbService').getDb()
     const select = (idChunk?: string[]) =>
       db
@@ -1915,7 +2002,13 @@ export class AgentSessionService {
       }
     }
 
+    const detachedWorkspaceIds = this.detachedSystemWorkspacesTx(
+      tx,
+      rows.map((row) => row.session.id)
+    ).map((workspace) => workspace.workspaceId)
+
     const deleted = new Set(this.deleteByIdsTx(tx, normalSessionIds))
+    for (const workspaceId of detachedWorkspaceIds) systemWorkspaceIds.add(workspaceId)
     for (const workspaceId of systemWorkspaceIds) {
       const workspaceSessionIds = this.deleteByWorkspaceTx(tx, workspaceId)
       for (const id of workspaceSessionIds) {

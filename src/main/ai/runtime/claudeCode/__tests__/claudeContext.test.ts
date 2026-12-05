@@ -125,3 +125,27 @@ it('supersedes an incompatible active Claude configDir context even on an empty 
   expect(contexts.context(original.id).status).toBe('reclaimable')
   expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(false)
 })
+
+it('opens a fresh Claude context instead of resuming the old transcript after a workspace switch', async () => {
+  const { agentSessionService } = await import('@data/services/AgentSessionService')
+  const first = prepareClaudeBranch(sessionId, '/test/claude')
+  const user = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Work in project A' }] } }
+  })
+  expect(user.id).toBeTruthy()
+  contexts.bindContext(first.id, first.nativeThreadId!)
+  const otherWorkspaceId = randomUUID()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: otherWorkspaceId, name: 'Other', type: 'user', path: '/unrelated-project', orderKey: 'a1' })
+    .run()
+
+  agentSessionService.setWorkspace(sessionId, { type: 'user', workspaceId: otherWorkspaceId })
+
+  expect(contexts.context(first.id).status).toBe('reclaimable')
+  const next = prepareClaudeBranch(sessionId, '/test/claude')
+  expect(next.id).not.toBe(first.id)
+  expect(next.nativeThreadId).not.toBe(first.nativeThreadId)
+  expect(next.status).toBe('pending')
+})

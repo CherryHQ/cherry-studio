@@ -308,6 +308,17 @@ export class AgentWorkspaceService {
     return rowToAgentWorkspace(row)
   }
 
+  /** Deterministic app-managed workspace path of a session, as `createSystemWorkspaceForSessionTx` registers it. */
+  systemWorkspacePathForSession(input: { sessionId: string; createdAt: number }): string {
+    return this.normalizeWorkspacePath(
+      this.buildSystemWorkspacePath(
+        application.getPath('feature.agents.system_workspaces'),
+        input.sessionId,
+        input.createdAt
+      )
+    )
+  }
+
   /**
    * Find the system workspace row that belongs to a session by its
    * deterministic path, or undefined when it was already deleted. Used when a

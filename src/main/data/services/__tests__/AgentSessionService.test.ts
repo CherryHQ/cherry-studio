@@ -1969,6 +1969,72 @@ describe('AgentSessionService', () => {
     expect(result.purgedSystemWorkspacePaths).toEqual([systemSession.workspace.path])
   })
 
+  it('releases the detached system workspace of a rebound session on permanent delete', async () => {
+    const userWorkspace = await createWorkspace('detached-purge-target')
+    const session = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: 'Rebound then deleted',
+      workspace: { type: 'system' }
+    })
+    const systemPath = session.workspace.path
+    await insertSessionMessage(session.id, 'message-before-detached-purge')
+    agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: userWorkspace.id })
+    expect(await dbh.db.select().from(agentWorkspaceTable).where(eq(agentWorkspaceTable.type, 'system'))).toHaveLength(
+      1
+    )
+
+    expect(agentSessionService.listSystemWorkspaceSessions([session.id])).toEqual([])
+    expect(
+      agentSessionService.listSystemWorkspaceSessions([session.id], { includeDetached: true }).map((row) => row.path)
+    ).toEqual([systemPath])
+
+    agentSessionService.deleteByIds([session.id])
+    const result = agentSessionService.deleteByIdsWithImpact([session.id], { permanent: true })
+
+    expect(result.purgedSystemWorkspacePaths).toEqual([systemPath])
+    expect(await dbh.db.select().from(agentWorkspaceTable).where(eq(agentWorkspaceTable.type, 'system'))).toEqual([])
+    expect(
+      await dbh.db.select().from(agentWorkspaceTable).where(eq(agentWorkspaceTable.id, userWorkspace.id))
+    ).toHaveLength(1)
+  })
+
+  it('releases the detached system workspace when an expired trashed rebound session is purged', async () => {
+    const userWorkspace = await createWorkspace('detached-expiry-target')
+    const session = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: 'Rebound then expired',
+      workspace: { type: 'system' }
+    })
+    await insertSessionMessage(session.id, 'message-before-detached-expiry')
+    agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: userWorkspace.id })
+    dbh.db.transaction((tx) => agentSessionService.trashByIdsTx(tx, [session.id], { deletedAt: 100 }))
+
+    const purged = dbh.db.transaction((tx) => agentSessionService.purgeExpiredByIdsTx(tx, [session.id], 200))
+
+    expect(purged).toEqual([session.id])
+    expect(await dbh.db.select().from(agentWorkspaceTable).where(eq(agentWorkspaceTable.type, 'system'))).toEqual([])
+  })
+
+  it('marks native claude-code and local root contexts reclaimable when a started session changes workspace', async () => {
+    const userWorkspace = await createWorkspace('context-supersede-target')
+    const session = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: 'Claude rebind',
+      workspace: { type: 'system' }
+    })
+    await insertSessionMessage(session.id, 'message-before-context-supersede')
+    const claude = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: session.id,
+      runtimeKind: 'claude-code',
+      nativeThreadId: 'native-claude-a',
+      status: 'active'
+    })
+
+    agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: userWorkspace.id })
+
+    expect(agentSessionContextService.context(claude.id).status).toBe('reclaimable')
+  })
+
   it('permanently deletes only trashed sessions from a mixed batch', async () => {
     const trashed = await createSession('Trashed batch session')
     const active = await createSession('Active batch session')
