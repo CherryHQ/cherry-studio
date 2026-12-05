@@ -94,10 +94,15 @@ function isInRange(timestampMs: number, range: DiagnosticTimeRange): boolean {
   return timestampMs >= range.fromMs && timestampMs <= range.toMs
 }
 
-/** `app-error.2026-08-20.log.2` splits into its date-ordered base and its numeric shard index. */
-function shardKey(fileName: string): readonly [string, number] {
-  const match = /^(.*\.log)\.(\d+)$/.exec(fileName)
-  return match ? [match[1], Number(match[2])] : [fileName, 0]
+/**
+ * Splits a shard name into its date-ordered base, its naming generation and its numeric index.
+ * Legacy `.log.2` shards of an upgrade day were written before the current `.2.log` ones.
+ */
+function shardKey(fileName: string): readonly [string, number, number] {
+  const match = /^(.*\d{4}-\d{2}-\d{2})(?:\.(\d+)\.log|\.log(?:\.(\d+))?)$/.exec(fileName)
+  if (!match) return [fileName, 0, 0]
+  const [, base, current, legacy] = match
+  return current ? [base, 1, Number(current)] : [base, 0, Number(legacy ?? 0)]
 }
 
 /**
@@ -146,9 +151,10 @@ export async function collectErrorLogRecords(
     // Rotation creates each shard with the next index, so read them in numeric order: a plain
     // sort puts `.log.10` before `.log.2` and lets older shards evict newer records from the ring.
     .sort((a, b) => {
-      const [baseA, shardA] = shardKey(a)
-      const [baseB, shardB] = shardKey(b)
-      return baseA === baseB ? shardA - shardB : baseA < baseB ? -1 : 1
+      const [baseA, generationA, shardA] = shardKey(a)
+      const [baseB, generationB, shardB] = shardKey(b)
+      if (baseA !== baseB) return baseA < baseB ? -1 : 1
+      return generationA - generationB || shardA - shardB
     })
 
   for (const fileName of fileNames) {

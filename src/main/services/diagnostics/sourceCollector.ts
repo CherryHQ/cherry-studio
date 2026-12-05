@@ -28,7 +28,7 @@ import type {
 } from './types'
 
 const logger = loggerService.withContext('DiagnosticSourceCollector')
-export const LOG_NAME = /^app(?:-error)?\.(\d{4}-\d{2}-\d{2})\.log(?:\.\d+)?$/
+export const LOG_NAME = /^app(?:-error)?\.(\d{4}-\d{2}-\d{2})(?:\.\d+\.log|\.log(?:\.\d+)?)$/
 const MAX_JSON_LINE_BYTES = 16 * 1024 * 1024
 
 export interface RawLine {
