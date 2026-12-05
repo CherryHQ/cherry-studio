@@ -4214,7 +4214,15 @@ export class AgentSessionMessageService {
         .set({
           deliveryStatus: 'failed',
           deliveryTurnRef: null,
-          delivery: { ...request.delivery, outcome: 'failed', error, statusAt: now }
+          delivery: {
+            ...request.delivery,
+            outcome: 'failed',
+            error,
+            // Preserve whether the input had already been admitted: retrying an
+            // admitted row would run it twice.
+            admittedBeforeFailure: request.deliveryStatus === 'delivering',
+            statusAt: now
+          }
         })
         .where(eq(sessionMessagesTable.id, request.id))
         .run()
@@ -4249,6 +4257,9 @@ export class AgentSessionMessageService {
       if (!request?.delivery || !request.deliveryStatus) return null
       if (request.deliveryStatus !== 'failed') return null
       if (!isDeliveryErrorRetryable(request.delivery.error?.code)) return null
+      // A failure recorded after admission (already executed, reply linked, or
+      // caller gone) must not run the input twice.
+      if (request.delivery.admittedBeforeFailure) return null
       if (request.delivery.retriedAsRequestId) return null
       const [stamped] = tx
         .update(sessionMessagesTable)
@@ -4354,7 +4365,15 @@ export class AgentSessionMessageService {
         .set({
           deliveryStatus: 'failed',
           deliveryTurnRef: null,
-          delivery: { ...request.delivery, outcome: 'interrupted', error, statusAt: now }
+          delivery: {
+            ...request.delivery,
+            outcome: 'interrupted',
+            error,
+            // Preserve whether the input had already been admitted: retrying an
+            // admitted row would run it twice once the Session is restored.
+            admittedBeforeFailure: request.deliveryStatus === 'delivering',
+            statusAt: now
+          }
         })
         .where(
           and(
@@ -4437,7 +4456,15 @@ export class AgentSessionMessageService {
         .set({
           deliveryStatus: 'failed',
           deliveryTurnRef: null,
-          delivery: { ...request.delivery, outcome: 'interrupted', error, statusAt: now }
+          delivery: {
+            ...request.delivery,
+            outcome: 'interrupted',
+            error,
+            // Preserve whether the input had already been admitted: retrying an
+            // admitted row would run it twice once the Agent is restored.
+            admittedBeforeFailure: request.deliveryStatus === 'delivering',
+            statusAt: now
+          }
         })
         .where(
           and(

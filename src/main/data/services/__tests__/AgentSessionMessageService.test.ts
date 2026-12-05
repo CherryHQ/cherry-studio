@@ -2691,6 +2691,49 @@ describe('AgentSessionMessageService', () => {
         outcome: 'interrupted',
         error: { code: 'TARGET_SESSION_DELETED' }
       })
+      // The interruption happened before admission, so fixing the cause and
+      // retrying must stay possible.
+      const retried = agentSessionMessageService.retrySessionDelivery('target', request.id)
+      expect(retried).not.toBeNull()
+      expect(retried?.delivery).toMatchObject({ status: 'accepted', outcome: null, error: null })
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed',
+        retriedAsRequestId: retried!.id
+      })
+    })
+
+    it('denies retry for a delivering request interrupted by target session deletion', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      agentSessionMessageService.transitionSessionDelivery('target', request.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: 'assistant-turn'
+      })
+
+      agentSessionService.delete('target')
+      agentSessionService.restore('target')
+
+      // The request had already been admitted when the Session was deleted, so
+      // retrying would run the input twice.
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed',
+        outcome: 'interrupted',
+        error: { code: 'TARGET_SESSION_DELETED' },
+        admittedBeforeFailure: true
+      })
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed'
+      })
     })
 
     it('interrupts an active completion before deleting its Agent while retaining the target Session', async () => {
@@ -2732,6 +2775,15 @@ describe('AgentSessionMessageService', () => {
 
       agentService.restoreAgent('agent-b')
       expect(agentSessionService.getById('target').agentId).toBe('agent-b')
+      // The request had already been admitted when the Agent was deleted, so
+      // retrying would run the input twice.
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed',
+        outcome: 'interrupted',
+        error: { code: 'TARGET_AGENT_DELETED' },
+        admittedBeforeFailure: true
+      })
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
     })
 
     it('does not write an interruption result to a trashed caller when retaining a deleted Agent Session', async () => {

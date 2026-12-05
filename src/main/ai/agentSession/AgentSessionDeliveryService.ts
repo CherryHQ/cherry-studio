@@ -429,8 +429,10 @@ export class AgentSessionDeliveryService extends BaseService {
     if (!request?.delivery) throw new Error('Delivery does not belong to this Session')
     // A retry mints a follow-up request and links it from the failed attempt. Follow
     // the chain so the sender card tracks the live attempt instead of going stale.
+    // The seen set is the cycle protection: retry links only ever point forward,
+    // so a repeated id ends the walk.
     const seen = new Set([request.id])
-    for (let hop = 0; hop < 10; hop++) {
+    for (;;) {
       const nextId = request.delivery?.retriedAsRequestId
       if (!nextId || seen.has(nextId)) break
       seen.add(nextId)
