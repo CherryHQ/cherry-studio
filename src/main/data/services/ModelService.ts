@@ -812,7 +812,10 @@ class ModelService {
           const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
             providerRegistryService.resolveModel(providerContext, row.modelId)
           if (providerModel) {
-            return { row, model: { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null } }
+            return {
+              row,
+              model: { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
+            }
           }
           if (!presetModel) {
             return { row, model: createPresetFallback(row, reasoningProfile.wire, serviceTierControl) }
@@ -828,7 +831,10 @@ class ModelService {
           )
           const resolved = applyStoredPresetDeltas(baseline, row)
           const imageGeneration = registryOverride?.imageGeneration ?? presetModel.imageGeneration
-          return { row, model: applyStoredModelState(imageGeneration ? { ...resolved, imageGeneration } : resolved, row) }
+          return {
+            row,
+            model: applyStoredModelState(imageGeneration ? { ...resolved, imageGeneration } : resolved, row)
+          }
         } catch (error) {
           logger.warn('Registry enrichment failed; serving preset-backed model with a minimal fallback', {
             providerId: row.providerId,
@@ -846,7 +852,10 @@ class ModelService {
         const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
           providerRegistryService.resolveModel(providerContext, modelId)
         if (providerModel) {
-          return { row, model: { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null } }
+          return {
+            row,
+            model: { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
+          }
         }
         const imageGeneration = registryOverride?.imageGeneration ?? presetModel?.imageGeneration
         const registryModel = presetModel
