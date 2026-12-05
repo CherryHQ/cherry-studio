@@ -23,7 +23,6 @@ import {
   mapAcpPermissionOptions,
   type AcpThreadHandle,
   type AcpInputDraft,
-  type AcpInitializeResponse,
   type AcpTurnUsage,
   type AcpDesktopEvents,
   type AcpClientCallbacks,
@@ -132,21 +131,13 @@ function selectedQuestionAnswer(input?: Record<string, unknown>): string | undef
     ?.trim()
 }
 
-type AcpSystemPromptCapability = NonNullable<
-  NonNullable<AcpInitializeResponse['agentCapabilities']>['sessionCapabilities']
->['systemPrompt']
-
 type AcpStartOptions = Pick<LocalRuntimeConnectInput, 'systemPrompt' | 'additionalDirectories'>
 
-function resolveAcpSystemPrompt(
-  prompt: LocalRuntimeConnectInput['systemPrompt'],
-  capability: AcpSystemPromptCapability
-) {
-  if (!prompt || !capability) return undefined
+function buildAcpSystemPrompt(prompt: LocalRuntimeConnectInput['systemPrompt']) {
+  if (!prompt) return undefined
   const mode = typeof prompt === 'string' ? ('append' as const) : prompt.mode
   const text = typeof prompt === 'string' ? prompt : prompt.text
   if (!text.trim()) return undefined
-  if (mode === 'override' && !capability.mode?.override) return undefined
   return { mode, content: [{ type: 'text' as const, text }] }
 }
 
@@ -519,12 +510,10 @@ export class AcpConnection extends LocalConnection {
       })
     }
     const mcpServers = this.buildBrowserMcpServers(response.agentCapabilities?.mcpCapabilities?.http === true)
-    const sessionCapabilities = response.agentCapabilities?.sessionCapabilities
-    const additionalDirectories =
-      sessionCapabilities?.additionalDirectories && options?.additionalDirectories?.length
-        ? [...options.additionalDirectories]
-        : undefined
-    const systemPrompt = resolveAcpSystemPrompt(options?.systemPrompt, sessionCapabilities?.systemPrompt)
+    const additionalDirectories = options?.additionalDirectories?.length
+      ? [...options.additionalDirectories]
+      : undefined
+    const systemPrompt = buildAcpSystemPrompt(options?.systemPrompt)
     const sessionConfig = {
       cwd,
       mcpServers,

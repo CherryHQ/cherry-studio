@@ -5,10 +5,8 @@ import {
   PROTOCOL_VERSION,
   RequestError,
   type ClientRequestContext,
-  type DeleteSessionRequest,
   type InitializeRequest,
   type InitializeResponse,
-  type ListSessionsRequest,
   type LoadSessionRequest,
   type LoadSessionResponse,
   type NewSessionRequest,
@@ -293,12 +291,6 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
               const configuration = await agent.request(methods.agent.session.resume, config, requestOptions(signal))
               return { configuration, session: bindSession(config.sessionId, configuration) }
             }
-          : undefined,
-        listSessions: capabilities?.sessionCapabilities?.list
-          ? (params: ListSessionsRequest = {}) => agent.request(methods.agent.session.list, params)
-          : undefined,
-        deleteSession: capabilities?.sessionCapabilities?.delete
-          ? (params: DeleteSessionRequest) => agent.request(methods.agent.session.delete, params)
           : undefined
       }
     }

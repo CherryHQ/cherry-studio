@@ -2,6 +2,7 @@ import type { RuntimeAccountAccess, RuntimeAccountResult } from '@cherrystudio/a
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { authenticateViaCli, readCliAccount, resolveCliAuthCommand } from '@main/services/codeCli'
+import { replacePromptVariables } from '@main/utils/prompt'
 import {
   getLocalAgentPreset,
   getLocalAgentProtocol,
@@ -84,7 +85,12 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     await prepareAgentSessionWorkspaceDirectory(session)
     const { config, target } = launch
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
-    const instructions = agent?.instructions?.trim() ? agent.instructions : undefined
+    const promptModelName =
+      (!input.headless ? session.model : undefined) ?? agent?.modelName ?? config.nativeModel ?? undefined
+    const resolvedInstructions = agent?.instructions?.trim()
+      ? await replacePromptVariables(agent.instructions, promptModelName)
+      : undefined
+    const instructions = resolvedInstructions?.trim() ? resolvedInstructions : undefined
     const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
     const connect = (localTarget: LocalLaunchTarget) => {
       const saved = localTarget.kind === 'resume' ? localTarget.context : undefined
