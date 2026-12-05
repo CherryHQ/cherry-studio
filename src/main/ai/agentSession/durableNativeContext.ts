@@ -165,8 +165,10 @@ export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro'
         ? await openNodeSqliteDatabase(path, { mode: 'read-only' })
         : new NodeSqliteDatabase(new DatabaseSync(uri, { timeout: 5000 }))
     )
-  } catch (error) {
-    throw Object.assign(error as Error, { i18nKey: DURABLE_STORAGE_ERROR_I18N_KEY })
+  } catch (cause) {
+    throw Object.assign(new Error(`Could not open the work session database at "${path}"`, { cause }), {
+      i18nKey: DURABLE_STORAGE_ERROR_I18N_KEY
+    })
   }
   try {
     const marker = await storage.findDocument(
