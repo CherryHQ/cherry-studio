@@ -25,6 +25,7 @@ Status: proposed
 - 只读。agent 告诉用户该点哪里，自己从不模拟输入。
 - 手机端由 Cherry 手机 App 的系统托管组件响应截图请求，既不是 App 的前台运行时，也不是纯系统镜像。下文的本地原型已在 iOS 上验证了这一点。
 - iOS 在手机锁屏（包括自动锁屏）时会结束共享。这一点可以接受：手机 App 和工具的错误信息都会提醒用户保持屏幕常亮、重新开始共享。
+- 第一版只走直连，经局域网或 VPN。Cherry Relay 推迟到后续迭代：官方 Relay 每次建立连接都要一份 Cherry Cloud 访问授权，扩展没有 App 的 Cloud 登录状态，拿不到授权。在那之前，处在其他网络的手机（比如用移动数据，或连着隔离客户端的 Wi-Fi）无法共享。
 - 授权沿用与 runtime 无关的内置工具策略，登记为 `required` 加 `bypassApproval: 'lift'`。完全访问模式跳过询问，无人值守的定时任务也一样。每次都问的 `enforce` 因为太麻烦被否决了。
 - 权限控制和隐私说明是下面所有选择的红线。
 
@@ -32,7 +33,7 @@ Status: proposed
 
 截图由系统托管、在用户使用其他 App 时仍持续运行的组件完成，而不是 App 的前台运行时：
 
-- iOS：ReplayKit 屏幕广播扩展（broadcast upload extension）。用户从控制中心或 App 内的选择器开始共享，系统会一直显示提示，并让扩展一直运行到共享停止，不管 App 本身有没有被挂起。扩展自己维持到桌面的连接，通过共享的 App Group 和钥匙串读取设备的配对身份。
+- iOS：ReplayKit 屏幕广播扩展（broadcast upload extension）。用户从控制中心或 App 内的选择器开始共享，系统会一直显示提示，并让扩展一直运行到共享停止，不管 App 本身有没有被挂起。扩展自己维持到桌面局域网或 VPN 地址的直连，通过共享的 App Group 和钥匙串读取设备的配对身份。
 - Android：`mediaProjection` 类型的前台服务，在用户同意系统授权弹窗后启动，带常驻通知和「停止」按钮。
 
 共享期间，组件对每个截图请求返回当前画面，缩放到和浏览器截图工具相同的上限（每边最多 1440 px，总共最多 1.6 MP）。没被请求时什么都不发。停止共享会立刻关闭屏幕通道，恢复必须由用户重新开始。由于 iOS 在锁屏时也会结束共享，开始共享的界面会提醒用户共享期间保持屏幕常亮。
@@ -115,6 +116,7 @@ Pi 在计划模式下会拦截这个工具，计划进行中时完全访问也�
 - AC7 — 用户停止共享或手机锁屏后，下一次截图失败，且不经用户重新开始就不会恢复 (verification: device acceptance)
 - AC8 — 桌面总开关、`screen` 配对选项和手机端开始共享时都展示本 Spec 列出的隐私说明，授权卡写明设备、服务商和模型 (verification: renderer and device acceptance)
 - AC9 — 不支持该功能的桌面或手机把它报告为不可用，而不是让连接失败 (verification: shared protocol tests)
+- AC10 — 手机直连不上桌面时，手机告诉用户手机和桌面需要在同一网络或同一 VPN 下 (verification: device acceptance)
 
 ## Risks
 

@@ -25,6 +25,7 @@ The existing pieces do not cover this:
 - Read-only. The agent tells the user where to tap and never injects input.
 - The phone side answers from an OS-hosted component of the Cherry mobile app, not from the app's foreground runtime and not from OS-only mirroring. The local prototype below validated this on iOS.
 - iOS ends sharing whenever the phone locks, including Auto-Lock. This is accepted: the phone app and the tool's error tell the user to keep the screen on and start sharing again.
+- The first version connects directly only, over the LAN or a VPN. Cherry Relay is deferred to a later iteration: official Relay admits each connection with a Cherry Cloud access grant, which the extension cannot obtain without the app's Cloud sign-in. Until then, a phone on another network, such as mobile data or Wi-Fi that isolates clients, cannot share.
 - Approval reuses the runtime-neutral builtin tool policy as `required` with `bypassApproval: 'lift'`. Full Access skips the prompt, including headless scheduled runs. Per-call `enforce` was rejected as too much friction.
 - Permission control and privacy disclosure are the red line for every other choice below.
 
@@ -32,7 +33,7 @@ The existing pieces do not cover this:
 
 Capture runs in an OS-hosted component that keeps running while the user is in other apps, not in the app's foreground runtime:
 
-- iOS: a ReplayKit broadcast upload extension. The user starts sharing from Control Center or an in-app picker. The system shows a persistent indicator and runs the extension until sharing stops, whether or not the app is suspended. The extension holds its own connection to the desktop and reads the device's pairing identity through the shared app group and keychain.
+- iOS: a ReplayKit broadcast upload extension. The user starts sharing from Control Center or an in-app picker. The system shows a persistent indicator and runs the extension until sharing stops, whether or not the app is suspended. The extension holds its own direct connection to the desktop's LAN or VPN endpoints and reads the device's pairing identity through the shared app group and keychain.
 - Android: a foreground service of type `mediaProjection`, started after the system consent dialog, with a persistent notification and a Stop action.
 
 While sharing, the component answers each capture request with the current frame, downscaled to the browser screenshot tool's budget (at most 1440 px per side and 1.6 MP). It sends nothing unprompted. Stopping sharing closes the screen channel at once, and resuming always requires a new start by the user. Because iOS also ends sharing when the phone locks, the share screen tells the user to keep the screen on while sharing.
@@ -115,6 +116,7 @@ Not yet measured: incoming calls, Wi-Fi changes, blanking of secure content, iOS
 - AC7 — After the user stops sharing or the phone locks, the next capture fails, and capture never resumes without a new start by the user (verification: device acceptance)
 - AC8 — The desktop switch, the `screen` pairing option and the phone's share start each show the disclosure in this Spec, and the approval card names the device, provider and model (verification: renderer and device acceptance)
 - AC9 — A desktop or phone without the feature reports it as unavailable instead of failing the connection (verification: shared protocol tests)
+- AC10 — When the phone cannot reach the desktop directly, the phone tells the user that the phone and the desktop must be on the same network or VPN (verification: device acceptance)
 
 ## Risks
 
