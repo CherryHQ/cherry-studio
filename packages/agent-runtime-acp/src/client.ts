@@ -352,17 +352,21 @@ export function acpModelCatalog(options: AcpSessionConfiguration['configOptions'
 }
 
 export function acpAuthMethods(response: InitializeResponse) {
-  return (response.authMethods ?? []).map((method) => {
-    const terminal = 'type' in method && method.type === 'terminal'
+  return (response.authMethods ?? []).flatMap((method) => {
+    const rawType = 'type' in method ? (method.type as string | undefined) : undefined
+    const terminal = rawType === 'terminal'
     const legacyTerminal = !terminal && !!method._meta?.['terminal-auth']
-    return {
-      id: method.id,
-      name: method.name,
-      type: terminal || legacyTerminal ? ('terminal' as const) : ('agent' as const),
-      ...(legacyTerminal && { legacy: true as const }),
-      ...(method.description != null && { description: method.description }),
-      ...(terminal && method.args !== undefined && { args: [...method.args] }),
-      ...(terminal && method.env !== undefined && { env: { ...method.env } })
-    }
+    if (!terminal && !legacyTerminal && rawType !== undefined && rawType !== 'agent') return []
+    return [
+      {
+        id: method.id,
+        name: method.name,
+        type: terminal || legacyTerminal ? ('terminal' as const) : ('agent' as const),
+        ...(legacyTerminal && { legacy: true as const }),
+        ...(method.description != null && { description: method.description }),
+        ...(terminal && 'args' in method && method.args !== undefined && { args: [...method.args] }),
+        ...(terminal && 'env' in method && method.env !== undefined && { env: { ...method.env } })
+      }
+    ]
   })
 }

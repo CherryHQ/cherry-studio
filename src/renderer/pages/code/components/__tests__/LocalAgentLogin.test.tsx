@@ -784,4 +784,41 @@ describe('external authentication', () => {
     expect(await screen.findByRole('button', { name: '登录' })).toBeVisible()
     expect(request).not.toHaveBeenCalled()
   })
+
+  it('deduplicates MiniMax terminal auth methods in main dialog and routes footer fallback to hidden AuthMethodTerminal', async () => {
+    const onAcpTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    const onTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    render(
+      <LocalAgentLogin
+        {...props}
+        config={{ ...config, presetId: 'minimax' }}
+        onAcpTerminalLogin={onAcpTerminalLogin}
+        onTerminalLogin={onTerminalLogin}
+        authMethods={[
+          {
+            id: 'minimax-code-login',
+            name: 'Sign in to MiniMax Code (Mainland China)',
+            type: 'terminal',
+            args: ['login', '--region', 'cn']
+          },
+          {
+            id: 'minimax-code-login-global',
+            name: 'Sign in to MiniMax Code (Global)',
+            type: 'terminal',
+            args: ['login', '--region', 'global']
+          }
+        ]}
+      />
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: '登录' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByRole('button', { name: /打开浏览器/ })).toBeVisible()
+    expect(dialog.queryByRole('button', { name: /MiniMax Code \(Mainland China\)/ })).not.toBeInTheDocument()
+    expect(dialog.queryByRole('button', { name: /MiniMax Code \(Global\)/ })).not.toBeInTheDocument()
+
+    await userEvent.click(dialog.getByRole('button', { name: /改用终端登录/ }))
+    expect(onAcpTerminalLogin).toHaveBeenCalledWith('minimax-code-login')
+    expect(onTerminalLogin).not.toHaveBeenCalled()
+  })
 })
