@@ -270,8 +270,17 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   if (claudeCodeExitCategory) return classify(claudeCodeExitCategory)
 
   const errorBag = error as Record<string, unknown>
-  if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {
-    return classify(errorBag.providerErrorCategory)
+  const numStatus = getErrorHttpStatus(error)
+  const providerCategory = errorBag.providerErrorCategory
+  if (
+    (numStatus === undefined || numStatus === 400) &&
+    (!isErrorCategory(providerCategory) || ['unknown', 'bad_request', 'payload'].includes(providerCategory)) &&
+    /\bimage(?:['’]s)? aspect ratio exceeds \d+\s*:\s*\d+\b/i.test(getSafeProviderErrorMessage(error))
+  ) {
+    return { category: 'payload', i18nKey: 'error.diagnosis.image_aspect_ratio', navTarget: null }
+  }
+  if (isErrorCategory(providerCategory) && providerCategory !== 'unknown') {
+    return classify(providerCategory)
   }
   // Checked before text classification: the unknown-text fallback would reclassify this local
   // resolution failure as `bad_request` ("请求错误… If you changed model settings, reset them").
@@ -280,7 +289,6 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     const model = classify('model')
     return localFailure.providerId && !localFailure.modelId ? { ...model, navTarget: '/settings/provider' } : model
   }
-  const numStatus = getErrorHttpStatus(error)
 
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''

@@ -1729,6 +1729,7 @@
   "error.diagnosis.dsh": "The agent runtime failed to start. Retry, or restart the app if it keeps failing",
   "error.diagnosis.free_model_unavailable": "AI diagnosis is temporarily unavailable",
   "error.diagnosis.go_to_settings": "Go to Settings",
+  "error.diagnosis.image_aspect_ratio": "An attached image is too wide or too tall for the selected model. Check the error details to locate the image, then crop or split it before retrying.",
   "error.diagnosis.knowledge": "Knowledge base vectorization failed",
   "error.diagnosis.local_agent_auth": "Local agent requires sign-in or authentication configuration. Sign in via the CLI or check Agent Services settings and try again.",
   "error.diagnosis.local_agent_host_required": "Required local agent host application or CLI is not installed. Install it and try again.",

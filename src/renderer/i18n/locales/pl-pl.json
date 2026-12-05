@@ -1753,6 +1753,7 @@
   "error.diagnosis.dsh": "Nie udało się uruchomić środowiska agenta. Spróbuj ponownie lub uruchom ponownie aplikację, jeśli problem nadal występuje",
   "error.diagnosis.free_model_unavailable": "Diagnoza AI jest tymczasowo niedostępna",
   "error.diagnosis.go_to_settings": "Przejdź do Ustawień",
+  "error.diagnosis.image_aspect_ratio": "Załączony obraz jest zbyt szeroki lub zbyt wysoki dla wybranego modelu. Znajdź obraz w szczegółach błędu, a następnie przytnij go lub podziel przed ponowną próbą.",
   "error.diagnosis.knowledge": "Wektoryzacja bazy wiedzy nie powiodła się",
   "error.diagnosis.local_agent_auth": "Lokalny agent wymaga zalogowania lub konfiguracji uwierzytelniania. Zaloguj się przez CLI lub sprawdź ustawienia w Usługach agentów i spróbuj ponownie.",
   "error.diagnosis.local_agent_host_required": "Wymagana aplikacja hosta lub CLI lokalnego agenta nie jest zainstalowana. Zainstaluj ją i spróbuj ponownie.",
