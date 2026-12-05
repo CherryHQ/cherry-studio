@@ -1128,13 +1128,15 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   async drainChildWrites(): Promise<void> {
-    await this.runtime?.settled()
+    await this.runtime?.settled('writes')
     await this.observation?.drain()
     if (this.closing) {
       await this.closePromise
       return
     }
+    for (const child of this.children.values()) if (child.state === 'releasing') await child.pending
     for (const child of await this.childResources()) await child.projection.drain()
+    for (const child of this.children.values()) if (child.state === 'releasing') await child.pending
   }
 
   close(): Promise<void> {

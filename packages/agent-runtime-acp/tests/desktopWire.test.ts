@@ -412,3 +412,84 @@ it('routes a native turn received during restore and keeps replay out of the des
     await client.shutdown()
   }
 })
+
+it('omits _meta when registerProtocol omits metadata, always calls read(response), and closes bound harness', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+  const promptParams: unknown[] = []
+  let readCalls = 0
+  let closeCalls = 0
+
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const { id, method, params } = JSON.parse(line) as { id: number; method: string; params: unknown }
+      if (method === 'initialize') emit({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
+      if (method === 'session/new') emit({ id, result: { sessionId: 'session' } })
+      if (method === 'session/prompt') {
+        promptParams.push(params)
+        emit({ id, result: { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } } })
+      }
+    }
+  })
+
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: () => {},
+    callbacks: {},
+    harness: {
+      registerProtocol() {
+        return () => ({
+          read() {
+            readCalls++
+            return undefined
+          },
+          release() {}
+        })
+      },
+      bind() {
+        return {
+          close() {
+            closeCalls++
+          }
+        }
+      }
+    },
+    events: {
+      opened() {},
+      content() {},
+      tool() {},
+      plan() {},
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    }
+  })
+
+  try {
+    const session = await (await client.initialize()).create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+    const outcome = await session.acp.runPrompt({
+      inputId: runtimeId<'input'>('turn-1'),
+      content: [{ type: 'text', text: 'hello' }]
+    })
+    expect(outcome.usage).toEqual({
+      inputTokens: 10,
+      outputTokens: 5,
+      totalTokens: 15
+    })
+    expect(promptParams).toEqual([{ sessionId: 'session', prompt: [{ type: 'text', text: 'hello' }] }])
+    expect(readCalls).toBe(1)
+    expect(closeCalls).toBe(0)
+  } finally {
+    await client.shutdown()
+  }
+  expect(closeCalls).toBe(1)
+})

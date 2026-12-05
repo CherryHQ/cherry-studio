@@ -28,6 +28,7 @@ import { MessageRuntimeTimingCollector } from '@main/ai/streamManager/MessageRun
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY } from '@shared/ai/agentSessionApiRetry'
+import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import {
   ACP_HOST_PERMISSION_MODE_ID,
   getAcpHostPermissionModeSelection,
@@ -801,6 +802,7 @@ describe('AgentSessionRuntimeService', () => {
       close: vi.fn(),
       send: vi.fn(),
       events: [],
+      localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'provider-1' },
       localSessionInfo: info,
       predictPrompt: () => new Promise<string>((resolve) => (finish = resolve))
     }
@@ -820,6 +822,101 @@ describe('AgentSessionRuntimeService', () => {
     finish('stale suggestion')
     expect(await pending).toEqual({ supported: true, text: '' })
     expect(await service.predictPrompt({ ...input, localModelId: 'native-b' })).toEqual({ supported: true, text: '' })
+    await service.closeSession('session-1')
+  })
+
+  it.each(['claude', 'grok-build'] as const)(
+    'runs prompt prediction for supported local preset %s',
+    async (presetId) => {
+      await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', true)
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn({ ...baseTurnInput, agentType: 'local', modelId: 'runtime:agent-1' })
+      const predictPrompt = vi.fn(async () => 'run the tests')
+      getEntry(service).connection = {
+        close: vi.fn(),
+        send: vi.fn(),
+        events: [],
+        localRuntime: { presetId, enabled: true, args: [], env: {}, providerId: 'provider-1' },
+        localSessionInfo: { activeModel: { id: 'native-a' }, models: [], images: false, resume: true },
+        predictPrompt
+      }
+      service.markTurnTerminal('session-1', 'success')
+      expect(
+        await service.predictPrompt({
+          sessionId: 'session-1',
+          replyId: 'assistant-1',
+          localModelId: 'native-a',
+          requestId: crypto.randomUUID()
+        })
+      ).toEqual({ supported: true, text: 'run the tests' })
+      expect(predictPrompt).toHaveBeenCalledTimes(1)
+      await service.closeSession('session-1')
+    }
+  )
+
+  it.each(['codex', undefined] as const)(
+    'gates out prompt prediction for unsupported local preset %s',
+    async (presetId) => {
+      await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', true)
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn({ ...baseTurnInput, agentType: 'local', modelId: 'runtime:agent-1' })
+      const predictPrompt = vi.fn(async () => 'should not run')
+      getEntry(service).connection = {
+        close: vi.fn(),
+        send: vi.fn(),
+        events: [],
+        localRuntime: { presetId, enabled: true, args: [], env: {}, providerId: 'provider-1' },
+        localSessionInfo: { activeModel: { id: 'native-a' }, models: [], images: false, resume: true },
+        predictPrompt
+      }
+      service.markTurnTerminal('session-1', 'success')
+      expect(
+        await service.predictPrompt({
+          sessionId: 'session-1',
+          replyId: 'assistant-1',
+          localModelId: 'native-a',
+          requestId: crypto.randomUUID()
+        })
+      ).toEqual({ supported: false, text: '' })
+      expect(predictPrompt).not.toHaveBeenCalled()
+      await service.closeSession('session-1')
+    }
+  )
+
+  it('downgrades runtime controls and predictPrompt when a declared preset connection omits predictPrompt', async () => {
+    await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', true)
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn({ ...baseTurnInput, agentType: 'local', modelId: 'runtime:agent-1' })
+    const entry = getEntry(service)
+    const connection: AgentRuntimeConnection = {
+      close: vi.fn(),
+      send: vi.fn(),
+      reconcile: vi.fn(async () => 'current' as const),
+      events: (async function* () {})(),
+      localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'provider-1' },
+      localSessionInfo: { activeModel: { id: 'native-a' }, models: [], images: false, resume: true }
+    }
+    entry.connection = connection
+    entry.connectionGeneration = 'gen-1'
+    service['publishRuntimeControls'](entry, connection)
+    expect(mocks.cacheSetShared).toHaveBeenCalledWith(
+      AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('session-1'),
+      expect.objectContaining({
+        promptSuggestion: {
+          source: 'unavailable',
+          reason: 'Active session connection does not expose native prompt suggestions'
+        }
+      })
+    )
+    service.markTurnTerminal('session-1', 'success')
+    expect(
+      await service.predictPrompt({
+        sessionId: 'session-1',
+        replyId: 'assistant-1',
+        localModelId: 'native-a',
+        requestId: crypto.randomUUID()
+      })
+    ).toEqual({ supported: false, text: '' })
     await service.closeSession('session-1')
   })
 

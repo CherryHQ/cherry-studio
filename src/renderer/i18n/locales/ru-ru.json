@@ -2592,7 +2592,6 @@
   "library.config.dialogs.edit.page.channels": "Каналы",
   "library.config.dialogs.edit.page.context": "Свой контекст",
   "library.config.dialogs.edit.page.mcp": "Серверы MCP",
-  "library.config.dialogs.edit.parameters_count": "Параметры: {{count}}",
   "library.config.dialogs.edit.permission_tab": "Разрешение",
   "library.config.dialogs.edit.prompt_empty": "Не заполнено",
   "library.config.dialogs.edit.prompt_filled": "Заполнено",

@@ -423,12 +423,18 @@ it.each(['antigravity-missing-receipt', 'antigravity-cancelled'])(
 )
 
 it.each([
-  ['compaction-command', undefined, 'if-reported', 'ACP retained the workspace state.'],
-  ['opencode-compaction-completed-only', 'opencode', 'available', 'OpenCode retained the run state.'],
-  ['grok-compaction-summary', 'grok-build', 'if-reported', 'Grok retained the latest state.']
+  ['compaction-command', undefined, 'if-reported', { source: 'unavailable' }, 'ACP retained the workspace state.'],
+  [
+    'opencode-compaction-completed-only',
+    'opencode',
+    'available',
+    { source: 'unavailable' },
+    'OpenCode retained the run state.'
+  ],
+  ['grok-compaction-summary', 'grok-build', 'if-reported', { source: 'acp' }, 'Grok retained the latest state.']
 ] as const)(
   'publishes the capability and saves a reported compaction summary from %s',
-  async (scenario, preset, capability, summary) => {
+  async (scenario, preset, capability, promptSuggestion, summary) => {
     setup('acp', false, scenario, preset)
     agentSessionMessageService.saveMessage({
       sessionId: 'session',
@@ -437,8 +443,10 @@ it.each([
     await service.refreshSessionCommands('session')
     expect(
       MockMainCacheServiceUtils.getSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('session'))
-        ?.compactionSummary
-    ).toBe(capability)
+    ).toMatchObject({
+      compactionSummary: capability,
+      promptSuggestion
+    })
     await expect(service.runSlashCommand('session', '/compact')).resolves.toMatchObject({ accepted: true })
     await vi.waitFor(() => {
       const messages = agentSessionMessageService.listSessionMessages('session').items
@@ -647,7 +655,11 @@ it('refreshes the Codex Skill catalog over the existing session connection', asy
     expect.objectContaining({ name: 'repo-skill', description: 'Repository skill from Codex', skill: true })
   )
   const controls = MockMainCacheServiceUtils.getSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('session'))
-  expect(controls).toMatchObject({ compact: true, compactionSummary: 'unavailable' })
+  expect(controls).toMatchObject({
+    compact: true,
+    compactionSummary: 'unavailable',
+    promptSuggestion: { source: 'unavailable' }
+  })
   await expect(
     service.runSlashCommand('session', '/repo-skill review changes', controls?.generation, undefined, 'repo-skill')
   ).resolves.toEqual({ accepted: false, submitAsMessage: true })

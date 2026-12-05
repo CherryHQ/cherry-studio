@@ -293,7 +293,20 @@ required service tier.`
     expect(diagnostic).toHaveTextContent(copy.recovery)
   })
 
-  it.each([enUS, zhCN])('explains output truncation without blaming the network', (catalog) => {
+  it.each([
+    [
+      'current',
+      enUS,
+      {
+        streamStage: 'response-stream',
+        reason: 'output-truncated',
+        finishReason: 'length',
+        i18nKey: 'output_token_limit_reached'
+      }
+    ],
+    ['saved', zhCN, {}]
+  ])('explains %s output truncation without blaming the network', (_, catalog, metadata) => {
+    mocks.actions = { diagnoseMessageError: vi.fn(), navigateErrorTarget: vi.fn() }
     mocks.translations = new Map(Object.entries(catalog))
     mocks.i18nKeys.add('error.output_token_limit_reached')
 
@@ -304,10 +317,7 @@ required service tier.`
           name: 'Error',
           message: 'Durable response ended: length',
           stack: null,
-          streamStage: 'response-stream',
-          reason: 'output-truncated',
-          finishReason: 'length',
-          i18nKey: 'output_token_limit_reached'
+          ...metadata
         }}
         message={message}
       />
@@ -315,7 +325,10 @@ required service tier.`
 
     expect(screen.getByText(catalog['error.output_token_limit_reached'])).toBeInTheDocument()
     expect(screen.queryByText(catalog['error.diagnosis.stream'])).not.toBeInTheDocument()
-    expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
+    expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+    expect(screen.queryByText('Durable response ended: length')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.ai_button'] })).not.toBeInTheDocument()
   })
 
   it('renders a known app-owned i18nKey without AI diagnosis', () => {
@@ -341,6 +354,35 @@ required service tier.`
     expect(screen.getByText(`error.${i18nKey}`)).toBeInTheDocument()
     expect(diagnoseMessageError).not.toHaveBeenCalled()
   })
+
+  it.each([enUS, zhCN])(
+    'renders durable_storage_failed as the heading on a model-attributed message without unknown fallback',
+    (catalog) => {
+      const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
+      mocks.actions = { diagnoseMessageError }
+      mocks.translations = new Map(Object.entries(catalog))
+      mocks.i18nKeys.add('error.durable_storage_failed')
+
+      render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={{
+            name: 'Error',
+            message: 'Could not open the work session database at "/tmp/store.sqlite"',
+            cause: 'Error: unable to open database file',
+            stack: null,
+            i18nKey: 'durable_storage_failed'
+          }}
+          message={message}
+        />
+      )
+
+      expect(screen.getAllByText(catalog['error.durable_storage_failed'])).toHaveLength(1)
+      expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+      expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
+      expect(diagnoseMessageError).not.toHaveBeenCalled()
+    }
+  )
 
   it('renders actionable Claude Code session-bus guidance without AI diagnosis', () => {
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
@@ -676,6 +718,33 @@ required service tier.`
     }
   )
 
+  it.each([
+    {
+      rejection: 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES=715827880 (717357620 bytes).',
+      hasStatus: true
+    },
+    { rejection: 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES.', hasStatus: true },
+    { rejection: 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES.', hasStatus: false }
+  ])('shows media size guidance for $rejection (has status: $hasStatus)', ({ rejection, hasStatus }) => {
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'Error',
+          message: hasStatus
+            ? `400: ${JSON.stringify({ error: { message: rejection, code: 'bad_request' } })}`
+            : rejection,
+          stack: null,
+          streamStage: 'response-stream'
+        }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText('error.diagnosis.payload')).toBeVisible()
+    expect(screen.getByText(rejection)).toBeVisible()
+  })
+
   it('keeps response body size failures eligible for diagnosis without request-size guidance', () => {
     mocks.actions = { diagnoseMessageError: vi.fn() }
     render(
@@ -907,32 +976,37 @@ required service tier.`
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
   })
 
-  it('shows a content rejection with the provider explanation and no settings recovery', () => {
-    mocks.actions = { navigateErrorTarget: vi.fn() }
-    mocks.translations.set('error.diagnosis.content', enUS['error.diagnosis.content'])
-    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
-    mocks.translations.set('error.diagnosis.go_to_settings', enUS['error.diagnosis.go_to_settings'])
-    const providerMessage = 'This request was blocked by our content filtering policy. Please revise your message.'
+  it.each([
+    ['openai', 'This request was blocked by our content filtering policy. Please revise your message.'],
+    ['deepseek', 'Content Exists Risk (request_id: test-request)']
+  ])(
+    'shows a content rejection from %s with the provider explanation and no settings recovery',
+    (providerId, providerMessage) => {
+      mocks.actions = { navigateErrorTarget: vi.fn() }
+      mocks.translations.set('error.diagnosis.content', enUS['error.diagnosis.content'])
+      mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+      mocks.translations.set('error.diagnosis.go_to_settings', enUS['error.diagnosis.go_to_settings'])
 
-    render(
-      <ErrorBlock
-        partId="message-1-part-0"
-        error={{
-          name: 'AI_APICallError',
-          message: providerMessage,
-          stack: null,
-          statusCode: 400,
-          providerId: 'openai'
-        }}
-        message={message}
-      />
-    )
+      render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={{
+            name: 'AI_APICallError',
+            message: providerMessage,
+            stack: null,
+            statusCode: 400,
+            providerId
+          }}
+          message={message}
+        />
+      )
 
-    expect(screen.getByText(enUS['error.diagnosis.content'], { exact: true })).toBeVisible()
-    expect(screen.queryByText('Provider request failed (HTTP 400)', { exact: true })).not.toBeInTheDocument()
-    expect(screen.getByText(providerMessage, { exact: false })).toBeVisible()
-    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
-  })
+      expect(screen.getByText(enUS['error.diagnosis.content'], { exact: true })).toBeVisible()
+      expect(screen.queryByText('Provider request failed (HTTP 400)', { exact: true })).not.toBeInTheDocument()
+      expect(screen.getByText(providerMessage, { exact: false })).toBeVisible()
+      expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+    }
+  )
 
   it('shows a Claude SDK request failure with its original error and provider settings', async () => {
     const user = userEvent.setup()
