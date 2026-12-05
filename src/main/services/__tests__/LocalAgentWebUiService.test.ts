@@ -153,6 +153,12 @@ it('cancels in-flight and queued starts before stop resolves', async () => {
   expect((await service.start({ ...config, presetId: 'kimi' })).status).toBe('running')
 })
 
+it('starts servers again after a lifecycle restart', async () => {
+  await service._doStop()
+  await service._doInit()
+  expect((await service.start({ ...config, presetId: 'kimi' })).status).toBe('running')
+})
+
 it('rejects a preset without a supported Web UI', async () => {
   await expect(service.start({ ...config, presetId: 'claude' })).rejects.toThrow('Unsupported Web UI agent')
 })

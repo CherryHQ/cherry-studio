@@ -32,6 +32,7 @@ export class LocalAgentWebUiService extends BaseService {
   private closing = false
 
   protected onInit() {
+    this.closing = false
     const login = (
       event: Electron.Event,
       contents: Electron.WebContents | null,
