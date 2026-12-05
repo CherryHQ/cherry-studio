@@ -20,6 +20,7 @@ vi.mock('@data/PreferenceService', async () => {
 const {
   windowServiceMock,
   windowManagerMock,
+  ipcApiServiceMock,
   selectionServiceMock,
   quickAssistantServiceMock,
   commandServiceMock,
@@ -32,8 +33,10 @@ const {
   },
   windowManagerMock: {
     open: vi.fn(),
-    broadcastToType: vi.fn()
+    broadcastToType: vi.fn(),
+    getWindowId: vi.fn()
   },
+  ipcApiServiceMock: { send: vi.fn() },
   selectionServiceMock: {
     toggleEnabled: vi.fn(),
     processSelectTextByShortcut: vi.fn()
@@ -55,6 +58,7 @@ vi.mock('@application', async () => {
   return mockApplicationFactory({
     MainWindowService: windowServiceMock,
     WindowManager: windowManagerMock,
+    IpcApiService: ipcApiServiceMock,
     SelectionService: selectionServiceMock,
     QuickAssistantService: quickAssistantServiceMock,
     CommandService: commandServiceMock
@@ -94,6 +98,24 @@ import { ShortcutService } from '../ShortcutService'
 // Mirrors the selection commands' supportedPlatforms (darwin/win32/linux) — SelectionService supports linux too.
 const supportsSelectionShortcuts = ['darwin', 'win32', 'linux'].includes(process.platform)
 
+interface MockFrame {
+  name: string
+  parent: MockFrame | null
+}
+
+const frameName = 'cherry-file-preview:attachment'
+const closeInput = {
+  type: 'keyDown',
+  key: 'w',
+  code: 'KeyW',
+  control: process.platform !== 'darwin',
+  meta: process.platform === 'darwin',
+  alt: false,
+  shift: false,
+  isComposing: false,
+  isAutoRepeat: true
+}
+
 class MockBrowserWindow {
   private readonly events = new EventEmitter()
   private readonly webContentsEvents = new EventEmitter()
@@ -101,6 +123,9 @@ class MockBrowserWindow {
   private focused = true
 
   public readonly webContents = {
+    mainFrame: { name: '', parent: null } satisfies MockFrame,
+    focusedFrame: null as MockFrame | null,
+    isDevToolsFocused: vi.fn(() => false),
     send: vi.fn(),
     isLoadingMainFrame: vi.fn(() => false),
     on: vi.fn((event: string, callback: (...args: any[]) => void) => {
@@ -171,8 +196,126 @@ describe('ShortcutService', () => {
     })
 
     globalShortcutMock.register.mockReturnValue(true)
+    windowManagerMock.getWindowId.mockReturnValue('main-window')
 
     service = new ShortcutService()
+  })
+
+  describe('Files pane iframe shortcut relay', () => {
+    beforeEach(async () => {
+      mainWindow.webContents.focusedFrame = { name: frameName, parent: mainWindow.webContents.mainFrame }
+      await (service as any).onInit()
+    })
+
+    it.each([false, true])('sends the attached file shortcut to the owning window (nested=%s)', (nested) => {
+      let input = closeInput
+      if (nested) {
+        mainWindow.webContents.focusedFrame = { name: 'nested', parent: mainWindow.webContents.focusedFrame }
+        MockMainPreferenceServiceUtils.setPreferenceValue('shortcut.preview.tab.close_others', {
+          binding: ['Alt', 'Shift', 'J'],
+          enabled: true
+        })
+        input = { ...closeInput, key: 'J', code: 'KeyJ', control: false, meta: false, alt: true, shift: true }
+      }
+      const event = { preventDefault: vi.fn() }
+      mainWindow.emitWebContents('before-input-event', event, input)
+
+      expect(event.preventDefault).toHaveBeenCalledOnce()
+      expect(windowManagerMock.getWindowId).toHaveBeenCalledExactlyOnceWith(mainWindow)
+      expect(ipcApiServiceMock.send).toHaveBeenCalledExactlyOnceWith('main-window', 'file.preview_frame_keydown', {
+        frameName,
+        key: input.key,
+        code: input.code,
+        ctrlKey: input.control,
+        metaKey: input.meta,
+        altKey: input.alt,
+        shiftKey: input.shift,
+        repeat: true
+      })
+    })
+
+    it.each([
+      'disabled',
+      'unbound',
+      'other renderer command',
+      'plain text',
+      'keyUp',
+      'composing',
+      'mainFrame',
+      'no frame',
+      'DevTools',
+      'unnamed iframe',
+      'unrelated frame tree',
+      'unmanaged window'
+    ])('does not send for %s', (reason) => {
+      const input = { ...closeInput }
+      const contents = mainWindow.webContents
+      switch (reason) {
+        case 'disabled':
+        case 'unbound':
+          MockMainPreferenceServiceUtils.setPreferenceValue('shortcut.tab.close', {
+            binding: reason === 'unbound' ? [] : ['CommandOrControl', 'W'],
+            enabled: reason !== 'disabled'
+          })
+          break
+        case 'other renderer command':
+          Object.assign(input, { key: 'n', code: 'KeyN' })
+          break
+        case 'plain text':
+          Object.assign(input, { control: false, meta: false })
+          break
+        case 'keyUp':
+          input.type = 'keyUp'
+          break
+        case 'composing':
+          input.isComposing = true
+          break
+        case 'mainFrame':
+          contents.focusedFrame = contents.mainFrame
+          break
+        case 'no frame':
+          contents.focusedFrame = null
+          break
+        case 'DevTools':
+          contents.isDevToolsFocused.mockReturnValue(true)
+          break
+        case 'unnamed iframe':
+          contents.focusedFrame = { name: '', parent: contents.mainFrame }
+          break
+        case 'unrelated frame tree':
+          contents.focusedFrame = { name: frameName, parent: { name: '', parent: null } }
+          break
+        case 'unmanaged window':
+          windowManagerMock.getWindowId.mockReturnValue(undefined)
+          break
+      }
+      const event = { preventDefault: vi.fn() }
+      mainWindow.emitWebContents('before-input-event', event, input)
+      expect(ipcApiServiceMock.send).not.toHaveBeenCalled()
+      expect(event.preventDefault).not.toHaveBeenCalled()
+    })
+
+    it('gives the main command priority over a matching file shortcut', () => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('shortcut.tab.close', {
+        binding: ['CommandOrControl', '0'],
+        enabled: true
+      })
+      const event = { preventDefault: vi.fn() }
+      mainWindow.emitWebContents('before-input-event', event, { ...closeInput, key: '0', code: 'Digit0' })
+
+      expect(commandServiceMock.execute).toHaveBeenCalledExactlyOnceWith('app.zoom.reset', mainWindow)
+      expect(event.preventDefault).toHaveBeenCalledOnce()
+      expect(ipcApiServiceMock.send).not.toHaveBeenCalled()
+    })
+
+    it('leaves a guest key to the webview preload', () => {
+      const guest = new MockBrowserWindow()
+      mainWindow.emitWebContents('did-attach-webview', {}, guest.webContents)
+      const event = { preventDefault: vi.fn() }
+      guest.emitWebContents('before-input-event', event, closeInput)
+      expect(ipcApiServiceMock.send).not.toHaveBeenCalled()
+      expect(event.preventDefault).not.toHaveBeenCalled()
+    })
   })
 
   it('registers only explicitly global shortcuts with Electron globalShortcut', async () => {

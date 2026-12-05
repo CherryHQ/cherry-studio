@@ -23,6 +23,7 @@ export {
   isPlatformSupported,
   type KeybindingConflict,
   type KeybindingTriggerSource,
+  matchesCommandShortcutPreference,
   resolveCommandByKeybinding,
   type ResolveCommandByKeybindingOptions,
   resolveCommandKeybinding,

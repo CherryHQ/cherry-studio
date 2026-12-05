@@ -1,7 +1,7 @@
 import FileCode from 'lucide-react/dist/esm/icons/file-code'
 import FileWarning from 'lucide-react/dist/esm/icons/file-warning'
 import LoaderCircle from 'lucide-react/dist/esm/icons/loader-circle'
-import { lazy, type ReactNode, Suspense, useLayoutEffect, useMemo, useState } from 'react'
+import { lazy, type ReactNode, type Ref, Suspense, use, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { FilePreviewLayout } from '@cherrystudio/file-preview/react'
@@ -12,10 +12,13 @@ import HtmlPreviewFrame, {
   HTML_PREVIEW_RESTRICTED_SANDBOX
 } from '@renderer/components/CodeBlockView/HtmlPreviewFrame'
 import { WebviewBrowser } from '@renderer/components/WebviewBrowser'
+import { CommandFocusScopeContext } from '@renderer/hooks/command'
+import { ipcApi } from '@renderer/ipc'
 import { getFilePreviewExtension } from '@renderer/utils/filePreview'
 import { FILE_EDIT_MAX_SIZE_BYTES } from '@shared/types/file'
 import { WEBVIEW_ANNOTATION_LIMITS } from '@shared/types/webviewAnnotation'
 import { toSafeFileUrl } from '@shared/utils/file'
+import { FILE_PREVIEW_FRAME_NAME_PREFIX } from '@shared/utils/webviewKey'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
 import type { FilePreviewPluginProps } from '../../types'
@@ -90,9 +93,19 @@ interface HtmlPreviewContentProps {
   fileName: string
   baseUrl: string
   mode: HtmlFilePreviewMode
+  frameName?: string
+  iframeRef?: Ref<HTMLIFrameElement>
 }
 
-function HtmlPreviewContent({ loadState, fileName, baseUrl, mode, location }: HtmlPreviewContentProps): ReactNode {
+function HtmlPreviewContent({
+  loadState,
+  fileName,
+  baseUrl,
+  mode,
+  location,
+  frameName,
+  iframeRef
+}: HtmlPreviewContentProps): ReactNode {
   if (loadState.status === 'loading') return <HtmlPreviewLoading />
   if (loadState.status === 'error') return <HtmlPreviewError />
   if (loadState.status === 'too_large') return <HtmlPreviewTooLarge />
@@ -123,6 +136,8 @@ function HtmlPreviewContent({ loadState, fileName, baseUrl, mode, location }: Ht
         key={loadState.refreshKey}
         html={loadState.content}
         title={fileName}
+        name={frameName}
+        iframeRef={iframeRef}
         baseUrl={baseUrl}
         csp={HTML_PREVIEW_RESTRICTED_CSP}
         sandbox={HTML_PREVIEW_RESTRICTED_SANDBOX}
@@ -151,6 +166,38 @@ export default function HtmlFilePreview({
   }
   const effectiveMode = type === 'artifact' ? (location ? 'source' : 'preview') : mode
   const renderArtifact = type === 'artifact' && !location
+  let filesOwnerScope = use(CommandFocusScopeContext)
+  while (filesOwnerScope && filesOwnerScope.options.context()['preview.pane'] !== true) {
+    filesOwnerScope = filesOwnerScope.parent
+  }
+  const hasFilesOwner = type === 'file' && Boolean(filesOwnerScope)
+  const frameId = useId()
+  const frameName =
+    hasFilesOwner && loadState.status === 'ready'
+      ? `${FILE_PREVIEW_FRAME_NAME_PREFIX}${frameId}:${loadState.refreshKey}`
+      : undefined
+  const iframeRef = useRef<HTMLIFrameElement>(null)
+  useLayoutEffect(() => {
+    if (!frameName || effectiveMode !== 'preview' || !filesOwnerScope || typeof window.api?.ipcApi?.on !== 'function') {
+      return
+    }
+
+    return ipcApi.on('file.preview_frame_keydown', ({ frameName: incomingName, ...key }) => {
+      const iframe = iframeRef.current
+      if (
+        incomingName !== frameName ||
+        !iframe?.isConnected ||
+        document.activeElement !== iframe ||
+        !filesOwnerScope.isActive() ||
+        !filesOwnerScope.options.element()?.contains(iframe)
+      )
+        return
+
+      const event = new KeyboardEvent('keydown', { ...key, bubbles: false, cancelable: true })
+      Object.defineProperty(event, 'target', { value: iframe })
+      window.dispatchEvent(event)
+    })
+  }, [effectiveMode, filesOwnerScope, frameName])
   const artifactTarget = useMemo(() => {
     const prefix = 'artifact-file:'
     const pathSuffix = filePath.slice(-(WEBVIEW_ANNOTATION_LIMITS.targetId - prefix.length))
@@ -223,6 +270,8 @@ export default function HtmlFilePreview({
           fileName={fileName}
           baseUrl={baseUrl}
           mode={effectiveMode}
+          frameName={frameName}
+          iframeRef={hasFilesOwner ? iframeRef : undefined}
         />
       </FilePreviewLayout.Content>
     </FilePreviewLayout.Frame>
