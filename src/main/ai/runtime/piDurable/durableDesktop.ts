@@ -15,6 +15,7 @@ import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createDurableMcp } from './durableMcp'
 import { buildDurablePrompt } from './durablePrompt'
 import { withDurableShellTimeout } from './durableShellTimeout'
+import { resolvePiCompactionSettings } from './piCompactionSettings'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
@@ -148,7 +149,8 @@ export async function prepareDurableDesktop(
           .filter((tool) => isDisabled(tool.name))
       },
       cwd,
-      instructions: prompt.instructions
+      instructions: prompt.instructions,
+      compaction: resolvePiCompactionSettings(snapshot.model)
     }
     return {
       snapshot,
