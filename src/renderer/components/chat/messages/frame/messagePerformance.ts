@@ -209,9 +209,10 @@ export function buildMessagePerformanceViewModel(
 }
 
 export function getMessageEndToEndTokensPerSecond(stats: MessageStats): number | undefined {
-  const { outputTokens, runtimeTiming } = stats
+  const { outputTokens, outputTokensComplete, requestCount, runtimeTiming } = stats
   if (outputTokens === undefined || !Number.isFinite(outputTokens) || outputTokens <= 0) return undefined
-  if (stats.estimatedRequestCount) return undefined
+  const hasCompleteOutput = outputTokensComplete ?? (requestCount ?? 1) <= 1
+  if (stats.estimatedRequestCount || !hasCompleteOutput) return undefined
 
   let durationMs = stats.timeCompletionMs
   if (runtimeTiming) {

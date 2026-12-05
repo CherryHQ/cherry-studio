@@ -175,6 +175,7 @@ describe('AiUsageRecordService', () => {
     expect(message?.stats).toEqual({
       inputTokens: 1_000_000,
       outputTokens: 500_000,
+      outputTokensComplete: true,
       totalTokens: 1_500_000,
       outputTokenDetails: { textTokens: 500_000 },
       requestCount: 1,
@@ -784,9 +785,10 @@ describe('AiUsageRecordService', () => {
       })
     ])
 
-    expect(aiUsageRecordService.getMessageUsageProjection({ kind: 'chat', id: messageId })).toMatchObject({
+    expect(dbh.db.select().from(messageTable).where(eq(messageTable.id, messageId)).get()?.stats).toMatchObject({
       inputTokens: 7,
       outputTokens: 3,
+      outputTokensComplete: false,
       totalTokens: 10,
       requestCount: 2,
       unpricedRequestCount: 1,
@@ -810,11 +812,13 @@ describe('AiUsageRecordService', () => {
         requestId: 'unmeasured-step',
         usage: { outputTokens: 30 },
         metrics: undefined
-      })
+      }),
+      invocation({ requestId: 'zero-output-step', usage: { outputTokens: 0 }, metrics: undefined })
     ])
 
     expect(aiUsageRecordService.getMessageUsageProjection({ kind: 'chat', id: messageId })).toMatchObject({
       outputTokens: 60,
+      outputTokensComplete: true,
       providerPerformance: {
         measuredOutputTokens: 30,
         generationDurationMs: 3_000

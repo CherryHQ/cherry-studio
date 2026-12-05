@@ -105,6 +105,7 @@ export const MessageStatsSchema = z.strictObject({
     })
     .optional(),
 
+  outputTokensComplete: z.boolean().optional(),
   requestCount: z.number().int().nonnegative().optional(),
   estimatedRequestCount: z.number().int().nonnegative().optional(),
   unpricedRequestCount: z.number().int().nonnegative().optional(),

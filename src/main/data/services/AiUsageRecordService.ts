@@ -168,6 +168,7 @@ export type MessageUsageProjection = Pick<
   | 'totalTokens'
   | 'inputTokenDetails'
   | 'outputTokenDetails'
+  | 'outputTokensComplete'
   | 'requestCount'
   | 'estimatedRequestCount'
   | 'unpricedRequestCount'
@@ -969,6 +970,7 @@ const MESSAGE_USAGE_PROJECTION_KEY_BY_NAME = {
   totalTokens: 'totalTokens',
   inputTokenDetails: 'inputTokenDetails',
   outputTokenDetails: 'outputTokenDetails',
+  outputTokensComplete: 'outputTokensComplete',
   requestCount: 'requestCount',
   estimatedRequestCount: 'estimatedRequestCount',
   unpricedRequestCount: 'unpricedRequestCount',
@@ -1159,6 +1161,7 @@ function getMessageUsageProjectionTx(db: DbOrTx, ref: MessageRef): MessageUsageP
           }
         }
       : {}),
+    ...(rows.length > 0 ? { outputTokensComplete: rows.every((row) => row.outputTokens !== null) } : {}),
     requestCount: rows.reduce((sum, row) => sum + row.requestCount, 0),
     estimatedRequestCount: rows.reduce(
       (sum, row) => sum + (row.recordKind === 'legacy-aggregate' ? row.requestCount : 0),

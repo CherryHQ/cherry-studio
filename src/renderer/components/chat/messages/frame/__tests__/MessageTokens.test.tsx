@@ -182,6 +182,8 @@ describe('MessageTokens', () => {
     renderWithProvider(
       createMessage('assistant', {
         outputTokens: 180,
+        outputTokensComplete: true,
+        requestCount: 2,
         totalTokens: 200,
         providerPerformance: { measuredOutputTokens: 180, generationDurationMs: 1_000 },
         runtimeTiming: { startedAt: 1_000, completedAt: 7_000, spans: [] }
@@ -212,6 +214,30 @@ describe('MessageTokens', () => {
     )
     expect(screen.getByRole('button', { name: '200 Tokens' })).toBeInTheDocument()
   })
+
+  it.each([false, undefined])(
+    'keeps known usage without whole-turn speed when coverage is %s',
+    (outputTokensComplete) => {
+      renderWithProvider(
+        createMessage('assistant', {
+          inputTokens: 20,
+          outputTokens: 180,
+          outputTokensComplete,
+          totalTokens: 200,
+          requestCount: 2,
+          estimatedRequestCount: 0,
+          providerPerformance: { measuredOutputTokens: 180, generationDurationMs: 1_000 },
+          runtimeTiming: { startedAt: 1_000, completedAt: 7_000, spans: [] }
+        })
+      )
+
+      expect(screen.getByRole('button', { name: '200 Tokens' })).toBeInTheDocument()
+      openDetails()
+      expect(screen.getByTestId('message-metric-output')).toHaveTextContent('Output180 Tokens')
+      expect(screen.getByTestId('message-metric-speed')).toHaveTextContent('Model generation TPS180 Tokens/s')
+      expect(getDetailsCard()).not.toHaveTextContent('End-to-end throughput')
+    }
+  )
 
   it('shows the compact total when throughput is unavailable', () => {
     renderWithProvider(
