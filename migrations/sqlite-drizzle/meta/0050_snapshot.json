@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "6fc954c7-c760-4fff-a310-5e644a96eb20",
-  "prevId": "bcf24095-887e-4ad9-940c-c7baa3b27187",
+  "id": "8b734128-0175-441f-9404-5c3038539358",
+  "prevId": "8b0da1c6-2a7a-4f74-ab7c-50298fd1cf2b",
   "tables": {
     "agent": {
       "name": "agent",
@@ -488,6 +488,80 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "agent_durable_store": {
+      "name": "agent_durable_store",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "file_name": {
+          "name": "file_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "needs_recovery_check": {
+          "name": "needs_recovery_check",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "agent_durable_store_file_name_uniq": {
+          "name": "agent_durable_store_file_name_uniq",
+          "columns": [
+            "file_name"
+          ],
+          "isUnique": true
+        },
+        "agent_durable_store_recovery_idx": {
+          "name": "agent_durable_store_recovery_idx",
+          "columns": [
+            "id"
+          ],
+          "isUnique": false,
+          "where": "\"agent_durable_store\".\"needs_recovery_check\" = 1"
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "agent_durable_store_state_check": {
+          "name": "agent_durable_store_state_check",
+          "value": "\"agent_durable_store\".\"state\" IN ('creating', 'bound')"
+        }
+      }
+    },
     "agent_global_skill": {
       "name": "agent_global_skill",
       "columns": {
@@ -628,8 +702,88 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "agent_runtime_backend": {
-      "name": "agent_runtime_backend",
+    "agent_provider_binding": {
+      "name": "agent_provider_binding",
+      "columns": {
+        "agent_id": {
+          "name": "agent_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "provider_id": {
+          "name": "provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "browser_control": {
+          "name": "browser_control",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "agent_provider_binding_provider_idx": {
+          "name": "agent_provider_binding_provider_idx",
+          "columns": [
+            "provider_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "agent_provider_binding_agent_id_agent_id_fk": {
+          "name": "agent_provider_binding_agent_id_agent_id_fk",
+          "tableFrom": "agent_provider_binding",
+          "tableTo": "agent",
+          "columnsFrom": [
+            "agent_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "agent_provider_binding_provider_id_agent_provider_id_fk": {
+          "name": "agent_provider_binding_provider_id_agent_provider_id_fk",
+          "tableFrom": "agent_provider_binding",
+          "tableTo": "agent_provider",
+          "columnsFrom": [
+            "provider_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "agent_provider": {
+      "name": "agent_provider",
       "columns": {
         "id": {
           "name": "id",
@@ -638,27 +792,47 @@
           "notNull": true,
           "autoincrement": false
         },
-        "locator": {
-          "name": "locator",
+        "preset_id": {
+          "name": "preset_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
-        "state": {
-          "name": "state",
+        "executable": {
+          "name": "executable",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
-        "needs_recovery_check": {
-          "name": "needs_recovery_check",
-          "type": "integer",
+        "args": {
+          "name": "args",
+          "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
+          "notNull": false,
+          "autoincrement": false
+        },
+        "env": {
+          "name": "env",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "encrypted_env": {
+          "name": "encrypted_env",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "account": {
+          "name": "account",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "created_at": {
           "name": "created_at",
@@ -675,30 +849,14 @@
           "autoincrement": false
         }
       },
-      "indexes": {
-        "agent_runtime_backend_recovery_idx": {
-          "name": "agent_runtime_backend_recovery_idx",
-          "columns": [
-            "id"
-          ],
-          "isUnique": false,
-          "where": "\"agent_runtime_backend\".\"needs_recovery_check\" = 1"
-        },
-        "agent_runtime_backend_locator_uniq": {
-          "name": "agent_runtime_backend_locator_uniq",
-          "columns": [
-            "locator"
-          ],
-          "isUnique": true
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {
-        "agent_runtime_backend_state_check": {
-          "name": "agent_runtime_backend_state_check",
-          "value": "\"agent_runtime_backend\".\"state\" IN ('creating', 'bound')"
+        "agent_provider_launch_target_check": {
+          "name": "agent_provider_launch_target_check",
+          "value": "\"agent_provider\".\"preset_id\" IS NOT NULL OR \"agent_provider\".\"executable\" IS NOT NULL"
         }
       }
     },
@@ -996,12 +1154,20 @@
           "notNull": true,
           "autoincrement": false
         },
-        "backend_id": {
-          "name": "backend_id",
+        "runtime_kind": {
+          "name": "runtime_kind",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'pending'"
         },
         "native_thread_id": {
           "name": "native_thread_id",
@@ -1010,23 +1176,44 @@
           "notNull": false,
           "autoincrement": false
         },
-        "binding_state": {
-          "name": "binding_state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'pending'"
-        },
-        "anchor_message_id": {
-          "name": "anchor_message_id",
+        "durable_store_id": {
+          "name": "durable_store_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
         },
-        "checkpoint_mapping": {
-          "name": "checkpoint_mapping",
+        "local_provider_id": {
+          "name": "local_provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "runtime_meta": {
+          "name": "runtime_meta",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "handoff_cutoff_message_id": {
+          "name": "handoff_cutoff_message_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "handoff_status": {
+          "name": "handoff_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'none'"
+        },
+        "projection_state": {
+          "name": "projection_state",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -1048,10 +1235,26 @@
         }
       },
       "indexes": {
-        "agent_session_context_backend_idx": {
-          "name": "agent_session_context_backend_idx",
+        "agent_session_context_durable_store_status_idx": {
+          "name": "agent_session_context_durable_store_status_idx",
           "columns": [
-            "backend_id"
+            "durable_store_id",
+            "status"
+          ],
+          "isUnique": false
+        },
+        "agent_session_context_session_status_idx": {
+          "name": "agent_session_context_session_status_idx",
+          "columns": [
+            "session_id",
+            "status"
+          ],
+          "isUnique": false
+        },
+        "agent_session_context_local_provider_idx": {
+          "name": "agent_session_context_local_provider_idx",
+          "columns": [
+            "local_provider_id"
           ],
           "isUnique": false
         },
@@ -1063,22 +1266,35 @@
           ],
           "isUnique": true
         },
-        "agent_session_context_anchor_uniq": {
-          "name": "agent_session_context_anchor_uniq",
+        "agent_session_context_durable_native_uniq": {
+          "name": "agent_session_context_durable_native_uniq",
           "columns": [
             "session_id",
-            "anchor_message_id"
-          ],
-          "isUnique": true
-        },
-        "agent_session_context_native_uniq": {
-          "name": "agent_session_context_native_uniq",
-          "columns": [
-            "session_id",
-            "backend_id",
+            "durable_store_id",
             "native_thread_id"
           ],
-          "isUnique": true
+          "isUnique": true,
+          "where": "\"agent_session_context\".\"durable_store_id\" IS NOT NULL"
+        },
+        "agent_session_context_local_native_uniq": {
+          "name": "agent_session_context_local_native_uniq",
+          "columns": [
+            "session_id",
+            "local_provider_id",
+            "native_thread_id"
+          ],
+          "isUnique": true,
+          "where": "\"agent_session_context\".\"local_provider_id\" IS NOT NULL"
+        },
+        "agent_session_context_kind_native_uniq": {
+          "name": "agent_session_context_kind_native_uniq",
+          "columns": [
+            "session_id",
+            "runtime_kind",
+            "native_thread_id"
+          ],
+          "isUnique": true,
+          "where": "\"agent_session_context\".\"durable_store_id\" IS NULL AND \"agent_session_context\".\"local_provider_id\" IS NULL"
         }
       },
       "foreignKeys": {
@@ -1108,12 +1324,25 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "agent_session_context_backend_id_agent_runtime_backend_id_fk": {
-          "name": "agent_session_context_backend_id_agent_runtime_backend_id_fk",
+        "agent_session_context_durable_store_id_agent_durable_store_id_fk": {
+          "name": "agent_session_context_durable_store_id_agent_durable_store_id_fk",
           "tableFrom": "agent_session_context",
-          "tableTo": "agent_runtime_backend",
+          "tableTo": "agent_durable_store",
           "columnsFrom": [
-            "backend_id"
+            "durable_store_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "agent_session_context_local_provider_id_agent_provider_id_fk": {
+          "name": "agent_session_context_local_provider_id_agent_provider_id_fk",
+          "tableFrom": "agent_session_context",
+          "tableTo": "agent_provider",
+          "columnsFrom": [
+            "local_provider_id"
           ],
           "columnsTo": [
             "id"
@@ -1125,15 +1354,123 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {
-        "agent_session_context_binding_state_check": {
-          "name": "agent_session_context_binding_state_check",
-          "value": "\"agent_session_context\".\"binding_state\" IN ('pending', 'bound')"
+        "agent_session_context_runtime_kind_check": {
+          "name": "agent_session_context_runtime_kind_check",
+          "value": "\"agent_session_context\".\"runtime_kind\" IN ('pi-durable', 'claude-code', 'local')"
         },
-        "agent_session_context_bound_identity_check": {
-          "name": "agent_session_context_bound_identity_check",
-          "value": "\"agent_session_context\".\"binding_state\" != 'bound' OR \"agent_session_context\".\"native_thread_id\" IS NOT NULL"
+        "agent_session_context_status_check": {
+          "name": "agent_session_context_status_check",
+          "value": "\"agent_session_context\".\"status\" IN ('pending', 'active', 'reclaimable')"
+        },
+        "agent_session_context_active_identity_check": {
+          "name": "agent_session_context_active_identity_check",
+          "value": "\"agent_session_context\".\"status\" != 'active' OR \"agent_session_context\".\"native_thread_id\" IS NOT NULL"
+        },
+        "agent_session_context_handoff_status_check": {
+          "name": "agent_session_context_handoff_status_check",
+          "value": "\"agent_session_context\".\"handoff_status\" IN ('none', 'pending', 'delivered')"
+        },
+        "agent_session_context_handoff_cutoff_check": {
+          "name": "agent_session_context_handoff_cutoff_check",
+          "value": "\"agent_session_context\".\"handoff_status\" != 'pending' OR \"agent_session_context\".\"handoff_cutoff_message_id\" IS NOT NULL"
+        },
+        "agent_session_context_durable_store_check": {
+          "name": "agent_session_context_durable_store_check",
+          "value": "(\"agent_session_context\".\"runtime_kind\" = 'pi-durable') = (\"agent_session_context\".\"durable_store_id\" IS NOT NULL)"
+        },
+        "agent_session_context_local_provider_check": {
+          "name": "agent_session_context_local_provider_check",
+          "value": "(\"agent_session_context\".\"runtime_kind\" = 'local') = (\"agent_session_context\".\"local_provider_id\" IS NOT NULL)"
         }
       }
+    },
+    "agent_session_context_checkpoint": {
+      "name": "agent_session_context_checkpoint",
+      "columns": {
+        "context_id": {
+          "name": "context_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "message_id": {
+          "name": "message_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "checkpoint": {
+          "name": "checkpoint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "agent_session_context_checkpoint_message_idx": {
+          "name": "agent_session_context_checkpoint_message_idx",
+          "columns": [
+            "message_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "agent_session_context_checkpoint_context_id_agent_session_context_id_fk": {
+          "name": "agent_session_context_checkpoint_context_id_agent_session_context_id_fk",
+          "tableFrom": "agent_session_context_checkpoint",
+          "tableTo": "agent_session_context",
+          "columnsFrom": [
+            "context_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "agent_session_context_checkpoint_message_id_agent_session_message_id_fk": {
+          "name": "agent_session_context_checkpoint_message_id_agent_session_message_id_fk",
+          "tableFrom": "agent_session_context_checkpoint",
+          "tableTo": "agent_session_message",
+          "columnsFrom": [
+            "message_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "agent_session_context_checkpoint_context_id_message_id_pk": {
+          "columns": [
+            "context_id",
+            "message_id"
+          ],
+          "name": "agent_session_context_checkpoint_context_id_message_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
     },
     "agent_session_message_part": {
       "name": "agent_session_message_part",
@@ -1225,6 +1562,14 @@
             "pos"
           ],
           "isUnique": true
+        },
+        "agent_session_message_part_approval_requested_idx": {
+          "name": "agent_session_message_part_approval_requested_idx",
+          "columns": [
+            "message_id"
+          ],
+          "isUnique": false,
+          "where": "json_extract(\"agent_session_message_part\".\"payload\", '$.state') = 'approval-requested'"
         }
       },
       "foreignKeys": {
@@ -1333,8 +1678,8 @@
           "notNull": false,
           "autoincrement": false
         },
-        "runtime_resume_token": {
-          "name": "runtime_resume_token",
+        "context_id": {
+          "name": "context_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -1442,6 +1787,13 @@
           ],
           "isUnique": true
         },
+        "agent_session_message_context_idx": {
+          "name": "agent_session_message_context_idx",
+          "columns": [
+            "context_id"
+          ],
+          "isUnique": false
+        },
         "agent_session_message_parent_idx": {
           "name": "agent_session_message_parent_idx",
           "columns": [
@@ -1498,6 +1850,22 @@
             "status"
           ],
           "isUnique": false
+        },
+        "agent_session_message_local_turn_usage_idx": {
+          "name": "agent_session_message_local_turn_usage_idx",
+          "columns": [
+            "\"data\" ->> '$.localTurnUsage.reportedAt'"
+          ],
+          "isUnique": false,
+          "where": "json_valid(\"agent_session_message\".\"data\") AND json_type(\"agent_session_message\".\"data\", '$.localTurnUsage') = 'object'"
+        },
+        "agent_session_message_local_session_cost_idx": {
+          "name": "agent_session_message_local_session_cost_idx",
+          "columns": [
+            "\"data\" ->> '$.localSessionCost.reportedAt'"
+          ],
+          "isUnique": false,
+          "where": "json_valid(\"agent_session_message\".\"data\") AND json_type(\"agent_session_message\".\"data\", '$.localSessionCost') = 'object'"
         },
         "agent_session_message_model_id_idx": {
           "name": "agent_session_message_model_id_idx",
@@ -1571,6 +1939,19 @@
           "onDelete": "set null",
           "onUpdate": "no action"
         },
+        "agent_session_message_context_id_agent_session_context_id_fk": {
+          "name": "agent_session_message_context_id_agent_session_context_id_fk",
+          "tableFrom": "agent_session_message",
+          "tableTo": "agent_session_context",
+          "columnsFrom": [
+            "context_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
         "agent_session_message_input_context_id_agent_session_context_id_fk": {
           "name": "agent_session_message_input_context_id_agent_session_context_id_fk",
           "tableFrom": "agent_session_message",
@@ -1642,6 +2023,14 @@
           "notNull": true,
           "autoincrement": false
         },
+        "part_id": {
+          "name": "part_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
         "session_id": {
           "name": "session_id",
           "type": "text",
@@ -1709,12 +2098,13 @@
         }
       },
       "compositePrimaryKeys": {
-        "agent_session_tool_output_message_id_tool_call_id_pk": {
+        "agent_session_tool_output_message_id_tool_call_id_part_id_pk": {
           "columns": [
             "message_id",
-            "tool_call_id"
+            "tool_call_id",
+            "part_id"
           ],
-          "name": "agent_session_tool_output_message_id_tool_call_id_pk"
+          "name": "agent_session_tool_output_message_id_tool_call_id_part_id_pk"
         }
       },
       "uniqueConstraints": {},
@@ -7401,6 +7791,20 @@
             "isExpression": true
           },
           "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
+      "agent_session_message_local_turn_usage_idx": {
+        "columns": {
+          "\"data\" ->> '$.localTurnUsage.reportedAt'": {
+            "isExpression": true
+          }
+        }
+      },
+      "agent_session_message_local_session_cost_idx": {
+        "columns": {
+          "\"data\" ->> '$.localSessionCost.reportedAt'": {
             "isExpression": true
           }
         }
