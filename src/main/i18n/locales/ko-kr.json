@@ -181,6 +181,7 @@
   "common.dingtalk_file_type": "파일 이름에 DingTalk에서 지원하는 확장자를 포함하세요.",
   "common.dingtalk_processing": "처리 중…",
   "common.dingtalk_unsupported_message": "지원하지 않는 메시지 유형입니다. 텍스트, 음성, 이미지, 동영상 또는 파일을 보내세요.",
+  "common.feishu_attachment_download_failed": "일부 첨부 파일을 다운로드하지 못했습니다. 다시 보내 주세요.",
   "common.inspect": "검사",
   "common.paste": "붙여넣기",
   "common.wecom_attachment_failed": "첨부 파일을 읽을 수 없습니다. 다시 보내세요(파일당 20 MB, 총 40 MB).",

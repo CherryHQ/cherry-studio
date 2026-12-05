@@ -181,6 +181,7 @@
   "common.dingtalk_file_type": "Includi nel nome del file un'estensione supportata da DingTalk.",
   "common.dingtalk_processing": "Elaborazione in corso…",
   "common.dingtalk_unsupported_message": "Questo tipo di messaggio non è supportato. Invia testo, messaggi vocali, immagini, video o file.",
+  "common.feishu_attachment_download_failed": "Non è stato possibile scaricare alcuni allegati. Inviali di nuovo.",
   "common.inspect": "Ispeziona",
   "common.paste": "Incolla",
   "common.wecom_attachment_failed": "Impossibile leggere gli allegati. Inviali di nuovo (20 MB per file, 40 MB in totale).",

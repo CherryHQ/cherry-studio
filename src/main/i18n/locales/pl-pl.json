@@ -181,6 +181,7 @@
   "common.dingtalk_file_type": "Uwzględnij w nazwie pliku rozszerzenie obsługiwane przez DingTalk.",
   "common.dingtalk_processing": "Przetwarzanie…",
   "common.dingtalk_unsupported_message": "Ten typ wiadomości nie jest obsługiwany. Wyślij tekst, głos, obrazy, wideo lub pliki.",
+  "common.feishu_attachment_download_failed": "Nie udało się pobrać niektórych załączników. Wyślij je ponownie.",
   "common.inspect": "Zbadaj",
   "common.paste": "Wklej",
   "common.wecom_attachment_failed": "Nie udało się odczytać załączników. Wyślij je ponownie (maks. 20 MB na plik, łącznie 40 MB).",
