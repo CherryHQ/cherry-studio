@@ -1,4 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { t } from 'i18next'
 import { describe, expect, it, vi } from 'vitest'
 
 import { AgentFileDiffView } from '../AgentFileDiffView'
@@ -32,7 +34,9 @@ vi.mock('@pierre/diffs/react', async () => {
   await diffModules.loadingGate
 
   return {
-    FileDiff: () => <div>Rendered diff</div>
+    FileDiff: ({ options }: { options: { diffStyle: string } }) => (
+      <div data-diff-style={options.diffStyle}>Rendered diff</div>
+    )
   }
 })
 
@@ -49,7 +53,8 @@ describe('AgentFileDiffView lazy boundary', () => {
     expect(diffModules.reactEvaluated).not.toHaveBeenCalled()
   })
 
-  it('keeps children mounted while the diff renderer loads', async () => {
+  it('keeps children mounted while the diff loads and exposes split view to keyboard users', async () => {
+    const user = userEvent.setup()
     render(
       <AgentFileDiffView filePath="example.ts" hunks={[{ oldString: 'old', newString: 'new' }]}>
         <span>Tool output</span>
@@ -67,5 +72,17 @@ describe('AgentFileDiffView lazy boundary', () => {
     expect(await screen.findByText('Rendered diff')).toBeInTheDocument()
     expect(diffModules.reactEvaluated).toHaveBeenCalledTimes(1)
     expect(screen.getByText('Tool output')).toBe(child)
+
+    const diff = screen.getByText('Rendered diff')
+    const splitView = screen.getByRole('button', { name: t('code_block.split.label'), pressed: false })
+    expect(diff).toHaveAttribute('data-diff-style', 'unified')
+    await user.tab()
+    expect(splitView).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('button', { name: t('code_block.split.label'), pressed: true })).toHaveFocus()
+    expect(diff).toHaveAttribute('data-diff-style', 'split')
+    await user.keyboard(' ')
+    expect(splitView).toHaveAttribute('aria-pressed', 'false')
+    expect(diff).toHaveAttribute('data-diff-style', 'unified')
   })
 })
