@@ -538,6 +538,16 @@ function RenameField<T extends ResourceListItemBase>({
     actions.commitRename(id, name)
   }
 
+  const restoreListboxFocus = useCallback((input: HTMLInputElement) => {
+    // The input unmounts on commit/cancel, dropping focus to <body>.
+    // Return it to the listbox (the single Tab stop) on the next frame.
+    const listbox = input.closest<HTMLElement>('[role="listbox"]')
+    if (!listbox) return
+    requestAnimationFrame(() => {
+      if (listbox.isConnected) listbox.focus({ preventScroll: true })
+    })
+  }, [])
+
   if (!rowState.renaming) return null
 
   return (
@@ -573,6 +583,7 @@ function RenameField<T extends ResourceListItemBase>({
         if (event.key === 'Enter') {
           event.preventDefault()
           event.stopPropagation()
+          restoreListboxFocus(event.currentTarget)
           commitRename(event.currentTarget.value)
         }
         if (event.key === ' ' || event.key === 'Spacebar') {
@@ -582,6 +593,7 @@ function RenameField<T extends ResourceListItemBase>({
           event.preventDefault()
           event.stopPropagation()
           didCommitRef.current = true
+          restoreListboxFocus(event.currentTarget)
           actions.cancelRename()
         }
       }}
