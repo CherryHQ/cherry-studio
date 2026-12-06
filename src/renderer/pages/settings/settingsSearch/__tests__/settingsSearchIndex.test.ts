@@ -113,6 +113,17 @@ describe('settings search index', () => {
   })
 
   it.each([
+    { locale: enUS, language: 'en-US', query: 'Feedback' },
+    { locale: zhCN, language: 'zh-CN', query: '反馈' },
+    { locale: zhCN, language: 'zh-CN', query: '意见反馈' }
+  ])('finds the About feedback row for "$query" in $language', ({ locale, query }) => {
+    const t = (key: string) => String(lookup(locale, key) ?? key)
+    expect(rankEntries(query, settingsSearchSections, t)).toContainEqual(
+      expect.objectContaining({ route: '/settings/about', focusId: 'setting-about-feedback' })
+    )
+  })
+
+  it.each([
     { locale: enUS, language: 'en-US', query: 'Interface language' },
     { locale: zhCN, language: 'zh-CN', query: '界面语言' }
   ])('finds the interface language on General settings for $language', ({ locale, query }) => {

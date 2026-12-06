@@ -296,6 +296,14 @@ const AboutSettings: FC = () => {
 
       <SettingGroup theme={theme}>
         <AboutActionRow
+          id="setting-about-feedback"
+          icon={<MessageSquareText className="size-4.5" />}
+          title={t('settings.about.feedback.title')}
+          actionLabel={t('settings.about.feedback.button')}
+          onAction={() => setFeedbackOpen(true)}
+        />
+        <Divider className="my-3" />
+        <AboutActionRow
           icon={<BadgeQuestionMark className="size-4.5" />}
           title={t('docs.title')}
           actionLabel={t('settings.about.website.button')}
@@ -328,13 +336,6 @@ const AboutSettings: FC = () => {
             </>
           }
           onAction={() => onOpenWebsite('https://github.com/CherryHQ/cherry-studio')}
-        />
-        <Divider className="my-3" />
-        <AboutActionRow
-          icon={<MessageSquareText className="size-4.5" />}
-          title={t('settings.about.feedback.title')}
-          actionLabel={t('settings.about.feedback.button')}
-          onAction={() => setFeedbackOpen(true)}
         />
         <Divider className="my-3" />
         <AboutActionRow
