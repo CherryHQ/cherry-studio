@@ -391,12 +391,19 @@ const MessageErrorInfo: React.FC<{
           </Button>
         )}
         {canOpenDetail && (
-          <div
-            className="ml-auto inline-flex items-center gap-0.5 text-xs transition-colors duration-150 group-hover:text-foreground"
-            style={{ color: ERROR_DETAIL_COLOR }}>
+          <button
+            type="button"
+            className="ml-auto inline-flex cursor-pointer items-center gap-0.5 rounded-sm border-none bg-transparent p-0 text-xs transition-colors duration-150 outline-none group-hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            style={{ color: ERROR_DETAIL_COLOR }}
+            onClick={(event) => {
+              // The whole card opens the detail on click; keep this button from
+              // firing the card handler a second time.
+              event.stopPropagation()
+              showErrorDetail()
+            }}>
             {t('common.detail')}
             <ChevronRight size={14} />
-          </div>
+          </button>
         )}
       </div>
     </div>
