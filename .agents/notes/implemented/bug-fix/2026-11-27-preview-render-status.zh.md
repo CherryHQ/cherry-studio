@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-共享预览 Hook 在请求渲染时分配版本，取消时使该版本失效。只有当前版本可以更新加载和错误状态。在防抖前分配版本，可以防止旧任务在防抖等待期间更新状态。
+共享预览 Hook 在请求渲染时分配版本，取消时使该版本失效。只有当前版本可以更新加载和错误状态。在防抖前分配版本，可以防止旧任务在防抖等待期间更新状态。源码或渲染器变化时，布局 effect 会使旧请求失效，避免被动 effect 延迟执行时旧任务仍被视为当前任务。
 
 ## 考虑过的替代方案
 
@@ -22,4 +22,4 @@ Status: implemented
 
 ## 验证
 
-- Regression — `src/renderer/components/Preview/__tests__/useDebouncedRender.test.ts`：验证旧渲染失败不会结束新预览的加载状态，且取消后不会显示进行中渲染的失败。
+- Regression — `src/renderer/components/Preview/__tests__/useDebouncedRender.test.ts`：验证旧渲染失败不会结束新预览的加载状态，取消后不会显示进行中渲染的失败，且源码变化提交后会在被动 effect 前使排队的旧任务失效。

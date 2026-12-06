@@ -5,7 +5,7 @@ import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 
 import { application } from '@application'
-import { registerKnowledgeFunctions } from '@data/db/knowledgeFunctions'
+import { registerSqliteFunctions } from '@data/db/sqliteFunctions'
 import { loggerService } from '@logger'
 import { DIAGNOSTICS_ENABLED, SLOW_THRESHOLD_MS } from '@main/core/diagnostics'
 import { BaseService, ErrorHandling, Injectable, Priority, ServicePhase } from '@main/core/lifecycle'
@@ -14,6 +14,7 @@ import { logFailure } from '@main/core/logger/logFailure'
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
 import { applyMigrations } from './applyMigrations'
+import { hasPendingDatabaseUpgrade, runDatabaseUpgrade } from './databaseUpgrade'
 import { checkpointTruncateAssert } from './restore/checkpoint'
 import { snapshotTo } from './restore/snapshot'
 import { seeders } from './seeding/seederRegistry'
@@ -54,7 +55,7 @@ export class DbService extends BaseService {
       // persistent connection for the process lifetime, so the per-connection PRAGMAs set
       // once in configurePragmas() never need replaying.
       this.sqlite = new Database(application.getPath('app.database.file'))
-      registerKnowledgeFunctions(this.sqlite)
+      registerSqliteFunctions(this.sqlite)
       this.db = drizzle({ client: this.sqlite, casing: 'snake_case' })
       if (DIAGNOSTICS_ENABLED) this.installSlowQueryProbe()
       logger.info('Database connection initialized', {
@@ -145,9 +146,9 @@ export class DbService extends BaseService {
   /**
    * Lifecycle: Initialize database with WAL mode, run migrations and seeds
    */
-  protected onInit(): void {
+  protected async onInit(): Promise<void> {
     this.configurePragmas()
-    this.migrateDb()
+    await this.migrateDb()
     new SeedRunner(this.db).runAll(seeders)
   }
 
@@ -189,9 +190,19 @@ export class DbService extends BaseService {
   /**
    * Run database migrations
    */
-  private migrateDb(): void {
+  private async migrateDb(): Promise<void> {
     try {
-      applyMigrations(this.db, application.getPath('app.database.migrations'))
+      const migrationsFolder = application.getPath('app.database.migrations')
+      if (hasPendingDatabaseUpgrade(this.sqlite, migrationsFolder)) {
+        const hold = application.preventQuit('Database upgrade')
+        try {
+          await runDatabaseUpgrade(this.sqlite, migrationsFolder)
+        } finally {
+          hold.dispose()
+        }
+      } else {
+        applyMigrations(this.db, migrationsFolder)
+      }
       logger.info('Database migration completed successfully')
     } catch (error) {
       logFailure(

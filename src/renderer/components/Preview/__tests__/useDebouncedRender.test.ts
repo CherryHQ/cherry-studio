@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
+import { useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useDebouncedRender } from '../hooks/useDebouncedRender'
@@ -58,6 +59,35 @@ describe('useDebouncedRender', () => {
     })
 
     expect(result.current.error).toBeNull()
+    expect(result.current.isLoading).toBe(false)
+  })
+
+  it('retires queued work when new source commits before passive effects', async () => {
+    const renderFunction = async (content: string, container: HTMLDivElement) => {
+      container.textContent = content
+    }
+    const { result, rerender } = renderHook(
+      ({ source }) => {
+        const preview = useDebouncedRender(source, renderFunction, { debounceDelay: 100 })
+        useLayoutEffect(() => {
+          if (source === 'new diagram') vi.advanceTimersByTime(50)
+        }, [source])
+        return preview
+      },
+      { initialProps: { source: 'old diagram' } }
+    )
+    const container = document.createElement('div')
+    result.current.containerRef.current = container
+    act(() => {
+      vi.advanceTimersByTime(50)
+    })
+
+    rerender({ source: 'new diagram' })
+
+    expect(container.textContent).toBe('')
+    expect(result.current.isLoading).toBe(true)
+    await act(async () => vi.advanceTimersByTimeAsync(50))
+    expect(container.textContent).toBe('new diagram')
     expect(result.current.isLoading).toBe(false)
   })
 

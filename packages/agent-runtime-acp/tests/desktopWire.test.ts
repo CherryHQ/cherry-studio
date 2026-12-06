@@ -1,0 +1,667 @@
+import { PassThrough, Readable, Writable } from 'node:stream'
+
+import { ndJsonStream } from '@agentclientprotocol/sdk'
+import { expect, it } from 'vitest'
+import * as z from 'zod'
+
+import { runtimeId } from '@cherrystudio/agent-runtime'
+
+import { connectAcpClient } from '../src/client'
+import { AcpSessionControls } from '../src/configuration'
+import { bindDesktopUpdates } from '../src/desktopUpdates'
+import {
+  type AcpDesktopEvents,
+  connectAcpManagementStdio,
+  connectAcpStdio,
+  mapAcpPermissionOptions,
+  readNegotiatedAcpUsage
+} from '../src/v1'
+
+const turn = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('started'), sessionId: z.string(), id: z.string() }),
+  z.object({ state: z.literal('finished'), sessionId: z.string(), id: z.string() })
+])
+
+it('preserves private native turn boundaries when the preceding prompt and its continuation share a wire batch', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const emit = (...frames: object[]) =>
+    stdout.write(frames.map((frame) => JSON.stringify({ jsonrpc: '2.0', ...frame })).join('\n') + '\n')
+  const request = z.object({ id: z.union([z.string(), z.number()]), method: z.string(), params: z.unknown() })
+  const prompt = Promise.withResolvers<z.infer<typeof request>>()
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const frame = request.parse(JSON.parse(line))
+      const { id, method } = frame
+      if (method === 'initialize') emit({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
+      if (method === 'session/new') emit({ id, result: { sessionId: 'session' } })
+      if (method === 'session/prompt') prompt.resolve(frame)
+    }
+  })
+
+  const observed: string[] = []
+  const events: AcpDesktopEvents = {
+    opened() {},
+    nativeTurn(event) {
+      observed.push(event.state)
+      return true
+    },
+    content(_kind, part) {
+      if (part.type === 'text') observed.push(part.text)
+    },
+    tool() {},
+    plan() {},
+    title() {},
+    notice() {},
+    usage() {},
+    commands() {},
+    options() {},
+    compaction() {}
+  }
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: () => {},
+    callbacks: {},
+    events,
+    harness: {
+      registerProtocol(host) {
+        host.onNotification('_fixture/turn', turn, host.nativeTurn)
+        return () => ({ metadata: {}, read: () => undefined, release() {} })
+      }
+    }
+  })
+  const content = (text: string) => ({
+    method: 'session/update',
+    params: { sessionId: 'session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } }
+  })
+  const native = (state: 'started' | 'finished') => ({
+    method: '_fixture/turn',
+    params: { sessionId: 'session', id: 'native-turn', state }
+  })
+
+  try {
+    const agent = await client.initialize()
+    const session = await agent.create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+    const original = session.acp.executeCommand({
+      inputId: runtimeId<'input'>('revision'),
+      name: 'review',
+      args: 'changes'
+    })
+    const { id, params } = await prompt.promise
+    expect(params).toMatchObject({ sessionId: 'session', prompt: [{ type: 'text', text: '/review changes' }] })
+    emit(content('original reply'), native('started'), content('native reply'), native('finished'), {
+      id,
+      result: { stopReason: 'end_turn' }
+    })
+    await original
+    expect(observed).toEqual(['original reply'])
+
+    session.acp.drainNativeTurn()
+    expect(observed).toEqual(['original reply', 'started', 'native reply', 'finished'])
+  } finally {
+    client.close()
+  }
+})
+
+it('keeps metadata-only ACP updates out of the desktop tool timeline', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+  const update = (update: object) => emit({ method: 'session/update', params: { sessionId: 'session', update } })
+  const observed: Parameters<AcpDesktopEvents['tool']>[] = []
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const { id, method } = JSON.parse(line) as { id: number; method: string }
+      if (method === 'initialize') emit({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
+      if (method === 'session/new') emit({ id, result: { sessionId: 'session' } })
+      if (method === 'session/prompt') {
+        update({ sessionUpdate: 'tool_call', toolCallId: 'command', title: 'Run check', status: 'pending' })
+        update({ sessionUpdate: 'tool_call_update', toolCallId: 'metadata', _meta: { progress: 1 } })
+        update({ sessionUpdate: 'tool_call_update', toolCallId: 'command', _meta: { progress: 2 } })
+        update({ sessionUpdate: 'tool_call_update', toolCallId: 'command', status: 'completed' })
+        emit({ id, result: { stopReason: 'end_turn' } })
+      }
+    }
+  })
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: () => {},
+    callbacks: {},
+    events: {
+      opened() {},
+      content() {},
+      tool(...args) {
+        observed.push(args)
+      },
+      plan() {},
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    }
+  })
+  try {
+    const session = await (await client.initialize()).create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+    await session.acp.runPrompt({
+      inputId: runtimeId<'input'>('revision'),
+      content: [{ type: 'text', text: 'prompt' }]
+    })
+    expect(observed).toEqual([
+      ['command', { title: 'Run check', status: 'pending' }],
+      ['command', { status: 'completed' }]
+    ])
+  } finally {
+    client.close()
+  }
+})
+
+it('keeps the native option IDs and recognizes Kimi’s session-scoped approval wording', () => {
+  const options = mapAcpPermissionOptions([
+    { optionId: 'approve_once', name: 'Approve once', kind: 'allow_once' },
+    { optionId: 'approve_always', name: 'Approve for this session', kind: 'allow_always' },
+    { optionId: 'reject_always', name: 'Reject all matching operations', kind: 'reject_always' }
+  ])
+  expect(options).toMatchObject([
+    { optionId: 'approve_once', decision: 'accept', label: 'allow_once' },
+    { optionId: 'approve_always', decision: 'acceptForSession', label: 'allow_session' },
+    { optionId: 'reject_always', decision: 'decline', persistent: true }
+  ])
+})
+
+it.each([false, true])(
+  'reads account windows only after ACP advertises the query (advertised: %s)',
+  async (advertised) => {
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const request = z.object({ id: z.union([z.string(), z.number()]), method: z.string() })
+    const methods: string[] = []
+    stdin.on('data', (chunk: Buffer) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        const { id, method } = request.parse(JSON.parse(line))
+        methods.push(method)
+        const result =
+          method === 'initialize'
+            ? {
+                protocolVersion: 1,
+                agentCapabilities: advertised ? { _meta: { lody: { rateLimits: { version: 1, query: true } } } } : {}
+              }
+            : {
+                rateLimits: [
+                  {
+                    limitId: 'weekly',
+                    planName: 'Test plan',
+                    windows: [{ usedPercent: 0, windowDurationSeconds: 604800, resetsAtEpochSeconds: 1800000000 }]
+                  }
+                ],
+                fetchedAtEpochSeconds: 1799990000
+              }
+        stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n')
+      }
+    })
+
+    const client = connectAcpManagementStdio(stdin, stdout, { name: 'fixture', version: '0.0.0' })
+    try {
+      const agent = await client.initialize()
+      const result = await agent.readSubscriptionUsage(readNegotiatedAcpUsage, { env: {} })
+      if (advertised) {
+        expect(result).toMatchObject({
+          status: 'available',
+          readAt: 1799990000000,
+          windows: [{ usedRatio: 0, durationMinutes: 10080, resetsAt: 1800000000000 }]
+        })
+        expect(methods).toEqual(['initialize', '_lody/rate_limits/get'])
+      } else {
+        expect(result).toEqual({ status: 'unsupported' })
+        expect(methods).toEqual(['initialize'])
+      }
+    } finally {
+      client.close()
+    }
+  }
+)
+
+it('publishes the model and its effort only after native confirmation', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const changes: { modelId?: string; effort?: string }[] = []
+  const request = z.object({
+    id: z.union([z.string(), z.number()]),
+    method: z.string(),
+    params: z.object({ configId: z.string().optional(), value: z.string().optional() }).optional()
+  })
+  const choices = [
+    { value: 'first', name: 'First' },
+    { value: 'second', name: 'Second' }
+  ]
+  const options = (model: string, effort: string) => [
+    { id: 'native-model', name: 'Model', type: 'select', category: 'model', currentValue: model, options: choices },
+    {
+      id: 'effort',
+      name: 'Effort',
+      type: 'select',
+      category: 'thought_level',
+      currentValue: effort,
+      options: [{ value: effort, name: effort }]
+    }
+  ]
+  let confirm = false
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const { id, method, params } = request.parse(JSON.parse(line))
+      const result =
+        method === 'initialize'
+          ? { protocolVersion: 1, agentCapabilities: {} }
+          : method === 'session/new'
+            ? { sessionId: 'session', configOptions: options('first', 'low') }
+            : {
+                configOptions:
+                  confirm && params?.configId === 'native-model' && params.value === 'second'
+                    ? options('second', 'high')
+                    : options('first', 'low')
+              }
+      stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n')
+    }
+  })
+
+  let readModel: () => string | undefined = () => undefined
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: () => {},
+    callbacks: {},
+    events: {
+      opened(session) {
+        readModel = () => session.acp.model.activeModel?.id
+      },
+      options(options) {
+        const effort = options?.find(({ id }) => id === 'effort')
+        changes.push({ modelId: readModel(), effort: effort?.type === 'select' ? effort.currentValue : undefined })
+      },
+      content() {},
+      tool() {},
+      plan() {},
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      compaction() {}
+    }
+  })
+  try {
+    const agent = await client.initialize()
+    const session = await agent.create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+    expect(await session.acp.selectModel('outside-catalog')).toMatchObject({
+      status: 'rejected',
+      error: { code: 'invalid-model' }
+    })
+    expect(await session.acp.selectModel('second')).toMatchObject({
+      status: 'rejected',
+      error: { code: 'model-unconfirmed' }
+    })
+    expect(session.acp.model.activeModel?.id).toBe('first')
+    expect(changes).toEqual([])
+    confirm = true
+    expect(await session.acp.selectModel('second')).toMatchObject({ status: 'confirmed' })
+    expect(changes.at(-1)).toEqual({ modelId: 'second', effort: 'high' })
+  } finally {
+    client.close()
+  }
+})
+
+it('routes a native turn received during restore and keeps replay out of the desktop timeline', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const request = z.object({ id: z.union([z.string(), z.number()]), method: z.string() })
+  const emit = (...frames: object[]) =>
+    stdout.write(frames.map((frame) => JSON.stringify({ jsonrpc: '2.0', ...frame })).join('\n') + '\n')
+  const content = (text: string) => ({
+    method: 'session/update',
+    params: {
+      sessionId: 'existing',
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }
+    }
+  })
+  const native = (state: 'started' | 'finished') => ({
+    method: '_fixture/turn',
+    params: { sessionId: 'existing', id: 'first-native-turn', state }
+  })
+  const configOptions = (currentValue: string) => [
+    {
+      id: 'model',
+      name: 'Model',
+      type: 'select',
+      category: 'model',
+      currentValue,
+      options: [
+        { value: 'first', name: 'First' },
+        { value: 'second', name: 'Second' }
+      ]
+    }
+  ]
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const { id, method } = request.parse(JSON.parse(line))
+      if (method === 'initialize')
+        emit({ id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } })
+      if (method === 'session/resume')
+        emit(content('replayed history'), { id, result: { configOptions: configOptions('first') } })
+      if (method === 'session/set_config_option')
+        emit(native('started'), content('new native reply'), native('finished'), {
+          id,
+          result: { configOptions: configOptions('second') }
+        })
+    }
+  })
+  const observed: string[] = []
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: () => {},
+    callbacks: {},
+    harness: {
+      registerProtocol(host) {
+        host.onNotification('_fixture/turn', turn, host.nativeTurn)
+        return () => ({ metadata: {}, read: () => undefined, release() {} })
+      }
+    },
+    events: {
+      opened() {},
+      nativeTurn(event) {
+        observed.push(event.state)
+        return true
+      },
+      content(_kind, part) {
+        if (part.type === 'text') observed.push(part.text)
+      },
+      tool() {},
+      plan() {},
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    }
+  })
+  try {
+    const agent = await client.initialize()
+    if (!agent.restore) throw new Error('Fixture did not advertise restore')
+    const session = await agent.restore({ cwd: '/fixture', sessionId: 'existing', mcpServers: [] }, async (handle) => {
+      expect(await handle.acp.selectInitialModel({ model: 'second' })).toMatchObject({ status: 'confirmed' })
+      expect(observed).toEqual([])
+    })
+    expect(session.thread.id).toBe('existing')
+    expect(observed).toEqual(['started', 'new native reply', 'finished'])
+  } finally {
+    await client.shutdown()
+  }
+})
+
+it('omits _meta when registerProtocol omits metadata, always calls read(response), and closes bound harness', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+  const promptParams: unknown[] = []
+  let readCalls = 0
+  let closeCalls = 0
+
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const { id, method, params } = JSON.parse(line) as { id: number; method: string; params: unknown }
+      if (method === 'initialize') emit({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
+      if (method === 'session/new') emit({ id, result: { sessionId: 'session' } })
+      if (method === 'session/prompt') {
+        promptParams.push(params)
+        emit({ id, result: { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } } })
+      }
+    }
+  })
+
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: () => {},
+    callbacks: {},
+    harness: {
+      registerProtocol() {
+        return () => ({
+          read() {
+            readCalls++
+            return undefined
+          },
+          release() {}
+        })
+      },
+      bind() {
+        return {
+          close() {
+            closeCalls++
+          }
+        }
+      }
+    },
+    events: {
+      opened() {},
+      content() {},
+      tool() {},
+      plan() {},
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    }
+  })
+
+  try {
+    const session = await (await client.initialize()).create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+    const outcome = await session.acp.runPrompt({
+      inputId: runtimeId<'input'>('turn-1'),
+      content: [{ type: 'text', text: 'hello' }]
+    })
+    expect(outcome.usage).toEqual({
+      inputTokens: 10,
+      outputTokens: 5,
+      totalTokens: 15
+    })
+    expect(promptParams).toEqual([{ sessionId: 'session', prompt: [{ type: 'text', text: 'hello' }] }])
+    expect(readCalls).toBe(1)
+    expect(closeCalls).toBe(0)
+  } finally {
+    await client.shutdown()
+  }
+  expect(closeCalls).toBe(1)
+})
+
+it('emits $/cancel_request on the wire when request AbortSignals abort', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const wire: Array<{ id?: string | number; method?: string; params?: unknown }> = []
+  const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+  const pending = new Map<string, string | number>()
+
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const msg = JSON.parse(line) as { id?: string | number; method?: string; params?: unknown }
+      wire.push(msg)
+      if (msg.method === 'initialize' && msg.id !== undefined) {
+        emit({
+          id: msg.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, close: {} } }
+          }
+        })
+      } else if (msg.method === 'session/new' && msg.id !== undefined) {
+        emit({
+          id: msg.id,
+          result: {
+            sessionId: 's1',
+            models: { currentModelId: 'm1', availableModels: [{ modelId: 'm1', name: 'M1' }] }
+          }
+        })
+      } else if (msg.method && msg.id !== undefined) {
+        pending.set(msg.method, msg.id)
+      } else if (msg.method === '$/cancel_request') {
+        const requestId = (msg.params as { requestId: string | number }).requestId
+        emit({ id: requestId, error: { code: -32800, message: 'Cancelled' } })
+      }
+    }
+  })
+
+  const client = connectAcpClient(
+    ndJsonStream(Writable.toWeb(stdin), Readable.toWeb(stdout) as ReadableStream<Uint8Array>),
+    {
+      clientInfo: { name: 'fixture', version: '0.0.0' },
+      callbacks: {},
+      update: () => {}
+    }
+  )
+
+  try {
+    const agent = await client.initialize()
+    const { session } = await agent.create({ cwd: '/fixture', mcpServers: [] })
+
+    const calls: Array<{ method: string; run: (signal: AbortSignal) => Promise<unknown> }> = [
+      { method: 'authenticate', run: (signal) => agent.authenticate('oauth', signal) },
+      {
+        method: 'session/load',
+        run: (signal) => agent.load!({ sessionId: 's1', cwd: '/fixture', mcpServers: [] }, signal)
+      },
+      {
+        method: 'session/resume',
+        run: (signal) => agent.resume!({ sessionId: 's1', cwd: '/fixture', mcpServers: [] }, signal)
+      },
+      { method: 'session/prompt', run: (signal) => session.prompt([{ type: 'text', text: 'hi' }], undefined, signal) },
+      { method: 'session/set_mode', run: (signal) => session.setMode('plan', signal) },
+      { method: 'session/set_config_option', run: (signal) => session.setConfigOption('opt', 'val', signal) },
+      { method: 'session/set_model', run: (signal) => session.legacyModels!.select('m1', signal) },
+      { method: 'session/close', run: (signal) => session.close!(signal) }
+    ]
+
+    for (const { method, run } of calls) {
+      const controller = new AbortController()
+      const promise = run(controller.signal)
+      await expect.poll(() => pending.has(method)).toBe(true)
+      const requestId = pending.get(method)!
+      controller.abort()
+      await expect(promise).rejects.toThrow()
+      expect(wire).toContainEqual({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId } })
+    }
+  } finally {
+    client.close()
+  }
+})
+
+it('preserves _meta on non-metadata-only tool patches, forwards sessionInfo title null/updatedAt, and accepts late tracked tool completion', () => {
+  const toolCalls: Array<Parameters<AcpDesktopEvents['tool']>> = []
+  const titles: string[] = []
+  const sessionInfos: Array<{ title?: string | null; updatedAt?: string | null }> = []
+  let activePrompt = true
+
+  const stubSession = {
+    id: 's1',
+    prompt: async () => {
+      throw new Error('unused')
+    },
+    cancel: async () => {},
+    close: undefined,
+    setMode: async () => ({}),
+    setConfigOption: async () => ({ configOptions: [] }),
+    legacyModels: undefined,
+    bindHarness: () => undefined
+  }
+  const controls = new AcpSessionControls()
+  controls.initialize({}, undefined)
+
+  const updates = bindDesktopUpdates(
+    stubSession,
+    controls,
+    {
+      opened() {},
+      content() {},
+      tool(id, patch) {
+        toolCalls.push([id, patch])
+      },
+      plan() {},
+      title(title) {
+        titles.push(title)
+      },
+      sessionInfo(info) {
+        sessionInfos.push(info)
+      },
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    },
+    () => activePrompt
+  )
+
+  updates.receive({
+    sessionUpdate: 'tool_call',
+    toolCallId: 'tracked',
+    title: 'Run',
+    status: 'in_progress',
+    _meta: { traceId: 'abc' }
+  })
+  // Metadata-only update still stays out of desktop tool timeline.
+  updates.receive({ sessionUpdate: 'tool_call_update', toolCallId: 'tracked', _meta: { heartbeat: 1 } })
+
+  // Prompt completes before late terminal tool_call_update arrives.
+  activePrompt = false
+  updates.finish()
+
+  updates.receive({
+    sessionUpdate: 'tool_call_update',
+    toolCallId: 'tracked',
+    status: 'completed',
+    rawOutput: 'done',
+    _meta: { durationMs: 42 }
+  })
+  // Stray update for an untracked tool outside a turn is still ignored.
+  updates.receive({
+    sessionUpdate: 'tool_call_update',
+    toolCallId: 'stray',
+    status: 'completed',
+    rawOutput: 'ignored'
+  })
+
+  expect(toolCalls).toEqual([
+    ['tracked', { title: 'Run', status: 'in_progress', _meta: { traceId: 'abc' } }],
+    ['tracked', { status: 'completed', rawOutput: 'done', _meta: { durationMs: 42 } }]
+  ])
+
+  updates.receive({ sessionUpdate: 'session_info_update', title: 'Initial' })
+  updates.receive({ sessionUpdate: 'session_info_update', title: null })
+  updates.receive({ sessionUpdate: 'session_info_update', updatedAt: '2026-12-05T00:00:00Z' })
+
+  expect(titles).toEqual(['Initial'])
+  expect(sessionInfos).toEqual([{ title: 'Initial' }, { title: null }, { updatedAt: '2026-12-05T00:00:00Z' }])
+})

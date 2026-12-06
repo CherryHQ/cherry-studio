@@ -18,7 +18,6 @@ import { useCherryCloudAmdStatus } from '@renderer/hooks/useCherryCloudAmdStatus
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
-import { trackSubscriptionEntryView } from '@renderer/services/cherryCloudSubscriptionAnalytics'
 import { getModelLogoRef } from '@renderer/utils/model'
 import {
   CHERRY_CLOUD_PROVIDER_ID,
@@ -27,7 +26,6 @@ import {
 } from '@shared/data/presets/cherryai'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import type { SubscriptionEntrySource } from '@shared/ipc/schemas/cherryCloud'
 
 import { getAmdActionLabelKey, openAmdRegistration } from './amdFreeModels'
 import { signInForModel, signInFromPicker } from './signInForModel'
@@ -44,13 +42,8 @@ type WithoutComposition<T> = T extends unknown ? Omit<T, 'composition'> : never
 export type CherryCloudModelSelectorProps = WithoutComposition<ModelSelectorProps> & {
   offerFilter?: CherryCloudOfferFilter
   showSubscriptionOffers?: boolean
-}
-
-function EntryView({ open, source }: { open: boolean; source: SubscriptionEntrySource }) {
-  useEffect(() => {
-    if (open) trackSubscriptionEntryView(source)
-  }, [open, source])
-  return null
+  /** The picked model serves only utility tasks, which may use the built-in CherryAI model signed out. */
+  forUtilityTask?: boolean
 }
 
 function OfferIcon({ id, name }: { id: string; name: string }) {
@@ -66,7 +59,12 @@ function OfferIcon({ id, name }: { id: string; name: string }) {
 
 /** Composes Cloud entitlement and subscription presentation around the domain-blind selector. */
 export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
-  const { offerFilter = isCherryCloudChatOffer, showSubscriptionOffers = true, ...selectorProps } = props
+  const {
+    offerFilter = isCherryCloudChatOffer,
+    showSubscriptionOffers = true,
+    forUtilityTask = false,
+    ...selectorProps
+  } = props
   const { filter, includeAgentOnlyModels } = props
   const [internalOpen, setInternalOpen] = useState(false)
   const open = props.open ?? internalOpen
@@ -108,24 +106,21 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
   }
   const subscribe = () => {
     onOpenChange(false)
-    void startCherryCloudSubscription('selector_header')
+    void startCherryCloudSubscription()
   }
-  // Signed out, the locked rows already lead to sign-in; a header link to subscribe comes after sign-in.
-  const subscribeEntry =
-    canOfferSubscription && !signedOut ? (
-      <>
-        <EntryView open={open} source="selector_header" />
-        <button
-          type="button"
-          className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-link hover:underline"
-          onClick={(event) => {
-            event.stopPropagation()
-            subscribe()
-          }}>
-          {t('settings.subscription.go_to_subscribe')}
-        </button>
-      </>
-    ) : null
+  // An empty list offers Subscribe even signed out (Main signs in first); the header link waits for sign-in,
+  // since signed-out locked rows already lead there.
+  const subscribeEntry = canOfferSubscription ? (
+    <button
+      type="button"
+      className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-link hover:underline"
+      onClick={(event) => {
+        event.stopPropagation()
+        subscribe()
+      }}>
+      {t('settings.subscription.go_to_subscribe')}
+    </button>
+  ) : null
   const selectAfterSignIn = (model: Model) => {
     if (selectorProps.multiple) return
     if (selectorProps.selectionType === 'id') selectorProps.onSelect(model.id)
@@ -133,11 +128,11 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
   }
   const selectAfterSignInRef = useRef(selectAfterSignIn)
   selectAfterSignInRef.current = selectAfterSignIn
-  // Main refuses the built-in CherryAI models while signed out, so they act like the sign-in rows.
+  // Main refuses conversations on the built-in CherryAI models while signed out, so they act like the sign-in rows.
   const presentModel = useCallback(
     (model: Model, modelProvider: Provider) => {
       const presentation = getModelPresentation(model, modelProvider)
-      if (!signedOut || !isManagedCherryAiProviderId(model.providerId)) return presentation
+      if (!signedOut || forUtilityTask || !isManagedCherryAiProviderId(model.providerId)) return presentation
       return {
         ...presentation,
         badge: <SubscriptionTag size={9} label={t('settings.subscription.sign_in')} className="h-full" />,
@@ -145,7 +140,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
         onAction: () => void signInFromPicker().then((signedIn) => signedIn && selectAfterSignInRef.current(model))
       }
     },
-    [getModelPresentation, signedOut, t]
+    [forUtilityTask, getModelPresentation, signedOut, t]
   )
   const actions = useMemo<ModelSelectorActionItem[]>(() => {
     const lockedRows = {
@@ -182,7 +177,6 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
               leading: <OfferIcon id={modelId} name={offer.display_name} />,
               trailing: (
                 <div className="ml-2 flex h-[18px] max-w-[65%] shrink-0 items-center justify-end gap-1 overflow-hidden">
-                  {kind === 'subscription' && <EntryView open={open} source="selector_locked_row" />}
                   <SubscriptionTag size={9} label={row.label} className="h-full" />
                   {tags.map((tag) => (
                     <ModelTag
@@ -212,7 +206,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
                     (model) => model && selectAfterSignInRef.current(model)
                   )
                 } else if (kind === 'amd') void openAmdRegistration(offer.id)
-                else void startCherryCloudSubscription('selector_locked_row', { modelId })
+                else void startCherryCloudSubscription()
               }
             }
           ]
@@ -222,7 +216,6 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
     isModelHidden,
     models,
     offers,
-    open,
     signedOut,
     filter,
     includeAgentOnlyModels,
@@ -256,7 +249,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
           <span className="truncate rounded-full border border-border px-1.5 font-medium text-[10px] text-foreground leading-4">
             {paidPlan.plan.display_name}
           </span>
-        ) : (
+        ) : signedOut ? null : (
           subscribeEntry
         )
       }

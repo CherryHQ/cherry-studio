@@ -1,5 +1,5 @@
 import { debounce } from 'es-toolkit/compat'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { loggerService } from '@logger'
 
@@ -11,8 +11,6 @@ const logger = loggerService.withContext('useDebouncedRender')
 export interface DebouncedRenderOptions {
   /** 防抖延迟时间，默认 300ms */
   debounceDelay?: number
-  /** 渲染前的额外条件检查 */
-  shouldRender?: () => boolean
 }
 
 /**
@@ -56,7 +54,7 @@ export const useDebouncedRender = (
   renderFunction: (content: string, container: HTMLDivElement) => Promise<void>,
   options: DebouncedRenderOptions = {}
 ): DebouncedRenderResult => {
-  const { debounceDelay = 300, shouldRender } = options
+  const { debounceDelay = 300 } = options
 
   const containerRef = useRef<HTMLDivElement>(null)
   const renderVersionRef = useRef(0)
@@ -68,7 +66,7 @@ export const useDebouncedRender = (
   const wrappedRenderFunction = useCallback(
     async (content: string, version: number): Promise<void> => {
       // 检查渲染前条件
-      if (version !== renderVersionRef.current || (shouldRender && !shouldRender()) || !content) {
+      if (version !== renderVersionRef.current || !content) {
         return
       }
 
@@ -93,7 +91,7 @@ export const useDebouncedRender = (
         if (version === renderVersionRef.current) setIsLoading(false)
       }
     },
-    [renderFunction, shouldRender]
+    [renderFunction]
   )
 
   // 创建防抖版本的渲染函数
@@ -158,8 +156,8 @@ export const useDebouncedRender = (
     setIsLoading(loading)
   }, [])
 
-  // 监听 children 变化，自动触发渲染
-  useEffect(() => {
+  // Retire old requests when the new source commits, before passive effects can be delayed.
+  useLayoutEffect(() => {
     if (value) {
       triggerRender(value)
     } else {

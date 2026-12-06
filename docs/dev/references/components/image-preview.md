@@ -4,7 +4,9 @@ sources:
   - src/renderer/components/Preview
   - packages/ui/src/lib/mermaid
   - src/renderer/services/MermaidRenderService.ts
+  - src/renderer/services/PlantUmlRenderService.ts
   - src/renderer/workers/mermaid.worker.ts
+  - src/renderer/workers/plantUml.worker.ts
 ---
 
 # Image Preview Components
@@ -15,7 +17,7 @@ by `CodeBlockView`. The current language mapping is:
 | Code language | Component | Renderer |
 |---|---|---|
 | `mermaid` | `MermaidPreview` | Merman (Rust Mermaid compiled to WASM) through `@cherrystudio/ui/mermaid` |
-| `plantuml` | `PlantUmlPreview` | Remote `www.plantuml.com` SVG endpoint |
+| `plantuml` | `PlantUmlPreview` | Local PlantUML TeaVM engine with Viz.js |
 | `svg` | `SvgPreview` | Supplied SVG string |
 | `dot`, `graphviz` | `GraphvizPreview` | Lazily initialized `@viz-js/viz` instance |
 
@@ -24,8 +26,8 @@ The four components are lazy-loaded by
 
 ## Shared rendering path
 
-Each preview passes its renderer to `useDebouncedRender`, then renders the
-result through `ImagePreviewLayout`:
+Mermaid, SVG, and Graphviz pass their renderers to `useDebouncedRender`. All
+four formats display the result through `ImagePreviewLayout`:
 
 ```text
 source change
@@ -39,11 +41,12 @@ source change
 ```
 
 `useDebouncedRender` owns the host ref, loading/error state, debounced trigger,
-cancel, and an optional `shouldRender` predicate. Rendering runs inside
-`React.startTransition`. Only the current render request updates loading and
-error state, including during the debounce delay. Cancelling drops the pending
-debounce and retires its status updates. An asynchronous renderer that has
-already started continues to own its output.
+and cancellation. Rendering runs inside `React.startTransition`. Only the current
+render request updates loading and error state, including during the debounce
+delay. A committed source or renderer change retires previous requests before
+passive effects. Cancelling drops the pending debounce and retires its status
+updates. An asynchronous renderer that has already started continues to own its
+output.
 
 ## SVG boundary
 
@@ -90,19 +93,15 @@ crashed worker is replaced on the next request. Rendering does not depend on the
 container's size, so folded or hidden diagrams render like visible ones.
 
 Labels are measured with an `OffscreenCanvas` (`canvas-text-measurer.ts`), which
-works in the worker and matches Merman's DOM-based browser measurer within half a
-pixel. The worker loads the page's `@font-face` web fonts for the theme's font
+works in the worker. HTML labels use the line height supplied by Merman. The
+worker loads the page's `@font-face` web fonts for the theme's font
 list (`fonts.ts`), because a worker cannot see the page's fonts; without them it
 would measure with a fallback font and labels would not fit.
 
-The theme comes from `resolveMermaidTheme(container)`: Merman's semantic roles
-map to design tokens (`--muted` node fill, `--foreground` text, `--border-strong`
-borders, `--muted-foreground` lines, `--chart-1` to `--chart-5` for categorical
-series). The canvas is the colour actually painted behind the preview, with every
-translucent ancestor layer composited, and the SVG background stays transparent,
-so a diagram sits directly on its surface. Labels use the document body font.
-Node drop shadows are turned off. The preview re-renders when the app theme
-changes.
+The renderer supplies Cherry Studio's shared surface, text, border, and chart
+colours through Mermaid's site configuration. The SVG background is transparent,
+and labels use the document body font. Node drop shadows are turned off. The
+preview re-renders when the app theme changes.
 
 Merman's `interactive` resource profile is used with only its layout-work limit
 raised, because the default already rejects a 200-node flowchart. Time is bounded
@@ -110,12 +109,26 @@ by the worker deadline instead.
 When a newer source fails to render, the previous diagram stays in place under
 the error.
 
+In flowchart labels, enclose LaTeX in `$$`. Merman 0.11 parses `<` as label markup,
+so use `\lt` inside formulas. The quoted-label parser consumes one layer of
+backslash escapes. To pass a LaTeX row separator `\\` to a multiline environment
+such as `cases`, write `\\\\` in the Mermaid source.
+
 ### PlantUML
 
-`PlantUmlPreview` UTF-8 encodes and raw-deflates the diagram, applies PlantUML's
-custom base64 alphabet, and fetches SVG from the fixed public PlantUML server.
-It reports HTTP and network failures through the shared error state. There is no
-automatic retry, server selection, or server-health monitor.
+Completed Markdown PlantUML blocks open in preview by default. Streaming blocks
+show source until generation ends. The source and preview are still available
+through the code block toolbar.
+
+`PlantUmlPreview` debounces changes for 300 ms and sends source to a shared
+Web Worker that runs the PlantUML TeaVM headless engine. Graphviz-based layouts
+use Viz.js. The worker runs one diagram at a time and terminates when an active
+request is cancelled or exceeds 10 s. The next request starts a fresh worker.
+
+The SVG uses the background defined in the diagram. A white preview backing
+remains behind the SVG. The preview sends no source to an external service. Unavailable includes, including external URLs,
+local files, and unbundled standard-library files, surface as render errors.
+The SVG sanitizer strips automatically loaded image and stylesheet elements.
 
 ### SVG
 
@@ -132,8 +145,6 @@ face because Graphviz has metrics for it. These defaults are prepended to the
 graph body as `graph`/`node`/`edge` statements, because Viz ignores its default
 attribute options for parsed nodes; colours the DOT source sets still win. The
 preview re-renders when the app theme changes.
-
-PlantUML keeps a white backing: its server output has fixed light colours.
 
 ## Verification
 
