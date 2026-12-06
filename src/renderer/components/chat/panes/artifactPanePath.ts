@@ -107,8 +107,8 @@ export const normalizeArtifactPaneFilePath = (workspacePath: string, rawPath: st
   if (!normalized) return null
 
   if (normalized === workspace) return null
-  if (workspace === '/' && normalized.startsWith('/')) return normalized.slice(1)
-  if (normalized.startsWith(`${workspace}/`)) return normalized.slice(workspace.length + 1)
+  const prefix = workspace.endsWith('/') ? workspace : `${workspace}/`
+  if (normalized.startsWith(prefix)) return normalized.slice(prefix.length)
   if (isAbsoluteTreePath(normalized)) return null
 
   return normalized.replace(/^\/+/, '')

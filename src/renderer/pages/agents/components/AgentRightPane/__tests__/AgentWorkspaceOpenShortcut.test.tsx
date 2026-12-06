@@ -26,12 +26,12 @@ function PrintTarget() {
   return <button type="button">Document</button>
 }
 
-function mount() {
+function mount(workspacePath = '/workspace') {
   const tree = () => (
     <CommandContextKeyProvider>
       <CommandProvider>
         <PrintTarget />
-        <AgentWorkspaceOpenShortcut workspacePath="/workspace" onOpenFile={state.openFile} />
+        <AgentWorkspaceOpenShortcut workspacePath={workspacePath} onOpenFile={state.openFile} />
       </CommandProvider>
     </CommandContextKeyProvider>
   )
@@ -87,6 +87,17 @@ describe('AgentWorkspaceOpenShortcut', () => {
     await user.keyboard('{Enter}')
     expect(state.openFile).toHaveBeenCalledWith('src/utils/format.ts')
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('opens a file from a Windows drive-root workspace and excludes other drives', async () => {
+    const listDirectory = vi.fn().mockResolvedValue(['D:/notes.txt', 'E:/outside.txt'])
+    vi.stubGlobal('api', { file: { listDirectory } })
+    const { user } = mount('D:\\')
+    await user.keyboard('{Control>}p{/Control}')
+    expect(await screen.findByRole('option', { name: 'notes.txt' })).toBeTruthy()
+    expect(screen.queryByRole('option', { name: /outside/ })).toBeNull()
+    await user.keyboard('{Enter}')
+    expect(state.openFile).toHaveBeenCalledWith('notes.txt')
   })
 
   it('honors a rebound Quick Open shortcut in the active workspace', async () => {
