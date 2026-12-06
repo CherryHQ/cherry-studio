@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-Chat Completions 端点没有注册的供应商预设时，两种文本检测模式都使用服务端默认配置。现有参数管线会为通用兼容端点省略推理强度字段。注册预设和其他协议继续使用显式推理强度。
+Chat Completions 端点没有注册的供应商预设时，两种文本检测模式都不指定推理强度。无助手的参数管线因此省略 `reasoning_effort`，模型保存了默认档位时也一样。端点选择项均未设置时使用的隐式通用 Chat Completions 路由也在此范围内。持久化的 `presetProviderId: null` 表示自定义供应商，即使其 ID 与注册表条目相同。注册预设和其他协议继续使用显式推理强度。
 
 ## 备选方案
 
@@ -22,4 +22,5 @@ Chat Completions 端点没有注册的供应商预设时，两种文本检测模
 
 ## 验证
 
-- 回归 — `AiService.test.ts` 覆盖自定义和已注册供应商的流式与非流式检测分支。`buildAgentParams.test.ts` 捕获通用适配器发出的请求体，确认其中省略了 `reasoning_effort`。
+- 回归 — `AiService.compatibleHealthProbe.test.ts` 使用生产 SQLite 迁移、公共供应商与模型投影、生产配置及参数构建器和匹配的 SDK 适配器，捕获隐式路由、自定义 ID 冲突、已保存档位和预设默认配置及别名在两种检测模式下的请求。它还验证预置供应商保留预设关联。
+- 回归 — `buildAgentParams.test.ts` 使用生产适配器命名空间捕获字段省略和显式强度的序列化；正向对照能发现捕获适配器忽略已填充选项的问题。

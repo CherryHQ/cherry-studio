@@ -10,7 +10,7 @@ The health check explicitly requests reasoning effort `none`. Some custom Chat C
 
 ## Decision
 
-For a Chat Completions endpoint without a registered provider preset, both text probe modes use the server default. The existing parameter pipeline omits the effort field for a generic compatible endpoint. Probes for registered presets and other protocols keep the explicit effort.
+For a Chat Completions endpoint without a registered provider preset, both text probe modes omit the reasoning-effort selection. The assistant-less parameter pipeline then leaves `reasoning_effort` out, including when the model has a saved default tier. This covers the implicit generic Chat Completions route when endpoint selectors are unset. A persisted `presetProviderId: null` identifies a custom provider even if its ID matches a registry entry. Probes for registered presets and other protocols keep the explicit effort.
 
 ## Alternatives considered
 
@@ -22,4 +22,5 @@ A custom Chat Completions server can use its own effort tiers. Probe latency can
 
 ## Verification
 
-- Regression — `AiService.test.ts` covers the streaming and non-streaming probe branches for custom and registered providers. `buildAgentParams.test.ts` captures the generic adapter's request body with no `reasoning_effort`.
+- Regression — `AiService.compatibleHealthProbe.test.ts` uses production SQLite migrations, public provider/model projection, production configuration and parameter builders, and matching SDK adapters to capture both probe modes for implicit routes, custom ID collisions, saved tiers, and preset defaults/aliases. It also verifies seeded presets retain their associations.
+- Regression — `buildAgentParams.test.ts` captures omission and explicit-effort serialization with the production adapter namespace; the positive control catches a capture adapter that ignores populated options.

@@ -2675,7 +2675,7 @@ describe('AiService tool approval', () => {
     )
     const runProbe = async ({ reasoningEffort }: Parameters<typeof service.generateText>[0]) => {
       if (!preset && reasoningEffort === 'none') throw new Error('Unexpected reasoning effort none')
-      expect(reasoningEffort).toBe(preset ? 'none' : 'default')
+      expect(reasoningEffort).toBe(preset ? 'none' : undefined)
       return { text: 'ok', finishReason: 'stop' } as const
     }
     if (supportsStreaming) {

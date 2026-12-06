@@ -2063,46 +2063,61 @@ describe('buildAgentParams assistant-less reasoning', () => {
     expect(result.options.providerOptions?.openai).not.toHaveProperty('reasoningSummary')
   })
 
-  it('leaves reasoning_effort out of generic Chat Completions requests using the server default', async () => {
-    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
-    const provider = makeProvider({ id: 'self-hosted', defaultChatEndpoint: endpoint })
-    const apiModelId = 'qwen3.8-27b'
-    const model = makeModel({
-      id: `self-hosted::${apiModelId}`,
-      providerId: provider.id,
-      apiModelId,
-      capabilities: [MODEL_CAPABILITY.REASONING],
-      reasoning: { selectableEfforts: ['none', 'low', 'medium', 'xhigh'] }
-    })
-    resolveProviderAiSdkConfigMock.mockResolvedValue({
-      config: { providerId: 'openai-compatible', providerSettings: {} },
-      credentialReceipt: { attribution: 'unknown' }
-    })
-    const { options } = await buildAgentParams({
-      request: { conversation: CONVERSATION, reasoningEffort: 'default' },
-      signal: undefined,
-      provider,
-      model
-    })
-    let body: Record<string, unknown> | undefined
-    const sdkModel = createOpenAICompatible({
-      name: 'openai-compatible',
-      baseURL: 'https://provider.test/v1',
-      fetch: async (_input, init) => {
-        body = JSON.parse(String(init?.body))
-        throw new Error('request captured')
-      }
-    }).chatModel(apiModelId)
-
-    await expect(
-      sdkModel.doGenerate({
-        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
-        providerOptions: options.providerOptions
+  it.each([
+    { selection: 'default', expectedEffort: undefined },
+    { selection: 'xhigh', expectedEffort: 'xhigh' }
+  ] as const)(
+    'serializes generic Chat Completions reasoning selection $selection',
+    async ({ selection, expectedEffort }) => {
+      const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      const provider = makeProvider({ id: 'self-hosted', defaultChatEndpoint: endpoint })
+      const apiModelId = 'custom-reasoner'
+      const model = makeModel({
+        id: `self-hosted::${apiModelId}`,
+        providerId: provider.id,
+        apiModelId,
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['none', 'low', 'medium', 'xhigh'] }],
+          selectableEfforts: ['none', 'low', 'medium', 'xhigh']
+        }
       })
-    ).rejects.toThrow('request captured')
-    expect(body).toMatchObject({ model: apiModelId })
-    expect(body).not.toHaveProperty('reasoning_effort')
-  })
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: { providerId: 'openai-compatible', providerSettings: {} },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const { options } = await buildAgentParams({
+        request: { conversation: CONVERSATION, reasoningEffort: selection },
+        signal: undefined,
+        provider,
+        model
+      })
+      if (expectedEffort !== undefined)
+        expect(options.providerOptions).toEqual({ [provider.id]: { reasoningEffort: expectedEffort } })
+      let body: Record<string, unknown> | undefined
+      const sdkModel = createOpenAICompatible({
+        name: provider.id,
+        baseURL: 'https://provider.test/v1',
+        fetch: async (_input, init) => {
+          body = JSON.parse(String(init?.body))
+          throw new Error('request captured')
+        }
+      }).chatModel(apiModelId)
+
+      await expect(
+        sdkModel.doGenerate({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+          providerOptions: options.providerOptions
+        })
+      ).rejects.toThrow('request captured')
+      expect(body).toMatchObject({ model: apiModelId })
+      if (expectedEffort === undefined) {
+        expect(body).not.toHaveProperty('reasoning_effort')
+      } else {
+        expect(body).toHaveProperty('reasoning_effort', expectedEffort)
+      }
+    }
+  )
 
   const makeOffCapableSetup = () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({

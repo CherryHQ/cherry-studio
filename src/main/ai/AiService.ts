@@ -1766,16 +1766,18 @@ export class AiService extends BaseService {
         }
       } else {
         // Unregistered Chat Completions servers may reject an explicit reasoning-off value.
+        const endpointType = resolveEffectiveEndpoint(provider, model).endpointType
         const useServerReasoningDefault =
-          resolveEffectiveEndpoint(provider, model).endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
-          !providerRegistryService.isRegistryProvider(provider.presetProviderId ?? provider.id)
+          (endpointType === undefined || endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
+          (provider.presetProviderId === undefined ||
+            !providerRegistryService.isRegistryProvider(provider.presetProviderId))
         const textRequest = {
           ...probeRequest,
           // A health check has no topic; each probe is its own conversation.
           conversation: { id: `check:${randomUUID()}` },
           system: 'test',
           prompt: 'hi',
-          reasoningEffort: useServerReasoningDefault ? ('default' as const) : ('none' as const)
+          reasoningEffort: useServerReasoningDefault ? undefined : ('none' as const)
         }
         probe = model.supportsStreaming
           ? this.generateTextWithMode(textRequest, [], 'stream')
