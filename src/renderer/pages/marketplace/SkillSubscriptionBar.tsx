@@ -54,10 +54,11 @@ export function SkillSubscriptionBar({
   )
   return (
     <div className="flex shrink-0 items-center gap-2 py-3">
+      {/* A negative margin with matching padding leaves focus halos 3px of room inside the clip. */}
       <ScrollArea
         orientation="horizontal"
-        className="min-w-0 flex-1"
-        contentProps={{ className: 'flex! items-center gap-2' }}
+        className="-m-[3px] min-w-0 flex-1"
+        contentProps={{ className: 'flex! items-center gap-2 p-[3px]' }}
         aria-label={t('marketplace.subscription.sources')}>
         <Button
           size="sm"

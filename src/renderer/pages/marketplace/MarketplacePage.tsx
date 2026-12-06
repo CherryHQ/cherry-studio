@@ -231,8 +231,11 @@ export default function MarketplacePage() {
               }
             />
           ) : null}
+          {/* Negative margins with matching padding leave focus halos 3px of room inside the clip. */}
           {resourceType === 'all' ? (
-            <ScrollArea className="-mr-4 min-h-0 flex-1" contentProps={{ className: 'space-y-7 pr-5 pb-4' }}>
+            <ScrollArea
+              className="-mt-[3px] -mr-4 -ml-[3px] min-h-0 flex-1"
+              contentProps={{ className: 'space-y-7 pt-[3px] pr-5 pb-4 pl-[3px]' }}>
               {OVERVIEW_TYPES.map((type) => (
                 <section key={type} data-testid={'marketplace-section-' + type}>
                   <div className="mb-3 flex items-center justify-between gap-3">
@@ -248,14 +251,14 @@ export default function MarketplacePage() {
           ) : (
             <div
               key={resourceType + ':' + (skillSourceId ?? '') + ':' + moreMcpSources}
-              className="-mr-4 flex min-h-0 flex-1 flex-col overflow-hidden">
+              className="-mt-[3px] -mr-4 -ml-[3px] flex min-h-0 flex-1 flex-col overflow-hidden pt-[3px] pl-[3px]">
               {resourceType === 'agent' ? (
                 renderCatalog(resourceType)
               ) : (
                 <ScrollArea
                   key={resourceType === 'skill' ? curatedSkillCategory : undefined}
-                  className="min-h-0 flex-1"
-                  contentProps={{ className: 'pr-5 pb-4' }}>
+                  className="-mt-[3px] -ml-[3px] min-h-0 flex-1"
+                  contentProps={{ className: 'pt-[3px] pr-5 pb-4 pl-[3px]' }}>
                   {renderCatalog(resourceType)}
                 </ScrollArea>
               )}
