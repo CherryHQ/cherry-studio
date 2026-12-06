@@ -34,6 +34,7 @@ import {
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
 import type { GuardHit, ToolGuardContext, ToolGuardRule } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@main/ai/toolApproval/userDataSqliteGuard'
+import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
 import { imageExts } from '@shared/utils/file'
@@ -199,12 +200,11 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     reason: 'Agent browser control is disabled in Browser settings.'
   },
   {
-    // A subagent works for its parent, which reads only the subagent's final text and never sees a drawn UI.
     id: 'gen-ui-subagent',
     bypassBehavior: 'enforce',
     match: { when: (ctx) => (ctx.fromSubagent && isGenUiToolName(ctx.toolName) ? {} : null) },
     effect: 'deny',
-    reason: 'Subagents cannot draw inline UI: the agent you work for sees only your final text. Answer in text.'
+    reason: GEN_UI_SUBAGENT_DENIAL
   },
   {
     id: 'disabled-tool',
