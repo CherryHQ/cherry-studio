@@ -1,6 +1,6 @@
 import { omit, pick } from 'es-toolkit'
 import { stringify as stringifyToml } from 'smol-toml'
-import { type Document, stringify as stringifyYaml } from 'yaml'
+import { type Document, isMap, isScalar } from 'yaml'
 
 import {
   clearGooseConnection,
@@ -15,6 +15,7 @@ import { formatApiHost, withoutTrailingApiVersion, withoutTrailingSlash } from '
 import { GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
 
 import type { CliConfigAdapter } from './adapters'
+import { buildOmpModelsConfig } from './builders'
 import { CHERRY_PROVIDER_PREFIX, PI_ENDPOINTS } from './constants'
 import {
   getDraftFile,
@@ -78,9 +79,97 @@ function readYamlDocumentOrNull(target: CliConfigTarget, read: CliConfigReadFile
   return content === null ? null : parseYamlDocumentOrThrow(content)
 }
 
-function readYamlMappingOrNull(target: CliConfigTarget, read: CliConfigReadFiles): Record<string, any> | null {
-  const { content } = requireReadFile(target, read)
-  return content === null ? null : parseYamlOrThrow(content)
+function ompManagedProviderKeys(document: Document): string[] {
+  const providers = document.getIn(['providers'])
+  if (!isMap(providers)) return []
+  return providers.items
+    .map((item) => (isScalar(item.key) ? String(item.key.value) : ''))
+    .filter((key) => key.startsWith(CHERRY_PROVIDER_PREFIX))
+}
+
+function deleteOmpManagedProviders(document: Document): string[] {
+  const keys = ompManagedProviderKeys(document)
+  for (const key of keys) document.deleteIn(['providers', key])
+  return keys
+}
+
+function ensureOmpProvidersMap(document: Document): void {
+  const existing = document.get('providers', true)
+  if (existing == null || (isScalar(existing) && existing.value == null)) {
+    document.set('providers', document.createNode({}))
+  } else if (!isMap(existing)) {
+    throw new Error('invalid OMP models config: expected providers to be an object')
+  }
+}
+
+function ensureOmpModelRolesMap(document: Document): void {
+  const existing = document.get('modelRoles', true)
+  if (existing == null || (isScalar(existing) && existing.value == null)) {
+    document.set('modelRoles', document.createNode({}))
+  } else if (!isMap(existing)) {
+    throw new Error('invalid OMP agent config: expected modelRoles to be an object')
+  }
+}
+
+function writeOmpModelsDocument(
+  document: Document,
+  resolved: {
+    api: ReturnType<typeof resolvePiProviderInfo>['api']
+    apiKey: string
+    baseUrl: string
+    contextWindow?: number
+    headers?: Record<string, string>
+    input: Array<'image' | 'text'>
+    maxTokens?: number
+    model: string
+    modelLabel: string
+    providerKey: string
+    reasoning: boolean
+  }
+): string {
+  ensureOmpProvidersMap(document)
+  deleteOmpManagedProviders(document)
+  // Delegate the provider-node shape to the shared builder so OMP stays in sync with Pi.
+  const node = buildOmpModelsConfig({ providers: {} }, resolved).providers[resolved.providerKey]
+  document.setIn(['providers', resolved.providerKey], document.createNode(node))
+  return document.toString()
+}
+
+function writeOmpSettingsDocument(document: Document, resolved: { model: string; providerKey: string }): string {
+  ensureOmpModelRolesMap(document)
+  document.setIn(['modelRoles', 'default'], `${resolved.providerKey}/${resolved.model}`)
+  const legacyProvider = document.getIn(['defaultProvider'])
+  if (typeof legacyProvider === 'string' && legacyProvider.startsWith(CHERRY_PROVIDER_PREFIX)) {
+    document.deleteIn(['defaultProvider'])
+    document.deleteIn(['defaultModel'])
+  }
+  return document.toString()
+}
+
+function clearOmpModelsDocument(document: Document): string[] {
+  const deleted = deleteOmpManagedProviders(document)
+  if (deleted.length === 0) return deleted
+  const providers = document.getIn(['providers'])
+  if (isMap(providers) && providers.items.length === 0) document.delete('providers')
+  return deleted
+}
+
+function clearOmpSettingsDocument(document: Document): boolean {
+  let cleared = false
+  const defaultRole = document.getIn(['modelRoles', 'default'])
+  if (typeof defaultRole === 'string' && defaultRole.startsWith(CHERRY_PROVIDER_PREFIX)) {
+    document.deleteIn(['modelRoles', 'default'])
+    cleared = true
+  }
+  const roles = document.get('modelRoles', true)
+  if (isMap(roles) && roles.items.length === 0) document.delete('modelRoles')
+  const legacyProvider = document.getIn(['defaultProvider'])
+  if (typeof legacyProvider === 'string' && legacyProvider.startsWith(CHERRY_PROVIDER_PREFIX)) {
+    document.deleteIn(['defaultProvider'])
+    document.deleteIn(['defaultModel'])
+    cleared = true
+  }
+  return cleared
 }
 
 export const grokBuildAdapter: CliConfigAdapter = {
@@ -189,29 +278,27 @@ export const ompAdapter: CliConfigAdapter = {
     const providerKey = `${CHERRY_PROVIDER_PREFIX}${cliProviderKeyName(provider)}`
     const piInfo = resolvePiProviderInfo(provider, modelRecord?.endpointTypes)
     const read = await readConfigFilesForDraft(reader, this.targets, args.files)
+    const modelsDoc = readAndParseDraftFile('omp-models', parseYamlDocumentOrThrow, args.files, read)
     const settingsDoc = readAndParseDraftFile('omp-settings', parseYamlDocumentOrThrow, args.files, read)
-    settingsDoc.setIn(['defaultProvider'], providerKey)
-    settingsDoc.setIn(['defaultModel'], model)
-    const modelsYaml = readAndParseDraftFile('omp-models', parseYamlOrThrow, args.files, read)
-    const providers = omitKeysByPrefix(asRecord(modelsYaml.providers), CHERRY_PROVIDER_PREFIX)
-    providers[providerKey] = {
-      baseUrl: piInfo.baseUrl,
-      api: piInfo.api,
-      apiKey,
-      models: [
-        {
-          id: model,
-          name: modelLabel ?? model,
-          ...(modelRecord?.reasoning ? { reasoning: true } : {}),
-          input: modelRecord?.inputModalities?.includes('image') ? ['text', 'image'] : ['text'],
-          ...(modelRecord?.contextWindow ? { contextWindow: modelRecord.contextWindow } : {}),
-          ...(modelRecord?.maxOutputTokens ? { maxTokens: modelRecord.maxOutputTokens } : {})
-        }
-      ]
-    }
     return [
-      makeDraftFile('omp-models', stringifyYaml({ ...modelsYaml, providers }), read),
-      makeDraftFile('omp-settings', settingsDoc.toString(), read)
+      makeDraftFile(
+        'omp-models',
+        writeOmpModelsDocument(modelsDoc, {
+          api: piInfo.api,
+          apiKey,
+          baseUrl: piInfo.baseUrl,
+          contextWindow: modelRecord?.contextWindow,
+          headers: provider.settings?.extraHeaders,
+          input: modelRecord?.inputModalities?.includes('image') ? ['text', 'image'] : ['text'],
+          maxTokens: modelRecord?.maxOutputTokens,
+          model,
+          modelLabel: modelLabel ?? model,
+          providerKey,
+          reasoning: Boolean(modelRecord?.reasoning)
+        }),
+        read
+      ),
+      makeDraftFile('omp-settings', writeOmpSettingsDocument(settingsDoc, { model, providerKey }), read)
     ]
   },
   assertCredentials(context) {
@@ -223,38 +310,48 @@ export const ompAdapter: CliConfigAdapter = {
   async buildClearFiles(reader) {
     const read = await reader(this.targets)
     const files: CliConfigWriteFile[] = []
-    const models = readYamlMappingOrNull('omp-models', read)
-    if (models) {
-      const providers = omitKeysByPrefix(asRecord(models.providers), CHERRY_PROVIDER_PREFIX)
-      const next = { ...models }
-      if (Object.keys(providers).length > 0) next.providers = providers
-      else delete next.providers
-      files.push({ target: 'omp-models', content: stringifyYaml(next) })
+    const modelsDoc = readYamlDocumentOrNull('omp-models', read)
+    if (modelsDoc && clearOmpModelsDocument(modelsDoc).length > 0) {
+      files.push({ target: 'omp-models', content: modelsDoc.toString() })
     }
     const settingsDoc = readYamlDocumentOrNull('omp-settings', read)
-    if (settingsDoc) {
-      const defaultProvider = settingsDoc.getIn(['defaultProvider'])
-      if (typeof defaultProvider === 'string' && defaultProvider.startsWith(CHERRY_PROVIDER_PREFIX)) {
-        settingsDoc.deleteIn(['defaultProvider'])
-        settingsDoc.deleteIn(['defaultModel'])
-      }
+    if (settingsDoc && clearOmpSettingsDocument(settingsDoc)) {
       files.push({ target: 'omp-settings', content: settingsDoc.toString() })
     }
     return files
   },
   extractConnection(files) {
-    const content = getDraftFile(files, 'omp-models')?.content
-    if (!content) return null
-    const models = parseYamlOrThrow(content)
+    const modelsContent = getDraftFile(files, 'omp-models')?.content
+    if (!modelsContent) return null
+    const models = parseYamlOrThrow(modelsContent)
     const providers = asRecord(models.providers)
     const cherryKey = findCherryProviderKey(providers)
     if (!cherryKey) return null
     const entry = asRecord(providers[cherryKey])
     const firstModel = Array.isArray(entry.models) ? asRecord(entry.models[0]) : undefined
+    const fallbackModel = stringValue(firstModel?.id)
+    const settingsContent = getDraftFile(files, 'omp-settings')?.content
+    let selectedModel: string | undefined
+    if (settingsContent) {
+      try {
+        const settings = parseYamlOrThrow(settingsContent)
+        const roles = asRecord(settings.modelRoles)
+        const roleDefault = stringValue(roles.default)
+        if (roleDefault?.startsWith(`${cherryKey}/`)) {
+          selectedModel = roleDefault.slice(cherryKey.length + 1) || undefined
+        } else if (roleDefault == null) {
+          const legacyProvider = stringValue(settings.defaultProvider)
+          const legacyModel = stringValue(settings.defaultModel)
+          if (legacyProvider === cherryKey && legacyModel) selectedModel = legacyModel
+        }
+      } catch {
+        // A malformed settings draft must not hide the models connection.
+      }
+    }
     return {
       baseUrl: stringValue(entry.baseUrl),
       apiKey: stringValue(entry.apiKey),
-      model: stringValue(firstModel?.id)
+      model: selectedModel ?? fallbackModel
     }
   },
   extractConfig: () => ({})
