@@ -1,0 +1,43 @@
+# Generative UI protocol
+
+The contract for UI that a model draws with the `render_ui` tool, shared by Desktop and Mobile.
+A conversation stores the tool input exactly as the model sent it, and every reader renders it
+through this package. It depends on Zod only and carries no React or renderer code.
+
+Published as `@cherrystudio/gen-ui-protocol` through the repository's Changesets release workflow.
+Run `pnpm --filter @cherrystudio/gen-ui-protocol test`, `typecheck` and `build`. External consumers
+enter through the package exports.
+
+## Contents
+
+- `genUiCatalog` defines every component: its group, whether it holds children, its description and
+  its props. Props expose design tokens only. `.default()` marks a token's default value.
+- `genUiInputSchema` is the strict tool input schema. It admits only the current catalog and leaves
+  defaults out, so a stored input is exactly what the model sent.
+- `findGenUiIssues` reports what the schema cannot express: duplicate element IDs or field names,
+  missing children, an element listed as a child twice or nested inside itself, misplaced Tabs and
+  Tab elements, and Button placeholders that name no field.
+- `buildGenUiView` reads a stored or still-streaming input leniently and returns the render tree.
+- `composeGenUiMessage`, `formatGenUiFieldValue` and `isGenUiField` implement Button messages.
+- `genUiMetricTone` picks the color of a Metric's change: its own tone, otherwise green for up and red
+  for down.
+- `GEN_UI_ICON_NAMES` lists the icon names, which describe meaning. `GEN_UI_LUCIDE_ICONS` maps each to the
+  Lucide icon Desktop and Mobile draw it with. Readers announce an icon by its name in the interface
+  language, so the model never writes icon labels.
+- `isGenUiToolName` recognizes the tool by its wire name in Assistant topics and Agent sessions.
+
+## Compatibility
+
+Every shipped component, prop and token value stays readable forever, because conversations keep
+old inputs and installed apps cannot all update together.
+
+- The catalog grows only by addition. A new prop is optional and its default reproduces the old
+  behavior. An incompatible change needs a new component name. There is no version field.
+- Reading is lenient. Unknown props are ignored; an unknown or invalid optional value falls back to
+  its default; invalid array items and record entries are skipped. An element this reader cannot
+  render gives way to its children, and one without children is skipped. A Button without a message
+  this reader understands still renders, disabled.
+- `fixtures/` holds complete inputs in the stored format. Tests require every fixture element to
+  render as written and every component and token value to appear in some fixture. Never edit a
+  fixture to fit a schema change. Mobile tests against the same files, exported as
+  `@cherrystudio/gen-ui-protocol/fixtures/<name>.json`.
