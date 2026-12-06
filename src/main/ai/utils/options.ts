@@ -101,7 +101,7 @@ export function buildCapabilityProviderOptions(
   const rawProviderId = context.runtimeProviderId
   const providerOptionsKey = context.providerOptionsKey
   const resolvedReasoningOptions = capabilities.enableReasoning
-    ? encodeReasoningOptions(providerOptionsKey, context.reasoning)
+    ? encodeReasoningOptions(providerOptionsKey, context.reasoning, context.endpointType)
     : {
         providerId: rawProviderId === 'openai-compatible' ? actualProvider.id : providerOptionsKey,
         options: {}
@@ -185,9 +185,22 @@ export function buildCapabilityProviderOptions(
 
 function encodeReasoningOptions(
   providerOptionsKey: string,
-  invocation: ResolvedReasoningInvocation
+  invocation: ResolvedReasoningInvocation,
+  endpointType: EndpointType | undefined
 ): { providerId: string; options: Record<string, unknown> } {
-  return { providerId: providerOptionsKey, options: encodeReasoningInvocation(invocation) }
+  const options = encodeReasoningInvocation(invocation)
+  const think = options.think
+  if (
+    endpointType === ENDPOINT_TYPE.OLLAMA_CHAT &&
+    typeof think === 'string' &&
+    think !== 'low' &&
+    think !== 'medium' &&
+    think !== 'high'
+  ) {
+    // The pinned Ollama adapter rejects other strings before it sends the request.
+    delete options.think
+  }
+  return { providerId: providerOptionsKey, options }
 }
 
 /** Build the single providerOptions namespace that owns reasoning for this endpoint adapter. */
@@ -197,7 +210,7 @@ export function buildResolvedReasoningProviderOptions(context: {
   endpointType: EndpointType | undefined
   reasoning: ResolvedReasoningInvocation
 }): Record<string, Record<string, unknown>> {
-  const encoded = encodeReasoningOptions(context.providerOptionsKey, context.reasoning)
+  const encoded = encodeReasoningOptions(context.providerOptionsKey, context.reasoning, context.endpointType)
   const options = shouldNormalizeOpenAICompatibleReasoning(context.aiSdkProviderId, context.endpointType)
     ? normalizeOpenAICompatibleParams(encoded.options)
     : encoded.options
