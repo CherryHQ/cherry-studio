@@ -1388,7 +1388,7 @@ export function LocalAgentDetails({
                 href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 font-normal text-link underline-offset-2 hover:underline focus-visible:underline">
+                className="inline-flex shrink-0 items-center gap-1 font-normal text-link underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-hidden">
                 {t('local_agents.beta_banner_link')}
                 <ExternalLink className="lucide-custom size-3" aria-hidden />
               </a>

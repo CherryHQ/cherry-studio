@@ -105,7 +105,11 @@ const DmxapiSettings: FC<DmxapiSettingsProps> = ({ providerId }) => {
                 <Label htmlFor={id} className="max-w-full cursor-pointer leading-snug font-normal">
                   <span>
                     {option.label}{' '}
-                    <a href={option.apiKeyWebsite} target="_blank" rel="noopener noreferrer" className="text-link">
+                    <a
+                      href={option.apiKeyWebsite}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-link focus-visible:underline focus-visible:outline-hidden">
                       ({t('settings.provider.get_api_key')})
                     </a>
                   </span>
