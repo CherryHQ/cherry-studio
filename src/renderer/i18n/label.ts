@@ -81,6 +81,7 @@ const providerKeyMap = {
   together: 'provider.together',
   tokendance: 'provider.tokendance',
   tokenhub: 'provider.tokenhub',
+  trueopen: 'provider.trueopen',
   vertexai: 'provider.vertexai',
   voyageai: 'provider.voyageai',
   xirang: 'provider.xirang',

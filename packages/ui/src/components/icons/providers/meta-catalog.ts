@@ -164,6 +164,7 @@ import { meta as tingwuMeta } from './tingwu/meta'
 import { meta as tngMeta } from './tng/meta'
 import { meta as togetherMeta } from './together/meta'
 import { meta as tokendanceMeta } from './tokendance/meta'
+import { meta as trueopenMeta } from './trueopen/meta'
 import { meta as twitterMeta } from './twitter/meta'
 import { meta as upstageMeta } from './upstage/meta'
 import { meta as vercelMeta } from './vercel/meta'
@@ -342,6 +343,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   tng: tngMeta,
   together: togetherMeta,
   tokendance: tokendanceMeta,
+  trueopen: trueopenMeta,
   twitter: twitterMeta,
   upstage: upstageMeta,
   vercel: vercelMeta,

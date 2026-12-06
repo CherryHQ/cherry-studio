@@ -2999,7 +2999,34 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "TrueOpen.AI - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://llm.trueopen.ai/v1",
+          "modelsApiUrls": {
+            "default": "https://llm.trueopen.ai/v1/models"
+          },
+          "reasoningFormat": {
+            "type": "openai-chat"
+          }
+        }
+      },
+      "id": "trueopen",
+      "metadata": {
+        "website": {
+          "apiKey": "https://platform.trueopen.ai/keys",
+          "docs": "https://platform.trueopen.ai/guides",
+          "models": "https://platform.trueopen.ai/pricing",
+          "official": "https://platform.trueopen.ai"
+        }
+      },
+      "name": "TrueOpen.AI"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "e88d9df133483f61"
 }

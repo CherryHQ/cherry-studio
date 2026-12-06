@@ -167,6 +167,7 @@ import { TingwuIcon } from './tingwu/tingwu'
 import { TngIcon } from './tng'
 import { TogetherIcon } from './together'
 import { TokendanceIcon } from './tokendance'
+import { TrueopenIcon } from './trueopen/trueopen'
 import { TwitterIcon } from './twitter'
 import { UpstageIcon } from './upstage'
 import { VercelIcon } from './vercel'
@@ -345,6 +346,7 @@ export const PROVIDER_ICON_CATALOG = {
   tng: TngIcon,
   together: TogetherIcon,
   tokendance: TokendanceIcon,
+  trueopen: TrueopenIcon,
   twitter: TwitterIcon,
   upstage: UpstageIcon,
   vercel: VercelIcon,
