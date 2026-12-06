@@ -41,9 +41,12 @@ source change
 ```
 
 `useDebouncedRender` owns the host ref, loading/error state, debounced trigger,
-and cancellation. Rendering runs inside
-`React.startTransition`. Cancelling drops a pending debounce; it does not abort
-an asynchronous render that has already started.
+and cancellation. Rendering runs inside `React.startTransition`. Only the current
+render request updates loading and error state, including during the debounce
+delay. A committed source or renderer change retires previous requests before
+passive effects. Cancelling drops the pending debounce and retires its status
+updates. An asynchronous renderer that has already started continues to own its
+output.
 
 ## SVG boundary
 
