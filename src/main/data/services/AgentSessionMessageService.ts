@@ -3158,7 +3158,11 @@ export class AgentSessionMessageService {
     }
   }
 
-  getLastRuntimeResumeToken(sessionId: string, messageId?: string, runtimeKind?: string): string | null {
+  getLastRuntimeResumeToken(
+    sessionId: string,
+    messageId?: string,
+    runtimeKind?: AgentSessionContextRuntimeKind
+  ): string | null {
     const db = application.get('DbService').getDb()
     const head = messageId ?? getAgentSessionHead(db, sessionId)
     if (!head) return null

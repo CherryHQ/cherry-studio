@@ -74,10 +74,8 @@ describe('MessageFrame context handoff rendering', () => {
       status: 'success',
       contextHandoff: {
         mode: 'delta',
-        fromAgentId: 'agent-a',
-        fromAgentName: 'Agent A',
-        toAgentId: 'agent-b',
-        toAgentName: 'Agent B',
+        fromAgent: { id: 'agent-a', name: 'Agent A' },
+        toAgent: { id: 'agent-b', name: 'Agent B' },
         deltaMessageCount: 2
       }
     }
@@ -104,9 +102,8 @@ describe('MessageFrame context handoff rendering', () => {
       isContextBoundary: true,
       contextHandoff: {
         mode: 'full',
-        fromAgentName: 'Agent A',
-        toAgentId: 'agent-b',
-        toAgentName: 'Agent B'
+        fromAgent: { name: 'Agent A' },
+        toAgent: { id: 'agent-b', name: 'Agent B' }
       }
     }
 

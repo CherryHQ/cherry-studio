@@ -3579,9 +3579,8 @@ describe('MessagePartsRenderer', () => {
             type: 'data-handoff',
             data: {
               mode: 'full',
-              fromAgentName: 'Agent A',
-              toAgentId: 'agent-b',
-              toAgentName: 'Agent B'
+              fromAgent: { name: 'Agent A' },
+              toAgent: { id: 'agent-b', name: 'Agent B' }
             }
           },
           { type: 'text', text: 'User prompt after switch' }

@@ -312,20 +312,8 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         <ContextHandoffDivider
           state="committed"
           mode={handoff.mode}
-          fromAgent={{
-            id: handoff.fromAgentId,
-            name: handoff.fromAgentName,
-            type: handoff.fromAgentType,
-            emoji: handoff.fromAgentEmoji,
-            avatarFileId: handoff.fromAgentAvatarFileId
-          }}
-          toAgent={{
-            id: handoff.toAgentId,
-            name: handoff.toAgentName,
-            type: handoff.toAgentType,
-            emoji: handoff.toAgentEmoji,
-            avatarFileId: handoff.toAgentAvatarFileId
-          }}
+          fromAgent={handoff.fromAgent}
+          toAgent={handoff.toAgent}
           deltaMessageCount={handoff.deltaMessageCount}
         />
       )}

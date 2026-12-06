@@ -1526,7 +1526,7 @@ describe('useAgentChatRuntimeState', () => {
       parts: [
         {
           type: 'data-handoff',
-          data: { mode: 'full', fromAgentName: 'Agent A', toAgentId: 'agent-b', toAgentName: 'Agent B' }
+          data: { mode: 'full', fromAgent: { name: 'Agent A' }, toAgent: { id: 'agent-b', name: 'Agent B' } }
         },
         { type: 'text', text: 'Original user message' }
       ]

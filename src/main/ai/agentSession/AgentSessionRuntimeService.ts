@@ -132,6 +132,8 @@ import {
 } from '@shared/data/types/model'
 import {
   type AgentTaskEventPartData,
+  type ContextHandoffAgent,
+  type ContextHandoffFromAgent,
   type ContextHandoffPartData,
   getKnowledgeBaseIdsFromParts,
   stripContextHandoffPart
@@ -3214,7 +3216,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const runtimeResumeToken = agentSessionMessageService.getLastRuntimeResumeToken(
       entry.sessionId,
       entry.branchHead,
-      entry.agentType
+      isLiveRuntimeKind(entry.agentType) ? entry.agentType : undefined
     )
     if (runtimeResumeToken && !entry.lastResumeToken) entry.lastResumeToken = runtimeResumeToken
   }
@@ -5806,7 +5808,7 @@ function buildTransitionAgents(
   lastCommittedAgent: MessageSnapshot | null,
   latestContext: ResolvedBranchContext | undefined,
   toAgentEntity: AgentEntity
-) {
+): { fromAgent: ContextHandoffFromAgent; toAgent: ContextHandoffAgent } {
   let fromAgentEntity: AgentEntity | null = null
   if (lastCommittedAgent?.id) {
     try {
@@ -5816,9 +5818,9 @@ function buildTransitionAgents(
     }
   }
   const fromType = fromAgentEntity?.type ?? latestContext?.row.runtimeKind
-  const fromEmoji = lastCommittedAgent?.emoji ?? fromAgentEntity?.configuration?.avatar
+  const fromEmoji = lastCommittedAgent?.emoji?.trim() || fromAgentEntity?.configuration?.avatar?.trim() || undefined
   const fromAvatarFileId = lastCommittedAgent?.avatarFileId ?? fromAgentEntity?.avatarFileId
-  const fromAgent: NonNullable<AgentSessionTransitionPreview['fromAgent']> = lastCommittedAgent
+  const fromAgent: ContextHandoffFromAgent = lastCommittedAgent
     ? {
         id: lastCommittedAgent.id,
         name: lastCommittedAgent.name,
@@ -5830,11 +5832,12 @@ function buildTransitionAgents(
         name: runtimeFallbackName(latestContext),
         ...(latestContext?.row.runtimeKind !== undefined ? { type: latestContext.row.runtimeKind } : {})
       }
-  const toAgent = {
+  const toEmoji = toAgentEntity.configuration?.avatar?.trim() || undefined
+  const toAgent: ContextHandoffAgent = {
     id: toAgentEntity.id,
     name: toAgentEntity.name,
     type: toAgentEntity.type,
-    ...(toAgentEntity.configuration?.avatar !== undefined ? { emoji: toAgentEntity.configuration.avatar } : {}),
+    ...(toEmoji !== undefined ? { emoji: toEmoji } : {}),
     ...(toAgentEntity.avatarFileId !== undefined ? { avatarFileId: toAgentEntity.avatarFileId } : {})
   }
   return { fromAgent, toAgent }
@@ -5850,16 +5853,8 @@ function buildContextHandoffData(
   const { fromAgent, toAgent } = buildTransitionAgents(lastCommittedAgent, latestContext, toAgentEntity)
   return {
     mode,
-    ...(fromAgent.id !== undefined ? { fromAgentId: fromAgent.id } : {}),
-    fromAgentName: fromAgent.name,
-    ...(fromAgent.type !== undefined ? { fromAgentType: fromAgent.type } : {}),
-    ...(fromAgent.emoji !== undefined ? { fromAgentEmoji: fromAgent.emoji } : {}),
-    ...(fromAgent.avatarFileId !== undefined ? { fromAgentAvatarFileId: fromAgent.avatarFileId } : {}),
-    toAgentId: toAgent.id,
-    toAgentName: toAgent.name,
-    ...(toAgent.type !== undefined ? { toAgentType: toAgent.type } : {}),
-    ...(toAgent.emoji !== undefined ? { toAgentEmoji: toAgent.emoji } : {}),
-    ...(toAgent.avatarFileId !== undefined ? { toAgentAvatarFileId: toAgent.avatarFileId } : {}),
+    fromAgent,
+    toAgent,
     ...(deltaMessageCount !== undefined ? { deltaMessageCount } : {})
   }
 }

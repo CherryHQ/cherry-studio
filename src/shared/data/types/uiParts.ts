@@ -31,7 +31,8 @@ import type { LocalAgentPlan } from '@shared/ai/localAgent'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, type FileType, FileTypeSchema } from '@shared/types/file'
 
 import type { SerializedError } from '../../types/error'
-import type { CherryMessagePart } from './message'
+import { AgentTypeSchema } from '../api/schemas/agents'
+import { type CherryMessagePart, MessageSnapshotSchema } from './message'
 
 // ============================================================================
 // Custom DataUIPart data shapes
@@ -100,19 +101,30 @@ export interface KnowledgeScopePartData {
   baseIds: string[]
 }
 
+/** Handoff strategy recorded when switching agents within a session. */
+export const ContextHandoffModeSchema = z.enum(['full', 'delta', 'native_reuse'])
+export type ContextHandoffMode = z.infer<typeof ContextHandoffModeSchema>
+
+/** Minimal agent identity snapshot carried in transition previews and handoff markers. */
+export const ContextHandoffAgentSchema = MessageSnapshotSchema.pick({
+  id: true,
+  name: true,
+  emoji: true,
+  avatarFileId: true
+}).extend({
+  type: AgentTypeSchema.optional()
+})
+export type ContextHandoffAgent = z.infer<typeof ContextHandoffAgentSchema>
+
+/** Source agent identity snapshot (allows fallback display entries when the original agent row is gone). */
+export const ContextHandoffFromAgentSchema = ContextHandoffAgentSchema.partial({ id: true })
+export type ContextHandoffFromAgent = z.infer<typeof ContextHandoffFromAgentSchema>
+
 /** Context handoff metadata persisted on the triggering user message when switching agents. */
 export const ContextHandoffPartDataSchema = z.strictObject({
-  mode: z.enum(['full', 'delta', 'native_reuse']),
-  fromAgentId: z.string().optional(),
-  fromAgentName: z.string(),
-  fromAgentType: z.string().optional(),
-  fromAgentEmoji: z.string().optional(),
-  fromAgentAvatarFileId: z.string().optional(),
-  toAgentId: z.string(),
-  toAgentName: z.string(),
-  toAgentType: z.string().optional(),
-  toAgentEmoji: z.string().optional(),
-  toAgentAvatarFileId: z.string().optional(),
+  mode: ContextHandoffModeSchema,
+  fromAgent: ContextHandoffFromAgentSchema,
+  toAgent: ContextHandoffAgentSchema,
   deltaMessageCount: z.number().int().nonnegative().optional()
 })
 export type ContextHandoffPartData = z.infer<typeof ContextHandoffPartDataSchema>

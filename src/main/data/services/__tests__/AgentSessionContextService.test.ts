@@ -390,10 +390,8 @@ describe('native association transactions', () => {
 
     const handoff = {
       mode: 'delta' as const,
-      fromAgentId: 'ag-prev',
-      fromAgentName: 'HandoffSecretFromAgent',
-      toAgentId: 'ag-next',
-      toAgentName: 'HandoffSecretToAgent',
+      fromAgent: { id: 'ag-prev', name: 'HandoffSecretFromAgent' },
+      toAgent: { id: 'ag-next', name: 'HandoffSecretToAgent' },
       deltaMessageCount: 2
     }
     expect(messages.attachContextHandoffPart('session', userMsg.id, handoff)).toBe(true)

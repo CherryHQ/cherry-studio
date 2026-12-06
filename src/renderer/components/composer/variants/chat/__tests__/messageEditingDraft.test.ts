@@ -296,12 +296,12 @@ describe('replaceEditedMessageParts', () => {
     const originalParts = parts(
       {
         type: 'data-handoff',
-        data: { mode: 'full', fromAgentName: 'A', toAgentId: 'b', toAgentName: 'B' }
+        data: { mode: 'full', fromAgent: { name: 'A' }, toAgent: { id: 'b', name: 'B' } }
       },
       text('original'),
       {
         type: 'data-handoff',
-        data: { mode: 'delta', fromAgentName: 'A', toAgentId: 'b', toAgentName: 'B', deltaMessageCount: 1 }
+        data: { mode: 'delta', fromAgent: { name: 'A' }, toAgent: { id: 'b', name: 'B' }, deltaMessageCount: 1 }
       }
     )
 

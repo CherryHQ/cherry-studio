@@ -8,21 +8,16 @@ import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
+import type { ContextHandoffFromAgent, ContextHandoffMode } from '@shared/data/types/uiParts'
 import { toFileUrl } from '@shared/utils/file'
 
 import MessageTimelineMarker from '../blocks/MessageTimelineMarker'
 
-export interface ContextHandoffAgentInfo {
-  id?: string
-  name: string
-  type?: string
-  emoji?: string
-  avatarFileId?: string
-}
+export type ContextHandoffAgentInfo = ContextHandoffFromAgent
 
 export interface ContextHandoffDividerProps {
   state: 'pending' | 'committed'
-  mode: 'full' | 'delta' | 'native_reuse'
+  mode: ContextHandoffMode
   fromAgent?: ContextHandoffAgentInfo
   toAgent: ContextHandoffAgentInfo
   deltaMessageCount?: number

@@ -26,7 +26,7 @@ import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/me
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryUIMessage } from '@shared/data/types/message'
-import { getContextHandoffPart } from '@shared/data/types/uiParts'
+import { type ContextHandoffAgent, getContextHandoffPart } from '@shared/data/types/uiParts'
 
 import { type NavigateToForkSource, useAgentMessageListProviderValue } from '../messages/agentMessageListAdapter'
 import { AgentPendingAttachments } from '../messages/AgentPendingAttachments'
@@ -194,7 +194,7 @@ const AgentSessionMessages = ({
     lastMessageStatus,
     enabled: Boolean(sessionId && sessionAssistantId && !session?.deletedAt && (messages.length > 0 || hasOlder))
   })
-  const pendingHandoffToAgent = useMemo(
+  const pendingHandoffToAgent = useMemo<ContextHandoffAgent | undefined>(
     () =>
       transitionPreview && transitionPreview.kind !== 'none'
         ? (transitionPreview.toAgent ??
@@ -203,7 +203,8 @@ const AgentSessionMessages = ({
                 id: activeAgent.id,
                 name: activeAgent.name,
                 type: activeAgent.type,
-                emoji: activeAgent.configuration?.avatar?.trim() || undefined
+                emoji: activeAgent.configuration?.avatar?.trim() || undefined,
+                avatarFileId: activeAgent.avatarFileId
               }
             : undefined))
         : undefined,

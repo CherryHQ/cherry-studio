@@ -375,9 +375,8 @@ it('reads delta updates after afterMessageId, bypassing native-input early retur
     { type: 'text', text: 'Delta question 1' },
     createContextHandoffPart({
       mode: 'full',
-      fromAgentName: 'Claude',
-      toAgentId: 'ag-dur',
-      toAgentName: 'Durable'
+      fromAgent: { name: 'Claude' },
+      toAgent: { id: 'ag-dur', name: 'Durable' }
     })
   ])
   const aDelta1 = save('assistant', [{ type: 'text', text: 'Delta answer 1' }])
@@ -432,9 +431,8 @@ it('strips data-handoff in full mode and trims oversized history within maxToken
     { type: 'text', text: 'FIRST_USER_ANCHOR' },
     createContextHandoffPart({
       mode: 'full',
-      fromAgentName: 'Old',
-      toAgentId: 'ag-2',
-      toAgentName: 'New'
+      fromAgent: { name: 'Old' },
+      toAgent: { id: 'ag-2', name: 'New' }
     })
   ])
   expect(firstUser).toBeDefined()

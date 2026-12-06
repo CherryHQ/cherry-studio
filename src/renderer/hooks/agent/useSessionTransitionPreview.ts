@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
+import type { MessageStatus } from '@shared/data/types/message'
 import type { AgentSessionTransitionPreview } from '@shared/ipc/schemas/ai'
 
 const logger = loggerService.withContext('useSessionTransitionPreview')
@@ -13,7 +14,7 @@ export interface UseSessionTransitionPreviewOptions {
   settledMessageCount?: number
   handoffPartCount?: number
   lastMessageId?: string
-  lastMessageStatus?: string
+  lastMessageStatus?: MessageStatus
   enabled?: boolean
 }
 

@@ -84,10 +84,8 @@ describe('toMessageListItem', () => {
   it('extracts validated contextHandoff metadata without marking a context boundary', () => {
     const handoff = {
       mode: 'delta' as const,
-      fromAgentId: 'agent-a',
-      fromAgentName: 'Agent A',
-      toAgentId: 'agent-b',
-      toAgentName: 'Agent B',
+      fromAgent: { id: 'agent-a', name: 'Agent A' },
+      toAgent: { id: 'agent-b', name: 'Agent B' },
       deltaMessageCount: 4
     }
     const message = {

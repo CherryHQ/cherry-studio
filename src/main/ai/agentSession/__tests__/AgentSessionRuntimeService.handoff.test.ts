@@ -1430,7 +1430,7 @@ it('preserves warm connections on reassign, previews transitions read-only, disp
     getContextHandoffPart(messages.getSessionMessage('switch-session', turn2.user.id).data.parts ?? [])
   ).toMatchObject({
     type: 'data-handoff',
-    data: { mode: 'full', fromAgentId: 'ag-pi-1', toAgentId: 'ag-cc' }
+    data: { mode: 'full', fromAgent: { id: 'ag-pi-1' }, toAgent: { id: 'ag-cc' } }
   })
   expect(contexts.context(hPiId).status).toBe('active')
 
@@ -1452,7 +1452,7 @@ it('preserves warm connections on reassign, previews transitions read-only, disp
     getContextHandoffPart(messages.getSessionMessage('switch-session', turn3.user.id).data.parts ?? [])
   ).toMatchObject({
     type: 'data-handoff',
-    data: { mode: 'delta', fromAgentId: 'ag-cc', toAgentId: 'ag-pi-1', deltaMessageCount: 2 }
+    data: { mode: 'delta', fromAgent: { id: 'ag-cc' }, toAgent: { id: 'ag-pi-1' }, deltaMessageCount: 2 }
   })
 
   // 7. Switch to another Pi Durable agent (ag-pi-2): preview is native_reuse and Turn 4 records native_reuse.
@@ -1469,7 +1469,7 @@ it('preserves warm connections on reassign, previews transitions read-only, disp
     getContextHandoffPart(messages.getSessionMessage('switch-session', turn4.user.id).data.parts ?? [])
   ).toMatchObject({
     type: 'data-handoff',
-    data: { mode: 'native_reuse', fromAgentId: 'ag-pi-1', toAgentId: 'ag-pi-2' }
+    data: { mode: 'native_reuse', fromAgent: { id: 'ag-pi-1' }, toAgent: { id: 'ag-pi-2' } }
   })
 })
 

@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { v4 as uuid } from 'uuid'
+import * as z from 'zod'
 
 import { application } from '@application'
 import { agentDurableStoreTable as durableStores, type AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
@@ -16,7 +17,7 @@ import {
 import { agentSessionContextCheckpointTable as contextCheckpoints } from '@data/db/schemas/agentSessionContextCheckpoint'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
-import type { MessageSnapshot } from '@shared/data/types/message'
+import { MessageSnapshotSchema, type MessageSnapshot } from '@shared/data/types/message'
 
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from './agentSessionForkContract'
 import { getAgentSessionHead } from './agentSessionMessageTree'
@@ -73,11 +74,13 @@ interface BranchPathRow {
   stopHere: number
 }
 
+const LooseMessageSnapshotSchema = z.object(MessageSnapshotSchema.shape)
+
 function parseMessageSnapshot(raw: string | null): MessageSnapshot | null {
   if (!raw) return null
   try {
-    const parsed: unknown = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? (parsed as MessageSnapshot) : null
+    const parsed = LooseMessageSnapshotSchema.safeParse(JSON.parse(raw))
+    return parsed.success ? parsed.data : null
   } catch {
     return null
   }

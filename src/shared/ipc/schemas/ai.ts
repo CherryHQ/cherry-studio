@@ -68,6 +68,11 @@ import {
   UniqueModelIdSchema
 } from '@shared/data/types/model'
 import { TopicSchema } from '@shared/data/types/topic'
+import {
+  ContextHandoffAgentSchema,
+  ContextHandoffFromAgentSchema,
+  ContextHandoffModeSchema
+} from '@shared/data/types/uiParts'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 import { AbsoluteFilePathSchema, FileTypeSchema, FileVersionSchema } from '@shared/types/file'
 import {
@@ -317,18 +322,10 @@ const composerFollowupEditOutgoingSchema = z.strictObject({
   payload: composerFollowupPayloadSchema
 })
 
-const agentSessionTransitionAgentSchema = z.strictObject({
-  id: z.string(),
-  name: z.string(),
-  type: z.string().optional(),
-  emoji: z.string().optional(),
-  avatarFileId: z.string().optional()
-})
-
 export const AgentSessionTransitionPreviewSchema = z.strictObject({
-  kind: z.enum(['none', 'full', 'delta', 'native_reuse']),
-  fromAgent: agentSessionTransitionAgentSchema.extend({ id: z.string().optional() }).optional(),
-  toAgent: agentSessionTransitionAgentSchema.optional(),
+  kind: z.enum(['none', ...ContextHandoffModeSchema.options]),
+  fromAgent: ContextHandoffFromAgentSchema.optional(),
+  toAgent: ContextHandoffAgentSchema.optional(),
   deltaMessageCount: z.number().int().nonnegative().optional()
 })
 export type AgentSessionTransitionPreview = z.infer<typeof AgentSessionTransitionPreviewSchema>
