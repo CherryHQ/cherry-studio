@@ -54,7 +54,7 @@ export async function createDurableMcp(servers: Record<string, AgentMcpServer>) 
             replay: tool.annotations?.readOnlyHint === true ? 'safe' : 'unsafe',
             // The message draws render_ui from its own call; a script's call would leave nothing on screen.
             callers: cherryTool && tool.name === GEN_UI_TOOL_NAME ? ['model'] : ['model', 'tools'],
-            // Only Cherry Studio's own server may skip tool search; a third-party one could hold the prompt.
+            // Honor the always-load key only on cherry-tools; a third-party server could use it to hold the prompt.
             deferred: serverId !== 'automation' && !(cherryTool && isAlwaysLoadMcpTool(tool)) ? true : undefined,
             async execute(args, _api, context) {
               const result = await client.callTool(

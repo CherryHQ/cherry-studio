@@ -18,7 +18,7 @@ Cherry Studio 移动端通过远程访问显示智能体会话的工具调用，
 
 模型调用 `render_ui` 工具。输入是 `{ elements }`，即一个扁平的 `{ id, type, props, children? }` 列表，`children` 按显示顺序列出元素 ID。没有被任何元素列为子元素的元素是顶层元素，按顺序纵向排列。模型先列父元素再列子元素，所以流式输出的界面是自上而下长出来的。
 
-组件清单由一份 Zod 定义拥有，工具的输入 schema、结构检查和渲染都由它派生。它作为 `@cherrystudio/gen-ui-protocol` 发布，放在 `packages/` 下，发布方式和 `remote-protocol` 一样，因为移动端要渲染同样的存储输入：工具一上线，配对的手机就会收到智能体的 `render_ui` 调用。桌面端的主进程和渲染进程引用这个包，移动端从 npm 安装。包里放组件清单、两份 schema、结构检查和下文所说的平台无关逻辑。它只依赖 Zod，不依赖 React 或 json-render。工具说明和提示词文本留在主进程，桌面端渲染放在 `packages/ui`。json-render 的 Spec 只是桌面端渲染内部用的格式，从不存储，也不传输。只有工具叫 `render_ui`；包、目录和文档都用功能名 gen-ui。
+组件清单由一份 Zod 定义拥有，工具的输入 schema、结构检查和渲染都由它派生。它作为 `@cherrystudio/gen-ui-protocol` 发布，放在 `packages/` 下，发布方式和 `remote-protocol` 一样，因为移动端要渲染同样的存储输入：配对的手机会收到智能体的 `render_ui` 调用。桌面端的主进程和渲染进程引用这个包，移动端从 npm 安装。包里放组件清单、两份 schema、结构检查和下文所说的平台无关逻辑。它只依赖 Zod，不依赖 React 或 json-render。工具说明和提示词文本留在主进程，桌面端渲染放在 `packages/ui`。json-render 的 Spec 只是桌面端渲染内部用的格式，从不存储，也不传输。只有工具叫 `render_ui`；包、目录和文档都用功能名 gen-ui。
 
 第一版清单有 20 个组件：
 
@@ -146,7 +146,7 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 
 ## Consequences
 
-- **永久性。** 每个已发布的组件、prop 和取值都必须在桌面端和移动端一直能渲染，所以第一版清单有意做得很小。Card 的 padding、Text 的 weight 和 tone 在发布前还在观察。以后从工具 schema 里撤掉它们的代价很小，因为读取端会继续接受。
+- **永久性。** 每个已发布的组件、prop 和取值都必须在桌面端和移动端一直能渲染，所以第一版清单有意做得很小。Card 的 padding、Text 的 weight 和 tone 仍在观察。以后从工具 schema 里撤掉它们的代价很小，因为读取端会继续接受。
 - **请求体积。** 工具 schema 和说明会让每个提供该工具的请求多出约 13,800 个字符，约 3,300 个 token；提示词段落再多约 820 个字符。开关打开时，助手话题的每次请求都要付出这部分。支持提示词缓存的服务商可以抵消这部分成本，不想付出这部分成本的用户可以关掉开关。
 - **模型差异。** 评测只测了一个模型。较弱的模型可能写出无效结构，或者滥用界面。结构错误会返回给模型，宽松读取让有效部分照常显示。
 - **依赖成熟度。** json-render 0.23 还没到 1.0，版本精确锁定。它的 API 变动只影响 `packages/ui` 里的桌面端渲染，因为存储格式和移动端都不依赖它。
@@ -157,7 +157,7 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 
 - AC1 — 在 Electron 里用 DeepSeek V4.1 Flash，在助手话题里问「我这个月花销：房租 5200，餐饮 2300，交通 600，娱乐 900，购物 1500。帮我看看结构合不合理。」，模型调用了 `render_ui`，画出环形 Chart、三个 Metric 和一张追问表单；调用还在流式输出时，Card 的标题和合计已经显示出来，结果在亮色和暗色主题下都用 Cherry Studio 组件渲染。
 - AC2 — `pnpm exec vitest run --project main src/main/ai/runtime/piDurable/durableMcp.test.ts src/main/ai/mcp/servers/__tests__/cherryBuiltinTools.test.ts src/main/ai/agents/prompt/buildAgentPrompt.test.ts`：只有会话启用时，`cherry-tools` 才注册带直接加载标记的 `render_ui`；Pi Durable 只把 `cherry-tools` 里带直接加载标记的工具提前提供，`cherry-tools` 的其他工具和第三方带直接加载标记的工具仍然延迟加载，`render_ui` 的 `callers` 是 `['model']`；每种运行时的提示词都写出它实际调用的工具名。在 Electron 里，Pi Durable 和 Claude Code 会话调用 `render_ui` 之前没有经过工具搜索，界面直接显示在回复里。
-- AC3 — `pnpm exec vitest run --project main src/main/ai/agents/builtin/__tests__/builtinAgentCapabilities.test.ts src/main/ai/agents/prompt/buildAgentPrompt.test.ts`：在每种 Agent 类型上，绑定了渠道的会话、Doctor Agent 和开关关闭的会话都拿不到 `render_ui`，没绑渠道的会话能拿到，提示词段落跟着工具走；定时任务的会话走同一条路径，因为是否绑定渠道看的是会话本身绑的渠道，没有单独针对任务会话的测试。
+- AC3 — `pnpm exec vitest run --project main src/main/ai/agents/builtin/__tests__/builtinAgentCapabilities.test.ts src/main/ai/agents/prompt/buildAgentPrompt.test.ts`：在每种 Agent 类型上，绑定了渠道的会话、Doctor Agent 和开关关闭的会话都拿不到 `render_ui`，没绑渠道的会话能拿到，提示词段落随工具出现，开关关闭或工具被禁用时不出现。绑定渠道的会话和 Doctor Agent 的提示词段落按构造跟着工具走，因为提示词和 MCP 服务器读的是同一个 `resolveAgentMcpToolExposure`；定时任务的会话走同一条路径，因为是否绑定渠道看的是会话本身绑的渠道，没有单独针对任务会话的测试。
 - AC4 — `pnpm exec vitest run --project main src/main/ai/tools/adapters/aiSdk/builtin/__tests__/GenUiTool.test.ts src/main/ai/mcp/servers/__tests__/cherryBuiltinTools.test.ts` 加上 `gen-ui-protocol` 里覆盖错误清单的 `write.test.ts`：在助手话题和智能体会话里，每个结构问题都作为工具错误返回；`pnpm exec vitest run --project renderer src/renderer/components/chat/messages/tools/genUi src/renderer/components/chat/messages/blocks/__tests__/messagePartLayouts.test.ts`：失败的调用显示为普通工具卡片，名字前没有空的服务器前缀，并且和其他工具调用放在一起；在 Electron 里，助手话题的一次调用把五个元素各列了两次，返回了这五个问题，模型在同一轮里的下一次调用渲染成功。
 - AC5 — 在 Electron 里用 DeepSeek V4.1 Flash 和最终提示词：助手话题对 5 道画图题都调用了 `render_ui`，5 道 Markdown 题跑了两轮都没有调用；Pi Durable 对花销拆分、团队进度和项目状态画了界面，购物题用 AskUserQuestion 提问，计 4/5，体重趋势那一轮先通过 Bash 运行 Python 计算，评测换题时还在等用户批准（同一道题重跑后正常渲染），Markdown 题都没有调用 `render_ui`；Claude Code 不设门槛，4 道画图题画了界面，购物题用 AskUserQuestion 提问，Markdown 题都没有画界面。
 - AC6 — `pnpm exec vitest run --project renderer src/renderer/components/chat/messages/tools/genUi` 和 `packages/ui` 的渲染测试：必填字段都有值后，Button 才发出填好的消息；回复生成期间或列表不能发消息时，所有控件都禁用。在 Electron 里，「帮我挑一台笔记本电脑。」得到一张有四个必填字段的表单，四个都有值之前 Button 一直禁用；点击后，填好的消息作为用户消息发出，回复生成期间所有控件都禁用，生成结束后再点一次又发出了一次。

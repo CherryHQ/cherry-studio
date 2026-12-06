@@ -321,7 +321,9 @@ The contract preserves current design decisions by using the existing semantic l
 | sidebar group | matching existing `--cs-sidebar-*` values |
 
 Charts are additive because the shared layer currently has no complete chart contract. They use an explicit,
-mode-aware eight-color sequence and do not change existing component rendering until consumed.
+mode-aware eight-color sequence that the Chart composite and Mermaid diagrams read. Adjacent series,
+and every series against the first, stay apart under simulated protan and deutan vision, so recheck
+the palette before reordering or adding a color.
 
 ### 4.3 Cherry Studio product color extensions
 

@@ -32,8 +32,8 @@
   --input: var(--cs-input);
   --ring: var(--cs-ring);
 
-  /* Charts: the order keeps adjacent series, and a pie's first and last slice, apart under
-     color-vision deficiency. Recheck the palette before reordering or adding a color. */
+  /* Charts: adjacent series, and every series against the first, stay apart under simulated protan
+     and deutan vision (OKLab ΔE×100 ≥ 8). Recheck the palette before reordering or adding a color. */
   --chart-1: oklch(0.58 0.12 250);
   --chart-2: oklch(0.74 0.12 75);
   --chart-3: oklch(0.5 0.12 315);
@@ -64,7 +64,8 @@
   --chart-3: oklch(0.54 0.11 315);
   --chart-4: oklch(0.68 0.11 165);
   --chart-5: oklch(0.58 0.12 15);
-  /* Lighter than the other dark series on purpose: at their lightness these hues collide with chart-1. */
+  /* chart-6 and chart-8 sit lighter than the other dark series. At their lightness chart-6 merges with
+     chart-1 under deutan vision, and chart-8 comes too close to chart-4 (deutan) and to chart-5. */
   --chart-6: oklch(0.78 0.11 280);
   --chart-7: oklch(0.52 0.1 125);
   --chart-8: oklch(0.76 0.12 355);

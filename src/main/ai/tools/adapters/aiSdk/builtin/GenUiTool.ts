@@ -23,7 +23,7 @@ export function createGenUiToolEntry(): ToolEntry {
     name: GEN_UI_TOOL_NAME,
     namespace: 'ui',
     description: 'Render design-system UI inline in the reply',
-    // A deferred tool never gets called unasked, which is the whole point of this one.
+    // A model seldom calls a deferred tool unasked, and unasked use is the point of this one.
     defer: 'never',
     tool: genUiTool,
     applies: (scope) => scope.genUiEnabled === true
