@@ -12,6 +12,7 @@ import type { UIMessage } from 'ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { NativeFileSupport } from '@main/ai/runtime/aiSdk/params/nativeFileSupport'
+import { readFile } from '@main/ai/tools/adapters/aiSdk/builtin/ReadFileTool'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 vi.mock('@logger', () => ({
@@ -284,6 +285,24 @@ describe('prepareChatMessages — routing', () => {
     const text = textOf(out.parts)[0]
     expect(text).toContain('01234')
     expect(text).toContain('read_file("a.txt", offset=5)')
+  })
+
+  it('continues OCR text from the advertised offset without repeating characters', async () => {
+    const text = '\n  0123456789\n'
+    getByIdMock.mockResolvedValueOnce({ ext: 'png' }).mockResolvedValueOnce({ ext: 'png' })
+    ocrMock.mockResolvedValueOnce(text).mockResolvedValueOnce(text)
+    const parts = [fileWithEntry('e1', 'a.png', 'image/png')]
+    const [out] = await run(parts, NONE, { cap: 8 })
+    const inline = textOf(out.parts)[0]
+    const offset = inline.match(/read_file\("a\.png", offset=(\d+)\)/)?.[1]
+    expect(offset).toBeDefined()
+
+    const result = await readFile(
+      { filename: 'a.png', offset: Number(offset) },
+      { attachments: collectFileAttachments([userMessage(parts)]) }
+    )
+    expect(result).toEqual({ text: '56789\n', totalChars: 14 })
+    expect(inline).toContain('\n  01234\n\n[Truncated 8/14 chars')
   })
 
   it('caps long text without a read_file pointer for non-tool models', async () => {

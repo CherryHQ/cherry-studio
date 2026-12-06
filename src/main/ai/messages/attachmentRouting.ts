@@ -157,8 +157,9 @@ async function ocrNonVisionImage(
   signal?: AbortSignal
 ): Promise<NonVisionImageOcrDetail | { kind: 'text'; text: string }> {
   try {
-    const text = (await application.get('FileProcessingService').ocrImage({ kind: 'entry', entryId }, signal)).trim()
-    return text ? { kind: 'text', text } : { kind: 'empty' }
+    const text = await application.get('FileProcessingService').ocrImage({ kind: 'entry', entryId }, signal)
+    // Keep the same character offsets as read_file.
+    return text.trim() ? { kind: 'text', text } : { kind: 'empty' }
   } catch (error) {
     if (signal?.aborted || isAbortError(error)) throw error
     logger.warn('OCR unavailable or failed for a non-vision model', { error })
