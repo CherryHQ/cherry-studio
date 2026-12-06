@@ -327,10 +327,16 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.codebuddy_web.stop': () => application.get('CodeBuddyWebUiService').stop(),
   'ai.local_agents.open_terminal': ({ agentId, ...config }) =>
     openLocalAgentTerminal(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.check': ({ agentId, ...config }) => checkLocalAgent(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.models': ({ agentId, ...config }) => listLocalAgentModels(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.subscription_usage': ({ agentId, sessionId }) =>
-    application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId),
+  'ai.local_agents.check': async ({ agentId, ...config }) => {
+    if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
+    return checkLocalAgent(resolveLocalAgentRequest(config, agentId))
+  },
+  'ai.local_agents.models': async ({ agentId, ...config }) => {
+    if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
+    return listLocalAgentModels(resolveLocalAgentRequest(config, agentId))
+  },
+  'ai.local_agents.subscription_usage': ({ agentId, sessionId, force }) =>
+    application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId, { force }),
   'ai.local_agents.read_account': ({ agentId, ...config }) =>
     readLocalAgentAccount(resolveLocalAgentRequest(config, agentId)),
   'ai.local_agents.authenticate': ({ requestId, agentId, config, methodId, secret, provider }, { senderId }) =>
@@ -347,6 +353,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     const { encryptedEnv, ...localRuntime } = protectLocalAgentEnvironment(settings, agentId)
     const agent = agentService.updateAgent(agentId, { name, localRuntime }, { encryptedLocalEnv: encryptedEnv })
     if (!agent) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, 'Local Agent not found')
+    application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
     return agent
   },
   'ai.local_agents.uninstall_components': ({ presetId, expectedPath }) =>
@@ -361,7 +368,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.agent.preview_config_change': async ({ approvalId }) => previewAgentConfigChange(approvalId),
   'ai.agent.restore': async ({ agentId, launchSettings }) => {
     try {
-      return await application.get('AgentLifecycleService').restoreAgent(agentId, launchSettings)
+      const agent = await application.get('AgentLifecycleService').restoreAgent(agentId, launchSettings)
+      application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
+      return agent
     } catch (error) {
       if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
         throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, error.message)
@@ -375,6 +384,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
         ? application.get('AgentLifecycleService').purgeAgent(agentId)
         : application.get('AgentLifecycleService').archiveAgent(agentId, { archiveSessions: deleteSessions })
     )
+    application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
     return {
       deleted: result.deleted,
       ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
@@ -384,6 +394,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     const result = await exposeAgentSessionArchiveError(() =>
       application.get('AgentLifecycleService').deleteActiveAgentPermanently(agentId, deleteSessions)
     )
+    application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
     return {
       deleted: result.deleted,
       ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
