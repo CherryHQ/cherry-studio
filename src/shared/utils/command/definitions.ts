@@ -428,6 +428,27 @@ export const COMMAND_DEFINITIONS = [
     }
   }),
   defineCommand({
+    id: 'preview.tab.close',
+    titleKey: 'agent.preview_pane.tabs.close',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: { defaultBinding: [], when: '!input.focused' }
+  }),
+  defineCommand({
+    id: 'preview.tab.close_others',
+    titleKey: 'agent.preview_pane.tabs.close_others',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: { defaultBinding: [], when: '!input.focused' }
+  }),
+  defineCommand({
+    id: 'preview.tab.close_all',
+    titleKey: 'agent.preview_pane.tabs.close_all',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: { defaultBinding: [], when: '!input.focused' }
+  }),
+  defineCommand({
     id: 'tab.open_1',
     titleKey: 'settings.shortcuts.number_keys.tabs',
     categoryKey: 'settings.shortcuts.general',

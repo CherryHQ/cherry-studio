@@ -165,10 +165,10 @@ export class CommandFocusRegistry {
       boundary = nested.scope
     }
 
-    for (const node of event.composedPath()) {
-      if (!(node instanceof HTMLElement)) continue
+    const resolveNode = (node: EventTarget) => {
+      if (!(node instanceof HTMLElement)) return
       const scope = this.roots.get(node)
-      if (!scope) continue
+      if (!scope) return
       if (!scope.isActive() || !node.isConnected) return scope
       if (boundary) {
         let ancestor: CommandFocusScopeState | null = scope
@@ -176,6 +176,33 @@ export class CommandFocusRegistry {
         if (!ancestor) return boundary
       }
       return scope
+    }
+
+    const path = event.composedPath()
+    for (const node of path) {
+      const scope = resolveNode(node)
+      if (scope) return scope
+    }
+
+    const { target } = event
+    let fallback: HTMLElement | null = null
+    if (target === document || target === document.body || target === document.documentElement) {
+      const focused = document.activeElement
+      if (focused instanceof HTMLElement && focused.isConnected && ['WEBVIEW', 'IFRAME'].includes(focused.tagName)) {
+        fallback = focused
+      }
+    } else if (
+      (event.currentTarget instanceof Window || path[0] instanceof Window) &&
+      target instanceof HTMLElement &&
+      target.isConnected &&
+      !path.some((node) => node instanceof HTMLElement)
+    ) {
+      fallback = target
+    }
+
+    for (let node = fallback; node; node = node.parentElement) {
+      const scope = resolveNode(node)
+      if (scope) return scope
     }
     return boundary ?? root
   }

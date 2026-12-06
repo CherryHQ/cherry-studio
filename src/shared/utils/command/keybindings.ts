@@ -221,6 +221,24 @@ export const resolveCommandShortcutPreference = (
   }
 }
 
+export const matchesCommandShortcutPreference = (
+  command: CommandId,
+  binding: ShortcutBinding,
+  preference: PreferenceShortcutType | null | undefined,
+  platform: SupportedPlatform
+): boolean => {
+  const rule = findKeybindingRule(command)
+  if (!rule || !isPlatformSupported(rule, platform)) return false
+
+  const resolved = resolveCommandShortcutPreference(command, preference, platform)
+  if (!resolved?.enabled) return false
+
+  const normalized = normalizeShortcutBinding(binding)
+  return getTriggerBindings(resolved.binding, rule.additionalBindings).some(
+    ({ binding: trigger }) => trigger.length > 0 && shortcutBindingMatches(normalized, trigger)
+  )
+}
+
 export const resolveCommandKeybinding = ({
   command,
   preference,

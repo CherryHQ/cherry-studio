@@ -10,6 +10,8 @@ import {
 /** `sendToHost` channel the shared webview preload uses to reach its host window. */
 export const WEBVIEW_KEYDOWN_CHANNEL = 'webview:keydown'
 
+export const FILE_PREVIEW_FRAME_NAME_PREFIX = 'cherry-file-preview:'
+
 /** Keyboard data forwarded from a webview guest, shaped for `new KeyboardEvent()`. */
 export type WebviewKeyPayload = {
   key: string
@@ -21,6 +23,8 @@ export type WebviewKeyPayload = {
   repeat: boolean
   isTrusted: boolean
 }
+
+export type FilePreviewFrameKeydownPayload = Omit<WebviewKeyPayload, 'isTrusted'> & { frameName: string }
 
 // The host owns find/print/save inside webviews, so the guest page must not also
 // run the browser default for them.

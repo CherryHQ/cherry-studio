@@ -1147,6 +1147,36 @@
       "description": "Command shortcut: tab.close (unified command system)"
     },
     {
+      "targetKey": "shortcut.preview.tab.close",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: preview.tab.close (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.preview.tab.close_others",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: preview.tab.close_others (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.preview.tab.close_all",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: preview.tab.close_all (unified command system)"
+    },
+    {
       "targetKey": "shortcut.tab.next",
       "type": "PreferenceTypes.PreferenceShortcutType",
       "defaultValue": {

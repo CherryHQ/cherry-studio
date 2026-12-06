@@ -669,6 +669,12 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'shortcut.chat.model.select': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
+    'shortcut.preview.tab.close': PreferenceTypes.PreferenceShortcutType
+    // target-key-definitions/complex/complex
+    'shortcut.preview.tab.close_all': PreferenceTypes.PreferenceShortcutType
+    // target-key-definitions/complex/complex
+    'shortcut.preview.tab.close_others': PreferenceTypes.PreferenceShortcutType
+    // target-key-definitions/complex/complex
     'shortcut.quick_assistant.toggle': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
     'shortcut.resource.delete_permanently': PreferenceTypes.PreferenceShortcutType
@@ -1068,6 +1074,9 @@ export const DefaultPreferences: PreferenceSchemas = {
     'shortcut.chat.message.quote_selection': { binding: ['CommandOrControl', 'Shift', 'Y'], enabled: true },
     'shortcut.chat.message.search': { binding: ['CommandOrControl', 'F'], enabled: true },
     'shortcut.chat.model.select': { binding: ['CommandOrControl', 'Shift', 'M'], enabled: true },
+    'shortcut.preview.tab.close': { binding: [], enabled: false },
+    'shortcut.preview.tab.close_all': { binding: [], enabled: false },
+    'shortcut.preview.tab.close_others': { binding: [], enabled: false },
     'shortcut.quick_assistant.toggle': { binding: ['CommandOrControl', 'E'], enabled: false },
     'shortcut.resource.delete_permanently': { binding: ['CommandOrControl', 'Backspace'], enabled: true },
     'shortcut.screenshot.capture': { binding: ['CommandOrControl', 'Shift', 'A'], enabled: true },
@@ -1115,7 +1124,7 @@ export const DefaultPreferences: PreferenceSchemas = {
 
 /**
  * 生成统计:
- * - 总配置项: 355
+ * - 总配置项: 358
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0
