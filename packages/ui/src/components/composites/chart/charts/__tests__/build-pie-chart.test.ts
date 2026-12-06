@@ -3,8 +3,8 @@ import { init, use as registerEchartsModules } from 'echarts/core'
 import { SVGRenderer } from 'echarts/renderers'
 import { describe, expect, it } from 'vitest'
 
-import type { ChartTheme } from '../../useChartTheme'
-import { buildPieChart } from '../buildPieChart'
+import type { ChartTheme } from '../../use-chart-theme'
+import { buildPieChart } from '../build-pie-chart'
 
 registerEchartsModules([SVGRenderer])
 

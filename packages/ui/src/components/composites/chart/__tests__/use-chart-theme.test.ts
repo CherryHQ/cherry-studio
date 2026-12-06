@@ -1,7 +1,8 @@
+// @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useChartTheme } from '../useChartTheme'
+import { useChartTheme } from '../use-chart-theme'
 
 const THEME_TOKENS = [
   '--background',
@@ -44,7 +45,7 @@ function createCanvasContext(): CanvasRenderingContext2D {
   } as unknown as CanvasRenderingContext2D
 }
 
-describe('useChartTheme', () => {
+describe('use-chart-theme', () => {
   beforeEach(() => {
     setThemeTokens(10)
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createCanvasContext())

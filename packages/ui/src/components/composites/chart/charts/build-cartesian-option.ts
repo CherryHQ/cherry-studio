@@ -1,7 +1,7 @@
 import type { EChartsCoreOption } from 'echarts/core'
 
 import type { CartesianChartOptionExtension } from '../types'
-import type { ChartTheme } from '../useChartTheme'
+import type { ChartTheme } from '../use-chart-theme'
 
 type OptionObject = Record<string, unknown>
 

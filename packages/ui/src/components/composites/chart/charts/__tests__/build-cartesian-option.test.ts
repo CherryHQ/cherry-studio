@@ -3,9 +3,9 @@ import { type EChartsCoreOption, init, use as registerEchartsModules } from 'ech
 import { SVGRenderer } from 'echarts/renderers'
 import { describe, expect, it } from 'vitest'
 
-import type { ChartTheme } from '../../useChartTheme'
-import { buildCartesianChart } from '../buildCartesianChart'
-import { buildCartesianOption } from '../buildCartesianOption'
+import type { ChartTheme } from '../../use-chart-theme'
+import { buildCartesianChart } from '../build-cartesian-chart'
+import { buildCartesianOption } from '../build-cartesian-option'
 
 registerEchartsModules([SVGRenderer])
 

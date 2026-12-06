@@ -4,8 +4,8 @@ import type { EChartsCoreOption } from 'echarts/core'
 import { use as registerEchartsModules } from 'echarts/core'
 
 import type { CartesianChartProps } from '../types'
-import type { ChartTheme } from '../useChartTheme'
-import { buildCartesianOption } from './buildCartesianOption'
+import type { ChartTheme } from '../use-chart-theme'
+import { buildCartesianOption } from './build-cartesian-option'
 
 registerEchartsModules([
   EchartsBarChart,

@@ -236,6 +236,12 @@ Web Worker; the app runs it in a worker. A worker must load the theme's `fontFac
 `renderMermaidSvg` does. It applies shared Cherry Studio colours through Mermaid's site configuration.
 The Markdown `withMermaid()` preset uses the same renderer for Streamdown.
 
+### Charts
+
+`@cherrystudio/ui/chart` draws bar, line and pie charts with ECharts, taking colours from the
+`--chart-*` theme variables and following theme changes. It is a separate entry so that the main
+component entry never loads ECharts; consumers usually load it lazily.
+
 ### Icon Generation
 
 Provider and Model logos are full-canvas tiles. Source SVGs own each brand's artwork scale and negative space;

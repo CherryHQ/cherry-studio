@@ -1,10 +1,10 @@
 import { useReducedMotion } from 'motion/react'
 
-import { buildCartesianChart } from './charts/buildCartesianChart'
-import { buildPieChart } from './charts/buildPieChart'
-import { Echarts } from './runtime/Echarts'
+import { buildCartesianChart } from './charts/build-cartesian-chart'
+import { buildPieChart } from './charts/build-pie-chart'
+import { Echarts } from './runtime/echarts'
 import type { ChartProps } from './types'
-import { useChartTheme } from './useChartTheme'
+import { useChartTheme } from './use-chart-theme'
 
 export function Chart(props: ChartProps) {
   const theme = useChartTheme()

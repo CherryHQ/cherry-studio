@@ -4,7 +4,7 @@ import * as echarts from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useEffect, useRef } from 'react'
 
-import { cn } from '@renderer/utils/style'
+import { cn } from '@cherrystudio/ui/lib/utils'
 
 import type { CartesianChartProps, ChartClickParams } from '../types'
 
