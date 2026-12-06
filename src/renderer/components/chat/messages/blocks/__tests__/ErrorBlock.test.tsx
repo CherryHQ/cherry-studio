@@ -274,6 +274,22 @@ required service tier.`
     )
   })
 
+  it('opens the error detail from the keyboard', async () => {
+    const user = userEvent.setup()
+    const openErrorDetail = vi.fn()
+    mocks.actions = { openErrorDetail }
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(<ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'error' }} />)
+
+    const detail = screen.getByRole('button', { name: enUS['common.detail'] })
+    detail.focus()
+    await user.keyboard('{Enter}')
+    expect(openErrorDetail).toHaveBeenCalledTimes(1)
+    await user.keyboard(' ')
+    expect(openErrorDetail).toHaveBeenCalledTimes(2)
+  })
+
   it('opens provider settings for an OpenAI Codex model rejection without offering a CLI upgrade', async () => {
     const navigateErrorTarget = vi.fn()
     mocks.actions = {
