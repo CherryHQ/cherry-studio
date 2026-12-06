@@ -1726,6 +1726,7 @@
   "error.diagnosis.dsh": "O runtime do agente falhou ao iniciar. Tente novamente ou reinicie a aplicação se o problema persistir",
   "error.diagnosis.free_model_unavailable": "O diagnóstico por IA está temporariamente indisponível",
   "error.diagnosis.go_to_settings": "Ir para definições",
+  "error.diagnosis.image_aspect_ratio": "Uma imagem anexada é demasiado larga ou alta para o modelo selecionado. Localize-a nos detalhes do erro e recorte-a ou divida-a antes de tentar novamente.",
   "error.diagnosis.knowledge": "Falha na vetorização da base de conhecimento",
   "error.diagnosis.local_agent_auth": "O agente local requer início de sessão ou configuração de autenticação. Inicie sessão através da CLI ou verifique as definições em Serviços de agentes e tente novamente.",
   "error.diagnosis.local_agent_host_required": "A aplicação anfitriã ou CLI necessária para o agente local não está instalada. Instale-a e tente novamente.",
