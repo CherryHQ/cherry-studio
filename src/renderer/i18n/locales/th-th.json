@@ -5579,6 +5579,7 @@
   "settings.general.image_upload": "อัปโหลดรูปภาพ",
   "settings.general.interface_language": "ภาษาของอินเทอร์เฟซ",
   "settings.general.label": "การตั้งค่าทั่วไป",
+  "settings.general.remember_settings_page": "จดจำหน้าการตั้งค่าที่เปิดล่าสุด",
   "settings.general.restore.button": "กู้คืน",
   "settings.general.retry.enabled": "เปิดใช้การลองใหม่",
   "settings.general.sections.agent": "พฤติกรรมเอเจนต์",

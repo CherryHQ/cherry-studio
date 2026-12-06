@@ -5579,6 +5579,7 @@
   "settings.general.image_upload": "Bild-Upload",
   "settings.general.interface_language": "Sprache der Benutzeroberfläche",
   "settings.general.label": "Allgemeine Einstellungen",
+  "settings.general.remember_settings_page": "Zuletzt geöffnete Einstellungsseite merken",
   "settings.general.restore.button": "Wiederherstellen",
   "settings.general.retry.enabled": "Wiederholungen aktivieren",
   "settings.general.sections.agent": "Agent-Verhalten",

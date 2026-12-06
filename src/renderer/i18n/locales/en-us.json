@@ -5579,6 +5579,7 @@
   "settings.general.image_upload": "Image Upload",
   "settings.general.interface_language": "Interface language",
   "settings.general.label": "General Settings",
+  "settings.general.remember_settings_page": "Remember the last opened Settings page",
   "settings.general.restore.button": "Restore",
   "settings.general.retry.enabled": "Enable retry",
   "settings.general.sections.agent": "Agent behavior",

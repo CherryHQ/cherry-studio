@@ -5583,6 +5583,7 @@
   "settings.general.image_upload": "Nahrávání obrázků",
   "settings.general.interface_language": "Jazyk rozhraní",
   "settings.general.label": "Obecná nastavení",
+  "settings.general.remember_settings_page": "Pamatovat si naposledy otevřenou stránku nastavení",
   "settings.general.restore.button": "Obnovit",
   "settings.general.retry.enabled": "Povolit opakování",
   "settings.general.sections.agent": "Chování agenta",

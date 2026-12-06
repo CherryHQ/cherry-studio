@@ -5579,6 +5579,7 @@
   "settings.general.image_upload": "圖片上傳",
   "settings.general.interface_language": "介面語言",
   "settings.general.label": "一般設定",
+  "settings.general.remember_settings_page": "記住上次開啟的設定頁面",
   "settings.general.restore.button": "復原",
   "settings.general.retry.enabled": "啟用重試",
   "settings.general.sections.agent": "智能體行為",

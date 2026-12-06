@@ -5583,6 +5583,7 @@
   "settings.general.image_upload": "Încărcare imagine",
   "settings.general.interface_language": "Limba interfeței",
   "settings.general.label": "Setări generale",
+  "settings.general.remember_settings_page": "Reține ultima pagină de setări deschisă",
   "settings.general.restore.button": "Restaurează",
   "settings.general.retry.enabled": "Activează reîncercarea",
   "settings.general.sections.agent": "Comportamentul agentului",
