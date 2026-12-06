@@ -167,6 +167,7 @@ export const PROVIDER_ICON_LOADERS = {
   tng: () => import('./tng').then(({ TngIcon }) => TngIcon),
   together: () => import('./together').then(({ TogetherIcon }) => TogetherIcon),
   tokendance: () => import('./tokendance').then(({ TokendanceIcon }) => TokendanceIcon),
+  trueopen: () => import('./trueopen/trueopen').then(({ TrueopenIcon }) => TrueopenIcon),
   twitter: () => import('./twitter').then(({ TwitterIcon }) => TwitterIcon),
   upstage: () => import('./upstage').then(({ UpstageIcon }) => UpstageIcon),
   vercel: () => import('./vercel').then(({ VercelIcon }) => VercelIcon),
