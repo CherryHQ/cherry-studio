@@ -4060,6 +4060,7 @@
   "provider.paddleocr": "PaddleOCR",
   "provider.perplexity": "Perplexity",
   "provider.ph8": "PH8",
+  "provider.phase-router": "Phase Router",
   "provider.poe": "Poe",
   "provider.ppio": "PPIO",
   "provider.qiniu": "Qiniu AI",
