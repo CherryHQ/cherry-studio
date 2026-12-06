@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-27-inline-provider-setup.md
+2026-11-27-inline-provider-setup.md: deb72ff3d1d7a4a0117e52bff71b6cfd95569bae
+2026-11-27-inline-provider-setup.zh.md: ec70b9c6f6b3ebe3f82ca69c738075f881842e63
