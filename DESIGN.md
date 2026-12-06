@@ -198,7 +198,9 @@ Keyboard focus uses two channels, both colored by `--ring`:
 - Borderless controls, such as filled and ghost buttons, tabs, and menu-list rows, keep their focus-visible fill,
   text, or underline change alongside the halo.
 - Text links, including link buttons and markdown links, show focus with an underline instead of the halo
-  (`focus-visible:underline focus-visible:outline-hidden`), the same as on hover. A link already underlined at rest
+  (`focus-visible:underline focus-visible:outline-hidden`), the same as on hover. So do text-only controls that
+  navigate, such as a history title that opens its conversation. A text-styled control that performs an action, such
+  as a reset, is a borderless button and keeps the halo. A link already underlined at rest
   keeps the halo, because the underline would not change. So do links that are not plain text: cards, icons, badges
   such as citation markers, single-character footnote markers, and images.
 - The halo follows the control's corner radius. Text-only controls that keep the halo and have no radius of their
