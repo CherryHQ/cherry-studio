@@ -23,7 +23,7 @@ Status: implemented
 1. `packages/ui/src/styles/tokens/colors/providers.css` 里的 `--cs-ring` 从品牌色派生，不跟随用户主题色，所以任何主题色都不会让焦点消失。它是不透明的，两种主题相同：`oklch(0.645 0.195 146)`，即品牌色相下对白色仍能达到 3:1 的色域内最高彩度（3.05:1）；对 `#181818` 为 5.83:1。`--ring` 在自定义 CSS 文档和小程序 `/__cherry/theme.css` 约定里的含义不变，仍是焦点颜色，只改了它的值。
 2. packages/ui 的 base 层（由 `packages/ui/scripts/build-theme-css.ts` 生成）在每个 `:focus-visible` 元素上绘制外圈：一圈 3px 的 `--ring` 实线 outline，透明度 40%（暗色主题下 70%），不偏移。外圈用 outline 而不是 `box-shadow`，因此不会和 `shadow-*` 工具类互相影响，强制颜色模式也会保留它。app 层的 `*:focus` 重置已删除。所有渲染进程窗口都通过 `@cherrystudio/ui/styles/theme.css` 获得这条规则，包括只引入 `tailwind.css` 的截图、划词工具栏和划词胶囊窗口。
 3. 有可见边框的控件用 `focus-visible:border-ring` 把边框换成 `--ring`：Input、Textarea、Select 触发器、Checkbox、RadioGroup 选项、outline 样式的 Button，以及渲染进程里自带边框的输入控件。状态占用边框时（例如勾选、无效），状态胜出，只剩外圈标出焦点。
-4. 没有可见边框的控件保留其聚焦填充、文字或下划线变化，并显示外圈：填充、幽灵和链接样式的按钮、标签页、`menu-list` 的按钮和列表行。`Switch` 的内嵌光圈已删除。没有自身圆角的纯文字控件（例如链接、line 或 underline 样式的标签页触发器）加上 `rounded-sm`，避免外圈是直角。
+4. 没有可见边框的控件保留其聚焦填充、文字或下划线变化，并显示外圈：填充和幽灵样式的按钮、标签页、`menu-list` 的按钮和列表行。`Switch` 的内嵌光圈已删除。文字链接（包括链接样式的按钮和 Markdown 链接）聚焦时显示下划线、不画外圈，和悬停时一样；平时就带下划线的链接保留外圈，Markdown 里的引用角标和脚注标记也保留外圈。Markdown 图片链接把外圈画在图片上，因为行内链接包着块级图片时，Chromium 不画链接的 outline。保留外圈但没有自身圆角的纯文字控件（例如 line 或 underline 样式的标签页触发器、平时就带下划线的链接）加上 `rounded-sm`，避免外圈是直角。
 5. 渲染进程调用点去掉了隐藏或替代外圈的 `outline-none`、`outline-hidden`，以及逐处添加的光圈、outline 和阴影，以下情况除外：
    - 由另一个元素替获得焦点的元素显示焦点时，那个元素用 `has-[…:focus-visible]` 变体画边框和外圈，获得焦点的元素退出。包括包住输入框的搜索栏和输入组、API 密钥输入框、包住预览按钮的卡片、包住 CodeMirror 编辑器的带边框外框，以及包住 `aria-activedescendant` 树的 trace 树外框。
    - 作为临时界面里唯一控件的文本框（弹出搜索、查找浮层、快捷助手输入框）、原地编辑的文本框（原地重命名、属性编辑）以及编辑器画布（聊天输入框、Tiptap、CodeMirror）用 `outline-none` 退出，由光标表示焦点，与 shadcn 的 `CommandInput` 一致。共享的代码编辑器主题还去掉了 CodeMirror 的 `.cm-focused` 虚线 outline。
@@ -35,6 +35,7 @@ Status: implemented
    - 滚动容器，以及裁切一排固定尺寸控件的容器，保留裁切，靠一对内边距和负外边距（`p-[3px] -m-[3px]`）多出 3px 空间，布局不会移动。
    - 共享 `ScrollArea` 的视口设置了 `scroll-padding: 3px`，聚焦时被滚入视野的控件也能保留外圈。消息列表区域内缩 3px。
    - `SegmentedControl` 里获得焦点的分段和获得焦点的表情格，会提升到其后的兄弟元素之上。
+   - Markdown 链接的预览卡片在链接下方 4px 处弹出，不再紧贴链接，因此不会盖住聚焦下划线。
 9. 相关的焦点行为：
    - 悬停才显示的控件在键盘聚焦时也会显示，例如用 `focus-within:opacity-100`。
    - 划词工具栏的按钮从不获得焦点（`tabIndex={-1}`，并在 `mousedown` 时 `preventDefault`），因为划词是指针操作。
@@ -71,7 +72,8 @@ Status: implemented
 - 文本输入控件在指针点击后也会匹配 `:focus-visible`，所以编辑时会显示边框和外圈。
 - 焦点停在某个元素上时，任何按键（包括单按 Shift）都会让 Chromium 把它标记为 `:focus-visible`，所以用鼠标点过的控件在按快捷键后会显示外圈。这是规范规定的判断方式，予以保留。
 - Radix 菜单和 Select 的触发器会取消 `pointerdown`，所以 Chromium 不会把在那里的鼠标操作记为指针输入（见 [tooltip 指针焦点 note](2026-11-19-tooltip-pointer-focus-restore.md)）。鼠标操作之后，菜单或 Select 关闭时重新聚焦的触发器、从菜单项打开的对话框里的第一个控件，可能显示外圈，取决于此前的焦点状态，例如刚在输入框里打过字。这一点予以接受。
-- 聊天输入框里的行内 chip 和 Markdown 链接画出的 3px outline 可能压到相邻行，因为 outline 不占布局空间。
+- 聊天输入框里的行内 chip，以及 Markdown 里的引用角标和脚注标记，画出的 3px outline 可能压到相邻行，因为 outline 不占布局空间。
+- 聚焦的文字链接和悬停的文字链接看起来一样。下划线是给键盘用户看的，他们很少同时用鼠标指着另一个链接。
 - 由于 `scroll-padding`，`ScrollArea` 内按起始位置对齐的 `scrollIntoView` 会落在低 3px 的位置。
 - 强制颜色模式保留 outline 和光标。这一点已在 macOS 上的 Electron 里用 Chromium 的强制颜色模拟验证，尚未在 Windows 上验证。菜单、右键菜单和 Select 的条目仍用裸写的 `outline-hidden` 给每一项都画框，并在该模式下失去 accent 高亮；这在本次改动之前就存在，和其他强制颜色问题一起在 #25842 跟踪。
 - 暗色主题的对比度是按 `#181818` 叠加半透明背景 token 计算的。macOS 开启透明窗口时，侧边栏、标签栏和设置页不画自己的背景，直接叠在系统侧边栏材质上，那里的焦点是画在这层材质上的。这一点尚未在真实窗口里检查。
@@ -79,7 +81,7 @@ Status: implemented
 ## 验证
 
 - AC1 — 通过 CDP 和焦点模拟在 Electron 里做键盘走查，每个停靠点都截图：亮色主题下每组组件改动前后各走一遍，随后由维护者亲手测试；暗色主题走查了常规（62 个停靠点）、外观（85）、划词助手（64）、模型服务（90）、聊天（70）和智能体（40）页面。智能体永久删除弹窗里勾选后的复选框在两种主题下都显示外圈。有两个被标记的停靠点不是外圈缺陷：自定义 CSS 编辑器外框比视口还高；溢出的标签栏里部分被滚出视野的标签，聚焦时仍有一部分被遮住。划词工具栏窗口按设计没有 Tab 停靠点，它的 7 个按钮都是 `tabIndex={-1}`。
-- AC2 — 同一次走查报告：边框未被状态占用的有边框控件显示 `--ring` 边框；截图显示没有边框的控件保留了其填充、文字或下划线变化。
+- AC2 — 同一次走查报告：边框未被状态占用的有边框控件显示 `--ring` 边框；截图显示没有边框的控件保留了其填充、文字或下划线变化。对模拟模型返回的 Markdown 回复做探测：文字链接显示下划线、不画外圈，脚注标记显示外圈，图片链接的图片显示外圈（图片在两种主题下都检查过）；链接预览卡片弹出后下划线仍然可见。链接样式的 `Button` 显示下划线、不画外圈。
 - AC3 — 在 Electron 里用 CDP 鼠标输入做指针探测，每次点击后确认焦点落在被点的控件上：按钮、选中的单选项、开启后再关闭的 Switch、标签页，以及永久删除弹窗里的复选框，都不匹配 `:focus-visible`，不显示外圈和 `--ring` 边框；弹出层打开时，触发器上也不出现这两者。“后果”中列出的 Radix 流程在鼠标操作后仍可能在触发器或对话框的第一个控件上留下外圈。真实划词工具栏窗口里的指针点击尚未检查。
 - AC4 — 在 Electron 里分别用指针和键盘各打开一次每种弹出层：Select、Popover、combobox、下拉菜单、单选菜单、Dialog、Drawer 和右键菜单（只用指针，因为 macOS 上 Shift+F10 打不开右键菜单）的容器都没有 outline，包括匹配 `:focus-visible` 的菜单容器。渲染进程代码里没有用到 Sheet。
 - AC5 — 同一次探测：高亮项带 accent 背景，已选中时也一样（Select、服务商筛选单选菜单和回复语言 combobox）；未高亮的已选中项只显示对勾。

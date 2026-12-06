@@ -195,10 +195,14 @@ Keyboard focus uses two channels, both colored by `--ring`:
 - **Border:** bordered controls change their border to the opaque `--ring` (`focus-visible:border-ring`), which
   carries the contrast. A state that owns the border, such as checked or invalid, may keep it; the halo still
   marks focus.
-- Borderless controls, such as filled, ghost, and link buttons, tabs, and menu-list rows, keep their focus-visible
-  fill, text, or underline change alongside the halo.
-- The halo follows the control's corner radius. Text-only controls, such as links, that have no radius of their own
-  add `rounded-sm` so the halo is not square.
+- Borderless controls, such as filled and ghost buttons, tabs, and menu-list rows, keep their focus-visible fill,
+  text, or underline change alongside the halo.
+- Text links, including link buttons and markdown links, show focus with an underline instead of the halo
+  (`focus-visible:underline focus-visible:outline-hidden`), the same as on hover. A link already underlined at rest
+  keeps the halo, because the underline would not change. So do links that are not plain text: cards, icons, badges
+  such as citation markers, single-character footnote markers, and images.
+- The halo follows the control's corner radius. Text-only controls that keep the halo and have no radius of their
+  own, such as a link underlined at rest, add `rounded-sm` so the halo is not square.
 - When another element shows focus for the focused one, such as an input group or search bar around its input, or
   a preview frame inside a card button, that element draws the border and halo, and the focused element opts out.
 - Text fields that are the only control of a transient surface (a popup search, a find overlay, the quick assistant

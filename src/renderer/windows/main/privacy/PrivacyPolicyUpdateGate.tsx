@@ -66,10 +66,11 @@ export function PrivacyPolicyUpdateGate() {
             <DialogTitle>{t('privacy_policy_update.title')}</DialogTitle>
             <DialogDescription className="leading-6">
               {t('privacy_policy_update.description_before_link')}
+              {/* Underlined at rest, so the link variant's focus underline would not show; keep the halo. */}
               <Button
                 type="button"
                 variant="link"
-                className="h-auto px-1 py-0 align-baseline underline focus-visible:ring-0"
+                className="h-auto px-1 py-0 align-baseline underline focus-visible:ring-0 focus-visible:outline-solid"
                 onClick={() => setShowPolicy(true)}>
                 {t('privacy_policy_update.policy')}
               </Button>
