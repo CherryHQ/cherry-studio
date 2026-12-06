@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react'
-import type { FallbackProps } from 'react-error-boundary'
 import { useTranslation } from 'react-i18next'
 
+import type { FallbackProps } from '@cherrystudio/ui'
 import { isProd } from '@renderer/utils/platform'
 
 const BlockErrorFallback: ComponentType<FallbackProps> = ({ error }) => {

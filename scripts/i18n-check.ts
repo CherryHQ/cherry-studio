@@ -1,6 +1,8 @@
 import * as fs from 'fs'
 import * as path from 'path'
 
+import { API } from '@typescript/native/sync'
+
 import { checkTranslationValues } from './i18n-check-values'
 import { checkTranslationKeyFormat } from './i18n-key-format'
 import { collectMainTranslationKeys } from './i18n-main-keys'
@@ -117,13 +119,14 @@ function collectSourceFiles(dir: string, acc: string[] = []): string[] {
  * silently: main code must use literal keys so this guard can cover them.
  */
 function checkMainKeyCoverage(mainBaseJson: I18N): void {
+  using api = new API()
   const missing = new Set<string>()
   const dynamic = new Set<string>()
   for (const file of collectSourceFiles(mainSrcDir)) {
     const content = fs.readFileSync(file, 'utf-8')
     if (!content.includes('@main/i18n')) continue
     const rel = path.relative(mainSrcDir, file)
-    const calls = collectMainTranslationKeys(content, file)
+    const calls = collectMainTranslationKeys(api, content, file)
     for (const snippet of calls.dynamic) dynamic.add(`${snippet}…  (${rel})`)
     for (const key of calls.keys) {
       if (typeof mainBaseJson[key] !== 'string') missing.add(`${key}  (${rel})`)

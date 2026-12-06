@@ -1,3 +1,4 @@
+import { Slot } from '@radix-ui/react-slot'
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -1345,19 +1346,9 @@ function FullCommandPopupMenu({
   }
 
   if (mode === 'native') {
-    // asChild clone preserves the trigger's own onClick (e.g. stopPropagation) while
-    // attaching the native-popup handler on the same element — wrapping in a parent
-    // span would be blocked by the child's stopPropagation.
+    // Attach the popup handler to the trigger itself so its stopPropagation still works.
     if (React.isValidElement(children)) {
-      const childProps = (children.props ?? {}) as { onClick?: (event: React.MouseEvent) => void }
-      return React.cloneElement(children as React.ReactElement<{ onClick?: (event: React.MouseEvent) => void }>, {
-        onClick: (event: React.MouseEvent) => {
-          childProps.onClick?.(event)
-          if (!event.defaultPrevented) {
-            void handleNativeClick(event)
-          }
-        }
-      })
+      return <Slot onClick={(event) => !event.defaultPrevented && void handleNativeClick(event)}>{children}</Slot>
     }
     return <>{children}</>
   }

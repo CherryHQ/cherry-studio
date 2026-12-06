@@ -22,7 +22,7 @@ Status: implemented
    - 新增 `agent_session_tool_output` 表（`message_id`、`tool_call_id`、`session_id`、`output`、`created_at`、`updated_at`），采用复合主键 `(message_id, tool_call_id)`，并对 `agent_session_message(id)` 与 `agent_session(id)` 配置 `ON DELETE CASCADE` 外键。
    - 在写入路径（`upsertMessage`、`replaceMessageParts`、`updateSessionMessage`、`insertForkMessagesTx`、`resolveCrashOrphanedMessages`）中，`AgentSessionMessageService` 将超过 `DEFER_TOOL_OUTPUT_BYTES`（32 KiB）的已完成工具输出剥离至 `agent_session_tool_output`，主表 `agent_session_message.data` 仅保留轻量的 `$deferredToolResult` 标记（引用标识 `sessionId`、`messageId`、`toolCallId`，以及可选的 `excerpt` 与 `skeleton`）。
    - `syncMessageToolOutputsTx` 在同一 `(message_id, tool_call_id)` 键下覆盖当前输出。`setWhere: output IS NOT excluded.output` 在序列化内容相同时跳过写入，不保存结果 revision。更新复用 `excluded.output`，不再次序列化同一个值。
-   - 消息块迁移将符合条件且超过 32 KiB 的旧内联工具结果直接写入旁路表，并在同一事务中把轻量引用写入消息块表。可能包含引用信息或 MCP App 元数据的结果、已有引用及无法唯一定位的调用 ID 保留原有表示。
+   - 迁移 0042 按消息归档符合条件且超过 32 KiB 的旧内联工具结果。写入旁路表时，每条入选消息的片段只遍历一次，归档结果和消息块中的轻量引用在同一事务中提交。可能包含引用信息或 MCP App 元数据的结果、已有引用及无法唯一定位的调用 ID 保留原有表示。
 2. **按需延迟读取与批量回填**：
    - `listSessionMessages(sessionId, { deferToolOutputs: true })` 直接读取紧凑的 `agent_session_message` 行，无需查询 `agent_session_tool_output`；同时对存量内联旧数据保留内存裁剪以兼容历史会话。
    - 需要完整工具输出的调用方（`getSessionMessage`、`listApprovalMessages`、`findCrashOrphanedAssistantMessages`、`readAgentSessionPath`、`readRetiredAgentSessionHistory` 以及未开启 `deferToolOutputs` 的 `listSessionMessages`）按 `SQLITE_INARRAY_CHUNK` 分块从 `agent_session_tool_output` 批量回填 `$deferredToolResult` 标记。
@@ -44,6 +44,7 @@ Status: implemented
 - 已拆分的消息行不包含超大工具正文，因此紧凑分页不解析这些正文。这不代表所有会话都达到固定分页延迟，也不代表消除了其他同步流式处理。
 - 删除会话、消息或分支时，SQLite `ON DELETE CASCADE` 会在同一事务内自动清理旁路工具输出。
 - 变更前持久化的存量消息无需破坏性迁移即可正常读取与按需展开。
+- 已执行 0042 的数据库保留当时记录的 SQL 哈希。包含优化版 0042 的客户端能恢复在该迁移时间戳上记录任一已发布哈希的备份。包含原版 0042 的客户端会拒绝记录了优化版哈希的备份。
 
 ## 验证
 
@@ -52,3 +53,4 @@ Status: implemented
 - Regression — `pnpm test:main src/main/utils/__tests__/messageOutputProjection.test.ts src/main/ai/messages/__tests__/readConversation.test.ts src/main/ipc/handlers/__tests__/ai.test.ts`：验证单次序列化投影、引用摘要骨架保留，以及 `ai.message.readToolOutput` 的 O(1) 点查。
 - Regression — `pnpm test:main src/main/ai/agentSession/__tests__/RootMessageProjection.test.ts src/main/ai/agentSession/__tests__/ChildThreadProjection.test.ts`：验证按 `messageId` 去重查询与子线程归档单次读取初始化。
 - Regression — `pnpm test:main src/main/data/db/__tests__/applyMigrations.test.ts src/main/data/db/__tests__/applyMigrations.populated.test.ts src/main/data/db/__tests__/ftsRebuild.test.ts`：验证迁移 `0042_agent_history_artifacts_and_mcp.sql` 与 `WHEN OLD.data IS NOT NEW.data` FTS 触发器完整性。
+- Regression — `pnpm test:main src/main/data/db/__tests__/agentSessionMessagePartMigration.test.ts src/main/services/__tests__/LegacyBackupManager.test.ts src/main/data/db/restore/__tests__/restorePromotion.test.ts src/main/data/db/restore/__tests__/appliedChain.test.ts` 验证不同消息复用调用 ID 时能各自读回完整结果，并覆盖备份暂存和启动恢复两个阶段对 0042 哈希的校验。

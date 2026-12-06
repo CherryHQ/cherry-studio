@@ -268,8 +268,9 @@ test(...caseDefinition('MP-105'), async ({ app, mainWindow }, testInfo) => {
       style: await window.api.preference.get('ui.window_style')
     }))
   const original = await readAppearance()
-  const color = original.color.toUpperCase() === '#3B82F6' ? '#8B5CF6' : '#3B82F6'
-  const rgb = color === '#3B82F6' ? 'rgb(59, 130, 246)' : 'rgb(139, 92, 246)'
+  // #26278 replaced the primary-color presets; pick two distinct swatches from the current palette.
+  const color = original.color.toUpperCase() === '#3B66B8' ? '#525CC4' : '#3B66B8'
+  const rgb = color === '#3B66B8' ? 'rgb(59, 102, 184)' : 'rgb(82, 92, 196)'
   const finalTransparent = original.style !== 'transparent'
   const themeButton = (name: string) =>
     page.locator('#setting-appearance-theme-mode').getByRole('button', { name, exact: true })
@@ -979,7 +980,7 @@ test(...caseDefinition('MP-109'), async ({ app, mainWindow: page }, testInfo) =>
   const openShortcut = async () => {
     await openSettingsSection(page, 'Keyboard Shortcuts')
     const settings = page.locator('[data-ui~="settings.view"]:visible')
-    await settings.getByRole('button', { name: 'Search', exact: true }).click()
+    // #26278 replaced the Search button with a persistent search input.
     await settings.getByPlaceholder('Search shortcuts...').fill('New Conversation')
     await expect(row).toBeVisible()
     await expect(settings.locator('[id^="setting-shortcut-"]')).toHaveCount(1)

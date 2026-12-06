@@ -212,7 +212,7 @@ export function ResourceCardMenu({ triggerClassName, ...props }: ResourceCardMen
       side="bottom"
       sideOffset={6}
       presentationMode="cherry"
-      contentClassName="min-w-32 rounded-xl border-border p-1.5">
+      contentClassName="min-w-32">
       <Button
         variant="ghost"
         size="icon-sm"

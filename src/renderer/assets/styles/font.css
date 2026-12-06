@@ -1,27 +1,34 @@
-:root {
-  --font-family:
-    var(--app-user-font-family, Ubuntu), -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Roboto, Oxygen,
-    Cantarell, 'Open Sans', 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-    'Segoe UI Symbol', 'Noto Color Emoji';
+@layer properties, theme, base, components, utilities, app;
 
-  --font-family-serif:
-    var(--app-user-font-family, serif), serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Ubuntu, Roboto,
-    Oxygen, Cantarell, 'Open Sans', 'Helvetica Neue', Arial, 'Noto Sans', 'Apple Color Emoji', 'Segoe UI Emoji',
-    'Segoe UI Symbol', 'Noto Color Emoji';
+@import '../fonts/ubuntu/ubuntu.css' layer(app);
+@import '../fonts/country-flag-fonts/flag.css' layer(app);
 
-  --code-font-family:
-    var(--app-user-code-font-family, 'Cascadia Code'), 'Fira Code', 'Consolas', Menlo, Courier, monospace;
-}
+@layer app {
+  :root {
+    --font-family:
+      var(--app-user-font-family, Ubuntu), -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Roboto, Oxygen,
+      Cantarell, 'Open Sans', 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+      'Segoe UI Symbol', 'Noto Color Emoji';
 
-/* Windows系统专用字体配置 */
-body[os='windows'] {
-  --font-family:
-    var(--app-user-font-family, 'Microsoft YaHei UI'), 'Microsoft YaHei', 'Segoe UI', system-ui,
-    'Twemoji Country Flags', Ubuntu, -apple-system, BlinkMacSystemFont, Roboto, Oxygen, Cantarell, 'Open Sans',
-    'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
-    'Noto Color Emoji';
+    --font-family-serif:
+      var(--app-user-font-family, serif), serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Ubuntu,
+      Roboto, Oxygen, Cantarell, 'Open Sans', 'Helvetica Neue', Arial, 'Noto Sans', 'Apple Color Emoji',
+      'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
 
-  --code-font-family:
-    var(--app-user-code-font-family, 'Cascadia Code'), 'Fira Code', 'Consolas', 'Sarasa Mono SC', 'Microsoft YaHei UI',
-    Courier, monospace;
+    --code-font-family:
+      var(--app-user-code-font-family, 'Cascadia Code'), 'Fira Code', 'Consolas', Menlo, Courier, monospace;
+  }
+
+  /* Windows系统专用字体配置 */
+  body[os='windows'] {
+    --font-family:
+      var(--app-user-font-family, 'Microsoft YaHei UI'), 'Microsoft YaHei', 'Segoe UI', system-ui,
+      'Twemoji Country Flags', Ubuntu, -apple-system, BlinkMacSystemFont, Roboto, Oxygen, Cantarell, 'Open Sans',
+      'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
+      'Noto Color Emoji';
+
+    --code-font-family:
+      var(--app-user-code-font-family, 'Cascadia Code'), 'Fira Code', 'Consolas', 'Sarasa Mono SC',
+      'Microsoft YaHei UI', Courier, monospace;
+  }
 }

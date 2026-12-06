@@ -11,7 +11,6 @@ type Glossary = { doNotTranslate: string[] }
 const ROOT = path.resolve(__dirname, '..')
 const BASE_LOCALE = process.env.TRANSLATION_BASE_LOCALE ?? 'en-us'
 const CATALOG_DIRECTORIES = ['src/renderer/i18n/locales', 'src/main/i18n/locales', 'packages/file-preview/src/locales']
-const ALLOWED_EMPTY_SOURCE_KEYS = new Set(['src/renderer/i18n/locales:settings.provider.oauth.provided_by_suffix'])
 
 const interpolations = (text: string) => (text.match(/{{[^}]*}}/g) ?? []).sort()
 // The name stays [\w-]+ so numeric Trans tags like <0> are still compared; [^>]* keeps
@@ -80,8 +79,7 @@ export const checkTranslationValues = (): { checked: number; failures: string[] 
 
     for (const [key, source] of Object.entries(base)) {
       checked++
-      const allowedEmpty = !source.trim() && ALLOWED_EMPTY_SOURCE_KEYS.has(`${catalogDirectory}:${key}`)
-      const reason = allowedEmpty ? null : validateSource(source)
+      const reason = validateSource(source)
       if (reason) failures.push(`${catalogDirectory}/${BASE_LOCALE}.json ${key}: ${reason}`)
     }
 

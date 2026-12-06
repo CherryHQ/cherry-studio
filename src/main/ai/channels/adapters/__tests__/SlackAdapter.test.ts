@@ -223,20 +223,22 @@ describe('SlackAdapter', () => {
     expect(body).toEqual({ channel: 'C0ALLOWED', text: 'Hello Slack' })
   })
 
-  it('sendMessage() chunks long messages', async () => {
+  it('sendMessage() preserves indented YAML across long messages', async () => {
     // Connect with real timers first
     const adapter = await connectAdapter()
     // Then switch to fake timers for the send
     vi.useFakeTimers()
 
-    const longText = 'A'.repeat(5000)
+    const longText = `description: ${'A'.repeat(3970)}\nsettings:\n  timeout: 30\n  retries: 3`
     const sendPromise = adapter.sendMessage('C0ALLOWED', longText)
     await vi.runAllTimersAsync()
     await sendPromise
 
     const postCalls = mockNetFetch.mock.calls.filter((c: unknown[]) => (c[0] as string).includes('chat.postMessage'))
-    // 5000 chars > 4000 max → should be split into 2 chunks
-    expect(postCalls.length).toBeGreaterThanOrEqual(2)
+    const texts = postCalls.map((call) => JSON.parse(call[1].body).text as string)
+    expect(texts).toHaveLength(2)
+    expect(texts[1]).toBe('  timeout: 30\n  retries: 3')
+    expect(texts.join('')).toBe(longText)
   })
 
   // ─── Incoming Messages ────────────────────────────────────
@@ -577,6 +579,35 @@ describe('SlackAdapter', () => {
     const updateBody = JSON.parse(updateCalls[0][1].body)
     expect(updateBody.ts).toBe('1234567890.123456')
     expect(updateBody.text).toBe('partial text...')
+  })
+
+  it('delivers the full final reply through the Slack draft and follow-up messages', async () => {
+    vi.useFakeTimers()
+    const adapter = createAdapter()
+    await adapter.onTextUpdate('C0ALLOWED', 'preview')
+    mockNetFetch.mockClear()
+    const text = '**' + 'a'.repeat(3998) + '**' + 'b'.repeat(4000) + 'last line'
+    const delivery = adapter.onStreamComplete('C0ALLOWED', text)
+    await vi.runAllTimersAsync()
+    expect(await delivery).toBe(true)
+    expect(mockNetFetch.mock.calls.map(([url, init]) => [url.split('/').at(-1), JSON.parse(init.body).text])).toEqual([
+      ['chat.update', '*' + 'a'.repeat(3998) + '*'],
+      ['chat.postMessage', 'b'.repeat(4000)],
+      ['chat.postMessage', 'last line']
+    ])
+  })
+
+  it('reports a failed Slack continuation without requesting a replay of the delivered prefix', async () => {
+    vi.useFakeTimers()
+    const adapter = createAdapter()
+    await adapter.onTextUpdate('C0ALLOWED', 'preview')
+    mockNetFetch.mockClear()
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true }))
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: false, error: 'ratelimited' }))
+    const failure = expect(adapter.onStreamComplete('C0ALLOWED', 'a'.repeat(4001))).rejects.toThrow('ratelimited')
+    await vi.runAllTimersAsync()
+    await failure
+    expect(mockNetFetch.mock.calls.map(([, init]) => JSON.parse(init.body).text)).toEqual(['a'.repeat(4000), 'a'])
   })
 
   it('onStreamComplete() edits the final message and returns true', async () => {
