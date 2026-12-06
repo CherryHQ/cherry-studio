@@ -13,7 +13,14 @@ import { acpError } from './acpError'
 import { acpModelSelection, resolveAcpLaunch, resolveAcpModelLaunch } from './acpLaunch'
 import { acpPreset } from './acpPresets'
 import { AcpProcess } from './AcpProcess'
-import { acpProtocolInfo } from './acpSessionInfo'
+import { acpProtocolInfo, acpPublicAuthMethods } from './acpSessionInfo'
+
+const connectManagementStdio = (
+  stdin: Parameters<typeof connectAcpManagementStdio>[0],
+  stdout: Parameters<typeof connectAcpManagementStdio>[1],
+  info: Parameters<typeof connectAcpManagementStdio>[2],
+  confirmLoginInBrowser?: Parameters<typeof connectAcpManagementStdio>[3]
+) => connectAcpManagementStdio(stdin, stdout, info, confirmLoginInBrowser, { authCapabilities: { terminal: true } })
 
 export class AcpManagement {
   private readonly process = new AcpProcess()
@@ -26,12 +33,27 @@ export class AcpManagement {
     return this.run(cwd, resolveAcpLaunch, (agent) => acpProtocolInfo(agent.response))
   }
 
+  resolveTerminalAuth(cwd: string, methodId: string) {
+    return this.run(
+      cwd,
+      (config, signal) => resolveAcpLaunch(config, signal, 'account'),
+      (agent, launch) => {
+        const method = acpAuthMethods(agent.response).find((item) => item.id === methodId)
+        if (!method) throw new Error('Unsupported authentication method')
+        if (method.type !== 'terminal' || method.legacy) {
+          throw new Error('This authentication method does not support ACP terminal launch')
+        }
+        return { launch, method }
+      }
+    )
+  }
+
   authenticate(cwd: string, methodId: string, confirmLoginInBrowser: RuntimeLoginHost['confirmBrowser']) {
     return this.run(
       cwd,
       resolveAcpLaunch,
       (agent) => agent.authenticate(methodId),
-      (stdin, stdout, info) => connectAcpManagementStdio(stdin, stdout, info, confirmLoginInBrowser)
+      (stdin, stdout, info) => connectManagementStdio(stdin, stdout, info, confirmLoginInBrowser)
     )
   }
 
@@ -52,7 +74,8 @@ export class AcpManagement {
       return {
         models,
         activeModel: activeModel ?? (implicit ? { id: implicit } : undefined),
-        authMethods: acpAuthMethods(agent.response),
+        authMethods: acpPublicAuthMethods(agent.response),
+        ...(agent.response.agentCapabilities?.auth?.logout != null && { logout: true as const }),
         ...(preset?.subscriptionUsage !== 'unsupported' &&
           advertisesAcpSubscriptionUsage(agent.response) && { subscriptionUsage: true })
       }
@@ -88,7 +111,7 @@ export class AcpManagement {
     cwd: string,
     resolveLaunch: typeof resolveAcpModelLaunch,
     operation: (agent: AcpManagementAgent, launch: Awaited<ReturnType<typeof resolveAcpModelLaunch>>) => Promise<T> | T,
-    connect = connectAcpManagementStdio
+    connect: typeof connectManagementStdio = connectManagementStdio
   ): Promise<T> {
     try {
       const signal = this.controller.signal

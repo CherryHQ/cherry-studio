@@ -701,6 +701,11 @@ it('does not advertise auth.terminal by default, preserves AuthMethodTerminal me
                     id: 'agent-auth',
                     name: 'Agent Auth',
                     description: null
+                  },
+                  {
+                    id: 'env-auth',
+                    name: 'Env Var Auth',
+                    type: 'env_var'
                   }
                 ]
               }
@@ -728,7 +733,8 @@ it('does not advertise auth.terminal by default, preserves AuthMethodTerminal me
         {
           id: 'legacy-terminal',
           name: 'Legacy Terminal',
-          type: 'terminal'
+          type: 'terminal',
+          legacy: true
         },
         {
           id: 'agent-auth',
@@ -747,6 +753,36 @@ it('does not advertise auth.terminal by default, preserves AuthMethodTerminal me
     } finally {
       client.close()
     }
+  }
+})
+
+it('forwards authCapabilities.terminal when connectAcpManagementStdio enables it', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const request = z.object({
+    id: z.union([z.string(), z.number()]),
+    method: z.string(),
+    params: z.unknown().optional()
+  })
+  const sent: Array<{ method: string; params: unknown }> = []
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      const { id, method, params } = request.parse(JSON.parse(line))
+      sent.push({ method, params })
+      stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { protocolVersion: 1, authMethods: [] } }) + '\n')
+    }
+  })
+  const client = connectAcpManagementStdio(stdin, stdout, { name: 'fixture', version: '0.0.0' }, undefined, {
+    authCapabilities: { terminal: true }
+  })
+  try {
+    await client.initialize()
+    expect(
+      (sent[0]?.params as { clientCapabilities?: { auth?: { terminal?: boolean } } })?.clientCapabilities?.auth
+        ?.terminal
+    ).toBe(true)
+  } finally {
+    client.close()
   }
 })
 

@@ -663,7 +663,8 @@ export function LocalAgentDetails({
     freshCatalog,
     loading: modelsLoading,
     refreshError: modelsRefreshError,
-    refresh: refreshModels
+    refresh: refreshModels,
+    clearFresh: clearFreshCatalog
   } = useLocalAgentModelCatalog(preset?.id ?? agent?.id ?? 'custom-new', initial, !modelList && available, agent)
   const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [])
   const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath)
@@ -1313,6 +1314,34 @@ export function LocalAgentDetails({
                         disabled={busy || archived}
                         helpUrl={preset?.helpUrl}
                         onConfigureCredentials={preset?.credentialEnvironment?.length ? openEditor : undefined}
+                        canLogout={protocol === 'acp' ? Boolean(freshCatalog?.logout ?? catalog?.logout) : false}
+                        onLogout={
+                          protocol === 'acp'
+                            ? async () => {
+                                await ipcApi.request('ai.local_agents.logout', {
+                                  ...initial,
+                                  ...(agent && { agentId: agent.id })
+                                })
+                                setConnection(undefined)
+                                clearResult()
+                                clearFreshCatalog()
+                                if (agent) await onSaved(agent.id)
+                                toast.success(t('local_agents.signed_out'))
+                              }
+                            : undefined
+                        }
+                        onAcpTerminalLogin={
+                          protocol === 'acp'
+                            ? async (acpMethodId) => {
+                                const response = await ipcApi.request('ai.local_agents.open_terminal', {
+                                  ...initial,
+                                  ...(agent && { agentId: agent.id }),
+                                  login: { acpMethodId }
+                                })
+                                if (!response.success) throw new Error(response.message ?? t('common.error'))
+                              }
+                            : undefined
+                        }
                         onTerminalLogin={
                           preset?.loginArgs
                             ? async (provider) => {
