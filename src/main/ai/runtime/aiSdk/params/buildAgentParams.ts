@@ -1,5 +1,6 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
+import { omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
@@ -35,6 +36,7 @@ import { isFunctionCallingModel } from '@shared/utils/model'
 import {
   finalizeWebToolRoutes,
   isSupportFastMode,
+  resolveEndpointDialect,
   resolveWebToolRoutes,
   type WebToolRoutes
 } from '@shared/utils/provider'
@@ -46,8 +48,8 @@ import { collectRetainedContext, type RetainedContext } from '../../../messages/
 import { applyHttpTrace, type AgentRuntimeTraceContext } from '../../../observability'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
-import { getReplayRouteId } from '../../../provider/replayRoute'
 import { resolveSdkConfig } from '../../../provider/sdkConfig'
+import { getReplayRouteId } from '../../../replay/routePolicy'
 import type { RequestContext } from '../../../tools/adapters/aiSdk/context'
 import { applyDeferExposition } from '../../../tools/adapters/aiSdk/exposition/applyDeferExposition'
 import { syncMcpToolsToRegistry } from '../../../tools/adapters/aiSdk/mcp/mcpTools'
@@ -78,6 +80,8 @@ import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
 import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
+import { withoutChatStreamUsage } from '../retry/chatStreamOptionsRetry'
+import { observeChatBudgetPlugin } from '../retry/chatTokenFieldRetry'
 import { assembleSystemPrompt } from './assembleSystemPrompt'
 import { buildTelemetry } from './buildTelemetry'
 import { resolveCapabilities } from './capabilities'
@@ -86,6 +90,7 @@ import { createCustomParamsFetch, selectCustomBodyParameters } from './customPar
 import type { RequestFeature } from './feature'
 import { hasAnchorRow } from './features/contextBuild'
 import { INTERNAL_FEATURES } from './features/internalFeatures'
+import { providerErrorBoundaryPlugin } from './features/providerErrorBoundary'
 import { type NativeFileSupport, resolveNativeFileSupport } from './nativeFileSupport'
 import type { RequestScope, SdkConfig } from './scope'
 
@@ -144,7 +149,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     provider,
     model,
     resolvedEndpoint,
-    request.apiKeyOverride
+    request.apiKeyOverride,
+    request.utilityTask
   )
   const replayRouteId = getReplayRouteId(provider.id, resolvedEndpoint.endpointType, sdkConfig)
   applyHttpTrace(sdkConfig.providerSettings, {
@@ -241,7 +247,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const invocationModel = reasoningProfile.support
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
-  const customParameters = extractAiSdkStandardParams(assistant ? getCustomParameters(assistant) : {})
+  const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
     request.callOverrides?.maxOutputTokens,
@@ -404,7 +410,12 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     endpointType,
     credentialReceipt,
     tools,
-    plugins: contributions.modelAdapters,
+    // The innermost adapter classifies failures before recovery or retry can observe them.
+    plugins: [
+      ...contributions.modelAdapters,
+      ...(endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ? [observeChatBudgetPlugin] : []),
+      providerErrorBoundaryPlugin
+    ],
     system,
     options,
     hookParts,
@@ -694,59 +705,58 @@ function buildAgentOptions(
       reasoning
     }
   )
-  let standardParams: Partial<Record<string, unknown>> = {}
+  const {
+    temperature = assistant && getTemperature(assistant.settings, model, reasoning),
+    topP = assistant && getTopP(assistant.settings, model, reasoning),
+    ...customRest
+  } = customParameters.standardParams
+  let standardParams: Partial<Record<string, unknown>> = {
+    ...customRest,
+    ...(temperature !== undefined && { temperature }),
+    ...(topP !== undefined && { topP })
+  }
   let bodyParams: Record<string, unknown> = {}
-  if (assistant) {
-    const {
-      temperature = getTemperature(assistant.settings, model, reasoning),
-      topP = getTopP(assistant.settings, model, reasoning),
-      ...customRest
-    } = customParameters.standardParams
-    standardParams = {
-      ...customRest,
-      ...(temperature !== undefined && { temperature }),
-      ...(topP !== undefined && { topP })
+  let { providerParams } = customParameters
+  if (Object.keys(providerParams).length > 0) {
+    bodyParams = selectCustomBodyParameters(providerParams, providerOptions, provider.id)
+    if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+      delete bodyParams.store
     }
-
-    let { providerParams } = customParameters
-    if (Object.keys(providerParams).length > 0) {
-      bodyParams = selectCustomBodyParameters(providerParams, providerOptions, provider.id)
-      const customChoice = bodyParams.tool_choice
-      if (
-        endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
-        (customChoice === 'auto' || customChoice === 'none' || customChoice === 'any' || customChoice === 'required')
-      ) {
-        delete bodyParams.tool_choice
-        providerParams = { ...providerParams }
-        delete providerParams.tool_choice
-        const type = customChoice === 'any' ? 'required' : customChoice
-        contributions.modelAdapters.push(
-          definePlugin({
-            name: 'anthropic-custom-tool-choice',
-            enforce: 'post',
-            configureContext: (context) => {
-              context.middlewares ??= []
-              context.middlewares.push({
-                specificationVersion: 'v3',
-                transformParams: async ({ params }) =>
-                  params.tools?.length && params.toolChoice === undefined ? { ...params, toolChoice: { type } } : params
-              })
-            }
-          })
-        )
-      }
-      providerOptions = mergeCustomProviderParameters(
-        providerOptions,
-        providerParams,
-        provider.id,
-        sdkConfig.providerId === 'google-vertex-maas' ? 'openai-compatible' : aiSdkProviderId
+    const customChoice = bodyParams.tool_choice
+    if (
+      endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+      (customChoice === 'auto' || customChoice === 'none' || customChoice === 'any' || customChoice === 'required')
+    ) {
+      delete bodyParams.tool_choice
+      providerParams = { ...providerParams }
+      delete providerParams.tool_choice
+      const type = customChoice === 'any' ? 'required' : customChoice
+      contributions.modelAdapters.push(
+        definePlugin({
+          name: 'anthropic-custom-tool-choice',
+          enforce: 'post',
+          configureContext: (context) => {
+            context.middlewares ??= []
+            context.middlewares.push({
+              specificationVersion: 'v3',
+              transformParams: async ({ params }) =>
+                params.tools?.length && params.toolChoice === undefined ? { ...params, toolChoice: { type } } : params
+            })
+          }
+        })
       )
-      if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && typeof bodyParams.reasoning_effort === 'string') {
-        const { reasoning_effort, ...remainingBodyParams } = bodyParams
-        bodyParams = remainingBodyParams
-        const key = sdkConfig.providerOptionsKey
-        providerOptions[key] = { ...providerOptions[key], reasoningEffort: reasoning_effort }
-      }
+    }
+    providerOptions = mergeCustomProviderParameters(
+      providerOptions,
+      providerParams,
+      provider.id,
+      sdkConfig.providerId === 'google-vertex-maas' ? 'openai-compatible' : aiSdkProviderId
+    )
+    if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && typeof bodyParams.reasoning_effort === 'string') {
+      const { reasoning_effort, ...remainingBodyParams } = bodyParams
+      bodyParams = remainingBodyParams
+      const key = sdkConfig.providerOptionsKey
+      providerOptions[key] = { ...providerOptions[key], reasoningEffort: reasoning_effort }
     }
   }
 
@@ -805,14 +815,22 @@ function buildAgentOptions(
     { standardParams, providerOptions: effectiveProviderOptions, bodyParams },
     model
   )
+  const chatCompletions = endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  // The SDK adapter owns stream_options so raw parameters cannot restore it after repair.
+  const customBodyParams = chatCompletions ? omit(sanitized.bodyParams, ['stream_options']) : sanitized.bodyParams
   // Capture only filtered body parameters; a fetch closure cannot be sanitized later.
-  if (Object.keys(sanitized.bodyParams).length > 0) {
+  if (chatCompletions || Object.keys(customBodyParams).length > 0) {
     sdkConfig.providerSettings.fetch = createCustomParamsFetch(
       sdkConfig.providerSettings.fetch ?? globalThis.fetch,
-      sanitized.bodyParams
+      customBodyParams,
+      chatCompletions
     )
   }
-  const hasProviderOptions = Object.values(sanitized.providerOptions).some((ns) => Object.keys(ns ?? {}).length > 0)
+  const finalProviderOptions =
+    chatCompletions && !resolveEndpointDialect(provider, endpointType).streamOptions
+      ? withoutChatStreamUsage(sanitized.providerOptions)
+      : sanitized.providerOptions
+  const hasProviderOptions = Object.values(finalProviderOptions).some((ns) => Object.keys(ns ?? {}).length > 0)
 
   const { headers: callerHeaders, maxRetries } = request.requestOptions ?? {}
   // A provider that keys on the conversation declared the header; the caller's own headers win.
@@ -832,7 +850,7 @@ function buildAgentOptions(
     ...(callOverrides?.toolChoice && { toolChoice: callOverrides.toolChoice }),
     ...(callOverrides?.activeTools && { activeTools: callOverrides.activeTools }),
     ...(callOverrides?.output && { output: callOverrides.output }),
-    ...(hasProviderOptions && { providerOptions: sanitized.providerOptions }),
+    ...(hasProviderOptions && { providerOptions: finalProviderOptions }),
     ...(telemetry && { telemetry }),
     ...sanitized.standardParams,
     context: requestContext,
@@ -844,6 +862,8 @@ function buildAgentOptions(
             providerSettings: sdkConfig.providerSettings,
             modelId: sdkConfig.modelId,
             headers,
+            signal: scope.signal,
+            retryInvalidOutput: maxRetries !== 0,
             getUsagePlugins: getRepairUsagePlugins
           })
   }

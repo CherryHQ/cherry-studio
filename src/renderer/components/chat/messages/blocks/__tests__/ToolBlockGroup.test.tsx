@@ -150,6 +150,25 @@ describe('ToolBlockGroup', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
   })
 
+  it.each([
+    { toolName: 'ACP: run_command', args: { localAcpTool: { title: 'Run workspace check' } } },
+    { toolName: 'ACP: Run workspace check', args: undefined }
+  ])('uses the native ACP operation title with $toolName', ({ toolName, args }) => {
+    const item = {
+      ...readDoneItem,
+      toolResponse: {
+        ...readDoneItem.toolResponse,
+        tool: { ...readDoneItem.toolResponse.tool, name: toolName },
+        arguments: args
+      }
+    } as ToolRenderItem
+    render(<ToolBlockGroup items={[item]} />)
+
+    const trigger = screen.getByRole('button', { name: 'Run workspace check' })
+    fireEvent.click(trigger)
+    expect(screen.getByTestId('mock-message-tools')).toHaveTextContent(toolName)
+  })
+
   it('puts a call’s stated intent above its row and in the group title', () => {
     const intentItem = {
       ...readDoneItem,

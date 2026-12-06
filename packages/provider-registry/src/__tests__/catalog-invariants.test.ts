@@ -72,6 +72,13 @@ describe('catalog invariants (data/*.json)', () => {
   const ids = models.map((m) => m.id)
   const baseIds = new Set(ids)
 
+  it.each(['generate', 'edit'])('defaults the Seedream 5.5 watermark switch off in %s mode', (mode) => {
+    const model = models.find(({ id }) => id === 'doubao-seedream-5-5')
+    expect(model?.imageGeneration?.modes).toMatchObject({
+      [mode]: { supports: { addWatermark: { type: 'switch', default: false } } }
+    })
+  })
+
   it.each(['openai-image-generation', 'openai-image-edit'] as const)(
     'ships the New API adapter for %s without a secondary host',
     (endpointType) => {

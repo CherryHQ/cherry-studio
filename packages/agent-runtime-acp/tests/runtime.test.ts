@@ -5,13 +5,23 @@ import {
   type SessionUpdate,
   type RequestPermissionResponse
 } from '@agentclientprotocol/sdk'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
-import { runtimeId, type ObservationPayload, type ThreadSnapshot } from '@cherrystudio/agent-runtime'
+import {
+  runtimeId,
+  RuntimeMessageStream,
+  type InputDraft,
+  type ObservationPayload,
+  type ThreadSnapshot
+} from '@cherrystudio/agent-runtime'
 
+import { AcpSessionControls } from '../src/configuration'
 import { Projection } from '../src/projection'
 import type { AcpObservationFrame, AcpThreadHandle } from '../src/v1'
 import { configuration, confirmed, deferred, fixture, input } from './fixture'
+
+expectTypeOf<InputDraft & { whenBusy: 'steer' }>().not.toExtend<Parameters<AcpThreadHandle['input']['submit']>[0]>()
+expectTypeOf<keyof AcpThreadHandle['input']>().toEqualTypeOf<'submit'>()
 
 const fixtures: ReturnType<typeof fixture>[] = []
 const setup: typeof fixture = (...args) => {
@@ -184,7 +194,7 @@ describe('input, permission and cancellation', () => {
     })
     const a = confirmed(await runtime.create(configuration))
     const b = confirmed(await runtime.create(configuration))
-    await Promise.all([a.input!.submit(input()), b.input!.submit(input())])
+    await Promise.all([a.input.submit(input()), b.input.submit(input())])
     await Promise.all([finished(a, 'hello'), finished(b, 'hello')])
     const left = (await collect(a)).events[0] as ThreadSnapshot
     const right = (await collect(b)).events[0] as ThreadSnapshot
@@ -232,18 +242,19 @@ describe('input, permission and cancellation', () => {
       }
     })
     const handle = confirmed(await runtime.create(configuration))
-    expect(await handle.input!.submit({ ...input(), whenBusy: 'follow-up' })).toMatchObject({ status: 'unsupported' })
-    const [first, second] = await Promise.all([handle.input!.submit(input()), handle.input!.submit(input('busy'))])
+    expect(handle.input).not.toHaveProperty('followUp')
+    expect(handle.input).not.toHaveProperty('steer')
+    const [first, second] = await Promise.all([handle.input.submit(input()), handle.input.submit(input('busy'))])
     expect(first).toEqual({ status: 'acknowledged', inputId: 'hello', facts: ['dispatch-started'] })
     expect(second).toMatchObject({ status: 'rejected', error: { code: 'busy' } })
-    expect(await handle.input!.submit(input())).toMatchObject({
+    expect(await handle.input.submit(input())).toMatchObject({
       status: 'rejected',
       error: { code: 'duplicate-input' }
     })
     end.resolve()
     await finished(handle, 'hello')
     expect(prompts).toBe(1)
-    expect(await handle.input!.submit(input())).toMatchObject({ status: 'rejected' })
+    expect(await handle.input.submit(input())).toMatchObject({ status: 'rejected' })
   })
 
   it.each([
@@ -255,7 +266,7 @@ describe('input, permission and cancellation', () => {
   ] as const)('preserves native %s as %s', async (stopReason, outcome) => {
     const { runtime } = setup({ 'session/prompt': () => ({ stopReason, _meta: { evidence: true } }) })
     const handle = confirmed(await runtime.create(configuration))
-    await handle.input!.submit(input())
+    await handle.input.submit(input())
     await finished(handle, 'hello')
     const { events } = await collect(handle)
     expect(events[0]).toMatchObject({ inputs: [{ outcome, facts: ['dispatch-started'] }] })
@@ -269,18 +280,18 @@ describe('input, permission and cancellation', () => {
     async (response) => {
       const { runtime } = setup({ 'session/prompt': () => JSON.parse(JSON.stringify(response)) })
       const handle = confirmed(await runtime.create(configuration))
-      const { events } = await collect(handle)
-      expect(await handle.input!.submit(input())).toMatchObject({ status: 'acknowledged' })
+      const { events, observer } = await collect(handle)
+      expect(await handle.input.submit(input())).toMatchObject({ status: 'acknowledged' })
       await expect.poll(() => events.some((event) => event.type === 'gap')).toBe(true)
-      const snapshot = (await collect(handle)).events[0]
-      expect(snapshot).toMatchObject({
-        inputs: [{ inputId: 'hello', facts: ['dispatch-started'], error: { code: 'projection-failed' } }],
-        activity: { state: 'unknown' }
+      await observer.drain()
+      const failure = events.find((event) => event.type === 'input.changed' && event.input.error !== undefined)
+      expect(failure).toMatchObject({
+        input: { inputId: 'hello', facts: ['dispatch-started'], error: { code: 'projection-failed' } }
       })
-      if (snapshot.type !== 'snapshot') throw new Error('Expected snapshot')
-      expect(snapshot.inputs[0].outcome).toBeUndefined()
+      expect(failure).not.toHaveProperty('input.outcome')
+      expect(events).toContainEqual({ type: 'activity.changed', activity: { state: 'unknown' } })
       expect(handle.acp.state().turns).toEqual([])
-      expect(await handle.input!.submit(input('next'))).toMatchObject({ status: 'rejected' })
+      expect(await handle.input.submit(input('next'))).toMatchObject({ status: 'rejected' })
     }
   )
 
@@ -293,7 +304,7 @@ describe('input, permission and cancellation', () => {
       }
     })
     const handle = confirmed(await runtime.create(configuration))
-    await handle.input!.submit(input())
+    await handle.input.submit(input())
     await finished(handle, 'hello')
     expect((await collect(handle)).events[0]).toMatchObject({
       inputs: [{ outcome: 'failed', error: { message: 'Tool already ran' } }]
@@ -335,7 +346,7 @@ describe('input, permission and cancellation', () => {
       }
     )
     const handle = confirmed(await f.runtime.create(configuration))
-    await handle.input!.submit(input())
+    await handle.input.submit(input())
     await offered.promise
     expect(await handle.interrupt!()).toMatchObject({ status: 'confirmed' })
     expect(signal?.aborted).toBe(true)
@@ -365,7 +376,7 @@ describe('input, permission and cancellation', () => {
       { callbacks: optionId ? { permission: async () => ({ outcome: { outcome: 'selected', optionId } }) } : {} }
     )
     const handle = confirmed(await runtime.create(configuration))
-    await handle.input!.submit(input())
+    await handle.input.submit(input())
     expect(await answer.promise).toEqual(
       optionId === 'once' ? { outcome: { outcome: 'selected', optionId } } : { outcome: { outcome: 'cancelled' } }
     )
@@ -380,7 +391,7 @@ describe('input, permission and cancellation', () => {
       }
     })
     const handle = confirmed(await f.runtime.create(configuration))
-    await handle.input!.submit(input())
+    await handle.input.submit(input())
     expect(await handle.interrupt!()).toMatchObject({ status: 'confirmed' })
     expect((await collect(handle)).events[0]).toMatchObject({ inputs: [{ outcome: 'completed' }] })
   })
@@ -395,15 +406,18 @@ describe('input, permission and cancellation', () => {
       }
     })
     const handle = confirmed(await f.runtime.create(configuration))
-    const { events } = await collect(handle)
-    await handle.input!.submit(input())
+    const { events, observer } = await collect(handle)
+    await handle.input.submit(input())
     await seen.promise
     f.disconnect()
     await expect.poll(() => events.some((event) => event.type === 'gap' && event.reason === 'disconnected')).toBe(true)
-    const baseline = (await collect(handle)).events[0] as ThreadSnapshot
-    expect(baseline.inputs[0]).not.toHaveProperty('outcome')
-    expect(await handle.interrupt!()).toMatchObject({ status: 'unknown' })
-    expect(await handle.input!.submit(input('next'))).toMatchObject({ status: 'rejected' })
+    await observer.drain()
+    const failure = events.find((event) => event.type === 'input.changed' && event.input.error !== undefined)
+    expect(failure).toMatchObject({ input: { inputId: 'hello', facts: ['dispatch-started'] } })
+    expect(failure).not.toHaveProperty('input.outcome')
+    expect(events).toContainEqual({ type: 'activity.changed', activity: { state: 'unknown' } })
+    expect(await handle.interrupt!()).toMatchObject({ status: 'rejected', error: { code: 'access-closed' } })
+    expect(await handle.input.submit(input('next'))).toMatchObject({ status: 'rejected' })
   })
 })
 
@@ -412,6 +426,7 @@ describe('projection and observation', () => {
     const projection = new Projection(
       'session',
       { id: runtimeId('thread'), backendId: runtimeId('backend') },
+      new AcpSessionControls(),
       (error) => {
         throw error
       }
@@ -474,7 +489,7 @@ describe('projection and observation', () => {
       }
     })
     const handle = confirmed(await runtime.create(configuration))
-    await handle.input!.submit(input())
+    await handle.input.submit(input())
     await finished(handle, 'hello')
     expect((await collect(handle)).events[0]).toMatchObject({
       messages: [
@@ -531,7 +546,7 @@ describe('projection and observation', () => {
         frames.push(frame)
       })
     )
-    await handle.input!.submit(input())
+    await handle.input.submit(input())
     await finished(handle, 'hello')
     await observer.drain()
     const state = handle.acp.state()
@@ -561,7 +576,21 @@ describe('projection and observation', () => {
     const baseline = (await collect(handle)).events[0] as ThreadSnapshot
     expect(baseline.messages[0].parts).toMatchObject([{ type: 'reasoning', text: 'think' }])
     expect(baseline.messages[2].parts).toMatchObject([
-      { type: 'dynamic-tool', state: 'output-available', input: { path: '/a' }, output: 'done' }
+      {
+        type: 'dynamic-tool',
+        state: 'output-available',
+        input: { path: '/a' },
+        output: { rawOutput: 'done', content: [{ type: 'diff', path: '/a', oldText: '', newText: 'new' }] }
+      }
+    ])
+    expect(baseline.messages[3].parts).toEqual([
+      {
+        type: 'source-url',
+        sourceId: 'file:///private',
+        url: 'file:///private',
+        title: 'reference',
+        providerMetadata: { acp: { name: 'reference' } }
+      }
     ])
   })
 
@@ -588,7 +617,7 @@ describe('projection and observation', () => {
         if (slow.length === 1) await release.promise
       })
     )
-    await a.input!.submit(input())
+    await a.input.submit(input())
     await a.release()
     await end.promise
     await finished(b, 'hello')
@@ -597,7 +626,7 @@ describe('projection and observation', () => {
     expect(slow.some((event) => event.type === 'gap' && event.reason === 'overflow')).toBe(true)
     const baseline = (await collect(b)).events[0] as ThreadSnapshot
     expect(baseline.messages[0].parts).toMatchObject([{ text: '.'.repeat(120) }])
-    expect(await a.input!.submit(input('after-release'))).toMatchObject({ status: 'rejected' })
+    expect(await a.input.submit(input('after-release'))).toMatchObject({ status: 'rejected' })
   })
 
   it.each(['response', 'notification'] as const)(
@@ -674,6 +703,48 @@ describe('projection and observation', () => {
     }
   )
 
+  it('serializes model writes across accesses and preserves a newer native configuration', async () => {
+    const requested = deferred<void>()
+    const respond = deferred<void>()
+    const options = (currentValue: string): SessionConfigOption[] => [
+      {
+        id: 'native-model',
+        name: 'Model',
+        type: 'select',
+        category: 'model',
+        currentValue,
+        options: ['small', 'large', 'native-override'].map((value) => ({ value, name: value }))
+      }
+    ]
+    const { runtime, peer } = setup({
+      'session/new': () => ({ sessionId: 'config', configOptions: options('small') }),
+      'session/set_config_option': async () => {
+        requested.resolve()
+        await respond.promise
+        return { configOptions: options('large') }
+      }
+    })
+    const handle = confirmed(await runtime.create(configuration))
+    const second = confirmed(await runtime.open(handle.thread))
+    const selection = handle.acp.selectModel('large')
+    try {
+      await requested.promise
+      expect(await second.acp.selectModel('native-override')).toMatchObject({
+        status: 'rejected',
+        error: { code: 'control-busy' }
+      })
+      await peer.client.notify(methods.client.session.update, {
+        sessionId: handle.thread.id,
+        update: { sessionUpdate: 'config_option_update', configOptions: options('native-override') }
+      })
+      await expect.poll(() => second.acp.model.activeModel?.id).toBe('native-override')
+    } finally {
+      respond.resolve()
+    }
+    expect(await selection).toMatchObject({ status: 'rejected', error: { code: 'model-unconfirmed' } })
+    expect(handle.acp.model.activeModel?.id).toBe('native-override')
+  })
+
   it('reads context passively only with native model and capacity evidence', async () => {
     let prompts = 0
     const { runtime, peer } = setup({
@@ -713,5 +784,376 @@ describe('projection and observation', () => {
     expect(prompts).toBe(0)
     expect(handle).not.toHaveProperty('subagents')
     expect(await handle.acp.setMode('unsupported')).toMatchObject({ status: 'unsupported' })
+  })
+
+  it('merges tool_call_update non-destructively, avoids duplicate tool-input-available chunks, and projects resources', async () => {
+    const appendSpy = vi.spyOn(RuntimeMessageStream.prototype, 'append')
+    try {
+      const { runtime } = setup({
+        'session/prompt': async ({ client, params }) => {
+          const emit = (update: SessionUpdate) =>
+            client.notify(methods.client.session.update, { sessionId: params.sessionId, update })
+          await emit({
+            sessionUpdate: 'tool_call',
+            toolCallId: 't1',
+            title: 'Edit file',
+            name: 'edit_file',
+            kind: 'edit',
+            status: 'pending',
+            rawInput: { path: '/a' },
+            locations: [{ path: '/a', line: 1 }],
+            content: [{ type: 'diff', path: '/a', oldText: 'old', newText: 'new' }]
+          })
+          // Status-only update with explicit nulls must not erase prior fields or repeat tool-input-available.
+          await emit({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 't1',
+            status: 'in_progress',
+            title: null,
+            name: null,
+            kind: null,
+            rawInput: null,
+            locations: null,
+            content: null
+          })
+          // Updating rawInput/name must emit an updated tool-input-available chunk.
+          await emit({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 't1',
+            name: 'apply_edit',
+            rawInput: { path: '/b' }
+          })
+          await emit({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 't1',
+            status: 'completed',
+            rawOutput: 'ok'
+          })
+          // Post-completion metadata/location update must not re-emit tool-input-available or tool-output-available.
+          await emit({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 't1',
+            locations: [{ path: '/b', line: 2 }]
+          })
+          await emit({
+            sessionUpdate: 'agent_message_chunk',
+            messageId: 'res-msg',
+            content: {
+              type: 'resource',
+              resource: { uri: 'file:///docs/note.txt', mimeType: 'text/markdown', text: '# Hello' }
+            }
+          })
+          await emit({
+            sessionUpdate: 'agent_message_chunk',
+            messageId: 'res-msg',
+            content: {
+              type: 'resource',
+              resource: { uri: 'file:///docs/blob.bin', mimeType: 'application/octet-stream', blob: 'AQID' }
+            }
+          })
+          await emit({
+            sessionUpdate: 'agent_message_chunk',
+            messageId: 'res-msg',
+            content: {
+              type: 'resource_link',
+              uri: 'https://example.com/spec',
+              name: 'spec',
+              title: 'ACP Spec',
+              description: 'ACP specification',
+              mimeType: 'text/html'
+            }
+          })
+          return { stopReason: 'end_turn' }
+        }
+      })
+      const handle = confirmed(await runtime.create(configuration))
+      await handle.input.submit(input())
+      await finished(handle, 'hello')
+
+      const state = handle.acp.state()
+      expect(state.tools).toMatchObject([
+        {
+          toolCallId: 't1',
+          title: 'Edit file',
+          name: 'apply_edit',
+          kind: 'edit',
+          status: 'completed',
+          rawInput: { path: '/b' },
+          locations: [{ path: '/b', line: 2 }],
+          content: [{ type: 'diff', path: '/a', oldText: 'old', newText: 'new' }],
+          rawOutput: 'ok'
+        }
+      ])
+
+      const toolChunkBatches = appendSpy.mock.calls.map(([chunks]) => chunks.map((chunk) => chunk.type))
+      expect(toolChunkBatches).toEqual([
+        ['tool-input-available'],
+        ['tool-input-available'],
+        ['tool-output-available'],
+        []
+      ])
+
+      const baseline = (await collect(handle)).events[0] as ThreadSnapshot
+      expect(baseline.messages[0].parts).toEqual([
+        {
+          type: 'dynamic-tool',
+          toolCallId: 't1',
+          toolName: 'apply_edit',
+          state: 'output-available',
+          input: { path: '/b' },
+          output: {
+            rawOutput: 'ok',
+            content: [{ type: 'diff', path: '/a', oldText: 'old', newText: 'new' }]
+          }
+        }
+      ])
+      expect(baseline.messages[1].parts).toEqual([
+        {
+          type: 'file',
+          mediaType: 'text/markdown',
+          filename: 'note.txt',
+          url: `data:text/markdown;base64,${Buffer.from('# Hello', 'utf8').toString('base64')}`,
+          providerMetadata: { acp: { uri: 'file:///docs/note.txt' } }
+        },
+        {
+          type: 'file',
+          mediaType: 'application/octet-stream',
+          filename: 'blob.bin',
+          url: 'data:application/octet-stream;base64,AQID',
+          providerMetadata: { acp: { uri: 'file:///docs/blob.bin' } }
+        },
+        {
+          type: 'source-url',
+          sourceId: 'https://example.com/spec',
+          url: 'https://example.com/spec',
+          title: 'ACP Spec',
+          providerMetadata: {
+            acp: {
+              name: 'spec',
+              description: 'ACP specification',
+              mimeType: 'text/html'
+            }
+          }
+        }
+      ])
+    } finally {
+      appendSpy.mockRestore()
+    }
+  })
+
+  it('negotiates logout against agentCapabilities.auth.logout', async () => {
+    let logoutCalls = 0
+    const unadvertised = setup({
+      initialize: () => ({ protocolVersion: 1, agentCapabilities: {}, authMethods: [] }),
+      logout: () => {
+        logoutCalls++
+        return {}
+      }
+    })
+    expect(await unadvertised.runtime.logout()).toMatchObject({ status: 'unsupported' })
+    expect(logoutCalls).toBe(0)
+
+    const advertised = setup({
+      initialize: () => ({ protocolVersion: 1, agentCapabilities: { auth: { logout: {} } }, authMethods: [] }),
+      logout: () => {
+        logoutCalls++
+        return {}
+      }
+    })
+    expect(await advertised.runtime.logout()).toMatchObject({ status: 'confirmed' })
+    expect(logoutCalls).toBe(1)
+  })
+
+  it('supports session-scoped URL elicitation and elicitation/complete notifications when callbacks are wired', async () => {
+    let initCapabilities: unknown
+    const completed: string[] = []
+    const f = setup(
+      {
+        initialize: ({ params }) => {
+          initCapabilities = params.clientCapabilities
+          return { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+        }
+      },
+      {
+        callbacks: {
+          urlElicitation: async (params, context) => {
+            expect(context.thread.id).toBe('session-1')
+            expect(params.url).toBe('https://example.com/login')
+            return { action: 'accept' }
+          },
+          elicitationComplete: ({ elicitationId }) => {
+            completed.push(elicitationId)
+          }
+        }
+      }
+    )
+    const handle = confirmed(await f.runtime.create(configuration))
+    expect(initCapabilities).toMatchObject({ elicitation: { url: {} } })
+    expect(
+      await f.peer.client.request(methods.client.elicitation.create, {
+        mode: 'url',
+        sessionId: handle.thread.id,
+        elicitationId: 'elicit-1',
+        url: 'https://example.com/login',
+        message: 'Open browser to sign in'
+      })
+    ).toEqual({ action: 'accept' })
+    await expect(
+      f.peer.client.request(methods.client.elicitation.create, {
+        mode: 'url',
+        sessionId: 'foreign-session',
+        elicitationId: 'elicit-2',
+        url: 'https://example.com/login',
+        message: 'Foreign'
+      })
+    ).rejects.toMatchObject({ code: -32002 })
+    await f.peer.client.notify(methods.client.elicitation.complete, { elicitationId: 'elicit-1' })
+    await expect.poll(() => completed).toEqual(['elicit-1'])
+  })
+
+  it('retains accumulated compaction_summary_chunk metadata alongside compaction_update', async () => {
+    const f = setup({
+      'session/prompt': async ({ client, params }) => {
+        const emit = (update: SessionUpdate) =>
+          client.notify(methods.client.session.update, { sessionId: params.sessionId, update })
+        await emit({ sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'in_progress' })
+        await emit({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'c1',
+          content: { type: 'text', text: 'First ' }
+        })
+        await emit({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'c1',
+          content: { type: 'text', text: 'Second' }
+        })
+        await emit({ sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'completed' })
+        return { stopReason: 'end_turn' }
+      }
+    })
+    const handle = confirmed(await f.runtime.create(configuration))
+    await handle.input.submit(input())
+    await finished(handle, 'hello')
+
+    expect(handle.acp.state().metadata).toEqual([
+      { sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'completed' },
+      {
+        sessionUpdate: 'compaction_summary_chunk',
+        compactionId: 'c1',
+        content: { type: 'text', text: 'First Second' }
+      }
+    ])
+  })
+})
+
+describe('session lifecycle negotiation (systemPrompt, additionalDirectories)', () => {
+  it('validates and forwards systemPrompt and additionalDirectories on create and open', async () => {
+    const appendOnly = setup({
+      initialize: () => ({
+        protocolVersion: 1,
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { systemPrompt: {} }
+        },
+        authMethods: []
+      })
+    })
+    expect(
+      await appendOnly.runtime.create({
+        ...configuration,
+        systemPrompt: { mode: 'override', content: [{ type: 'text', text: 'Replace' }] }
+      })
+    ).toMatchObject({ status: 'rejected', error: { message: 'Agent does not support override system prompt mode' } })
+    expect(
+      await appendOnly.runtime.create({
+        ...configuration,
+        systemPrompt: { mode: 'append', content: [] }
+      })
+    ).toMatchObject({ status: 'rejected', error: { message: 'System prompt content cannot be empty' } })
+    expect(
+      await appendOnly.runtime.create({
+        ...configuration,
+        additionalDirectories: ['/fixture/extra']
+      })
+    ).toMatchObject({ status: 'rejected', error: { message: 'Agent does not support additional directories' } })
+
+    const noPrompt = setup(
+      {
+        initialize: () => ({
+          protocolVersion: 1,
+          agentCapabilities: { loadSession: true, sessionCapabilities: {} },
+          authMethods: []
+        })
+      },
+      {
+        loadConfiguration: async () => ({
+          ...configuration,
+          systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Append' }] }
+        })
+      }
+    )
+    expect(
+      await noPrompt.runtime.open({ backendId: runtimeId<'backend'>('fixture'), id: runtimeId<'thread'>('saved') })
+    ).toMatchObject({ status: 'rejected', error: { message: 'Agent does not support system prompt' } })
+
+    const createdParams: unknown[] = []
+    const loadedParams: unknown[] = []
+    const full = setup(
+      {
+        initialize: () => ({
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            sessionCapabilities: {
+              additionalDirectories: {},
+              systemPrompt: { mode: { override: {} } }
+            }
+          },
+          authMethods: []
+        }),
+        'session/new': ({ params }) => {
+          createdParams.push(params)
+          return { sessionId: 'new-session' }
+        },
+        'session/load': ({ params }) => {
+          loadedParams.push(params)
+          return {}
+        }
+      },
+      {
+        loadConfiguration: async () => ({
+          ...configuration,
+          additionalDirectories: ['/fixture/shared'],
+          systemPrompt: { mode: 'override', content: [{ type: 'text', text: 'Override prompt' }] }
+        })
+      }
+    )
+    const created = confirmed(
+      await full.runtime.create({
+        ...configuration,
+        additionalDirectories: ['/fixture/extra'],
+        systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Append prompt' }] }
+      })
+    )
+    expect(created.thread.id).toBe('new-session')
+    expect(createdParams).toEqual([
+      {
+        cwd: '/fixture/workspace',
+        mcpServers: [],
+        additionalDirectories: ['/fixture/extra'],
+        systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Append prompt' }] }
+      }
+    ])
+
+    await full.runtime.open({ backendId: runtimeId<'backend'>('fixture'), id: runtimeId<'thread'>('existing') })
+    expect(loadedParams).toEqual([
+      {
+        sessionId: 'existing',
+        cwd: '/fixture/workspace',
+        mcpServers: [],
+        additionalDirectories: ['/fixture/shared'],
+        systemPrompt: { mode: 'override', content: [{ type: 'text', text: 'Override prompt' }] }
+      }
+    ])
   })
 })

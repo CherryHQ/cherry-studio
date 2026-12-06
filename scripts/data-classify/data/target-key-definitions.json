@@ -6,6 +6,13 @@
   },
   "definitions": [
     {
+      "targetKey": "feature.api_gateway.lan_http_enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Allow API-key authenticated model requests from the local network"
+    },
+    {
       "targetKey": "agent.input.suggestions.enabled",
       "type": "boolean",
       "defaultValue": true,
@@ -300,11 +307,25 @@
       "description": "Web search compression method (from complex migration; default cutoff caps raw source content per finding #7 — new installs only, migrated profiles keep their explicit value)"
     },
     {
+      "targetKey": "feature.code_cli.agent_order",
+      "type": "string[]",
+      "defaultValue": [],
+      "status": "classified",
+      "description": "Agent directory order shared by Code Mate and settings; installation and enabled groups take precedence"
+    },
+    {
       "targetKey": "feature.code_cli.configs",
       "type": "PreferenceTypes.CodeCliConfigs",
       "defaultValue": "VALUE: {}",
       "status": "classified",
       "description": "Fresh v2 key (no migration): per-tool CLI configs with per-provider modelId, config blob, and sortIndex. v1 codeTools is throwaway."
+    },
+    {
+      "targetKey": "feature.code_cli.workspace",
+      "type": "PreferenceTypes.CodeCliWorkspace",
+      "defaultValue": "VALUE: {}",
+      "status": "classified",
+      "description": "Last working directory and removable recent directories shared by all Agent terminal launchers"
     },
     {
       "targetKey": "chat.input.toolbar.pinned_tools",
@@ -1279,6 +1300,27 @@
       "description": "Reasoning effort for the translate model; 'none' reproduces the hardcoded behaviour that predates this setting (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "feature.remote_access.relay_enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Enable outbound Relay connections independently of the LAN listener."
+    },
+    {
+      "targetKey": "feature.remote_access.relay_origin",
+      "type": "string",
+      "defaultValue": "",
+      "status": "classified",
+      "description": "Explicit HTTPS origin of the Relay service; contains no credentials."
+    },
+    {
+      "targetKey": "feature.remote_access.relay_mode",
+      "type": "PreferenceTypes.RemoteRelayMode",
+      "defaultValue": "auto",
+      "status": "classified",
+      "description": "Official or self-hosted Relay. Auto preserves an existing custom origin and otherwise uses Official."
+    },
+    {
       "targetKey": "feature.remote_access.advertised_endpoint",
       "type": "PreferenceTypes.AdvertisedRemoteEndpoint",
       "defaultValue": "VALUE: null",
@@ -1604,6 +1646,20 @@
       },
       "status": "classified",
       "description": "Independent conversation list sorting"
+    },
+    {
+      "targetKey": "chat.narrow_mode.resizable",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Allow dragging conversation edges to resize centered column width when wide layout mode is off"
+    },
+    {
+      "targetKey": "chat.input.context_usage_format",
+      "type": "PreferenceTypes.ContextUsageDisplayFormat",
+      "defaultValue": "compact",
+      "status": "classified",
+      "description": "Display format for token counts in composer context usage indicator"
     }
   ]
 }

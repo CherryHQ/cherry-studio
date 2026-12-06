@@ -1,92 +1,118 @@
 // @vitest-environment node
-import { fauxToolCall } from '@earendil-works/pi-ai'
-import { defineTool } from '@earendil-works/pi-coding-agent'
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai'
+import { createRegistry, defineExtension, defineTool, MemoryStorage } from '@earendil-works/pi-durable'
 import { obj } from '@earendil-works/pi-schema'
 import { expect, it, onTestFinished } from 'vitest'
 
-import { runtimeId } from '@cherrystudio/agent-runtime'
+import { isLivePartInput, runtimeId, ThreadFeed, type RuntimeMessage } from '@cherrystudio/agent-runtime'
+import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
 
-import { convertMcpResult } from '../../../../../../../../node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/tools.js'
-import { PiProjection } from '../../../../../../../../packages/agent-runtime-pi/src/runtimeProjection'
-import {
-  assistantReply,
-  createTestSession,
-  scriptedModel
-} from '../../../../../../../../packages/agent-runtime-pi/tests/sessionSupport'
 import { buildToolResponseFromPart, PI_AGENT_TRANSPORT } from '../../toolResponse'
 import { getAutomationCell, parseAutomationReplOutput } from '../automationRepl'
 
 it.each([false, true])(
-  'retains the REPL cell through Pi conversion, live projection and restored history (error=%s)',
+  'retains the REPL cell through Pi Durable execution, live projection and restored archive (error=%s)',
   async (isError) => {
     const cell = '12345678-1234-4234-8234-123456789abc'
-    const result = {
-      content: [
-        { type: 'text' as const, text: isError ? 'Script failed' : 'Script completed' },
-        {
-          type: 'text' as const,
-          text: `REPL_CONTEXT ${JSON.stringify({ cell })}`,
-          annotations: { audience: ['assistant' as const] }
-        }
-      ],
-      structuredContent: { replContext: { cell } },
-      isError
-    }
-    const converted = await convertMcpResult('automation', 'js', result)
-    const { model } = scriptedModel([
-      assistantReply([fauxToolCall('mcp__automation__js', {}, { id: 'call' })], 'toolUse'),
-      assistantReply('Done')
+    const storage = new MemoryStorage()
+    const faux = fauxProvider({ tokensPerSecond: 1000 })
+    const models = createModels()
+    models.setProvider(faux.provider)
+    const registry = createRegistry()
+    registry.install(
+      defineExtension({
+        name: 'automation',
+        tools: [
+          defineTool({
+            name: 'mcp__automation__js',
+            description: 'Execute',
+            parameters: obj({}),
+            async execute() {
+              return {
+                output: [
+                  { type: 'text' as const, text: isError ? 'Script failed' : 'Script completed' },
+                  { type: 'text' as const, text: `REPL_CONTEXT ${JSON.stringify({ cell })}` }
+                ],
+                isError,
+                details: { replContext: { cell } }
+              }
+            }
+          })
+        ]
+      })
+    )
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall('mcp__automation__js', {}, { id: 'call' }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('Done')
     ])
-    const { session } = await createTestSession({
-      stream: model,
-      tools: [
-        defineTool({
-          name: 'mcp__automation__js',
-          label: 'JS',
-          description: 'Execute',
-          parameters: obj({}),
-          execute: async () => converted
-        })
-      ]
-    })
-    const thread = { backendId: runtimeId<'backend'>('pi'), id: runtimeId<'thread'>('transport') }
-    const errors: unknown[] = []
-    const live = new PiProjection(thread, session, (error) => errors.push(error), false)
-    onTestFinished(() => live.close())
-    const check = (projection: PiProjection) => {
-      const part = projection.feed.snapshot.messages
-        .flatMap((message) => message.parts)
-        .find((part) => part.type === 'dynamic-tool')
+
+    storage.close = async () => {}
+    const startRuntime = async () => {
+      const errors: unknown[] = []
+      const created = await createPiDurableRuntime({
+        backendId: runtimeId('pi-durable'),
+        openStorage: async () => storage,
+        harness: { models, registry, onReport: (error) => errors.push(error) },
+        onError: (error) => errors.push(error)
+      })
+      if (created.status !== 'confirmed') throw new Error(created.error.message)
+      return { runtime: created.value, errors }
+    }
+
+    const check = (messages: readonly RuntimeMessage[]) => {
+      const part = messages.flatMap((message) => message.parts).find((part) => part.type === 'dynamic-tool')
       expect(part).toBeDefined()
-      if (!part) throw new Error('Missing tool part')
-      if (part.type !== 'dynamic-tool') throw new Error('Missing tool result')
+      if (!part || part.type !== 'dynamic-tool') throw new Error('Missing tool part')
       const response = buildToolResponseFromPart({
         ...part,
         callProviderMetadata: { cherry: { transport: PI_AGENT_TRANSPORT } }
       })?.response
       expect(getAutomationCell(response)).toBe(cell)
-      expect(parseAutomationReplOutput(response)).toEqual({
-        text: isError ? 'Script failed' : 'Script completed',
+      expect(parseAutomationReplOutput(response)).toMatchObject({
+        text: expect.stringContaining(isError ? 'Script failed' : 'Script completed'),
         isError
       })
-      expect(response).toEqual(result)
-      expect(response).not.toHaveProperty('_meta')
-      expect(response).not.toHaveProperty('apps')
     }
-    await session.prompt('Run the cell')
-    await expect
-      .poll(() =>
-        live.feed.snapshot.messages
-          .flatMap((message) => message.parts)
-          .some(
-            (part) => part.type === 'dynamic-tool' && part.state === (isError ? 'output-error' : 'output-available')
-          )
-      )
-      .toBe(true)
-    check(live)
-    const restored = new PiProjection(thread, session, (error) => errors.push(error), false)
-    onTestFinished(() => restored.close())
-    check(restored)
-    expect(errors).toEqual([])
+
+    const first = await startRuntime()
+    const feed = new ThreadFeed(
+      { type: 'snapshot', messages: [], inputs: [], activity: { state: 'unknown' } },
+      (error) => {
+        throw error
+      }
+    )
+    const created = await first.runtime.create({
+      ownership: { kind: 'ownerless' },
+      agent: { model: { provider: 'faux', modelId: 'faux-1' } }
+    })
+    if (created.status !== 'confirmed') throw new Error(created.error.message)
+    const live = created.value
+    const observation = await live.observe((event) => {
+      if (isLivePartInput(event)) feed.publishPart(event)
+      else feed.publish(event)
+    })
+    if (observation.status !== 'confirmed') throw new Error(observation.error.message)
+
+    await live.input.submit!({ inputId: runtimeId<'input'>('run'), text: 'Run the cell' })
+    await first.runtime.settled()
+    await observation.value.drain()
+    check(feed.snapshot.messages)
+    expect(first.errors).toEqual([])
+    await observation.value.stop()
+    feed.close('shutdown')
+    await live.release()
+    await first.runtime.shutdown()
+
+    // MemoryStorage stays open across a second runtime when close is stubbed; reopen reads the committed archive.
+    const second = await startRuntime()
+    onTestFinished(async () => {
+      await second.runtime.shutdown()
+    })
+    const reopened = await second.runtime.open(live.thread)
+    if (reopened.status !== 'confirmed') throw new Error(reopened.error.message)
+    const archived = await reopened.value.archive()
+    if (archived.status !== 'confirmed') throw new Error(archived.error.message)
+    check(archived.value.messages)
+    expect(second.errors).toEqual([])
   }
 )

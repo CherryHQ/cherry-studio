@@ -77,10 +77,10 @@ describe('AiSdkToOpenAiSse', () => {
       const contentDeltas = events.filter((e) => typeof e.choices[0].delta.content === 'string')
       expect(contentDeltas.map((e) => e.choices[0].delta.content)).toEqual(['Hello', ' world'])
 
-      // Terminal chunk: finish_reason + usage.
+      // Usage is opt-in for streaming.
       const final = events.at(-1)!
       expect(final.choices[0].finish_reason).toBe('stop')
-      expect(final.usage).toBeDefined()
+      expect(final).not.toHaveProperty('usage')
     })
 
     it('does not emit a chunk for empty text deltas', async () => {
@@ -174,12 +174,15 @@ describe('AiSdkToOpenAiSse', () => {
 
   describe('Usage Tracking', () => {
     it('projects cached prompt tokens onto the terminal usage without adding them to totals', async () => {
-      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4' })
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4', includeUsage: true })
       const stream = createMockStream([
         createTextDelta('hi'),
         createFinish('stop', { inputTokens: 12, outputTokens: 7, cacheReadTokens: 9 })
       ])
       const events = await collectEvents(adapter.transform(stream))
+      expect(events.at(-2)).toMatchObject({ choices: [{ finish_reason: 'stop' }], usage: null })
+      expect(events.at(-1)?.choices).toEqual([])
+      expect(events.slice(0, -1).every((chunk) => chunk.usage === null)).toBe(true)
       expect(events.at(-1)!.usage).toEqual({
         prompt_tokens: 12,
         completion_tokens: 7,
@@ -189,7 +192,7 @@ describe('AiSdkToOpenAiSse', () => {
     })
 
     it('omits prompt token details when the provider does not report cache usage', async () => {
-      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4' })
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4', includeUsage: true })
       const events = await collectEvents(
         adapter.transform(createMockStream([createFinish('stop', { inputTokens: 12, outputTokens: 7 })]))
       )
@@ -198,7 +201,7 @@ describe('AiSdkToOpenAiSse', () => {
     })
 
     it('projects reasoning tokens onto the terminal usage alongside the reasoning-inclusive total', async () => {
-      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4' })
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4', includeUsage: true })
       const stream = createMockStream([
         createTextDelta('hi'),
         createFinish('stop', { inputTokens: 10, outputTokens: 20, reasoningTokens: 5 })
@@ -214,7 +217,7 @@ describe('AiSdkToOpenAiSse', () => {
     })
 
     it('omits completion token details when the provider does not report reasoning tokens', async () => {
-      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4' })
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4', includeUsage: true })
       const events = await collectEvents(
         adapter.transform(createMockStream([createFinish('stop', { inputTokens: 10, outputTokens: 20 })]))
       )
