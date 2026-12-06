@@ -3230,10 +3230,10 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Deep thought')
     })
 
-    it('drops thinking between steps whose calls state an intent, and keeps it otherwise', () => {
+    it('keeps thinking available in completed steps whose calls state an intent', () => {
       const withIntent = (id: string) => ({ ...toolPart(id), input: { path: `${id}.txt`, intent: `check ${id}` } })
       const reasoning = { type: 'reasoning', text: 'Weighing the next step', state: 'done' }
-      const config = { ...defaultMessageRenderConfig, expandToolSteps: true }
+      const config = { ...defaultMessageRenderConfig, expandToolSteps: false }
 
       const { unmount } = renderParts(
         [
@@ -3247,8 +3247,10 @@ describe('MessagePartsRenderer', () => {
         {},
         config
       )
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+      expandCollapsedChildToolGroups()
       expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
-      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+      expect(screen.getAllByTestId('mock-thinking-block')).toHaveLength(2)
       unmount()
 
       renderParts(
@@ -3257,10 +3259,12 @@ describe('MessagePartsRenderer', () => {
         {},
         config
       )
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+      expandCollapsedChildToolGroups()
       expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Weighing the next step')
     })
 
-    it('leaves intent-hidden reasoning history alone when thinking auto-collapse toggles', () => {
+    it('keeps manually folded intent history closed when thinking auto-collapse toggles', () => {
       const withIntent = (id: string) => ({ ...toolPart(id), input: { path: `${id}.txt`, intent: `check ${id}` } })
       const reasoning = { type: 'reasoning', text: 'Weighing the next step', state: 'done' }
       const parts = [
@@ -3278,8 +3282,7 @@ describe('MessagePartsRenderer', () => {
       })
 
       const { rerender } = render(renderPartsTree(parts, message, {}, config(true)))
-      // Reasoning is hidden behind intents, so the outer group shows only tool steps.
-      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+      expect(screen.getAllByTestId('mock-thinking-block')).toHaveLength(2)
       const historyTrigger = screen.getByTestId('completed-process-trigger')
       expect(historyTrigger).toHaveAttribute('aria-expanded', 'true')
 
