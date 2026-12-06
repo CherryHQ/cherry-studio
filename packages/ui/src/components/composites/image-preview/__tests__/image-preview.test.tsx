@@ -290,7 +290,9 @@ describe('ImagePreviewDialog', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it('zooms from the viewport and resets from the icon control', () => {
+  it.each(['Win32', 'Linux x86_64'])('zooms with a plain wheel on %s and resets from the icon control', (platform) => {
+    using platformSpy = vi.spyOn(navigator, 'platform', 'get')
+    platformSpy.mockReturnValue(platform)
     render(<ImagePreviewDialog open items={ITEMS} labels={LABELS} onOpenChange={vi.fn()} />)
 
     const viewport = screen.getByTestId('image-preview-viewport')
@@ -305,6 +307,49 @@ describe('ImagePreviewDialog', () => {
     expect(image).toHaveStyle({
       transform: 'translate3d(0px, 0px, 0) rotate(0deg) scale(1) scaleX(1) scaleY(1)'
     })
+  })
+
+  it('pans on macOS scroll and consumes cursor-anchored pinch events', () => {
+    using platformSpy = vi.spyOn(navigator, 'platform', 'get')
+    platformSpy.mockReturnValue('MacIntel')
+    using viewportRect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    viewportRect.mockReturnValue(new DOMRect(0, 0, 800, 600))
+
+    render(<ImagePreviewDialog open items={ITEMS} labels={LABELS} onOpenChange={vi.fn()} />)
+
+    const image = screen.getByAltText<HTMLImageElement>('One')
+    const viewport = screen.getByTestId('image-preview-viewport')
+    Object.defineProperties(image, {
+      naturalHeight: { value: 1200 },
+      naturalWidth: { value: 1600 }
+    })
+    fireEvent.load(image)
+    fireEvent.click(screen.getByRole('button', { name: LABELS.zoomIn }))
+    fireEvent.wheel(viewport, { clientX: 400, clientY: 300, deltaX: 25, deltaY: 30 })
+
+    expect(image.style.transform).toBe('translate3d(-25px, -30px, 0) rotate(0deg) scale(0.625) scaleX(1) scaleY(1)')
+
+    const appWheelHandler = vi.fn()
+    window.addEventListener('wheel', appWheelHandler)
+    const pinch = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 500,
+      clientY: 300,
+      ctrlKey: true,
+      deltaY: -120
+    })
+    try {
+      fireEvent(viewport, pinch)
+      expect(pinch.defaultPrevented).toBe(true)
+      expect(appWheelHandler).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('wheel', appWheelHandler)
+    }
+
+    const [, x, scale] = image.style.transform.match(/translate3d\(([^p]+)px, .* scale\(([^)]+)\)/) ?? []
+    expect(Number(scale)).toBeGreaterThan(0.625)
+    expect((100 - Number(x)) / Number(scale)).toBeCloseTo((100 + 25) / 0.625)
   })
 
   it('pinch-zooms with two touch points instead of panning', () => {
