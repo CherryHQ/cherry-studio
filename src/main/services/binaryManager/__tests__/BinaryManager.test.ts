@@ -1370,6 +1370,60 @@ describe('BinaryManager', () => {
         })
       })
 
+      it('treats node-provided npm as applied without an independent entry (#26505)', async () => {
+        const service = new BinaryManager()
+        ;(service as any).miseBin = '/mock/mise'
+        ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+        const nodeInstall = '/mock/mise/installs/node/22.23.5'
+        ;(mockFs.existsSync as any).mockImplementation(
+          (candidate: string) => candidate === path.join('/mock/feature.binary.data', 'shims', 'npm')
+        )
+        mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+          if (args[0] === 'ls') {
+            return {
+              stdout: JSON.stringify({
+                node: [{ version: '22.23.5', active: true, install_path: nodeInstall }]
+              }),
+              stderr: ''
+            }
+          }
+          if (args[0] === 'which') return { stdout: `${nodeInstall}/bin/npm\n`, stderr: '' }
+          return { stdout: '', stderr: '' }
+        })
+
+        const snapshots = await service.getToolSnapshots(['npm'])
+
+        expect(snapshots.npm.application).toEqual({ status: 'applied' })
+        expect(snapshots.npm.availability).toEqual({
+          source: 'mise',
+          path: path.join('/mock/feature.binary.data', 'shims', 'npm')
+        })
+      })
+
+      it('reports node-provided npm as broken when its shim cannot be proven runnable', async () => {
+        const service = new BinaryManager()
+        ;(service as any).miseBin = '/mock/mise'
+        ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+        const nodeInstall = '/mock/mise/installs/node/22.23.5'
+        mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+          if (args[0] === 'ls') {
+            return {
+              stdout: JSON.stringify({
+                node: [{ version: '22.23.5', active: true, install_path: nodeInstall }]
+              }),
+              stderr: ''
+            }
+          }
+          if (args[0] === 'which') throw new Error('tool npm not found')
+          return { stdout: '', stderr: '' }
+        })
+
+        const snapshots = await service.getToolSnapshots(['npm'])
+
+        expect(snapshots.npm.application).toEqual({ status: 'broken' })
+        expect(snapshots.npm.availability).toEqual({ source: 'none' })
+      })
+
       it('ignores a stale shim as absent and falls back externally when `mise which` fails', async () => {
         const service = new BinaryManager()
         ;(service as any).miseBin = '/mock/mise'
@@ -1758,6 +1812,31 @@ describe('BinaryManager', () => {
       expect(miseArgs()).not.toContainEqual(['uninstall', '--all', 'npm:mytool'])
       expect(manifestRef.value).toEqual([{ name: 'mytool', tool: 'npm:mytool' }])
       expect(operations()).toEqual({})
+    })
+
+    it('removes a node-provided npm alias without touching the node provider (#26505)', async () => {
+      const service = makeService()
+      manifestRef.value = [{ name: 'npm', tool: 'npm' }]
+      const nodeInstall = '/mock/mise/installs/node/22.23.5'
+      mockFs.existsSync.mockImplementation((...args: unknown[]) => String(args[0]).includes('shims'))
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          if (args.includes('npm')) return { stdout: '{}', stderr: '' }
+          return {
+            stdout: JSON.stringify({ node: [{ version: '22.23.5', active: true, install_path: nodeInstall }] }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'which') return { stdout: `${nodeInstall}/bin/npm\n`, stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect(service.removeTool({ name: 'npm' })).resolves.toEqual({ status: 'removed' })
+
+      expect(miseArgs()).not.toContainEqual(['unuse', '-g', 'npm'])
+      expect(miseArgs()).not.toContainEqual(['uninstall', '--all', 'npm'])
+      expect(miseArgs()).not.toContainEqual(['unuse', '-g', 'node'])
+      expect(manifestRef.value).toEqual([])
     })
 
     it('blocks with query_failed and retains the definition when the backend cannot be read', async () => {
@@ -2328,6 +2407,82 @@ describe('BinaryManager', () => {
       expect(miseArgs).toContainEqual(['use', '-g', 'fd@10.0.0'])
       expect(miseArgs).toContainEqual(['prune', 'fd'])
       expect(mockPreferenceService.set).not.toHaveBeenCalled()
+    })
+
+    it('rejects a versioned node-provided alias without mutating node', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') return { stdout: JSON.stringify({}), stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect((service as any).applyDefinition({ name: 'npm', tool: 'npm' }, '10.8.2', [])).rejects.toThrow(
+        'Cannot satisfy npm@10.8.2'
+      )
+      await expect(
+        (service as any).applyDefinition({ name: 'npx', tool: 'npx', requestedVersion: '10.8.2' }, undefined, [])
+      ).rejects.toThrow('Cannot satisfy npx@10.8.2')
+
+      const miseArgs = mockExecFileAsync.mock.calls.map((call: any[]) => call[1])
+      expect(miseArgs.some((args: string[]) => args[0] === 'use')).toBe(false)
+    })
+
+    it('honors a versioned install for a directly installed npm entry', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      const npmInstall = '/mock/mise/installs/npm/10.8.2'
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls')
+          return {
+            stdout: JSON.stringify({ npm: [{ version: '10.8.2', active: true, install_path: npmInstall }] }),
+            stderr: ''
+          }
+        if (args[0] === 'which') return { stdout: `${npmInstall}/bin/npm\n`, stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect(
+        (service as any).applyDefinition({ name: 'npm', tool: 'npm' }, '10.8.2', [])
+      ).resolves.toBeUndefined()
+
+      const miseArgs = mockExecFileAsync.mock.calls.map((call: any[]) => call[1])
+      expect(miseArgs).toContainEqual(['use', '-g', 'node@22', 'npm@10.8.2'])
+    })
+
+    it('verifies a versioned standalone npm update against its own install, not the node provider', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      const npmInstall = '/mock/mise/installs/npm/10.8.2'
+      const nodeInstall = '/mock/mise/installs/node/22.23.5'
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          // Separate install roots: the new standalone npm no longer resolves
+          // inside the node provider install.
+          if (args[2] === 'npm') {
+            return {
+              stdout: JSON.stringify({ npm: [{ version: '10.8.2', active: true, install_path: npmInstall }] }),
+              stderr: ''
+            }
+          }
+          return {
+            stdout: JSON.stringify({ node: [{ version: '22.23.5', active: true, install_path: nodeInstall }] }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'which') return { stdout: `${npmInstall}/bin/npm\n`, stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect(
+        (service as any).applyDefinition({ name: 'npm', tool: 'npm' }, '10.8.2', [])
+      ).resolves.toBeUndefined()
+
+      const miseArgs = mockExecFileAsync.mock.calls.map((call: any[]) => call[1])
+      expect(miseArgs).toContainEqual(['use', '-g', 'node@22', 'npm@10.8.2'])
     })
 
     it('passes a fixed npm lifecycle allowlist as typed mise tool options', async () => {
@@ -4379,6 +4534,43 @@ describe('BinaryManager', () => {
       expect(mockFsp.readdir).not.toHaveBeenCalled()
     })
 
+    it('aborts an in-flight provider target check instead of reporting it as failed (#26505)', async () => {
+      manifestRef.value = [{ name: 'npm', tool: 'npm' }]
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      const nodeInstall = '/mock/mise/installs/node/22.23.5'
+      let started!: () => void
+      const ready = new Promise<void>((resolve) => {
+        started = resolve
+      })
+      mockExecFileAsync.mockImplementation((_file: string, args: string[], options?: { signal?: AbortSignal }) => {
+        if (args[0] === 'ls') {
+          return Promise.resolve({
+            stdout: JSON.stringify({ node: [{ version: '22.23.5', active: true, install_path: nodeInstall }] }),
+            stderr: ''
+          })
+        }
+        if (args[0] === 'which') {
+          return new Promise((_resolve, reject) => {
+            started()
+            options?.signal?.addEventListener('abort', () => reject(options.signal!.reason), { once: true })
+          })
+        }
+        return Promise.resolve({ stdout: '', stderr: '' })
+      })
+      ;(mockFsp.readdir as any).mockImplementation(async () => [
+        { name: 'npm', isFile: () => true, isSymbolicLink: () => false },
+        { name: 'node', isFile: () => true, isSymbolicLink: () => false }
+      ])
+      const controller = new AbortController()
+      const pending = service.getToolInventory(controller.signal)
+      await ready
+      const rejected = expect(pending).rejects.toThrow()
+      controller.abort()
+      await rejected
+    })
+
     it.each([undefined, new AbortController().signal])(
       'reports query failure as unknown regardless of cancellation support (%s)',
       async (signal) => {
@@ -4459,6 +4651,66 @@ describe('BinaryManager', () => {
         status: 'ready',
         version: '1.98.0'
       })
+    })
+
+    it('reports node-provided npm as ready without misreporting the node version (#26505)', async () => {
+      manifestRef.value = [{ name: 'npm', tool: 'npm' }]
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      const nodeInstall = '/mock/mise/installs/node/22.23.5'
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({ node: [{ version: '22.23.5', active: true, install_path: nodeInstall }] }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'which') return { stdout: `${nodeInstall}/bin/npm\n`, stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+      ;(mockFsp.readdir as any).mockImplementation(async () => [
+        { name: 'npm', isFile: () => true, isSymbolicLink: () => false },
+        { name: 'node', isFile: () => true, isSymbolicLink: () => false }
+      ])
+
+      await expect(service.getToolInventory()).resolves.toContainEqual({
+        name: 'npm',
+        recipe: 'npm',
+        status: 'ready'
+      })
+    })
+
+    it('does not report node-provided npm as ready when mise cannot resolve its target (#26505)', async () => {
+      manifestRef.value = [{ name: 'npm', tool: 'npm' }]
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      const nodeInstall = '/mock/mise/installs/node/22.23.5'
+      ;(mockFs.existsSync as any).mockImplementation(
+        (candidate: string) => candidate === path.join('/mock/feature.binary.data', 'shims', 'npm')
+      )
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({ node: [{ version: '22.23.5', active: true, install_path: nodeInstall }] }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'which') throw new Error('tool npm not found')
+        return { stdout: '', stderr: '' }
+      })
+      ;(mockFsp.readdir as any).mockImplementation(async () => [
+        { name: 'npm', isFile: () => true, isSymbolicLink: () => false },
+        { name: 'node', isFile: () => true, isSymbolicLink: () => false }
+      ])
+
+      // The snapshot degrades to `broken` (never `conflict`), and the
+      // inventory must not advertise the stale shim as `ready`.
+      expect((await service.getToolSnapshots(['npm'])).npm.application).toEqual({ status: 'broken' })
+      await expect(service.getToolInventory()).resolves.toContainEqual(
+        expect.objectContaining({ name: 'npm', recipe: 'npm', status: 'failed' })
+      )
     })
 
     it('does not report ready when the exposed shim is not executable', async () => {
