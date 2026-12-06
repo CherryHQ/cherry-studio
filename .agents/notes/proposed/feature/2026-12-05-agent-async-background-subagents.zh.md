@@ -13,9 +13,9 @@ Status: proposed
 这种等待还掩盖了五个行为，回复一收尾就会暴露出来：
 
 - **会话停止会结束后台工作。**Pi Durable 的 `requestStop` 先中断根会话，再停止每个正在运行的后台子智能体。Claude Code 的连接停止时不保留子进程，所以停止会关闭 CLI，连带所有后台任务。Cherry 也没有声明 SDK 的 `perTaskStopAffordance`。
-- **运行中的工作从会话列表里消失。**侧边栏的加载状态和删除/归档保护只读话题的流状态。回复收尾后，两者都不再反映后台工作，而删除会话会关闭它的连接。
+- **运行中的工作从会话列表里消失。**侧边栏的加载状态只读话题的流状态，所以回复收尾后，它不再反映后台工作。
 - **配置变更在看不见的地方等待。**需要重建连接的配置变更，会一直等到后台工作释放连接（`AgentSessionRuntimeService.ensureConnection` 里的推迟重建）。这个等待状态从不传到渲染进程。提前重建会结束这些工作：Claude Code 的子进程会退出，Pi Durable 在重新打开连接时会中断正在运行的后台子智能体（`agent-behavior` 的 `decideOnOpen`）。现在因为回复被挂住，子智能体很少走到这条路径；改完之后，用户会经常在后台工作运行时改设置。
-- **编辑和更换智能体会被拒绝。**编辑用户消息和把会话改派给另一个智能体，都会关闭这个会话的所有连接，所以后台工作运行时 Main 两者都拒绝（`AgentSessionRuntimeService` 的 `assertSessionEditable`）。渲染进程只看流状态来决定是否可用，所以回复一收尾，这两个操作就会报一个笼统的「忙」错误。
+- **编辑、更换智能体、删除和归档会被拒绝。**编辑用户消息和把会话改派给另一个智能体，都会关闭这个会话的所有连接，所以后台工作运行时 Main 两者都拒绝（`AgentSessionRuntimeService` 的 `assertSessionEditable`）。删除或归档会话也会因此以「忙」被拒绝（`AgentLifecycleService` 的 `assertSessionsSettled` 读取 `isSessionBusyForArchive`，后者把后台占用算在内）。渲染进程只看流状态来决定这四个操作是否可用，所以回复一收尾，它们就会报一个笼统的「忙」错误。
 - **后续生成写进旧消息。**后台续写复用发起它的那条助手消息（[后台回复连续性](../../implemented/bug-fix/2026-11-09-agent-background-reply-continuity.md)）。用户已经聊到后面时，主智能体对结果的回应会写进对话上方很远的一条消息里。
 
 ## 提案
@@ -49,13 +49,13 @@ Status: proposed
 
 ### 后台工作保持可见
 
-回复收尾后，有后台任务在运行的会话在会话列表里继续显示运行中，数据来自现有的后台任务缓存。删除或归档这样的会话时，要先弹出确认并列出正在运行的任务，确认后才停止它们。退出应用时，只要还有后台工作在运行，现在就会先弹确认（`RuntimeQuitConfirmationService`）。它读的是连接占用状态而不是回复，所以回复收尾后照样生效，本 Spec 不改它。没有任何操作会静默停止后台工作。
+回复收尾后，有后台任务在运行的会话在会话列表里继续显示运行中，数据来自现有的后台任务缓存。删除或归档这样的会话时，不再报笼统的「忙」错误，而是弹出确认并列出正在运行的任务；确认后先停止它们，再完成删除或归档。退出应用时，只要还有后台工作在运行，现在就会先弹确认（`RuntimeQuitConfirmationService`）。它读的是连接占用状态而不是回复，所以回复收尾后照样生效，本 Spec 不改它。没有任何操作会静默停止后台工作。
 
 后台任务属于会话的分支，不属于发起它的那条消息。删除那条消息后，任务照常运行，也照常列出，结果仍在底部新开一条消息。只有工具调用卡片随消息一起删除。写给已删除消息的任务事件直接跳过，不算作连接出错。
 
 ### 后台任务仍会请求批准
 
-后台子智能体的工具调用需要批准时，仍然会问用户，发起它的回复收尾之后也一样。Claude Code 自己的界面也是这样：“Background subagents surface every permission prompt in your main session”（[子智能体文档](https://code.claude.com/docs/en/sub-agents)）。决定何时询问的规则不变，本 Spec 不改权限策略。默认的 `auto` 模式下很少会问，只有这些情况：危险或超出工作区的命令、全局安装、必须批准的工具，以及用户自己设的询问规则。子智能体仍然不能向用户提问：Claude Code 不给子智能体 `AskUserQuestion`，Pi Durable 对子智能体的这类调用直接答复「无人可答」。
+后台子智能体的工具调用需要批准时，仍然会问用户，发起它的回复收尾之后也一样。Claude Code 自己的界面也是这样：“Background subagents surface every permission prompt in your main session”（[子智能体文档](https://code.claude.com/docs/en/sub-agents)）。决定何时询问的规则不变，本 Spec 不改权限策略。新建的 Claude Code 和 Pi Durable 智能体默认用 `auto` 模式（`agentRuntimeCapabilities.ts` 的 `createDefaults`），这时很少会问，只有这些情况：危险或超出工作区的命令、全局安装、必须批准的工具，以及用户自己设的询问规则。没有保存权限模式的智能体按 `default`（操作前询问）处理，这时会经常询问。子智能体仍然不能向用户提问：Claude Code 不给子智能体 `AskUserQuestion`，Pi Durable 对子智能体的这类调用直接答复「无人可答」。
 
 请求沿用现有的批准卡片。卡片写明发起请求的子智能体，并标为后台任务，会话行显示「待确认」标记。请求作为单独一条消息出现，不会插进别的回复里。Claude Code 连接现在已经这样呈现所有子智能体的请求。Pi Durable 按根会话的在场状态决定呈现方式，所以后面某一轮正在流式输出时，后台子智能体的请求会挂到那一轮的回复上。实现时改为把后台子智能体的请求呈现为单独的消息。回复收尾后仍能找到交互式的应答方：它记录在连接的后台占用状态上，而不是回复上。连接因编辑、改派或重建被替换后，其上任务的请求也一样（见下文）。无头轮次照旧拒绝需要人来决定的请求。
 
@@ -118,7 +118,7 @@ Pi Durable 的 `subagent` 工具说明补充：用户要求后台执行时也可
 - AC3 — 会话空闲时到达的结果，会在分支末尾产生一条带「后台工作」标签的新助手消息，发起它的消息内容不变；回复仍开着时到达的结果留在该回复里，不产生额外消息。 (verification: unit — 使用 `setupTestDatabase` 的 Main 交接与子智能体唤醒测试; Electron — 运行时集成负责人)
 - AC4 — 在后面某一轮点击会话停止，会结束这一轮和它的前台子智能体，正在运行的后台子智能体继续运行并在之后汇报；单任务停止只结束对应的任务。 (verification: unit — Pi Durable 连接与 Claude Code owner 测试; Electron — 运行时集成负责人)
 - AC5 — 无头轮次保留改动前的等待、停止行为，以及续写进同一条回复的行为。 (verification: unit — Main reducer 与运行时服务负责人)
-- AC6 — 回复收尾后，有后台任务在运行的会话在会话列表中显示运行中；删除或归档它需要确认，确认后停止这些任务。 (verification: renderer — 会话列表负责人; Electron — 运行时集成负责人)
+- AC6 — 回复收尾后，有后台任务在运行的会话在会话列表中显示运行中；删除或归档它时弹出列出这些任务的确认，而不是「忙」错误；确认后停止它们并完成删除或归档。 (verification: renderer — 会话列表负责人; Electron — 运行时集成负责人)
 - AC7 — 在 Claude Code 和 Pi Durable 上，后台任务运行期间修改工作目录这类需要重建的设置后，下一条消息立即用新设置开始。任务继续按启动时的设置运行，不会有计时器停止它，它的结果由前台的智能体在底部新开一条消息回应。 (verification: unit — Main 运行时服务与运行时连接负责人; Electron — 运行时集成负责人)
 - AC8 — 在 Claude Code 和 Pi Durable 上，后台子智能体运行期间修改模型或推理强度，下一条消息会立即用新设置开始，后台子智能体继续使用启动时的模型和推理强度。 (verification: unit — Claude Code 与 Pi Durable 连接负责人; Electron — 运行时集成负责人)
 - AC9 — 在 Claude Code 和 Pi Durable 上，发起回复收尾后，后台子智能体需要批准的工具调用会显示批准卡片，写明该子智能体并标为后台任务，以单独一条消息出现，而不是插进后面正在流式输出的回复；批准后任务继续运行，拒绝只让这一次调用失败。连接因编辑、改派或重建被替换后，其上的任务也是如此。 (verification: unit — Claude Code 权限与 Pi Durable 审批负责人; Electron — 运行时集成负责人)
