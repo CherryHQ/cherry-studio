@@ -10,11 +10,13 @@ import type {
   InitializeResponse,
   NewSessionRequest,
   NewSessionResponse,
+  PlanUpdateContent,
   PromptResponse,
   RequestPermissionRequest,
   RequestPermissionResponse,
   SessionUpdate,
   Stream,
+  SubagentUpdate,
   ToolCallUpdate
 } from '@agentclientprotocol/sdk'
 
@@ -94,6 +96,31 @@ export interface AcpNativeMessage {
   readonly nativeId?: string
   readonly chunks: readonly Extract<SessionUpdate, { content: ContentBlock }>[]
 }
+export interface AcpSessionMessageState {
+  readonly messageId: string
+  readonly senderSessionId?: string
+  readonly recipientSessionId?: string
+  readonly senderMessageId?: string
+  readonly recipientMessageId?: string
+  readonly content: readonly ContentBlock[]
+  readonly _meta?: Record<string, unknown>
+}
+export interface AcpSubagentState {
+  readonly sessionId: string
+  readonly parentSessionId?: string
+  readonly title?: string
+  readonly description?: string
+  readonly capabilities?: SubagentUpdate['capabilities']
+  readonly state?: SubagentUpdate['state']
+  readonly cwd?: string
+  readonly additionalDirectories?: readonly string[]
+  readonly _meta?: Record<string, unknown>
+  readonly messages: readonly AcpNativeMessage[]
+  readonly tools: readonly ToolCallUpdate[]
+  readonly plans: readonly PlanUpdateContent[]
+  readonly sessionMessages: readonly AcpSessionMessageState[]
+  readonly metadata: readonly SessionUpdate[]
+}
 export type AcpSessionConfiguration = Omit<NewSessionResponse, 'sessionId'>
 export interface AcpSessionState {
   readonly configuration: AcpSessionConfiguration
@@ -101,6 +128,9 @@ export interface AcpSessionState {
   readonly messages: readonly AcpNativeMessage[]
   readonly tools: readonly ToolCallUpdate[]
   readonly metadata: readonly SessionUpdate[]
+  readonly plans: readonly PlanUpdateContent[]
+  readonly subagents: readonly AcpSubagentState[]
+  readonly sessionMessages: readonly AcpSessionMessageState[]
 }
 export interface AcpObservationFrame {
   readonly revision: number
@@ -125,6 +155,7 @@ interface AcpDesktopAccess extends Pick<AcpHarnessSession, 'legacyEffort' | 'pre
   runPrompt(draft: AcpInputDraft): Promise<AcpPromptOutcome>
   executeCommand(command: RuntimeCommandInvocation): Promise<AcpPromptOutcome>
   selectInitialModel(selection: AcpModelSelection & { model: string }): Promise<OperationResult<void>>
+  cancelSubagent(childSessionId: string): Promise<boolean>
   readonly awaitingNativeTurn: boolean
   drainNativeTurn(): void
 }

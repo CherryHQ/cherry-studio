@@ -8,7 +8,12 @@ export type {
   ContentBlock as AcpContentBlock,
   InitializeResponse as AcpInitializeResponse,
   McpServer as AcpMcpServer,
-  PromptCapabilities as AcpPromptCapabilities
+  PlanUpdateContent as AcpPlanUpdateContent,
+  PromptCapabilities as AcpPromptCapabilities,
+  SessionMessage as AcpSessionMessage,
+  SessionMessageChunk as AcpSessionMessageChunk,
+  SessionUpdate as AcpSessionUpdate,
+  SubagentUpdate as AcpSubagentUpdate
 } from '@agentclientprotocol/sdk'
 export { acpAuthMethods, acpEffortOption, acpModelCatalog, type AcpClient } from './client'
 export {
@@ -45,7 +50,9 @@ export type {
   AcpRuntime,
   AcpRuntimeOptions,
   AcpSessionConfiguration,
+  AcpSessionMessageState,
   AcpSessionState,
+  AcpSubagentState,
   AcpThreadHandle,
   AcpTransportLease,
   AcpUrlElicitationParams

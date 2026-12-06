@@ -445,16 +445,34 @@ export const LocalAgentUninstallResultSchema = z.discriminatedUnion('ok', [
 ])
 export type LocalAgentUninstallResult = z.infer<typeof LocalAgentUninstallResultSchema>
 
+export const LocalAgentPlanEntrySchema = z.object({
+  content: z.string(),
+  priority: z.enum(['high', 'medium', 'low']),
+  status: z.enum(['pending', 'in_progress', 'completed'])
+})
+
 export const LocalAgentPlanSchema = z.object({
-  entries: z.array(
-    z.object({
+  entries: z.array(LocalAgentPlanEntrySchema).optional(),
+  markdown: z
+    .object({
       content: z.string(),
-      priority: z.enum(['high', 'medium', 'low']),
-      status: z.enum(['pending', 'in_progress', 'completed'])
+      path: z.string().optional()
     })
-  )
+    .optional(),
+  removed: z.literal(true).optional()
 })
 export type LocalAgentPlan = z.infer<typeof LocalAgentPlanSchema>
+
+export const LocalAcpSessionMessageSchema = z.object({
+  messageId: z.string(),
+  senderSessionId: z.string().optional(),
+  senderTitle: z.string().optional(),
+  recipientSessionId: z.string().optional(),
+  recipientTitle: z.string().optional(),
+  content: z.array(z.unknown()),
+  parentToolCallId: z.string().optional()
+})
+export type LocalAcpSessionMessage = z.infer<typeof LocalAcpSessionMessageSchema>
 
 export const LocalAcpToolSchema = z.object({
   turnEnded: z.boolean().optional(),

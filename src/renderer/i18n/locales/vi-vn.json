@@ -2898,6 +2898,7 @@
   "local_agents.open_terminal": "Mở CLI trong cửa sổ dòng lệnh",
   "local_agents.plan": "Kế hoạch tác nhân",
   "local_agents.reauthenticate": "Đăng nhập lại",
+  "local_agents.session_message": "Tin nhắn tác nhân phụ",
   "local_agents.session_model.connect": "Bạn có thể đổi mô hình sau khi phiên được kết nối.",
   "local_agents.session_model.current_only": "Phiên này chỉ cung cấp mô hình hiện tại.",
   "local_agents.session_model.unsupported": "Phiên này không hỗ trợ đổi mô hình.",

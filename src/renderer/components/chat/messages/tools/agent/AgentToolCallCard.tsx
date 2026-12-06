@@ -92,7 +92,7 @@ function AgentToolCallCardContent({
   const { t } = useTranslation()
   const displayStatus = status === 'invoking' && acp?.status === 'pending' ? 'pending' : status
   const renderedItem = acp
-    ? getAcpToolDisclosure({ tool: acp, output: output ?? acp.rawOutput })
+    ? getAcpToolDisclosure({ tool: acp, output: output ?? acp.rawOutput, toolCallId })
     : isCherrySessionTool &&
         (toolName === SESSION_CREATE_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`)
       ? SessionCreateTool({ input, output, hasError, isStreaming, status })
