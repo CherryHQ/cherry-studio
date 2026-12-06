@@ -17,7 +17,8 @@ const workspace = { id: 'workspace-1', type: 'user', name: 'My workspace', path:
 function renderControls(
   workspace: AgentConversationControlsProps['workspace'],
   agent?: AgentConversationControlsProps['agent'],
-  onAvatarClick?: AgentConversationControlsProps['onAvatarClick']
+  onAvatarClick?: AgentConversationControlsProps['onAvatarClick'],
+  overrides?: Partial<AgentConversationControlsProps>
 ) {
   return render(
     <SWRConfig value={{ provider: () => new Map() }}>
@@ -35,6 +36,7 @@ function renderControls(
         onAgentChange={vi.fn()}
         onModelSelect={vi.fn()}
         onAvatarClick={onAvatarClick}
+        {...overrides}
       />
     </SWRConfig>
   )
@@ -134,5 +136,33 @@ describe('locked conversation workspace', () => {
     expect(avatar.querySelector('[data-slot="cli-icon"] svg')).toBeInTheDocument()
     await userEvent.click(avatar)
     expect(openProfile).toHaveBeenCalledOnce()
+  })
+
+  it('disables the agent selector and surfaces agentDisabledTooltip on hover when locked', async () => {
+    const user = userEvent.setup()
+    renderControls(
+      workspace,
+      {
+        id: 'agent-1',
+        name: 'Researcher',
+        type: 'pi-durable',
+        model: 'openai::gpt-4o',
+        modelName: 'gpt-4o',
+        orderKey: 'a0',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z'
+      },
+      undefined,
+      {
+        agentTriggerMode: 'selector',
+        agentDisabled: true,
+        agentDisabledTooltip: 'Cannot switch Agent while busy'
+      }
+    )
+
+    const trigger = screen.getByRole('button', { name: /Researcher/ })
+    expect(trigger).toBeDisabled()
+    await user.hover(trigger.closest('[data-slot="tooltip-trigger"]')!)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Cannot switch Agent while busy')
   })
 })

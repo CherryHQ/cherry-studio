@@ -15,6 +15,7 @@ import { jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -1592,6 +1593,77 @@ describe('AgentSessionService', () => {
       captureError(() => agentSessionService.update(session.id, { agentId: 'agent-session-trashed-target' }))
     ).toMatchObject({ code: ErrorCode.NOT_FOUND })
     expect(agentSessionService.getById(session.id).agentId).toBe('agent-session-test')
+  })
+
+  it('deactivates active channel bindings and emits channel read-model notifications on reassignment', async () => {
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-channel-target',
+      type: 'claude-code',
+      name: 'Target Agent',
+      instructions: '',
+      orderKey: 'z0'
+    })
+    const channel = agentChannelService.createChannel({
+      type: 'feishu',
+      name: 'Feishu',
+      agentId: 'agent-session-test',
+      workspace: { type: 'system' },
+      config: {
+        app_id: 'app',
+        app_secret: 'secret',
+        encrypt_key: '',
+        verification_token: '',
+        domain: 'feishu'
+      }
+    })
+    const session = await createSession('Channel bound session')
+    dbh.db.transaction((tx) => {
+      agentChannelService.activateSessionTx(tx, {
+        channelId: channel.id,
+        conversationId: 'dm-bob',
+        sessionId: session.id
+      })
+    })
+    expect(agentChannelService.findBySessionId(session.id)?.id).toBe(channel.id)
+    notifyDataApiDataChangeMock.mockClear()
+
+    const updated = agentSessionService.update(session.id, { agentId: 'agent-channel-target' })
+    expect(updated.agentId).toBe('agent-channel-target')
+    expect(agentChannelService.getActiveSessionId(channel.id, 'dm-bob')).toBeNull()
+    expect(agentChannelService.findBySessionId(session.id)).toBeNull()
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ endpoint: '/agent-channels', entityIds: [channel.id] }),
+        expect.objectContaining({
+          endpoint: '/agent-channels/:channelId',
+          routeParams: { channelId: channel.id },
+          entityIds: [channel.id]
+        })
+      ])
+    )
+  })
+
+  it('rejects standalone reassignment of child archive sessions while allowing parent cascade updates', async () => {
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-child-target',
+      type: 'claude-code',
+      name: 'Child Target',
+      instructions: '',
+      orderKey: 'z0'
+    })
+    const parent = await createSession('Parent session')
+    const childId = dbh.db.transaction((tx) =>
+      agentSessionService.createChildArchiveTx(tx, parent.id, 'Owned child archive')
+    )
+
+    expect(captureError(() => agentSessionService.update(childId, { agentId: 'agent-child-target' }))).toMatchObject({
+      code: ErrorCode.INVALID_OPERATION
+    })
+    expect(agentSessionService.getById(childId).agentId).toBe('agent-session-test')
+
+    agentSessionService.update(parent.id, { agentId: 'agent-child-target' })
+    expect(agentSessionService.getById(parent.id).agentId).toBe('agent-child-target')
+    expect(agentSessionService.getById(childId).agentId).toBe('agent-child-target')
   })
 
   it('keeps a binding and emits nothing when an outer transaction rolls back session deletion', async () => {

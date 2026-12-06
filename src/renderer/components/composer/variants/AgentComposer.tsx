@@ -104,7 +104,11 @@ import type { AgentEntity } from '@shared/data/types/agent'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart, CherryUIMessage, FileUIPart } from '@shared/data/types/message'
 import type { Model, ServiceTierSelection } from '@shared/data/types/model'
-import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
+import {
+  getKnowledgeBaseIdsFromParts,
+  stripContextHandoffPart,
+  withKnowledgeScopePart
+} from '@shared/data/types/uiParts'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
@@ -1938,9 +1942,11 @@ const AgentComposerInner = ({
     return EventEmitter.on(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, (payload) => {
       const data = payload as { topicId?: string; messageId?: string; parts?: CherryMessagePart[]; send?: boolean }
       if (!data?.messageId || !data.parts?.length || data.topicId !== sessionTopicId) return
+      const cleanParts = stripContextHandoffPart(data.parts)
+      if (!cleanParts.length) return
       if (data.send) {
         void sendQueuedPayload(
-          { text: getComposerHistoryText(data.parts), userMessageParts: data.parts },
+          { text: getComposerHistoryText(cleanParts), userMessageParts: cleanParts },
           isStreaming,
           data.messageId
         )
@@ -1950,14 +1956,14 @@ const AgentComposerInner = ({
         toast.warning(t('agent.unsent_message.input_not_empty'))
         return
       }
-      const edited = createEditableMessageDraft(data.parts, data.messageId)
+      const edited = createEditableMessageDraft(cleanParts, data.messageId)
       releaseFollowupEditRef.current()
       restoreFollowupDraft({
         id: data.messageId,
         draft: { text: edited.text, tokens: edited.draftTokens },
         payload: {
           text: edited.text,
-          userMessageParts: data.parts,
+          userMessageParts: cleanParts,
           attachments: edited.files
         }
       })

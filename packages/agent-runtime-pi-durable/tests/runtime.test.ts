@@ -181,6 +181,35 @@ describe('Pi Durable runtime contract', () => {
     expect(JSON.stringify(archive.messages)).not.toContain('Remember reference mango')
   })
 
+  it('delivers repeated hidden reference contexts with distinct requestIds while deduplicating identical requestIds', async () => {
+    const { runtime, faux } = await setup()
+    const handle = confirmed(await runtime.create(sessionOptions))
+    await handle.durable.initializeContext('First delta reference papaya', 'cherry.context-sync:msg-1')
+    await handle.durable.initializeContext('First delta reference papaya', 'cherry.context-sync:msg-1')
+    await handle.durable.initializeContext('Second delta reference guava', 'cherry.context-sync:msg-2')
+    expect(faux.state.callCount).toBe(0)
+    expect(confirmed(await handle.archive()).messages).toEqual([])
+    faux.setResponses([
+      (context) => {
+        const serialized = JSON.stringify(context.messages)
+        expect(serialized.match(/First delta reference papaya/g)).toHaveLength(1)
+        expect(serialized.match(/Second delta reference guava/g)).toHaveLength(1)
+        return fauxAssistantMessage('Both delta references received')
+      }
+    ])
+    await handle.input.submit!(draft('Confirm delta references'))
+    const events = await observe(handle)
+    await expect
+      .poll(() => current(events)?.inputs.find((input) => input.inputId === 'Confirm delta references')?.outcome)
+      .toBe('completed')
+    const archive = confirmed(await handle.archive())
+    expect(archive.messages.flatMap((message) => message.parts)).toContainEqual(
+      expect.objectContaining({ type: 'text', text: 'Both delta references received' })
+    )
+    expect(JSON.stringify(archive.messages)).not.toContain('First delta reference papaya')
+    expect(JSON.stringify(archive.messages)).not.toContain('Second delta reference guava')
+  })
+
   it('pairs final content, input failure and foreground completion at one native revision for a delayed observer', async () => {
     const { runtime, faux } = await setup()
     const provider = gate()
