@@ -1502,6 +1502,7 @@ describe('local protocol processes', () => {
 
     try {
       const { connection, closeAndDrain } = create('codex', 'codex-provider-mismatch')
+      if (!(connection instanceof CodexSessionHost)) throw new Error('Expected Codex fixture')
       await connection.start(cwd, { kind: 'empty-prewarm', threadId: 'stale-prewarm-thread' })
 
       const wire = await readWire()
