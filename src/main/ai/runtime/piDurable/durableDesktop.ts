@@ -1,13 +1,16 @@
 import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
+import { mcpServerService } from '@data/services/McpServerService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { rtkRewrite } from '@main/utils/rtk'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
+import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import { isUniqueModelId } from '@shared/data/types/model'
 
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
@@ -110,6 +113,23 @@ export async function prepareDurableDesktop(
   try {
     disabled = resolvePiDisabledTools(agent.disabledTools ?? [], mcp.metadata)
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
+    const isMcpToolApprovalRequired = (toolName: string): boolean => {
+      const meta = mcp.metadata.get(toolName)
+      if (!meta) return false
+      const snapshotServer = snapshot.mcpServerSnapshots.get(meta.serverName)
+      if (!snapshotServer || snapshotServer.id !== meta.serverId) return false
+      let server = snapshotServer
+      try {
+        server = mcpServerService.getById(snapshotServer.id)
+      } catch {
+        // Last-known policy: keep the snapshot's rule if the row is missing or unreadable mid-turn.
+        server = snapshotServer
+      }
+      return isMcpToolForcePromptBySource(server, {
+        id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: meta.name }),
+        name: meta.name
+      })
+    }
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
     const commandPrefix = buildPiLoginPathPrefix(getPathFromEnvironment(env))
@@ -168,6 +188,7 @@ export async function prepareDurableDesktop(
         getPermissionMode: () => permissionMode,
         builtinRole: agent.configuration?.builtin_role,
         isDisabled,
+        isMcpToolApprovalRequired,
         async rewriteBashCommand(command: string): Promise<string | null> {
           // The tool argument can replace PATH after Bash has started.
           if (/(?:^|[\s;&|()'"])(?:PATH|'PATH'|"PATH")\+?=/.test(command)) return null
