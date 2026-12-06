@@ -3,6 +3,7 @@ import * as z from 'zod'
 import { WEB_SEARCH_PROVIDER_CATALOG } from '../catalog'
 import { apiUrl, protocolError, requestJson } from '../protocols/http'
 import type { WebSearchProviderModule } from '../types'
+import { isHttpUrl } from '../validation'
 
 const AUTOM_ENGINES = ['google', 'bing', 'brave', 'duckduckgo', 'yahoo'] as const
 
@@ -45,12 +46,13 @@ export const autom: WebSearchProviderModule = {
       }
     )
     return (payload.organic_results ?? [])
-      .filter((item): item is typeof item & { link: string } => /^https?:\/\//i.test(item.link?.trim() ?? ''))
+      .map((item) => ({ ...item, link: item.link?.trim() ?? '' }))
+      .filter((item) => isHttpUrl(item.link))
       .slice(0, call.config.maxResults)
       .map((item) => ({
-        title: item.title?.trim() || new URL(item.link.trim()).hostname,
+        title: item.title?.trim() || new URL(item.link).hostname,
         content: item.snippet?.trim() || '',
-        url: item.link.trim(),
+        url: item.link,
         sourceInput: call.input
       }))
   }
