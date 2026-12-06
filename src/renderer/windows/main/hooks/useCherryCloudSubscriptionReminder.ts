@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
 import { ipcApi } from '@renderer/ipc'
+import { appEditionService } from '@renderer/services/AppEditionService'
 import { toast } from '@renderer/services/toast'
-import { getAppEdition } from '@renderer/utils/appEdition'
 
 /** One quiet baseline per account scope; only fresh subsequent plan transitions are announced. */
 export function useCherryCloudSubscriptionReminder(): void {
@@ -43,6 +43,6 @@ export function useCherryCloudSubscriptionReminder(): void {
 }
 
 async function notificationsAnnounceChanges(): Promise<boolean> {
-  if (getAppEdition() !== 'cn') return false
+  if (appEditionService.getEdition() !== 'cn') return false
   return ipcApi.request('cherry_cloud.notifications.active.get').catch(() => false)
 }

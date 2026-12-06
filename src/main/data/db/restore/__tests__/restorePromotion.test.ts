@@ -19,6 +19,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
+import { hasPendingDatabaseUpgrade } from '@data/db/databaseUpgrade'
 import { readAppliedChain } from '@data/db/restore/appliedChain'
 import { hashDbFile } from '@data/db/restore/hashDbFile'
 import type * as RestoreJournalModule from '@data/db/restore/restoreJournal'
@@ -435,6 +436,31 @@ describe('runRestorePromotion', () => {
     expect(hasRow(livePath(), 'drift')).toBe(true)
     expect(existsSync(asidePath())).toBe(false)
     expect(existsSync(stagingDir())).toBe(false)
+  })
+
+  it('promotes a backup that applied the original 0042 and preserves its recorded hash', async () => {
+    makeDb(livePath(), 'old')
+    makeDb(workPath(), 'new')
+    const original = {
+      folderMillis: 1795662594367,
+      hash: '9d6f8519588650f63310279138a9733d2ad03c4361c323fc50168f6d199bc9c6'
+    }
+    const sqlite = new Database(workPath())
+    try {
+      const update = sqlite.prepare('UPDATE __drizzle_migrations SET hash = ? WHERE created_at = ? AND hash != ?')
+      expect(update.run(original.hash, original.folderMillis, original.hash).changes).toBe(1)
+      expect(hasPendingDatabaseUpgrade(sqlite, resolveMigrationsPath())).toBe(false)
+      applyMigrations(drizzle({ client: sqlite, casing: 'snake_case' }), resolveMigrationsPath())
+    } finally {
+      sqlite.close()
+    }
+    writeRestoreJournal(await buildJournal())
+
+    await runRestorePromotion()
+
+    expect(journalState()).toBe('completed')
+    expect(readMarker(livePath())).toBe('new')
+    expect(chainOf(livePath())).toContainEqual(original)
   })
 
   it('expires on a forked chain (same length, one differing hash)', async () => {
@@ -863,6 +889,7 @@ describe('runRestorePromotion', () => {
     // fsyncDir no-ops on win32 (MoveFileEx is accepted as best-effort there),
     // so the durability tail cannot throw and these cases would silently
     // degrade into a plain end-to-end run — skip them rather than fake-pass.
+    // oxlint-disable-next-line native-platform/explicit-tags -- This fixture exercises POSIX directory fsync.
     it.skipIf(process.platform === 'win32')(
       'completes when the target-dir fsync fails after the commit rename',
       async () => {
@@ -899,6 +926,7 @@ describe('runRestorePromotion', () => {
       }
     )
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- This fixture exercises POSIX directory fsync.
     it.skipIf(process.platform === 'win32')(
       'completes when the source-dir fsync fails after the commit rename',
       async () => {

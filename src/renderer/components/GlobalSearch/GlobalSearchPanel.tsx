@@ -1,5 +1,5 @@
 import { ChevronDown, Clock3, CornerDownLeft, Search, X } from 'lucide-react'
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -51,10 +51,7 @@ import {
   type GlobalSearchPanelGroupFooter,
   sanitizeGlobalSearchRecentEntries
 } from './globalSearchGroups'
-import {
-  GlobalSearchMessagePreviewPanel,
-  type GlobalSearchMessagePreviewTarget
-} from './GlobalSearchMessagePreviewPanel'
+import type { GlobalSearchMessagePreviewTarget } from './GlobalSearchMessagePreviewPanel'
 import {
   GlobalMessageSearchGroupHeader,
   GlobalMessageSearchRow,
@@ -83,6 +80,12 @@ import {
   useGlobalSearchPanelData
 } from './useGlobalSearchPanelData'
 import { GLOBAL_SEARCH_QUERY_DEBOUNCE_MS, useImeAwareDebouncedValue } from './useImeAwareDebouncedValue'
+
+const LazyGlobalSearchMessagePreviewPanel = lazy(() =>
+  import('./GlobalSearchMessagePreviewPanel').then((module) => ({
+    default: module.GlobalSearchMessagePreviewPanel
+  }))
+)
 
 type GlobalSearchPanelProps = {
   onClose: () => void
@@ -281,20 +284,20 @@ function TimeFilterDropdown({
         <Button
           type="button"
           variant="ghost"
-          className="h-7 gap-1.5 rounded-[8px] px-2 font-medium text-muted-foreground text-xs hover:bg-muted/50 hover:text-foreground"
+          className="h-7 gap-1.5 rounded-[8px] px-2 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground"
           aria-label={`${t(getTimeFilterAriaLabelKey(panelMode))}: ${t(getTimeFilterLabelKey(timeFilter))}`}>
           <Clock3 className="size-3.5" />
           <span>{t(getTimeFilterLabelKey(timeFilter))}</span>
           <ChevronDown className="size-3.5" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="z-[90] min-w-[132px] rounded-[10px] p-1">
+      <DropdownMenuContent align="start" className="z-[90] min-w-[132px]">
         <DropdownMenuRadioGroup value={timeFilter} onValueChange={(value) => onSelect(value as GlobalSearchTimeFilter)}>
           {TIME_FILTERS.map((filterOption) => (
             <DropdownMenuRadioItem
               key={filterOption}
               value={filterOption}
-              className="h-8 rounded-[7px] font-medium text-xs data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground">
+              className="h-8 rounded-[7px] text-xs font-medium data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground">
               {t(getTimeFilterLabelKey(filterOption))}
             </DropdownMenuRadioItem>
           ))}
@@ -389,7 +392,10 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   }, [hasMoreMessageResults, messageVirtualGroups])
 
   useEffect(() => {
-    inputRef.current?.focus({ preventScroll: true })
+    const frameId = window.requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true })
+    })
+    return () => window.cancelAnimationFrame(frameId)
   }, [])
 
   useEffect(() => {
@@ -968,7 +974,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                     onMouseEnter={() => setActiveItemId(GLOBAL_MESSAGE_SEARCH_LOAD_MORE_ITEM_ID)}
                     onClick={handleLoadMoreMessageResults}
                     className={cn(
-                      'h-8 w-full rounded-[8px] font-medium text-xs hover:bg-muted/50 hover:text-foreground',
+                      'h-8 w-full rounded-[8px] text-xs font-medium hover:bg-muted/50 hover:text-foreground',
                       active ? 'bg-muted/60 text-accent-foreground' : 'text-muted-foreground'
                     )}>
                     {isLoadingMoreMessageResults
@@ -996,10 +1002,10 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     )
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 px-5 pt-4 pb-2">
         <div className="relative">
-          <Search className="-translate-y-1/2 pointer-events-none absolute top-1/2 left-4 size-5 text-muted-foreground" />
+          <Search className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-muted-foreground" />
           <Input
             ref={inputRef}
             value={query}
@@ -1027,7 +1033,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                 setMessagePreviewTarget(null)
                 inputRef.current?.focus({ preventScroll: true })
               }}
-              className="-translate-y-1/2 absolute top-1/2 right-3 flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+              className="absolute top-1/2 right-3 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
               <X className="size-4" />
             </button>
           )}
@@ -1059,7 +1065,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                     aria-pressed={messageSourceFilter === filterOption}
                     onClick={() => handleMessageSourceFilterSelect(filterOption)}
                     className={cn(
-                      'h-7 rounded-[8px] px-2 font-medium text-muted-foreground text-xs hover:bg-muted/50 hover:text-foreground',
+                      'h-7 rounded-[8px] px-2 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground',
                       messageSourceFilter === filterOption && 'bg-muted text-foreground hover:bg-muted'
                     )}>
                     {t(getMessageSourceFilterLabelKey(filterOption))}
@@ -1078,7 +1084,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                     aria-pressed={filter === filterOption}
                     onClick={() => handleFilterSelect(filterOption)}
                     className={cn(
-                      'h-7 rounded-[8px] px-2 font-medium text-muted-foreground text-xs hover:bg-muted/50 hover:text-foreground',
+                      'h-7 rounded-[8px] px-2 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground',
                       filter === filterOption && 'bg-muted text-foreground hover:bg-muted'
                     )}>
                     {t(getFilterLabelKey(filterOption))}
@@ -1091,16 +1097,18 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         )}
       </div>
 
-      <div className={cn('min-h-0 flex-1', showSearchControls && 'border-border-subtle border-t')}>
+      <div className={cn('min-h-0 flex-1', showSearchControls && 'border-t border-border-subtle')}>
         {isMessageSearchMode ? (
           messagePreviewTarget ? (
-            <GlobalSearchMessagePreviewPanel
-              className="h-full min-w-0"
-              searchQuery={deferredQuery}
-              target={messagePreviewTarget}
-              onClose={() => setMessagePreviewTarget(null)}
-              onOpenMessage={openMessagePreviewMessage}
-            />
+            <Suspense fallback={null}>
+              <LazyGlobalSearchMessagePreviewPanel
+                className="h-full min-w-0"
+                searchQuery={deferredQuery}
+                target={messagePreviewTarget}
+                onClose={() => setMessagePreviewTarget(null)}
+                onOpenMessage={openMessagePreviewMessage}
+              />
+            </Suspense>
           ) : (
             messageResultsContent
           )
@@ -1176,7 +1184,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       </div>
 
       {showSearchControls && (
-        <div className="flex h-10 shrink-0 items-center gap-4 border-border-subtle border-t bg-background/95 px-5 text-muted-foreground text-xs">
+        <div className="flex h-10 shrink-0 items-center gap-4 border-t border-border-subtle px-5 text-xs text-muted-foreground">
           <KbdGroup>
             <Kbd className="bg-muted text-muted-foreground shadow-none">↑↓</Kbd>
             <span>{t('globalSearch.keyboard.select')}</span>
@@ -1193,12 +1201,14 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
           </KbdGroup>
         </div>
       )}
-      <ResourceEditDialogHost
-        target={editDialogTarget}
-        onOpenChange={(open) => {
-          if (!open) setEditDialogTarget(null)
-        }}
-      />
+      {editDialogTarget ? (
+        <ResourceEditDialogHost
+          target={editDialogTarget}
+          onOpenChange={(open) => {
+            if (!open) setEditDialogTarget(null)
+          }}
+        />
+      ) : null}
     </div>
   )
 }

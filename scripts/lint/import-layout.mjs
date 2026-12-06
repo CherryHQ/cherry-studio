@@ -28,3 +28,17 @@ export default {
     }
   }
 }
+
+export const overrides = [
+  {
+    files: ['**/*.test.*', '**/*.spec.*', '**/__tests__/**'],
+    rules: {
+      'import/first': 'off'
+    }
+  }
+]
+
+export const ruleSettings = {
+  'import-layout/no-block-comments-between-imports': 'error',
+  'import/first': 'error'
+}

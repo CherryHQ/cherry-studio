@@ -177,6 +177,7 @@ describe('artifactPanePath', () => {
     })
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires distinct filenames with and without trailing spaces.
   it.skipIf(process.platform === 'win32')('reads the spaced filename when an unspaced sibling is also present', () => {
     // Bug: trimming a trailing space opens the sibling that has no space.
     const root = mkdtempSync(join(tmpdir(), 'artifact-space-sibling-'))
@@ -199,6 +200,7 @@ describe('artifactPanePath', () => {
     }
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires distinct filenames with and without trailing spaces.
   it.skipIf(process.platform === 'win32')('reads the spaced filename when no unspaced sibling exists', () => {
     // Bug: trimming a trailing space builds a path that is not the file that was opened.
     const root = mkdtempSync(join(tmpdir(), 'artifact-space-only-'))
