@@ -1577,8 +1577,9 @@ describe('MainWindowService', () => {
     // the window callbacks, onReady arms the launch-to-tray flag and creates
     // the initial window. The mocked WindowManager does not replay created
     // events, so tests drive the captured callbacks manually.
-    async function bootWith(onLaunch: boolean) {
+    async function bootWith(onLaunch: boolean, trayEnabled = true) {
       prefValues['app.tray.on_launch'] = onLaunch
+      prefValues['app.tray.enabled'] = trayEnabled
       await (svc as any).onInit()
       await (svc as any).onReady()
       const created = (windowManagerMock.onWindowCreatedByType.mock.calls as any[])[0]?.[1]
@@ -1761,6 +1762,20 @@ describe('MainWindowService', () => {
         await vi.advanceTimersByTimeAsync(1)
         expect(main.show).toHaveBeenCalledTimes(closed ? 0 : 1)
       }
+    })
+
+    it('shows the initial window if launch-to-tray is saved but the tray is disabled', async () => {
+      platformState.isMac = true
+      const { created } = await bootWith(true, false)
+
+      const initial = createMockWindow()
+      windowManagerMock.getWindow.mockReturnValue(initial)
+      created({ window: initial })
+      initial.emit('ready-to-show')
+      svc.reportStartupState('main', 'painted')
+      await Promise.resolve()
+
+      expect(initial.show).toHaveBeenCalledTimes(1)
     })
 
     it('clears the flag when the initial window is destroyed before ready-to-show', async () => {

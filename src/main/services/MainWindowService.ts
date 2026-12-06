@@ -156,13 +156,18 @@ export class MainWindowService extends BaseService {
     this.registerDisposable(() => app.removeListener('web-contents-created', handler))
   }
 
+  private shouldLaunchToTray(): boolean {
+    const preferences = application.get('PreferenceService')
+    return preferences.get('app.tray.enabled') && preferences.get('app.tray.on_launch')
+  }
+
   protected async onReady() {
     // Mac: when launching into tray, suppress the Dock icon up-front by telling
     // WindowManager that Main-type windows do not contribute to Dock visibility.
     // WindowManager reads this override when the first Main window is created
     // (in createWindow's trailing updateDockVisibility), so the Dock is hidden
     // from the moment the app finishes launching.
-    const isLaunchToTray = application.get('PreferenceService').get('app.tray.on_launch')
+    const isLaunchToTray = this.shouldLaunchToTray()
     if (isLaunchToTray) {
       application.get('WindowManager').behavior.setMacShowInDockByType(WindowType.Main, false)
     }
