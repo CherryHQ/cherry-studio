@@ -26,11 +26,11 @@ Status: proposed
 
 ## 验收条件
 
-- AC1 — 在内嵌浏览器面板点击弹出可打开独立原生 BrowserWindow，保留当前 URL 与登录会话，无需重新登录。 (verification: unit, renderer, and Electron; owner: browser lifecycle)
+- AC1 — 在内嵌浏览器面板点击弹出可打开独立原生 BrowserWindow，保留当前 URL 与基于 Cookie 的登录会话，无需重新登录；依赖页面级会话状态的登录会在新窗口中重新建立该状态。 (verification: unit, renderer, and Electron; owner: browser lifecycle)
 - AC2 — 多个独立浏览器弹窗可同时打开，各自的页面和状态互不覆盖。 (verification: unit, renderer, and Electron; owner: browser lifecycle)
-- AC3 — 关闭弹窗或点击重新停靠可将最新 URL 与登录会话恢复至原内嵌面板，保留这些数据。 (verification: unit, renderer, and Electron; owner: browser lifecycle)
+- AC3 — 关闭弹窗或点击重新停靠可将最新 URL 与基于 Cookie 的登录会话恢复至原内嵌面板。重建后的页面状态仅限安全分区持久化的部分：滚动位置、未提交的表单输入和页面级 sessionStorage 不会保留，依赖页面级会话状态的登录会在重新停靠后重新建立该状态。 (verification: unit, renderer, and Electron; owner: browser lifecycle)
 - AC4 — 弹窗位置与尺寸按显示器持久化，下次弹出时恢复到可见工作区内，显示器断开时可以回落。 (verification: unit and Electron; owner: window geometry)
-- AC5 — 从弹窗发出的网页标注、选区文字与截图准确送达来源对话的输入框，其他对话收不到这些内容。 (verification: unit, renderer, and Electron; owner: composer integration)
+- AC5 — 从弹窗发出的网页标注、选区文字与截图只送达来源对话的活动输入框，其他对话收不到这些内容。来源窗口已切换到其他对话时不投递，原对话与被切换到的对话的输入框都不会收到。标注相关检查覆盖智能体会话的浏览器面板；聊天话题的浏览器面板没有标注回调。 (verification: unit, renderer, and Electron; owner: composer integration)
 - AC6 — 现有 MCP/CDP 独立浏览器窗口、工具操作、网页弹窗和浏览历史重开保持原有行为，并有共存回归测试覆盖。 (verification: unit and integration; owner: browser control)
 
 ## 风险

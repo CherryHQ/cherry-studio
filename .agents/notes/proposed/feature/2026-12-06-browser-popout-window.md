@@ -26,11 +26,11 @@ Send annotations, selected text and screenshots only when the source window’s 
 
 ## Acceptance criteria
 
-- AC1 — Clicking pop-out in the embedded browser panel opens a standalone native BrowserWindow preserving the current URL and login session without re-authentication. (verification: unit, renderer, and Electron; owner: browser lifecycle)
+- AC1 — Clicking pop-out in the embedded browser panel opens a standalone native BrowserWindow preserving the current URL and the cookie-backed login session without re-authentication; logins that depend on page-level session state re-establish that state in the new window. (verification: unit, renderer, and Electron; owner: browser lifecycle)
 - AC2 — Multiple standalone browser pop-out windows can remain open concurrently without overwriting each other's pages or state. (verification: unit, renderer, and Electron; owner: browser lifecycle)
-- AC3 — Closing a pop-out window or clicking re-dock restores the latest URL and login session back to its origin embedded panel without data loss. (verification: unit, renderer, and Electron; owner: browser lifecycle)
+- AC3 — Closing a pop-out window or clicking re-dock restores the latest URL and the cookie-backed login session to its origin embedded panel. Rebuilt page state is limited to what the security partition persists: scroll position, unsubmitted form input and page-level sessionStorage do not carry over, and logins that depend on page-level session state re-establish that state after re-dock. (verification: unit, renderer, and Electron; owner: browser lifecycle)
 - AC4 — Pop-out window position and size persist per display and restore inside the visible work area on subsequent pop-outs, including display disconnect fallback. (verification: unit and Electron; owner: window geometry)
-- AC5 — From a pop-out window, page annotations, selected text, and screenshots deliver accurately to the originating conversation composer without leaking to other conversations. (verification: unit, renderer, and Electron; owner: composer integration)
+- AC5 — From a pop-out window, page annotations, selected text, and screenshots deliver to the originating conversation's active composer only, without leaking to other conversations. When the source window has switched to another conversation, nothing is delivered and neither the original nor the switched-to composer receives the artifact. Annotation checks cover Agent session browser panes; chat Topic panes supply no annotation callback. (verification: unit, renderer, and Electron; owner: composer integration)
 - AC6 — Existing MCP/CDP standalone browser windows, tool actions, popups, and browser history reopening continue working unchanged, backed by coexistence regression tests. (verification: unit and integration; owner: browser control)
 
 ## Risks
