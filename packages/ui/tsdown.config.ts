@@ -7,6 +7,7 @@ export default defineConfig({
     'code-block': 'src/code-block.ts',
     mermaid: 'src/mermaid.ts',
     chart: 'src/chart.ts',
+    'gen-ui': 'src/gen-ui.ts',
     'components/index': 'src/components/index.ts',
     'icons/index': 'src/components/icons/index.ts',
     'icons/providers/index': 'src/components/icons/providers/index.ts',
