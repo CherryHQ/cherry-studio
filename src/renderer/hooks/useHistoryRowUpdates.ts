@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 
 import { loggerService } from '@logger'
-import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
+import { DataApiError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import type { Message } from '@shared/data/types/message'
+import { CoalescingTask } from '@shared/utils/async'
 
 import { historyPageLayout, keepHistoryPageLayout } from './historyPageLayout'
+import { useLatest } from './useLatest'
 
 const logger = loggerService.withContext('historyRows')
 
@@ -14,6 +16,14 @@ export type HistorySlot = { page: number; item: number; sibling?: number }
 type HistoryRead = 'written' | 'pending' | 'not-found'
 type Read = { newer?: Promise<HistoryRead> }
 const pageReads = new WeakMap<object, Map<string, Read>>()
+const rowRetryDelays = [1000, 2000, 4000]
+
+type RowRefreshStatus = 'idle' | 'recovering' | 'stopped'
+type RowRetry = {
+  task: CoalescingTask
+  failure?: { attempts: number; stopped: boolean }
+  timer?: ReturnType<typeof setTimeout>
+}
 
 type PrependPages<Page> = (
   ids: ReadonlySet<string>,
@@ -36,6 +46,124 @@ export interface PageRows<Item, Entity extends Row> {
   replace(items: Item[], slot: HistorySlot, row: Entity): Item[]
 }
 
+function useProjectionRowRetry(
+  scope: string | undefined,
+  has: (id: string) => boolean,
+  refreshRow: ReplyHistory['refreshRow']
+) {
+  const retry = useMemo(
+    (): { rows: Map<string, RowRetry>; status: RowRefreshStatus; active: boolean } | undefined =>
+      scope === undefined ? undefined : { rows: new Map(), status: 'idle', active: true },
+    [scope]
+  )
+  const latest = useLatest({ has, refreshRow })
+  const [visible, setVisible] = useState<{ owner: typeof retry; status: RowRefreshStatus }>()
+  const status = visible?.owner === retry ? visible?.status : undefined
+
+  const publishStatus = useCallback(() => {
+    if (!retry) return
+    let status: RowRefreshStatus = 'idle'
+    for (const { failure } of retry.rows.values()) {
+      if (!failure) continue
+      status = failure.stopped ? 'stopped' : 'recovering'
+      if (failure.stopped) break
+    }
+    if (retry.status !== status) {
+      retry.status = status
+      setVisible({ owner: retry, status })
+    }
+  }, [retry])
+
+  useLayoutEffect(() => {
+    if (!retry) return
+    retry.active = true
+    return () => {
+      retry.active = false
+      for (const { timer } of retry.rows.values()) clearTimeout(timer)
+      retry.rows.clear()
+    }
+  }, [retry])
+
+  useLayoutEffect(() => {
+    if (!retry) return
+    for (const [id, entry] of retry.rows) {
+      if (has(id)) continue
+      clearTimeout(entry.timer)
+      retry.rows.delete(id)
+    }
+    publishStatus()
+  }, [retry, has, publishStatus])
+
+  const run = useCallback(
+    function runRow(id: string, entry: RowRetry) {
+      if (!retry?.active || entry.timer !== undefined || entry.failure?.stopped) return
+      const alreadyRunning = entry.task.isRunning
+      const task = entry.task.run(async () => {
+        if (retry.rows.get(id) !== entry || !latest.current.has(id)) return
+        const result = await latest.current.refreshRow(id)
+        if (retry.rows.get(id) !== entry) return
+        if (result === 'not-found') retry.rows.delete(id)
+        if (entry.failure) {
+          entry.failure = undefined
+          publishStatus()
+        }
+      })
+      if (alreadyRunning) return
+
+      // Observe the drain once, even when several notifications join it.
+      void task.then(
+        () => {
+          if (retry.rows.get(id) === entry && !entry.task.isRunning) retry.rows.delete(id)
+        },
+        (error: unknown) => {
+          logger.warn('Could not update changed history row', { id, error })
+          if (retry.rows.get(id) !== entry) return
+          if (latest.current.has(id)) {
+            const attempts = (entry.failure?.attempts ?? 0) + 1
+            const delay = error instanceof DataApiError && error.isRetryable ? rowRetryDelays[attempts - 1] : undefined
+            entry.failure = { attempts, stopped: delay === undefined }
+            if (delay !== undefined) {
+              entry.timer = setTimeout(() => {
+                entry.timer = undefined
+                runRow(id, entry)
+              }, delay)
+            }
+          } else {
+            retry.rows.delete(id)
+          }
+          publishStatus()
+        }
+      )
+    },
+    [latest, publishStatus, retry]
+  )
+
+  const retryHistoryRows = useCallback(() => {
+    if (!retry) return
+    for (const [id, entry] of retry.rows) {
+      if (!entry.failure?.stopped || !latest.current.has(id)) continue
+      entry.failure = { attempts: 0, stopped: false }
+      run(id, entry)
+    }
+    publishStatus()
+  }, [latest, publishStatus, retry, run])
+
+  return {
+    refreshProjectionRow(id: string) {
+      if (!retry?.active) return
+      let entry = retry.rows.get(id)
+      if (!entry) {
+        entry = { task: new CoalescingTask() }
+        retry.rows.set(id, entry)
+      }
+      run(id, entry)
+    },
+    historyRefreshFailed: status === 'recovering' || status === 'stopped',
+    canRetryHistoryRows: status === 'stopped',
+    retryHistoryRows
+  }
+}
+
 export function useHistoryRowUpdates<
   Item,
   Entity extends Row,
@@ -49,7 +177,8 @@ export function useHistoryRowUpdates<
   scope: string,
   refresh: (options: { throwOnError: true }) => Promise<Page[] | undefined>,
   excludedSiblings: ReadonlySet<string>,
-  prependPages?: PrependPages<Page>
+  prependPages?: PrependPages<Page>,
+  retryProjectionRows = false
 ) {
   const request = useMemo(
     (): {
@@ -165,6 +294,11 @@ export function useHistoryRowUpdates<
     }
     return { get, readAvailable, refreshRow }
   }, [positions, pages, read, rows, write])
+  const { refreshProjectionRow, ...rowRefresh } = useProjectionRowRetry(
+    retryProjectionRows ? scope : undefined,
+    has,
+    updates.refreshRow
+  )
   const replyHistory = useMemo<ReplyHistory>(
     () => ({
       layout: pages.length ? positions : undefined,
@@ -217,10 +351,12 @@ export function useHistoryRowUpdates<
         missing.push(id)
         continue
       }
-      void updates.refreshRow(id).catch((error) => logger.warn('Could not update changed history row', { id, error }))
+      if (retryProjectionRows) refreshProjectionRow(id)
+      else
+        void updates.refreshRow(id).catch((error) => logger.warn('Could not update changed history row', { id, error }))
     }
     if (missing.length && request.failed)
       void verifyMembership(missing).catch((error) => logger.warn('Could not refresh history membership', { error }))
   }
-  return { replyHistory, onChange, refreshMembership: verifyMembership }
+  return { replyHistory, onChange, refreshMembership: verifyMembership, ...rowRefresh }
 }

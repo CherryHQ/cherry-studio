@@ -184,6 +184,9 @@ export interface AgentChatRuntimeState {
   streamingLayers: MessageStreamingLayers
   optimisticAskUserQuestionInputsByToolCallId: Record<string, unknown>
   isLoading: boolean
+  historyRefreshFailed: boolean
+  canRetryHistoryRows: boolean
+  retryHistoryRows: () => void
   hasOlder?: boolean
   loadOlder?: () => void
   selectAllPagination?: MessageListSelectAllPagination
@@ -302,6 +305,9 @@ export function useAgentChatRuntimeState({
     setActiveBranch,
     persistedPartsByMessageId,
     isLoading,
+    historyRefreshFailed,
+    canRetryHistoryRows,
+    retryHistoryRows,
     hasOlder,
     loadOlder,
     selectAllPagination,
@@ -630,6 +636,9 @@ export function useAgentChatRuntimeState({
     streamingLayers,
     optimisticAskUserQuestionInputsByToolCallId,
     isLoading,
+    historyRefreshFailed,
+    canRetryHistoryRows,
+    retryHistoryRows,
     hasOlder,
     loadOlder,
     selectAllPagination,
