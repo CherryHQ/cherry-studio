@@ -463,7 +463,8 @@ vi.mock('@renderer/hooks/agent/useAgentSessionStreamStatuses', () => ({
     new Map(sessionIds.map((sessionId) => [sessionId, { isPending: true, status: 'streaming' }]))
 }))
 
-vi.mock('@renderer/hooks/command', () => ({
+vi.mock(import('@renderer/hooks/command'), async (importOriginal) => ({
+  ...(await importOriginal()),
   useCommandHandler: useCommandHandlerMock
 }))
 

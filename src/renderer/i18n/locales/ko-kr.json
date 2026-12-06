@@ -6504,6 +6504,7 @@
   "settings.shortcuts.prev_topic": "이전 대화",
   "settings.shortcuts.print": "인쇄",
   "settings.shortcuts.quick_assistant": "빠른 어시스턴트",
+  "settings.shortcuts.quick_open_file": "작업 공간 파일 빠르게 열기",
   "settings.shortcuts.rename_topic": "대화 이름 변경",
   "settings.shortcuts.reset": "초기화",
   "settings.shortcuts.reset_defaults_confirm": "모든 단축키를 초기화하시겠습니까?",

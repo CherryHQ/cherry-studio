@@ -6504,6 +6504,7 @@
   "settings.shortcuts.prev_topic": "前のトピック",
   "settings.shortcuts.print": "印刷",
   "settings.shortcuts.quick_assistant": "クイックアシスタント",
+  "settings.shortcuts.quick_open_file": "ワークスペースのファイルをすばやく開く",
   "settings.shortcuts.rename_topic": "トピックの名前を変更",
   "settings.shortcuts.reset": "リセット",
   "settings.shortcuts.reset_defaults_confirm": "すべてのショートカットをリセットしてもよろしいですか？",

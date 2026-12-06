@@ -6504,6 +6504,7 @@
   "settings.shortcuts.prev_topic": "上一個對話",
   "settings.shortcuts.print": "列印",
   "settings.shortcuts.quick_assistant": "快速助理",
+  "settings.shortcuts.quick_open_file": "快速開啟工作區檔案",
   "settings.shortcuts.rename_topic": "重新命名對話",
   "settings.shortcuts.reset": "重設",
   "settings.shortcuts.reset_defaults_confirm": "確定要重設所有快捷鍵嗎？",
