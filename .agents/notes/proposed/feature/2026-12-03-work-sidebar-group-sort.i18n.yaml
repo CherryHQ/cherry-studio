@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-03-work-sidebar-group-sort.md
+2026-12-03-work-sidebar-group-sort.md: b3c6a938c202a9af975a69868cdb638796f35315
+2026-12-03-work-sidebar-group-sort.zh.md: 80bd03fedc4cda37eebb658aafc14d5c84bc2a49
