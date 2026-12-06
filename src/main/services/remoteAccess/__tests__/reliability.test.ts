@@ -983,4 +983,111 @@ describe('remote agent reliability regressions', () => {
       expect(read.sha256).toBe(ref.sha256)
     }
   })
+
+  it('publishes updated idleRevision when replaceMessageParts mutates a settled message after pause/deny', async () => {
+    const subscription = agentSessionService.onSessionUpdated(({ sessionId: updatedId }) => {
+      hub.publishSession(updatedId)
+    })
+    try {
+      const subscribed = await call('agent.sessions.subscribe', { sessionId })
+      let projection = (await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)).projection
+      await call('agent.subscriptions.activate', {
+        subscriptionId: subscribed.subscriptionId,
+        appliedCursor: projection.cursor
+      })
+
+      const saved = agentSessionMessageService.saveMessage({
+        sessionId,
+        message: {
+          id: randomUUID(),
+          role: 'assistant',
+          status: 'paused',
+          data: { parts: [{ type: 'text', text: 'Before deny reconciliation' }] }
+        }
+      })
+      hub.publishSession(sessionId)
+      projection = await drain(projection)
+      const beforeRevision = projection.session.idleRevision
+      expect(beforeRevision).toBeDefined()
+
+      await tick()
+      // Post-turn local runtime reconciliation (e.g. Codex publishRootMessage after approval cancel)
+      // updates message parts and touches session.updatedAt after onTerminal already fired.
+      agentSessionMessageService.replaceMessageParts(sessionId, saved.id, [
+        { type: 'text', text: 'After deny reconciliation' }
+      ])
+
+      projection = await drain(projection)
+      expect(Number(projection.session.historyRevision)).toBeGreaterThan(Number(beforeRevision))
+      expect(projection.session.idleRevision).toBe(projection.session.historyRevision)
+
+      const receipt = await call('agent.messages.send', {
+        commandId: randomUUID(),
+        sessionId,
+        text: 'Next turn after denied approval',
+        expectedIdleRevision: projection.session.idleRevision
+      })
+      expect(receipt).toMatchObject({ status: 'applied' })
+    } finally {
+      subscription.dispose()
+    }
+  })
+
+  it('publishes updated idleRevision when a post-pause saveMessage re-persists the settled assistant message', async () => {
+    const subscription = agentSessionService.onSessionUpdated(({ sessionId: updatedId }) => {
+      hub.publishSession(updatedId)
+    })
+    try {
+      const subscribed = await call('agent.sessions.subscribe', { sessionId })
+      let projection = (await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)).projection
+      await call('agent.subscriptions.activate', {
+        subscriptionId: subscribed.subscriptionId,
+        appliedCursor: projection.cursor
+      })
+
+      const messageId = randomUUID()
+      agentSessionMessageService.saveMessage({
+        sessionId,
+        message: {
+          id: messageId,
+          role: 'assistant',
+          status: 'paused',
+          data: { parts: [{ type: 'text', text: 'First paused persist' }] }
+        }
+      })
+      projection = await drain(projection)
+      const beforeRevision = projection.session.idleRevision
+      expect(beforeRevision).toBeDefined()
+
+      await tick()
+      // Simulates AgentSessionRuntimeService closing a paused/denied turn via AgentSessionMessageBackend.persistAssistant
+      // right after PersistenceListener + onTerminal already settled the stream.
+      agentSessionMessageService.saveMessage(
+        {
+          sessionId,
+          message: {
+            id: messageId,
+            role: 'assistant',
+            status: 'paused',
+            data: { parts: [{ type: 'text', text: 'Post-close re-persisted paused message' }] }
+          }
+        },
+        { publishDataChange: true }
+      )
+
+      projection = await drain(projection)
+      expect(Number(projection.session.historyRevision)).toBeGreaterThan(Number(beforeRevision))
+      expect(projection.session.idleRevision).toBe(projection.session.historyRevision)
+
+      const receipt = await call('agent.messages.send', {
+        commandId: randomUUID(),
+        sessionId,
+        text: 'Immediate follow-up after post-close persist',
+        expectedIdleRevision: projection.session.idleRevision
+      })
+      expect(receipt).toMatchObject({ status: 'applied' })
+    } finally {
+      subscription.dispose()
+    }
+  })
 })

@@ -236,6 +236,10 @@ export class AgentSessionService {
     this.sessionUpdated.fire({ sessionId })
   }
 
+  notifySessionUpdated(sessionId: string): void {
+    this.sessionUpdated.fire({ sessionId })
+  }
+
   notifyReadModelChange(
     sessionIds: readonly string[],
     kind: 'membership' | 'projection',

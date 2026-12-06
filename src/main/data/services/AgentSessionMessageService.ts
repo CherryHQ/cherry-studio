@@ -2741,6 +2741,7 @@ export class AgentSessionMessageService {
     notifyDataApiDataChange([
       { endpoint: '/agent-sessions/:sessionId/messages', kind: 'projection', routeParams: { sessionId } }
     ])
+    agentSessionService.notifySessionUpdated(sessionId)
     return message
   }
 
@@ -3455,6 +3456,7 @@ export class AgentSessionMessageService {
         { endpoint: '/agent-sessions/:sessionId/messages/:messageId', entityIds: [result.entity.id] }
       ])
     }
+    agentSessionService.notifySessionUpdated(sessionId)
   }
 
   importMessagesTx(
@@ -4424,6 +4426,7 @@ export class AgentSessionMessageService {
         entityIds: [messageId]
       }
     ])
+    agentSessionService.notifySessionUpdated(sessionId)
     return saved
   }
 
@@ -4568,6 +4571,7 @@ export class AgentSessionMessageService {
           entityIds: [messageId]
         }
       ])
+      agentSessionService.notifySessionUpdated(sessionId)
     }
     return applied
   }
@@ -4632,6 +4636,7 @@ export class AgentSessionMessageService {
         entityIds: [retired]
       }
     ])
+    agentSessionService.notifySessionUpdated(sessionId)
     return true
   }
 }
