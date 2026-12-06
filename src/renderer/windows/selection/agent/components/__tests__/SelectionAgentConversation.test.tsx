@@ -1,6 +1,6 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ComposerSerializedDraft } from '@renderer/components/composer/tokens'
@@ -23,7 +23,9 @@ const mocks = vi.hoisted(() => ({
     | undefined,
   sessionModel: undefined as string | undefined,
   model: undefined as { id: string } | undefined,
-  sendMessage: vi.fn(async () => true)
+  sendMessage: vi.fn(async () => true),
+  historyRefreshFailed: false,
+  retryHistoryRows: vi.fn()
 }))
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -45,7 +47,10 @@ vi.mock('@renderer/pages/agents/useAgentChatRuntimeState', () => ({
     partsByMessageId: {},
     isPending: false,
     stop: mocks.stop,
-    editing: mocks.editing
+    editing: mocks.editing,
+    historyRefreshFailed: mocks.historyRefreshFailed,
+    canRetryHistoryRows: mocks.historyRefreshFailed,
+    retryHistoryRows: () => mocks.retryHistoryRows(sessionId)
   })
 }))
 vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
@@ -55,8 +60,10 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.ipcRequest },
   useIpcOn: (event: string, handler: (payload: never) => void) => mocks.ipcHandlers.set(event, handler)
 }))
-vi.mock('@renderer/pages/agents/components/AgentSessionMessages', () => ({ default: () => null }))
-vi.mock('@renderer/pages/agents/AgentComposerSlot', () => ({ default: () => null }))
+vi.mock('@renderer/pages/agents/components/AgentSessionMessages', () => ({ default: () => <div>Saved history</div> }))
+vi.mock('@renderer/pages/agents/AgentComposerSlot', () => ({
+  default: ({ sendDisabled }: { sendDisabled: boolean }) => <textarea aria-label="Message" disabled={sendDisabled} />
+}))
 vi.mock('../SelectionAgentHeader', () => ({
   SelectionAgentHeader: (props: { onOpenInMainWindow?: () => void }) => {
     mocks.openInMainWindow = props.onOpenInMainWindow
@@ -95,10 +102,30 @@ describe('SelectionAgentConversation', () => {
     mocks.status = undefined
     mocks.approvalAnchors = []
     mocks.editing = undefined
+    mocks.historyRefreshFailed = false
     mocks.ipcRequest.mockReset()
     MockUseCacheUtils.resetMocks()
     MockUsePreferenceUtils.resetMocks()
     takeAgentDraftHandoffs('session-1')
+  })
+
+  it('retries this session’s history without interrupting the composer', async () => {
+    mocks.historyRefreshFailed = true
+    renderConversation()
+    await act(async () => {})
+
+    const banner = screen.getByRole('alert')
+    expect(banner).toHaveTextContent('common.refresh_failed')
+    expect(screen.getByText('Saved history')).toBeVisible()
+    const composer = screen.getByRole('textbox', { name: 'Message' })
+    expect(composer).toBeEnabled()
+    fireEvent.change(composer, { target: { value: 'Another question' } })
+    fireEvent.click(within(banner).getByRole('button', { name: 'common.retry' }))
+    expect(mocks.retryHistoryRows).toHaveBeenCalledExactlyOnceWith('session-1')
+    const liveComposer = screen.getByRole('textbox', { name: 'Message' })
+    expect(liveComposer).toBe(composer)
+    expect(liveComposer).toBeEnabled()
+    expect(liveComposer).toHaveValue('Another question')
   })
 
   it('sends the first message once, keeping its quote token, and keeps nothing back once accepted', async () => {

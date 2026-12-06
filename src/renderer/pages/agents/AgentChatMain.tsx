@@ -8,6 +8,7 @@ import type {
   MessageStreamingLayers,
   MessageToolApprovalInput
 } from '@renderer/components/chat/messages/types'
+import { ResourceRefreshErrorBanner } from '@renderer/components/chat/resourceList/ResourceRefreshErrorBanner'
 import type { ConversationComposerPlacement } from '@renderer/components/composer/ConversationComposerStage'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { Citation } from '@renderer/types/message'
@@ -32,6 +33,9 @@ interface AgentChatMainProps {
   streamingLayers: MessageStreamingLayers
   optimisticAskUserQuestionInputsByToolCallId: Record<string, unknown>
   isLoading: boolean
+  historyRefreshFailed: boolean
+  canRetryHistoryRows: boolean
+  retryHistoryRows: () => void
   hasOlder?: boolean
   loadOlder?: () => void
   selectAllPagination?: MessageListSelectAllPagination
@@ -60,6 +64,9 @@ export default function AgentChatMain({
   streamingLayers,
   optimisticAskUserQuestionInputsByToolCallId,
   isLoading,
+  historyRefreshFailed,
+  canRetryHistoryRows,
+  retryHistoryRows,
   hasOlder,
   loadOlder,
   selectAllPagination,
@@ -87,6 +94,11 @@ export default function AgentChatMain({
 
   return (
     <div className="relative flex min-h-0 w-full flex-1 translate-z-0 flex-col overflow-hidden">
+      {historyRefreshFailed && (
+        <div className="mx-3 shrink-0">
+          <ResourceRefreshErrorBanner onRetry={retryHistoryRows} retrying={!canRetryHistoryRows} />
+        </div>
+      )}
       <div className="min-h-0 flex-1">
         <AgentSessionMessagesWithAgentRightPaneAction
           agentId={agentId}

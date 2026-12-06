@@ -235,17 +235,19 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     [sessionId]
   )
   const membership = useHistoryPageProjection(pages, sessionMembership, keepMembership)
-  const { replyHistory, onChange, refreshMembership } = useHistoryRowUpdates(
-    pages,
-    membership.byId,
-    sessionRows,
-    readRow,
-    writePage,
-    sessionId,
-    refreshPages,
-    membership.excluded,
-    prependPages
-  )
+  const { replyHistory, onChange, refreshMembership, historyRefreshFailed, canRetryHistoryRows, retryHistoryRows } =
+    useHistoryRowUpdates(
+      pages,
+      membership.byId,
+      sessionRows,
+      readRow,
+      writePage,
+      sessionId,
+      refreshPages,
+      membership.excluded,
+      prependPages,
+      enabled
+    )
   const refreshReservedMessages = useCallback(
     async (ids: readonly string[]) => {
       if (!enabled) return
@@ -421,6 +423,9 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     setActiveBranch,
     persistedPartsByMessageId,
     isLoading: enabled && isLoading,
+    historyRefreshFailed,
+    canRetryHistoryRows,
+    retryHistoryRows,
     hasOlder: hasNext,
     loadOlder: loadNext,
     selectAllPagination,

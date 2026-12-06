@@ -6,6 +6,7 @@ import { useCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
+import { ResourceRefreshErrorBanner } from '@renderer/components/chat/resourceList/ResourceRefreshErrorBanner'
 import { createComposerUserMessageParts } from '@renderer/components/composer/composerDraft'
 import type { ComposerSerializedDraft } from '@renderer/components/composer/tokens'
 import {
@@ -160,6 +161,11 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
           {...headerProps}
         />
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          {session && runtime.historyRefreshFailed && (
+            <div className="mx-3 shrink-0">
+              <ResourceRefreshErrorBanner onRetry={runtime.retryHistoryRows} retrying={!runtime.canRetryHistoryRows} />
+            </div>
+          )}
           {session && (
             <AgentSessionMessages
               agentId={agent?.id}
