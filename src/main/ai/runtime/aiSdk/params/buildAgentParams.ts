@@ -33,6 +33,7 @@ import {
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { isFunctionCallingModel } from '@shared/utils/model'
+import { clampOutputBudget, resolveOutputBudgetCeiling } from '@shared/utils/outputBudget'
 import {
   finalizeWebToolRoutes,
   isSupportFastMode,
@@ -262,7 +263,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     selection: reasoningSelection,
     model: invocationModel,
     profile: reasoningProfile.wire,
-    maxTokens: requestedMaxOutputTokens ?? model.maxOutputTokens,
+    maxTokens: clampOutputBudget(requestedMaxOutputTokens ?? model.maxOutputTokens, model.maxOutputTokens),
     assistantSummary: assistant?.settings.reasoning_summary
   })
   const nativeFileSupport = resolveNativeFileSupport(provider, model, {
@@ -801,9 +802,38 @@ function buildAgentOptions(
     sdkConfig.providerOptionsKey,
     reasoning.budgetTokens
   )
-  const maxOutputTokens = adjustMaxOutputTokensForReasoning(requestedMaxOutputTokens, endpointType, {
-    budgetTokens: effectiveBudgetTokens
+  // Explicit thinking overrides bypass `resolveModeBudget`'s `clampToMaxTokens`,
+  // so bound them here: the Anthropic adapter sends
+  // `max_tokens = remainder + thinking`, and an unbounded override would push
+  // that total above the requested total / model ceiling (#26372).
+  const outputCeiling = resolveOutputBudgetCeiling(model.maxOutputTokens)
+  const boundedBudgetTokens = boundAnthropicThinkingBudget(
+    effectiveBudgetTokens,
+    requestedMaxOutputTokens,
+    outputCeiling,
+    endpointType
+  )
+  if (boundedBudgetTokens !== effectiveBudgetTokens) {
+    effectiveProviderOptions = withThinkingBudget(
+      effectiveProviderOptions,
+      sdkConfig.providerOptionsKey,
+      boundedBudgetTokens
+    )
+  }
+  const adjustedMaxOutputTokens = adjustMaxOutputTokensForReasoning(requestedMaxOutputTokens, endpointType, {
+    budgetTokens: boundedBudgetTokens
   })
+  // Defense in depth: `requestedMaxOutputTokens` is already clamped, but the
+  // reasoning adjustment and custom `standardParams` merges run after it —
+  // clamp again so no path can put an out-of-`u32` value on the wire (#26372).
+  const maxOutputTokens = clampOutputBudget(adjustedMaxOutputTokens, model.maxOutputTokens)
+  if (maxOutputTokens !== undefined && maxOutputTokens !== adjustedMaxOutputTokens) {
+    logger.warn('clamped final max output tokens to the provider-accepted range', {
+      modelId: model.id,
+      requested: adjustedMaxOutputTokens,
+      clamped: maxOutputTokens
+    })
+  }
   if (maxOutputTokens !== undefined) {
     standardParams = { ...standardParams, maxOutputTokens }
   } else if ('maxOutputTokens' in standardParams) {
@@ -823,7 +853,8 @@ function buildAgentOptions(
     sdkConfig.providerSettings.fetch = createCustomParamsFetch(
       sdkConfig.providerSettings.fetch ?? globalThis.fetch,
       customBodyParams,
-      chatCompletions
+      chatCompletions,
+      model.maxOutputTokens
     )
   }
   const finalProviderOptions =
@@ -885,6 +916,61 @@ function resolveEffectiveThinkingBudget(
 }
 
 /**
+ * Bound an explicit Anthropic thinking budget so the adapter-serialized total
+ * (`remainder + thinking`) stays within the requested total and the model
+ * ceiling (#26372). Mirrors `resolveModeBudget`'s `clampToMaxTokens`, which
+ * explicit provider-option overrides bypass. Returns `undefined` when no
+ * thinking budget can fit (the caller then omits thinking rather than sending
+ * an invalid `budget >= max_tokens` request). Anthropic also rejects
+ * `budget_tokens` below 1024, so a bound that would land below that minimum
+ * (e.g. a 1024-token cap leaving a 1023-token remainder) omits thinking
+ * instead of sending a request the API would reject. Exported for unit testing.
+ */
+export const ANTHROPIC_THINKING_MIN_BUDGET = 1024
+
+export function boundAnthropicThinkingBudget(
+  budgetTokens: number | undefined,
+  requestedMaxOutputTokens: number | undefined,
+  outputCeiling: number,
+  endpointType: EndpointType | undefined
+): number | undefined {
+  if (budgetTokens === undefined || endpointType !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return budgetTokens
+  if (!Number.isSafeInteger(budgetTokens) || budgetTokens <= 0) return undefined
+  const cap = requestedMaxOutputTokens !== undefined ? Math.min(requestedMaxOutputTokens, outputCeiling) : outputCeiling
+  const maxBudget = cap - 1
+  if (maxBudget < ANTHROPIC_THINKING_MIN_BUDGET) return undefined
+  const bounded = budgetTokens > maxBudget ? maxBudget : budgetTokens
+  if (bounded < ANTHROPIC_THINKING_MIN_BUDGET) return undefined
+  return bounded
+}
+
+function withThinkingBudget(
+  providerOptions: ProviderOptions,
+  providerOptionsKey: string,
+  budgetTokens: number | undefined
+): ProviderOptions {
+  const namespace = providerOptions[providerOptionsKey]
+  const thinking = (namespace as Record<string, unknown> | undefined)?.thinking
+  if (thinking === null || typeof thinking !== 'object' || Array.isArray(thinking)) return providerOptions
+  const thinkingRecord = thinking as Record<string, unknown>
+  if (thinkingRecord.type !== 'enabled') return providerOptions
+  // No budget fits (e.g. the total cap is 1 token): drop thinking rather than
+  // send an invalid `budget >= max_tokens` request.
+  if (budgetTokens === undefined) {
+    const ns = { ...(namespace as Record<string, unknown>) }
+    delete ns.thinking
+    return { ...providerOptions, [providerOptionsKey]: ns as ProviderOptions[string] }
+  }
+  return {
+    ...providerOptions,
+    [providerOptionsKey]: {
+      ...(namespace as Record<string, unknown>),
+      thinking: { ...thinkingRecord, budgetTokens }
+    }
+  }
+}
+
+/**
  * Merge per-request `callOverrides` (highest precedence) onto base sampling params +
  * providerOptions. Sampling passes through `filterStandardParams` for model-capability
  * gating (e.g. topK dropped for Gemini 3.x / Claude 4.7); providerOptions merge
@@ -899,14 +985,24 @@ export function applyCallOverrides(
 
   const sampling: Partial<Record<string, unknown>> = {}
   if (callOverrides.temperature !== undefined) sampling.temperature = callOverrides.temperature
-  if (callOverrides.maxOutputTokens !== undefined) sampling.maxOutputTokens = callOverrides.maxOutputTokens
+  if (callOverrides.maxOutputTokens !== undefined)
+    sampling.maxOutputTokens = clampOutputBudget(callOverrides.maxOutputTokens, model.maxOutputTokens)
   if (callOverrides.topP !== undefined) sampling.topP = callOverrides.topP
   if (callOverrides.topK !== undefined) sampling.topK = callOverrides.topK
   if (callOverrides.stopSequences !== undefined) sampling.stopSequences = callOverrides.stopSequences
   if (callOverrides.presencePenalty !== undefined) sampling.presencePenalty = callOverrides.presencePenalty
   if (callOverrides.frequencyPenalty !== undefined) sampling.frequencyPenalty = callOverrides.frequencyPenalty
   if (callOverrides.seed !== undefined) sampling.seed = callOverrides.seed
-  const standardParams = { ...base.standardParams, ...filterStandardParams(sampling, model) }
+  const mergedStandardParams = { ...base.standardParams, ...filterStandardParams(sampling, model) }
+  // `filterStandardParams` preserves unknown sampling keys; an out-of-range
+  // override must not survive the merge even if `resolveRequestedMaxOutputTokens`
+  // later overwrites it — clamp defensively (#26372).
+  if ('maxOutputTokens' in mergedStandardParams) {
+    const clamped = clampOutputBudget(mergedStandardParams.maxOutputTokens, model.maxOutputTokens)
+    if (clamped === undefined) delete mergedStandardParams.maxOutputTokens
+    else mergedStandardParams.maxOutputTokens = clamped
+  }
+  const standardParams = mergedStandardParams
 
   let providerOptions = base.providerOptions
   if (callOverrides.providerOptions) {

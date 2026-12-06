@@ -46,6 +46,7 @@ import type { Model, UniqueModelId } from '@shared/data/types/model'
 import { clampThresholdPercent } from '@shared/utils/contextSettings'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 import { isNonChatModel } from '@shared/utils/model'
+import { MAX_OUTPUT_TOKENS_WIRE_VALUE } from '@shared/utils/outputBudget'
 
 import { AssistantAvatarPicker } from '../components/AssistantAvatarPicker'
 import {
@@ -718,7 +719,7 @@ function AssistantSettingsCards({
           {values.enableMaxTokens ? (
             <InputNumber
               min={1}
-              max={Number.MAX_SAFE_INTEGER}
+              max={MAX_OUTPUT_TOKENS_WIRE_VALUE}
               step={1}
               aria-label={t('library.config.dialogs.edit.value_label', { name: labels.maxTokens })}
               className="h-8 w-24 rounded-lg px-2.5"
