@@ -3675,6 +3675,14 @@ describe('local protocol processes', () => {
     })
     await sending
     expect(JSON.parse(text())).toEqual({ outcome: { outcome: 'selected', optionId: 'opt-prod' } })
+    const completedAsk = observedParts(events).findLast(
+      (chunk): chunk is Extract<ReturnType<typeof observedParts>[number], { type: 'dynamic-tool' }> =>
+        chunk.type === 'dynamic-tool' && chunk.toolName === 'AskUserQuestion' && chunk.state === 'output-available'
+    )
+    expect(completedAsk?.state === 'output-available' ? completedAsk.output : undefined).toMatchObject({
+      answers: { interaction_1: 'Production' },
+      outcome: { outcome: 'selected', optionId: 'opt-prod' }
+    })
     await closeAndDrain()
 
     const thinking = create('acp', 'thought-thinking')
@@ -3687,6 +3695,83 @@ describe('local protocol processes', () => {
       expect.objectContaining({ id: 'reasoning-budget' })
     )
     await thinking.closeAndDrain()
+  })
+
+  it('emits AskUserQuestion tool calls and updates as AskUserQuestion parts without dropping completion', async () => {
+    const { connection, events, closeAndDrain } = create('acp', 'acp-ask-user-tool-call')
+    await connection.start(cwd)
+    await connection.send(input)
+    await vi.waitFor(() => expect(events.some((event) => event.type === 'turn-complete')).toBe(true))
+    const askParts = observedParts(events).filter(
+      (chunk): chunk is Extract<ReturnType<typeof observedParts>[number], { type: 'dynamic-tool' }> =>
+        chunk.type === 'dynamic-tool' && chunk.toolCallId === 'ask-tool-1'
+    )
+    expect(askParts[0]).toMatchObject({
+      toolName: 'AskUserQuestion',
+      state: 'input-available',
+      input: {
+        questions: [{ id: 'env', question: 'Deploy target?', header: 'Target' }]
+      }
+    })
+    expect(askParts.at(-1)).toMatchObject({
+      toolName: 'AskUserQuestion',
+      state: 'output-available',
+      output: {
+        answers: { env: 'Production' }
+      }
+    })
+    await closeAndDrain()
+  })
+
+  it('adopts matching AskUserQuestion toolCallId during elicitation/create but keeps regular tools separate', async () => {
+    const linked = create('acp', 'acp-ask-user-elicitation-linked')
+    await linked.connection.start(cwd)
+    const sendingLinked = linked.connection.send(input)
+    const linkedApproval = await waitForApproval(linked.events)
+    expect(linkedApproval.request).toMatchObject({ toolCallId: 'ask-elicit-1', toolName: 'AskUserQuestion' })
+    toolApprovalRegistry.dispatch(linkedApproval.request.approvalId, {
+      approved: true,
+      updatedInput: {
+        elicitationAction: 'accept',
+        elicitationContent: { target: 'Production' },
+        answers: { target: 'Production' }
+      }
+    })
+    await sendingLinked
+    const linkedDynamicTools = observedParts(linked.events).filter(
+      (chunk): chunk is Extract<ReturnType<typeof observedParts>[number], { type: 'dynamic-tool' }> =>
+        chunk.type === 'dynamic-tool'
+    )
+    expect(new Set(linkedDynamicTools.map((part) => part.toolCallId))).toEqual(new Set(['ask-elicit-1']))
+    expect(linkedDynamicTools.some((part) => part.toolName.startsWith('ACP: '))).toBe(false)
+    await linked.closeAndDrain()
+
+    const separate = create('acp', 'acp-tool-elicitation-linked')
+    await separate.connection.start(cwd)
+    const sendingSeparate = separate.connection.send(input)
+    const separateApproval = await waitForApproval(separate.events)
+    expect(separateApproval.request.toolName).toBe('AskUserQuestion')
+    expect(separateApproval.request.toolCallId).not.toBe('deploy-tool-1')
+    toolApprovalRegistry.dispatch(separateApproval.request.approvalId, {
+      approved: true,
+      updatedInput: {
+        elicitationAction: 'accept',
+        elicitationContent: { tag: 'v1.0.0' },
+        answers: { tag: 'v1.0.0' }
+      }
+    })
+    await sendingSeparate
+    const separateToolIds = new Set(
+      observedParts(separate.events)
+        .filter(
+          (chunk): chunk is Extract<ReturnType<typeof observedParts>[number], { type: 'dynamic-tool' }> =>
+            chunk.type === 'dynamic-tool'
+        )
+        .map((part) => part.toolCallId)
+    )
+    expect(separateToolIds.has('deploy-tool-1')).toBe(true)
+    expect(separateToolIds.size).toBe(2)
+    await separate.closeAndDrain()
   })
 
   it('keeps a Codex thread usable when its active model advertises no effort choices', async () => {

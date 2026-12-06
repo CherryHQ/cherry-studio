@@ -49,12 +49,14 @@ import { isAgentSkillName, parseAgentSlashCommand } from '@shared/ai/agentSessio
 import {
   ACP_HOST_PERMISSION_MODE_ID,
   ACP_NATIVE_PLAN_VALUE,
+  extractLocalAcpAskUserQuestion,
   getAcpHostPermissionModeSelection,
   getLocalAgentPreset,
   getAcpLaunchBypassArgs,
   getAcpLaunchPermission,
   getAcpNativePlanModes,
   isAcpHostPermissionMode,
+  isLocalAcpAskUserQuestionToolName,
   isLocalAgentPlaceholderTitle,
   isLocalAllowDecision,
   localCliPresetById,
@@ -278,6 +280,7 @@ export class AcpConnection extends LocalConnection {
     if (this.headless) return settle(this.denyUnattendedRequest()).reply
     this.detachToolTerminals(target.toolCallId, this.toolInputs.get(target.toolCallId)?.content)
     this.toolInputs.delete(target.toolCallId)
+    this.interactiveToolIds.add(target.toolCallId)
     const input = { ...toolInput, responseMode: 'native-request' }
     const answer = await this.approve(target.toolCallId, tool, input, requestSignal)
     if (turn.aborted || this.abort.signal.aborted) return settle({ approved: false }).reply
@@ -312,6 +315,7 @@ export class AcpConnection extends LocalConnection {
   private readonly pendingSessionMessages = new Map<string, Set<string>>()
   private readonly approvedWrites: Array<{ path: string; content: string }> = []
   private readonly permissionGrants = createAcpSessionPermissionGrants()
+  private readonly interactiveToolIds = new Set<string>()
   private readonly toolInputs = new Map<string, LocalAcpTool>()
   private readonly lateTools = new Map<string, { part: number; source: LocalSource; tool: LocalAcpTool }>()
   private readonly pendingUrlElicitations = new Map<string, AbortController>()
@@ -682,11 +686,34 @@ export class AcpConnection extends LocalConnection {
           return { action: 'cancel' }
         this.openCommandReply()
         try {
+          const rawToolCallId =
+            params.sessionId === this.session?.thread.id &&
+            'toolCallId' in params &&
+            typeof params.toolCallId === 'string'
+              ? params.toolCallId
+              : undefined
+          const existingTool = rawToolCallId ? this.toolInputs.get(rawToolCallId) : undefined
+          const existingOwner = rawToolCallId ? this.tools.get(rawToolCallId)?.name : undefined
+          const adoptedToolCallId =
+            rawToolCallId &&
+            (existingOwner === 'AskUserQuestion' ||
+              (existingTool &&
+                (isLocalAcpAskUserQuestionToolName(existingTool.name) ||
+                  isLocalAcpAskUserQuestionToolName(existingTool.title) ||
+                  extractLocalAcpAskUserQuestion(existingTool) != null)))
+              ? rawToolCallId
+              : undefined
+          if (adoptedToolCallId) {
+            this.detachToolTerminals(adoptedToolCallId, existingTool?.content)
+            this.toolInputs.delete(adoptedToolCallId)
+            this.interactiveToolIds.add(adoptedToolCallId)
+          }
           return await this.elicit(
             params.message,
             params.requestedSchema,
             this.localSessionInfo.protocolInfo?.agent?.name ?? this.config.presetId ?? 'ACP',
-            requestSignal
+            requestSignal,
+            adoptedToolCallId
           )
         } catch (error) {
           if (error instanceof RangeError) throw acpHostError.invalidRequest(error.message)
@@ -741,31 +768,35 @@ export class AcpConnection extends LocalConnection {
         const signal = AbortSignal.any([this.turnAbort.signal, requestSignal])
         const question = this.harness?.permissionQuestion?.(params)
         if (question) {
-          const answer = await this.approve(
-            approvalId,
-            'AskUserQuestion',
-            {
-              questions: [
-                {
-                  id: approvalId,
-                  question: question.text,
-                  header: 'Question',
-                  multiSelect: false,
-                  options: question.options
-                }
-              ],
-              responseMode: 'native-request'
-            },
-            signal
-          )
+          const questionInput = {
+            questions: [
+              {
+                id: approvalId,
+                question: question.text,
+                header: 'Question',
+                multiSelect: false,
+                options: question.options
+              }
+            ],
+            responseMode: 'native-request' as const
+          }
+          this.interactiveToolIds.add(approvalId)
+          const answer = await this.approve(approvalId, 'AskUserQuestion', questionInput, signal)
           if (this.abort.signal.aborted || signal.aborted) return { outcome: { outcome: 'cancelled' } }
           const choice = answer.approved ? selectedQuestionAnswer(answer.updatedInput) : undefined
           const optionId = choice ? question.optionIdFor(choice) : undefined
-          const outcome =
-            optionId && params.options.some((option) => option.optionId === optionId)
-              ? { outcome: 'selected' as const, optionId }
-              : { outcome: 'cancelled' as const }
-          if (this.active) this.result(approvalId, outcome)
+          const selectedOption = optionId ? params.options.find((option) => option.optionId === optionId) : undefined
+          const outcome = selectedOption
+            ? { outcome: 'selected' as const, optionId: selectedOption.optionId }
+            : { outcome: 'cancelled' as const }
+          const selectedLabel = selectedOption ? selectedOption.name.trim() || choice : undefined
+          if (this.active) {
+            this.result(approvalId, {
+              ...questionInput,
+              answers: selectedLabel ? { [approvalId]: selectedLabel } : {},
+              outcome
+            })
+          }
           return { outcome }
         }
         const sessionCwd = this.effectiveSessionCwd(params.sessionId, cwd)
@@ -2025,8 +2056,7 @@ export class AcpConnection extends LocalConnection {
     tool: (id, patch) => {
       if (this.active) {
         this.openCommandReply()
-        const owner = this.tools.get(id)?.name
-        if (owner === 'AskUserQuestion' || owner === 'ExitPlanMode') return
+        if (this.interactiveToolIds.has(id)) return
         this.endContent()
       }
       const previous = this.toolInputs.get(id) ?? this.lateTools.get(id)?.tool
@@ -2094,6 +2124,28 @@ export class AcpConnection extends LocalConnection {
   }
 
   private buildToolPart(id: string, tool: LocalAcpTool): DynamicToolUIPart {
+    const askUser = extractLocalAcpAskUserQuestion(tool)
+    if (askUser) {
+      const identity = { type: 'dynamic-tool' as const, toolCallId: id, toolName: 'AskUserQuestion' }
+      if (tool.status === 'failed') {
+        const errorOutput = tool.rawOutput ?? tool.content ?? tool.status
+        return {
+          ...identity,
+          state: 'output-error',
+          input: askUser.input,
+          errorText: typeof errorOutput === 'string' ? errorOutput : JSON.stringify(errorOutput)
+        }
+      }
+      if (tool.status === 'completed') {
+        return {
+          ...identity,
+          state: 'output-available',
+          input: askUser.input,
+          output: askUser.output ?? askUser.input
+        }
+      }
+      return { ...identity, state: 'input-available', input: askUser.input }
+    }
     const identity = { type: 'dynamic-tool' as const, toolCallId: id, toolName: acpToolName(tool.name) }
     if (tool.status === 'completed' || tool.status === 'failed') {
       const { rawOutput, content, ...metadata } = tool
@@ -2382,6 +2434,7 @@ export class AcpConnection extends LocalConnection {
         } else if (final !== tool) this.publishTool(id, final)
       }
       this.toolInputs.clear()
+      this.interactiveToolIds.clear()
     }
     super.finish(acpError(error, this.process.stderr), finishReason, publish)
   }
