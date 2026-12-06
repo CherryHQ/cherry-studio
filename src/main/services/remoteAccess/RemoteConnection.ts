@@ -206,6 +206,13 @@ export class RemoteConnection {
       this.incomingUploads.delete(input.requestId)
       this.incomingUploadBytes -= input.bytes.length
     }
+    if (params.ok && !this.hasFreshToken()) {
+      params = {
+        ok: false,
+        requestId: input.requestId,
+        error: { reason: 'TOKEN_EXPIRED', message: 'Device token expired' }
+      }
+    }
     await this.send({ jsonrpc: '2.0', method: 'agent.uploads.ack', params })
   }
 
@@ -242,7 +249,7 @@ export class RemoteConnection {
   isAuthenticated(): boolean {
     return this.authentication !== undefined
   }
-  private hasFreshToken(): boolean {
+  hasFreshToken(): boolean {
     return Boolean(this.authentication && this.authentication.expiresAt > Date.now())
   }
   send(value: unknown, requireFreshToken = false): Promise<void> {

@@ -320,6 +320,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.local_agents.web_start': ({ agentId, ...config }) =>
     application.get('LocalAgentWebUiService').start(resolveLocalAgentRequest(config, agentId)),
   'ai.local_agents.web_stop': ({ presetId }) => application.get('LocalAgentWebUiService').stop(presetId),
+  'ai.local_agents.web_open': ({ presetId }) => application.get('LocalAgentWebUiService').openUrl(presetId),
   'ai.codebuddy_web.status': () => application.get('CodeBuddyWebUiService').getStatus(),
   'ai.codebuddy_web.start': ({ agentId, ...config }) =>
     application.get('CodeBuddyWebUiService').start(resolveLocalAgentRequest(config, agentId)),

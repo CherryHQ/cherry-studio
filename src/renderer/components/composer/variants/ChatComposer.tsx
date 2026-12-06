@@ -1954,6 +1954,7 @@ const ChatComposerInner = ({
       }
     },
     [
+      actionsRef,
       buildQueuedPayload,
       canSteer,
       clearCurrentDraft,

@@ -31,7 +31,7 @@ import { withCherryMeta } from '@shared/data/types/uiParts'
 
 import { COALESCE_WINDOW_MS, type RemoteAgentHub } from '../agentJournal'
 import { INLINE_TEXT_LIMIT, PERSISTED_INLINE_TEXT_LIMIT, sha256 } from '../agentQueries'
-import { RemoteAccessService } from '../RemoteAccessService'
+import { guardDomainResponseDuringGrace, RemoteAccessService } from '../RemoteAccessService'
 import { RemoteConnection } from '../RemoteConnection'
 import { RemotePairing } from '../RemotePairing'
 import { RemoteTokens } from '../RemoteTokens'
@@ -1081,7 +1081,75 @@ describe('remote agent reliability regressions', () => {
         })
       ).rejects.toMatchObject({ data: { reason: 'NOT_FOUND' } })
 
+      // List-edit-read on a managed attachment without changing message.updatedAt rejects old ContentRef with REVISION_EXPIRED.
+      const updatedLiveBytes = Buffer.from('Agent generated file content v2 - updated')
+      const beforeEditParts = await call('agent.parts.list', {
+        sessionId,
+        messageId: saved.id,
+        messageRevision: String(Date.parse(saved.updatedAt))
+      })
+      const liveSaved = agentSessionMessageService.saveMessage({
+        sessionId,
+        message: {
+          id: randomUUID(),
+          role: 'assistant',
+          status: 'success',
+          data: {
+            parts: [
+              withCherryMeta(
+                { type: 'file', mediaType: 'text/plain', filename: 'agent-output.txt', url: 'file:///ignored' },
+                { fileEntryId: liveEntryId }
+              )
+            ]
+          }
+        }
+      })
+      expect(beforeEditParts.items).toHaveLength(4)
+      const latestSession = await call('agent.sessions.get', { sessionId })
+      const latestMessages = await call('agent.messages.list', {
+        sessionId,
+        historyRevision: latestSession.session.historyRevision
+      })
+      const liveMessageSummary = latestMessages.items.find(
+        (item: { messageId: string }) => item.messageId === liveSaved.id
+      )
+      expect(liveMessageSummary).toBeDefined()
+      const listedBeforeEdit = await call('agent.parts.list', {
+        sessionId,
+        messageId: liveSaved.id,
+        messageRevision: liveMessageSummary.revision
+      })
+      const originalRef = listedBeforeEdit.items[0].ref
+      await writeFile(livePath, updatedLiveBytes)
+      await expect(
+        call('agent.content.read', {
+          sessionId,
+          contentId: originalRef.contentId,
+          revision: originalRef.revision,
+          offset: '0',
+          maxBytes: 1024
+        })
+      ).rejects.toMatchObject({ data: { reason: 'REVISION_EXPIRED' } })
+      const listedAfterEdit = await call('agent.parts.list', {
+        sessionId,
+        messageId: liveSaved.id,
+        messageRevision: liveMessageSummary.revision
+      })
+      const updatedRef = listedAfterEdit.items[0].ref
+      expect(updatedRef.revision).not.toBe(originalRef.revision)
+      const reread = await call('agent.content.read', {
+        sessionId,
+        contentId: updatedRef.contentId,
+        revision: updatedRef.revision,
+        offset: '0',
+        maxBytes: 1024
+      })
+      expect(Buffer.from(reread.dataBase64, 'base64')).toEqual(updatedLiveBytes)
+      expect(reread.sha256).toBe(sha256(updatedLiveBytes))
+
       // Live Agent-managed file part without remoteAttachment also projects and reads cleanly.
+      const liveV3Bytes = Buffer.from('Agent generated file content v3 - live')
+      await writeFile(livePath, liveV3Bytes)
       const journal = hub.journal(sessionId)
       await journal.startRun('live file', 'agent-1', () => {})
       const listener = fake.streams.get(`agent-session:${sessionId}`)?.[0]
@@ -1106,9 +1174,9 @@ describe('remote agent reliability regressions', () => {
         name: 'agent-output.txt',
         ref: {
           contentId: livePartId,
-          byteLength: String(liveBytes.length),
+          byteLength: String(liveV3Bytes.length),
           mediaType: 'text/plain',
-          sha256: sha256(liveBytes)
+          sha256: sha256(liveV3Bytes)
         }
       })
       const liveRead = await call('agent.content.read', {
@@ -1118,10 +1186,91 @@ describe('remote agent reliability regressions', () => {
         offset: '0',
         maxBytes: 1024
       })
-      expect(Buffer.from(liveRead.dataBase64, 'base64')).toEqual(liveBytes)
-      expect(liveRead.sha256).toBe(sha256(liveBytes))
+      expect(Buffer.from(liveRead.dataBase64, 'base64')).toEqual(liveV3Bytes)
+      expect(liveRead.sha256).toBe(sha256(liveV3Bytes))
     } finally {
       await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('defers idleRevision publication after projection abandonment until live runtime work settles', async () => {
+    let { projection } = await subscribeActive()
+    const journal = hub.journal(sessionId)
+    const { executionId } = (await journal.startRun('projection error mid-stream', 'agent-1', () => {})) as {
+      started: true
+      executionId: string
+    }
+    projection = await drain(projection)
+
+    // Runtime stream is still active when a projection throw abandons execution.
+    expect(fake.streams.has(`agent-session:${sessionId}`)).toBe(true)
+    journal.abandonExecution(executionId, new Error('Projection crashed mid-stream'))
+    journal.publishSession(true)
+    projection = await drain(projection)
+    expect(projection.executions[executionId]).toMatchObject({ status: 'interrupted', durable: false })
+    // Must NOT advertise idleRevision while the underlying stream is still unsettled.
+    expect(projection.session.idleRevision).toBeUndefined()
+
+    // Once the runtime finishes and settles, poll() commits history and publishes the true idleRevision.
+    fake.streams.delete(`agent-session:${sessionId}`)
+    const finalMessage = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: {
+        id: randomUUID(),
+        role: 'assistant',
+        status: 'error',
+        data: { parts: [{ type: 'text', text: 'partial persisted' }] }
+      }
+    })
+    journal.poll()
+    projection = await drain(projection)
+    const expectedRevision = String(Date.parse(agentSessionService.getConversationById(sessionId).updatedAt))
+    expect(projection.session.historyRevision).toBe(expectedRevision)
+    expect(projection.session.idleRevision).toBe(expectedRevision)
+    const listed = await call('agent.messages.list', { sessionId, historyRevision: projection.session.historyRevision })
+    expect(listed.items.some((item: { messageId: string }) => item.messageId === finalMessage.id)).toBe(true)
+  })
+
+  it('turns successful domain responses and upload ACKs completed during grace into TOKEN_EXPIRED without dropping the socket', async () => {
+    const baseNow = Date.now()
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow + remoteLimits.tokenMs - 500)
+    try {
+      const request = { jsonrpc: '2.0', id: 'req-grace', method: 'agent.sessions.get', params: { sessionId } }
+      const resolvedBeforeSend = await connection.rpc.receive(request, undefined)
+      // Clock moves into the 30s refreshGraceMs window before writing the response.
+      nowSpy.mockReturnValue(baseNow + remoteLimits.tokenMs + 2_000)
+
+      const guarded = guardDomainResponseDuringGrace(connection, request, resolvedBeforeSend)
+      expect(guarded).toMatchObject({ id: 'req-grace', error: { data: { reason: 'TOKEN_EXPIRED' } } })
+      await expect(connection.send(guarded)).resolves.toBeUndefined()
+      expect(notifications.pop()).toEqual(guarded)
+
+      // Upload ACK finishing in grace is also converted to TOKEN_EXPIRED while keeping the socket alive.
+      nowSpy.mockReturnValue(baseNow + remoteLimits.tokenMs - 500)
+      const uploadId = randomUUID()
+      const writeSpy = vi.spyOn(hub.uploads, 'write').mockImplementationOnce(async () => {
+        nowSpy.mockReturnValue(baseNow + remoteLimits.tokenMs + 2_000)
+        return { uploadId, writerEpoch: '0', committedOffset: '5' } as never
+      })
+      await connection.receiveUpload({
+        kind: 'upload',
+        requestId: 'up-grace-1',
+        uploadId,
+        writerEpoch: '0',
+        offset: '0',
+        bytes: Buffer.from('hello')
+      })
+      writeSpy.mockRestore()
+      expect(notifications.pop()).toMatchObject({
+        method: 'agent.uploads.ack',
+        params: { ok: false, requestId: 'up-grace-1', error: { reason: 'TOKEN_EXPIRED' } }
+      })
+
+      // Socket stayed open across both grace-window refusals, so connection.refresh succeeds immediately.
+      const refreshed = await call('connection.refresh', {})
+      expect(refreshed.accessToken).toEqual(expect.any(String))
+    } finally {
+      nowSpy.mockRestore()
     }
   })
 })

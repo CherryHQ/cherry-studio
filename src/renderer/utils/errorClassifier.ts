@@ -1,6 +1,7 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
@@ -243,6 +244,8 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       [error.message, getSafeProviderErrorMessage(error)].join('\n')
     )
   ) {
+    if (providerId === OPENAI_CODEX_PROVIDER_ID) return classify('model')
+
     return {
       category: 'model',
       i18nKey: 'error.diagnosis.codex_model_unsupported',

@@ -47,7 +47,8 @@ import {
   sha256,
   toSessionSummary,
   toMessageModel,
-  utf8
+  utf8,
+  wireToolName
 } from './agentQueries'
 import { toMessageUsage } from './agentUsage'
 import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
@@ -141,6 +142,7 @@ export class SessionJournal {
   private retainedBytes = 0
   private listener?: RemoteAgentListener
   private execution?: LiveExecution
+  private pendingSettlement = false
   private readonly interactionDetails = new Map<
     string,
     {
@@ -288,7 +290,7 @@ export class SessionJournal {
     revision: string
   ): { fileEntryId: string; remoteAttachment?: { byteLength: number; sha256: string } } | undefined {
     const part = this.projection.parts[contentId]
-    if (!part || part.kind !== 'file' || part.revision !== revision) return undefined
+    if (!part || part.kind !== 'file' || part.ref.revision !== revision) return undefined
     return this.liveFiles.get(`${contentId}:${revision}`)
   }
 
@@ -298,14 +300,15 @@ export class SessionJournal {
     this.evict()
     if (this.starting) return
     if (!manager.hasLiveStream(this.topicId)) {
-      if (
-        this.execution &&
-        this.listener &&
+      const settled =
         !manager.hasUnsettledTopicWork(this.topicId) &&
         !application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
-      ) {
+      if (this.execution && this.listener && settled) {
         this.listener.dispose()
         this.abandonExecution(this.execution.executionId, new Error('Live stream ended without terminal event'))
+      } else if (this.pendingSettlement && settled) {
+        this.pendingSettlement = false
+        this.publishSession(true)
       }
       return
     }
@@ -335,6 +338,10 @@ export class SessionJournal {
     const execution = this.execution
     if (!execution || execution.executionId !== executionId) return
     this.execution = undefined
+    const unsettled =
+      application.get('AiStreamManager').hasUnsettledTopicWork(this.topicId) ||
+      application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
+    this.pendingSettlement = unsettled
     const message = error instanceof Error ? error.message : String(error)
     const persistenceFailure = toExecutionFailure(
       { name: error instanceof Error ? error.name : 'Error', message, stack: null },
@@ -356,7 +363,7 @@ export class SessionJournal {
       for (const [approvalId, approval] of execution.approvals) {
         if (approval.status === 'pending') this.setInteractionStatus(approvalId, 'expired')
       }
-      this.publishSession(true)
+      if (!unsettled) this.publishSession(true)
     } catch (cleanupError) {
       logger.error('Remote journal execution cleanup failed; resetting epoch', cleanupError as Error)
       this.reset()
@@ -401,6 +408,7 @@ export class SessionJournal {
   }
 
   ensureExecution(executionId: string): LiveExecution {
+    this.pendingSettlement = false
     if (this.execution?.executionId === executionId) return this.execution
     this.execution = {
       executionId,
@@ -597,7 +605,7 @@ export class SessionJournal {
     if (part.kind === 'file' && source.type === 'file') {
       const meta = readCherryMeta(source)
       if (meta?.fileEntryId) {
-        this.liveFiles.set(`${part.partId}:${part.revision}`, {
+        this.liveFiles.set(`${part.partId}:${part.ref.revision}`, {
           fileEntryId: meta.fileEntryId,
           remoteAttachment: meta.remoteAttachment
         })
@@ -685,7 +693,7 @@ export class SessionJournal {
           executionId: execution.executionId,
           toolCallId: chunk.toolCallId,
           kind: 'tool-input',
-          toolName: chunk.toolName,
+          toolName: wireToolName(chunk.toolName),
           content: { text: '' },
           state: 'streaming'
         })
@@ -923,12 +931,16 @@ export class SessionJournal {
   }
 
   publishSession(messagesChanged = false): void {
-    if (
-      messagesChanged &&
-      !this.execution &&
-      !this.starting &&
-      !application.get('AiStreamManager').hasLiveStream(this.topicId)
-    ) {
+    const manager = application.get('AiStreamManager')
+    const unsettled =
+      manager.hasUnsettledTopicWork(this.topicId) ||
+      application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
+    if (this.pendingSettlement) {
+      if (unsettled) return
+      this.pendingSettlement = false
+      messagesChanged = true
+    }
+    if (messagesChanged && !this.execution && !this.starting && !manager.hasLiveStream(this.topicId) && !unsettled) {
       this.commitHistory()
     }
     const session = toSessionSummary(getSession(this.sessionId), this.execution?.executionId)
@@ -1052,10 +1064,11 @@ export class SessionJournal {
     if (text.length > INLINE_TEXT_LIMIT) this.pins.set(`${partId}:${revision}`, utf8(text))
     const content = contentOf(partId, revision, text)
     const executionId = this.execution?.executionId
+    const wireName = wireToolName(toolName)
     const part: AgentPart =
       kind === 'tool-input'
-        ? { partId, revision, executionId, toolCallId, kind, toolName, content, state: 'completed' }
-        : { partId, revision, executionId, toolCallId, kind, toolName, content, state }
+        ? { partId, revision, executionId, toolCallId, kind, toolName: wireName, content, state: 'completed' }
+        : { partId, revision, executionId, toolCallId, kind, toolName: wireName, content, state }
     const existing = this.projection.parts[partId]
     if (existing) this.append({ kind: 'part.replaced', payload: { messageId, baseRevision: existing.revision, part } })
     else this.createPart(messageId, part)
@@ -1088,7 +1101,8 @@ export class SessionJournal {
       for (const liveKey of this.liveFiles.keys()) {
         const split = liveKey.lastIndexOf(':')
         const livePart = this.projection.parts[liveKey.slice(0, split)]
-        if (!livePart || livePart.revision !== liveKey.slice(split + 1)) this.liveFiles.delete(liveKey)
+        if (!livePart || livePart.kind !== 'file' || livePart.ref.revision !== liveKey.slice(split + 1))
+          this.liveFiles.delete(liveKey)
       }
     }
     this.seq += 1
@@ -1109,6 +1123,7 @@ export class SessionJournal {
     this.pins.clear()
     this.liveFiles.clear()
     this.interactionDetails.clear()
+    this.pendingSettlement = false
     this.projection = this.emptyProjection()
     this.writeEvent = createAgentJournalWriter(this.projection, integrity)
     if (this.execution) {

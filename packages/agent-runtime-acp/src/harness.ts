@@ -65,6 +65,7 @@ export interface AcpHarnessSession {
   inspectContextUsage?(): Promise<OperationResult<ThreadContextUsage>>
   contextAfterPrompt?(response: PromptResponse, revision: string): ThreadContextUsage | undefined
   consumeAssistantText?(text: string): boolean
+  close?(): void
 }
 
 export interface AcpHarnessAdapter {
@@ -84,7 +85,7 @@ export interface AcpHarnessAdapter {
     onNotification<T>(method: string, schema: { parse(params: unknown): T }, handle: (params: T) => void): void
     nativeTurn(event: AcpNativeTurn): void
   }): (sessionId: string) => {
-    readonly metadata: NonNullable<PromptRequest['_meta']>
+    readonly metadata?: NonNullable<PromptRequest['_meta']>
     read(response: PromptResponse): AcpTurnUsage | undefined
     release(): void
   }

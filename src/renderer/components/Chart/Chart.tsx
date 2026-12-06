@@ -16,6 +16,7 @@ export function Chart(props: ChartProps) {
     <Echarts
       ariaLabel={props.ariaLabel}
       className={props.className}
+      hoverLegendSeries={props.type !== 'pie' && props.sortLegendOnHover ? props.series : undefined}
       loading={props.loading}
       loadingColor={theme.colors[0] ?? theme.mutedForeground}
       loadingLabel={props.loadingLabel}

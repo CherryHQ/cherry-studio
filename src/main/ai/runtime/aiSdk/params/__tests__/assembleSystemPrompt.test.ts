@@ -27,8 +27,7 @@ function makeAssistant(overrides: Partial<Assistant> = {}): Assistant {
       mcpMode: 'auto',
       maxToolCalls: 20,
       enableMaxToolCalls: true,
-      enableWebSearch: false,
-      customParameters: []
+      enableWebSearch: false
     },
     ...overrides
   } as Assistant
