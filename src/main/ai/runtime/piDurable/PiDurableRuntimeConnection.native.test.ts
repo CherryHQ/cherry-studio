@@ -94,6 +94,7 @@ import { ConversationImportService } from '@main/services/conversationImport/Con
 import { getShellEnv } from '@main/utils/shellEnv'
 // oxlint-disable-next-line no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
+import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { McpServerSchema } from '@shared/data/types/mcpServer'
@@ -2073,6 +2074,147 @@ describe('desktop Pi Durable connection', () => {
       expect(events.filter((event) => event.type === 'error')).toEqual([])
     }
   )
+
+  function contextPreferences() {
+    const keys = [
+      'chat.context_settings.enabled',
+      'chat.context_settings.compress.enabled',
+      'chat.context_settings.compress.threshold_percent'
+    ] as const
+    const [enabled, compress, threshold] = keys
+    const original = keys.map((key) => MockMainPreferenceServiceUtils.getPreferenceValue(key))
+    onTestFinished(() => {
+      MockMainPreferenceServiceUtils.setPreferenceValue(enabled, original[0] as boolean)
+      MockMainPreferenceServiceUtils.setPreferenceValue(compress, original[1] as boolean)
+      MockMainPreferenceServiceUtils.setPreferenceValue(threshold, original[2] as number)
+    })
+    return (percent: number, globallyEnabled = true, compressionEnabled = true) => {
+      MockMainPreferenceServiceUtils.setPreferenceValue(enabled, globallyEnabled)
+      MockMainPreferenceServiceUtils.setPreferenceValue(compress, compressionEnabled)
+      MockMainPreferenceServiceUtils.setPreferenceValue(threshold, percent)
+    }
+  }
+
+  it('uses live automatic compaction preferences on the same ordinary connection', async () => {
+    const setContext = contextPreferences()
+    setContext(60)
+    sharedHosts()
+    const { capturePiConnectionSnapshot } = await vi.importActual<typeof PiConnectionSources>('./piConnectionSignature')
+    const signature = async () => (await capturePiConnectionSnapshot(input.sessionId, input.agentId, modelId)).signature
+    const initialSignature = await signature()
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, contextWindow: 1_048_576 }, stream: script.model })
+    )
+    writeFileSync(join(directory, 'threshold.txt'), 'fixture result')
+    let tokens = 0
+    script = respondingModel((call) => {
+      if (call.systemPrompt.startsWith('You are a context summarization assistant')) return assistantReply('Summary')
+      if (call.messages.at(-1)?.role === 'toolResult') return assistantReply('Final answer')
+      if (tokens === 0) return assistantReply('Earlier answer')
+      const tool = assistantReply([toolCallPart(uuid(), 'read', { path: 'threshold.txt' })], 'toolUse')
+      return { ...tool, usage: { ...tool.usage, totalTokens: tokens } }
+    })
+    const { connection, events } = await connect()
+    const run = async (prompt: string) => {
+      events.length = 0
+      await connection.send({ message: message(prompt) })
+      await done(events)
+      expect(events.some((event) => event.type === 'error')).toBe(false)
+    }
+    for (const scenario of [
+      { percent: 60, tokens: 630_000, expected: 1 },
+      { percent: 20, tokens: 210_000, expected: 1 },
+      { percent: 90, tokens: 944_000, expected: 1 },
+      { percent: 20, tokens: 1_040_000, expected: 0, enabled: false },
+      { percent: 20, tokens: 1_040_000, expected: 0, compress: false }
+    ]) {
+      setContext(scenario.percent, scenario.enabled, scenario.compress)
+      expect(await signature()).toBe(initialSignature)
+      tokens = 0
+      await run('Earlier source material '.repeat(4_000))
+      const start = script.calls.length
+      tokens = scenario.tokens
+      await run('Read the fixture file ' + 'recent context '.repeat(5_000))
+      const summaries = script.calls
+        .slice(start)
+        .filter((call) => call.systemPrompt.startsWith('You are a context summarization assistant'))
+      expect(summaries).toHaveLength(scenario.expected)
+      expect(await connection.getContextUsage()).toMatchObject({
+        status: 'confirmed',
+        value: { used: { tokens: assistantReply('Final answer').usage.totalTokens } }
+      })
+    }
+    expect(mocks.binding).toHaveBeenCalledTimes(1)
+  })
+
+  it('publishes the final native tool-loop total again when the desktop reconnects without input', async () => {
+    contextPreferences()(60, false)
+    sharedHosts()
+    writeFileSync(join(directory, 'usage.txt'), 'fixture result')
+    const tool = assistantReply([toolCallPart('usage-read', 'read', { path: 'usage.txt' })], 'toolUse')
+    const answer = assistantReply('Final answer')
+    setScript([
+      { ...tool, usage: { ...tool.usage, totalTokens: 588_934 } },
+      { ...answer, usage: { ...answer.usage, totalTokens: 136_254 } }
+    ])
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, contextWindow: 1_048_576 }, stream: script.model })
+    )
+    const cache = application.get('CacheService')
+    const key = AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(input.sessionId)
+    const expected = { modelId, result: { status: 'confirmed', value: { used: { tokens: 136_254 } } } }
+    const usage = () => cache.getShared(key)
+    const run = async (action: (connection: PiDurableRuntimeConnection) => Promise<void>) => {
+      BaseService.resetInstances()
+      const service = new AgentSessionRuntimeService()
+      await service._doInit()
+      const connection = await new PiDurableRuntimeDriver().connect(input)
+      connections.push(connection)
+      try {
+        service.adoptDurableConnection(input, contexts.context(connection.contextId!), connection)
+        await action(connection)
+        await expect.poll(usage, CHILD_WAIT).toMatchObject(expected)
+      } finally {
+        await connection.close()
+        await service._doDestroy()
+      }
+    }
+    await run((connection) => connection.send({ message: message('Read the usage fixture') }))
+    cache.deleteShared(key)
+    await run(async () => {})
+    expect(script.calls).toHaveLength(2)
+  })
+
+  it.each([false, true])('keeps a single scheduled reuse preflight summary (native enabled: %s)', async (enabled) => {
+    contextPreferences()(60, enabled, enabled)
+    snapshot.compactionPercent = 60
+    snapshot.model.contextWindow = 1_048_576
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, contextWindow: 1_048_576 }, stream: script.model })
+    )
+    const second = assistantReply('Recent answer')
+    second.usage = { ...second.usage, totalTokens: 640_000 }
+    setScript([
+      assistantReply('Earlier answer'),
+      second,
+      assistantReply('Preflight summary'),
+      assistantReply('Continued')
+    ])
+    const { connection, events } = await connect()
+    for (const prompt of ['Previous objective', 'Recent history '.repeat(8_000), 'Resume task']) {
+      events.length = 0
+      await connection.send({ message: message(prompt) })
+      await done(events)
+      expect(events.some((event) => event.type === 'error')).toBe(false)
+    }
+    expect(events.filter((event) => event.type === 'compaction-start')).toEqual([
+      { type: 'compaction-start', trigger: 'auto' }
+    ])
+    expect(
+      script.calls.filter((call) => call.systemPrompt.startsWith('You are a context summarization assistant'))
+    ).toHaveLength(1)
+    expect(text(events)).toContain('Continued')
+  })
 
   it.each(['success', 'overflow'] as const)(
     'reports %s during automatic compaction of a reused root',

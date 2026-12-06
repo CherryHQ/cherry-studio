@@ -117,8 +117,14 @@ without resending, while generation checks reject stale callbacks.
 
 The connected Composer invokes thread `compact()` while idle. Main holds the session
 until the native task settles and any summary submission is placed. The operation
-creates no chat input or reply. Automatic compaction can still attach its committed
-summary marker to the current reply.
+creates no chat input or reply. Native compaction summaries stay in model context and are
+omitted from the conversation's projected messages. Scheduled session reuse can attach a
+pre-send compaction marker to its reply.
+
+The backend reads the global Context Management switches and threshold on every native
+preparation and passive usage read. Each conversation uses its own model window and honors
+the native reserve. Turning either switch off disables native automatic threshold and overflow
+compaction. Explicit compaction and the scheduled reuse pre-send check remain available.
 
 ## Stop, close and reopen
 

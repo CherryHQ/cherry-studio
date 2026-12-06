@@ -1,8 +1,14 @@
+import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 
+import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import { normalizeContext } from '@earendil-works/pi-ai'
 import type { Message } from '@earendil-works/pi-ai'
+import { CompactionEntry, Harness, createRegistry, defineExtension, defineTool } from '@earendil-works/pi-durable'
+import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
+import { obj } from '@earendil-works/pi-schema'
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 
@@ -922,4 +928,153 @@ it('switches a plain-reasoning DeepSeek tool continuation to Anthropic while pin
   await thirdBinding.modelRuntime.completeSimple(thirdBinding.model, multiStepContext)
   expect(gateway.requests).toHaveLength(1)
   expect(gateway.requests[0].body).toMatchObject({ model: 'switch-fixture:deepseek-flash' })
+})
+
+it('measures the final OpenAI tool-loop response across SQLite reopen after compaction', async () => {
+  const wireModel = 'deepseek-v4.1-flash'
+  const responses = [
+    { content: 'History one', tokens: 100 },
+    { content: 'History two', tokens: 200 },
+    { content: 'History summary', tokens: 300 },
+    { tokens: 588_934 },
+    { content: 'Final answer', tokens: 136_254 }
+  ]
+  let responseIndex = 0
+  const server = createServer((req, res) => {
+    req.resume()
+    const index = responseIndex++
+    const response = responses[index]
+    if (!response) {
+      res.writeHead(500).end()
+      return
+    }
+    const isTool = response.content === undefined
+    const delta = isTool
+      ? {
+          reasoning_content: 'Use the fixture tool',
+          tool_calls: [
+            {
+              index: 0,
+              id: 'call_read',
+              type: 'function',
+              function: { name: 'read_fixture', arguments: '{}' }
+            }
+          ]
+        }
+      : { content: response.content }
+    const event = {
+      id: 'response-' + index,
+      model: wireModel,
+      choices: [{ index: 0, delta, finish_reason: isTool ? 'tool_calls' : 'stop' }],
+      usage: { prompt_tokens: response.tokens - 5, completion_tokens: 5, total_tokens: response.tokens }
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.end(`data: ${JSON.stringify(event)}
+
+data: [DONE]
+
+`)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())))
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('No test listener')
+  gateway.baseUrl = `http://127.0.0.1:${address.port}`
+  const provider = ProviderSchema.parse({
+    id: 'opencode',
+    name: 'OpenCode',
+    reportsActualCost: false,
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai-compatible' } }
+  })
+  const model = ModelSchema.parse({
+    id: `opencode::${wireModel}`,
+    providerId: provider.id,
+    name: wireModel,
+    apiModelId: wireModel,
+    capabilities: ['function-call', 'reasoning'],
+    contextWindow: 1_048_576,
+    maxOutputTokens: 393_216,
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true
+  })
+  registerGatewayModels(provider, [model])
+  const binding = await createPiGatewayModelBinding({ sessionId: 'restart-fixture' }, provider, model)
+  const registry = createRegistry()
+  let toolRuns = 0
+  registry.install(
+    defineExtension({
+      name: 'restart-fixture',
+      tools: [
+        defineTool({
+          name: 'read_fixture',
+          description: 'Read the restart fixture',
+          parameters: obj({}),
+          replay: 'safe',
+          execute: async () => {
+            toolRuns++
+            return { output: [{ type: 'text', text: 'fixture result' }] }
+          }
+        })
+      ]
+    })
+  )
+  const directory = await mkdtemp(join(tmpdir(), 'pi-gateway-restart-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  const open = async () => {
+    const native = await Harness.open(
+      await openNodeSqliteStorage(join(directory, 'durable.db')),
+      {
+        models: binding.modelRuntime,
+        registry,
+        settings: { compaction: { enabled: false, keepRecentTokens: 1 } }
+      },
+      context
+    )
+    return native
+  }
+  const native = await open()
+  let id
+  let before
+  try {
+    const root = await native.createConversation(
+      {
+        ownership: { kind: 'ownerless' },
+        agent: { model: { provider: binding.model.provider, modelId: binding.model.id } }
+      },
+      context
+    )
+    id = root.id
+    const send = async (content: string) => {
+      await root.submit({ type: 'input', content, whenBusy: 'followUp' }, context)
+      await root.waitForIdle(context)
+    }
+    await send('First research question')
+    await send('Second research question')
+    await native.waitForTask(await root.compact(undefined, context), context)
+    const entries = await root.entries({}, 100, undefined, context)
+    expect(JSON.stringify(entries)).toContain(CompactionEntry.kind)
+    await send('Read the fixture and give a final answer')
+    before = await root.contextUsage(context)
+    const assistant = before?.messages.filter((entry) => entry.role === 'assistant')
+    expect(assistant?.slice(-2).map((entry) => entry.usage.totalTokens)).toEqual([588_934, 136_254])
+    expect(assistant?.at(-2)?.content.some((part) => part.type === 'thinking')).toBe(true)
+    expect(toolRuns).toBe(1)
+  } finally {
+    await native.close(context)
+  }
+  const reopened = await open()
+  try {
+    const root = (await reopened.conversation(id, context))!
+    const after = await root.contextUsage(context)
+    expect([before?.tokens, after?.tokens]).toEqual([136_254, 136_254])
+    expect(responseIndex).toBe(responses.length)
+  } finally {
+    await reopened.close(context)
+  }
 })

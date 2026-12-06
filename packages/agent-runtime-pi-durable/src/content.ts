@@ -1,6 +1,6 @@
 import { copyJson, isJsonValue } from '@earendil-works/chord/json'
 import type { AssistantMessage, ToolResultMessage, UserMessage } from '@earendil-works/pi-ai'
-import type { EntryRecord, LiveState, ToolSlot } from '@earendil-works/pi-durable'
+import { CompactionEntry, type EntryRecord, type LiveState, type ToolSlot } from '@earendil-works/pi-durable'
 
 import { immutable, projectNestedTool, snapshotToolPart, type RuntimeMessage } from '@cherrystudio/agent-runtime'
 
@@ -81,7 +81,13 @@ export class ContentProjection {
   }
 
   entry(entry: EntryRecord, responseIds?: Map<string, string>): void {
-    if (!entry.model || entry.kind === 'cherry.imported-history' || entry.kind === 'cherry.reference-context') return
+    if (
+      !entry.model ||
+      CompactionEntry.is(entry) ||
+      entry.kind === 'cherry.imported-history' ||
+      entry.kind === 'cherry.reference-context'
+    )
+      return
     for (const [index, message] of entry.model.entries()) {
       if (message.role === 'system') continue
       if (message.role === 'toolResult') {

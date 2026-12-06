@@ -23,6 +23,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { openDurableStorage, prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
+import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
 import { createPiTelemetry } from '@main/ai/observability'
 import { planModelTransportRetry, type RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { Model } from '@shared/data/types/model'
@@ -136,11 +137,18 @@ export class DurableBackend {
         backendId: runtimeId(durableStoreId),
         openStorage: async () => root.storage,
         harness: {
-          settings: {
-            retry: {
-              enabled: false,
-              resumeInterrupted: true,
-              transportRetry: (message, state) => planModelTransportRetry(owner.transportFailures.get(message), state)
+          settings: () => {
+            const contextSettings = resolveGlobalContextSettings()
+            return {
+              retry: {
+                enabled: false,
+                resumeInterrupted: true,
+                transportRetry: (message, state) => planModelTransportRetry(owner.transportFailures.get(message), state)
+              },
+              compaction: {
+                enabled: contextSettings.enabled && contextSettings.compress.enabled,
+                thresholdPercent: contextSettings.compress.thresholdPercent
+              }
             }
           },
           telemetry: createPiTelemetry({

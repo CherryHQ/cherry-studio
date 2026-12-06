@@ -69,7 +69,7 @@ export async function readContextUsage(conversation: Conversation): Promise<Oper
       model: usage.model.modelId,
       revision: createHash('sha256').update(usage.revision).digest('hex'),
       contextWindow: usage.contextWindow,
-      used: { tokens: usage.tokens, precision: 'estimated' },
+      used: { tokens: usage.tokens, precision: usage.precision },
       basis: 'current-context',
       breakdown: { coverage: 'partial', categories },
       resources

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-07-pi-durable-context-compaction.md
+2026-12-07-pi-durable-context-compaction.md: fbf4ed92918f42854c27bcf6a6873a5df0deb047
+2026-12-07-pi-durable-context-compaction.zh.md: 5107fdf2091cd7905ebb427b3ccd0541078e18a5
