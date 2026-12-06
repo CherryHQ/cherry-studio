@@ -1383,6 +1383,48 @@ describe('AgentSessionRuntimeService', () => {
       expect(connection.executeCommand).not.toHaveBeenCalled()
     })
 
+    it.each(['claude-code', 'local'] as const)(
+      'keeps /clear idle gating across a busy branch mismatch after %s pushes a refreshed catalog',
+      async (agentType) => {
+        const cache = new Map<string, unknown>()
+        mocks.cacheSetShared.mockImplementation((key: string, value: unknown) => cache.set(key, value))
+        mocks.cacheGetShared.mockImplementation((key: string) => cache.get(key))
+        try {
+          mocks.getAgent.mockReturnValue({ id: 'agent-1', type: agentType, model: baseTurnInput.modelId })
+          entry.agentType = agentType
+          runtimeDriverRegistry.register({
+            type: agentType,
+            validateSession() {},
+            connect: vi.fn(),
+            commands: () => ({ liveCatalog: 'query' })
+          })
+          ;(service as any).handleRuntimeEvent(entry, { type: 'supported-commands', commands: [clear, goal] })
+
+          entry.branchHead = 'msg-a'
+          registerPendingApproval()
+          mocks.sharesBranch.mockReturnValueOnce(false)
+          await expect(service.runSlashCommand('session-1', '/clear')).resolves.toEqual({
+            accepted: false,
+            notice: { severity: 'error', title: t('common.agent_command_busy_approval') }
+          })
+
+          // Same-name non-builtin skill replaces builtin /clear and must not inherit requiresIdle.
+          ;(service as any).handleRuntimeEvent(entry, {
+            type: 'supported-commands',
+            commands: [{ name: 'clear', description: 'Project skill', argumentHint: '', builtin: false, skill: true }]
+          })
+          mocks.sharesBranch.mockReturnValueOnce(false)
+          await expect(service.runSlashCommand('session-1', '/clear')).rejects.toMatchObject({ reason: 'busy' })
+
+          expect(connection.close).not.toHaveBeenCalled()
+          expect(connection.executeCommand).not.toHaveBeenCalled()
+        } finally {
+          mocks.cacheSetShared.mockReset()
+          mocks.cacheGetShared.mockReset()
+        }
+      }
+    )
+
     it.each(['approval', 'closing', 'stopping', 'stale generation'] as const)(
       'rechecks /clear after waiting on the live catalog when %s changes',
       async (change) => {

@@ -612,4 +612,73 @@ describe('Claude native lifecycle', () => {
     })
     expect(f.events.at(-1)).toMatchObject({ type: 'result', reasoningTokens: undefined })
   })
+
+  it('preserves requiresIdle only on builtin idle-required commands pushed via commands_changed', () => {
+    const f = fixture()
+    f.system('commands_changed', {
+      commands: [
+        { name: 'clear', description: 'Shadowed skill', argumentHint: '', builtin: false },
+        { name: 'clear', description: 'Start a new conversation with empty context', argumentHint: '', builtin: true },
+        { name: 'compact', description: 'Compact conversation', argumentHint: '', builtin: true },
+        { name: 'deploy', description: 'Deploy project', argumentHint: '' }
+      ]
+    })
+    expect(f.events).toEqual([
+      {
+        type: 'supported-commands',
+        commands: [
+          {
+            name: 'clear',
+            description: 'Start a new conversation with empty context',
+            argumentHint: '',
+            builtin: true,
+            requiresIdle: true
+          },
+          { name: 'compact', description: 'Compact conversation', argumentHint: '', builtin: true },
+          { name: 'deploy', description: 'Deploy project', argumentHint: '' }
+        ]
+      }
+    ])
+    expect(
+      (f.events[0] as Extract<ClaudeControl, { type: 'supported-commands' }>).commands.find(
+        (command) => command.name === 'compact'
+      )?.requiresIdle
+    ).toBeUndefined()
+
+    f.events.length = 0
+    f.system('commands_changed', {
+      commands: [
+        { name: 'clear', description: 'Project skill clear', argumentHint: '', builtin: false },
+        { name: 'review', description: 'Review changes', argumentHint: '' }
+      ]
+    })
+    expect(f.events).toEqual([
+      {
+        type: 'supported-commands',
+        commands: [
+          { name: 'clear', description: 'Project skill clear', argumentHint: '', builtin: false },
+          { name: 'review', description: 'Review changes', argumentHint: '' }
+        ]
+      }
+    ])
+    expect(
+      (f.events[0] as Extract<ClaudeControl, { type: 'supported-commands' }>).commands.find(
+        (command) => command.name === 'clear'
+      )?.requiresIdle
+    ).toBeUndefined()
+
+    f.events.length = 0
+    f.system('commands_changed', {
+      commands: [{ name: 'clear', description: 'User command clear', argumentHint: '' }]
+    })
+    expect(f.events).toEqual([
+      {
+        type: 'supported-commands',
+        commands: [{ name: 'clear', description: 'User command clear', argumentHint: '' }]
+      }
+    ])
+    expect(
+      (f.events[0] as Extract<ClaudeControl, { type: 'supported-commands' }>).commands[0]?.requiresIdle
+    ).toBeUndefined()
+  })
 })

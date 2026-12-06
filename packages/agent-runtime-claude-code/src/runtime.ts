@@ -15,7 +15,7 @@ import type {
   Thread
 } from '@cherrystudio/agent-runtime'
 
-import { claudeCommandCatalog } from './commands'
+import { normalizeClaudeCommands } from './control'
 import { isUuid, nativeIdentity, rejected, runtimeError } from './identity'
 import { ClaudeOwner } from './owner'
 import type { ClaudeProjection } from './projection'
@@ -26,12 +26,6 @@ import type {
   ClaudeSessionOptions,
   ClaudeThreadHandle
 } from './types'
-
-const idleRequiredBuiltins = new Set<string>(
-  claudeCommandCatalog.builtinCommands
-    .filter((command) => 'requiresIdle' in command && command.requiresIdle)
-    .map(({ name }) => name)
-)
 
 export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): ClaudeCodeRuntime {
   options = { ...options }
@@ -193,14 +187,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
               )
             }
             const skills = await skillCatalog
-            const commands = await query.supportedCommands()
-            const builtins = new Set(commands.filter(({ builtin }) => builtin).map(({ name }) => name))
-            return commands.flatMap((command) => {
-              if (command.builtin)
-                return [idleRequiredBuiltins.has(command.name) ? { ...command, requiresIdle: true as const } : command]
-              if (builtins.has(command.name)) return []
-              return [skills.has(command.name) ? { ...command, skill: true as const } : command]
-            })
+            return normalizeClaudeCommands(await query.supportedCommands(), skills)
           }),
         executeCommand:
           commandInput &&

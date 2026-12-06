@@ -10,12 +10,34 @@ import type {
   SDKTaskProgressMessage,
   SDKTaskStartedMessage,
   SDKTaskUpdatedMessage,
-  SDKToolProgressMessage
+  SDKToolProgressMessage,
+  SlashCommand
 } from '@anthropic-ai/claude-agent-sdk'
 
-import type { OperationResult } from '@cherrystudio/agent-runtime'
+import type { OperationResult, RuntimeCommand } from '@cherrystudio/agent-runtime'
 
+import { claudeCommandCatalog } from './commands'
 import { isSyntheticClaudeModel } from './synthetic'
+
+const idleRequiredBuiltins = new Set<string>(
+  claudeCommandCatalog.builtinCommands
+    .filter((command) => 'requiresIdle' in command && command.requiresIdle)
+    .map(({ name }) => name)
+)
+
+/** Annotates builtin idle-required commands and drops shadowed non-builtin duplicates. */
+export function normalizeClaudeCommands(
+  commands: readonly SlashCommand[],
+  skills?: ReadonlySet<string>
+): RuntimeCommand[] {
+  const builtins = new Set(commands.filter(({ builtin }) => builtin).map(({ name }) => name))
+  return commands.flatMap((command) => {
+    if (command.builtin)
+      return [idleRequiredBuiltins.has(command.name) ? { ...command, requiresIdle: true as const } : command]
+    if (builtins.has(command.name)) return []
+    return [skills?.has(command.name) ? { ...command, skill: true as const } : command]
+  })
+}
 
 export interface ClaudeTaskFact {
   message: SdkTaskSystemMessage
@@ -64,7 +86,7 @@ export type ClaudeControl =
     }
   | {
       type: 'supported-commands'
-      commands: Extract<SDKMessage, { type: 'system'; subtype: 'commands_changed' }>['commands']
+      commands: RuntimeCommand[]
     }
   | { type: 'diagnostic'; message: string; detail?: unknown }
 
@@ -311,7 +333,7 @@ export class ClaudeControlState {
         this.reasoningTokens = message.estimated_tokens
         return
       case 'commands_changed':
-        this.emit({ type: 'supported-commands', commands: message.commands })
+        this.emit({ type: 'supported-commands', commands: normalizeClaudeCommands(message.commands) })
         return
       case 'background_tasks_changed':
         this.backgroundTasks = message.tasks
