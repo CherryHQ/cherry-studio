@@ -98,29 +98,35 @@ afterEach(() => {
 })
 
 describe('providerToAiSdkConfig — builder dispatch matrix', () => {
-  it.each(['api.groq.com', 'api.groq.com.example.test'])(
-    'serializes reasoning history according to the Chat Completions host %s',
-    async (host) => {
+  it.each([
+    { host: 'api.groq.com', implicitEndpoint: false },
+    { host: 'api.groq.com', implicitEndpoint: true },
+    { host: 'api.groq.com.example.test', implicitEndpoint: false },
+    { host: 'api.groq.com.example.test', implicitEndpoint: true }
+  ])(
+    'serializes reasoning history for $host with implicit endpoint=$implicitEndpoint',
+    async ({ host, implicitEndpoint }) => {
       const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
       const provider = makeProvider({
         id: 'custom-openai',
-        defaultChatEndpoint: endpoint,
-        endpointConfigs: { [endpoint]: { adapterFamily: 'openai-compatible', baseUrl: `https://${host}/openai/v1` } }
+        ...(!implicitEndpoint && { defaultChatEndpoint: endpoint }),
+        endpointConfigs: { [endpoint]: { baseUrl: `https://${host}/openai/v1` } }
       })
-      const config = await providerToAiSdkConfig(
-        provider,
-        makeModel({ providerId: provider.id, apiModelId: 'test-model' })
-      )
+      const configuredModel = makeModel({ providerId: provider.id, apiModelId: 'test-model' })
+      const resolvedEndpoint = resolveEffectiveEndpoint(provider, configuredModel)
+      const { sdkConfig: config } = await resolveSdkConfig(provider, configuredModel, resolvedEndpoint)
       expect(config.providerId).toBe('openai-compatible')
       if (config.providerId !== 'openai-compatible') throw new Error('Expected Chat Completions adapter')
       let messages: unknown[] | undefined
+      let requestUrl: string | undefined
       const model = createOpenAICompatible({
         ...(config.providerSettings as OpenAICompatibleProviderSettings),
-        fetch: async (_url, init) => {
+        fetch: async (url, init) => {
+          requestUrl = String(url)
           messages = JSON.parse(String(init?.body)).messages
           throw new Error('request captured')
         }
-      }).chatModel('test-model')
+      }).languageModel(config.modelId)
 
       await expect(
         model.doGenerate({
@@ -139,6 +145,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
           ]
         })
       ).rejects.toThrow('request captured')
+      expect(requestUrl).toBe(`https://${host}/openai/v1/chat/completions`)
       expect(messages?.[1]).toMatchObject({ role: 'assistant', content: 'Previous answer' })
       expect(messages?.[3]).toMatchObject({ role: 'assistant', content: 'Second answer' })
       if (host === 'api.groq.com') {

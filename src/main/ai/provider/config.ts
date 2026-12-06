@@ -895,7 +895,8 @@ function stripGroqReasoningHistory(body: Record<string, unknown>): Record<string
 function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'openai-compatible'> {
   const commonOptions = buildCommonOptions(ctx)
   const isDirectGroqChat =
-    ctx.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    (ctx.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+      (ctx.endpointType === undefined && ctx.aiSdkProviderId === 'openai-compatible')) &&
     URL.parse(ctx.baseConfig.baseURL)?.origin === 'https://api.groq.com'
 
   return {
