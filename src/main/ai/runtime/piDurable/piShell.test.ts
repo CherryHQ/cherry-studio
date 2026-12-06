@@ -7,18 +7,32 @@ import { createPowerShellToolDefinition } from '@earendil-works/pi-coding-agent'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import type * as CommandResolverModule from '@main/utils/commandResolver'
+import { findWindowsPosixShell } from '@main/utils/commandResolver'
 import * as windowsPowerShell from '@main/utils/windowsPowerShell'
 
-import { buildPiLoginPathPrefix, createPiPowerShellOperations, mergePiShellExecutionEnv } from './piShell'
+import {
+  buildPiLoginPathPrefix,
+  createPiPowerShellOperations,
+  mergePiShellExecutionEnv,
+  resolvePiShellPath
+} from './piShell'
 
 vi.mock('@main/core/platform', () => ({ isWin: true, isMac: false, isLinux: false, isDev: false, isPortable: false }))
+vi.mock('@main/utils/commandResolver', async () => {
+  const actual = await vi.importActual<typeof CommandResolverModule>('@main/utils/commandResolver')
+  return { ...actual, findWindowsPosixShell: vi.fn() }
+})
 vi.mock('path', async () => {
   const { win32 } = await vi.importActual<typeof NodePath>('node:path')
   return { ...win32, default: win32 }
 })
 
 describe('Pi Windows shell environment', () => {
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
 
   beforeEach(() => {
     const original = vi.mocked(application.getPath).getMockImplementation()
@@ -220,4 +234,12 @@ describe('Pi Windows shell environment', () => {
       expect((launchOptions as { env: Record<string, string> }).env).toEqual(mergePiShellExecutionEnv(baseEnv))
     }
   )
+
+  it('resolves POSIX shell fallback (including MinGit sh.exe) on Windows when unconfigured', () => {
+    const shPath = 'C:\\Cherry\\resources\\binaries\\win32-x64\\git\\usr\\bin\\sh.exe'
+    vi.stubGlobal('process', { ...process, platform: 'win32' })
+    vi.mocked(findWindowsPosixShell).mockReturnValue(shPath)
+
+    expect(resolvePiShellPath()).toBe(shPath)
+  })
 })

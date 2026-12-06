@@ -150,4 +150,22 @@ describe('AnydocReader', () => {
       fallbackFailure
     )
   })
+
+  it('delegates directly to fallback on Windows 7 without importing the native module', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64', getSystemVersion: () => '6.1.7601' })
+    fallbackLoadMock.mockResolvedValue([new Document({ text: 'fallback on win7' })])
+    try {
+      const content = new Uint8Array([1, 2, 3])
+      const docs = await createReader().loadDataAsContent(content, 'legacy.doc')
+
+      expect(docs).toHaveLength(1)
+      expect(docs[0]?.text).toBe('fallback on win7')
+      expect(toMarkdownBytesMock).not.toHaveBeenCalled()
+      await expect(new AnydocReader().loadDataAsContent(content, 'ppt.ppt')).rejects.toThrow(
+        'Windows 10 or later is required'
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

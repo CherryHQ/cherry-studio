@@ -9,7 +9,7 @@ import type { PowerShellOperations } from '@earendil-works/pi-coding-agent'
 import { application } from '@application'
 import { isWin } from '@main/core/platform'
 import { getBinarySearchDirs, getBinaryShimsDir, mergeBinaryExecutionEnv, mergeTieredPath } from '@main/utils/binaryEnv'
-import { autoDiscoverGitBash, validateGitBashPath } from '@main/utils/commandResolver'
+import { findWindowsPosixShell, validateGitBashPath } from '@main/utils/commandResolver'
 import { getManagedPowerShellDirs, resolveWindowsPowerShellExecutable } from '@main/utils/windowsPowerShell'
 
 const MAX_TIMEOUT_MS = 2_147_483_647
@@ -231,7 +231,7 @@ function readPiShellPathSetting(): string | undefined {
 export function resolvePiShellPath(): string | undefined {
   if (process.platform !== 'win32') return undefined
   const configured = readPiShellPathSetting()
-  if (!configured) return autoDiscoverGitBash() ?? undefined
+  if (!configured) return findWindowsPosixShell() ?? undefined
 
   const shellPath = validateGitBashPath(configured)
   if (!shellPath) throw new Error(`Configured Pi shellPath is unavailable or is not bash.exe: ${configured}`)

@@ -3,10 +3,19 @@ import fsp from 'node:fs/promises'
 import path from 'path'
 
 import { application } from '@application'
-import { isWin } from '@main/core/platform'
+import { isWin, isWindowsLegacy } from '@main/core/platform'
 
 import { getBinarySearchDirs } from './binaryEnv'
 import { isSameOrInside } from './file'
+
+const WINDOWS_10_REQUIRED_BUNDLED_BINARIES = new Set(['mise', 'mise-shim', 'bun', 'uv', 'uvx'])
+
+/**
+ * Return false on Windows < 10 for bundled binaries whose upstream builds require Windows 10+ APIs.
+ */
+export function isBundledBinarySupported(name: string): boolean {
+  return !(isWindowsLegacy() && WINDOWS_10_REQUIRED_BUNDLED_BINARIES.has(name.toLowerCase()))
+}
 
 /**
  * Resolution for Cherry-managed binaries — turns a tool name into the on-disk
@@ -34,6 +43,9 @@ export async function getBinaryPath(name?: string): Promise<string> {
   }
 
   const binaryName = getBinaryName(name)
+  if (!isBundledBinarySupported(name)) {
+    return binaryName
+  }
   for (const dir of searchDirs) {
     const candidate = path.join(dir, binaryName)
     if (fs.existsSync(candidate)) {

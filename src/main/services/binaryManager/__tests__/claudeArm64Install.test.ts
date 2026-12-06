@@ -18,7 +18,8 @@ vi.mock('node:util', async (importOriginal) => ({
 vi.mock('@main/core/platform', () => ({
   get isWin() {
     return platform.isWin
-  }
+  },
+  isWindowsLegacy: () => false
 }))
 
 type Installer = {

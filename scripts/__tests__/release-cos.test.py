@@ -259,6 +259,61 @@ class ReleaseCosTests(unittest.TestCase):
             inventory = release.read_json(self.store, f"{self.prefix}/global/mac/{arch}.json")
             self.assertEqual(list(inventory), [f"global/mac/{arch}.bin"])
 
+    def test_legacy_upload_and_assemble_keep_global_isolated_and_merge_mac12(self):
+        Path("win7.exe").write_bytes(b"win7-setup")
+        Path("latest-win7.yml").write_text("version: 2.2.1\n", encoding="utf-8")
+        Path("release-upload.json").write_text(
+            json.dumps({"legacy/win7/win7.exe": "win7.exe", "legacy/win7/latest-win7.yml": "latest-win7.yml"}),
+            encoding="utf-8",
+        )
+        with (
+            patch.object(sys, "argv", ["release-cos.py", "upload-legacy", "win7", "x64"]),
+            patch.dict(os.environ, {"TAG": "v2.2.1", "TENCENT_CLOUD_SECRET_ID": "id", "TENCENT_CLOUD_SECRET_KEY": "key"}),
+            patch.object(release, "CosConfig") as config,
+            patch.object(release, "CosS3Client", return_value=self.store),
+        ):
+            release.main()
+            self.assertEqual(config.call_args.kwargs["Domain"], f"{release.BUCKET}.cos.ap-shanghai.myqcloud.com")
+
+        for arch in ("x64", "arm64"):
+            zip_name = f"Cherry-Studio-2.2.1-mac-{arch}-mac12.zip"
+            Path(zip_name).write_bytes(arch.encode())
+            manifest_name = f"latest-mac12-{arch}.yml"
+            Path(manifest_name).write_text(
+                json.dumps(
+                    {
+                        "version": "2.2.1",
+                        "files": [{"url": zip_name, "sha512": arch, "size": len(arch)}],
+                        "path": zip_name,
+                        "sha512": arch,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            Path("release-upload.json").write_text(
+                json.dumps({f"legacy/mac12/{zip_name}": zip_name, f"legacy/mac12/{manifest_name}": manifest_name}),
+                encoding="utf-8",
+            )
+            release.stage_legacy_build(self.store, self.prefix, "mac12", arch)
+
+        self.run_cli("assemble-legacy", "all")
+        inventory = json.loads(Path("cos-legacy-release.json").read_text())
+        self.assertIn("legacy/win7/latest-win7.yml", inventory["files"])
+        self.assertIn("legacy/mac12/latest-mac12.yml", inventory["files"])
+        self.assertNotIn("legacy/mac12/latest-mac12-x64.yml", inventory["files"])
+        self.assertNotIn("legacy/mac12/latest-mac12-arm64.yml", inventory["files"])
+        staged_names = {file.name for file in Path("github-legacy-artifacts").iterdir()}
+        self.assertEqual(
+            staged_names,
+            {
+                "win7.exe",
+                "latest-win7.yml",
+                "Cherry-Studio-2.2.1-mac-x64-mac12.zip",
+                "Cherry-Studio-2.2.1-mac-arm64-mac12.zip",
+                "latest-mac12.yml",
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

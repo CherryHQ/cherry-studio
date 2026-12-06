@@ -7,6 +7,7 @@ import {
   type SDKAgent
 } from '@cherrystudio/agent-runtime-cursor'
 import { CURSOR_PERMISSION_MODES, resolveCursorModelId } from '@cherrystudio/agent-runtime-cursor/cli'
+import { resolveOsCapabilities } from '@main/core/osCapabilities'
 import { getShellEnv } from '@main/utils/shellEnv'
 
 import { acquireLocalAgentBrowserLease } from '../../mcp/localAgentBrowserBridge'
@@ -52,6 +53,10 @@ export class CursorConnection extends LocalConnection {
 
   async start(cwd: string, resume?: string): Promise<this> {
     this.abort.signal.throwIfAborted()
+    const cursorSupport = resolveOsCapabilities().cursorSdkBuiltin
+    if (!cursorSupport.supported) {
+      throw new Error(cursorSupport.reason ?? 'Cursor SDK is not supported on this operating system')
+    }
     const model = resolveCursorModelId(this.config.nativeModel)
     this.localSessionInfo.activeModel = { id: model }
     this.localSessionInfo.images = true
