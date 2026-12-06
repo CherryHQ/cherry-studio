@@ -103,6 +103,7 @@ export const PROVIDER_ICON_LOADERS = {
   macos: () => import('./macos').then(({ MacosIcon }) => MacosIcon),
   mcp: () => import('./mcp').then(({ McpIcon }) => McpIcon),
   mcpso: () => import('./mcpso').then(({ McpsoIcon }) => McpsoIcon),
+  megabrain: () => import('./megabrain').then(({ MegabrainIcon }) => MegabrainIcon),
   meta: () => import('./meta').then(({ MetaIcon }) => MetaIcon),
   metaso: () => import('./metaso').then(({ MetasoIcon }) => MetasoIcon),
   miaoda: () => import('./miaoda/miaoda').then(({ MiaodaIcon }) => MiaodaIcon),

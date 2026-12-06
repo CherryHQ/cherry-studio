@@ -897,8 +897,8 @@
     }
   ],
   "providers": {
-    "version": "838dd44dfad6e333",
-    "count": 69,
+    "version": "33afaa982cda66c7",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -979,6 +979,10 @@
       {
         "id": "radeon-cloud",
         "name": "AMD GPU Cloud"
+      },
+      {
+        "id": "megabrain",
+        "name": "MegaBrain"
       },
       {
         "id": "tokendance",

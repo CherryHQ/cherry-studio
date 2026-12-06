@@ -100,6 +100,7 @@ import { meta as lovableMeta } from './lovable/meta'
 import { meta as macosMeta } from './macos/meta'
 import { meta as mcpMeta } from './mcp/meta'
 import { meta as mcpsoMeta } from './mcpso/meta'
+import { meta as megabrainMeta } from './megabrain/meta'
 import { meta as metaMeta } from './meta/meta'
 import { meta as metasoMeta } from './metaso/meta'
 import { meta as miaodaMeta } from './miaoda/meta'
@@ -278,6 +279,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   macos: macosMeta,
   mcp: mcpMeta,
   mcpso: mcpsoMeta,
+  megabrain: megabrainMeta,
   meta: metaMeta,
   metaso: metasoMeta,
   miaoda: miaodaMeta,

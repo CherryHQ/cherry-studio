@@ -102,6 +102,7 @@ import { LovableIcon } from './lovable/lovable'
 import { MacosIcon } from './macos'
 import { McpIcon } from './mcp'
 import { McpsoIcon } from './mcpso'
+import { MegabrainIcon } from './megabrain'
 import { MetaIcon } from './meta'
 import { type ProviderIconKey } from './meta-catalog'
 import { MetasoIcon } from './metaso'
@@ -281,6 +282,7 @@ export const PROVIDER_ICON_CATALOG = {
   macos: MacosIcon,
   mcp: McpIcon,
   mcpso: McpsoIcon,
+  megabrain: MegabrainIcon,
   meta: MetaIcon,
   metaso: MetasoIcon,
   miaoda: MiaodaIcon,

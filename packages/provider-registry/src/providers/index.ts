@@ -32,6 +32,7 @@ import p_litellm from './litellm'
 import p_lmstudio from './lmstudio'
 import p_longcat from './longcat'
 import p_mimo from './mimo'
+import p_megabrain from './megabrain'
 import p_minimax from './minimax'
 import p_minimax_global from './minimax-global'
 import p_mistral from './mistral'
@@ -91,6 +92,7 @@ export const PROVIDERS: Provider[] = [
   p_openrouter,
   p_ollama,
   p_radeon_cloud,
+  p_megabrain,
   p_tokendance,
   p_new_api,
   p_lmstudio,
