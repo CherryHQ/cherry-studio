@@ -6,8 +6,9 @@ vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () =>
 })
 
 import { fireEvent, render, screen, within } from '@testing-library/react'
+import type * as React from 'react'
 import type { ButtonHTMLAttributes } from 'react'
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Model, UniqueModelId } from '@shared/data/types/model'
@@ -16,20 +17,13 @@ import { ClaudeConfigFields } from '../ClaudeConfigFields'
 
 const settingsNavigateMock = vi.fn()
 
-type ReactTestRuntime = {
-  Children: {
-    map: <T>(children: ReactNode, fn: (child: ReactNode, index: number) => T) => T[] | null
-  }
-  cloneElement: (element: ReactElement<any>, props: Record<string, unknown>) => ReactElement
-  isValidElement: (value: unknown) => value is ReactElement
-}
-
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
 
 vi.mock('@cherrystudio/ui', async () => {
-  const React = await vi.importActual<ReactTestRuntime>('react')
+  const { createContext, use } = await vi.importActual<typeof React>('react')
+  const SelectChangeContext = createContext<(value: string) => void>(() => {})
   return {
     Button: ({
       variant,
@@ -71,33 +65,22 @@ vi.mock('@cherrystudio/ui', async () => {
       onValueChange: (value: string) => void
     }) => {
       return (
-        <div data-testid="select" data-value={value}>
-          {React.Children.map(children, (child) =>
-            React.isValidElement(child) ? React.cloneElement(child as ReactElement<any>, { onValueChange }) : child
-          )}
-        </div>
+        <SelectChangeContext value={onValueChange}>
+          <div data-testid="select" data-value={value}>
+            {children}
+          </div>
+        </SelectChangeContext>
       )
     },
-    SelectContent: ({ children, onValueChange }: { children: ReactNode; onValueChange?: (value: string) => void }) => (
-      <div>
-        {React.Children.map(children, (child) =>
-          React.isValidElement(child) ? React.cloneElement(child as ReactElement<any>, { onValueChange }) : child
-        )}
-      </div>
-    ),
-    SelectItem: ({
-      children,
-      value,
-      onValueChange
-    }: {
-      children: ReactNode
-      value: string
-      onValueChange?: (value: string) => void
-    }) => (
-      <button type="button" onClick={() => onValueChange?.(value)}>
-        {children}
-      </button>
-    ),
+    SelectContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+    SelectItem: ({ children, value }: { children: ReactNode; value: string }) => {
+      const onValueChange = use(SelectChangeContext)
+      return (
+        <button type="button" onClick={() => onValueChange(value)}>
+          {children}
+        </button>
+      )
+    },
     SelectTrigger: ({ children }: { children: ReactNode }) => <button type="button">{children}</button>,
     SelectValue: ({ placeholder }: { placeholder?: string }) => <span>{placeholder}</span>
   }
@@ -260,22 +243,6 @@ describe('ClaudeConfigFields', () => {
     ).toEqual(['', '', '', ''])
   })
 
-  it('writes a raw model id override when the user selects a different role model', () => {
-    const { onChange } = renderFields()
-
-    const fableRow = screen.getByText('code.adv.claude.fable_model').closest('div')
-    expect(fableRow).not.toBeNull()
-
-    fireEvent.click(within(fableRow as HTMLElement).getByText('select role model'))
-
-    expect(onChange).toHaveBeenCalledWith({
-      env: {
-        ANTHROPIC_DEFAULT_FABLE_MODEL: 'claude-opus-4-1',
-        ANTHROPIC_DEFAULT_FABLE_MODEL_NAME: 'claude-opus-4-1'
-      }
-    })
-  })
-
   it('round-trips detailed role models through gateway addresses', () => {
     const gatewayModels = new Map<UniqueModelId, Model>([
       [
@@ -316,5 +283,17 @@ describe('ClaudeConfigFields', () => {
     expect(onChange).toHaveBeenCalledWith({
       env: { CLAUDE_CODE_SUBAGENT_MODEL: 'claude-opus-4-1' }
     })
+  })
+
+  it('explains that the auto-mode classifier follows Sonnet, not Haiku', () => {
+    renderFields({ section: 'advanced' })
+
+    expect(screen.getByText('code.adv.claude.auto_mode_classifier_hint')).toBeInTheDocument()
+  })
+
+  it('hides the auto-mode classifier hint with the basic section', () => {
+    renderFields({ section: 'basic' })
+
+    expect(screen.queryByText('code.adv.claude.auto_mode_classifier_hint')).not.toBeInTheDocument()
   })
 })

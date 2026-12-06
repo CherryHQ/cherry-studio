@@ -22,6 +22,7 @@ export const PASTED_TEXT_FILE_EXTENSION = '.txt'
 
 interface ComposerPlainTextPasteOptions {
   inlineLongText?: boolean
+  longTextThreshold?: number
   literalFencedCode?: boolean
   insertionState?: EditorState
   promptVariableStartIndex?: number
@@ -122,6 +123,7 @@ function resolvePrivateClipboardToken(
       kind: token.kind,
       label: token.label,
       ...(token.description && { description: token.description }),
+      ...(token.sourceMessageId && { sourceMessageId: token.sourceMessageId }),
       ...(token.promptText && { promptText: token.promptText })
     }
   }
@@ -207,7 +209,8 @@ function findPastedFencedCodeLines(text: string, state?: EditorState): ReadonlyS
 export function getComposerPlainTextPasteOverride(text: string, options: ComposerPlainTextPasteOptions) {
   if (!text) return null
 
-  if (!options.inlineLongText && text.length > LONG_TEXT_PASTE_THRESHOLD) {
+  const threshold = options.longTextThreshold ?? LONG_TEXT_PASTE_THRESHOLD
+  if (!options.inlineLongText && text.length > threshold) {
     return null
   }
 

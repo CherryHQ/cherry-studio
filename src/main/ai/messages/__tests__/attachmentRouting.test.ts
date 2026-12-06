@@ -223,7 +223,7 @@ describe('prepareChatMessages — routing', () => {
 
   it('inlines XML text with an unrecognized extension', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'lrmx' })
-    const text = '<XingMing>张三</XingMing>'
+    const text = '  <XingMing>张三</XingMing>\r\n'
     extractMock.mockResolvedValueOnce(text)
     const [out] = await run([fileWithEntry('e1', 'a.lrmx', 'application/octet-stream')], NONE)
     expect(textOf(out.parts)).toEqual([`Attached file "a.lrmx":\n${text}`])
@@ -234,6 +234,13 @@ describe('prepareChatMessages — routing', () => {
     extractMock.mockResolvedValueOnce('license body')
     const [out] = await run([fileWithEntry('e1', 'LICENSE', 'application/octet-stream')], NONE)
     expect(textOf(out.parts)[0]).toContain('license body')
+  })
+
+  it('uses the empty-text note for an attachment containing only whitespace', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'txt' })
+    extractMock.mockResolvedValueOnce(' \t\r\n')
+    const [out] = await run([fileWithEntry('e1', 'blank.txt', 'text/plain')], NONE)
+    expect(textOf(out.parts)).toEqual(['Attached file "blank.txt":\nNo text in blank.txt'])
   })
 
   it('keeps a native PDF inline, extracts text for a non-native one', async () => {

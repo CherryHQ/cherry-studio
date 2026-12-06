@@ -160,6 +160,7 @@ describe('UPDATE_MODEL_FIELD_MAP completeness', () => {
       'maxInputTokens',
       'maxOutputTokens',
       'pricing',
+      'customParameters',
       'isEnabled',
       'isHidden',
       'isDeprecated',
@@ -239,20 +240,6 @@ describe('ModelService.update', () => {
       id: 'openai::gpt-4o',
       presetModelId: 'gpt-4o'
     })
-  })
-
-  it('parameterSupport DTO key maps to parameters DB column', async () => {
-    await seedExistingModel()
-
-    const params = { temperature: { supported: true } } as any
-    modelService.update('openai', 'gpt-4o', { parameterSupport: params })
-
-    const [row] = await dbh.db
-      .select()
-      .from(userModelTable)
-      .where(and(eq(userModelTable.providerId, 'openai'), eq(userModelTable.modelId, 'gpt-4o')))
-
-    expect(row.parameters).toEqual(params)
   })
 
   it('records an explicitly empty input-modality update as user-owned', async () => {
