@@ -6,7 +6,7 @@
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { getRawModelId } from '@shared/utils/model'
+import { getRawModelId, isEmbeddingModel } from '@shared/utils/model'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { type AppProviderId, appProviderIds } from '../types'
@@ -70,12 +70,20 @@ export function resolveEffectiveEndpoint(
   return { endpointType, baseUrl: getBaseUrl(provider, endpointType), providerOptionsKey }
 }
 
-export function resolveEmbeddingEndpoint(provider: Provider, model: Model): ResolvedEndpoint {
+export function resolveEmbeddingEndpoint(provider: Provider, model: Model): ResolvedEndpoint | undefined {
+  if (!isEmbeddingModel(model)) return undefined
+
   const endpointType = ENDPOINT_TYPE.OPENAI_EMBEDDINGS
-  if (model.endpointTypes?.includes(endpointType)) {
+  if (model.endpointTypes?.includes(endpointType) || provider.endpointConfigs?.[endpointType]) {
     return { endpointType, baseUrl: getBaseUrl(provider, endpointType) }
   }
-  return resolveEffectiveEndpoint(provider, model)
+
+  const legacyEndpoint = resolveEffectiveEndpoint(provider, model)
+  // The standalone Responses adapter has no embedding model factory.
+  if (resolveAiSdkProviderId(provider, legacyEndpoint.endpointType) === appProviderIds['open-responses']) {
+    return { endpointType, baseUrl: legacyEndpoint.baseUrl }
+  }
+  return legacyEndpoint
 }
 
 /** Maps base id → variant id (`openai` + `openai-chat-completions` → `openai-chat`). No-op when no variant exists. */

@@ -117,6 +117,7 @@
   "backup.restore.retry": "備份未能還原。已保留原有資料。請重新嘗試還原。",
   "chat.cherryai.sign_in_required": "登入 CherryAI 後才能使用此模型",
   "chat.conversation.new": "新對話",
+  "chat.embedding.unavailable": "{{provider}} 的 {{model}} 無法產生向量。請檢查服務商的向量化設定，或選擇其他向量模型。",
   "code.cli_config.invalid_model_list": "{{tool}} 設定中的 {{field}} 必須是清單，請檢查 CLI 設定檔。",
   "code.cli_config.missing_credentials": "{{tool}} 缺少 API 金鑰或 API 位址。",
   "code.cli_config.model_conflict": "{{tool}} 已有相同 ID 的自訂模型，請先編輯其 CLI 設定。",

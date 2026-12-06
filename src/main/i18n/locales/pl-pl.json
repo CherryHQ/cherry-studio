@@ -117,6 +117,7 @@
   "backup.restore.retry": "Kopia zapasowa nie została przywrócona. Poprzednie dane zostały zachowane. Spróbuj przywrócić ponownie.",
   "chat.cherryai.sign_in_required": "Zaloguj się do Cherry AI, aby korzystać z tego modelu",
   "chat.conversation.new": "Nowy czat",
+  "chat.embedding.unavailable": "Model {{model}} u dostawcy {{provider}} nie może generować osadzeń. Sprawdź konfigurację osadzeń u dostawcy lub wybierz inny model osadzeń.",
   "code.cli_config.invalid_model_list": "Konfiguracja {{tool}}: {{field}} musi być listą. Sprawdź plik konfiguracyjny CLI.",
   "code.cli_config.missing_credentials": "{{tool}} nie ma klucza API ani punktu końcowego API.",
   "code.cli_config.model_conflict": "{{tool}} ma już niestandardowy model o tym identyfikatorze. Najpierw edytuj jego konfigurację CLI.",
