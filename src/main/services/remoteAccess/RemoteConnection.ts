@@ -47,7 +47,11 @@ export class RemoteConnection {
     getEndpoints: () => Promise<{ desktopIdentity: string; endpoints: DirectEndpoint[]; relay?: RelayEndpoint | null }>,
     canUpgrade = false
   ) {
-    this.subscriptions = new AgentSubscriptions(hub, (notification) => this.send(notification))
+    this.subscriptions = new AgentSubscriptions(
+      hub,
+      (notification) => this.send(notification, true),
+      () => this.hasFreshToken()
+    )
     // The reply is queued on the write chain in a microtask; setImmediate runs after it, keeping events behind the response.
     this.disposeAgentMethods = registerAgentMethods(
       this.rpc,
@@ -108,7 +112,9 @@ export class RemoteConnection {
     )
     this.rpc.addMethod('connection.refresh', connectionSchemas['connection.refresh'], () => {
       const auth = this.requireAuthentication(true)
-      return authenticate(auth.deviceId)
+      const result = authenticate(auth.deviceId)
+      setImmediate(() => this.subscriptions.resume())
+      return result
     })
     this.rpc.addMethod('connection.endpoints', connectionSchemas['connection.endpoints'], async ({ domain }) => {
       this.requireCapability(domain)
@@ -200,6 +206,13 @@ export class RemoteConnection {
       this.incomingUploads.delete(input.requestId)
       this.incomingUploadBytes -= input.bytes.length
     }
+    if (params.ok && !this.hasFreshToken()) {
+      params = {
+        ok: false,
+        requestId: input.requestId,
+        error: { reason: 'TOKEN_EXPIRED', message: 'Device token expired' }
+      }
+    }
     await this.send({ jsonrpc: '2.0', method: 'agent.uploads.ack', params })
   }
 
@@ -236,9 +249,12 @@ export class RemoteConnection {
   isAuthenticated(): boolean {
     return this.authentication !== undefined
   }
-  send(value: unknown): Promise<void> {
+  hasFreshToken(): boolean {
+    return Boolean(this.authentication && this.authentication.expiresAt > Date.now())
+  }
+  send(value: unknown, requireFreshToken = false): Promise<void> {
     const write = this.writes.then(() => {
-      this.checkAuthorization(false)
+      this.checkAuthorization(!requireFreshToken)
       return this.channel.write(value)
     })
     // Keep the chain resolved: a rejected link would make every later send skip
