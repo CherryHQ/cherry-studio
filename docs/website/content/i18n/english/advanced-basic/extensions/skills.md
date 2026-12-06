@@ -41,6 +41,8 @@ Open the skill details to confirm what it instructs the Agent to do, whether it 
 #### 3. Bind to Agent
 
 First, ensure the skill's global switch is enabled in [Settings] → [Skills]. Then, go to [Work] → Agent menu → [Edit] → [Skills] to enable it for this specific Agent. Skill toggles are automatically saved with the Agent configuration and take effect from the next message.
+
+Built-in skills start enabled for a new Agent. You can turn one off in the Skills step when creating or editing an Agent. This choice applies only to that Agent.
 {% endstep %}
 
 {% step %}

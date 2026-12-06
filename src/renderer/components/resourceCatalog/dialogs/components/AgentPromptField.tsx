@@ -99,8 +99,16 @@ function useAgentPromptPreview(draft: AgentPromptDraft, instructions: string, li
   useEffect(() => {
     instructionsRef.current = instructions
   })
-  const { agentId, sessionId, agentType, claudeCodeNativePromptEnabled, skillIds, disabledTools, knowledgeBaseIds } =
-    draft
+  const {
+    agentId,
+    sessionId,
+    agentType,
+    claudeCodeNativePromptEnabled,
+    skillIds,
+    disabledSkillIds,
+    disabledTools,
+    knowledgeBaseIds
+  } = draft
   const language = draftLanguage(draft)
   const request: Omit<AgentSystemPromptDraft, 'instructions'> = {
     agentId,
@@ -109,6 +117,7 @@ function useAgentPromptPreview(draft: AgentPromptDraft, instructions: string, li
     claudeCodeNativePromptEnabled,
     ...(language === undefined ? {} : { language }),
     skillIds,
+    ...(disabledSkillIds?.length ? { disabledSkillIds } : {}),
     disabledTools,
     knowledgeBaseIds
   }

@@ -194,10 +194,15 @@ describe('AgentService', () => {
       .onConflictDoNothing()
   }
 
-  async function insertGlobalSkill(id: string, folderName?: string, source: string = 'local'): Promise<void> {
+  async function insertGlobalSkill(
+    id: string,
+    folderName?: string,
+    source: string = 'local',
+    isEnabled = false
+  ): Promise<void> {
     await dbh.db
       .insert(agentGlobalSkillTable)
-      .values({ id, name: id, folderName: folderName ?? id, source, contentHash: `hash-${id}` })
+      .values({ id, name: id, folderName: folderName ?? id, source, isEnabled, contentHash: `hash-${id}` })
       .onConflictDoNothing()
   }
 
@@ -1290,6 +1295,26 @@ describe('AgentService', () => {
   })
 
   describe('skill enablement round-trip', () => {
+    it('persists a builtin opt-out on create without changing another Agent or writing untouched defaults', async () => {
+      await insertGlobalSkill('skill_builtin', undefined, 'builtin', true)
+      await insertGlobalSkill('other_builtin', undefined, 'builtin', true)
+      const input = { type: 'claude-code', name: 'Skill selection', model: TEST_MODEL_ID } as const
+      const customized = createAgentForTest({ ...input, disabledSkillIds: ['skill_builtin'] })
+      const defaults = createAgentForTest(input)
+
+      expect(agentGlobalSkillService.listJoinByAgent(customized.id)).toEqual([
+        { skillId: 'skill_builtin', isEnabled: false }
+      ])
+      expect(agentGlobalSkillService.listJoinByAgent(defaults.id)).toEqual([])
+      const enabled = (agentId: string) =>
+        agentGlobalSkillService
+          .list({ agentId })
+          .filter((skill) => skill.isEnabled)
+          .map((skill) => skill.id)
+      expect(enabled(customized.id)).toEqual(['other_builtin'])
+      expect(enabled(defaults.id)).toEqual(expect.arrayContaining(['skill_builtin', 'other_builtin']))
+    })
+
     it('enables the provided global skills for the new agent on create', async () => {
       await insertGlobalSkill('skill_a')
       await insertGlobalSkill('skill_b')
@@ -1321,20 +1346,23 @@ describe('AgentService', () => {
       }
     })
 
-    it('rejects with NOT_FOUND and persists no agent when a skillId does not exist', async () => {
-      const error = captureError(() =>
-        createAgentForTest({
-          type: 'claude-code',
-          name: 'Bad Skill',
-          model: TEST_MODEL_ID,
-          skillIds: ['does_not_exist']
-        })
-      )
-      expect(error).toMatchObject({ code: ErrorCode.NOT_FOUND })
+    it.each(['skillIds', 'disabledSkillIds'] as const)(
+      'rejects unknown %s without creating the Agent',
+      async (field) => {
+        const error = captureError(() =>
+          createAgentForTest({
+            type: 'claude-code',
+            name: 'Bad Skill',
+            model: TEST_MODEL_ID,
+            [field]: ['does_not_exist']
+          })
+        )
+        expect(error).toMatchObject({ code: ErrorCode.NOT_FOUND })
 
-      const agents = await dbh.db.select().from(agentTable).where(eq(agentTable.name, 'Bad Skill'))
-      expect(agents).toHaveLength(0)
-    })
+        const agents = await dbh.db.select().from(agentTable).where(eq(agentTable.name, 'Bad Skill'))
+        expect(agents).toHaveLength(0)
+      }
+    )
 
     it('reports a stale selected skill if the FK races after pre-validation', async () => {
       await insertGlobalSkill('skill_race')
