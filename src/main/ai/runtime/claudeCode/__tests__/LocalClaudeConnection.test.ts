@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { RuntimeCommandInvocation } from '@cherrystudio/agent-runtime'
@@ -48,15 +49,16 @@ const cleanups: Array<() => Promise<void>> = []
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+  MockMainPreferenceServiceUtils.resetMocks()
   MockApplicationUtils.resetServices()
   vi.restoreAllMocks()
   vi.clearAllMocks()
 })
 
-async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4.5') {
+async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4.5', headless = false) {
   const workspaceId = randomUUID()
   const sessionId = randomUUID()
-  const cwd = '/tmp/local-claude-test'
+  const cwd = `/tmp/local-claude-test-${workspaceId}`
   db.db
     .insert(agentWorkspaceTable)
     .values({ id: workspaceId, name: 'Work', type: 'user', path: cwd, orderKey: 'a0' })
@@ -151,7 +153,7 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
   const runtime = agentProviderService.setBindingTx(db.db, agentId, config)
   const launch = localLaunch(runtime, runtime.providerId)
   const connection = new LocalClaudeConnection(
-    { sessionId, agentId, modelId: 'runtime:agent', localTarget: launch.target },
+    { sessionId, agentId, modelId: 'runtime:agent', headless, localTarget: launch.target },
     launch.config
   )
   const events: AgentRuntimeEvent[] = []
@@ -331,5 +333,52 @@ describe('LocalClaudeConnection', () => {
     ])
 
     expect(events.filter((e) => e.type === 'context-usage')).toEqual([])
+  })
+
+  it('passes promptSuggestions based on preference and headless, reads suggestions, and reconciles toggles', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('agent.input.suggestions.enabled', true)
+    const interactive = await startLocalClaude(undefined, false)
+    expect(interactive.createdConfig.promptSuggestions).toBe(true)
+    expect(await interactive.connection.reconcile({ headless: false })).toBe('current')
+
+    await interactive.emitObservation({
+      native: [
+        {
+          source: 'live',
+          message: {
+            type: 'result',
+            subtype: 'success',
+            uuid: 'msg-suggest-result',
+            session_id: 'claude-native-1',
+            is_error: false,
+            result: 'done',
+            usage: { input_tokens: 1, output_tokens: 1 },
+            modelUsage: {}
+          } as any
+        },
+        {
+          source: 'live',
+          message: {
+            type: 'prompt_suggestion',
+            uuid: 'msg-suggest',
+            session_id: 'claude-native-1',
+            suggestion: 'run the tests'
+          } as any
+        }
+      ]
+    })
+    await expect(interactive.connection.predictPrompt(new AbortController().signal)).resolves.toBe('run the tests')
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('agent.input.suggestions.enabled', false)
+    expect(await interactive.connection.reconcile({ headless: false })).toBe('rebuild')
+
+    const disabled = await startLocalClaude(undefined, false)
+    expect(disabled.createdConfig.promptSuggestions).toBe(false)
+    await expect(disabled.connection.predictPrompt(new AbortController().signal)).resolves.toBe('')
+
+    const headless = await startLocalClaude(undefined, true)
+    expect(headless.createdConfig.promptSuggestions).toBe(false)
+    MockMainPreferenceServiceUtils.setPreferenceValue('agent.input.suggestions.enabled', true)
+    expect(await headless.connection.reconcile({ headless: true })).toBe('current')
   })
 })

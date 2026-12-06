@@ -246,7 +246,6 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
             key={server.id}
             disabled={isLoading}
             size="xs"
-            className="shadow-none data-[state=checked]:bg-success"
             onCheckedChange={handleToggleActive}
           />
         </ToolbarWrapper>

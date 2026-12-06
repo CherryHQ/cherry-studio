@@ -9,6 +9,7 @@ import { makeModel, makeProvider } from '../../__tests__/fixtures'
 import {
   resolveAiSdkProviderId,
   resolveEffectiveEndpoint,
+  resolveEmbeddingEndpoint,
   resolveProviderOptionsKey,
   resolveProviderVariant,
   resolveWireModelId
@@ -916,4 +917,53 @@ describe('Poe effective routes', () => {
       expect(resolvedEndpoint.baseUrl).toBe(expectedBaseUrl)
     }
   )
+})
+
+describe('resolveEmbeddingEndpoint', () => {
+  it('prefers the declared embeddings endpoint when Responses is listed first', () => {
+    const provider = makeProvider({
+      id: 'fixture',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://chat.fixture.invalid/v1' },
+        [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]: { baseUrl: 'https://embedding.fixture.invalid/v1' }
+      }
+    })
+    const model = makeModel({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+    })
+    expect(resolveEmbeddingEndpoint(provider, model)).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_EMBEDDINGS,
+      baseUrl: 'https://embedding.fixture.invalid/v1'
+    })
+  })
+
+  it('falls back to the shared chat host when no dedicated embeddings URL is configured', () => {
+    const provider = makeProvider({
+      id: 'fixture',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://chat.fixture.invalid/v1' }
+      }
+    })
+    const model = makeModel({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+    })
+    const resolved = resolveEmbeddingEndpoint(provider, model)
+    expect(resolved.endpointType).toBe(ENDPOINT_TYPE.OPENAI_EMBEDDINGS)
+    expect(resolved.baseUrl).toBe('https://chat.fixture.invalid/v1')
+    expect(resolveAiSdkProviderId(provider, resolved.endpointType)).toBe(appProviderIds['openai-compatible'])
+  })
+
+  it('keeps standard resolution for models without an explicit embeddings endpoint', () => {
+    const provider = makeProvider({
+      id: 'fixture',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://chat.fixture.invalid/v1' }
+      }
+    })
+    const model = makeModel({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
+    expect(resolveEmbeddingEndpoint(provider, model)).toMatchObject(resolveEffectiveEndpoint(provider, model))
+  })
 })

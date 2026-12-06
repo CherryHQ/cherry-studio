@@ -8,19 +8,24 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeConnection, AgentRuntimeEvent } from '@main/ai/runtime/types'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import type * as ShellEnv from '@main/utils/shellEnv'
+import { AGENT_SESSION_COMPACTION_CACHE_KEY } from '@shared/ai/agentSessionCompaction'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -64,7 +69,7 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true })
 })
 
-function setup(protocol: 'acp' | 'codex', pauseFirst = false, scenario = 'workspace') {
+function setup(protocol: 'acp' | 'codex', pauseFirst = false, scenario = 'workspace', presetId?: string) {
   dbh.db
     .insert(agentTable)
     .values({
@@ -77,7 +82,7 @@ function setup(protocol: 'acp' | 'codex', pauseFirst = false, scenario = 'worksp
     .run()
   agentProviderService.setBindingTx(dbh.db, 'agent', {
     enabled: true,
-    presetId: protocol === 'codex' ? 'codex' : undefined,
+    presetId: presetId ?? (protocol === 'codex' ? 'codex' : undefined),
     executableOverride: process.execPath,
     args: [fixture, protocol, scenario],
     env: { FIXTURE_LOG: path.join(directory, 'wire.jsonl') }
@@ -303,6 +308,7 @@ it('reclaims an idle ACP connection after the last interactive view leaves and r
   const launch = resolveLocalLaunch('session', 'agent')!
   const context = localContext('session', 'agent', anchor.id, launch.target, undefined)!
   bindLocalContext(context.id, 'native-session')
+  agentSessionContextService.confirmNativeAdmission(context.id)
   await Promise.all([
     service.setLocalSessionInteractive('first-window', 'session', true),
     service.setLocalSessionInteractive('second-window', 'session', true)
@@ -355,6 +361,221 @@ it('leaves Skill input to the ordinary message path without opening a command co
   ).resolves.toEqual({ accepted: false, unrecognized: true })
   expect(connections).toHaveLength(0)
 })
+
+it('routes Antigravity Skills and planning tasks to chat and compacts only after a message', async () => {
+  setup('acp', false, 'antigravity-skill', 'antigravity-acp')
+  const commands = await service.refreshSessionCommands('session')
+  expect(commands).toHaveLength(15)
+  expect(commands.filter(({ skill }) => skill).map(({ name }) => name)).toEqual(['poteto-mode'])
+  const controls = MockMainCacheServiceUtils.getSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('session'))
+  const text = '/poteto-mode  review changes'
+
+  await expect(service.runSlashCommand('session', text)).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
+  await expect(
+    service.runSlashCommand('session', text, controls?.generation, undefined, 'poteto-mode')
+  ).resolves.toEqual({ accepted: false, submitAsMessage: true })
+  await expect(service.runSlashCommand('session', text, 'old-generation', undefined, 'poteto-mode')).resolves.toEqual({
+    accepted: false
+  })
+  await expect(service.runSlashCommand('session', '/plan Review the workspace')).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
+  await expect(service.runSlashCommand('session', '/compact')).resolves.toMatchObject({
+    accepted: false,
+    notice: { severity: 'info' }
+  })
+  expect((await readAcpRequests()).some(({ method }) => method === 'session/prompt')).toBe(false)
+  agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Workspace history' }] } }
+  })
+  await expect(service.runSlashCommand('session', '/compact Continue the task')).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
+  await expect(service.runSlashCommand('session', '/compact')).resolves.toMatchObject({ accepted: true })
+  expect(
+    (await readAcpRequests()).filter(({ method }) => method === 'session/prompt').map(({ params }) => params.prompt)
+  ).toEqual([[{ type: 'text', text: '/compact' }]])
+  expect(agentSessionMessageService.listSessionMessages('session').items[0]).toMatchObject({
+    role: 'system',
+    data: { parts: [{ type: 'data-compaction-anchor', data: { status: 'done' } }] }
+  })
+})
+
+it.each(['antigravity-missing-receipt', 'antigravity-cancelled'])(
+  'does not persist a completed marker for %s',
+  async (scenario) => {
+    setup('acp', false, scenario, 'antigravity-acp')
+    agentSessionMessageService.saveMessage({
+      sessionId: 'session',
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Existing conversation' }] } }
+    })
+    await service.refreshSessionCommands('session')
+    await expect(service.runSlashCommand('session', '/compact')).resolves.toMatchObject({ accepted: false })
+    expect(agentSessionMessageService.listSessionMessages('session').items.map(({ role }) => role)).toEqual(['user'])
+    expect((await readAcpRequests()).filter(({ method }) => method === 'session/prompt')).toHaveLength(1)
+  }
+)
+
+it.each([
+  ['compaction-command', undefined, 'if-reported', { source: 'unavailable' }, 'ACP retained the workspace state.'],
+  [
+    'opencode-compaction-completed-only',
+    'opencode',
+    'available',
+    { source: 'unavailable' },
+    'OpenCode retained the run state.'
+  ],
+  ['grok-compaction-summary', 'grok-build', 'if-reported', { source: 'acp' }, 'Grok retained the latest state.']
+] as const)(
+  'publishes the capability and saves a reported compaction summary from %s',
+  async (scenario, preset, capability, promptSuggestion, summary) => {
+    setup('acp', false, scenario, preset)
+    agentSessionMessageService.saveMessage({
+      sessionId: 'session',
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Earlier conversation' }] } }
+    })
+    await service.refreshSessionCommands('session')
+    expect(
+      MockMainCacheServiceUtils.getSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('session'))
+    ).toMatchObject({
+      compactionSummary: capability,
+      promptSuggestion
+    })
+    await expect(service.runSlashCommand('session', '/compact')).resolves.toMatchObject({ accepted: true })
+    await vi.waitFor(() => {
+      const messages = agentSessionMessageService.listSessionMessages('session').items
+      expect(messages.filter(({ role }) => role === 'user')).toHaveLength(1)
+      expect(
+        messages.flatMap(({ data }) => data.parts ?? []).filter(({ type }) => type === 'data-compaction-anchor')
+      ).toEqual([expect.objectContaining({ data: expect.objectContaining({ status: 'done', summary }) })])
+    })
+    const commandMethod = preset === 'grok-build' ? '_x.ai/compact_conversation' : 'session/prompt'
+    expect((await readAcpRequests()).filter(({ method }) => method === commandMethod)).toHaveLength(1)
+  }
+)
+
+it.each([
+  ['grok-build', 'review'],
+  ['qwen', 'review'],
+  ['codebuddy-code', 'review'],
+  ['kiro', 'review'],
+  ['kimi', 'skill:review'],
+  ['pi-acp', 'skill:review'],
+  ['command-code', 'skill:review'],
+  ['omp', 'skill:review'],
+  ['mistral-vibe', 'review'],
+  ['minimax', 'review'],
+  ['zcode', '$review'],
+  ['devin', 'review'],
+  ['cortex-code', 'review']
+] as const)('distinguishes %s Skills from native controls', async (preset, name) => {
+  setup('acp', false, `skill-catalog:${preset}`, preset)
+  const commands = await service.refreshSessionCommands('session')
+
+  expect(commands.filter(({ skill }) => skill)).toEqual([
+    expect.objectContaining({
+      name,
+      description: 'Review changes',
+      ...(preset === 'qwen' ? { aliases: ['review-now', 'compact'] } : {}),
+      ...(preset === 'zcode' ? { aliases: ['review'] } : {})
+    })
+  ])
+  if (preset === 'qwen') {
+    await expect(service.runSlashCommand('session', '/review-now changes')).resolves.toEqual({
+      accepted: false,
+      submitAsMessage: true
+    })
+  } else if (!name.startsWith('skill:')) {
+    await expect(service.runSlashCommand('session', `/${name} changes`)).resolves.toEqual({
+      accepted: false,
+      submitAsMessage: true
+    })
+  }
+  await expect(service.runSlashCommand('session', '/plan Review the workspace')).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
+  await expect(service.runSlashCommand('session', '/compact')).resolves.toMatchObject({
+    accepted: false,
+    notice: { severity: 'info' }
+  })
+  const before = await readAcpRequests()
+  expect(before.filter(({ method }) => method === 'session/prompt' || method === '_x.ai/compact_conversation')).toEqual(
+    []
+  )
+  agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Workspace history' }] } }
+  })
+  await expect(service.runSlashCommand('session', '/compact')).resolves.toMatchObject({ accepted: true })
+  const requests = await readAcpRequests()
+  const prompts = requests.filter(({ method }) => method === 'session/prompt').map(({ params }) => params.prompt)
+  if (preset === 'grok-build') {
+    expect(requests.filter(({ method }) => method === '_x.ai/compact_conversation')).toHaveLength(1)
+    expect(prompts).toEqual([])
+  } else {
+    expect(prompts).toEqual([[{ type: 'text', text: '/compact' }]])
+  }
+})
+
+it.each([
+  { status: 'completed', appendFollowup: false, expectedRoles: ['system', 'assistant'] },
+  { status: 'completed', appendFollowup: true, expectedRoles: ['system', 'user', 'assistant'] },
+  { status: 'failed', appendFollowup: false, expectedRoles: ['assistant'] }
+])(
+  'settles standalone OpenCode compaction from its matching $status update with queued follow-up $appendFollowup',
+  async ({ status, appendFollowup, expectedRoles }) => {
+    setup('acp', false, `opencode-compaction-${status}`, 'opencode')
+    const reply = agentSessionMessageService.saveMessage({
+      sessionId: 'session',
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Previous reply' }] } }
+    })
+    await service.refreshSessionCommands('session')
+    const key = AGENT_SESSION_COMPACTION_CACHE_KEY('session')
+    const operation = service.runSlashCommand('session', '/compact')
+    await vi.waitFor(() =>
+      expect(MockMainCacheServiceUtils.getSharedCacheValue(key)).toMatchObject({
+        status: 'compacting',
+        part: { type: 'data-compaction-anchor', data: { status: 'compacting' } }
+      })
+    )
+    const started = MockMainCacheServiceUtils.getSharedCacheValue(key)?.part
+    if (appendFollowup) {
+      agentSessionMessageService.saveMessage({
+        sessionId: 'session',
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Queued input' }] } }
+      })
+    }
+    await expect(operation).resolves.toMatchObject({ accepted: status === 'completed' })
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(key)).toMatchObject(
+      status === 'completed'
+        ? { status: 'idle', part: { id: started?.id, data: { status: 'done', trigger: 'manual' } } }
+        : { status: 'failed', error: 'Summary rejected' }
+    )
+    expect(agentSessionMessageService.getSessionMessage('session', reply.id)).toMatchObject({
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'Previous reply' }] }
+    })
+
+    await service.closeSession('session')
+    const timeline = agentSessionMessageService.listSessionMessages('session', { deferToolOutputs: true }).items
+    expect(timeline.map(({ role }) => role)).toEqual(expectedRoles)
+    if (status === 'completed') {
+      expect(timeline[0]).toMatchObject({
+        id: started?.id,
+        partIds: [started?.id],
+        data: { parts: [{ type: 'data-compaction-anchor', data: { status: 'done', trigger: 'manual' } }] }
+      })
+      expect(agentSessionMessageService.captureHead('session')).toBe(timeline[0].id)
+    }
+  }
+)
 
 it('rejects a command selected on a sibling branch without prompting either ACP connection', async () => {
   setup('acp', false, 'initial-updates')
@@ -431,8 +652,17 @@ it('refreshes the Codex Skill catalog over the existing session connection', asy
   const commands = await service.refreshSessionCommands('session')
 
   expect(commands).toContainEqual(
-    expect.objectContaining({ name: 'repo-skill', description: 'Repository skill from Codex' })
+    expect.objectContaining({ name: 'repo-skill', description: 'Repository skill from Codex', skill: true })
   )
+  const controls = MockMainCacheServiceUtils.getSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('session'))
+  expect(controls).toMatchObject({
+    compact: true,
+    compactionSummary: 'unavailable',
+    promptSuggestion: { source: 'unavailable' }
+  })
+  await expect(
+    service.runSlashCommand('session', '/repo-skill review changes', controls?.generation, undefined, 'repo-skill')
+  ).resolves.toEqual({ accepted: false, submitAsMessage: true })
   const requests = await readAcpRequests()
   expect(requests.filter(({ method }) => method === 'skills/list').map(({ params }) => params)).toEqual([
     { cwds: [path.join(directory, 'A')] },
@@ -512,7 +742,7 @@ it.each(['acp', 'codex'] as const)(
   }
 )
 
-it('reconnects a claimed ACP context to its original provider after its Agent switches providers', async () => {
+it('switches a claimed ACP session to the new provider via fresh handoff after its Agent switches providers', async () => {
   setup('acp')
   await service.refreshSessionCommands('session')
   expect(resolveLocalContext('session')).toBeUndefined()
@@ -529,11 +759,18 @@ it('reconnects a claimed ACP context to its original provider after its Agent sw
     env: { FIXTURE_LOG: path.join(directory, 'new-provider.jsonl') }
   })
   await service.refreshSessionCommands('session')
-  expect(service.getLocalSessionView('session').providerId).toBe(original.providerId)
-  expect(
-    (await readAcpRequests()).filter(({ method }) => method === 'session/load').map(({ params }) => params.sessionId)
-  ).toEqual(['native-session'])
-  expect(resolveLocalContext('session')?.context.id).toBe(original.context.id)
+  expect(service.getLocalSessionView('session').providerId).toBe(next.providerId)
+  expect((await readAcpRequests()).filter(({ method }) => method === 'session/load')).toHaveLength(0)
+  expect((await readAcpRequests('new-provider.jsonl')).filter(({ method }) => method === 'session/new')).toHaveLength(1)
+
+  const followup = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'second' }] } }
+  })
+  await connections.at(-1)!.send({ message: followup })
+  const switched = resolveLocalContext('session')!
+  expect(switched.providerId).toBe(next.providerId)
+  expect(switched.context.id).not.toBe(original.context.id)
 
   const fresh = agentSessionService.create({
     agentId: 'agent',
@@ -542,7 +779,7 @@ it('reconnects a claimed ACP context to its original provider after its Agent sw
   })
   await service.refreshSessionCommands(fresh.id)
   expect(service.getLocalSessionView(fresh.id).providerId).toBe(next.providerId)
-  expect((await readAcpRequests('new-provider.jsonl')).filter(({ method }) => method === 'session/new')).toHaveLength(1)
+  expect((await readAcpRequests('new-provider.jsonl')).filter(({ method }) => method === 'session/new')).toHaveLength(2)
   await service.closeSession(fresh.id)
 })
 
@@ -577,7 +814,8 @@ it('reopens the original native thread when the provider login changes', async (
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first' }] } }
   })
   const launch = resolveLocalLaunch('session', 'agent')!
-  localContext('session', 'agent', message.id, launch.target, undefined, 'native-session')
+  const seeded = localContext('session', 'agent', message.id, launch.target, undefined, 'native-session')!
+  agentSessionContextService.confirmNativeAdmission(seeded.id)
   const original = resolveLocalContext('session')!
   await service.refreshSessionCommands('session')
 
@@ -598,21 +836,26 @@ it('reopens the original native thread when the provider login changes', async (
 })
 
 it.each([
-  ['acp', 'resume-lost', 'session/prompt'],
-  ['codex', 'lost-rollout', 'turn/start']
+  ['acp', 'resume-lost', 'session/prompt', undefined],
+  ['acp', 'resume-resource-not-found', 'session/prompt', undefined],
+  ['acp', 'resume-missing-id', 'session/prompt', undefined],
+  ['acp', 'resume-expired-alias-en', 'session/prompt', 'zcode'],
+  ['acp', 'resume-expired-alias-zh', 'session/prompt', 'zcode'],
+  ['codex', 'lost-rollout', 'turn/start', undefined]
 ] as const)(
-  'rebuilds a missing %s thread with reference history on the first new prompt only',
-  async (protocol, scenario, promptMethod) => {
-    setup(protocol, false, scenario)
+  'rebuilds a missing %s thread (%s) with reference history on the first new prompt only',
+  async (protocol, scenario, promptMethod, presetId) => {
+    setup(protocol, false, scenario, presetId)
     const remembered = agentSessionMessageService.saveMessage({
       sessionId: 'session',
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Keep the blue notebook' }] } }
     })
     const launch = resolveLocalLaunch('session', 'agent')!
     const original = localContext('session', 'agent', remembered.id, launch.target, undefined, 'lost-thread')!
+    agentSessionContextService.confirmNativeAdmission(original.id)
     agentSessionMessageService.saveMessage({
       sessionId: 'session',
-      runtimeResumeToken: 'lost-thread',
+      contextId: original.id,
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Notebook saved' }] } }
     })
     await service.refreshSessionCommands('session')
@@ -698,4 +941,193 @@ it('keeps an unchanged ACP warmup and rejects changed model or credentials at fi
   expect(edited.providerId).toBe(unchanged.providerId)
   expect(connections[0].claimLocalContext?.(message.id)).toBe(false)
   expect(resolveLocalContext('session')).toBeUndefined()
+})
+
+it('supersedes a prior Claude root only after a real post-/clear local prompt is admitted', async () => {
+  await service._doInit()
+  setup('acp')
+  const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
+  const hClaude = agentSessionContextService.activateContext(
+    prepareClaudeBranch('session', directory, 'cc-before-local', rootId).id,
+    'cc-before-local',
+    { supersedeSession: false }
+  ).activated
+  const u1 = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: rootId,
+    contextId: hClaude.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'before clear' }] } }
+  })
+  const a1 = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: u1.id,
+    contextId: hClaude.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'claude reply' }] } }
+  })
+  const clearMsg = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: a1.id,
+    message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+  })
+  agentSessionMessageService.selectBranch('session', clearMsg.id)
+
+  await service.refreshSessionCommands('session')
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  expect(resolveLocalContext('session')).toBeUndefined()
+
+  const userMessage = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: clearMsg.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first local prompt' }] } }
+  })
+  const assistant = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: userMessage.id,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const turn = service.beginTurn({
+    sessionId: 'session',
+    topicId: buildAgentSessionTopicId('session'),
+    agentId: 'agent',
+    agentType: 'local',
+    modelId: 'runtime:agent',
+    assistantMessageId: assistant.id,
+    userMessage
+  })
+  const { stream } = service.openTurnStream({
+    sessionId: 'session',
+    turnId: turn.turnId,
+    signal: turn.abortController.signal
+  })
+  for await (const event of stream) {
+    if (event.type === 'error') throw event.error
+  }
+  for (const listener of turn.listeners) {
+    await listener.onDone?.({
+      status: 'success',
+      isTopicDone: true,
+      finalMessage: { id: assistant.id, role: 'assistant', parts: [{ type: 'text', text: 'local reply' }] }
+    })
+  }
+
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
+  expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
+})
+
+it('keeps a prior Claude transcript claimed through post-/clear Codex /review until a prompt is admitted', async () => {
+  await service._doInit()
+  setup('codex')
+  const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
+  const hClaude = agentSessionContextService.activateContext(
+    prepareClaudeBranch('session', '', 'cc-before-review', rootId).id,
+    'cc-before-review',
+    { supersedeSession: false }
+  ).activated
+  const u1 = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: rootId,
+    contextId: hClaude.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'before clear' }] } }
+  })
+  const a1 = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: u1.id,
+    contextId: hClaude.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'claude reply' }] } }
+  })
+  const clearMsg = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: a1.id,
+    message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+  })
+  agentSessionMessageService.selectBranch('session', clearMsg.id)
+
+  MockApplicationUtils.setService('AiStreamManager', {
+    startRuntimeTurn: (turnInput: {
+      topicId: string
+      request: { messageId?: string; runtime?: { kind: string; sessionId: string; turnId: string } }
+      abortController?: AbortController
+      listeners: Array<{
+        onDone?: (result: {
+          status: 'success'
+          isTopicDone: true
+          finalMessage: { id: string; role: 'assistant'; parts: Array<{ type: 'text'; text: string }> }
+        }) => Promise<void> | void
+      }>
+    }) => {
+      void (async () => {
+        const runtime = turnInput.request.runtime
+        if (!runtime || runtime.kind !== 'agent-session') return
+        const { stream } = service.openTurnStream({
+          sessionId: runtime.sessionId,
+          turnId: runtime.turnId,
+          signal: turnInput.abortController?.signal ?? new AbortController().signal
+        })
+        for await (const event of stream) {
+          if (event.type === 'error') throw event.error
+        }
+        for (const listener of turnInput.listeners) {
+          await listener.onDone?.({
+            status: 'success',
+            isTopicDone: true,
+            finalMessage: {
+              id: turnInput.request.messageId!,
+              role: 'assistant',
+              parts: [{ type: 'text', text: 'review output' }]
+            }
+          })
+        }
+      })()
+      return { topicId: turnInput.topicId }
+    }
+  })
+
+  await service.refreshSessionCommands('session')
+  await expect(service.runSlashCommand('session', '/review', undefined, undefined, 'review')).resolves.toMatchObject({
+    accepted: true
+  })
+  await vi.waitFor(() => expect(events).toContainEqual({ type: 'autonomous-turn-state', state: 'finished' }))
+  await vi.waitFor(() => expect(service.isSessionBusy('session')).toBe(false))
+  expect((await readAcpRequests()).some(({ method }) => method === 'review/start')).toBe(true)
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-review')).toBe(true)
+
+  const userMessage = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: clearMsg.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first codex prompt' }] } }
+  })
+  const assistant = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: userMessage.id,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const turn = service.beginTurn({
+    sessionId: 'session',
+    topicId: buildAgentSessionTopicId('session'),
+    agentId: 'agent',
+    agentType: 'local',
+    modelId: 'runtime:agent',
+    assistantMessageId: assistant.id,
+    userMessage
+  })
+  const { stream } = service.openTurnStream({
+    sessionId: 'session',
+    turnId: turn.turnId,
+    signal: turn.abortController.signal
+  })
+  for await (const event of stream) {
+    if (event.type === 'error') throw event.error
+  }
+  for (const listener of turn.listeners) {
+    await listener.onDone?.({
+      status: 'success',
+      isTopicDone: true,
+      finalMessage: { id: assistant.id, role: 'assistant', parts: [{ type: 'text', text: 'codex reply' }] }
+    })
+  }
+
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-review')).toBe(false)
+  expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
 })

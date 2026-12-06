@@ -80,7 +80,12 @@ import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/c
 import type { ImageGenerationJobOutput, ImageGenerationJobPayload } from './provider/custom/tasks/jobTypes'
 import { buildVendorProviderOptions } from './provider/custom/wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from './provider/custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, type ResolveEndpointIntent, resolveWireModelId } from './provider/endpoint'
+import {
+  resolveEffectiveEndpoint,
+  resolveEmbeddingEndpoint,
+  type ResolveEndpointIntent,
+  resolveWireModelId
+} from './provider/endpoint'
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { resolveSdkConfig } from './provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from './replay/routePolicy'
@@ -1816,7 +1821,9 @@ export class AiService extends BaseService {
     const { sdkConfig, credentialReceipt } = await resolveSdkConfig(
       provider,
       model,
-      resolveEffectiveEndpoint(provider, model, undefined, intent),
+      intent === 'embedding'
+        ? resolveEmbeddingEndpoint(provider, model)
+        : resolveEffectiveEndpoint(provider, model, undefined, intent),
       request.apiKeyOverride
     )
     applyHttpTrace(sdkConfig.providerSettings, { modelName: model.name ?? model.id })

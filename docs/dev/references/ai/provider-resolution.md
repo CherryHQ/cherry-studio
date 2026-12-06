@@ -27,10 +27,11 @@ See [Adapter Family](./adapter-family.md) for the full design.
 
 ## Resolver
 
-`src/main/ai/provider/endpoint.ts` exposes four pure helpers:
+`src/main/ai/provider/endpoint.ts` exposes these endpoint and SDK helpers:
 
 ```ts
 resolveEffectiveEndpoint(provider, model): { endpointType, baseUrl, providerOptionsKey? }
+resolveEmbeddingEndpoint(provider, model): { endpointType, baseUrl, providerOptionsKey? }
 resolveProviderVariant(baseProviderId, endpointType): AppProviderId
 resolveAiSdkProviderId(provider, endpointType): AppProviderId
 resolveProviderOptionsKey(aiSdkProviderId, context): string
@@ -123,6 +124,8 @@ see [Adapter Family](./adapter-family.md)) is deliberately NOT named
 rule — it is selected inside `buildAzureConfig` when the model is a Claude
 model (see below). `resolveProviderVariant(baseId, endpointType)` is
 idempotent when the base id is already a variant.
+
+Embedding requests select `openai-embeddings` when the resolved model declares it, even if a chat endpoint comes first. They use the embedding endpoint URL when configured. Models without an explicit embedding endpoint keep standard resolution.
 
 ## Provider config
 

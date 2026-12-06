@@ -22,6 +22,7 @@ import type * as CustomFetch from '@main/ai/utils/customFetch'
 import { BaseService } from '@main/core/lifecycle'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
+import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
 import { estimateAnthropicRequestTokens } from '../tokens/estimateAnthropicRequestTokens'
 
@@ -328,6 +329,69 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     } finally {
       await iterator.return?.()
     }
+  })
+
+  it('streams a non-strict tool with an oversized maxLength through the CherryIN Chat Completions gateway', async () => {
+    const model = 'cherryin-chat-model'
+    addModel(model, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        presetProviderId: 'cherryin',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://cherryin.test/v1', adapterFamily: 'cherryin' }
+        }
+      })
+      .where(eq(userProviderTable.providerId, 'wire'))
+      .run()
+
+    const parameters = { type: 'object', properties: { script: { type: 'string', maxLength: 10_001 } } }
+    const sentParameters: Array<typeof parameters> = []
+    mocks.transport.mockImplementation(async (_url, init) => {
+      const { tools } = JSON.parse(String(init?.body))
+      const schema: typeof parameters = tools[0].function.parameters
+      sentParameters.push(schema)
+      if (schema.properties.script.maxLength > 10_000) {
+        return Response.json(
+          {
+            error: { message: "tools[0].parameters: 'maxLength' must not exceed 10000.", code: 'invalid_request_error' }
+          },
+          { status: 400 }
+        )
+      }
+      const chunk = {
+        id: 'cherryin-result',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model,
+        choices: [{ index: 0, delta: { content: 'Model answer' }, finish_reason: 'stop' }]
+      }
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+        headers: { 'content-type': 'text/event-stream' }
+      })
+    })
+    const transport = createGatewayObjectTransports({
+      agentContext: {
+        agentSessionId: mocks.sessionId,
+        reasoningEffort: 'default',
+        fastMode: false,
+        resolveUsage: () => undefined
+      }
+    })['openai-completions']
+    const response = await transport(
+      {
+        model: `wire:${model}`,
+        messages: [{ role: 'user', content: 'Hello' }],
+        tools: [{ type: 'function', function: { name: 'workflow', parameters, strict: false } }],
+        stream: true
+      },
+      {}
+    )
+
+    const events = await Array.fromAsync(response.events)
+    expect(JSON.stringify(events)).toContain('Model answer')
+    expect(sentParameters).toEqual([{ type: 'object', properties: { script: { type: 'string' } } }])
+    expect(parameters.properties.script.maxLength).toBe(10_001)
   })
 
   it('keeps Claude Code runtime reminders after parallel tool results without rewriting the Chat Completions prefix', async () => {

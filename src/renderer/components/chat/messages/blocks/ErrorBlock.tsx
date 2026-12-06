@@ -21,6 +21,7 @@ import {
   getProviderAuthenticationFailure,
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
+import { parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
@@ -50,7 +51,11 @@ function getClaudeCodeExitMessage(error: Props['error'], t: TFunction): string |
   return t('error.claude_code_exit.start', { reference })
 }
 
-const ErrorMessage: React.FC<{ error: Props['error']; category: ErrorCategory }> = ({ error, category }) => {
+const ErrorMessage: React.FC<{
+  error: Props['error']
+  category: ErrorCategory
+  headingUsesAppOwnedKey?: boolean
+}> = ({ error, category, headingUsesAppOwnedKey }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
 
@@ -68,6 +73,19 @@ const ErrorMessage: React.FC<{ error: Props['error']; category: ErrorCategory }>
       : undefined
 
   if (i18n.exists(i18nKey)) {
+    const detailKey = (error as Record<string, unknown> | undefined)?.detailI18nKey
+    const detailFullKey = typeof detailKey === 'string' && detailKey ? `error.${detailKey}` : ''
+    const hasDetailKey = detailFullKey !== '' && i18n.exists(detailFullKey)
+    const detailValues = hasDetailKey
+      ? ((error as Record<string, unknown> | undefined)?.detailI18nValues as Record<string, string> | undefined)
+      : undefined
+
+    // When the heading already displays `t(i18nKey)`, avoid repeating it in the body;
+    // only render the supplementary detail line if present.
+    if (headingUsesAppOwnedKey) {
+      return hasDetailKey ? t(detailFullKey, detailValues) : null
+    }
+
     const providerId =
       error && 'providerId' in error ? ((error as Record<string, unknown>).providerId as string | undefined) : undefined
     if (providerId && typeof providerId === 'string') {
@@ -94,19 +112,12 @@ const ErrorMessage: React.FC<{ error: Props['error']; category: ErrorCategory }>
     }
     // An app-owned detail key carries the localized "why" (e.g. which OCR path failed);
     // its values may embed a verbatim provider diagnostic.
-    const detailKey = (error as Record<string, unknown> | undefined)?.detailI18nKey
-    if (typeof detailKey === 'string' && detailKey) {
-      const detailFullKey = `error.${detailKey}`
-      if (i18n.exists(detailFullKey)) {
-        const detailValues = (error as Record<string, unknown> | undefined)?.detailI18nValues as
-          | Record<string, string>
-          | undefined
-        return (
-          <span>
-            {t(i18nKey)} {t(detailFullKey, detailValues)}
-          </span>
-        )
-      }
+    if (hasDetailKey) {
+      return (
+        <span>
+          {t(i18nKey)} {t(detailFullKey, detailValues)}
+        </span>
+      )
     }
     return t(i18nKey)
   }
@@ -158,24 +169,57 @@ const MessageErrorInfo: React.FC<{
   const errorProviderId = (error as Record<string, unknown> | undefined)?.providerId as string | undefined
   const errorI18nKey = (error as Record<string, unknown> | undefined)?.i18nKey
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
-  const appOwnedErrorKey = typeof errorI18nKey === 'string' ? `error.${errorI18nKey}` : ''
+  const isOutputTruncation =
+    errorI18nKey === 'output_token_limit_reached' ||
+    (!errorI18nKey && errorMessage === 'Durable response ended: length')
+  const appOwnedErrorKey = isOutputTruncation
+    ? 'error.output_token_limit_reached'
+    : typeof errorI18nKey === 'string'
+      ? `error.${errorI18nKey}`
+      : ''
   const hasAppOwnedI18nKey = appOwnedErrorKey !== '' && i18n.exists(appOwnedErrorKey)
+  const useAppOwnedHeading =
+    hasAppOwnedI18nKey && (isOutputTruncation || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
 
   const authentication = getProviderAuthenticationFailure(error)
-  const providerId = authentication?.providerId ?? getMessageListItemModel(message)?.provider ?? errorProviderId
+  const executionFailure = error?.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
+  const failureProviderId = executionFailure?.failure?.context?.providerId
+  const providerId =
+    authentication?.providerId ??
+    getMessageListItemModel(message)?.provider ??
+    errorProviderId ??
+    (typeof failureProviderId === 'string' && failureProviderId && !failureProviderId.startsWith('runtime:')
+      ? failureProviderId
+      : undefined)
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
+  // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
+  // rejection; surface both numbers in the heading instead of the generic text.
+  const creditReservation = useMemo(() => {
+    if (classification.category !== 'quota') return undefined
+    const bag = error as Record<string, unknown> | undefined
+    const responseBodyText = typeof bag?.responseBody === 'string' ? bag.responseBody : ''
+    let dataText = ''
+    if (bag?.data !== undefined && bag.data !== null) {
+      try {
+        dataText = typeof bag.data === 'string' ? bag.data : JSON.stringify(bag.data)
+      } catch {
+        // Ignore non-serializable provider data.
+      }
+    }
+    return parseInsufficientCreditMaxTokens([errorMessage ?? '', responseBodyText, dataText].filter(Boolean).join('\n'))
+  }, [classification.category, error, errorMessage])
   const localModelFailure = useMemo(() => getLocalModelResolutionFailure(error), [error])
   const cloudPresentation = getCherryCloudErrorPresentation(error, providerId, classification.category)
   const cherryCloudQuotaRejection = cloudPresentation.quota
   const cherryCloudQuotaText = cherryCloudQuotaRejection ? cloudPresentation.text : ''
   // An app-owned i18nKey is the throwing code's own display text — prefer it over a
-  // pattern-matched category heading, which can name the wrong subsystem entirely (an
-  // OCR-fallback failure must not present as a chat-provider auth error). Keys that
-  // interpolate <provider> still go through the classification branch: plain `t()`
-  // would render the raw tags, and the provider branch needs the <Trans> link form.
+  // pattern-matched category heading even on a message that carries a model providerId
+  // (e.g. local durable storage failures during a Work turn). Keys that carry an explicit
+  // error.providerId or interpolate <provider> still go through the classification / <Trans>
+  // branch so plain `t()` never renders raw tags and the provider link remains available.
   const localizedErrorMessage = useMemo(() => {
     if (cherryCloudQuotaRejection) return t('models.detail.quota_insufficient_for_request')
-    if (hasAppOwnedI18nKey && !providerId) return t(appOwnedErrorKey)
+    if (useAppOwnedHeading) return t(appOwnedErrorKey)
     if (localModelFailure) {
       const { providerId: failedProviderId, modelId } = localModelFailure
       if (modelId) {
@@ -192,12 +236,19 @@ const MessageErrorInfo: React.FC<{
       return t('code.select_provider_model')
     }
     if (isUnattributedClaudeCodeExit(error)) return getClaudeCodeExitMessage(error, t)
+    if (creditReservation) {
+      return t('error.diagnosis.quota_insufficient_credit_max_tokens', {
+        requested: String(creditReservation.requested),
+        affordable: String(creditReservation.affordable)
+      })
+    }
     return t(classification.i18nKey, providerId ? { provider: t(getProviderLabelKey(providerId)) } : undefined)
   }, [
     cherryCloudQuotaRejection,
-    hasAppOwnedI18nKey,
+    useAppOwnedHeading,
     appOwnedErrorKey,
     classification.i18nKey,
+    creditReservation,
     error,
     localModelFailure,
     providerId,
@@ -268,7 +319,8 @@ const MessageErrorInfo: React.FC<{
 
   const canOpenDetail = !!openErrorDetail
   const canRemoveErrorPart = !!removeMessageErrorPart
-  const canNavigate = !!classification.navTarget && !!navigateErrorTarget && !cherryCloudQuotaRejection
+  const canNavigate =
+    !useAppOwnedHeading && !!classification.navTarget && !!navigateErrorTarget && !cherryCloudQuotaRejection
 
   return (
     <div
@@ -300,11 +352,19 @@ const MessageErrorInfo: React.FC<{
       </div>
 
       {/* Description */}
-      <div
-        className="ml-5.75 line-clamp-3 text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
-        style={{ color: ERROR_DESCRIPTION_COLOR }}>
-        {cherryCloudQuotaText || <ErrorMessage error={error} category={classification.category} />}
-      </div>
+      {!(isOutputTruncation && hasAppOwnedI18nKey) && (
+        <div
+          className="ml-5.75 line-clamp-3 text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
+          style={{ color: ERROR_DESCRIPTION_COLOR }}>
+          {cherryCloudQuotaText || (
+            <ErrorMessage
+              error={error}
+              category={classification.category}
+              headingUsesAppOwnedKey={useAppOwnedHeading}
+            />
+          )}
+        </div>
+      )}
 
       {canDiagnose && diagnosisError && (
         <p role="status" className="mt-2 ml-5.75 text-xs text-muted-foreground">

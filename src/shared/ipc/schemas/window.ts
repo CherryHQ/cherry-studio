@@ -47,6 +47,10 @@ export const windowRequestSchemas = {
     output: z.void()
   }),
   'window.main.reset_minimum_size': defineRoute({ input: z.void(), output: z.void() }),
+  'window.main.report_startup_state': defineRoute({
+    input: z.enum(['mounted', 'painted', 'failed']),
+    output: z.void()
+  }),
   'window.main.reload': defineRoute({ input: z.void(), output: z.void() })
 }
 
