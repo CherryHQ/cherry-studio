@@ -1751,6 +1751,7 @@
   "error.diagnosis.server": "Lỗi máy chủ, vui lòng thử lại sau",
   "error.diagnosis.stream": "Phản hồi bị gián đoạn, kiểm tra độ ổn định mạng hoặc thử lại",
   "error.diagnosis.unknown": "Đã xảy ra lỗi",
+  "error.diagnosis.unknown_tool_name": "Nhà cung cấp đã từ chối lời gọi đến một công cụ không xác định. Hãy kiểm tra các công cụ đang bật hoặc thử mô hình khác.",
   "error.diagnosis.view_details": "Xem Chi Tiết",
   "error.diagnostic_report.action": "Báo cáo sự cố",
   "error.diagnostic_report.location": "Vị trí",

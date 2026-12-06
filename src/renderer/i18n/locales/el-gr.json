@@ -1751,6 +1751,7 @@
   "error.diagnosis.server": "Σφάλμα διακομιστή, δοκιμάστε ξανά αργότερα",
   "error.diagnosis.stream": "Η απάντηση διακόπηκε, ελέγξτε τη σταθερότητα του δικτύου ή δοκιμάστε ξανά",
   "error.diagnosis.unknown": "Παρουσιάστηκε σφάλμα",
+  "error.diagnosis.unknown_tool_name": "Ο πάροχος απέρριψε μια κλήση άγνωστου εργαλείου. Ελέγξτε τα ενεργοποιημένα εργαλεία ή δοκιμάστε άλλο μοντέλο.",
   "error.diagnosis.view_details": "Προβολή λεπτομερειών",
   "error.diagnostic_report.action": "Αναφορά προβλήματος",
   "error.diagnostic_report.location": "Τοποθεσία",

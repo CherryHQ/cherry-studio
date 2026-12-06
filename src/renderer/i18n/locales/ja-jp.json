@@ -1751,6 +1751,7 @@
   "error.diagnosis.server": "サーバーエラーが発生しました。しばらくしてから再試行してください",
   "error.diagnosis.stream": "応答が中断されました。ネットワークの安定性を確認するか、再試行してください。",
   "error.diagnosis.unknown": "エラーが発生しました",
+  "error.diagnosis.unknown_tool_name": "プロバイダーが不明なツールの呼び出しを拒否しました。有効なツールを確認するか、別のモデルを試してください。",
   "error.diagnosis.view_details": "詳細を表示",
   "error.diagnostic_report.action": "問題を報告",
   "error.diagnostic_report.location": "発生箇所",

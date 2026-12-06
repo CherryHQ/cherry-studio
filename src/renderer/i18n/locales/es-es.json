@@ -1751,6 +1751,7 @@
   "error.diagnosis.server": "Error del servidor, intenta de nuevo más tarde",
   "error.diagnosis.stream": "Respuesta interrumpida, verifica la estabilidad de la red o intenta nuevamente",
   "error.diagnosis.unknown": "Se ha producido un error",
+  "error.diagnosis.unknown_tool_name": "El proveedor rechazó una llamada a una herramienta desconocida. Revisa las herramientas habilitadas o prueba otro modelo.",
   "error.diagnosis.view_details": "Ver detalles",
   "error.diagnostic_report.action": "Informar de un problema",
   "error.diagnostic_report.location": "Ubicación",
