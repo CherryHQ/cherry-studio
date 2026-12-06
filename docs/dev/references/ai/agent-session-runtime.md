@@ -231,7 +231,7 @@ Do not add Cherry policy directly to one driver. Extend the common materializer,
 
 [Local CLI runtimes](./local-agent-runtime.md#ownership-and-routing) own their configuration and use a provider-free execution identity.
 
-Selecting a Cherry-managed model from the desktop conversation top bar updates the conversation override and the Agent default in one write transaction. The profile pane model selector updates the conversation override. Conversations that use the default and scheduled tasks pick up the new Agent default on their next turn.
+Switching to a different Cherry-managed model from the desktop conversation top bar updates the conversation override and the Agent default in one write transaction. Reselecting the active model updates the Agent default if it differs and keeps the conversation override as stored. The profile pane model selector updates the conversation override. Conversations that use the default and scheduled tasks pick up the new Agent default on their next turn.
 
 ## Fresh turn
 

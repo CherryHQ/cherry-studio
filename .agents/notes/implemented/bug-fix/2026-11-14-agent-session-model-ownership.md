@@ -12,7 +12,7 @@ The conversation model picker changed the shared Agent model. Selecting a model 
 
 An interactive conversation persists its selection in `agent_session.model`. Its effective model is `session.model ?? agent.model`; an unselected session follows the Agent default. Scheduled and other headless turns use the Agent default. The Agent remains the owner of its default and other cognitive configuration.
 
-In the desktop conversation top bar, choosing a Cherry-managed model also updates the Agent default. Both writes commit together and require the conversation to still belong to the selected Agent. The profile pane writes the conversation override. Other conversations with an override retain their selection.
+In the desktop conversation top bar, switching to a different Cherry-managed model updates the conversation override and the Agent default together, provided the conversation still belongs to the selected Agent. Reselecting the active model updates only the Agent default when it differs. The profile pane writes the conversation override. Other conversations with an override retain their selection.
 
 Turn preparation captures the effective model. Runtime connection construction, prompt variables and model-dependent tools use that captured selection so a later edit cannot redirect an admitted turn. Durable recovery preserves a historical saved request's model before considering current session or Agent defaults. Current runtime behavior is documented in [Agent Session Runtime](../../../../docs/dev/references/ai/agent-session-runtime.md) and [Agent Prompt Layers](../../../../docs/dev/references/ai/agent-prompt-layers.md).
 
