@@ -14,6 +14,7 @@ import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 
 import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../mcp/localAgentBrowserBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import { CODEX_PROVIDER } from '../cli/launchBinding'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
 import { localContent } from '../localContent'
@@ -66,7 +67,8 @@ export class CodexSessionHost extends LocalConnection {
         { ...launch, env },
         {
           restore: typeof restore === 'string' ? { threadId: restore, kind: 'required' } : restore,
-          model: this.config.nativeModel,
+          model: modelBinding?.model ?? this.config.nativeModel,
+          ...(modelBinding && { modelProvider: CODEX_PROVIDER }),
           headless: this.headless,
           signal,
           mcp: this.browser && {
