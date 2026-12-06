@@ -95,8 +95,7 @@ export function resolveReplayContract(scope: ReplayContractScope): ReplayContrac
   if (!isStandardEndpoint) return undefined
 
   const isCompatibleGemini = (bridge || !isOpenRouter) && isGeminiCompatibleChat(scope, endpoint)
-  const needsLegacyGeminiReplay =
-    isCompatibleGemini || (isNativeGemini && (isGemini3Model(model) || isGemini4Model(model)))
+  const needsLegacyGeminiReplay = isCompatibleGemini || isNativeGemini
   const namespaces = [...new Set(['openai', 'xai', sdkConfig.providerOptionsKey])]
 
   return {

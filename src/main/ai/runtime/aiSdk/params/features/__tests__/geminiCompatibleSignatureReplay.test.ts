@@ -137,7 +137,7 @@ it.each(models)(
   }
 )
 
-it.each(models)('uses the %s fallback only for calls without a usable signature', async (modelId) => {
+it.each([...models, 'pg-gemini-4-neon'])('uses the %s fallback only for unsigned calls', async (modelId) => {
   const { body } = await captureWithFetch(async (fetch) =>
     (await modelAt(origin, modelId, fetch)).doGenerate({ prompt: toolHistory(['solo']) })
   )
@@ -203,3 +203,42 @@ it.each(models)(
     })
   }
 )
+
+it.each(['pg-gemini-4-neon', '抗截断-pg-gemini-4-neon'] as const)(
+  'drops foreign legacy compatible signatures for prefixed Gemini 4 model %s without backfilling',
+  async (modelId) => {
+    const history: CherryUIMessage[] = [
+      {
+        id: 'history',
+        role: 'assistant',
+        metadata: { modelId: 'other::other-model' },
+        parts: [{ type: 'tool-lookup', state: 'output-available', toolCallId: 'foreign-call', input: {}, output: '42' }]
+      }
+    ]
+    const prompt: LanguageModelV3CallOptions['prompt'] = [
+      ...toolHistory(['foreign-call'], {
+        openaiCompatible: { extra_content: { google: { thought_signature: 'foreign-signature' } } }
+      }),
+      { role: 'user', content: [{ type: 'text', text: 'Continue' }] }
+    ]
+    const { body } = await captureWithFetch(async (fetch) =>
+      (await modelAt(origin, modelId, fetch, history)).doGenerate({ prompt })
+    )
+    expect(JSON.stringify(body)).not.toContain('thought_signature')
+    expect(JSON.stringify(body)).not.toContain('foreign-signature')
+    expect(body).toMatchObject({
+      messages: expect.arrayContaining([
+        expect.objectContaining({ tool_calls: [expect.objectContaining({ id: 'foreign-call' })] }),
+        expect.objectContaining({ role: 'tool', tool_call_id: 'foreign-call', content: '42' })
+      ])
+    })
+  }
+)
+
+it('does not inject Gemini compatible signatures for non-Gemini models', async () => {
+  const { body } = await captureWithFetch(async (fetch) =>
+    (await modelAt(origin, 'gpt-4o', fetch)).doGenerate({ prompt: toolHistory(['solo']) })
+  )
+  expect(JSON.stringify(body)).not.toContain('thought_signature')
+  expect(JSON.stringify(body)).not.toContain('skip_thought_signature_validator')
+})
