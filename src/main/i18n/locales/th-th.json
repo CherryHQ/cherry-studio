@@ -323,6 +323,8 @@
   "paintings.generate_failed": "ไม่สามารถสร้างรูปภาพได้",
   "paintings.image_download_failed": "สร้างภาพแล้ว แต่ไม่สามารถดาวน์โหลดได้",
   "paintings.image_mix_failed": "ไม่สามารถผสมรูปภาพได้",
+  "provider.moonshot": "Moonshot",
+  "provider.moonshot-global": "Moonshot AI",
   "remote.interaction.accept": "ยอมรับ",
   "remote.interaction.allow": "อนุญาต",
   "remote.interaction.allow_always": "อนุญาตเสมอ",

@@ -519,7 +519,25 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     expect(prepared.models[0].modelId).toBe(selectedModelId)
     const userMessageId = prepared.reservedMessages?.find((message) => message.role === 'user')?.id as string
     expect(messageService.getById(userMessageId).modelId).toBe(selectedModelId)
-    expect(messageService.getChildrenByParentId(userMessageId)[0].modelId).toBe(selectedModelId)
+    expect(messageService.getChildrenByParentId(userMessageId)[0]).toMatchObject({
+      modelId: selectedModelId,
+      messageSnapshot: { model: { provider: 'anthropic', providerName: 'Anthropic', name: 'Claude Sonnet 4.5' } }
+    })
+  })
+
+  it('captures provider provenance when resending in an assistant-less topic', async () => {
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      { trigger: 'regenerate-message', topicId: 'topic-1', parentAnchorId: 'u1', mentionedModelIds: [MODEL_ID] },
+      { hasLiveStream: false }
+    )
+    const reserved = prepared.reservedMessages!.find((message) => message.role === 'assistant')!
+    expect(messageService.getById(reserved.id).messageSnapshot?.model).toMatchObject({
+      id: 'gpt-4o',
+      name: 'GPT-4o',
+      provider: 'openai',
+      providerName: 'OpenAI'
+    })
   })
 
   it('keeps a composer single-model snapshot on the default regeneration policy', async () => {
