@@ -81,6 +81,7 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 - **助手话题：** `render_ui` 是内置工具。开关打开时，每次请求都提供，从不延迟加载，自动批准。
 - **智能体会话：** 进程内的 `cherry-tools` MCP 服务器注册 `render_ui`，并带上 MCP 的 `_meta['anthropic/alwaysLoad']` 键。Claude Agent SDK 原生读取这个键。Pi Durable 只读取 `cherry-tools` 工具上的这个键。这些工具不进工具搜索，一开始就提供，让模型能看到。这修改了 [Pi Durable MCP 工具搜索发现](../bug-fix/2026-11-13-pi-durable-mcp-tool-search-discovery.md) 中的延迟加载规则，那篇 note 记录了这个例外。第三方服务器不能借这个键常驻 Pi 的提示词，它们的工具仍然延迟加载。Claude Agent SDK 对所有服务器都认这个键，与本次改动无关。[#26591](https://github.com/CherryHQ/cherry-studio/issues/26591) 跟进其他应该一开始就提供的 `cherry-tools` 工具。在 Pi Durable 里，`render_ui` 只能由模型直接调用，codemode 脚本调用不了：消息直接根据这次工具调用绘制界面，从脚本调用时屏幕上什么也不会出现。内置的 Doctor 智能体不提供 `render_ui`，因为它运行时没有消息列表。
 - **渠道：** 接了微信、Telegram 等渠道的会话不提供 `render_ui`，因为通过渠道看消息的人只能收到文字。没接渠道的会话照常提供，包括定时任务。接入或解除渠道都会重建会话的 MCP 连接，所以工具集跟随渠道状态。
+- **划词动作窗口：** 划词工具栏的动作会打开一个只显示一条回复、不能再发消息的窗口，所以它的请求不提供 `render_ui`。快捷助手和划词智能体窗口可以继续发消息，所以照常提供，Button 也通过它们发出；快捷助手里 Button 发出的消息使用窗口当前设置的模型。
 
 执行时只检查 schema 表达不了的部分：重复的元素 ID 或字段名、缺失的子元素、一个元素被多次列为子元素或嵌套在自己里面、Tabs 里放了 Tab 以外的子元素、Tab 不在 Tabs 里、Button 占位符引用了不存在的字段、Chart 的某个 series 没有做到每个类别恰好一个值，以及饼图有不止一个 series。存储的输入即使违反这些规则，读取方也只把每个元素渲染一次。失败时工具返回错误，逐条列出问题。成功时模型收到一段简短说明：界面已经显示，不要再复述内容；界面有 Button 时结束本轮。
 
@@ -119,7 +120,7 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 
 - 对话里的所有界面一直可交互。只有在界面还在流式输出、回复正在生成，或者所在界面不能发消息（例如只读历史和嵌入式消息列表）时，控件才禁用。
 - 必填字段都有值之前，Button 保持禁用。同一个界面可以提交任意多次。
-- 未提交的输入按工具调用 ID 存在渲染进程的内存缓存里。滚走、折叠和切换对话后都还在，重启 app 后丢失。
+- 未提交的输入按消息 ID 和工具调用 ID 存在渲染进程的内存缓存里，因为有些服务商在每条回复里各自给工具调用编号。滚走、折叠和切换对话后都还在，重启 app 后丢失。
 
 ### 交付
 
@@ -160,8 +161,8 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 - AC3 — `pnpm exec vitest run --project main src/main/ai/agents/builtin/__tests__/builtinAgentCapabilities.test.ts src/main/ai/agents/prompt/buildAgentPrompt.test.ts`：在每种 Agent 类型上，绑定了渠道的会话、Doctor Agent 和开关关闭的会话都拿不到 `render_ui`，没绑渠道的会话能拿到，提示词段落随工具出现，开关关闭或工具被禁用时不出现。绑定渠道的会话和 Doctor Agent 的提示词段落按构造跟着工具走，因为提示词和 MCP 服务器读的是同一个 `resolveAgentMcpToolExposure`；定时任务的会话走同一条路径，因为是否绑定渠道看的是会话本身绑的渠道，没有单独针对任务会话的测试。
 - AC4 — `pnpm exec vitest run --project main src/main/ai/tools/adapters/aiSdk/builtin/__tests__/GenUiTool.test.ts src/main/ai/mcp/servers/__tests__/cherryBuiltinTools.test.ts` 加上 `gen-ui-protocol` 里覆盖错误清单的 `write.test.ts`：在助手话题和智能体会话里，每个结构问题都作为工具错误返回；`pnpm exec vitest run --project renderer src/renderer/components/chat/messages/tools/genUi src/renderer/components/chat/messages/blocks/__tests__/messagePartLayouts.test.ts`：失败的调用显示为普通工具卡片，名字前没有空的服务器前缀，并且和其他工具调用放在一起；在 Electron 里，助手话题的一次调用把五个元素各列了两次，返回了这五个问题，模型在同一轮里的下一次调用渲染成功。
 - AC5 — 在 Electron 里用 DeepSeek V4.1 Flash 和最终提示词：助手话题对 5 道画图题都调用了 `render_ui`，5 道 Markdown 题跑了两轮都没有调用；Pi Durable 对花销拆分、团队进度和项目状态画了界面，购物题用 AskUserQuestion 提问，计 4/5，体重趋势那一轮先通过 Bash 运行 Python 计算，评测换题时还在等用户批准（同一道题重跑后正常渲染），Markdown 题都没有调用 `render_ui`；Claude Code 不设门槛，4 道画图题画了界面，购物题用 AskUserQuestion 提问，Markdown 题都没有画界面。
-- AC6 — `pnpm exec vitest run --project renderer src/renderer/components/chat/messages/tools/genUi` 和 `packages/ui` 的渲染测试：必填字段都有值后，Button 才发出填好的消息；回复生成期间或列表不能发消息时，所有控件都禁用。在 Electron 里，「帮我挑一台笔记本电脑。」得到一张有四个必填字段的表单，四个都有值之前 Button 一直禁用；点击后，填好的消息作为用户消息发出，回复生成期间所有控件都禁用，生成结束后再点一次又发出了一次。
-- AC7 — 在 Electron 里，表单滚出列表、被卸载后，填过的值重新出现；切到另一个话题再切回来，值也还在（切换话题时隐藏的话题保持挂载，所以真正从缓存读的是滚动这一种）；消息列表里没有哪种折叠会卸载已渲染的界面，因为结果部件不进过程分组，fold 布局也只是用 CSS 隐藏其他回复；重启 app 后，同一张表单回到空白，Button 禁用； `MessageGenUi.test.tsx` 验证消息重新挂载时会恢复未提交的草稿。
+- AC6 — `pnpm exec vitest run --project renderer src/renderer/components/chat/messages/tools/genUi` 和 `packages/ui` 的渲染测试：必填字段都有值后，Button 才发出填好的消息；回复生成期间、点击还在发送时或列表不能发消息时，所有控件都禁用；`QuickAssistantView.test.tsx` 和 `SelectionAgentConversation.test.tsx` 验证这两个窗口能发出 Button 的消息，`buildAgentParams.test.ts` 和 `ActionGeneral.test.tsx` 验证划词动作窗口的请求不带 `render_ui`。在 Electron 里，「帮我挑一台笔记本电脑。」得到一张有四个必填字段的表单，四个都有值之前 Button 一直禁用；点击后，填好的消息作为用户消息发出，回复生成期间所有控件都禁用，生成结束后再点一次又发出了一次。
+- AC7 — 在 Electron 里，表单滚出列表、被卸载后，填过的值重新出现；切到另一个话题再切回来，值也还在（切换话题时隐藏的话题保持挂载，所以真正从缓存读的是滚动这一种）；消息列表里没有哪种折叠会卸载已渲染的界面，因为结果部件不进过程分组，fold 布局也只是用 CSS 隐藏其他回复；重启 app 后，同一张表单回到空白，Button 禁用； `MessageGenUi.test.tsx` 验证消息重新挂载时会恢复未提交的草稿，两条消息复用同一个工具调用 ID 时草稿互不串。
 - AC8 — [#26601](https://github.com/CherryHQ/cherry-studio/pull/26601)：`pnpm exec vitest run --project gen-ui-protocol`（54 个测试）和 `pnpm exec vitest run --project ui packages/ui/src/components/composites/gen-ui`（89 个测试）：测试数据合起来用到了每个组件和每个 token 取值，每个元素都能渲染出来；不认识的 prop、不认识的可选 token、不认识的容器和不认识的叶子元素，各自只影响该元素。
 - AC9 — `chat.gen_ui.enabled` 默认是 `true`，`buildAgentParams.test.ts`、`builtinAgentCapabilities.test.ts` 和 `buildAgentPrompt.test.ts` 验证开关关闭后既不提供工具也不加提示词段落；在 Electron 里，在服务商入口截获的请求显示，开关打开时请求带 `render_ui` 和 Inline UI 段落，关掉后的下一次请求两样都没有，助手话题、Pi Durable 会话和 Claude Code 会话都是这样；开关关闭时，话题里已有的图表和表单照常渲染。
 - AC10 — [#26601](https://github.com/CherryHQ/cherry-studio/pull/26601)：协议测试里，没有 `tone` 的 Metric 上升趋势用 success、下降趋势用 error，计算时不读语言，设置了 `tone` 时以它为准；渲染测试检查最终的 `text-success` 和 `text-error` 类名。
