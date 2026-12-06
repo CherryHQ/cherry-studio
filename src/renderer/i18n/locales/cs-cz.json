@@ -4916,6 +4916,7 @@
   "settings.data.notion.check.empty_database_id": "ID databáze není nastaveno",
   "settings.data.notion.check.error": "Chyba připojení. Zkontrolujte síť, klíč API a ID databáze.",
   "settings.data.notion.check.fail": "Připojení se nezdařilo. Zkontrolujte síť, klíč API a ID databáze.",
+  "settings.data.notion.check.single_data_source_required": "Vyberte databázi Notion s právě jedním zdrojem dat.",
   "settings.data.notion.check.success": "Připojení je úspěšné",
   "settings.data.notion.database_id": "ID databáze Notion",
   "settings.data.notion.database_id_placeholder": "Zadejte ID databáze Notion",

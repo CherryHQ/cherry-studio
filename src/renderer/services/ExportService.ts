@@ -41,6 +41,7 @@ import {
   getToolCitationExport
 } from '@renderer/utils/message/find'
 import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
+import { createNotionExportPage, getNotionDataSourceId, NOTION_API_VERSION } from '@renderer/utils/notion'
 import type { ContentHash } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
@@ -1032,16 +1033,14 @@ const executeNotionExport = async (title: string, buildBlocks: () => Promise<any
     }
 
     const { Client, appendBlocks } = await loadNotionDependencies()
-    const notion = new Client({ auth: notionApiKey })
+    const notion = new Client({ auth: notionApiKey.trim(), notionVersion: NOTION_API_VERSION })
+    const dataSourceId = await getNotionDataSourceId(notion, notionDatabaseID)
+    if (!dataSourceId) {
+      toast.error(i18n.t('settings.data.notion.check.single_data_source_required'))
+      return false
+    }
 
-    const responsePromise = notion.pages.create({
-      parent: { database_id: notionDatabaseID },
-      properties: {
-        [notionPageNameKey || 'Name']: {
-          title: [{ text: { content: title } }]
-        }
-      }
-    })
+    const responsePromise = createNotionExportPage(notion, dataSourceId, notionPageNameKey || 'Name', title)
     const preparingToastKey = 'notion-export:preparing'
     toast.loading({
       key: preparingToastKey,

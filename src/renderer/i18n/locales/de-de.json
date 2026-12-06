@@ -4912,6 +4912,7 @@
   "settings.data.notion.check.empty_database_id": "Database ID nicht konfiguriert",
   "settings.data.notion.check.error": "Verbindungsfehler, bitte Netzwerk sowie API-Schlüssel und Database ID prüfen",
   "settings.data.notion.check.fail": "Verbindung fehlgeschlagen, bitte API-Schlüssel und Database ID prüfen",
+  "settings.data.notion.check.single_data_source_required": "Wähle eine Notion-Datenbank mit genau einer Datenquelle.",
   "settings.data.notion.check.success": "Erfolgreich verbunden",
   "settings.data.notion.database_id": "Notion-Datenbank-ID",
   "settings.data.notion.database_id_placeholder": "Geben Sie die Notion-Datenbank-ID ein",

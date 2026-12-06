@@ -4912,6 +4912,7 @@
   "settings.data.notion.check.empty_database_id": "ไม่ได้กำหนดค่า Database ID",
   "settings.data.notion.check.error": "ข้อผิดพลาดการเชื่อมต่อ โปรดตรวจสอบการตั้งค่าเครือข่าย API Key และ Database ID",
   "settings.data.notion.check.fail": "การเชื่อมต่อล้มเหลว โปรดตรวจสอบเครือข่าย API Key และ Database ID",
+  "settings.data.notion.check.single_data_source_required": "เลือกฐานข้อมูล Notion ที่มีแหล่งข้อมูลเพียงแหล่งเดียว",
   "settings.data.notion.check.success": "การเชื่อมต่อสำเร็จ",
   "settings.data.notion.database_id": "Database ID ของ Notion",
   "settings.data.notion.database_id_placeholder": "ป้อน Notion Database ID",

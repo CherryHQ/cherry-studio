@@ -4912,6 +4912,7 @@
   "settings.data.notion.check.empty_database_id": "Database_idが設定されていません",
   "settings.data.notion.check.error": "接続エラー、ネットワーク設定とApi_keyとDatabase_idを確認してください",
   "settings.data.notion.check.fail": "接続エラー、ネットワーク設定とApi_keyとDatabase_idを確認してください",
+  "settings.data.notion.check.single_data_source_required": "データソースが1つだけあるNotionデータベースを選択してください。",
   "settings.data.notion.check.success": "接続に成功しました。",
   "settings.data.notion.database_id": "Notion データベースID",
   "settings.data.notion.database_id_placeholder": "Notion データベースIDを入力してください",

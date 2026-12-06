@@ -4912,6 +4912,7 @@
   "settings.data.notion.check.empty_database_id": "未設定 Database ID",
   "settings.data.notion.check.error": "連線異常，請檢查網路及 API key 和 Database ID 是否正確",
   "settings.data.notion.check.fail": "連線失敗，請檢查網路及 API key 和 Database ID 是否正確",
+  "settings.data.notion.check.single_data_source_required": "請選擇僅包含一個資料來源的 Notion 資料庫。",
   "settings.data.notion.check.success": "連線成功",
   "settings.data.notion.database_id": "Notion 資料庫 ID",
   "settings.data.notion.database_id_placeholder": "請輸入 Notion 資料庫 ID",

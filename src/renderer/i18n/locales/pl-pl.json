@@ -4964,6 +4964,7 @@
   "settings.data.notion.check.empty_database_id": "Identyfikator bazy danych nie jest skonfigurowany",
   "settings.data.notion.check.error": "Błąd połączenia, sprawdź konfigurację sieci, klucz API oraz identyfikator bazy danych",
   "settings.data.notion.check.fail": "Połączenie nie powiodło się, sprawdź sieć, klucz API oraz identyfikator bazy danych",
+  "settings.data.notion.check.single_data_source_required": "Wybierz bazę danych Notion z dokładnie jednym źródłem danych.",
   "settings.data.notion.check.success": "Połączenie powiodło się",
   "settings.data.notion.database_id": "Identyfikator bazy danych Notion",
   "settings.data.notion.database_id_placeholder": "Wprowadź identyfikator bazy danych Notion",

@@ -4912,6 +4912,7 @@
   "settings.data.notion.check.empty_database_id": "Veritabanı kimliği yapılandırılmamış",
   "settings.data.notion.check.error": "Bağlantı hatası; ağ yapılandırmasını, API anahtarını ve Veritabanı Kimliğini kontrol edin",
   "settings.data.notion.check.fail": "Bağlantı başarısız; ağı, API anahtarını ve Veritabanı Kimliğini kontrol edin",
+  "settings.data.notion.check.single_data_source_required": "Yalnızca bir veri kaynağı olan bir Notion veritabanı seçin.",
   "settings.data.notion.check.success": "Bağlantı başarılı",
   "settings.data.notion.database_id": "Notion Veritabanı Kimliği",
   "settings.data.notion.database_id_placeholder": "Notion Veritabanı Kimliğini Girin",

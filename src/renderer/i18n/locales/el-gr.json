@@ -4912,6 +4912,7 @@
   "settings.data.notion.check.empty_database_id": "Δεν έχει ρυθμιστεί ο ID της βάσης δεδομένων",
   "settings.data.notion.check.error": "Σφάλμα σύνδεσης, παρακαλείστε ελέγξτε το δίκτυο και αν το API key και το Database ID είναι σωστά",
   "settings.data.notion.check.fail": "Η σύνδεση απέτυχε, παρακαλείστε ελέγξτε το δίκτυο και αν το API key και το Database ID είναι σωστά",
+  "settings.data.notion.check.single_data_source_required": "Επιλέξτε μια βάση δεδομένων Notion με ακριβώς μία πηγή δεδομένων.",
   "settings.data.notion.check.success": "Η σύνδεση ήταν επιτυχής",
   "settings.data.notion.database_id": "ID Βάσης Δεδομένων Notion",
   "settings.data.notion.database_id_placeholder": "Εισαγάγετε το ID Βάσης Δεδομένων Notion",

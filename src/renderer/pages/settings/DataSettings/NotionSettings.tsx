@@ -1,4 +1,4 @@
-import { Client } from '@notionhq/client'
+import { APIResponseError, Client } from '@notionhq/client'
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -17,6 +17,7 @@ import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessage } from '@renderer/utils/error'
+import { getNotionDataSourceId, NOTION_API_VERSION } from '@renderer/utils/notion'
 
 const logger = loggerService.withContext('NotionSettings')
 
@@ -52,19 +53,21 @@ const NotionSettings: FC = () => {
     }
 
     try {
-      const notion = new Client({ auth: notionApiKey })
-      const result = await notion.databases.retrieve({
-        database_id: notionDatabaseID
-      })
+      const notion = new Client({ auth: notionApiKey.trim(), notionVersion: NOTION_API_VERSION })
+      const dataSourceId = await getNotionDataSourceId(notion, notionDatabaseID)
 
-      if (result) {
+      if (dataSourceId) {
         toast.success(t('settings.data.notion.check.success'))
       } else {
-        toast.error(t('settings.data.notion.check.fail'))
+        toast.error(t('settings.data.notion.check.single_data_source_required'))
       }
     } catch (error) {
       logger.error('Failed to check Notion connection', error as Error)
-      toast.error(formatErrorMessage(error) || t('settings.data.notion.check.error'))
+      toast.error(
+        APIResponseError.isAPIResponseError(error)
+          ? `HTTP ${error.status} · ${error.message}`
+          : formatErrorMessage(error) || t('settings.data.notion.check.error')
+      )
     }
   }
 

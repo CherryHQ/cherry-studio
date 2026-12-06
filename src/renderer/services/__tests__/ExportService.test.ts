@@ -25,6 +25,7 @@ const notionMocks = vi.hoisted(() => ({
     martian: 0,
     helper: 0
   },
+  getDatabase: vi.fn(async () => ({ data_sources: [{ id: 'source-id' }] })),
   createPage: vi.fn(),
   markdownToBlocks: vi.fn((markdown: string) => [{ markdown }, { markdown: `${markdown}\n` }]),
   appendBlocks: vi.fn()
@@ -42,7 +43,10 @@ vi.mock('@notionhq/client', () => {
   notionMocks.moduleLoads.client += 1
   return {
     Client: class {
-      pages = { create: notionMocks.createPage }
+      request({ method, body }: { method: string; body?: unknown }) {
+        if (method === 'get') return notionMocks.getDatabase()
+        return notionMocks.createPage(body)
+      }
     }
   }
 })
@@ -412,6 +416,10 @@ describe('ExportService', () => {
     notionMocks.appendBlocks.mockResolvedValue({ apiResponses: [{ results: [{ id: 'block-id' }] }], apiCallCount: 1 })
 
     await expect(exportMessageToNotion('First', 'First export')).resolves.toBe(true)
+    expect(notionMocks.createPage).toHaveBeenCalledWith({
+      parent: { type: 'data_source_id', data_source_id: 'source-id' },
+      properties: { Name: { title: [{ text: { content: 'First' } }] } }
+    })
     expect(notionMocks.moduleLoads).toEqual(loaded)
 
     await expect(exportMessageToNotion('Second', 'Second export')).resolves.toBe(true)
@@ -503,7 +511,19 @@ describe('ExportService', () => {
       await expect(exportToNotion()).resolves.toBe(true)
     })
 
-    it.each(['createPage', 'appendBlocks'] as const)(
+    it.each([{ dataSources: [] }, { dataSources: [{ id: 'first' }, { id: 'second' }] }])(
+      'stops export when the destination has no unique source ($dataSources)',
+      async ({ dataSources }) => {
+        notionMocks.getDatabase.mockResolvedValueOnce({ data_sources: dataSources })
+
+        await expect(exportToNotion()).resolves.toBe(false)
+        expect(toast.error).toHaveBeenCalledWith('settings.data.notion.check.single_data_source_required')
+        expect(notionMocks.createPage).not.toHaveBeenCalled()
+        await expect(exportToNotion()).resolves.toBe(true)
+      }
+    )
+
+    it.each(['getDatabase', 'createPage', 'appendBlocks'] as const)(
       'reports a rejected %s and releases the export lock',
       async (step) => {
         notionMocks[step].mockRejectedValueOnce(new Error('Network failure'))
@@ -511,7 +531,9 @@ describe('ExportService', () => {
         await expect(exportToNotion()).resolves.toBe(false)
         expect(toast.success).not.toHaveBeenCalled()
         expect(toast.error).toHaveBeenCalledExactlyOnceWith('message.error.notion.export')
-        if (step === 'createPage') {
+        if (step === 'getDatabase') {
+          expect(notionMocks.createPage).not.toHaveBeenCalled()
+        } else if (step === 'createPage') {
           expect(notionMocks.appendBlocks).not.toHaveBeenCalled()
           expect(toast.closeToast).toHaveBeenCalledWith('notion-export:preparing')
         } else {

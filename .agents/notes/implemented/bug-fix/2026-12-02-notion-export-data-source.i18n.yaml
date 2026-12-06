@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-02-notion-export-data-source.md
+2026-12-02-notion-export-data-source.md: dd0868766bcc94d4141e9bd9845fa38a53eeb55b
+2026-12-02-notion-export-data-source.zh.md: 5536babdddb6265e2d90e08ac6260fc31eb0ce22
