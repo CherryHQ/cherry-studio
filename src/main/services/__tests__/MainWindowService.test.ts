@@ -181,7 +181,7 @@ vi.mock('electron', () => ({
   dialog: { showMessageBox: vi.fn() },
   BrowserWindow: { fromWebContents: vi.fn() },
   nativeImage: { createFromPath: vi.fn(() => ({})) },
-  nativeTheme: { shouldUseDarkColors: false },
+  nativeTheme: { shouldUseDarkColors: false, on: vi.fn(), removeListener: vi.fn() },
   session: { fromPartition: sessionFromPartitionMock, defaultSession: defaultSessionMock },
   shell: { openExternal: vi.fn(), openPath: vi.fn() },
   screen: { getDisplayMatching: vi.fn() }
@@ -241,8 +241,12 @@ interface MockBrowserWindow extends EventEmitter {
   maximize: ReturnType<typeof vi.fn>
   setOpacity: ReturnType<typeof vi.fn>
   setSkipTaskbar: ReturnType<typeof vi.fn>
+  setTitleBarOverlay: ReturnType<typeof vi.fn>
   setVisibleOnAllWorkspaces: ReturnType<typeof vi.fn>
   setFullScreen: ReturnType<typeof vi.fn>
+  getMinimumSize: ReturnType<typeof vi.fn<() => number[]>>
+  setMinimumSize: ReturnType<typeof vi.fn>
+  setBounds: ReturnType<typeof vi.fn>
   webContents: {
     id: number
     getURL: ReturnType<typeof vi.fn<() => string>>
@@ -273,8 +277,12 @@ function createMockWindow(): MockBrowserWindow {
   win.maximize = vi.fn()
   win.setOpacity = vi.fn()
   win.setSkipTaskbar = vi.fn()
+  win.setTitleBarOverlay = vi.fn()
   win.setVisibleOnAllWorkspaces = vi.fn()
   win.setFullScreen = vi.fn()
+  win.getMinimumSize = vi.fn(() => [960, 600])
+  win.setMinimumSize = vi.fn()
+  win.setBounds = vi.fn()
   win.webContents = {
     id: 1,
     getURL: vi.fn(() => 'https://app.local/index.html'),
@@ -1478,6 +1486,126 @@ describe('MainWindowService', () => {
         expect(win.setSkipTaskbar.mock.invocationCallOrder[0]).toBeLessThan(win.show.mock.invocationCallOrder[0])
       }
       expect(win.show.mock.invocationCallOrder[0]).toBeLessThan(win.focus.mock.invocationCallOrder[0])
+      expect(win.setMinimumSize).not.toHaveBeenCalled()
+    })
+  })
+
+  it.each([
+    [520, 600],
+    [960, 600],
+    [800, 540]
+  ])('temporarily clears the native minimum of %i × %i during Windows tray recovery', (width, height) => {
+    platformState.isWin = true
+    prefValues['app.tray.enabled'] = true
+    prefValues['app.tray.on_close'] = true
+    trayServiceMock.isActivated = true
+    ;(svc as any).mainWindow = win
+    attachCloseListener(svc, win)
+    win.getMinimumSize.mockReturnValue([width, height])
+
+    win.emit('close', makeCloseEvent())
+    expect(win.setMinimumSize).not.toHaveBeenCalled()
+    win.setOpacity.mockClear()
+    win.isVisible.mockReturnValue(false)
+    win.isMinimized.mockReturnValue(true)
+    win.restore.mockImplementation(() => win.isMinimized.mockReturnValue(false))
+    win.show.mockImplementation(() => win.isVisible.mockReturnValue(true))
+
+    svc.showMainWindow()
+
+    expect(win.setMinimumSize.mock.calls).toEqual([
+      [0, 0],
+      [width, height]
+    ])
+    const [clearMinimum, restoreMinimum] = win.setMinimumSize.mock.invocationCallOrder
+    expect(clearMinimum).toBeLessThan(win.setOpacity.mock.invocationCallOrder[0])
+    expect(win.show.mock.invocationCallOrder[0]).toBeLessThan(restoreMinimum)
+    expect(restoreMinimum).toBeLessThan(win.focus.mock.invocationCallOrder[0])
+    expect(win.setBounds).not.toHaveBeenCalled()
+  })
+
+  it('clears and restores the native minimum when toggling the Windows window to tray and back', () => {
+    platformState.isWin = true
+    ;(svc as any).mainWindow = win
+    win.minimize.mockImplementation(() => win.isMinimized.mockReturnValue(true))
+    win.hide.mockImplementation(() => win.isVisible.mockReturnValue(false))
+
+    svc.toggleMainWindow()
+    expect(win.hide).toHaveBeenCalledOnce()
+    expect(win.setMinimumSize).not.toHaveBeenCalled()
+    svc.toggleMainWindow()
+
+    expect(win.setMinimumSize.mock.calls).toEqual([
+      [0, 0],
+      [960, 600]
+    ])
+    expect(win.setBounds).not.toHaveBeenCalled()
+  })
+
+  describe('Windows recovery after closing to tray', () => {
+    beforeEach(() => {
+      platformState.isWin = true
+      prefValues['app.tray.enabled'] = true
+      prefValues['app.tray.on_close'] = true
+      trayServiceMock.isActivated = true
+    })
+
+    it.each(['showMainWindow', 'toggleMainWindow'] as const)(
+      'leaves the native minimum alone when %s restores a later ordinary minimize',
+      (action) => {
+        ;(svc as any).mainWindow = win
+        attachCloseListener(svc, win)
+        win.emit('close', makeCloseEvent())
+        win.isMinimized.mockReturnValue(true)
+        win.isVisible.mockReturnValue(false)
+        win.restore.mockImplementation(() => win.isMinimized.mockReturnValue(false))
+        win.show.mockImplementation(() => win.isVisible.mockReturnValue(true))
+
+        svc.showMainWindow()
+        expect(win.setMinimumSize.mock.calls).toEqual([
+          [0, 0],
+          [960, 600]
+        ])
+        win.setMinimumSize.mockClear()
+        win.isMinimized.mockReturnValue(true)
+        win.isVisible.mockReturnValue(false)
+        svc[action]()
+
+        expect(win.setMinimumSize).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each(['restore', 'show'])('leaves the native minimum alone after an external %s', (event) => {
+      ;(svc as any).mainWindow = win
+      attachCloseListener(svc, win)
+      ;(svc as any).setupWindowEvents(win)
+      win.emit('close', makeCloseEvent())
+      win.emit(event)
+      win.isMinimized.mockReturnValue(true)
+      win.isVisible.mockReturnValue(false)
+
+      svc.showMainWindow()
+
+      expect(win.setMinimumSize).not.toHaveBeenCalled()
+    })
+
+    it('leaves the native minimum alone when a rebuilt window was only minimized', async () => {
+      await (svc as any).onInit()
+      const created = (windowManagerMock.onWindowCreatedByType.mock.calls as any[])[0][1]
+      const destroyed = (windowManagerMock.onWindowDestroyedByType.mock.calls as any[])[0][1]
+      created({ window: win })
+      win.emit('close', makeCloseEvent())
+      win.isDestroyed.mockReturnValue(true)
+      win.emit('closed')
+      destroyed()
+
+      const rebuilt = createMockWindow()
+      created({ window: rebuilt })
+      rebuilt.isMinimized.mockReturnValue(true)
+      rebuilt.isVisible.mockReturnValue(false)
+      svc.showMainWindow()
+
+      expect(rebuilt.setMinimumSize).not.toHaveBeenCalled()
     })
   })
 
