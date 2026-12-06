@@ -3,7 +3,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
-import ts from 'typescript'
+import {
+  isImportDeclaration,
+  isTypeAliasDeclaration,
+  isTypeReferenceNode,
+  isUnionTypeNode
+} from '@typescript/native/ast/is'
+import { API } from '@typescript/native/sync'
 
 const methods = [
   'initialize',
@@ -34,36 +40,33 @@ const methods = [
   'mcpServerStatus/list'
 ]
 const dir = mkdtempSync(join(tmpdir(), 'cherry-codex-schema-'))
+const api = new API()
 try {
   const version = execFileSync('codex', ['--version'], { encoding: 'utf8' }).trim()
   execFileSync('codex', ['app-server', 'generate-ts', '--experimental', '--out', dir])
-  const parse = (file) => ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
-  const printer = ts.createPrinter({ removeComments: true })
+  const parse = (file) => api.createSourceFile(file, readFileSync(file, 'utf8'))
   const declarations = new Map()
   const seen = new Set()
   function include(file) {
     if (seen.has(file)) return
     seen.add(file)
-    const source = parse(file)
+    using parsed = parse(file)
+    const source = parsed.sourceFile
     for (const node of source.statements) {
-      if (ts.isImportDeclaration(node)) include(resolve(dirname(file), node.moduleSpecifier.text + '.ts'))
-      else if (ts.isTypeAliasDeclaration(node)) {
+      if (isImportDeclaration(node)) include(resolve(dirname(file), node.moduleSpecifier.text + '.ts'))
+      else if (isTypeAliasDeclaration(node)) {
         const name = node.name.text
         if (declarations.has(name)) throw new Error('Ambiguous protocol type ' + name)
-        declarations.set(
-          name,
-          printer.printNode(ts.EmitHint.Unspecified, node, source).replace(/\bnull(?: \| null)+\b/g, 'null')
-        )
+        declarations.set(name, api.printer.printNode(node).replace(/\bnull(?: \| null)+\b/g, 'null'))
       }
     }
   }
-  const requests = parse(join(dir, 'ClientRequest.ts'))
-  const union = requests.statements.find(
-    (node) => ts.isTypeAliasDeclaration(node) && node.name.text === 'ClientRequest'
-  )
+  using requestFile = parse(join(dir, 'ClientRequest.ts'))
+  const requests = requestFile.sourceFile
+  const union = requests.statements.find((node) => isTypeAliasDeclaration(node) && node.name.text === 'ClientRequest')
   const imports = new Map(
     requests.statements
-      .filter(ts.isImportDeclaration)
+      .filter(isImportDeclaration)
       .flatMap((node) =>
         node.importClause.namedBindings.elements.map((item) => [item.name.text, node.moduleSpecifier.text])
       )
@@ -74,7 +77,7 @@ try {
     )
     if (!variant) throw new Error('Missing Codex method ' + method)
     const params = variant.members.find((field) => field.name.text === 'params')
-    const type = ts.isUnionTypeNode(params.type) ? params.type.types.find(ts.isTypeReferenceNode) : params.type
+    const type = isUnionTypeNode(params.type) ? params.type.types.find(isTypeReferenceNode) : params.type
     const name = type.typeName.text
     include(resolve(dir, imports.get(name) + '.ts'))
     return '  ' + JSON.stringify(method) + ': ' + name
@@ -100,5 +103,6 @@ try {
     '\n}\n'
   writeFileSync(new URL('../src/protocol.ts', import.meta.url), result)
 } finally {
+  api.close()
   rmSync(dir, { recursive: true, force: true })
 }

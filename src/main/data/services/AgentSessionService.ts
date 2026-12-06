@@ -1105,6 +1105,40 @@ export class AgentSessionService {
     return true
   }
 
+  clearGeneratedName(id: string): boolean {
+    const result = application
+      .get('DbService')
+      .getDb()
+      .update(sessionsTable)
+      .set({ name: '', updatedAt: Date.now() })
+      .where(
+        and(
+          eq(sessionsTable.id, id),
+          isNull(sessionsTable.deletedAt),
+          eq(sessionsTable.isNameManuallyEdited, false),
+          sql`${sessionsTable.name} != ''`
+        )
+      )
+      .run()
+    if (!result.changes) return false
+    this.notifyReadModelChange([id], 'projection')
+    notifyDataApiDataChange([{ endpoint: '/ai-usage-records/local', kind: 'projection' }])
+    this.sessionUpdated.fire({ sessionId: id })
+    return true
+  }
+
+  advanceLastActivityAt(id: string, timestampMs: number): boolean {
+    if (!Number.isFinite(timestampMs) || timestampMs <= 0) return false
+    try {
+      application.get('DbService').withWriteTx((tx) => this.advanceLastActivityAtTx(tx, id, timestampMs))
+    } catch {
+      return false
+    }
+    this.notifyReadModelChange([id], 'projection')
+    this.sessionUpdated.fire({ sessionId: id })
+    return true
+  }
+
   update(id: string, dto: UpdateAgentSessionDto): AgentSessionEntity {
     const patch: UpdateAgentSessionDto = {}
     if (dto.name !== undefined) {
@@ -1168,7 +1202,6 @@ export class AgentSessionService {
           )
         )
         .all()
-      if (owners.some((owner) => owner.type === 'local')) this.assertSessionHasNoMessagesTx(tx, id)
       const target = owners.find((owner) => owner.id === patch.agentId)
       if (target?.type === 'local' && !agentProviderService.isEnabledTx(tx, target.id)) {
         throw DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled')
@@ -1181,10 +1214,7 @@ export class AgentSessionService {
           if (typeOf.get(previousAgentId) !== typeOf.get(patch.agentId as string)) {
             patch.model = null
           }
-        } else if (
-          ['pi', 'pi-durable'].includes(typeOf.get(patch.agentId as string) ?? '') &&
-          !isPiServableUniqueModel(current.model)
-        ) {
+        } else if (typeOf.get(patch.agentId as string) === 'pi-durable' && !isPiServableUniqueModel(current.model)) {
           // A deleted parent leaves no runtime type to compare; discard an override the new Pi agent
           // cannot serve so the session can use its default.
           patch.model = null

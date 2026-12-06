@@ -17,8 +17,9 @@ export function getQuotaRemainingPercent(window: CherryCloudQuotaWindow): number
   return Number(basisPoints) / 100
 }
 
+/** Whole percent, rounded down so a used window never reads as full. */
 export function formatQuotaPercent(percent: number): string {
-  return percent.toFixed(2)
+  return String(Math.floor(percent))
 }
 
 /** The tightest window decides how much of the plan is left. */

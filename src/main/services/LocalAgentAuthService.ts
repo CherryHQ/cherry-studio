@@ -68,7 +68,7 @@ function redactAuthMessage(message: string, config: LocalAgentConfiguration, sec
 @ServicePhase(Phase.Background)
 @DependsOn(['BinaryManager'])
 export class LocalAgentAuthService extends BaseService {
-  private readonly shutdown = new AbortController()
+  private shutdown = new AbortController()
   private readonly usageRequests = new Map<string, Promise<SubscriptionUsageResult>>()
   private readonly accountGenerations = new Map<string, number>()
   private readonly pending = new Map<string, AuthAttempt>()
@@ -314,6 +314,10 @@ export class LocalAgentAuthService extends BaseService {
     const work = read().finally(() => this.usageRequests.delete(key))
     this.usageRequests.set(key, work)
     return work
+  }
+
+  protected onInit() {
+    this.shutdown = new AbortController()
   }
 
   protected async onStop() {

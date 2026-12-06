@@ -10,8 +10,11 @@ shell configuration and tool rendering. Each native provider call passes protoco
 gateway in process, which owns upstream credentials and billing without an internal HTTP/JSON/SSE round trip. Root and child bindings share
 the backend model registry and are restored before native execution resumes. Each binding uses its own native provider registration, preserving other models' routes,
 request options and usage callbacks even when their Cherry Provider is the same.
-For roots and children, the [gateway binding](../pi/README.md#model-requests) relays typed
-transport failures from Cherry's AI execution layer. That layer sets the retry budget and delay for
+For roots and children, the gateway binding (`gatewayModelBinding.ts`) relays typed
+transport failures from Cherry's AI execution layer (using `ProviderConfig`-compatible protocols:
+`anthropic-messages`, `openai-completions`, `openai-responses`, and `google-generative-ai` over in-process
+object transports, while recording the serving route so signed thinking blocks survive reopening and
+foreign history strips stale replay state). That layer sets the retry budget and delay for
 resets and interruptions, and keeps planning attempts while the network is explicitly offline or
 suspended. Other eligible upstream failures use `ai-retry` before content. The Harness persists each
 retry plan, handles cancellation, and resumes the original run with its committed tool results. Partial
@@ -45,14 +48,19 @@ transaction, without opening native storage. `durableNativeContext.ts` resolves
 backend files through the central path registry. Its strict loader verifies native
 identity without changing Cherry's binding state; explicit recovery confirms the
 corresponding database binding.
-`agent_runtime_backend` and `agent_session_context` bind product sessions to native
+`agent_durable_store` and `agent_session_context` bind product sessions to native
 SQLite storage and conversations. Native backend and conversation markers repair an
 interrupted association write without guessing by history or replacing a missing store.
-Creation initializes and closes a private staging store before exclusively publishing
-its final path. An initialization failure before publication leaves the same reservation
-retryable. Reopening checks identity and never creates or replaces a SQLite file.
-When a new turn encounters a missing bound file or conversation, the driver detaches
-the lost branch binding and opens a fresh store through the normal creation path.
+Creation refuses if the reserved target path or `-wal`/`-shm`/`-journal` sidecars
+already exist, initializes SQLite directly at that final UUID path, and binds the
+store after commit (cleaning up files created by a failed attempt so the reservation
+stays retryable). Reopening checks required schema tables (`sqlite_master`), metadata,
+and backend identity without creating or replacing a SQLite file, reconciling valid
+`creating` residue into `bound`. When a new turn encounters a missing, corrupted,
+schema-incomplete, or identity-mismatched store, a non-file occupant, stale sidecars,
+or unusable `creating` residue, the driver detaches the lost branch binding, releases
+any detached staged follow-ups as retryable `paused` user messages, and opens a fresh
+store on a new UUID path.
 The [Session history reader](../../../../../docs/dev/references/ai/agent-session-runtime.md#first-submission-without-native-history)
 supplies the selected branch's reference context.
 
@@ -161,7 +169,7 @@ Native fork creation and its new product-context identity commit together. The o
 
 ## Verification
 
-`PiDurableRuntimeConnection.test.ts` uses the real runtime and SQLite with a scripted
+`PiDurableRuntimeConnection.native.test.ts` uses the real runtime and SQLite with a scripted
 provider. It covers approved argument edits, question answers, incremental output,
 native identity on reopen, independent background output and continuation, late steer
 attribution, repeated snapshots, the difference between stop and shutdown, Stop without

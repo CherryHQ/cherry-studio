@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { Activity, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -63,7 +64,7 @@ function DialogWithSelect({ onOpenChange }: { onOpenChange: (open: boolean) => v
       <DialogContent aria-describedby={undefined}>
         <DialogTitle>Configure item</DialogTitle>
         <input aria-label="Name" />
-        <Select open={selectOpen} value="alpha" onOpenChange={setSelectOpen}>
+        <Select open={selectOpen} defaultValue="alpha" onOpenChange={setSelectOpen}>
           <SelectTrigger aria-label="Mode">
             <SelectValue />
           </SelectTrigger>
@@ -518,6 +519,23 @@ describe('Dialog primitive', () => {
     expect(document.querySelector('[data-slot="dialog-overlay"]')).toBe(overlay)
     fireEvent.click(overlay!)
     expect(handleOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('closes a select on a second trigger click without changing the selection or closing the dialog', async () => {
+    const user = userEvent.setup()
+    const handleOpenChange = vi.fn()
+    render(<DialogWithSelect onOpenChange={handleOpenChange} />)
+
+    const trigger = screen.getByRole('combobox', { name: 'Mode' })
+    await user.click(trigger)
+    expect(await screen.findByRole('option', { name: 'Beta' })).toBeInTheDocument()
+
+    await user.click(trigger)
+
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveTextContent('Alpha')
+    expect(handleOpenChange).not.toHaveBeenCalledWith(false)
+    await waitFor(() => expect(trigger).toHaveFocus())
   })
 
   it('keeps the dialog open when dismissing an in-dialog select from another dialog field', async () => {

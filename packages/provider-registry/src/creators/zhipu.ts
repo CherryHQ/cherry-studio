@@ -9,8 +9,8 @@ export default defineCreator({
   families: ['glm'],
   idPrefixes: ['glm', 'cogview', 'cogvideo', 'codegeex', 'chatglm'],
   reasoningFamilies: [
-    // GLM-5.3 models always reason; the API exposes only low/high/max effort.
-    { pattern: 'glm-5[.-]3(?:-|$)', effort: ['low', 'high', 'max'], toggle: false },
+    // GLM-5.3 and GLM-5.4 models always reason; the API exposes only low/high/max effort.
+    { pattern: 'glm-5[.-][34](?:-|$)', effort: ['low', 'high', 'max'], toggle: false },
     // GLM-5 and GLM-4.5/4.6/4.7. Unanchored to handle provider-prefixed ids.
     // On/off only — bigmodel's API has no thinking budget parameter; depth
     // control is GLM-5.2's reasoning_effort (declared upstream per SKU).
@@ -64,6 +64,19 @@ export default defineCreator({
       id: 'glm-5-3',
       name: 'GLM 5.3',
       capabilities: ['function-call', 'reasoning', 'structured-output'],
+      maxOutputTokens: 131072
+    },
+    {
+      id: 'glm-5-4',
+      name: 'GLM-5.4',
+      capabilities: [
+        'function-call',
+        'reasoning',
+        'image-recognition',
+        'video-recognition',
+        'structured-output',
+        'file-input'
+      ],
       maxOutputTokens: 131072
     },
     {

@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { isDeepStrictEqual } from 'node:util'
 
 import type { ModelInfo, Options } from '@anthropic-ai/claude-agent-sdk'
 
@@ -18,7 +17,6 @@ import { selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
-import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
@@ -113,6 +111,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
   private unattendedDenial = false
   private permissionModeSource?: 'native' | 'selection'
   private target: LocalLaunchTarget = this.input.localTarget
+  private provisionalNativeConfirmed = false
+  private promptSuggestionsEnabled = false
 
   get localRuntime(): LocalAgentRuntime {
     return this.config
@@ -140,20 +140,20 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     if (!this.context && this.target.kind === 'resume') return this.target.context
     if (this.target.kind === 'new') {
       if (this.context) return { ...this.context, nativeThreadId: nativeId ?? this.context.nativeThreadId }
-      const { id: backendId } = application
-        .get('DbService')
-        .withWriteTx((tx) => agentSessionContextService.ensureLocalBackendTx(tx, this.target.providerId))
       return {
         id: randomUUID(),
-        backendId,
         sessionId,
+        runtimeKind: 'local',
+        status: 'pending',
         nativeThreadId: nativeId ?? randomUUID(),
-        localModel: this.target.model,
-        bindingState: 'pending',
+        durableStoreId: null,
+        localProviderId: this.target.providerId,
+        runtimeMeta: null,
+        handoffCutoffMessageId: this.target.handoffCutoffMessageId ?? null,
+        handoffStatus: this.target.handoffCutoffMessageId ? 'pending' : 'none',
         parentContextId: null,
         spawnToolCallId: null,
-        anchorMessageId: null,
-        checkpointMapping: null,
+        projectionState: null,
         createdAt: Date.now(),
         updatedAt: Date.now()
       }
@@ -164,9 +164,11 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
   }
 
   protected override bindNativeContext(context: AgentSessionContextRow, nativeId: string): AgentSessionContextRow {
-    return this.target.kind === 'new'
-      ? { ...context, nativeThreadId: nativeId, bindingState: 'bound' }
-      : super.bindNativeContext(context, nativeId)
+    if (this.target.kind === 'new') {
+      this.provisionalNativeConfirmed = true
+      return { ...context, nativeThreadId: nativeId }
+    }
+    return super.bindNativeContext(context, nativeId)
   }
 
   private reserveContext(anchor: string, nativeId?: string, db?: DbOrTx) {
@@ -178,18 +180,14 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       this.config.browserControl,
       nativeId,
       this.target.kind === 'new' && this.context
-        ? { id: this.context.id, nativeConfirmed: this.context.bindingState === 'bound' }
+        ? { id: this.context.id, nativeConfirmed: this.provisionalNativeConfirmed }
         : undefined,
       db
     )
   }
 
   claimLocalContext(anchor: string): boolean {
-    if (
-      this.target.kind === 'resume' &&
-      this.context &&
-      isDeepStrictEqual(this.context.localModel, this.target.model)
-    ) {
+    if (this.target.kind === 'resume' && this.context) {
       return localBindingMatches(
         this.target,
         agentProviderService.getBinding(this.input.agentId),
@@ -197,12 +195,12 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       )
     }
     const nativeId = this.context?.nativeThreadId ?? undefined
+    const wasConfirmed = this.provisionalNativeConfirmed
     const context = this.reserveContext(anchor, nativeId)
     if (!context) return false
-    const binding = this.context?.bindingState
     this.target = { ...this.target, kind: 'resume', context }
     this.context =
-      nativeId && binding === 'bound' && !context.nativeThreadId ? this.bindNativeContext(context, nativeId) : context
+      nativeId && wasConfirmed && !context.nativeThreadId ? this.bindNativeContext(context, nativeId) : context
     return true
   }
 
@@ -226,9 +224,13 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     signal.throwIfAborted()
     this.processDiagnostics = createClaudeCodeProcessDiagnostics()
     const model = launch.modelBinding?.model ?? this.config.nativeModel ?? (headless ? launch.nativeModel : undefined)
+    const promptSuggestions =
+      !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
+    this.promptSuggestionsEnabled = promptSuggestions
     const options: Options = {
       ...localClaudeOptions(launch, this.abortController, createSpawnClaudeCodeProcess(this.processDiagnostics)),
       model,
+      promptSuggestions,
       settingSources: headless ? [] : ['user', 'project', 'local'],
       ...(headless
         ? { permissionMode: 'dontAsk', tools: ['Read', 'Glob', 'Grep'], strictMcpConfig: true }
@@ -308,7 +310,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     const traceEnv = await this.prepareTraceEnv()
     options.env = { ...options.env, ...traceEnv, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' }
     const context = this.prepareContext(options.env, this.resumeToken, branchHead)
-    if (this.resumeToken || context.bindingState === 'bound')
+    if (this.resumeToken || context.status === 'active')
       options.resume = this.resumeToken ?? context.nativeThreadId ?? undefined
     else options.sessionId = context.nativeThreadId ?? undefined
     await this.startSdk(options, context, launch.contextWindow)
@@ -320,6 +322,10 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       if (modelId) this.updateActiveModel(modelId)
     }
     return this
+  }
+
+  override predictPrompt(signal: AbortSignal): Promise<string> {
+    return this.promptSuggestionsEnabled ? super.predictPrompt(signal) : Promise.resolve('')
   }
 
   override send(input: AgentRuntimeCommand) {
@@ -338,8 +344,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     return !UNSUPPORTED_CLAUDE_SLASH_COMMANDS.has(command.name)
   }
 
-  override async getSupportedCommands() {
-    const commands = await super.getSupportedCommands()
+  override async getSupportedCommands(refresh?: boolean) {
+    const commands = await super.getSupportedCommands(refresh)
     return commands?.length ? commands : [...localClaudeBuiltinCommands]
   }
 
@@ -501,6 +507,9 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     if (headless !== Boolean(this.input.headless) || this.closing) return 'rebuild'
     const current = agentProviderService.getBinding(this.input.agentId)
     if (!current?.enabled) return this.handle?.claude.state().active ? 'rebuild' : 'invalid'
+    const wantPromptSuggestions =
+      !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
+    if (wantPromptSuggestions !== this.promptSuggestionsEnabled) return 'rebuild'
     return localBindingMatches(this.target, current, this.config.browserControl) ? 'current' : 'rebuild'
   }
 

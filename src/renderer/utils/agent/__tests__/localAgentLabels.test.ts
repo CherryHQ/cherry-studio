@@ -255,7 +255,9 @@ describe('installed agent translations', () => {
 
     const codexMode = getLocalAgentLaunchMode({ presetId: 'codex', env: {} })!
     expect(findLocalPlanModeOption(codexMode)?.value).toBe('readOnly')
-    expect(findLocalDefaultNonPlanOption(codexMode, 'readOnly')?.value).toBe('workspace')
+    expect(findLocalDefaultNonPlanOption({ ...codexMode, currentValue: 'readOnly' }, 'readOnly', 'codex')?.value).toBe(
+      'workspace'
+    )
 
     const riskyOnlyMode = {
       id: 'mode',

@@ -38,6 +38,8 @@ import {
   parseBooleanLoginStatus,
   type RuntimePreset
 } from '@cherrystudio/agent-runtime/cli'
+import type { CompactionSummaryCapability } from '@shared/ai/compaction'
+import type { PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
 
 export type LocalAgentProtocol = 'acp' | 'claude' | 'codex' | 'cursor'
 
@@ -49,27 +51,131 @@ type CursorPreset = RuntimePreset<'cursor'> & { id: 'cursor' } & {
   [K in keyof LocalAgentCliOptions]?: never
 }
 
-export type LocalAgentPreset = LocalCliAgentPreset | CursorPreset
+type LocalAgentSkillCommands =
+  | { source: 'acp' | 'cli' | 'sdk' | 'workspace'; invocation: 'slash' | 'namespaced' | 'skill-tool' }
+  | { source: 'unavailable' | 'retired'; reason: string }
+
+export type LocalAgentPreset = (LocalCliAgentPreset | CursorPreset) & {
+  skillCommands: LocalAgentSkillCommands
+  compactionSummary: CompactionSummaryCapability
+  promptSuggestion: PromptSuggestionCapability
+}
+
+const ACP_PROMPT_SUGGESTION_UNAVAILABLE = {
+  source: 'unavailable',
+  reason: 'ACP exposes no native prompt suggestion method'
+} as const satisfies PromptSuggestionCapability
+
+const RETIRED_PROMPT_SUGGESTION = {
+  source: 'retired',
+  reason: 'Retired preset'
+} as const satisfies PromptSuggestionCapability
 
 export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
-  claudeCli,
-  codexCli,
-  copilotCli,
-  minimaxCli,
-  cursorPreset,
-  kimiCli,
-  qwenCli,
-  openCodeCli,
-  openClawCli,
-  dshCli,
-  kiroCli,
-  qoderGlobalCli,
-  qoderCli,
-  traeCli,
-  hermesCli,
-  clineCli,
+  {
+    ...claudeCli,
+    compactionSummary: 'available',
+    skillCommands: { source: 'sdk', invocation: 'slash' },
+    promptSuggestion: { source: 'sdk' }
+  },
+  {
+    ...codexCli,
+    compactionSummary: 'unavailable',
+    skillCommands: { source: 'sdk', invocation: 'slash' },
+    promptSuggestion: {
+      source: 'unavailable',
+      reason: 'Codex App Server exposes no native prompt suggestion protocol'
+    }
+  },
+  {
+    ...copilotCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'cli', invocation: 'slash' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...minimaxCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'acp', invocation: 'slash' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...cursorPreset,
+    compactionSummary: 'available',
+    skillCommands: { source: 'workspace', invocation: 'namespaced' },
+    promptSuggestion: { source: 'unavailable', reason: 'Cursor SDK exposes no native prompt suggestion API' }
+  },
+  {
+    ...kimiCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'acp', invocation: 'namespaced' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...qwenCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'acp', invocation: 'slash' },
+    promptSuggestion: { source: 'acp' }
+  },
+  {
+    ...openCodeCli,
+    compactionSummary: 'available',
+    skillCommands: { source: 'cli', invocation: 'skill-tool' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...openClawCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'unavailable', reason: 'Gateway ACP exposes no verified Skill command identity' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...dshCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'unavailable', reason: 'ACP does not publish a verified Skill command catalog' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...kiroCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'acp', invocation: 'slash' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...qoderGlobalCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'cli', invocation: 'slash' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...qoderCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'cli', invocation: 'slash' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...traeCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'unavailable', reason: 'ACP Skill identity requires an authenticated session to verify' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...hermesCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'unavailable', reason: 'ACP publishes controls without verified Skill command entries' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...clineCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'unavailable', reason: 'ACP did not publish a Skill command catalog' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
   {
     id: 'kilo',
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'cli', invocation: 'slash' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
     permissionMode: {
       values: { code: 'default', plan: 'plan' },
       workflowValues: { ask: 'read-only', debug: 'work', orchestrator: 'work' }
@@ -81,10 +187,26 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     args: ['acp'],
     helpUrl: 'https://kilo.ai/'
   },
-  gooseCli,
-  codeBuddyCli,
+  {
+    ...gooseCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'unavailable', reason: 'ACP session creation did not expose a catalog' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...codeBuddyCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'acp', invocation: 'slash' },
+    promptSuggestion: {
+      source: 'unavailable',
+      reason: 'CodeBuddy --acp uses the headless bundle where PromptSuggestionStopHook is not loaded'
+    }
+  },
   {
     id: 'auggie',
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'unavailable', reason: 'ACP did not publish a Skill command catalog' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
     terminalArgs: [],
     loginArgs: ['auth', 'login'],
     npmPackage: '@augmentcode/auggie',
@@ -98,10 +220,26 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     },
     helpUrl: 'https://www.augmentcode.com/'
   },
-  junieCli,
-  factoryCli,
+  {
+    ...junieCli,
+    compactionSummary: 'if-reported',
+    skillCommands: {
+      source: 'unavailable',
+      reason: 'ACP interleaves Skills and custom commands without typed identity'
+    },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...factoryCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'unavailable', reason: 'ACP did not publish a Skill command catalog' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
   {
     id: 'devin',
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'acp', invocation: 'slash' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
     permissionMode: {
       values: { 'accept-edits': 'default', smart: 'auto', plan: 'plan', bypass: 'bypassPermissions' },
       workflowValues: { ask: 'read-only' },
@@ -126,18 +264,72 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     args: ['acp'],
     helpUrl: 'https://docs.devin.ai/cli'
   },
-  antigravityCli,
-  vibeCli,
-  ampCli,
-  piCli,
-  ompCli,
-  snowCli,
-  zcodeCli,
-  deepAgentsCli,
-  { ...glmCli, retired: true },
-  grokCli,
+  {
+    ...antigravityCli,
+    compactionSummary: 'available',
+    skillCommands: { source: 'acp', invocation: 'slash' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...vibeCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'acp', invocation: 'slash' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...ampCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'cli', invocation: 'skill-tool' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...piCli,
+    compactionSummary: 'available',
+    skillCommands: { source: 'acp', invocation: 'namespaced' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...ompCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'acp', invocation: 'namespaced' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...snowCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'unavailable', reason: 'ACP did not publish a Skill command catalog' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...zcodeCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'acp', invocation: 'slash' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...deepAgentsCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'unavailable', reason: 'ACP publishes controls without verified Skill command entries' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...glmCli,
+    retired: true,
+    compactionSummary: 'unavailable',
+    skillCommands: { source: 'retired', reason: 'Retired preset' },
+    promptSuggestion: RETIRED_PROMPT_SUGGESTION
+  },
+  {
+    ...grokCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'acp', invocation: 'slash' },
+    promptSuggestion: { source: 'acp' }
+  },
   {
     id: 'command-code',
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'cli', invocation: 'namespaced' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
     name: 'Command Code',
     protocol: 'acp',
     account: { methods: [] },
@@ -154,10 +346,63 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     credentialEnvironment: ['COMMAND_CODE_API_KEY'],
     helpUrl: 'https://commandcode.ai/docs/acp'
   },
-  dimcodeCli,
-  museCodeCli,
+  {
+    id: 'atomcode',
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'unavailable', reason: 'No verified runtime Skill catalog' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    permissionMode: {
+      values: {
+        build: 'default',
+        accept_edits: 'acceptEdits',
+        bypass: 'bypassPermissions',
+        plan: 'plan'
+      }
+    },
+    name: 'AtomCode',
+    protocol: 'acp',
+    executable: 'atomcode',
+    npmPackage: '@atomgit.com/atomcode',
+    args: ['acp'],
+    terminalArgs: [],
+    loginArgs: ['login'],
+    accountProbe: {
+      args: ['status'],
+      parse(output) {
+        if (/^\s*Not logged in\b/im.test(output)) return { status: 'signed-out' }
+        const loggedIn = /^\s*Logged in as:[ \t]*(\S+)(?:[ \t]+\(([^)\r\n]+)\))?/im.exec(output)
+        if (!loggedIn) return { status: 'unknown' }
+        const id = loggedIn[2]?.trim() || loggedIn[1]
+        const email = /^\s*Email:[ \t]*(\S+)/im.exec(output)?.[1]
+        const displayName = /^\s*Name:[ \t]*([^\r\n]+)/im.exec(output)?.[1]?.trim() || loggedIn[1]
+        return {
+          status: 'signed-in',
+          account: { ...(id ? { id } : {}), ...(email ? { email } : {}), ...(displayName ? { displayName } : {}) }
+        }
+      }
+    } satisfies CliAccountProbe,
+    helpUrl: 'https://atomgit.com/atomgit_atomcode/atomcode'
+  },
+  {
+    ...dimcodeCli,
+    compactionSummary: 'if-reported',
+    skillCommands: {
+      source: 'unavailable',
+      reason: 'ACP requires a configured session before Skill capabilities can be verified'
+    },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
+  {
+    ...museCodeCli,
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'cli', invocation: 'slash' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+  },
   {
     id: 'cortex-code',
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'acp', invocation: 'slash' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
     permissionMode: { values: { standard: 'default', plan: 'plan', bypass: 'bypassPermissions' } },
     name: 'Cortex Code',
     protocol: 'acp',
@@ -165,7 +410,13 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     args: ['acp', 'serve'],
     helpUrl: 'https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code'
   },
-  { ...poolsideCli, retired: true }
+  {
+    ...poolsideCli,
+    retired: true,
+    compactionSummary: 'unavailable',
+    skillCommands: { source: 'retired', reason: 'Retired preset' },
+    promptSuggestion: RETIRED_PROMPT_SUGGESTION
+  }
 ]
 
 export function getLocalAgentPreset(presetId: string | undefined): LocalAgentPreset | undefined {
