@@ -71,6 +71,7 @@ import {
   type AgentSessionDeliveryError,
   type AgentSessionDeliveryOutcome,
   type AgentSessionDeliveryReplyPolicy,
+  type AgentSessionSendDeliverySnapshot,
   type AgentSessionDeliveryStatus
 } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -4162,6 +4163,63 @@ export class AgentSessionMessageService {
       failed.result ? [failed.result.sessionId] : []
     )
     return failed.result
+  }
+
+  /**
+   * Sender-side live read for a `session_send` delivery. The request row lives
+   * in the target session, so the lookup must match `deliverySenderSessionId`
+   * and not just the sender's own session.
+   */
+  readSessionDelivery(senderSessionId: string, requestId: string): AgentSessionSendDeliverySnapshot {
+    const matches = this.listSessionDeliveries({ sessionId: senderSessionId, requestId })
+    const request = matches.find(
+      (message) => message.id === requestId && message.delivery?.sender.sessionId === senderSessionId
+    )
+    if (!request?.delivery) throw DataApiErrorFactory.notFound('Session delivery', requestId)
+    return {
+      requestId: request.id,
+      senderSessionId,
+      targetSessionId: request.sessionId,
+      delivery: request.delivery,
+      terminal: request.delivery.status === 'consumed' || request.delivery.status === 'failed'
+    }
+  }
+
+  /**
+   * Re-queue a terminally failed delivery after the cause was fixed. Only
+   * `failed` rows are eligible; `consumed` stays terminal so a successful
+   * delivery is never duplicated.
+   */
+  retrySessionDelivery(sessionId: string, requestId: string): AgentSessionMessageEntity {
+    const retried = application.get('DbService').withWriteTx((tx) => {
+      const request = this.findExistingMessageRow(tx, sessionId, requestId)
+      if (!request?.delivery || !request.deliveryStatus) {
+        throw DataApiErrorFactory.notFound('Session delivery', requestId)
+      }
+      if (request.sessionId !== sessionId) throw DataApiErrorFactory.notFound('Session delivery', requestId)
+      if (request.deliveryStatus !== 'failed') return this.rowToEntity(this.withParts(tx, request))
+      const now = new Date().toISOString()
+      const [row] = tx
+        .update(sessionMessagesTable)
+        .set({
+          deliveryStatus: 'accepted',
+          deliveryTurnRef: null,
+          delivery: { ...request.delivery, outcome: null, error: null, statusAt: now }
+        })
+        .where(
+          and(
+            eq(sessionMessagesTable.id, requestId),
+            eq(sessionMessagesTable.sessionId, sessionId),
+            eq(sessionMessagesTable.deliveryStatus, 'failed')
+          )
+        )
+        .returning()
+        .all()
+      if (!row) throw DataApiErrorFactory.concurrentModification('Session delivery', requestId)
+      return this.rowToEntity(this.withParts(tx, row))
+    })
+    this.publishDeliveryMutation([{ sessionId, messageId: retried.id, kind: 'projection' }])
+    return retried
   }
 
   prepareSessionDeletionTx(tx: DbOrTx, sessionIds: readonly string[]): AgentSessionMessageEntity[] {

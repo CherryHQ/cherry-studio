@@ -6,7 +6,8 @@ import {
   MAX_SESSION_SEARCH_RESULT_CARDS,
   parseSessionCreateResult,
   parseSessionReadResult,
-  parseSessionSearchResult
+  parseSessionSearchResult,
+  parseSessionSendResult
 } from '../sessionToolResult'
 
 function toolResponse(name: string, serverId?: string) {
@@ -167,6 +168,28 @@ describe('getSessionToolTargets', () => {
     expect(parseSessionReadResult({ source: 'temporary', sessionId: 'temp-id', messages: [] })).toBeUndefined()
     expect(parseSessionReadResult({ source: 'unknown', sessionId: 'x' })).toBeUndefined()
     expect(parseSessionReadResult({ sessionId: 'x' })).toBeUndefined()
+  })
+
+  it('parses the sender identity and request id for live session_send status', () => {
+    expect(
+      parseSessionSendResult({
+        ok: true,
+        requestId: 'request-1',
+        status: 'accepted',
+        delivery: {
+          sender: { agentId: 'agent-a', sessionId: 'sender-a' },
+          receiver: { agentId: 'agent-b', sessionId: 'sender-b' },
+          receiverSnapshot: { agentName: 'Builder', sessionName: 'Build' }
+        }
+      })
+    ).toMatchObject({
+      requestId: 'request-1',
+      status: 'accepted',
+      delivery: {
+        sender: { agentId: 'agent-a', sessionId: 'sender-a' },
+        receiver: { agentId: 'agent-b', sessionId: 'sender-b' }
+      }
+    })
   })
 })
 
