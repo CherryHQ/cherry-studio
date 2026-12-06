@@ -2287,3 +2287,147 @@ describe('listModels — Command Code advertised routes', () => {
     expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 })
+
+describe('listModels — IteraCompute advertised routes', () => {
+  const provider = makeProvider({
+    id: 'iteracompute',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        adapterFamily: 'openai-compatible',
+        baseUrl: 'https://api.iteracompute.com/v1',
+        modelsApiUrls: { default: 'https://api.iteracompute.com/v1/models' }
+      },
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+        adapterFamily: 'openai',
+        baseUrl: 'https://api.iteracompute.com/v1'
+      },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+        adapterFamily: 'anthropic',
+        baseUrl: 'https://api.iteracompute.com/v1'
+      }
+    }
+  })
+
+  it('excludes video-only and non-chat-only models while preserving chat, responses, and Anthropic endpoints', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'z-ai/glm-5.3',
+            owned_by: 'z-ai',
+            model_disclosure: {
+              request_contract: {
+                gateway_endpoints: ['/v1/chat/completions', '/v1/responses', '/v1/messages']
+              }
+            }
+          },
+          {
+            id: 'Auto',
+            owned_by: 'iteracompute'
+          },
+          {
+            id: 'kling/kling-3.0-omni',
+            owned_by: 'kling',
+            model_disclosure: {
+              request_contract: {
+                gateway_endpoints: ['/v1/videos', '/v1/videos/{video_id}', '/v1/videos/{video_id}/content']
+              }
+            }
+          },
+          {
+            id: 'qwen/qwen-audio-3.0-tts-flash',
+            owned_by: 'qwen',
+            model_disclosure: {
+              request_contract: {
+                gateway_endpoints: ['/v1/audio/speech']
+              }
+            }
+          },
+          {
+            id: 'qwen/qwen3.8-omni-flash-realtime',
+            owned_by: 'qwen',
+            model_disclosure: {
+              request_contract: {
+                gateway_endpoints: ['/v1/realtime']
+              }
+            }
+          },
+          {
+            id: 'openai/gpt-image-2.6-flare',
+            owned_by: 'openai',
+            model_disclosure: {
+              request_contract: {
+                gateway_endpoints: ['/v1/images/generations', '/v1/images/edits']
+              }
+            }
+          }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models.map((m) => m.apiModelId)).toEqual(['z-ai/glm-5.3', 'Auto'])
+
+    expect(models[0].endpointTypes).toEqual([
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      ENDPOINT_TYPE.OPENAI_RESPONSES,
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    ])
+    expect(resolveEffectiveEndpoint(provider, makeModel({ ...models[0] }))).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      baseUrl: 'https://api.iteracompute.com/v1'
+    })
+    expect(
+      resolveEffectiveEndpoint(provider, makeModel({ ...models[0] }), ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    ).toMatchObject({
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      baseUrl: 'https://api.iteracompute.com/v1'
+    })
+    expect(models[1].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+  })
+
+  it('uses the configured models URL, credentials, and abort signal for preset copies', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'Auto' }] } })
+    const signal = new AbortController().signal
+    const { models } = await listModels(
+      makeProvider({
+        ...provider,
+        id: 'iteracompute-copy',
+        presetProviderId: 'iteracompute',
+        settings: { extraHeaders: { 'X-Custom': 'keep' } }
+      }),
+      signal
+    )
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+    const request = aiSdkGetFromApiMock.mock.calls[0][0]
+    expect(request.url).toBe('https://api.iteracompute.com/v1/models')
+    expect(request.abortSignal).toBe(signal)
+    expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
+    expect(new Headers(request.headers).get('x-custom')).toBe('keep')
+  })
+
+  it('uses the overridden base URL for discovery even when preset modelsApiUrls.default is present', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'Auto' }] } })
+    const { models } = await listModels(
+      makeProvider({
+        ...provider,
+        endpointConfigs: {
+          ...provider.endpointConfigs,
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            adapterFamily: 'openai-compatible',
+            baseUrl: 'https://relay.example.com/v1',
+            modelsApiUrls: { default: 'https://api.iteracompute.com/v1/models' }
+          }
+        },
+        settings: { extraHeaders: { 'X-Custom': 'override-only' } }
+      })
+    )
+    expect(models.map((m) => m.apiModelId)).toEqual(['Auto'])
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
+    const request = aiSdkGetFromApiMock.mock.calls[0][0]
+    expect(request.url).toBe('https://relay.example.com/v1/models')
+    expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
+    expect(new Headers(request.headers).get('x-custom')).toBe('override-only')
+  })
+})
