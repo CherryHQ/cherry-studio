@@ -9,6 +9,7 @@ import { replacePromptVariables } from '@main/utils/prompt'
 import type { Assistant } from '@shared/data/types/assistant'
 import type { Model } from '@shared/data/types/model'
 
+import { TOOL_EXEC_TOOL_NAME } from '../../../tools/adapters/aiSdk/meta/toolExec'
 import { TOOL_SEARCH_TOOL_NAME } from '../../../tools/adapters/aiSdk/meta/toolSearch'
 import type { ToolEntry } from '../../../tools/adapters/aiSdk/types'
 import { CITATIONS_SYSTEM_PROMPT } from '../prompts/citations'
@@ -42,7 +43,11 @@ export async function assembleSystemPrompt(input: AssembleSystemPromptInput): Pr
   }
 
   if (tools && TOOL_SEARCH_TOOL_NAME in tools) {
-    sections.push(getDeferredToolsSystemPrompt(deferredEntries))
+    sections.push(getDeferredToolsSystemPrompt(deferredEntries, tools ? TOOL_EXEC_TOOL_NAME in tools : false))
+  } else if (tools && TOOL_EXEC_TOOL_NAME in tools) {
+    // Code Mode without deferred tools (tiny pool, opt-in): still teach the
+    // single-cell chaining contract so the model uses `tool_exec`.
+    sections.push(getDeferredToolsSystemPrompt(deferredEntries, true))
   }
 
   // No persisted-output section here: that protocol is taught in-band — the

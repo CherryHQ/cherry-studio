@@ -2422,6 +2422,8 @@
   "library.config.agent.section.tools.tab.mcp": "MCP",
   "library.config.agent.section.tools.tab.skills": "Dovednosti",
   "library.config.agent.section.tools.tab.tools": "Vestavěné",
+  "library.config.basic.code_mode": "Režim kódu",
+  "library.config.basic.code_mode_hint": "Zřetězte více volání nástrojů v jedné buňce JavaScriptu a šetřete kontext na malých lokálních modelech. Nástroje vyžadující schválení se nadále spouštějí inline.",
   "library.config.basic.context_compress_enabled": "Automatické komprimování",
   "library.config.basic.context_compress_model": "Model pro komprimování",
   "library.config.basic.context_compress_model_follow": "Použít aktuální model",

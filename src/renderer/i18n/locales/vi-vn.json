@@ -2419,6 +2419,8 @@
   "library.config.agent.section.tools.tab.mcp": "Máy chủ MCP",
   "library.config.agent.section.tools.tab.skills": "Kỹ năng",
   "library.config.agent.section.tools.tab.tools": "Công cụ tích hợp sẵn",
+  "library.config.basic.code_mode": "Chế độ mã",
+  "library.config.basic.code_mode_hint": "Chuỗi nhiều lệnh gọi công cụ trong một ô JavaScript để tiết kiệm ngữ cảnh trên các mô hình cục bộ nhỏ. Các công cụ cần phê duyệt vẫn chạy nội tuyến.",
   "library.config.basic.context_compress_enabled": "Tự động nén",
   "library.config.basic.context_compress_model": "Mô hình nén",
   "library.config.basic.context_compress_model_follow": "Mặc định",

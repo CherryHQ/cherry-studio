@@ -2419,6 +2419,8 @@
   "library.config.agent.section.tools.tab.mcp": "Serveur MCP",
   "library.config.agent.section.tools.tab.skills": "Compétences",
   "library.config.agent.section.tools.tab.tools": "Outils intégrés",
+  "library.config.basic.code_mode": "Mode Code",
+  "library.config.basic.code_mode_hint": "Enchaînez plusieurs appels d'outils dans une seule cellule JavaScript pour économiser le contexte sur les petits modèles locaux. Les outils soumis à approbation continuent de s'exécuter inline.",
   "library.config.basic.context_compress_enabled": "Compression automatique",
   "library.config.basic.context_compress_model": "Modèle de compression",
   "library.config.basic.context_compress_model_follow": "Par défaut",
