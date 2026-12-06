@@ -172,7 +172,7 @@ const MarketplaceMcpProvider: React.FC<Props> = ({ provider, existingServers }) 
             href={provider.apiKeyUrl}
             onClick={openProviderLink}
             onAuxClick={openProviderLink}
-            className="mt-3.5 inline-flex items-center text-xs text-link hover:underline">
+            className="mt-3.5 inline-flex items-center text-xs text-link hover:underline focus-visible:underline focus-visible:outline-hidden">
             {t('settings.provider.get_api_key')}
           </a>
         )}

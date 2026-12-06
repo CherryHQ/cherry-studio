@@ -27,7 +27,7 @@ export function SubscriptionSettings() {
       <h3 className="text-[15px] font-semibold">{t('settings.subscription.title')}</h3>
       <button
         type="button"
-        className="cursor-pointer border-0 bg-transparent p-0 text-[13px] text-link hover:underline"
+        className="cursor-pointer border-0 bg-transparent p-0 text-[13px] text-link hover:underline focus-visible:underline focus-visible:outline-hidden"
         onClick={() => void openCherryCloudFaq()}>
         {t('settings.subscription.faq')}
       </button>

@@ -203,7 +203,7 @@ const ScreenshotSettings: FC = () => {
             <Link
               to="/settings/shortcut"
               search={{ command: 'screenshot.capture' }}
-              className="text-xs text-link hover:underline">
+              className="text-xs text-link hover:underline focus-visible:underline focus-visible:outline-hidden">
               {t('settings.screenshot.shortcut.link')}
             </Link>
           </div>
@@ -244,7 +244,9 @@ const ScreenshotSettings: FC = () => {
                 <span className="text-xs leading-5 text-muted-foreground">
                   {t('settings.screenshot.ocr.model.unavailable')}
                 </span>
-                <Link to="/settings/local-models" className="shrink-0 text-xs text-link hover:underline">
+                <Link
+                  to="/settings/local-models"
+                  className="shrink-0 text-xs text-link hover:underline focus-visible:underline focus-visible:outline-hidden">
                   {t('settings.screenshot.ocr.model.link')}
                 </Link>
               </div>

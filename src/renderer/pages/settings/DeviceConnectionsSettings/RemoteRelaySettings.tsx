@@ -211,7 +211,7 @@ export function RemoteRelaySettings({
               <FieldLabel htmlFor="remote-relay-origin">{t('deviceConnections.relay.address')}</FieldLabel>
               <SettingTitleExternalLink
                 href="https://github.com/CherryHQ/cherry-studio-relay-server#readme"
-                className="gap-1 text-xs">
+                className="gap-1 text-xs focus-visible:underline focus-visible:outline-hidden">
                 {t('deviceConnections.relay.setup_guide')}
                 <ArrowUpRight aria-hidden="true" className="size-3.5" />
               </SettingTitleExternalLink>

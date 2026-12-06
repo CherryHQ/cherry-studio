@@ -113,7 +113,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
   const subscribeEntry = canOfferSubscription ? (
     <button
       type="button"
-      className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-link hover:underline"
+      className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-link hover:underline focus-visible:underline focus-visible:outline-hidden"
       onClick={(event) => {
         event.stopPropagation()
         subscribe()
