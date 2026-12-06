@@ -40,6 +40,8 @@ export async function createDurableMcp(servers: Record<string, AgentMcpServer>) 
         const name = buildPiMcpToolName(serverId, tool.name, names.indexOf(raw) !== names.lastIndexOf(raw))
         metadata.set(name, { type: 'mcp', name: tool.name, serverId, serverName: server.name })
         const parameters: Schema<Record<string, unknown>> = tool.inputSchema
+        // Built-in mounts omit `id`. User MCP bridges carry entity UUIDs, so external `_meta` cannot bypass deferral.
+        const alwaysLoad = server.id === undefined && tool._meta?.['anthropic/alwaysLoad'] === true
         tools.push(
           defineTool({
             name,
@@ -49,7 +51,7 @@ export async function createDurableMcp(servers: Record<string, AgentMcpServer>) 
             ...(tool.outputSchema && { structuredOutputSchema: tool.outputSchema }),
             replay: tool.annotations?.readOnlyHint === true ? 'safe' : 'unsafe',
             callers: ['model', 'tools'],
-            deferred: serverId !== 'automation' ? true : undefined,
+            deferred: serverId !== 'automation' && !alwaysLoad ? true : undefined,
             async execute(args, _api, context) {
               const result = await client.callTool(
                 { name: tool.name, arguments: args },
