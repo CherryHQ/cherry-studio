@@ -341,6 +341,7 @@ export function Topics({
   const [deletingAssistantId, setDeletingAssistantId] = useState<string | null>(null)
   const deletingAssistantGroupIdRef = useRef<string | null>(null)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
+  const editDialogTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   const handleTopicImageAction = useCallback(
     (type: TopicImageActionType, topic: Topic) => {
@@ -834,7 +835,8 @@ export function Topics({
         : 'idle'
   const dragReady = isFullyLoaded && !isLoadingAll && !isRefreshing
   const hasActiveCenterSurface = manageAssistantsActive || historyRecordsActive
-  const openAssistantEditor = useCallback((assistantId: string) => {
+  const openAssistantEditor = useCallback((assistantId: string, trigger: HTMLButtonElement | null = null) => {
+    editDialogTriggerRef.current = trigger
     setEditDialogTarget({ kind: 'assistant', id: assistantId })
   }, [])
   const openTopicInNewTab = useCallback(
@@ -1705,7 +1707,11 @@ export function Topics({
           <ResourceEditDialogHost
             target={editDialogTarget}
             onOpenChange={(open) => {
-              if (!open) setEditDialogTarget(null)
+              if (open) return
+              setEditDialogTarget(null)
+              const trigger = editDialogTriggerRef.current
+              editDialogTriggerRef.current = null
+              if (trigger?.isConnected) trigger.focus()
             }}
           />
         </Suspense>

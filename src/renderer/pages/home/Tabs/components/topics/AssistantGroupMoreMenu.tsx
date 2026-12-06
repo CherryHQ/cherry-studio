@@ -1,5 +1,5 @@
 import { MoreHorizontal } from 'lucide-react'
-import { useCallback } from 'react'
+import { useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
@@ -46,13 +46,14 @@ export function AssistantGroupMoreMenu({
   onDeleteAllTopics: (assistantId: string) => void | Promise<void>
   onPermanentDeleteAssistant?: (assistantId: string) => void | Promise<void>
   permanentDeleteShortcut?: string
-  onEdit: (assistantId: string) => void
+  onEdit: (assistantId: string, trigger: HTMLButtonElement | null) => void
   onSetAssistantIconType: (iconType: AssistantIconType) => void | Promise<void>
   onToggleGrouping: () => void | Promise<void>
   onTogglePin: (assistantId: string) => void | Promise<void>
   onToggleSidebar: (assistantId: string) => void | Promise<void>
 }) {
   const { t } = useTranslation()
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const getExtraItems = useCallback(() => {
     const actionContext: AssistantGroupActionContext = {
       assistantId,
@@ -65,7 +66,7 @@ export function AssistantGroupMoreMenu({
       onDeleteAllTopics,
       onPermanentDeleteAssistant,
       permanentDeleteShortcut,
-      onEdit,
+      onEdit: (id) => onEdit(id, triggerRef.current),
       onSetAssistantIconType,
       onToggleGrouping,
       onTogglePin,
@@ -102,6 +103,7 @@ export function AssistantGroupMoreMenu({
   return (
     <CommandPopupMenu location="webcontents.context" getExtraItems={getExtraItems} align="end" side="bottom">
       <ResourceList.GroupHeaderActionButton
+        ref={triggerRef}
         type="button"
         aria-label={t('common.more')}
         className={buttonClassName}
