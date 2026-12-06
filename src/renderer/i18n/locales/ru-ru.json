@@ -3870,6 +3870,8 @@
   "paintings.inference_steps": "Шаги вывода",
   "paintings.inference_steps_tip": "Количество шагов генерации ({{min}}–{{max}}). Чем больше шагов, тем выше качество и дольше обработка.",
   "paintings.input_image_limit_exceeded": "Слишком много референсных изображений для выбранной модели. Удалите часть изображений и попробуйте снова.",
+  "paintings.iterate_as_input": "Использовать как входные данные",
+  "paintings.iterate_needs_edit_model": "Эта модель не может редактировать изображения. Переключитесь на модель с поддержкой редактирования, чтобы продолжить.",
   "paintings.magic_prompt_option": "Улучшение промпта",
   "paintings.mode.edit": "Редактирование",
   "paintings.mode.generate": "Рисование",

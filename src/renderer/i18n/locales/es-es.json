@@ -3826,6 +3826,8 @@
   "paintings.inference_steps": "Paso de inferencia",
   "paintings.inference_steps_tip": "Número de pasos de inferencia ({{min}}-{{max}}). Más pasos producen mayor calidad, pero tardan más",
   "paintings.input_image_limit_exceeded": "Demasiadas imágenes de referencia para el modelo seleccionado. Elimina algunas imágenes e inténtalo de nuevo.",
+  "paintings.iterate_as_input": "Usar como entrada",
+  "paintings.iterate_needs_edit_model": "Este modelo no puede editar imágenes. Cambia a un modelo con capacidad de edición para iterar.",
   "paintings.magic_prompt_option": "Mejora de indicación",
   "paintings.mode.edit": "Editar",
   "paintings.mode.generate": "Generar imagen",

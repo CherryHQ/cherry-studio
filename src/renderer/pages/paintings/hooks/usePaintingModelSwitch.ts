@@ -116,6 +116,11 @@ export function usePaintingModelSwitch({
 
       const targetPainting = createDefaultPainting({ providerId })
 
+      // Cross-provider iterate transition: keep the reference when the target
+      // can accept it (generate-only → edit), so following the guidance does
+      // not lose the image. Only a positively non-edit target clears.
+      const crossProviderTarget = resolveTargetModel(targetCatalog, models, providerId, modelId)
+      const keepCrossProviderInputs = crossProviderTarget ? isEditImageModel(crossProviderTarget) : true
       onPaintingChange({
         ...targetPainting,
         id: painting.id,
@@ -124,9 +129,9 @@ export function usePaintingModelSwitch({
         providerId,
         mode: 'generate',
         model: modelId,
-        // Switching providers resets the form context; never carry input
-        // images across to a different provider's model.
-        inputFiles: []
+        // Switching providers resets the form context; only carry input
+        // images across when the target model can accept them.
+        ...(keepCrossProviderInputs ? { inputFiles: painting.inputFiles ?? [] } : { inputFiles: [] })
       })
     },
     [currentProviderId, ensureProviderCatalog, models, onPaintingChange, painting]
