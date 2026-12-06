@@ -3741,6 +3741,58 @@
       }
     },
     {
+      "capabilities": ["reasoning", "function-call", "image-recognition", "video-recognition", "structured-output"],
+      "contextWindow": 1000000,
+      "family": "qwen",
+      "id": "qwen4-max",
+      "inputModalities": ["text", "image", "video"],
+      "maxInputTokens": 991808,
+      "maxOutputTokens": 262144,
+      "metadata": {},
+      "name": "Qwen4-Max",
+      "outputModalities": ["text"],
+      "ownedBy": "alibaba",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.074858
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 1.871454
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.497163
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.491489
+        }
+      },
+      "reasoning": {
+        "controls": [
+          {
+            "kind": "effort",
+            "values": ["none", "low", "high", "xhigh"]
+          },
+          {
+            "kind": "budget",
+            "max": 262144,
+            "min": 1
+          },
+          {
+            "kind": "toggle"
+          }
+        ],
+        "supportedEfforts": ["none", "low", "high", "xhigh"],
+        "thinkingTokenLimits": {
+          "max": 262144,
+          "min": 1
+        }
+      }
+    },
+    {
       "capabilities": ["function-call", "reasoning"],
       "contextWindow": 131072,
       "family": "qwen",
@@ -25219,5 +25271,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "1121b27f7dcbe7d2"
+  "version": "8698294068fe7aa7"
 }

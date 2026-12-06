@@ -157,6 +157,7 @@ const endpointOverrides: ProviderModelTemplate[] = [
       'anthropic-messages': { support: fixedSupport }
     }
   })),
+  { modelId: 'qwen4-max', endpointTypes: ['anthropic-messages'] },
   {
     modelId: 'minimax-m3',
     endpointTypes: ['anthropic-messages'],
