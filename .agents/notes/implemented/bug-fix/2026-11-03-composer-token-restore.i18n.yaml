@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-03-composer-token-restore.md
-2026-11-03-composer-token-restore.md: d1d197d3bfc61fc11eb75dd790831cc066b893ba
-2026-11-03-composer-token-restore.zh.md: bc63381d2e1e4310f9d2b435c57c46f960da9252
+2026-11-03-composer-token-restore.md: a9db4aba4c12e4b167542d282662a31930a413d3
+2026-11-03-composer-token-restore.zh.md: 74c91cca48f607bc2fc991da7b4710d6951c61ce
