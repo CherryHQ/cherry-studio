@@ -3,20 +3,14 @@ import { action } from 'storybook/actions'
 import type * as z from 'zod'
 
 import {
-  GEN_UI_ICON_NAMES,
   genUiCatalog,
   type GenUiComponentName,
   type GenUiInputElement,
   type GenUiInputProps
 } from '@cherrystudio/gen-ui-protocol'
-import { type GenUiLabels, GenUiRenderer } from '@cherrystudio/ui/gen-ui'
+import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 
 export type GenUiStoryArgs<T extends GenUiComponentName> = GenUiInputProps<T>
-
-// The app translates icon names; stories announce the English names.
-export const genUiStoryLabels: GenUiLabels = {
-  icons: Object.fromEntries(GEN_UI_ICON_NAMES.map((name) => [name, name])) as GenUiLabels['icons']
-}
 
 /** Strips `.default()` and `.optional()`, reporting what they said about the prop. */
 function unwrap(schema: z.ZodType): { schema: z.ZodType; required: boolean; defaultValue?: unknown } {
@@ -104,7 +98,6 @@ export function genUiMeta(
       <GenUiRenderer
         input={{ elements: compose({ id: 'story', type, props: args } as GenUiInputElement) }}
         interactive
-        labels={genUiStoryLabels}
         onSend={action('send')}
       />
     )

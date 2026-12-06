@@ -8,8 +8,6 @@ import icons from '@cherrystudio/gen-ui-protocol/fixtures/icons.json'
 import looseForm from '@cherrystudio/gen-ui-protocol/fixtures/loose-form.json'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 
-import { genUiStoryLabels } from './gen-ui-story'
-
 interface ExampleArgs {
   input: unknown
 }
@@ -18,7 +16,7 @@ interface ExampleArgs {
 const meta: Meta<ExampleArgs> = {
   title: 'Gen UI/Examples',
   parameters: { controls: { disable: true } },
-  render: ({ input }) => <GenUiRenderer input={input} interactive labels={genUiStoryLabels} onSend={action('send')} />
+  render: ({ input }) => <GenUiRenderer input={input} interactive onSend={action('send')} />
 }
 
 export default meta

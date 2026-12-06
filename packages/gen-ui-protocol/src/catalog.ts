@@ -154,7 +154,8 @@ export const genUiCatalog = {
     group: 'display',
     container: false,
     description:
-      'A symbol named by its meaning. To show one beside text, put both in a horizontal Stack with align center.',
+      'A decorative symbol named by its meaning. Screen readers skip it, so say in text anything it means. ' +
+      'To show one beside text, put both in a horizontal Stack with align center.',
     props: z.strictObject({
       name: z.enum(GEN_UI_ICON_NAMES),
       size: z.enum(['sm', 'md', 'lg']).default('md'),

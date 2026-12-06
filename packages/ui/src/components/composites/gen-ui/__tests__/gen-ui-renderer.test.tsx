@@ -2,13 +2,12 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { GEN_UI_ICON_NAMES } from '@cherrystudio/gen-ui-protocol'
 // @vitest-environment jsdom
 import comparison from '@cherrystudio/gen-ui-protocol/fixtures/comparison.json'
 import dashboard from '@cherrystudio/gen-ui-protocol/fixtures/dashboard.json'
 import form from '@cherrystudio/gen-ui-protocol/fixtures/form.json'
 
-import { type GenUiLabels, GenUiRenderer, type GenUiRendererProps } from '..'
+import { GenUiRenderer, type GenUiRendererProps } from '..'
 
 // ECharts needs a canvas jsdom lacks; the chart's own tests cover drawing.
 vi.mock('../../chart', () => ({
@@ -17,13 +16,9 @@ vi.mock('../../chart', () => ({
 
 afterEach(cleanup)
 
-const labels: GenUiLabels = {
-  icons: Object.fromEntries(GEN_UI_ICON_NAMES.map((name) => [name, name])) as GenUiLabels['icons']
-}
-
 function renderUi(input: unknown, props: Partial<GenUiRendererProps> = {}) {
   const onSend = vi.fn()
-  render(<GenUiRenderer input={input} interactive labels={labels} onSend={onSend} {...props} />)
+  render(<GenUiRenderer input={input} interactive onSend={onSend} {...props} />)
   return onSend
 }
 
@@ -118,11 +113,9 @@ describe('GenUiRenderer', () => {
     expect(screen.getByText('+3%').className).toContain(className)
   })
 
-  it('announces an icon by the label the caller supplies', () => {
-    renderUi(
-      { elements: [{ id: 'pin', type: 'Icon', props: { name: 'location', tone: 'success' } }] },
-      { labels: { icons: { ...labels.icons, location: '位置' } } }
-    )
-    expect(screen.getByRole('img', { name: '位置' }).getAttribute('class')).toContain('text-success')
+  it('draws an Icon in its tone and hides it from assistive technology', () => {
+    renderUi({ elements: [{ id: 'pin', type: 'Icon', props: { name: 'location', tone: 'success' } }] })
+    expect(screen.queryByRole('img')).toBeNull()
+    expect(document.querySelector('[data-slot="gen-ui"] svg')?.getAttribute('class')).toContain('text-success')
   })
 })

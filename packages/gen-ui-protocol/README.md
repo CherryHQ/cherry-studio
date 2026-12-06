@@ -23,8 +23,8 @@ enter through the package exports.
 - `genUiMetricTone` picks the color of a Metric's change: its own tone, otherwise green for up and red
   for down.
 - `GEN_UI_ICON_NAMES` lists the icon names, which describe meaning. `GEN_UI_LUCIDE_ICONS` maps each to the
-  Lucide icon Desktop and Mobile draw it with. Readers announce an icon by its name in the interface
-  language, so the model never writes icon labels.
+  Lucide icon Desktop and Mobile draw it with. Icons are decorative: readers hide them from screen
+  readers, and the model says in text anything an icon means.
 - `isGenUiToolName` recognizes the tool by its wire name in Assistant topics and Agent sessions.
 
 ## Compatibility

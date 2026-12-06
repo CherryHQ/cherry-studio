@@ -4,7 +4,7 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { buildGenUiView } from '@cherrystudio/gen-ui-protocol'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
-import { GenUiContext, type GenUiContextValue, type GenUiLabels } from './context'
+import { GenUiContext, type GenUiContextValue } from './context'
 import { genUiRegistry, toRenderSpec } from './registry'
 
 export interface GenUiRendererProps {
@@ -12,8 +12,6 @@ export interface GenUiRendererProps {
   input: unknown
   /** Whether fields and Buttons accept input. Pass false while the UI streams or a reply is generating. */
   interactive: boolean
-  /** Translated text the UI announces, such as icon names, in the interface language. */
-  labels: GenUiLabels
   /** Sends a Button's filled message as the user's next message. */
   onSend: (message: string) => void
   /** Field values to start from, such as an unsent draft. Read on mount only. */
@@ -29,7 +27,6 @@ export interface GenUiRendererProps {
 export function GenUiRenderer({
   input,
   interactive,
-  labels,
   onSend,
   initialValues,
   onValuesChange,
@@ -55,13 +52,12 @@ export function GenUiRenderer({
   const context = useMemo<GenUiContextValue>(
     () => ({
       interactive,
-      labels,
       fields: view?.fields ?? new Map(),
       valueOf: (name) => values.get(name),
       setValue,
       send: onSend
     }),
-    [interactive, labels, view, values, setValue, onSend]
+    [interactive, view, values, setValue, onSend]
   )
 
   if (!spec) return fallback
