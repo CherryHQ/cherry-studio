@@ -304,7 +304,9 @@ describe('runAgentTask', () => {
 
   it('runs a disambiguated heartbeat from heartbeat.md rather than the raw sentinel', async () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
-    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('task_hb-2'))
+    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(
+      makeSchedule('task_hb-2', { reuse: { enabled: true, revision: 0 } })
+    )
     vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent({ heartbeat_enabled: true }))
     vi.mocked(readHeartbeat).mockResolvedValueOnce('check the inbox')
     vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
@@ -322,6 +324,7 @@ describe('runAgentTask', () => {
     expect(mockStartRun).not.toHaveBeenCalledWith(
       expect.objectContaining({ userParts: [{ type: 'text', text: '__heartbeat__' }] })
     )
+    expect(mockStartRun.mock.calls[0][0]).not.toHaveProperty('isolateContext')
   })
 
   it('skips an enabled heartbeat whose agent directory fails the run-time storage check', async () => {
@@ -394,22 +397,24 @@ describe('runAgentTask', () => {
       return await promise
     }
 
-    it('creates a fresh session per fire and writes no pointer when reuse is off', async () => {
+    it('does not isolate context when reuse is off and writes no pointer', async () => {
       vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
 
       await runToCompletion({})
 
       expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-new' }))
+      expect(mockStartRun.mock.calls[0][0]).not.toHaveProperty('isolateContext')
       expect(agentSessionService.getByTaskScheduleId).not.toHaveBeenCalled()
       expect(mockBindTaskSessionReuse).not.toHaveBeenCalled()
     })
 
-    it('binds the created session onto the schedule on the first reusing fire', async () => {
+    it('binds the created session without isolating context on the first auto-bound reuse fire', async () => {
       vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
 
       await runToCompletion(REUSE_ON)
 
       expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-new' }))
+      expect(mockStartRun.mock.calls[0][0]).not.toHaveProperty('isolateContext')
       expect(mockBindTaskSessionReuse).toHaveBeenCalledWith({
         scheduleId: 's1',
         sessionId: 'sess-new',
@@ -419,13 +424,19 @@ describe('runAgentTask', () => {
       })
     })
 
-    it('continues the bound session on a later fire without creating one', async () => {
+    it('passes isolateContext: true when firing into an already-bound reused session', async () => {
       const bound = { ...makeSession('/ws/a'), id: 'sess-sticky' }
       vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValueOnce(bound)
 
       await runToCompletion({ reuse: { enabled: true, revision: 0 } })
 
-      expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-sticky' }))
+      expect(mockStartRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: 'sess-sticky',
+          isolateContext: true,
+          requireIdle: { expectedAgentId: 'a1' }
+        })
+      )
       expect(agentSessionService.create).not.toHaveBeenCalled()
       // Already bound — no pointer rewrite.
       expect(mockBindTaskSessionReuse).not.toHaveBeenCalled()
@@ -897,6 +908,38 @@ describe('runAgentTask', () => {
     expect(vi.mocked(agentSessionService.create).mock.calls[1][0]).not.toHaveProperty('model')
     expect(mockStartRun.mock.calls[1][0]).toMatchObject({ sessionId: 'sess-rebound' })
     expect(vi.mocked(ctx.patchMetadata).mock.lastCall).toEqual([{ sessionId: 'sess-rebound' }])
+  })
+
+  it('does not pass isolateContext when rebinding after session-invalid', async () => {
+    vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
+    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(
+      makeSchedule('daily-summary', { reuse: { enabled: true, revision: 0 } })
+    )
+    vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
+    vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValueOnce({
+      ...makeSession('/ws/a'),
+      id: 'sess-sticky'
+    })
+    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    mockStartRun.mockResolvedValueOnce({ mode: 'not-started', reason: 'session-invalid' } as never)
+
+    const run = runAgentTask(
+      makeCtx({
+        input: {
+          agentId: 'a1',
+          prompt: 'hi',
+          timeoutMinutes: 0,
+          workspace: { type: 'system' }
+        }
+      })
+    )
+    await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalledTimes(2))
+    captured.listeners[0].onDone({ status: 'completed' })
+    await run
+
+    expect(mockStartRun.mock.calls[0][0]).toMatchObject({ sessionId: 'sess-sticky', isolateContext: true })
+    expect(mockStartRun.mock.calls[1][0]).toMatchObject({ sessionId: 'sess-new' })
+    expect(mockStartRun.mock.calls[1][0]).not.toHaveProperty('isolateContext')
   })
 
   it('persists the run→session link before the run starts so a failed run keeps it', async () => {

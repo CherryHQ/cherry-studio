@@ -547,7 +547,7 @@
   "agent.tasks.reuseSession.description": "Continuă fiecare rulare în aceeași sesiune în loc să începi una nouă.",
   "agent.tasks.reuseSession.label": "Reutilizare sesiune",
   "agent.tasks.reuseSession.pending": "Așteptând prima rulare",
-  "agent.tasks.reuseSession.warning": "O sesiune reutilizată continuă să acumuleze context, ceea ce crește în timp costul tokenurilor și poate depăși fereastra de context a modelului. Pentru a conecta o sesiune nouă, dezactivează și salvează, apoi activează și salvează.",
+  "agent.tasks.reuseSession.warning": "Fiecare rulare folosește doar contextul declanșării curente. Mesajele din rulările anterioare rămân vizibile în această sesiune.",
   "agent.tasks.run": "Rulează",
   "agent.tasks.runSummary.cancelled": "Ultima rulare a fost anulată · {{time}}",
   "agent.tasks.runSummary.completed": "Ultima rulare a reușit · {{time}}",

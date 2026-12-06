@@ -547,7 +547,7 @@
   "agent.tasks.reuseSession.description": "Continúa cada ejecución en la misma sesión en lugar de iniciar una nueva.",
   "agent.tasks.reuseSession.label": "Reutilizar sesión",
   "agent.tasks.reuseSession.pending": "Esperando la primera ejecución",
-  "agent.tasks.reuseSession.warning": "Una sesión reutilizada sigue acumulando contexto, lo que aumenta el costo de tokens con el tiempo y puede desbordar la ventana de contexto del modelo. Para vincular una sesión limpia, deshabilítela y guarde, luego habilítela y guarde.",
+  "agent.tasks.reuseSession.warning": "Cada ejecución usa solo el contexto del activador actual. Los mensajes de ejecuciones anteriores siguen visibles en esta sesión.",
   "agent.tasks.run": "Ejecutar",
   "agent.tasks.runSummary.cancelled": "Última ejecución cancelada · {{time}}",
   "agent.tasks.runSummary.completed": "Última ejecución completada correctamente · {{time}}",

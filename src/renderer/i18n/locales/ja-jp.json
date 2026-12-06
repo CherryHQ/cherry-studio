@@ -547,7 +547,7 @@
   "agent.tasks.reuseSession.description": "すべての実行を同じセッションで続行し、新しいセッションを開始しないでください。",
   "agent.tasks.reuseSession.label": "セッションを再利用する",
   "agent.tasks.reuseSession.pending": "最初の実行を待っています",
-  "agent.tasks.reuseSession.warning": "再利用されるセッションにはコンテキストが蓄積され続けるため、時間とともにトークン消費量が増え、モデルのコンテキストウィンドウを超える可能性があります。新しいセッションに関連付け直すには、無効化して保存した後、もう一度有効化して保存してください。",
+  "agent.tasks.reuseSession.warning": "実行ごとに、今回のトリガーのコンテキストのみを使用します。過去の実行時のメッセージは、このセッションで引き続き確認できます。",
   "agent.tasks.run": "実行",
   "agent.tasks.runSummary.cancelled": "前回の実行はキャンセルされました · {{time}}",
   "agent.tasks.runSummary.completed": "前回の実行は成功しました · {{time}}",

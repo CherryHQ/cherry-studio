@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 
-import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 import { v4 as uuid } from 'uuid'
 
 import { application } from '@application'
@@ -109,6 +109,7 @@ class AgentSessionContextService {
     const hasVisibleHistory = pathRows.some(
       (row) => row.stopHere === 0 && (row.role === 'user' || row.role === 'assistant')
     )
+    const stoppedAtClear = pathRows.some((row) => row.stopHere === 1 && row.role !== 'root')
 
     let contextRow: AgentSessionContextRow | undefined
     if (pathRows.length > 0) {
@@ -142,15 +143,30 @@ class AgentSessionContextService {
         if (row.inputContextId) pushCandidate(byId.get(row.inputContextId))
       }
       if (ordered.length === 0) {
-        const unattached = sessionContexts
-          .filter(
-            (ctx) =>
-              ctx.parentContextId === null &&
-              ctx.status !== 'reclaimable' &&
-              ctx.handoffCutoffMessageId === null &&
-              (!hasVisibleHistory || this.latestMessageIdForContextTx(tx, sessionId, ctx.id) === undefined)
-          )
-          .sort(compareCandidates)
+        const candidates = sessionContexts.filter(
+          (ctx) => ctx.parentContextId === null && ctx.status !== 'reclaimable' && ctx.handoffCutoffMessageId === null
+        )
+        let attachedContextIds: Set<string> | undefined
+        if (candidates.length > 0 && (hasVisibleHistory || stoppedAtClear)) {
+          attachedContextIds = new Set<string>()
+          const rows = tx
+            .select({ contextId: messages.contextId, inputContextId: messages.inputContextId })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.sessionId, sessionId),
+                or(isNotNull(messages.contextId), isNotNull(messages.inputContextId))
+              )
+            )
+            .all()
+          for (const row of rows) {
+            if (row.contextId !== null) attachedContextIds.add(row.contextId)
+            if (row.inputContextId !== null) attachedContextIds.add(row.inputContextId)
+          }
+        }
+        const unattached = (
+          attachedContextIds ? candidates.filter((ctx) => !attachedContextIds.has(ctx.id)) : candidates
+        ).sort(compareCandidates)
         for (const ctx of unattached) pushCandidate(ctx)
       }
       contextRow = ordered[0]

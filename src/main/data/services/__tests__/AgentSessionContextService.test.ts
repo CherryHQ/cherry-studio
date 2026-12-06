@@ -1,15 +1,20 @@
 import { randomUUID } from 'node:crypto'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
+import { agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+
+import { ensureAgentSessionRootTx } from '../agentSessionMessageTree'
 
 describe('native association transactions', () => {
   const dbh = setupTestDatabase()
@@ -23,6 +28,158 @@ describe('native association transactions', () => {
       .insert(agentSessionTable)
       .values({ id: 'session', workspaceId: 'workspace', name: 'Session', orderKey: 'a0' })
       .run()
+  })
+
+  it.each(['pi-durable', 'claude-code', 'local'] as const)(
+    'does not reuse a same-runtime active context across a data-clear boundary (%s)',
+    (runtimeKind) => {
+      const store = runtimeKind === 'pi-durable' ? contexts.createDurableStoreTx(dbh.db, 'prior.sqlite') : undefined
+      if (runtimeKind === 'local') dbh.db.insert(agentProviderTable).values({ id: 'provider', presetId: 'codex' }).run()
+      const context = contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'session',
+        runtimeKind,
+        localProviderId: runtimeKind === 'local' ? 'provider' : undefined,
+        nativeThreadId: 'prior',
+        durableStoreId: store?.id
+      })
+      contexts.activateContext(context.id, 'prior', { supersedeSession: false })
+      const answer = messages.saveMessage({
+        sessionId: 'session',
+        contextId: context.id,
+        message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Prior answer' }] } }
+      })
+      const { anchor } = messages.persistContextBoundary('session', answer.id, () => undefined)
+      expect(contexts.resolveBranchContextTx(dbh.db, 'session', anchor, runtimeKind)).toEqual({
+        branchContext: undefined,
+        hasVisibleHistory: false
+      })
+    }
+  )
+
+  it("resolves a session's bound root context when queried at root without a data-clear boundary", () => {
+    const store = contexts.createDurableStoreTx(dbh.db, 'prior.sqlite')
+    const context = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'pi-durable',
+      nativeThreadId: 'prior',
+      durableStoreId: store.id
+    })
+    contexts.activateContext(context.id, 'prior', { supersedeSession: false })
+    messages.saveMessage({
+      sessionId: 'session',
+      contextId: context.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Prior answer' }] } }
+    })
+
+    const root = ensureAgentSessionRootTx(dbh.db, 'session')
+    expect(contexts.resolveBranchContextTx(dbh.db, 'session', root, 'pi-durable')).toMatchObject({
+      branchContext: { row: { id: context.id, status: 'active' } },
+      hasVisibleHistory: false
+    })
+  })
+
+  it('does not leak a prior context that only bound input_context_id before data-clear', () => {
+    const context = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'claude-code',
+      nativeThreadId: 'failed-turn'
+    })
+    contexts.activateContext(context.id, 'failed-turn', { supersedeSession: false })
+    const input = messages.saveMessage({
+      sessionId: 'session',
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Input with no reply' }] } }
+    })
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ inputContextId: context.id })
+      .where(eq(agentSessionMessageTable.id, input.id))
+      .run()
+    expect(
+      dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, input.id)).get()
+    ).toMatchObject({ contextId: null, inputContextId: context.id })
+    const { anchor } = messages.persistContextBoundary('session', input.id, () => undefined)
+    expect(contexts.resolveBranchContextTx(dbh.db, 'session', anchor, 'claude-code')).toEqual({
+      branchContext: undefined,
+      hasVisibleHistory: false
+    })
+  })
+
+  it('excludes multiple prior contexts (context_id and input_context_id) with constant query count after data-clear while resolving a fresh unattached context', () => {
+    const reserveActiveContext = () =>
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'session',
+        runtimeKind: 'claude-code',
+        nativeThreadId: randomUUID(),
+        status: 'active'
+      })
+    const savePriorAnswer = () =>
+      messages.saveMessage({
+        sessionId: 'session',
+        contextId: reserveActiveContext().id,
+        message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Prior answer' }] } }
+      })
+
+    const { anchor: anchor1 } = messages.persistContextBoundary('session', savePriorAnswer().id, () => undefined)
+    const prepare = vi.spyOn(dbh.sqlite, 'prepare')
+    try {
+      expect(contexts.resolveBranchContextTx(dbh.db, 'session', anchor1, 'claude-code')).toEqual({
+        branchContext: undefined,
+        hasVisibleHistory: false
+      })
+      const baselineQueries = prepare.mock.calls.length
+
+      for (let index = 0; index < 5; index++) {
+        savePriorAnswer()
+      }
+      for (let index = 0; index < 4; index++) {
+        const context = reserveActiveContext()
+        const input = messages.saveMessage({
+          sessionId: 'session',
+          message: { role: 'user', data: { parts: [{ type: 'text', text: 'Input with no reply' }] } }
+        })
+        dbh.db
+          .update(agentSessionMessageTable)
+          .set({ inputContextId: context.id })
+          .where(eq(agentSessionMessageTable.id, input.id))
+          .run()
+      }
+      const { anchor: anchor2 } = messages.persistContextBoundary(
+        'session',
+        messages.captureHead('session'),
+        () => undefined
+      )
+      prepare.mockClear()
+      expect(contexts.resolveBranchContextTx(dbh.db, 'session', anchor2, 'claude-code')).toEqual({
+        branchContext: undefined,
+        hasVisibleHistory: false
+      })
+      expect(prepare.mock.calls.length).toBe(baselineQueries)
+
+      const fresh = contexts.reserveBranchTx(dbh.db, { sessionId: 'session', runtimeKind: 'claude-code' })
+      expect(contexts.resolveBranchContextTx(dbh.db, 'session', anchor2, 'claude-code')).toMatchObject({
+        branchContext: { row: { id: fresh.id } },
+        hasVisibleHistory: false
+      })
+    } finally {
+      prepare.mockRestore()
+    }
+  })
+
+  it('still resolves a truly unattached context (empty prewarm and post-persistContextBoundary)', () => {
+    const prewarm = contexts.reserveBranchTx(dbh.db, { sessionId: 'session', runtimeKind: 'claude-code' })
+    const head = messages.captureHead('session')
+    expect(contexts.resolveBranchContextTx(dbh.db, 'session', head, 'claude-code')).toMatchObject({
+      branchContext: { row: { id: prewarm.id } },
+      hasVisibleHistory: false
+    })
+    const { anchor } = messages.persistContextBoundary('session', head, () => undefined)
+    const next = messages.persistContextBoundary('session', anchor, (tx) =>
+      contexts.reserveBranchTx(tx, { sessionId: 'session', runtimeKind: 'claude-code' })
+    )
+    expect(contexts.resolveBranchContextTx(dbh.db, 'session', next.anchor, 'claude-code')).toMatchObject({
+      branchContext: { row: { id: next.context.id } },
+      hasVisibleHistory: false
+    })
   })
 
   it('does not infer a native context from an archived checkpoint', () => {

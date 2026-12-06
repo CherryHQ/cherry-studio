@@ -547,7 +547,7 @@
   "agent.tasks.reuseSession.description": "ดำเนินการต่อทุกรอบในเซสชันเดียวกันแทนที่จะเริ่มใหม่",
   "agent.tasks.reuseSession.label": "ใช้เซสชันซ้ำ",
   "agent.tasks.reuseSession.pending": "กำลังรอการรันครั้งแรก",
-  "agent.tasks.reuseSession.warning": "เซสชันที่ใช้ซ้ำจะสะสมคอนเท็กซ์เรื่อย ๆ ซึ่งทำให้ค่าใช้จ่ายโทเค็นเพิ่มขึ้นและอาจล้นหน้าต่างคอนเท็กซ์ของโมเดล ต้องการรีเซ็ต ให้ปิดแล้วบันทึก จากนั้นเปิดแล้วบันทึกอีกครั้ง",
+  "agent.tasks.reuseSession.warning": "การทำงานแต่ละครั้งจะใช้เฉพาะบริบทของทริกเกอร์ปัจจุบัน ข้อความจากการทำงานครั้งก่อน ๆ ยังคงดูได้ในเซสชันนี้",
   "agent.tasks.run": "รัน",
   "agent.tasks.runSummary.cancelled": "รันล่าสุดถูกยกเลิก · {{time}}",
   "agent.tasks.runSummary.completed": "รันล่าสุดสำเร็จ · {{time}}",
