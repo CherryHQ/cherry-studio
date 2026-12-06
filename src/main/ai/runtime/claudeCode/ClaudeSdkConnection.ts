@@ -245,6 +245,7 @@ export abstract class ClaudeSdkConnection<
     if (isFastSlashCommand(input)) {
       throw new Error('The /fast command is unavailable; use the host Fast control instead')
     }
+    await this.checkInput()
 
     const sdkMessage = await toSdkUserMessage(
       withAgentContext(input.message, input.context),
@@ -331,6 +332,12 @@ export abstract class ClaudeSdkConnection<
           const epoch = this.interruptEpoch
           const canSteer = () => !this.closing && this.handle === handle
           if (!canSteer()) return reject('closed', 'Claude session is unavailable')
+          try {
+            await this.checkInput()
+          } catch (error) {
+            // The host queues a rejected steer as the next turn, which runs the check again.
+            return reject('not-dispatched', error instanceof Error ? error.message : String(error))
+          }
           let sdkMessage: SDKUserMessage
           try {
             sdkMessage = await toSdkUserMessage(withAgentContext(message, context), this.resumeToken, systemReminder, {
@@ -958,6 +965,8 @@ export abstract class ClaudeSdkConnection<
   }
 
   protected abstract disposeSettings(): void | Promise<void>
+  /** Runs before a turn or a steer is submitted; a throw keeps the input from the CLI. */
+  protected async checkInput(): Promise<void> {}
 
   protected acceptNative?(batch: ClaudeObservation): void
   protected commandAllowed(command: AgentSessionSlashCommand): boolean {
