@@ -115,6 +115,8 @@
   "appMenu.zoomOut": "Riduci",
   "backup.restore.failed": "Ripristino non riuscito",
   "backup.restore.retry": "Il backup non è stato ripristinato. I dati precedenti sono stati conservati. Riprova il ripristino.",
+  "browser.popout.send_selection": "Invia il testo selezionato alla conversazione",
+  "browser.popout.target_unavailable": "Torna alla conversazione di origine per inviare il testo selezionato",
   "chat.cherryai.sign_in_required": "Accedi a Cherry AI per usare questo modello",
   "chat.conversation.new": "Nuova chat",
   "code.cli_config.invalid_model_list": "{{field}} nella configurazione di {{tool}} deve essere un elenco. Controlla il file di configurazione CLI.",

@@ -6,8 +6,8 @@ export const screenshotChatHandlers: IpcHandlersFor<typeof screenshotChatRequest
   'chat.screenshot.capture': async (_input, ctx) => {
     if (ctx.senderId) await application.get('ScreenshotChatService').startCapture(ctx.senderId)
   },
-  'chat.screenshot.target': async ({ scopeKey }, ctx) => {
-    if (ctx.senderId) application.get('ScreenshotChatService').setTarget(ctx.senderId, scopeKey)
+  'chat.screenshot.target': async ({ scopeKey, conversationKey }, ctx) => {
+    if (ctx.senderId) application.get('ScreenshotChatService').setTarget(ctx.senderId, scopeKey, conversationKey)
   },
   'chat.screenshot.received': async ({ deliveryId, accepted }, ctx) => {
     if (ctx.senderId) application.get('ScreenshotChatService').receiveResult(ctx.senderId, deliveryId, accepted)

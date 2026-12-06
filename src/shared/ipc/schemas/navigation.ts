@@ -72,7 +72,8 @@ export const navigationRequestSchemas = {
   // outside ALLOWED_ROUTE_PREFIXES (mainWindowNavigation.ts) are warn-and-dropped.
   'navigation.open_route_in_main': defineRoute({
     input: z.object({
-      path: z.string()
+      path: z.string(),
+      focus: z.boolean().optional()
     }),
     output: z.void()
   }),

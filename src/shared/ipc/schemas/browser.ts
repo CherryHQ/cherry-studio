@@ -1,8 +1,26 @@
 import * as z from 'zod'
 
 import type { BrowserCursorState } from '../../types/browserCursor'
+import type { BrowserPopoutSecurityProfile } from '../../types/subWindow'
+import { type WebviewAnnotation, WebviewAnnotationSchema } from '../../types/webviewAnnotation'
+import { WebviewSecurityProfile } from '../../utils/webviewSecurity'
 import { defineRoute } from '../define'
 import { BrowserImportOptionsSchema, BrowserImportResultSchema, BrowserImportSourceSchema } from './browserImport'
+
+const BrowserPopoutScopeSchema = z.enum(['agent', 'topic'])
+const BrowserPopoutProfileSchema = z.enum([
+  WebviewSecurityProfile.AgentBrowser,
+  WebviewSecurityProfile.AgentDevPreview,
+  WebviewSecurityProfile.AgentHtmlArtifact
+])
+
+const BrowserPopoutShareResultSchema = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('delivered') }),
+  z.strictObject({
+    status: z.literal('unavailable'),
+    reason: z.enum(['target_unavailable', 'guest_unavailable', 'screenshot_disabled'])
+  })
+])
 
 export const browserRequestSchemas = {
   'browser.import.sources': defineRoute({ input: z.void(), output: z.array(BrowserImportSourceSchema) }),
@@ -43,6 +61,35 @@ export const browserRequestSchemas = {
     input: z.strictObject({ sessionId: z.uuid(), scope: z.enum(['agent', 'topic']).optional(), tabId: z.uuid() }),
     output: z.void()
   }),
+  'browser.popout.open': defineRoute({
+    input: z.strictObject({
+      scope: BrowserPopoutScopeSchema,
+      sessionId: z.string().min(1),
+      pageId: z.string().min(1),
+      url: z.string().min(1),
+      title: z.string().max(512).optional(),
+      securityProfile: BrowserPopoutProfileSchema,
+      previewKey: z.string().min(1).max(512).optional(),
+      webviewId: z.number().int().positive().optional()
+    }),
+    output: z.strictObject({ windowId: z.string().min(1), reused: z.boolean() })
+  }),
+  'browser.popout.redock': defineRoute({
+    input: z.strictObject({ focusSource: z.boolean() }),
+    output: z.void()
+  }),
+  'browser.popout.share': defineRoute({
+    input: z.discriminatedUnion('kind', [
+      z.strictObject({
+        kind: z.literal('annotation'),
+        updated: z.boolean(),
+        annotation: WebviewAnnotationSchema,
+        page: z.strictObject({ url: z.string().max(4096), title: z.string().max(512) })
+      }),
+      z.strictObject({ kind: z.literal('screenshot') })
+    ]),
+    output: BrowserPopoutShareResultSchema
+  }),
   'browser.input.focused': defineRoute({
     input: z.strictObject({
       sessionId: z.uuid(),
@@ -56,6 +103,28 @@ export const browserRequestSchemas = {
 }
 
 export type BrowserEventSchemas = {
+  'browser.popout.redocked': {
+    scope: 'agent' | 'topic'
+    sessionId: string
+    pageId: string
+    url: string
+    title?: string
+    securityProfile: BrowserPopoutSecurityProfile
+    previewKey?: string
+    focusSource: boolean
+  }
+  'browser.popout.shared': {
+    scope: 'agent' | 'topic'
+    sessionId: string
+    payload:
+      | { kind: 'quote'; text: string }
+      | {
+          kind: 'annotation'
+          updated: boolean
+          annotation: WebviewAnnotation
+          page: { url: string; title: string }
+        }
+  }
   'browser.input.focus_requested': {
     sessionId: string
     scope: 'agent' | 'topic'

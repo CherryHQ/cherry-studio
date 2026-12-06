@@ -115,6 +115,8 @@
   "appMenu.zoomOut": "Micșorează",
   "backup.restore.failed": "Restaurare eșuată",
   "backup.restore.retry": "Copia de rezervă nu a fost restaurată. Datele anterioare au fost păstrate. Încercați din nou restaurarea.",
+  "browser.popout.send_selection": "Trimite textul selectat în conversație",
+  "browser.popout.target_unavailable": "Revino la conversația inițială pentru a trimite textul selectat",
   "chat.cherryai.sign_in_required": "Conectează-te la Cherry AI pentru a folosi acest model",
   "chat.conversation.new": "Conversație nouă",
   "code.cli_config.invalid_model_list": "{{field}} din configurația {{tool}} trebuie să fie o listă. Verificați fișierul de configurare CLI.",

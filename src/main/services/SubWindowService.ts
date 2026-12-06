@@ -12,7 +12,7 @@ import { openTabInMainWindow } from '@main/services/mainWindowNavigation'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 import type { WindowId } from '@shared/ipc/types'
 import { IpcChannel } from '@shared/IpcChannel'
-import type { SubWindowInitData } from '@shared/types/subWindow'
+import type { SubWindowBrowserPopoutData, SubWindowInitData } from '@shared/types/subWindow'
 
 import iconPath from '../../../build/icon.png?asset'
 
@@ -35,9 +35,6 @@ const SUB_WINDOW_DEFAULT_HEIGHT = 600
  * Empirically chosen: covers typical DPI-rounding resize burst (~100–200ms on test machines).
  */
 const MOVE_RESIZE_IGNORE_MS = 280
-
-/** Win/Linux: move sub windows with setContentBounds + cached size (see electron#27651). */
-const USE_CONTENT_BOUNDS_MOVE = isWin || isLinux
 
 type SubWindowState = {
   /** Cached content size to avoid getBounds() round-trips during drag (electron#27651) */
@@ -133,7 +130,7 @@ export class SubWindowService extends BaseService {
    * On macOS uses setPosition (no reported creep issue).
    */
   private moveWindow(win: BrowserWindow, x: number, y: number) {
-    if (USE_CONTENT_BOUNDS_MOVE) {
+    if (isWin || isLinux) {
       const state = this.windowState.get(win.id)
       if (state) {
         state.lastMoveAt = Date.now()
@@ -151,27 +148,33 @@ export class SubWindowService extends BaseService {
    * by the `.once('closed')` listener in createWindow — do not attach one here too.
    */
   private trackWindowSize(win: BrowserWindow) {
-    this.windowState.set(win.id, { width: SUB_WINDOW_DEFAULT_WIDTH, height: SUB_WINDOW_DEFAULT_HEIGHT, lastMoveAt: 0 })
-
-    win.on('ready-to-show', () => {
-      if (!win.isDestroyed()) {
-        const { width, height } = win.getContentBounds()
-        const state = this.windowState.get(win.id)
-        if (state) {
-          state.width = width
-          state.height = height
-        }
-      }
+    const { width, height } = win.getContentBounds()
+    const hasSize = Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
+    this.windowState.set(win.id, {
+      width: hasSize ? width : SUB_WINDOW_DEFAULT_WIDTH,
+      height: hasSize ? height : SUB_WINDOW_DEFAULT_HEIGHT,
+      lastMoveAt: 0
     })
+
+    win.on('ready-to-show', () => this.updateTrackedSize(win))
 
     win.on('resize', () => {
       if (win.isDestroyed()) return
       const state = this.windowState.get(win.id)
       if (!state || Date.now() - state.lastMoveAt < MOVE_RESIZE_IGNORE_MS) return
-      const { width, height } = win.getContentBounds()
+      this.updateTrackedSize(win)
+    })
+  }
+
+  private updateTrackedSize(win: BrowserWindow): void {
+    if (win.isDestroyed()) return
+    const state = this.windowState.get(win.id)
+    if (!state) return
+    const { width, height } = win.getContentBounds()
+    if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
       state.width = width
       state.height = height
-    })
+    }
   }
 
   public createWindow(payload: {
@@ -184,6 +187,9 @@ export class SubWindowService extends BaseService {
     x?: number
     y?: number
     metadata?: Tab['metadata']
+    browserPopout?: SubWindowBrowserPopoutData
+    beforeShow?: (win: BrowserWindow, windowId: WindowId) => void
+    afterShow?: (win: BrowserWindow, windowId: WindowId) => void
   }): string {
     const wm = application.get('WindowManager')
     const { id: tabId, url, title, icon, type, isPinned, x, y } = payload
@@ -199,7 +205,8 @@ export class SubWindowService extends BaseService {
       ...(icon && { icon }),
       type: type === 'route' || type === 'webview' ? type : 'route',
       isPinned,
-      metadata: payload.metadata
+      metadata: payload.metadata,
+      ...(payload.browserPopout && { browserPopout: payload.browserPopout })
     }
 
     // Dynamic options injected per-call (registry carries platform-static defaults only).
@@ -229,23 +236,24 @@ export class SubWindowService extends BaseService {
 
     this.tabIdToWindowId.set(tabId, windowId)
 
-    // Direct opens show here; positioned drag detaches are shown by detachTab after creation.
-    // Pooled standbys have already fired ready-to-show, so neither path waits for it.
-    if (!hasPosition && !win.isDestroyed()) {
-      win.show()
-    }
-
-    if (USE_CONTENT_BOUNDS_MOVE) {
-      this.trackWindowSize(win)
-    }
-
-    // Single cleanup entry point. Node's EventEmitter snapshots listeners at emit time,
-    // so even if WindowManager's internal 'closed' handler later calls removeAllListeners,
-    // this callback has already executed.
-    win.once('closed', () => {
+    const nativeId = win.id
+    const cleanup = () => {
       for (const [id, owner] of this.tabIdToWindowId) if (owner === windowId) this.tabIdToWindowId.delete(id)
-      this.windowState.delete(win.id)
-    })
+      this.windowState.delete(nativeId)
+    }
+    try {
+      payload.beforeShow?.(win, windowId)
+      if (isWin || isLinux) this.trackWindowSize(win)
+
+      // Positioned drag detaches are shown by detachTab after creation.
+      if (!hasPosition && !win.isDestroyed()) {
+        win.show()
+        if (!win.isDestroyed()) payload.afterShow?.(win, windowId)
+      }
+    } finally {
+      if (win.isDestroyed()) cleanup()
+      else win.once('closed', cleanup)
+    }
 
     logger.info(`Created sub window for tab ${tabId}`, { windowId, url, title, type, isPinned })
     return windowId

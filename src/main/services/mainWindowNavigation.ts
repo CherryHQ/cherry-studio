@@ -149,27 +149,29 @@ export function acknowledgeMainWindowNavigation(windowId: string, requestId: num
  *
  * - Window alive → the navigation is a one-shot COMMAND: deliver it as the
  *   directed `navigation.open_route_requested` IpcApi event (ephemeral, no
- *   store write, no replay on reload), then raise the window. Unlike tab
+ *   store write, no replay on reload), then raise the window unless focus is false. Unlike tab
  *   attach this does not gate on renderer readiness: a dropped navigation is
  *   re-triggerable and harmless, while a dropped tab attach is not (the
  *   source sub-window closes).
  * - Window missing/destroyed → the window is being created FOR this route, so
  *   the route is genuine init data; `showMainWindow(initData)` stores it before
- *   creation and the renderer picks it up on cold start.
+ *   creation and the renderer picks it up on cold start. With focus disabled, skip creation.
  *
  * Do NOT push navigation through init data on a live window: init data is
  * lifecycle state, persists in the store, and replays on renderer reload.
  */
-export function openRouteInMainWindow(path: string): void {
+export function openRouteInMainWindow(path: string, options?: { focus?: boolean }): void {
   const mainWindowService = application.get('MainWindowService')
 
   const mainWindowId = resolveLiveMainWindowId()
 
   if (mainWindowId) {
     application.get('IpcApiService').send(mainWindowId, 'navigation.open_route_requested', { to: path })
-    mainWindowService.showMainWindow()
+    if (options?.focus !== false) mainWindowService.showMainWindow()
     return
   }
+
+  if (options?.focus === false) return
 
   mainWindowService.showMainWindow({
     kind: 'navigation',
