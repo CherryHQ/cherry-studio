@@ -32,12 +32,16 @@
   --input: var(--cs-input);
   --ring: var(--cs-ring);
 
-  /* Charts */
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
+  /* Charts: adjacent series, and every series against the first, stay apart under simulated protan
+     and deutan vision (OKLab ΔE×100 ≥ 8). Recheck the palette before reordering or adding a color. */
+  --chart-1: oklch(0.58 0.12 250);
+  --chart-2: oklch(0.74 0.12 75);
+  --chart-3: oklch(0.5 0.12 315);
+  --chart-4: oklch(0.68 0.11 165);
+  --chart-5: oklch(0.58 0.13 15);
+  --chart-6: oklch(0.72 0.12 280);
+  --chart-7: oklch(0.52 0.1 125);
+  --chart-8: oklch(0.78 0.12 355);
 
   /* Sidebar */
   --sidebar: var(--cs-sidebar);
@@ -55,9 +59,14 @@
 
 .dark {
   /* Existing `--cs-*` semantic providers switch mode independently. */
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
+  --chart-1: oklch(0.64 0.11 250);
+  --chart-2: oklch(0.7 0.11 75);
+  --chart-3: oklch(0.54 0.11 315);
+  --chart-4: oklch(0.68 0.11 165);
+  --chart-5: oklch(0.58 0.12 15);
+  /* chart-6 and chart-8 sit lighter than the other dark series. At their lightness chart-6 merges with
+     chart-1 under deutan vision, and chart-8 comes too close to chart-4 (deutan) and to chart-5. */
+  --chart-6: oklch(0.78 0.11 280);
+  --chart-7: oklch(0.52 0.1 125);
+  --chart-8: oklch(0.76 0.12 355);
 }

@@ -4,6 +4,7 @@ import path from 'node:path'
 import { application } from '@application'
 import type { ApprovalHostFacts } from '@cherrystudio/agent-behavior'
 import type { JsonValue } from '@cherrystudio/agent-runtime'
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
 import { resolveMcpSkillToolAccess } from '@main/ai/toolApproval/builtinToolPolicy'
@@ -12,6 +13,7 @@ import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/d
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, normalizePiNativePathInput } from '@main/ai/toolApproval/userDataSqliteGuard'
+import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { canonicalizePathForContainment } from '@main/utils/file'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
@@ -48,7 +50,8 @@ const BEHAVIOR_META_TOOLS = new Set([
 export async function readPiApprovalFacts(
   ctx: PiApprovalContext,
   name: string,
-  input: Record<string, JsonValue>
+  input: Record<string, JsonValue>,
+  call: { fromSubagent?: boolean } = {}
 ): Promise<ApprovalHostFacts> {
   const browser = resolveBrowserToolPermission(name)
   const permissionClass = PI_BUILTIN_TOOLS.find((tool) => tool.name === name)?.permissionClass
@@ -93,7 +96,13 @@ export async function readPiApprovalFacts(
       })
     : undefined
   const mandatoryBlock =
-    commandPolicy?.effect === 'deny' ? commandPolicy.reason : guard?.effect === 'deny' ? guard.reason : undefined
+    call.fromSubagent && isGenUiToolName(name)
+      ? GEN_UI_SUBAGENT_DENIAL
+      : commandPolicy?.effect === 'deny'
+        ? commandPolicy.reason
+        : guard?.effect === 'deny'
+          ? guard.reason
+          : undefined
   const policyAsk = commandPolicy?.effect === 'ask'
   return {
     category,

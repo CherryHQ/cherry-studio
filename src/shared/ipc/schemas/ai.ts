@@ -470,6 +470,7 @@ export const aiRequestSchemas = {
           serviceTier: ServiceTierSelectionSchema.optional(),
           fastMode: z.boolean().optional(),
           followUp: z.boolean().optional(),
+          oneShot: z.boolean().optional(),
           resendUnsentMessageId: z.uuid().optional()
         }),
         z.object({
