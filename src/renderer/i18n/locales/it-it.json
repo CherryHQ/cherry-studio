@@ -1726,6 +1726,7 @@
   "error.diagnosis.dsh": "Il runtime dell'agente non è riuscito ad avviarsi. Riprova o riavvia l'app se il problema persiste",
   "error.diagnosis.free_model_unavailable": "La diagnosi IA è temporaneamente non disponibile",
   "error.diagnosis.go_to_settings": "Vai alle impostazioni",
+  "error.diagnosis.invalid_inline_image": "Impossibile decodificare i dati dell’immagine. Rimuovi l’immagine, caricala di nuovo e riprova.",
   "error.diagnosis.knowledge": "Vettorizzazione della base di conoscenza non riuscita",
   "error.diagnosis.local_agent_auth": "L’agente locale richiede l’accesso o la configurazione dell’autenticazione. Accedi tramite CLI o controlla le impostazioni in Servizi degli agenti e riprova.",
   "error.diagnosis.local_agent_host_required": "L'applicazione host o la CLI richiesta dall'agente locale non è installata. Installala e riprova.",

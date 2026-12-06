@@ -45,6 +45,35 @@ describe('Error diagnosis', () => {
     })
   })
 
+  const invalidInlineImage =
+    'Too many requests, please wait a moment and try again, or switch to a model with a higher rate limit (image/jpeg inlineData is not valid base64: string argument should contain only ASCII characters)'
+
+  it.each([
+    ['the message summary', classifyErrorByAI],
+    ['the detailed diagnosis', diagnoseError]
+  ] as const)(
+    'identifies an invalid image in %s even when the provider uses rate-limit wording',
+    async (_, diagnose) => {
+      respondWith(JSON.stringify({ summary: 'Invalid image', category: 'bad_request', steps: [] }))
+
+      await diagnose(makeError({ message: invalidInlineImage }), 'en')
+
+      const system = requestInput().system
+      expect(system).toContain('invalid inline image')
+      expect(system).not.toContain('The user is hitting a rate limit')
+    }
+  )
+
+  it('keeps rate-limit guidance for an actual HTTP 429 with the same text', async () => {
+    respondWith(JSON.stringify({ summary: 'Rate limit', category: 'rate_limit', steps: [] }))
+
+    await diagnoseError(makeError({ message: invalidInlineImage, statusCode: 429 }), 'en')
+
+    const system = requestInput().system
+    expect(system).toContain('The user is hitting a rate limit')
+    expect(system).not.toContain('invalid inline image')
+  })
+
   describe('diagnoseError', () => {
     it.each(['Request payload is too large', '413 Failed to buffer the request body: length limit exceeded'])(
       'selects request-size guidance for %s',

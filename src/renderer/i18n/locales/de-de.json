@@ -1726,6 +1726,7 @@
   "error.diagnosis.dsh": "Die Agent-Laufzeit konnte nicht gestartet werden. Erneut versuchen oder die App neu starten, falls der Fehler weiterhin auftritt",
   "error.diagnosis.free_model_unavailable": "Die KI-Diagnose ist vorübergehend nicht verfügbar.",
   "error.diagnosis.go_to_settings": "Zu Einstellungen",
+  "error.diagnosis.invalid_inline_image": "Die Bilddaten konnten nicht dekodiert werden. Entfernen Sie das Bild, laden Sie es erneut hoch und versuchen Sie es noch einmal.",
   "error.diagnosis.knowledge": "Vektorisierung der Wissensdatenbank fehlgeschlagen",
   "error.diagnosis.local_agent_auth": "Für den lokalen Agenten ist eine Anmeldung oder Authentifizierungskonfiguration erforderlich. Melden Sie sich über die CLI an oder prüfen Sie die Agent-Dienste-Einstellungen und versuchen Sie es erneut.",
   "error.diagnosis.local_agent_host_required": "Die erforderliche Host-Anwendung oder CLI des lokalen Agents ist nicht installiert. Bitte installieren und erneut versuchen.",

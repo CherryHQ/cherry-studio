@@ -1726,6 +1726,7 @@
   "error.diagnosis.dsh": "Agent 執行階段啟動失敗。請重試；若仍失敗，請重新啟動應用程式",
   "error.diagnosis.free_model_unavailable": "AI診斷暫時無法使用",
   "error.diagnosis.go_to_settings": "前往設定",
+  "error.diagnosis.invalid_inline_image": "無法解碼圖片資料。請移除圖片並重新上傳，然後重試。",
   "error.diagnosis.knowledge": "知識庫向量化失敗",
   "error.diagnosis.local_agent_auth": "本地智慧體需要登入或驗證設定，請先在終端完成 CLI 登入或在智慧體服務設定中檢查後重試。",
   "error.diagnosis.local_agent_host_required": "未偵測到該本機代理依賴的主程式或 CLI，請先安裝後重試。",

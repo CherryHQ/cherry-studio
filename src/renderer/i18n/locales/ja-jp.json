@@ -1726,6 +1726,7 @@
   "error.diagnosis.dsh": "エージェントランタイムを起動できませんでした。再試行するか、問題が解決しない場合はアプリを再起動してください",
   "error.diagnosis.free_model_unavailable": "AI診断は一時的に利用できません",
   "error.diagnosis.go_to_settings": "設定へ移動",
+  "error.diagnosis.invalid_inline_image": "画像データをデコードできませんでした。画像を削除して再度アップロードし、もう一度お試しください。",
   "error.diagnosis.knowledge": "ナレッジベースのベクトル化に失敗しました",
   "error.diagnosis.local_agent_auth": "ローカルエージェントにはサインインまたは認証設定が必要です。CLI でサインインするか、エージェントサービス設定を確認して再試行してください。",
   "error.diagnosis.local_agent_host_required": "ローカルエージェントに必要なホストアプリまたは CLI がインストールされていません。インストールしてから再試行してください。",

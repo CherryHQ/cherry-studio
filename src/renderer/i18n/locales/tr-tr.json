@@ -1726,6 +1726,7 @@
   "error.diagnosis.dsh": "Aracı çalışma zamanı başlatılamadı. Yeniden deneyin; sorun devam ederse uygulamayı yeniden başlatın",
   "error.diagnosis.free_model_unavailable": "Yapay zekâ tanılaması geçici olarak kullanılamıyor",
   "error.diagnosis.go_to_settings": "Ayarlara Git",
+  "error.diagnosis.invalid_inline_image": "Görsel verileri çözümlenemedi. Görseli kaldırıp yeniden yükleyin ve tekrar deneyin.",
   "error.diagnosis.knowledge": "Bilgi tabanı vektörleştirmesi başarısız oldu",
   "error.diagnosis.local_agent_auth": "Yerel aracı oturum açma veya kimlik doğrulama yapılandırması gerektiriyor. CLI üzerinden oturum açın veya Ajan Hizmetleri ayarlarını kontrol edip yeniden deneyin.",
   "error.diagnosis.local_agent_host_required": "Yerel ajan için gerekli ana uygulama veya CLI kurulu değil. Lütfen kurup yeniden deneyin.",

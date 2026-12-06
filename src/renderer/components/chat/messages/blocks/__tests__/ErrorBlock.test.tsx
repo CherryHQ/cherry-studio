@@ -152,6 +152,42 @@ describe('ErrorBlock', () => {
     vi.clearAllMocks()
   })
 
+  const invalidInlineImage =
+    'Too many requests, please wait a moment and try again, or switch to a model with a higher rate limit (image/jpeg inlineData is not valid base64: string argument should contain only ASCII characters)'
+
+  it.each([
+    ['en', enUS, undefined],
+    ['en', enUS, 400],
+    ['zh-CN', zhCN, undefined]
+  ] as const)('explains how to recover from malformed image data in %s', (language, catalog, statusCode) => {
+    mocks.language = language
+    for (const [key, value] of Object.entries(catalog)) mocks.translations.set(key, value)
+    const error = JSON.parse(
+      JSON.stringify(serializeError(Object.assign(new Error(invalidInlineImage), { statusCode })))
+    )
+
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(catalog['error.diagnosis.bad_request'])).toBeInTheDocument()
+    expect(screen.getByText(catalog['error.diagnosis.invalid_inline_image'])).toBeInTheDocument()
+    expect(screen.queryByText(/Too many requests/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['statusCode', 429],
+    ['statusCode', '429'],
+    ['status', 429]
+  ] as const)('preserves rate-limit guidance for a real HTTP 429 (%s = %s)', (field, value) => {
+    for (const [key, value] of Object.entries(enUS)) mocks.translations.set(key, value)
+    const error = { name: 'Error', message: invalidInlineImage, stack: null, [field]: value }
+
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.rate_limit'])).toBeInTheDocument()
+    expect(screen.getByText(/image\/jpeg inlineData is not valid base64/)).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.invalid_inline_image'])).not.toBeInTheDocument()
+  })
+
   it.each(['[SQLITE_BUSY] database is locked', 'operation timed out'])(
     'shows the serialized local initialization cause without network guidance (%s)',
     (cause) => {
