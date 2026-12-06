@@ -247,8 +247,7 @@ component entry never loads ECharts; consumers usually load it lazily.
 `@cherrystudio/ui/gen-ui` renders a `render_ui` tool input as Cherry Studio components through
 json-render. `@cherrystudio/gen-ui-protocol` owns the catalog and reads the input leniently, so this
 entry only maps protocol elements to components and holds form values. Callers supply whether
-controls accept input, where a Button's message goes, an optional draft, and translated labels
-such as icon names. The Gen UI section of Storybook documents each catalog component, with controls
+controls accept input, where a Button's message goes, and an optional draft. The Gen UI section of Storybook documents each catalog component, with controls
 generated from the protocol schema.
 
 ### Icon Generation

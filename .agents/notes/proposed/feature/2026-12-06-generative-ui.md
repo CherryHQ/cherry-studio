@@ -55,7 +55,7 @@ The props of each component follow. Bold props are required, and bold token valu
 
 Tabs contains only Tab elements. Each Tab carries its own label, and its children make up the panel. Chart draws bar, line and pie charts from categories and series.
 
-Icon names describe meaning rather than a glyph, such as `location` or `success`, and come from a fixed set of 59. The protocol package maps each name to a Lucide icon, which Desktop and Mobile both draw with; a reader using another icon set maps the names itself. Readers announce an icon by its name translated into the interface language. The model writes no icon label, because the name already carries the meaning and the model cannot know the reader's language. An icon beside text sits with it in a horizontal Stack, and no other component takes an icon prop.
+Icon names describe meaning rather than a glyph, such as `location` or `success`, and come from a fixed set of 59. The protocol package maps each name to a Lucide icon, which Desktop and Mobile both draw with; a reader using another icon set maps the names itself. Icons are decorative: readers hide them from screen readers, and the model says in text anything an icon means. An icon beside text sits with it in a horizontal Stack, and no other component takes an icon prop.
 
 Props expose only design tokens: enums such as tone, gap, padding, variant and height, each mapped to a precompiled class. No prop accepts colors, CSS or class names. Tailwind v4 collects classes at build time, so class names written by a model would not take effect. Free styling would also break theme consistency. Semantic tones (info, success, warning, error) appear only on components that carry status: Alert, Badge, Text, Icon and Metric. Structural components stay neutral.
 
@@ -101,7 +101,7 @@ The package also owns the platform-neutral rendering logic, so that desktop and 
 - choosing the color of a Metric's change;
 - the Lucide icon that draws each icon name.
 
-Desktop rendering lives in `packages/ui`, beside the components it maps to. json-render turns protocol elements into `@cherrystudio/ui` components that follow the current theme. Only the desktop app consumes that package, because mobile has its own UI package, so taking on json-render and the protocol package costs no other consumer. For the same reason, the ECharts-based Chart moves from the app into `packages/ui`, and the usage statistics page imports it from there. The app keeps only the conversation wiring: parsing streamed input, holding drafts, sending messages, translating icon names and the message list.
+Desktop rendering lives in `packages/ui`, beside the components it maps to. json-render turns protocol elements into `@cherrystudio/ui` components that follow the current theme. Only the desktop app consumes that package, because mobile has its own UI package, so taking on json-render and the protocol package costs no other consumer. For the same reason, the ECharts-based Chart moves from the app into `packages/ui`, and the usage statistics page imports it from there. The app keeps only the conversation wiring: parsing streamed input, holding drafts, sending messages and the message list.
 
 ### Documentation
 
@@ -141,6 +141,7 @@ Fields and Buttons form a lightweight form. Clicking a Button sends its `message
 - **Leaving `render_ui` behind tool search in Pi Durable.** In the demo evaluation with DeepSeek V4.1 Flash, Pi Durable called the tool for none of five structured prompts while it was deferred, and for four of five once it was offered upfront.
 - **Honoring the always-load key on every Pi MCP server.** Any third-party server could then hold permanent context space. Pi's default stays deferral, and only Cherry Studio's own server may opt out.
 - **Trend colors that follow the interface language, with red for up in Chinese.** That is the Chinese convention for market quotes. Other Chinese interfaces use green for good and red for bad, as other languages do.
+- **Announcing icons by name, translated into the interface language.** No other icon in Cherry Studio has a name table: decorative icons are hidden, and an icon that alone carries meaning gets a name from its caller in context. The table cost 59 labels in every interface language, and an icon beside text that says the same thing was announced twice. If an icon alone must carry meaning later, an optional label the model writes, as Progress has, can be added without breaking stored inputs.
 - **A switch per assistant and per Agent, or a global switch with per-item overrides.** The cost is the same fixed overhead on every request, and inline UI is a presentation preference rather than a per-conversation choice. One global switch covers that need without adding toggles to the composer and to Agent settings.
 
 ## Acceptance criteria
@@ -156,7 +157,7 @@ Fields and Buttons form a lightweight form. Clicking a Button sends its `message
 - AC9 — The switch is on by default. With it off, Assistant topics and Agent sessions offer neither `render_ui` nor the Inline UI prompt section from their next request or turn, and UI already in conversations still renders. (verification: unit | Electron)
 - AC10 — Without `tone`, a Metric's upward trend shows green and its downward trend red, whatever the interface language. With `tone`, the change shows that tone's color. (verification: unit | renderer)
 - AC11 — Storybook has a Gen UI page for every catalog component. Its controls offer exactly the schema's token values with their defaults, and it renders in light and dark themes. (verification: unit | Storybook)
-- AC12 — An Icon draws the Lucide icon the protocol maps its name to, in its size and tone, and screen readers announce it by its name in the interface language. (verification: unit | renderer)
+- AC12 — An Icon draws the Lucide icon the protocol maps its name to, in its size and tone, and screen readers skip it. (verification: unit | renderer)
 
 ## Risks
 

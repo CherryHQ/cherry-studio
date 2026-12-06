@@ -225,16 +225,8 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       </p>
     ),
     Icon: ({ props }) => {
-      const { labels } = useGenUi()
       const Glyph = genUiIcons[props.name]
-      return (
-        <Glyph
-          role="img"
-          aria-label={labels.icons[props.name]}
-          size={ICON_SIZE[props.size]}
-          className={cn('shrink-0', TEXT_TONE[props.tone])}
-        />
-      )
+      return <Glyph aria-hidden size={ICON_SIZE[props.size]} className={cn('shrink-0', TEXT_TONE[props.tone])} />
     },
     Metric: ({ props }) => {
       const Icon = props.trend && TREND_ICON[props.trend]
