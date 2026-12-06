@@ -3083,6 +3083,11 @@ describe('assistant render_ui selection', () => {
     expect((await offered({ conversation: CONVERSATION }, null as never)).inline).not.toContain('render_ui')
   })
 
+  // Catches a one-shot selection action drawing a form whose Button can never send.
+  it('withholds render_ui from a one-shot window', async () => {
+    expect((await offered({ conversation: CONVERSATION, oneShot: true })).inline).not.toContain('render_ui')
+  })
+
   // Catches render_ui keeping a lone fs_read alive: its short note is never offloaded, so fs_read has nothing to read.
   it('still drops an fs_read whose only companion is render_ui', async () => {
     registry.register(createFsReadToolEntry())

@@ -501,9 +501,13 @@ async function resolveRequestToolSignals(
       request.contextOwner !== 'caller' &&
       application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
     ),
-    // Conversations only: a caller without a topic has no message list to draw the UI in.
+    // Conversations only: a caller without a topic has no message list to draw the UI in, and a
+    // one-shot window cannot send the message a Button fills in.
     genUiEnabled: Boolean(
-      request.conversation.topicId && assistant && application.get('PreferenceService').get('chat.gen_ui.enabled')
+      request.conversation.topicId &&
+      !request.oneShot &&
+      assistant &&
+      application.get('PreferenceService').get('chat.gen_ui.enabled')
     ),
     hasAnyKnowledgeBase: resolveHasAnyKnowledgeBase()
   }
