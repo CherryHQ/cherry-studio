@@ -13,6 +13,7 @@
  * denial declares no `bypassBehavior`; there is no effect for bypass to skip.
  */
 
+import { open, stat } from 'node:fs/promises'
 import path from 'node:path'
 
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
@@ -34,6 +35,7 @@ import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/d
 import type { GuardHit, ToolGuardContext, ToolGuardRule } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@main/ai/toolApproval/userDataSqliteGuard'
 import { t } from '@main/i18n'
+import { isDecodableImage } from '@main/utils/image'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
 import { imageExts } from '@shared/utils/file'
 
@@ -108,6 +110,76 @@ const unsupportedImageRead = (ctx: ToolGuardContext): GuardHit | null => {
   if (ctx.supportsImages !== false) return null
   const requestedPath = ctx.input?.file_path
   if (typeof requestedPath !== 'string' || !imageExts.includes(path.extname(requestedPath).toLowerCase())) return null
+  return { evidence: requestedPath }
+}
+
+// The CLI's own Read image set; when its resize fails it embeds the raw bytes, which then replay every turn.
+const CLAUDE_READ_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp'])
+
+/** Same magic bytes the CLI sniffs to treat an extensionless file as an image. */
+function hasClaudeReadImageSignature(b: Uint8Array): boolean {
+  if (b.length < 4) return false
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return true
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return true
+  const ascii = Buffer.from(b).toString('latin1')
+  return /^GIF8[79]a/.test(ascii) || (ascii.startsWith('RIFF') && ascii.slice(8, 12) === 'WEBP')
+}
+
+const MAX_CLAUDE_READ_IMAGE_BYTES = 128 * 1024 * 1024
+
+async function resolveClaudeReadFile(file: string): Promise<string> {
+  try {
+    await stat(file)
+    return file
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    const alternate = file.replace(/([ \u202f])(?=(?:AM|PM)\.[^.]+$)/g, (space) => (space === ' ' ? '\u202f' : ' '))
+    if (alternate === file) throw error
+    await stat(alternate)
+    return alternate
+  }
+}
+
+const undecodableImageRead = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
+  if (ctx.supportsImages === false || ctx.signal?.aborted) return null
+  const requestedPath = ctx.input?.file_path
+  if (typeof requestedPath !== 'string') return null
+  const ext = path.extname(requestedPath).toLowerCase()
+  if (ext !== '' && !CLAUDE_READ_IMAGE_EXTS.has(ext)) return null
+  try {
+    const file = await resolveClaudeReadFile(path.resolve(ctx.cwd, requestedPath))
+    // Probe before opening so a FIFO cannot occupy a shared libuv worker.
+    if (!(await stat(file)).isFile()) return null
+    ctx.signal?.throwIfAborted()
+    const handle = await open(file, 'r')
+    try {
+      const info = await handle.stat()
+      if (!info.isFile()) return null
+      if (info.size > MAX_CLAUDE_READ_IMAGE_BYTES) return { evidence: requestedPath }
+      const chunks: Buffer[] = []
+      let size = 0
+      while (size <= MAX_CLAUDE_READ_IMAGE_BYTES) {
+        ctx.signal?.throwIfAborted()
+        const chunk = Buffer.alloc(Math.min(64 * 1024, MAX_CLAUDE_READ_IMAGE_BYTES + 1 - size))
+        const { bytesRead } = await handle.read(chunk, 0, chunk.length, null)
+        ctx.signal?.throwIfAborted()
+        if (bytesRead === 0) break
+        size += bytesRead
+        if (size > MAX_CLAUDE_READ_IMAGE_BYTES) return { evidence: requestedPath }
+        chunks.push(chunk.subarray(0, bytesRead))
+        if (ext === '' && size >= 16 && !hasClaudeReadImageSignature(chunks[0])) return null
+      }
+      const bytes = Buffer.concat(chunks, size)
+      if (ext === '' && !hasClaudeReadImageSignature(bytes)) return null
+      ctx.signal?.throwIfAborted()
+      if (await isDecodableImage(bytes)) return null
+      ctx.signal?.throwIfAborted()
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return null
+  }
   return { evidence: requestedPath }
 }
 
@@ -223,6 +295,14 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     effect: 'deny',
     reason: (hit) =>
       `The selected model does not support image input, so Read cannot open ${hit.evidence}. Use a vision-capable model or inspect the file through a text-only alternative.`
+  },
+  {
+    id: 'undecodable-image-read',
+    bypassBehavior: 'enforce',
+    match: { tool: 'Read', when: undecodableImageRead },
+    effect: 'deny',
+    reason: (hit) =>
+      `Read cannot open ${hit.evidence}: the file is not a decodable image within the 128 MiB limit (it may be oversized, truncated or corrupt). Regenerate it or inspect it without loading it as an image.`
   },
   {
     // Global installs are default-blocking via approval; Full Access opts out;
