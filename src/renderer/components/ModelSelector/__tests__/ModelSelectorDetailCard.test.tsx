@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode, Ref } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -240,29 +240,51 @@ describe('web search capability state (#19633)', () => {
     }
   }
 
-  function makeGlmFlashModel(): Model {
+  function makeGlmModel(apiModelId: string, name: string): Model {
     return makeModel({
-      id: 'zhipu::glm-5-3-flash',
+      id: `zhipu::${apiModelId}`,
       providerId: 'zhipu',
-      apiModelId: 'glm-5-3-flash',
-      name: 'GLM-5.3-Flash',
+      apiModelId,
+      name,
       capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
     })
   }
 
-  it.each(['zhipu', 'zai'])('renders native built-in search for GLM-5.3 Flash on %s', (providerId) => {
+  it.each(['zhipu', 'zai'])('renders native built-in search for GLM-5.3 text on %s', (providerId) => {
     const host = makeNativeProvider(providerId, providerId === 'zai' ? 'zhipu' : undefined)
-    const model = makeGlmFlashModel()
+    const model = makeGlmModel('glm-5-3', 'GLM-5.3')
 
     render(
       <ModelSelectorDetailCard item={{ ...makeItem(model), provider: host }} provider={host}>
-        <button type="button">GLM-5.3-Flash</button>
+        <button type="button">GLM-5.3</button>
       </ModelSelectorDetailCard>
     )
 
     expect(screen.getByText('models.detail.web_search')).toBeInTheDocument()
     expect(screen.getByText('models.detail.web_search_native')).toBeInTheDocument()
     expect(screen.queryByText('models.detail.web_search_open_settings')).not.toBeInTheDocument()
+  })
+
+  it.each(['zhipu', 'zai'])('renders native built-in search for GLM-5.3 Flash/FlashX on %s', (providerId) => {
+    const host = makeNativeProvider(providerId, providerId === 'zai' ? 'zhipu' : undefined)
+    for (const [apiModelId, name] of [
+      ['glm-5-3-flash', 'GLM-5.3-Flash'],
+      ['glm-5-3-flashx', 'GLM-5.3-FlashX'],
+      ['glm-5-4', 'GLM-5.4']
+    ] as const) {
+      const model = makeGlmModel(apiModelId, name)
+      const { unmount } = render(
+        <ModelSelectorDetailCard item={{ ...makeItem(model), provider: host }} provider={host}>
+          <button type="button">{name}</button>
+        </ModelSelectorDetailCard>
+      )
+      // Z.AI's unified Chat Completions schema admits `web_search` alongside
+      // function tools for the Flash family and GLM-5.4 — the picker shows native.
+      expect(screen.getByText('models.detail.web_search_native')).toBeInTheDocument()
+      expect(screen.queryByText('models.detail.web_search_open_settings')).not.toBeInTheDocument()
+      unmount()
+      cleanup()
+    }
   })
 
   it('renders the external-provider path with a settings link when no native tool is declared', async () => {
@@ -313,5 +335,29 @@ describe('web search capability state (#19633)', () => {
     )
 
     expect(screen.queryByText('models.detail.web_search')).not.toBeInTheDocument()
+  })
+})
+
+describe('resolveWebSearchCapabilityState (picker-local presentation)', () => {
+  // Lives beside the picker (see webSearchCapability.ts) — shared layer only
+  // provides isBuiltinWebSearchAvailable / isFunctionCallingModel primitives.
+  it('reports external when the provider declares no native tool but the model can call tools', async () => {
+    const { resolveWebSearchCapabilityState } = await import('../webSearchCapability')
+    const glmFlash = makeModel({
+      id: 'custom::glm-5-3-flash',
+      apiModelId: 'glm-5-3-flash',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+    const custom = { ...provider, id: 'custom', serverTools: [] }
+    expect(resolveWebSearchCapabilityState(glmFlash, custom)).toBe('external')
+    expect(resolveWebSearchCapabilityState(glmFlash, undefined)).toBe('external')
+  })
+
+  it('reports unsupported when the model can neither use native search nor call tools', async () => {
+    const { resolveWebSearchCapabilityState } = await import('../webSearchCapability')
+    const withoutTools = makeModel({ id: 'custom::glm-5-3-flash', apiModelId: 'glm-5-3-flash' })
+    const custom = { ...provider, id: 'custom', serverTools: [] }
+    expect(resolveWebSearchCapabilityState(withoutTools, custom)).toBe('unsupported')
+    expect(resolveWebSearchCapabilityState(makeModel(), custom)).toBe('unsupported')
   })
 })

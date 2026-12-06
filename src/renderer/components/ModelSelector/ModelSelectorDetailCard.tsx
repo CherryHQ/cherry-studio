@@ -9,10 +9,10 @@ import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { resolveWebSearchCapabilityState, type WebSearchCapabilityState } from '@shared/utils/provider'
 
 import type { ModelSelectorModelItem } from './types'
 import { getProviderDisplayName } from './utils'
+import { resolveWebSearchCapabilityState, type WebSearchCapabilityState } from './webSearchCapability'
 
 type HoverCardPortalContainer = ComponentPropsWithoutRef<typeof HoverCardContent>['portalContainer']
 type HoverCardSide = NonNullable<ComponentPropsWithoutRef<typeof HoverCardContent>['side']>
