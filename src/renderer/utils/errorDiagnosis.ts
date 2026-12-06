@@ -12,7 +12,8 @@ import {
   isInvalidInlineImageRequestError,
   isMcpErrorMessage,
   isProxyErrorMessage,
-  isQuotaErrorMessage
+  isQuotaErrorMessage,
+  parseInsufficientCreditMaxTokens
 } from '@shared/utils/errorCategory'
 
 const logger = loggerService.withContext('errorDiagnosis')
@@ -122,6 +123,13 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
     classifyErrorCategory({ text: msg, status, finishReason }) === 'permission'
 
   // Explicit billing signals win over the HTTP 429 rate-limit default.
+  // OpenRouter pre-authorises input + max_tokens: name the reservation vs the
+  // affordable budget instead of reporting a generic exhausted quota (#25536).
+  const creditReservation = parseInsufficientCreditMaxTokens(msg)
+  if (creditReservation) {
+    const provider = errorInfo.provider || context?.providerId || 'the provider'
+    return `## Context\n${provider} pre-authorised input + max_tokens at the output price but the remaining credit only covers ${creditReservation.affordable} output tokens while the request asked for ${creditReservation.requested}. The balance is not necessarily zero. Suggest lowering Max Tokens (or retrying with fewer max_tokens), then topping up or switching providers if it persists. Name the requested ${creditReservation.requested} and affordable ${creditReservation.affordable} numbers. DO NOT report only "quota exhausted" and DO NOT suggest waiting or that retrying the same max_tokens will help.\n`
+  }
   if (status === 402 || (!serviceTierPermission && isQuotaErrorMessage(msg))) {
     const provider = errorInfo.provider || context?.providerId || 'the provider'
     return `## Context\nThe user's quota or account balance is exhausted on ${provider}. Suggest checking billing on the provider's website, topping up, or switching to a different provider. DO NOT suggest waiting or retrying - this is not a transient issue.\n`

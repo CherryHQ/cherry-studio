@@ -44,13 +44,12 @@ import { getWebSearchFallbackProviderIds, resolveReadyWebSearchProvider } from '
 
 import { resolveRequestContextSettings } from '../../../contextBuild/resolveRequestContextSettings'
 import type { FileAttachmentRef } from '../../../messages/attachmentTypes'
-import { type NativeFileSupport, resolveNativeFileSupport } from '../../../messages/nativeFileSupport'
 import { collectRetainedContext, type RetainedContext } from '../../../messages/retainedContext'
 import { applyHttpTrace, type AgentRuntimeTraceContext } from '../../../observability'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
-import { getReplayRouteId } from '../../../provider/replayRoute'
 import { resolveSdkConfig } from '../../../provider/sdkConfig'
+import { getReplayRouteId } from '../../../replay/routePolicy'
 import type { RequestContext } from '../../../tools/adapters/aiSdk/context'
 import { applyDeferExposition } from '../../../tools/adapters/aiSdk/exposition/applyDeferExposition'
 import { syncMcpToolsToRegistry } from '../../../tools/adapters/aiSdk/mcp/mcpTools'
@@ -92,6 +91,7 @@ import type { RequestFeature } from './feature'
 import { hasAnchorRow } from './features/contextBuild'
 import { INTERNAL_FEATURES } from './features/internalFeatures'
 import { providerErrorBoundaryPlugin } from './features/providerErrorBoundary'
+import { type NativeFileSupport, resolveNativeFileSupport } from './nativeFileSupport'
 import type { RequestScope, SdkConfig } from './scope'
 
 const logger = loggerService.withContext('buildAgentParams')
@@ -247,7 +247,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const invocationModel = reasoningProfile.support
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
-  const customParameters = extractAiSdkStandardParams(assistant ? getCustomParameters(assistant) : {})
+  const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
     request.callOverrides?.maxOutputTokens,
@@ -328,26 +328,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     toolOutputCharCap: contextSettings.truncateThreshold
   }
 
-  const mcpInstructions = request.contextOwner === 'caller' ? '' : buildMcpInstructionsContext(mcpServerIds)
-  const system =
-    request.contextOwner === 'caller'
-      ? request.system
-      : request.system !== undefined
-        ? [request.system, mcpInstructions].filter(Boolean).join('\n\n')
-        : await assembleSystemPrompt({
-            assistant,
-            model,
-            tools,
-            deferredEntries,
-            hasCitableTools,
-            webSearchEnabled: finalWebToolRoutes.webSearch !== 'none',
-            mcpInstructions
-          })
-
   const scope: RequestScope = {
-    system,
-    tools,
-    requestedMaxOutputTokens,
     request,
     signal,
     registry,
@@ -379,6 +360,21 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const features = extraFeatures?.length ? [...INTERNAL_FEATURES, ...extraFeatures] : INTERNAL_FEATURES
   const contributions = collectFromFeatures(scope, features)
 
+  const mcpInstructions = request.contextOwner === 'caller' ? '' : buildMcpInstructionsContext(mcpServerIds)
+  const system =
+    request.contextOwner === 'caller'
+      ? request.system
+      : request.system !== undefined
+        ? [request.system, mcpInstructions].filter(Boolean).join('\n\n')
+        : await assembleSystemPrompt({
+            assistant,
+            model,
+            tools,
+            deferredEntries,
+            hasCitableTools,
+            webSearchEnabled: finalWebToolRoutes.webSearch !== 'none',
+            mcpInstructions
+          })
   const options = buildAgentOptions(
     scope,
     contributions,
@@ -709,59 +705,58 @@ function buildAgentOptions(
       reasoning
     }
   )
-  let standardParams: Partial<Record<string, unknown>> = {}
+  const {
+    temperature = assistant && getTemperature(assistant.settings, model, reasoning),
+    topP = assistant && getTopP(assistant.settings, model, reasoning),
+    ...customRest
+  } = customParameters.standardParams
+  let standardParams: Partial<Record<string, unknown>> = {
+    ...customRest,
+    ...(temperature !== undefined && { temperature }),
+    ...(topP !== undefined && { topP })
+  }
   let bodyParams: Record<string, unknown> = {}
-  if (assistant) {
-    const {
-      temperature = getTemperature(assistant.settings, model, reasoning),
-      topP = getTopP(assistant.settings, model, reasoning),
-      ...customRest
-    } = customParameters.standardParams
-    standardParams = {
-      ...customRest,
-      ...(temperature !== undefined && { temperature }),
-      ...(topP !== undefined && { topP })
+  let { providerParams } = customParameters
+  if (Object.keys(providerParams).length > 0) {
+    bodyParams = selectCustomBodyParameters(providerParams, providerOptions, provider.id)
+    if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+      delete bodyParams.store
     }
-
-    let { providerParams } = customParameters
-    if (Object.keys(providerParams).length > 0) {
-      bodyParams = selectCustomBodyParameters(providerParams, providerOptions, provider.id)
-      const customChoice = bodyParams.tool_choice
-      if (
-        endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
-        (customChoice === 'auto' || customChoice === 'none' || customChoice === 'any' || customChoice === 'required')
-      ) {
-        delete bodyParams.tool_choice
-        providerParams = { ...providerParams }
-        delete providerParams.tool_choice
-        const type = customChoice === 'any' ? 'required' : customChoice
-        contributions.modelAdapters.push(
-          definePlugin({
-            name: 'anthropic-custom-tool-choice',
-            enforce: 'post',
-            configureContext: (context) => {
-              context.middlewares ??= []
-              context.middlewares.push({
-                specificationVersion: 'v3',
-                transformParams: async ({ params }) =>
-                  params.tools?.length && params.toolChoice === undefined ? { ...params, toolChoice: { type } } : params
-              })
-            }
-          })
-        )
-      }
-      providerOptions = mergeCustomProviderParameters(
-        providerOptions,
-        providerParams,
-        provider.id,
-        sdkConfig.providerId === 'google-vertex-maas' ? 'openai-compatible' : aiSdkProviderId
+    const customChoice = bodyParams.tool_choice
+    if (
+      endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+      (customChoice === 'auto' || customChoice === 'none' || customChoice === 'any' || customChoice === 'required')
+    ) {
+      delete bodyParams.tool_choice
+      providerParams = { ...providerParams }
+      delete providerParams.tool_choice
+      const type = customChoice === 'any' ? 'required' : customChoice
+      contributions.modelAdapters.push(
+        definePlugin({
+          name: 'anthropic-custom-tool-choice',
+          enforce: 'post',
+          configureContext: (context) => {
+            context.middlewares ??= []
+            context.middlewares.push({
+              specificationVersion: 'v3',
+              transformParams: async ({ params }) =>
+                params.tools?.length && params.toolChoice === undefined ? { ...params, toolChoice: { type } } : params
+            })
+          }
+        })
       )
-      if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && typeof bodyParams.reasoning_effort === 'string') {
-        const { reasoning_effort, ...remainingBodyParams } = bodyParams
-        bodyParams = remainingBodyParams
-        const key = sdkConfig.providerOptionsKey
-        providerOptions[key] = { ...providerOptions[key], reasoningEffort: reasoning_effort }
-      }
+    }
+    providerOptions = mergeCustomProviderParameters(
+      providerOptions,
+      providerParams,
+      provider.id,
+      sdkConfig.providerId === 'google-vertex-maas' ? 'openai-compatible' : aiSdkProviderId
+    )
+    if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && typeof bodyParams.reasoning_effort === 'string') {
+      const { reasoning_effort, ...remainingBodyParams } = bodyParams
+      bodyParams = remainingBodyParams
+      const key = sdkConfig.providerOptionsKey
+      providerOptions[key] = { ...providerOptions[key], reasoningEffort: reasoning_effort }
     }
   }
 

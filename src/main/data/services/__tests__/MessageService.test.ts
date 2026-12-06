@@ -413,6 +413,23 @@ describe('MessageService', () => {
     })
   })
 
+  it('finds imported messages by their original dates and preserves topic activity', () => {
+    const createdAt = '2025-02-03T09:00:00.125Z'
+    const updatedAt = '2025-02-04T11:30:00.750Z'
+    const topic = topicService.create({ createdAt, lastActivityAt: updatedAt })
+    const message = messageService.create(topic.id, { role: 'user', data: mainText('Hello'), createdAt, updatedAt })
+
+    expect(message).toMatchObject({ createdAt, updatedAt })
+    expect(topicService.getById(topic.id)).toMatchObject({ createdAt, lastActivityAt: updatedAt })
+    const { items } = messageService.listLiveCreatedInRangeMetadataPage({
+      topicId: topic.id,
+      fromMs: Date.parse(createdAt),
+      toMs: Date.parse(updatedAt),
+      limit: 10
+    })
+    expect(items.map((item) => item.id)).toEqual([message.id])
+  })
+
   it('tracks conversation activity independently from metadata and later assistant rewrites', async () => {
     await dbh.db.insert(topicTable).values({
       id: 'topic-activity',
@@ -1223,6 +1240,19 @@ describe('MessageService', () => {
   })
 
   describe('search', () => {
+    it.each(['Москва', 'москва', 'мо'])('finds Cyrillic text in a topic message for %s', async (q) => {
+      const topicId = 'topic-unicode'
+      const text = 'Москва — столица России.'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(text),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id, snippet: text }])
+    })
+
     it('searches v2 parts text and returns message snippets', async () => {
       await dbh.db.insert(topicTable).values({ id: 'topic-search', activeNodeId: 'm-search-1', orderKey: 's0' })
       await dbh.db.insert(messageTable).values(
@@ -1356,7 +1386,7 @@ describe('MessageService', () => {
             parentId: null,
             topicId: 'topic-search-literal',
             role: 'assistant',
-            data: partsText('Save 50% off today.'),
+            data: partsText('Save 50`%` off today.'),
             status: 'success',
             siblingsGroupId: 0,
             createdAt: 100,

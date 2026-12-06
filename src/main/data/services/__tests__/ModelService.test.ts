@@ -160,6 +160,7 @@ describe('UPDATE_MODEL_FIELD_MAP completeness', () => {
       'maxInputTokens',
       'maxOutputTokens',
       'pricing',
+      'customParameters',
       'isEnabled',
       'isHidden',
       'isDeprecated',

@@ -82,6 +82,34 @@ describe('Echarts', () => {
     expect(instance.hideLoading).toHaveBeenCalled()
   })
 
+  it('orders the legend by hovered category and restores automatic ordering on leave', () => {
+    const listeners = new Map<string, (params: Record<string, unknown>) => void>()
+    instance.on.mockImplementation((event, handler) => listeners.set(event, handler))
+    render(
+      <Echarts
+        ariaLabel="Daily usage"
+        loading={false}
+        loadingColor="#000"
+        loadingLabel={undefined}
+        loadingTextColor="#111"
+        option={{ legend: {}, series: [] }}
+        hoverLegendSeries={[
+          { name: 'A', values: [10, 0] },
+          { name: 'B', values: [5, 3] },
+          { name: 'C', values: [0, 3] }
+        ]}
+      />
+    )
+
+    listeners.get('updateaxispointer')?.({ axesInfo: [{ axisDim: 'x', value: 1 }] })
+    expect(instance.setOption).toHaveBeenLastCalledWith({ legend: { data: ['B', 'C', 'A'] } }, { silent: true })
+    const calls = instance.setOption.mock.calls.length
+    listeners.get('updateaxispointer')?.({ axesInfo: [{ axisDim: 'x', value: 1 }] })
+    expect(instance.setOption).toHaveBeenCalledTimes(calls)
+    listeners.get('updateaxispointer')?.({ axesInfo: [] })
+    expect(instance.setOption).toHaveBeenLastCalledWith({ legend: { data: null } }, { silent: true })
+  })
+
   it('keeps base components when applying a timeline frame', () => {
     const timeline: TimelineComponentOption = { data: ['Jul 27', 'Jul 28'] }
     const option: EChartsCoreOption = {

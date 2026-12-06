@@ -1,4 +1,4 @@
-import { defineTool } from '@earendil-works/pi-coding-agent'
+import { defineTool } from '@earendil-works/pi-durable'
 import { obj, opt, str } from '@earendil-works/pi-schema'
 import { createTestSession, finish, gatewayModel, scriptedModel, textParts } from '@test-helpers/piGateway'
 import { describe, expect, it } from 'vitest'
@@ -8,12 +8,11 @@ describe('client tool validation through the gateway', () => {
     const executed: unknown[] = []
     const tool = defineTool({
       name: 'read_file',
-      label: 'read_file',
       description: 'Read a file',
       parameters: obj({ path: str() }),
-      async execute(_id, args) {
+      async execute(args) {
         executed.push(args)
-        return { content: [{ type: 'text', text: 'file contents' }], details: undefined }
+        return { output: [{ type: 'text', text: 'file contents' }] }
       }
     })
     const { model } = scriptedModel([
@@ -33,13 +32,14 @@ describe('client tool validation through the gateway', () => {
       [...textParts('answer', 'recovered'), finish('stop')]
     ])
     const { upstream, requests } = gatewayModel(model)
-    const { handle, prompt } = await createTestSession({ port: upstream, tools: [tool] })
+    const { archive, prompt } = await createTestSession({ port: upstream, tools: [tool] })
 
     const result = await prompt('Read the file')
+    const archived = await archive()
 
     expect(executed).toEqual([{ path: 'README.md' }])
     expect(requests).toHaveLength(3)
-    expect(handle.pi.archive().messages.flatMap((message) => message.parts)).toContainEqual(
+    expect(archived.messages.flatMap((message) => message.parts)).toContainEqual(
       expect.objectContaining({ type: 'dynamic-tool', toolCallId: 'invalid-call', state: 'output-error' })
     )
     expect(requests[1].messages).toContainEqual(
@@ -50,7 +50,7 @@ describe('client tool validation through the gateway', () => {
             toolCallId: 'invalid-call',
             output: expect.objectContaining({
               value: expect.stringContaining(
-                failure === 'unknown-tool' ? 'Tool missing_tool not found' : 'path: expected string, got object'
+                failure === 'unknown-tool' ? 'Tool missing_tool is not available' : 'expected string, got object'
               )
             })
           })
@@ -58,7 +58,7 @@ describe('client tool validation through the gateway', () => {
       })
     )
     expect(result?.outcome).toBe('completed')
-    expect(handle.pi.archive().messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
+    expect(archived.messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
       { type: 'text', text: 'recovered' }
     ])
   })
@@ -68,26 +68,26 @@ describe('client tool validation through the gateway', () => {
       const executed: unknown[] = []
       const tool = defineTool({
         name: 'optional_tool',
-        label: 'optional_tool',
         description: 'Accepts an optional path',
         parameters: obj({ path: opt(str()) }),
-        async execute(_id, args) {
+        async execute(args) {
           executed.push(args)
-          return { content: [{ type: 'text', text: 'done' }], details: undefined }
+          return { output: [{ type: 'text', text: 'done' }] }
         }
       })
       const { model } = scriptedModel([
         [{ type: 'tool-call', toolCallId: 'call', toolName: 'optional_tool', input }, finish('tool-calls')],
         [...textParts('t', 'complete'), finish('stop')]
       ])
-      const { handle, prompt } = await createTestSession({ port: gatewayModel(model).upstream, tools: [tool] })
+      const { archive, prompt } = await createTestSession({ port: gatewayModel(model).upstream, tools: [tool] })
       const result = await prompt('use the optional tool')
       if (input !== '{}') {
         expect(executed).toEqual([])
         expect(result?.outcome).toBe('failed')
       } else {
+        const archived = await archive()
         expect(executed).toEqual([{}])
-        expect(handle.pi.archive().messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
+        expect(archived.messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
           { type: 'text', text: 'complete' }
         ])
       }
