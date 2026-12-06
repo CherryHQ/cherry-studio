@@ -23,10 +23,10 @@ Status: implemented
 
 文本恢复适用于同一窗口内的重载。关闭窗口会结束该窗口的存储会话。如果会话存储不可用，切换聊天会话仍可使用内存草稿。
 
-如果用户在等待发送接受结果期间返回原会话，重新挂载的输入框仍可能保留已提交文本，并在卸载时将其写回。清理这个活动输入框需要单独的同步契约。
+发送接受结果沿用输入框已有的所有权和草稿修订检查。如果用户在接受结果返回前回到原会话，与提交内容匹配的活动草稿及其恢复副本会被清理；更新的文本或标记修订会保留。发送被拒绝时保留草稿。
 
 ## 验证
 
-- Regression — `src/renderer/components/composer/variants/__tests__/chatDraftCache.test.ts`：重建渲染进程缓存，验证按会话恢复文本、粘贴的网址、已填写的变量值、清空、过期、排除生成的提示词和标记元数据、保留新的标记选择，以及模拟配额不足后回收过期条目。
-- Regression — `src/renderer/components/composer/variants/__tests__/ChatComposer.test.tsx`：在等待发送接受结果期间切换会话，再重建渲染进程缓存，验证成功发送的文本被清理、被拒绝的文本和其他会话草稿保留，并且不会删除新文本。
+- Regression — `src/renderer/components/composer/variants/__tests__/chatDraftCache.test.ts`：重建渲染进程缓存，验证按会话恢复文本、粘贴的网址、已填写的变量值、清空、过期、排除生成的提示词和标记元数据、模拟配额不足后回收过期条目。
+- Regression — `src/renderer/components/composer/variants/__tests__/ChatComposer.test.tsx`：在等待发送接受结果期间切换会话，再重建渲染进程缓存。真实编辑器回归在接受结果返回前回到原会话，随后离开并重新打开，验证成功发送的文本持续为空、被拒绝的文本和其他会话草稿保留。其他用例验证更新的文本和标记修订会保留。
 - Regression — macOS Electron 开发窗口：重载后两条会话分别保留各自的草稿文本，已发送消息的测试数据仍可见，清空其中一条草稿后再次重载仍为空白。

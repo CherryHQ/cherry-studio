@@ -6,7 +6,6 @@ import { getComposerPlainTextPasteOverride } from '../../composerPaste'
 import type { ComposerSerializedToken } from '../../tokens'
 import {
   type ChatComposerDraftCache,
-  clearSubmittedChatDraftCache,
   getChatDraftCacheKey,
   hasChatDraftContent,
   readChatDraftCache,
@@ -222,25 +221,6 @@ describe('chatDraftCache', () => {
     expect(sessionStorage.getItem(expiredKey)).toBeNull()
     expect(sessionStorage.getItem(otherKey)).not.toBeNull()
     expect(readChatDraftCache('valid-topic').text).toBe('Keep this draft')
-  })
-
-  it('preserves a newer token selection even when its submitted text is unchanged', () => {
-    const empty = readChatDraftCache('topic-a')
-    const submitted = { text: 'My reply', tokens: [fileToken] }
-    const updated = {
-      ...empty,
-      ...submitted,
-      tokens: [fileToken, knowledgeToken],
-      files: [file],
-      knowledgeBaseIds: ['base-1']
-    }
-    writeChatDraftCache('topic-a', updated)
-
-    clearSubmittedChatDraftCache('topic-a', submitted)
-
-    expect(readChatDraftCache('topic-a')).toEqual(updated)
-    MockCacheUtils.resetMocks()
-    expect(readChatDraftCache('topic-a').text).toBe('My reply')
   })
 
   it('keeps the live draft and discards the older recovery copy if storage is full', () => {

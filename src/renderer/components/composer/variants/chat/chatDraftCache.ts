@@ -1,11 +1,9 @@
-import { isEqual } from 'es-toolkit/compat'
-
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 import type { CacheChatComposerDraft } from '@shared/data/cache/cacheValueTypes'
 import { isUniqueModelId } from '@shared/data/types/model'
 
-import { type ComposerSerializedDraft, excludeComposerDraftTokens } from '../../tokens'
+import { excludeComposerDraftTokens } from '../../tokens'
 
 const logger = loggerService.withContext('chatDraftCache')
 const DRAFT_CACHE_TTL = 24 * 60 * 60 * 1000
@@ -137,10 +135,4 @@ export function writeChatDraftCache(topicId: string, draft: ChatComposerDraftCac
   } catch {
     logger.warn('Could not save chat draft to window storage')
   }
-}
-
-export function clearSubmittedChatDraftCache(topicId: string, submitted: ComposerSerializedDraft) {
-  const current = readChatDraftCache(topicId)
-  if (current.text !== submitted.text || !isEqual(current.tokens, submitted.tokens)) return
-  writeChatDraftCache(topicId, { ...current, text: '', tokens: [], files: [] })
 }

@@ -1,5 +1,29 @@
 # @cherrystudio/provider-registry
 
+## 0.9.1
+
+### Patch Changes
+
+- [#26376](https://github.com/CherryHQ/cherry-studio/pull/26376) [`57af997`](https://github.com/CherryHQ/cherry-studio/commit/57af9974d28215bab8ebdd12fef0a48afe031f1f) Thanks [@ousugo](https://github.com/ousugo)! - Add MiniMax-M4 to the official MiniMax catalogs with model limits, regional pricing, and five reasoning levels.
+
+- [#24136](https://github.com/CherryHQ/cherry-studio/pull/24136) [`000996b`](https://github.com/CherryHQ/cherry-studio/commit/000996bb282af4684c23aa6b4f5279cf1d8ab3e3) Thanks [@SaladDay](https://github.com/SaladDay)! - Add MiniMax-H3-Image to the MiniMax catalog on the OpenAI image generation and edit endpoints.
+
+- [#26421](https://github.com/CherryHQ/cherry-studio/pull/26421) [`24af639`](https://github.com/CherryHQ/cherry-studio/commit/24af6393955be460954873877a4f14e2d83ba41e) Thanks [@VIOLETee0](https://github.com/VIOLETee0)! - Register GLM-5.4 with always-on low/high/max reasoning controls and its Zhipu/Z.ai effort wire contract so requests never send `thinking.type: "disabled"`.
+
+## 0.9.0
+
+### Minor Changes
+
+- [#25802](https://github.com/CherryHQ/cherry-studio/pull/25802) [`7ce629f`](https://github.com/CherryHQ/cherry-studio/commit/7ce629fac577a57b962aeb546c75414eb604a863) Thanks [@LWWZH](https://github.com/LWWZH)! - Add Command Code as a built-in model provider (OpenAI Chat Completions, Responses and Anthropic Messages via `https://api.commandcode.ai/provider/v1`), with its provider icon.
+
+## 0.8.4
+
+### Patch Changes
+
+- [#25510](https://github.com/CherryHQ/cherry-studio/pull/25510) [`26977f6`](https://github.com/CherryHQ/cherry-studio/commit/26977f616c428205453ef197f04981471cde36e3) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Register missing Alibaba Qwen Image (`qwen-image-max`, `qwen-image-plus`, `qwen-image-2.0`, `qwen-image-2.0-pro`, `qwen-image-2.1-pro`, `qwen-image-2.1-turbo`, `qwen-image-edit-max`, `qwen-image-edit-plus`) and `z-image-turbo` image-generation models in the Alibaba creator catalog and DashScope provider overrides.
+
+- [#25539](https://github.com/CherryHQ/cherry-studio/pull/25539) [`68a0f22`](https://github.com/CherryHQ/cherry-studio/commit/68a0f2285d6a8a0de5b49044894a89417f08e384) Thanks [@DeJeune](https://github.com/DeJeune)! - Recognize reasoning effort controls for SWE-2, Flint, Beam, Fugu, and Namazu models added through custom providers.
+
 ## 0.8.3
 
 ### Patch Changes

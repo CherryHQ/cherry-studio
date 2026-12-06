@@ -23,10 +23,10 @@ If a recovery write exceeds the storage quota, the composer reclaims expired ent
 
 Text recovery applies to a reload of the same window. Closing the window ends its session. If session storage is unavailable, topic switches still use the live in-memory draft.
 
-If the user returns to the original topic before a pending send is accepted, the remounted editor can still hold the submitted text and write it back on unmount. Clearing that live editor requires a separate synchronization contract.
+Send acceptance uses the existing composer ownership and draft-revision checks. Returning to the original topic before acceptance clears the matching live draft and its recovery copy; a newer text or token revision remains intact. Rejected sends retain the draft.
 
 ## Verification
 
-- Regression — `src/renderer/components/composer/variants/__tests__/chatDraftCache.test.ts`: recreates the renderer cache to verify per-topic text recovery, pasted URLs, filled variable values, clearing, expiry, omission of generated prompts and token metadata, preservation of newer token selections, and reclaiming expired entries after a simulated quota failure.
-- Regression — `src/renderer/components/composer/variants/__tests__/ChatComposer.test.tsx`: defers send acceptance across a topic switch, then recreates the renderer cache to verify accepted text is cleared, rejected text and other topics survive, and newer text is preserved.
+- Regression — `src/renderer/components/composer/variants/__tests__/chatDraftCache.test.ts`: recreates the renderer cache to verify per-topic text recovery, pasted URLs, filled variable values, clearing, expiry, omission of generated prompts and token metadata, reclaiming expired entries after a simulated quota failure.
+- Regression — `src/renderer/components/composer/variants/__tests__/ChatComposer.test.tsx`: defers send acceptance across topic switches and recreates the renderer cache. A real editor regression returns to the original topic before acceptance, leaves and reopens it afterward, and verifies that accepted text stays cleared while rejected text and other topics survive. Further cases preserve newer text and token revisions.
 - Regression — macOS Electron development window: two topics retain their own draft text after a reload, the sent-message fixtures remain visible, and clearing one draft survives another reload.

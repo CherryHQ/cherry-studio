@@ -17,7 +17,7 @@ import type * as AgentTools from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BrowserSessionService } from '@main/features/browser'
 import type * as FileUtils from '@main/utils/file'
 
-import { GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL } from '../guardRules'
+import { GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL, SHELL_PLAN_DENIAL } from '../guardRules'
 
 const APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies()
   .filter(({ approval }) => approval !== 'auto')
@@ -1422,6 +1422,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(decisions).not.toContain('deny')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses a POSIX workspace layout.
   it.runIf(process.platform !== 'win32')(
     'does not reinterpret a workspace-relative path against the agent data directory',
     async () => {
@@ -1707,6 +1708,65 @@ describe('buildClaudeCodeSessionSettings', () => {
         expect(mocks.approvalRegister).not.toHaveBeenCalled()
       }
     )
+
+    it('denies non-read-only Bash via both PreToolUse and canUseTool in plan mode while passing read-only exploration', async () => {
+      const settings = await installSettings('plan', 'stream')
+      const preToolUseHooks = settings.hooks?.PreToolUse?.[0]?.hooks ?? []
+
+      const writeHookResults = await Promise.all(
+        preToolUseHooks.map((hook) =>
+          hook(
+            {
+              hook_event_name: 'PreToolUse',
+              tool_name: 'Bash',
+              tool_input: { command: "printf 'x' | tee ./new-file.txt" }
+            } as never,
+            'plan-bash-write',
+            {} as never
+          )
+        )
+      )
+      expect(writeHookResults).toContainEqual({
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: SHELL_PLAN_DENIAL
+        }
+      })
+
+      await expect(
+        settings.canUseTool!(
+          'Bash',
+          { command: "printf 'x' | tee ./new-file.txt" },
+          {
+            signal: new AbortController().signal,
+            toolUseID: 'plan-bash-write',
+            requestId: 'plan-bash-write-req',
+            matchedAskRule: undefined
+          }
+        )
+      ).resolves.toEqual({ behavior: 'deny', message: SHELL_PLAN_DENIAL })
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+
+      const readHookResults = await Promise.all(
+        preToolUseHooks.map((hook) =>
+          hook(
+            {
+              hook_event_name: 'PreToolUse',
+              tool_name: 'Bash',
+              tool_input: { command: 'git status' }
+            } as never,
+            'plan-bash-read',
+            {} as never
+          )
+        )
+      )
+      expect(readHookResults).not.toContainEqual(
+        expect.objectContaining({
+          hookSpecificOutput: expect.objectContaining({ permissionDecision: 'deny' })
+        })
+      )
+    })
   })
 
   // Catches a leading safe command word auto-approving a Bash call the SDK escalated to canUseTool.
