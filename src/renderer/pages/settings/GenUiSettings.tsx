@@ -7,7 +7,6 @@ import type { GenUiInput } from '@cherrystudio/gen-ui-protocol'
 import { HelpTooltip, Switch } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 import { usePreference } from '@data/hooks/usePreference'
-import { genUiLabels } from '@renderer/components/chat/messages/tools/genUi/genUiLabels'
 import {
   SettingGroup,
   SettingRow,
@@ -54,7 +53,6 @@ export function GenUiSettings() {
 /** A short exchange styled like the message list, so the sample UI reads as part of a reply. */
 function ConversationPreview() {
   const { t, i18n } = useTranslation()
-  const labels = useMemo(() => genUiLabels(t), [t])
   const input = useMemo(() => previewInput(t, i18n.language), [t, i18n.language])
 
   return (
@@ -73,7 +71,7 @@ function ConversationPreview() {
         </div>
         <div className="flex flex-col gap-2 pl-9">
           <p>{t('settings.genUi.preview.reply')}</p>
-          <GenUiRenderer input={input} interactive={false} labels={labels} onSend={() => {}} />
+          <GenUiRenderer input={input} interactive={false} onSend={() => {}} />
         </div>
       </div>
     </div>

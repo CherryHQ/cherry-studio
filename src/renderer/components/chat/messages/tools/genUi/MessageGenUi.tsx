@@ -1,5 +1,4 @@
 import { useCallback, useDeferredValue, useMemo, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import { Skeleton } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
@@ -8,7 +7,6 @@ import { loggerService } from '@logger'
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 
 import { useOptionalMessageListActions, useOptionalMessageListGenerating } from '../../MessageListProvider'
-import { genUiLabels } from './genUiLabels'
 import { readGenUiInput } from './genUiToolParts'
 
 const logger = loggerService.withContext('MessageGenUi')
@@ -19,8 +17,6 @@ interface Props {
 
 /** A `render_ui` call drawn as part of the reply. */
 export function MessageGenUi({ toolResponse }: Props) {
-  const { t } = useTranslation()
-  const labels = useMemo(() => genUiLabels(t), [t])
   const deferredResponse = useDeferredValue(toolResponse)
   const input = useMemo(() => readGenUiInput(deferredResponse), [deferredResponse])
   const streaming = toolResponse.status === 'pending' || toolResponse.status === 'streaming'
@@ -48,7 +44,6 @@ export function MessageGenUi({ toolResponse }: Props) {
       className="my-2"
       input={input}
       interactive={toolResponse.status === 'done' && !generating && !sending && sendMessage !== undefined}
-      labels={labels}
       onSend={onSend}
       initialValues={initialValues}
       onValuesChange={saveDraft}
