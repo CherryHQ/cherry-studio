@@ -82,6 +82,17 @@ describe('filesystem MCP preset root', () => {
   })
 })
 
+describe('filesystem MCP read size limit', () => {
+  it('rejects a file above the read limit even when only the first lines are requested', async () => {
+    const workspace = await createTempDir('read-size-limit-')
+    const hugeFile = path.join(workspace, 'huge.log')
+    await fs.writeFile(hugeFile, 'first line\n')
+    await fs.truncate(hugeFile, types.MAX_READ_FILE_BYTES + 1)
+
+    await expect(readTool({ file_path: 'huge.log', limit: 1 }, workspace)).rejects.toThrow(/read limit/)
+  })
+})
+
 describe('filesystem MCP security', () => {
   it('prefers WORKSPACE_ROOT and falls back to args for filesystem root', () => {
     expect(resolveFilesystemBaseDir(['C:/args-root'], {})).toBe('C:/args-root')
@@ -250,6 +261,7 @@ describe('filesystem MCP security', () => {
       await expect(fs.readFile(outsideFile, 'utf-8')).resolves.toBe('original')
     })
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates dangling file symlinks without special permissions.
     it.skipIf(process.platform === 'win32')('write rejects a dangling symlink pointing outside the root', async () => {
       const workspaceRoot = await createTempDir('write-dangling-root-')
       const outsideRoot = await createTempDir('write-dangling-outside-')
@@ -285,6 +297,7 @@ describe('filesystem MCP security', () => {
       await expect(fs.stat(outsideDir)).rejects.toMatchObject({ code: 'ENOENT' })
     })
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates dangling file symlinks without special permissions.
     it.skipIf(process.platform === 'win32')(
       'edit rejects creating a file through a dangling symlink pointing outside the root',
       async () => {

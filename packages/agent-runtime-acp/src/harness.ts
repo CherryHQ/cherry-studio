@@ -1,4 +1,5 @@
 import type {
+  AvailableCommand,
   ClientConnection,
   InitializeResponse,
   NewSessionResponse,
@@ -7,7 +8,7 @@ import type {
   SessionUpdate
 } from '@agentclientprotocol/sdk'
 
-import type { RuntimeAccountResult, SubscriptionUsageResult } from '@cherrystudio/agent-runtime'
+import type { RuntimeAccountResult, RuntimeCommand, SubscriptionUsageResult } from '@cherrystudio/agent-runtime'
 import type {
   CompactThread,
   OperationResult,
@@ -49,6 +50,9 @@ export type AcpNativeTurn =
   | { state: 'finished'; sessionId: string; id: string; error?: string; cancelled?: true; usage?: AcpTurnUsage }
 
 export interface AcpHarnessSession {
+  describeCommand?(
+    command: AvailableCommand
+  ): Partial<Pick<RuntimeCommand, 'skill' | 'aliases' | 'description' | 'argsAsMessage'>> | undefined
   readonly steer?: ThreadInput<AcpInputDraft>['steer']
   readonly compact?: CompactThread
   observeUpdate?(update: SessionUpdate): void
@@ -61,11 +65,13 @@ export interface AcpHarnessSession {
   inspectContextUsage?(): Promise<OperationResult<ThreadContextUsage>>
   contextAfterPrompt?(response: PromptResponse, revision: string): ThreadContextUsage | undefined
   consumeAssistantText?(text: string): boolean
+  close?(): void
 }
 
 export interface AcpHarnessAdapter {
   readonly preferredRestore?: 'load'
   readonly hostMutations?: 'disabled'
+  isMissingSessionError?(error: { readonly code?: unknown; readonly message: string }, sessionId: string): boolean
   permissionQuestion?(request: AcpPermissionRequest): AcpPermissionQuestion | undefined
   describePermissionOption?(option: AcpPermissionOption): AcpPermissionOptionDetails
   registerRequests?(
@@ -79,7 +85,7 @@ export interface AcpHarnessAdapter {
     onNotification<T>(method: string, schema: { parse(params: unknown): T }, handle: (params: T) => void): void
     nativeTurn(event: AcpNativeTurn): void
   }): (sessionId: string) => {
-    readonly metadata: NonNullable<PromptRequest['_meta']>
+    readonly metadata?: NonNullable<PromptRequest['_meta']>
     read(response: PromptResponse): AcpTurnUsage | undefined
     release(): void
   }

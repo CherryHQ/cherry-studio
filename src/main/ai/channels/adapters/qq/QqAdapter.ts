@@ -3,7 +3,12 @@ import { fileTypeFromBuffer } from 'file-type'
 import WebSocket from 'ws'
 
 import { t } from '@main/i18n'
-import { type FileAttachment, type ImageAttachment, MAX_FILE_SIZE_BYTES } from '@main/utils/downloadAsBase64'
+import {
+  type FileAttachment,
+  type ImageAttachment,
+  MAX_FILE_SIZE_BYTES,
+  readResponseBytes
+} from '@main/utils/downloadAsBase64'
 import { sanitizeRemoteUrl } from '@main/utils/remoteUrlSafety'
 
 import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
@@ -510,13 +515,17 @@ class QqAdapter extends ChannelAdapter {
       return
     }
 
-    const { images, files } = await this.downloadAttachments(msg.attachments)
-    if (!text && !images && !files) {
-      if (msg.attachments?.length) {
-        await this.sendMessage(chatId, t('common.channel_message_dropped'), { replyToMessageId: msg.id })
+    const { images, files, hasDroppedAttachments } = await this.downloadAttachments(msg.attachments)
+    const hasContent = !!(text || images || files)
+    if (hasDroppedAttachments) {
+      const notice = hasContent ? t('common.channel_attachment_dropped') : t('common.channel_message_dropped')
+      try {
+        await this.sendMessage(chatId, notice, { replyToMessageId: msg.id })
+      } catch (error) {
+        this.log.warn('Failed to send QQ attachment notice', { chatId, messageId: msg.id, error: String(error) })
       }
-      return
     }
+    if (!hasContent) return
 
     this.emit('message', {
       chatId,
@@ -545,7 +554,7 @@ class QqAdapter extends ChannelAdapter {
    */
   private async downloadAttachments(
     attachments?: QqAttachment[]
-  ): Promise<{ images?: ImageAttachment[]; files?: FileAttachment[] }> {
+  ): Promise<{ images?: ImageAttachment[]; files?: FileAttachment[]; hasDroppedAttachments?: boolean }> {
     if (!attachments || attachments.length === 0) return {}
 
     const images: ImageAttachment[] = []
@@ -564,19 +573,13 @@ class QqAdapter extends ChannelAdapter {
             const response = await net.fetch(safeUrl, {
               headers: { Authorization: `QQBot ${token}`, 'X-Union-Appid': this.appId }
             })
-            if (!response.ok) {
-              // Retry without auth header (some CDN URLs are public)
-              const retry = await net.fetch(safeUrl)
-              if (!retry.ok) return
-              const buffer = Buffer.from(await retry.arrayBuffer())
-              // `att.size` is attacker-supplied metadata; cap on the real downloaded bytes.
-              if (buffer.length > MAX_FILE_SIZE_BYTES) return
-              await this.pushAttachment(att, buffer, images, files)
-            } else {
-              const buffer = Buffer.from(await response.arrayBuffer())
-              if (buffer.length > MAX_FILE_SIZE_BYTES) return
-              await this.pushAttachment(att, buffer, images, files)
-            }
+            // Retry without auth header (some CDN URLs are public)
+            const download = response.ok ? response : await net.fetch(safeUrl)
+            if (!download.ok) return
+            // `att.size` is attacker-supplied metadata; cap on the real downloaded bytes.
+            const buffer = await readResponseBytes(download, MAX_FILE_SIZE_BYTES)
+            if (!buffer) return
+            await this.pushAttachment(att, buffer, images, files)
           } catch {
             this.log.warn('Failed to download QQ attachment', { filename: att.filename, url: att.url })
           }
@@ -585,7 +588,8 @@ class QqAdapter extends ChannelAdapter {
 
     return {
       ...(images.length > 0 ? { images } : {}),
-      ...(files.length > 0 ? { files } : {})
+      ...(files.length > 0 ? { files } : {}),
+      hasDroppedAttachments: images.length + files.length < attachments.length
     }
   }
 

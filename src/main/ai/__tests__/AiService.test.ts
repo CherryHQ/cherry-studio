@@ -1755,6 +1755,58 @@ describe('AiService', () => {
     })
   })
 
+  it.each([
+    ['dedicated base URL', 'https://embedding.fixture.invalid/v1'],
+    ['shared base URL', undefined]
+  ] as const)('uses the declared embeddings route when Responses is listed first (%s)', async (_, embeddingBaseUrl) => {
+    const sharedBaseUrl = 'https://chat.fixture.invalid/v1'
+    const expectedUrl = `${embeddingBaseUrl ?? sharedBaseUrl}/embeddings`
+    const provider = makeProvider({
+      id: 'fixture',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: sharedBaseUrl },
+        ...(embeddingBaseUrl && { [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]: { baseUrl: embeddingBaseUrl } })
+      }
+    })
+    const model = makeModel({
+      id: 'fixture::dual-mode-model',
+      providerId: provider.id,
+      apiModelId: 'dual-mode-model',
+      capabilities: [MODEL_CAPABILITY.EMBEDDING],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+    })
+    mockModelGetByKey.mockReturnValue(model)
+    mockProviderGetByProviderId.mockReturnValue(provider)
+    const { customFetch } = await import('../utils/customFetch')
+    vi.mocked(customFetch).mockImplementationOnce(async (input) =>
+      String(input) === expectedUrl
+        ? Response.json({ data: [{ embedding: [0.2, 0.3] }], usage: { prompt_tokens: 3 } })
+        : Response.json({ error: { message: 'Route not found' } }, { status: 404 })
+    )
+    mockEmbedMany.mockImplementationOnce(
+      async (
+        providerId: string,
+        settings: Parameters<typeof createOpenAICompatible>[0],
+        { model, values }: { model: string; values: string[] }
+      ) => {
+        expect(providerId).toBe('openai-compatible')
+        return createOpenAICompatible(settings).embeddingModel(model).doEmbed({ values })
+      }
+    )
+
+    await mockApplicationGet.withImplementation(
+      (name: string) => (name === 'PreferenceService' ? defaultServiceInstances.PreferenceService : undefined),
+      async () => {
+        const result = await createService().embedMany({ uniqueModelId: model.id, values: ['knowledge query'] })
+        expect(result.embeddings).toEqual([[0.2, 0.3]])
+      }
+    )
+    const [url, request] = vi.mocked(customFetch).mock.lastCall!
+    expect(String(url)).toBe(expectedUrl)
+    expect(JSON.parse(request?.body as string)).toMatchObject({ model: 'dual-mode-model', input: ['knowledge query'] })
+  })
+
   // `embedMany`'s usage-record write had zero coverage before this: neither the payload
   // shape (modality/token count) nor the failure-must-not-disrupt-the-request
   // contract was tested.

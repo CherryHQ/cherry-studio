@@ -93,7 +93,7 @@ export function buildCartesianOption({
   const tooltip = toOptionObject(option.tooltip)
   const legend = option.legend
   const hasDataZoom = visibleCategoryCount !== undefined && categories.length > visibleCategoryCount
-  const zoomStart = hasDataZoom ? Math.max(0, 100 - (visibleCategoryCount / categories.length) * 100) : 0
+  const endValue = categories.length - 1
 
   return {
     ...option,
@@ -139,14 +139,14 @@ export function buildCartesianOption({
           {
             type: 'inside',
             ...(horizontal ? { yAxisIndex: [0] } : { xAxisIndex: [0] }),
-            start: zoomStart,
-            end: 100
+            startValue: categories.length - visibleCategoryCount,
+            endValue
           },
           {
             type: 'slider',
             ...(horizontal ? { yAxisIndex: [0] } : { xAxisIndex: [0] }),
-            start: zoomStart,
-            end: 100,
+            startValue: categories.length - visibleCategoryCount,
+            endValue,
             bottom: legend ? 40 : 0,
             height: 18,
             borderColor: theme.border,

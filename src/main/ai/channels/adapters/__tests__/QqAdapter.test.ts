@@ -21,12 +21,7 @@ vi.mock('ws', () => {
 import { createQqAdapter } from '../qq/QqAdapter'
 
 function mockBinaryResponse(buf: Buffer, contentType = 'image/png'): Response {
-  return {
-    ok: true,
-    status: 200,
-    headers: new Headers({ 'content-type': contentType }),
-    arrayBuffer: () => Promise.resolve(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
-  } as unknown as Response
+  return new Response(new Uint8Array(buf), { status: 200, headers: { 'content-type': contentType } })
 }
 
 function mockOkJson(): Response {
@@ -105,7 +100,7 @@ describe('QqAdapter.downloadAttachments', () => {
       { url: 'http://169.254.169.254/latest/meta-data/', content_type: 'image/png', filename: 'meta' }
     ])
 
-    expect(result).toEqual({})
+    expect(result).toEqual({ hasDroppedAttachments: true })
     expect(mockNetFetch).not.toHaveBeenCalled()
   })
 
@@ -147,6 +142,133 @@ describe('QqAdapter.downloadAttachments', () => {
 
     expect(result.files).toBeUndefined()
     expect(result.images).toEqual([expect.objectContaining({ media_type: 'image/png' })])
+  })
+})
+
+describe('QqAdapter discarded attachment notices', () => {
+  beforeEach(() => mockNetFetch.mockReset())
+  afterEach(() => vi.restoreAllMocks())
+
+  const failedAttachment = { url: 'https://gchat.qpic.cn/failed.png', filename: 'failed.png' }
+  const imageAttachment = { url: 'https://gchat.qpic.cn/ok.png', filename: 'ok.png' }
+  const fileAttachment = { url: 'https://gchat.qpic.cn/ok.txt', filename: 'ok.txt', content_type: 'text/plain' }
+  const attachmentNotice = '⚠️ Some attachments could not be delivered. Please send them again.'
+
+  it.each([
+    { name: 'text with a failed attachment', text: 'keep this text', attachments: [failedAttachment] },
+    { name: 'image with a failed attachment', text: '', attachments: [imageAttachment, failedAttachment] },
+    { name: 'file with a failed attachment', text: '', attachments: [fileAttachment, failedAttachment] },
+    { name: 'several failed attachments', text: 'keep this text', attachments: [failedAttachment, failedAttachment] },
+    {
+      name: 'oversized attachment',
+      text: 'keep this text',
+      attachments: [{ ...failedAttachment, size: 100 * 1024 * 1024 + 1 }]
+    },
+    {
+      name: 'unsafe attachment URL',
+      text: 'keep this text',
+      attachments: [{ ...failedAttachment, url: 'http://169.254.169.254/latest/meta-data/' }]
+    }
+  ])(
+    'warns once and delivers usable content for $name, including duplicate group events',
+    async ({ text, attachments }) => {
+      const adapter = createQqAdapter({
+        channelId: 'ch-qq-1',
+        channelType: 'qq',
+        agentId: 'agent-1',
+        channelConfig: { app_id: 'app', client_secret: 'sec', allowed_chat_ids: [], mention_only: false }
+      }) as any
+      vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+      const incoming: unknown[] = []
+      adapter.on('message', (event: unknown) => incoming.push(event))
+      const posts: unknown[] = []
+      const failedRequests: Array<RequestInit | undefined> = []
+      mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+        if (url === 'https://api.sgroup.qq.com/v2/groups/g1/messages') {
+          posts.push(JSON.parse(String(init?.body)))
+          return Promise.resolve(mockOkJson())
+        }
+        if (url === imageAttachment.url) return Promise.resolve(mockBinaryResponse(PNG_BYTES))
+        if (url === fileAttachment.url)
+          return Promise.resolve(mockBinaryResponse(Buffer.from('file contents'), 'text/plain'))
+        failedRequests.push(init)
+        return Promise.resolve(new Response(null, { status: 403 }))
+      })
+      const msg = { ...groupMessage('mixed-1', 'g1', text), attachments }
+
+      await Promise.all([
+        adapter.handleDispatch('GROUP_AT_MESSAGE_CREATE', msg),
+        adapter.handleDispatch('GROUP_MESSAGE_CREATE', msg)
+      ])
+
+      expect(posts).toEqual([
+        expect.objectContaining({ msg_id: 'mixed-1', msg_seq: 1, markdown: { content: attachmentNotice } })
+      ])
+      expect(incoming).toEqual([
+        {
+          chatId: 'group:g1',
+          userId: 'm1',
+          userName: 'u',
+          text,
+          messageId: 'mixed-1',
+          images: attachments.includes(imageAttachment)
+            ? [{ data: PNG_BYTES.toString('base64'), media_type: 'image/png' }]
+            : undefined,
+          files: attachments.includes(fileAttachment)
+            ? [{ filename: 'ok.txt', data: 'ZmlsZSBjb250ZW50cw==', media_type: 'text/plain', size: 13 }]
+            : undefined
+        }
+      ])
+      if (attachments.includes(failedAttachment)) {
+        expect(failedRequests).toHaveLength(attachments.filter((att) => att === failedAttachment).length * 2)
+        expect(failedRequests.filter((init) => init?.headers)).toHaveLength(failedRequests.length / 2)
+      } else {
+        expect(failedRequests).toEqual([])
+      }
+    }
+  )
+
+  it('delivers text once even if sending the attachment notice fails', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    const incoming: unknown[] = []
+    adapter.on('message', (event: unknown) => incoming.push(event))
+    mockNetFetch.mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return Promise.reject(new Error('notice unavailable'))
+      return Promise.resolve(new Response(null, { status: 403 }))
+    })
+    const msg = { ...groupMessage('mixed-2', 'g1', 'keep this text'), attachments: [failedAttachment] }
+
+    await adapter.handleDispatch('GROUP_AT_MESSAGE_CREATE', msg)
+    await adapter.handleDispatch('GROUP_AT_MESSAGE_CREATE', msg)
+
+    expect(incoming).toEqual([expect.objectContaining({ text: 'keep this text', messageId: 'mixed-2' })])
+    expect(mockNetFetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+  })
+
+  it('delivers an attachment recovered by the existing unauthenticated retry without warning', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    const incoming: unknown[] = []
+    adapter.on('message', (event: unknown) => incoming.push(event))
+    mockNetFetch
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(mockBinaryResponse(PNG_BYTES))
+
+    await adapter.handleDispatch('GROUP_AT_MESSAGE_CREATE', {
+      ...groupMessage('recovered', 'g1', ''),
+      attachments: [imageAttachment]
+    })
+
+    expect(incoming).toEqual([
+      expect.objectContaining({
+        images: [{ data: PNG_BYTES.toString('base64'), media_type: 'image/png' }]
+      })
+    ])
+    expect(mockNetFetch.mock.calls).toEqual([
+      [imageAttachment.url, { headers: { Authorization: 'QQBot tok', 'X-Union-Appid': 'app' } }],
+      [imageAttachment.url]
+    ])
   })
 })
 

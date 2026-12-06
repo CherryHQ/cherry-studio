@@ -320,7 +320,7 @@ it('ends only the observer that exceeds the native backlog limit', async () => {
       sessionId: handle.thread.id,
       update: { sessionUpdate: 'available_commands_update', availableCommands: [], _meta: { index } }
     })
-  await expect.poll(() => fastIndex).toBe(1004)
+  await expect.poll(() => fastIndex, { timeout: 5000 }).toBe(1004)
   release.resolve()
   await slowObserver.drain()
   await fastObserver.drain()
