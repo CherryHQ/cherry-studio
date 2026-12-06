@@ -89,7 +89,11 @@ vi.mock('@renderer/components/composer/variants/shared/ComposerControlScaffoldin
   COMPOSER_SEND_ACCESSORY_BUTTON_CLASS: ''
 }))
 vi.mock('@cherrystudio/ui', () => ({
-  Button: ({ children, ...props }: any) => <button {...props}>{children}</button>,
+  Button: ({ children, ...props }: any) => (
+    <button type="button" {...props}>
+      {children}
+    </button>
+  ),
   Tooltip: ({ children, content }: any) => <span data-tooltip={content}>{children}</span>,
   Popover: ({ children }: any) => <div>{children}</div>,
   PopoverAnchor: ({ children }: any) => children,

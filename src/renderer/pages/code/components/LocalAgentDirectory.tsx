@@ -334,7 +334,7 @@ export function LocalAgentDirectory({
     <div data-ui="code.view" className="flex h-full min-h-0 w-full">
       <aside
         data-ui="code.navigation"
-        className="flex h-full w-[248px] shrink-0 basis-[248px] flex-col border-r-[0.5px] border-border">
+        className="flex h-full w-(--settings-width) min-w-(--settings-width) shrink-0 flex-col border-r-[0.5px] border-border">
         <div className="px-2.5 pt-2.5">
           <InputGroup className="h-8 rounded-[10px] bg-background shadow-none">
             <InputGroupAddon className="pl-2.5">
@@ -497,7 +497,7 @@ export function LocalAgentDirectory({
                           variant="ghost"
                           size="icon-sm"
                           data-dragging={dragging ? 'true' : undefined}
-                          className="absolute top-0 left-[3px] h-8 w-2.5 cursor-grab rounded-none p-0 opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 group-focus-within/row:opacity-100 hover:bg-transparent focus-visible:bg-muted focus-visible:opacity-100 focus-visible:ring-0 data-[dragging=true]:opacity-100"
+                          className="absolute top-0 left-[3px] h-8 w-2.5 cursor-grab rounded-none p-0 opacity-0 transition-opacity duration-150 group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-transparent focus-visible:bg-muted focus-visible:opacity-100 focus-visible:ring-0 data-[dragging=true]:opacity-100"
                           aria-label={t('local_agents.drag.handle', { name: e.name })}>
                           <GripVertical className="lucide-custom size-4 w-2.5 text-muted-foreground" />
                         </Button>
@@ -507,7 +507,7 @@ export function LocalAgentDirectory({
                           {enabled && !unavailable && !menuOpen && (
                             <span
                               aria-hidden
-                              className="pointer-events-none absolute top-1/2 right-1.5 size-1.5 -translate-y-1/2 rounded-full bg-success transition-opacity group-hover/row:opacity-0 group-focus-within/row:opacity-0"
+                              className="pointer-events-none absolute top-1/2 right-1.5 size-1.5 -translate-y-1/2 rounded-full bg-success transition-opacity group-focus-within/row:opacity-0 group-hover/row:opacity-0"
                             />
                           )}
                           <CommandPopupMenu
@@ -518,14 +518,14 @@ export function LocalAgentDirectory({
                               setOpenMenuId((current) => (open ? e.id : current === e.id ? undefined : current))
                             }
                             align="end"
-                            contentClassName="w-fit min-w-32 rounded-xl p-1.5">
+                            contentClassName="w-fit min-w-32">
                             <Button
                               variant="ghost"
                               size="icon-sm"
                               aria-label={`${e.name} · ${t('common.more')}`}
                               aria-haspopup="menu"
                               aria-expanded={menuOpen}
-                              className="size-5 rounded-md p-0 text-muted-foreground opacity-0 transition-[color,opacity,background-color] group-hover/row:opacity-100 group-focus-within/row:opacity-100 hover:bg-accent/40 hover:text-foreground focus-visible:bg-accent/40 focus-visible:text-foreground focus-visible:opacity-100 focus-visible:ring-0 aria-expanded:opacity-100">
+                              className="size-5 rounded-md p-0 text-muted-foreground opacity-0 transition-[color,opacity,background-color] group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-accent/40 hover:text-foreground focus-visible:bg-accent/40 focus-visible:text-foreground focus-visible:opacity-100 focus-visible:ring-0 aria-expanded:opacity-100">
                               <MoreVertical className="size-3.5" />
                             </Button>
                           </CommandPopupMenu>
@@ -902,7 +902,7 @@ export function LocalAgentDetails({
             <div className="space-y-3">
               <p>{t('local_agents.uninstall_confirm')}</p>
               {components.map(({ executable, path }) => (
-                <p key={executable} className="break-all text-xs text-muted-foreground">
+                <p key={executable} className="text-xs break-all text-muted-foreground">
                   <span className="font-medium">{executable}</span> · {path}
                 </p>
               ))}
@@ -1058,8 +1058,7 @@ export function LocalAgentDetails({
   const feedbackMessage = result.message
   const classifiedError = feedbackMessage ? classifyLocalAgentError(feedbackMessage) : undefined
   const executablePath = initial.executableOverride ?? detectedPath ?? preset?.executable ?? ''
-  const pathCharacters = Array.from(executablePath)
-  const pathMiddle = Math.ceil(pathCharacters.length / 2)
+  const splitIndex = Math.max(0, executablePath.lastIndexOf('/'), executablePath.lastIndexOf('\\'))
   const needsAuthentication = !result.ok && classifiedError?.kind === 'authentication'
   const installRetry = result.installRetry
   const feedback = feedbackMessage && (
@@ -1074,7 +1073,7 @@ export function LocalAgentDetails({
             : 'border-error-border bg-error-subtle text-error-subtle-foreground'
       )}>
       {result.ok ? <CheckCircle2 className="size-4 shrink-0" /> : <CircleAlert className="size-4 shrink-0" />}
-      <p className="min-w-0 whitespace-pre-wrap break-words">
+      <p className="min-w-0 break-words whitespace-pre-wrap">
         {result.modelRefreshFailed && !needsAuthentication && (
           <span className="block">{t('settings.models.manage.sync_pull_failed')}</span>
         )}
@@ -1216,10 +1215,10 @@ export function LocalAgentDetails({
                         className="h-full min-w-0 flex-1 justify-start rounded-lg px-2.5 text-left font-normal hover:bg-transparent">
                         <span dir="ltr" className="flex min-w-0 font-mono text-xs text-foreground">
                           <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">
-                            {pathCharacters.slice(0, pathMiddle).join('')}
+                            {executablePath.slice(0, splitIndex)}
                           </span>
-                          <span dir="rtl" className="min-w-0 overflow-hidden whitespace-pre">
-                            <bdi dir="ltr">{pathCharacters.slice(pathMiddle).join('')}</bdi>
+                          <span className="shrink-0 max-w-full overflow-hidden text-ellipsis whitespace-pre">
+                            {executablePath.slice(splitIndex)}
                           </span>
                         </span>
                       </Button>
@@ -1229,7 +1228,7 @@ export function LocalAgentDetails({
                     <span
                       role="status"
                       aria-live="polite"
-                      className="flex items-center gap-1 whitespace-nowrap text-xs">
+                      className="flex items-center gap-1 text-xs whitespace-nowrap">
                       {connection ? (
                         <span
                           className={cn(

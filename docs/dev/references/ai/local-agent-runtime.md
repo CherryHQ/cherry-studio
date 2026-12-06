@@ -6,6 +6,8 @@ sources:
   - src/shared/data/presets/localAgents.ts
   - src/shared/ai/localAgentModel.ts
   - src/shared/ai/agentPermissionMode.ts
+  - src/shared/ai/agentSessionRuntimeControls.ts
+  - src/shared/ai/promptSuggestion.ts
   - src/shared/ai/agentSessionCost.ts
   - src/shared/ai/executionIdentity.ts
   - src/main/ai/runtime/LocalRuntimeDriver.ts
@@ -28,6 +30,7 @@ sources:
   - packages/agent-runtime-grok-acp/src
   - packages/agent-runtime-junie-acp/src
   - packages/agent-runtime-kiro-acp/src
+  - packages/agent-runtime-qwen-acp/src
   - packages/agent-runtime-vibe-acp/src
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/data/services/AgentProviderService.ts
@@ -84,12 +87,15 @@ are preserved.
 - The local settings and login commands encrypt credential environment values
   before writing them. Agent DataApi reads expose ordinary overrides. Saving a
   model or other binding policy uses the existing Agent DataApi.
-- A session context keeps the provider through its backend. A new context uses
-  the current Agent binding. Changing the launch target creates a new provider.
-  Signing in updates the existing provider. Resuming an existing context uses the
-  current credentials of its original provider. If the adapter confirms that the
-  native thread cannot be restored, the next message continues in a replacement
-  thread with reference history from the selected Cherry conversation branch.
+- A session context records its provider directly in `agent_session_context.local_provider_id`.
+  A new context uses the current Agent binding. Changing the launch target creates a new
+  provider, and switching a Session's provider binding or Agent runtime opens a fresh context
+  on the next turn with reference-history handoff (`handoff_cutoff_message_id`) from the
+  selected branch, superseding the prior context once confirmed. Signing in updates the
+  existing provider. Resuming an unchanged active context uses the current credentials of
+  its provider. If the adapter confirms that the native thread cannot be restored, the next
+  message continues in a replacement thread with reference history from the selected Cherry
+  conversation branch.
 - `AgentSessionRuntimeService` owns scheduling, approvals, persistence and disposal.
   Session opening, connection checks and model discovery use the same adapter
   table in `LocalRuntimeDriver`. The table loads the ACP, Cursor, Claude Code or
@@ -331,6 +337,11 @@ the running service in a separate action. External services are open-only.
   session for ACP, released when the process exits. Only an explicitly chosen
   agent preset is written to `settings.yaml`. A gateway model needs the default
   ACP profile. Direct provider selections still write the DSH home.
+- The ACP overlay includes the available gateway model catalog so an existing
+  session can resolve its previous model during resume. Selecting a model
+  already advertised by the connected process applies it through ACP between
+  turns, alongside the session credential's model authorization. A model
+  outside that catalog requires a fresh launch.
 
 ## Installation and connection
 
@@ -498,8 +509,13 @@ on a model reported by its legacy catalog. A reconnect validates saved effort
 against the live control and model before applying it.
 
 Full Access requires confirmation. Shift+Tab toggles the advertised Plan or
-read-only mode and exits to a safe working mode. Prompt suggestions stay disabled
-while the Agent configuration or the live session requires Plan mode.
+read-only mode and exits to a safe working mode. Each local preset also declares
+its `promptSuggestion` capability (`sdk` for Claude Code, `acp` for Grok Build and
+Qwen Code, `unavailable` for other presets and custom ACP executables, and `retired`
+for retired presets), and active sessions publish the effective declaration in runtime
+controls.
+Prompt suggestions stay disabled when the declaration is `unavailable` or `retired`,
+or while the Agent configuration or the live session requires Plan mode.
 
 ### Approval and content
 

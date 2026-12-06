@@ -137,7 +137,7 @@ export default function Sidebar({
       avatar: avatar || undefined,
       indicator:
         notificationCenter?.hasUnread || showSubscribeDot ? (
-          <span className="pointer-events-none absolute right-0.5 top-0.5 size-1.5 rounded-full bg-destructive">
+          <span className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-destructive">
             <span id={unreadDescriptionId} className="sr-only" aria-hidden="true">
               {[
                 notificationCenter?.hasUnread && t('notification.center.unread'),
@@ -260,7 +260,7 @@ export default function Sidebar({
           ]
         }
       }),
-    [activateShortcut, navigation, registry, remove, resolutions, shortcuts, t]
+    [activateShortcut, navigation, registry, remove, resolutions, t]
   )
   const [entries, setOptimisticEntryOrder] = useOptimistic(resolvedEntries, applyEntryOrder)
 

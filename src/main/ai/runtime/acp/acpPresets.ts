@@ -74,7 +74,7 @@ import { piAcpAdapter, piModelProfile, preparePiAcpLaunch } from '@cherrystudio/
 import { poolsidePreset } from '@cherrystudio/agent-runtime-poolside-acp'
 import { readQoderSkills, readQoderSubscriptionUsage } from '@cherrystudio/agent-runtime-qoder-acp'
 import { qoderCli, qoderGlobalCli } from '@cherrystudio/agent-runtime-qoder-acp/cli'
-import { qwenPreset } from '@cherrystudio/agent-runtime-qwen-acp'
+import { createQwenAcpAdapter, qwenPreset } from '@cherrystudio/agent-runtime-qwen-acp'
 import { snowPreset } from '@cherrystudio/agent-runtime-snow-acp'
 import { readVibeAccount, vibeAcpAdapter, vibeModelProfile } from '@cherrystudio/agent-runtime-vibe-acp'
 import { zcodePreset } from '@cherrystudio/agent-runtime-zcode-acp'
@@ -91,7 +91,7 @@ import {
   type LocalAgentSelection
 } from '@shared/ai/localAgent'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
-import { CodeCli } from '@shared/types/codeCli'
+import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { readAntigravityCheckpoint } from './antigravityCheckpoint'
@@ -104,6 +104,14 @@ export type RequestDecision = <T>(
   signal: AbortSignal,
   settle: (decision: DispatchDecision) => { reply: T; output: unknown }
 ) => Promise<T>
+
+export interface AcpChatGateway {
+  dispose(): Promise<void>
+  modelSwitch?: {
+    contextWindow?: number
+    pending(): { id: string; contextWindow?: number; authorize(): boolean } | undefined
+  }
+}
 
 type DesktopAcpPreset = {
   account?:
@@ -149,10 +157,10 @@ type DesktopAcpPreset = {
     sessionId: string,
     permissionMode?: AgentPermissionMode
   ): Promise<{
-    gateway?: { dispose(): Promise<void> }
+    gateway?: AcpChatGateway
     mode: LocalAgentSelection & { application: 'reconnect' }
   }>
-  chatConfigSignature?(config: LocalAgentConfiguration): string | undefined
+  chatConfigSignature?(config: LocalAgentConfiguration, liveGatewayModel?: boolean): string | undefined
 } & CliModelBinding
 
 const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAcpPreset>([
@@ -319,12 +327,19 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
             application.get('DeepSeekHarnessService').prepareAgent(defaultProfile ? sessionId : undefined)
         )
       },
-      chatConfigSignature: () =>
-        JSON.stringify(
-          application.getExisting?.('PreferenceService')?.get?.('feature.code_cli.configs')?.[
-            CodeCli.DEEPSEEK_HARNESS
-          ] ?? null
-        )
+      chatConfigSignature: (_config, liveGatewayModel) => {
+        const state = application.getExisting?.('PreferenceService')?.get?.('feature.code_cli.configs')?.[
+          CodeCli.DEEPSEEK_HARNESS
+        ]
+        const gateway = state?.providers?.[CLI_API_GATEWAY_PROVIDER_ID]
+        if (!liveGatewayModel || state?.current !== CLI_API_GATEWAY_PROVIDER_ID || !gateway?.modelId) {
+          return JSON.stringify(state ?? null)
+        }
+        return JSON.stringify({
+          ...state,
+          providers: { ...state.providers, [CLI_API_GATEWAY_PROVIDER_ID]: { ...gateway, modelId: null } }
+        })
+      }
     }
   ],
   [clinePreset.id, clinePreset],
@@ -343,7 +358,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       }
     }
   ],
-  [qwenPreset.id, qwenPreset],
+  [qwenPreset.id, { ...qwenPreset, protocol: () => createQwenAcpAdapter() }],
   [hermesPreset.id, hermesPreset],
   [
     kiroCli.id,

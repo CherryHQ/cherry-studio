@@ -64,7 +64,6 @@ import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useLatest } from '@renderer/hooks/useLatest'
 import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
 import { useAvailableSkills } from '@renderer/hooks/useSkills'
-import { useTimer } from '@renderer/hooks/useTimer'
 import { ipcApi } from '@renderer/ipc'
 import { subscribeAgentDraftHandoff, takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -85,7 +84,10 @@ import type { ComposerAttachment } from '@renderer/utils/message/composerAttachm
 import { resolveReasoningEffortForModel } from '@renderer/utils/model'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
-import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
+import {
+  AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY,
+  resolveAgentPromptSuggestionCapability
+} from '@shared/ai/agentSessionRuntimeControls'
 import {
   findAgentSlashCommand,
   isAgentSkillName,
@@ -95,6 +97,7 @@ import {
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, type ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
 import { getLocalAgentProtocol, getLocalSessionPermission } from '@shared/ai/localAgent'
+import { supportsPromptSuggestion } from '@shared/ai/promptSuggestion'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
@@ -599,8 +602,7 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
         {t('chat.compaction.compacting')}
       </Badge>
     )
-  // Keep the adjacent controls in place while the runtime provides its first reading.
-  if (percentage === null || !usage) return <span aria-hidden="true" className="size-5 shrink-0" />
+  if (percentage === null || !usage) return null
 
   const label = t('agent.right_pane.info.context_usage')
 
@@ -726,7 +728,6 @@ const AgentComposerInner = ({
       : isModelUnavailable
         ? t('code.model_required')
         : undefined
-  const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
   const pinnedLauncherIds = useMemo(
     () => pinnedToolIds.map((id) => (id === 'skills' ? AGENT_SKILLS_LAUNCHER_ID : id)),
     [pinnedToolIds]
@@ -944,11 +945,10 @@ const AgentComposerInner = ({
 
   const setText = useCallback(
     (nextText: string) => {
-      clearTimeoutTimer('agentComposerSendMessage')
       commandIntentRef.current = commandIntentFor(nextText)
       setTextState(nextText)
     },
-    [clearTimeoutTimer, commandIntentFor]
+    [commandIntentFor]
   )
 
   useEffect(() => {
@@ -1773,7 +1773,6 @@ const AgentComposerInner = ({
           agentId
         })
       }
-      setTimeoutTimer('agentComposerSendMessage', () => setText(''), 500)
     }
     // Drop the input-history nav state so a recalled draft that gets sent/queued
     // does not leave useInputHistory pointing at it; otherwise the next
@@ -1789,7 +1788,6 @@ const AgentComposerInner = ({
     resetHistoryIndex,
     setFiles,
     setText,
-    setTimeoutTimer,
     workspaceKey
   ])
 
@@ -1825,11 +1823,10 @@ const AgentComposerInner = ({
       if (resolution === 'restore-ordinary') {
         if (draftPersistenceEnabled) writeAgentDraftCache(draftCacheKey, ownership.ordinaryDraft)
         applyOrdinaryDraft(ownership.ordinaryDraft)
-        setTimeoutTimer('agentComposerSendMessage', () => setText(ownership.ordinaryDraft.text), 500)
       }
       return true
     },
-    [applyOrdinaryDraft, draftCacheKey, draftPersistenceEnabled, setText, setTimeoutTimer]
+    [applyOrdinaryDraft, draftCacheKey, draftPersistenceEnabled]
   )
   const setQueuedEditConsumptionPending = useCallback((pending: boolean) => {
     const ownership = queuedEditOwnershipRef.current
@@ -1879,11 +1876,18 @@ const AgentComposerInner = ({
     setLocalLaunchQueuedItemId(null)
     launchOnSent?.()
   }, [launchAcceptance, launchOnSent, launchQueuedItemId, launchQueuedItemPending])
+  const promptSuggestionCapability =
+    runtimeControls?.promptSuggestion ??
+    (agent?.type ? resolveAgentPromptSuggestionCapability(agent.type, localPresetId) : undefined)
+  const promptSuggestionSupported = promptSuggestionCapability
+    ? supportsPromptSuggestion(promptSuggestionCapability)
+    : true
   const promptSuggestion = useAgentPromptSuggestion({
     sessionId,
     messages,
     model,
     localModelId: localInfo?.activeModel?.id,
+    supported: promptSuggestionSupported,
     busy: isStreaming,
     blocked:
       !layerActive ||
@@ -2068,6 +2072,7 @@ const AgentComposerInner = ({
       }
     },
     [
+      actionsRef,
       agent,
       buildQueuedPayload,
       clearCurrentDraft,

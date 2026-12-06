@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 import type { ContentBlock, PromptResponse, SessionUpdate, ToolCallUpdate, UsageUpdate } from '@agentclientprotocol/sdk'
 
@@ -38,6 +39,11 @@ export class Projection {
   private current?: { kind: string; id: string }
   private readonly messages = new Map<string, ContentSource>()
   private readonly tools = new Map<string, ToolCallUpdate>()
+  private readonly emittedToolInputs = new Map<string, { toolName: string; input: unknown }>()
+  private readonly emittedToolOutputs = new Map<
+    string,
+    { status: 'completed'; output: unknown } | { status: 'failed'; errorText: string }
+  >()
   private readonly metadata = new Map<SessionUpdate['sessionUpdate'], SessionUpdate>()
   private readonly streams = new Map<string, RuntimeMessageStream>()
   private activeMessages = new Set<string>()
@@ -153,40 +159,65 @@ export class Projection {
       event = this.contentEvent(source, update.content)
       this.activeMessages.add(id)
     } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
-      const tool = { ...this.tools.get(update.toolCallId), ...update }
+      const tool = mergeToolCall(this.tools.get(update.toolCallId), update)
       this.tools.set(update.toolCallId, tool)
       this.current = undefined
       const id = JSON.stringify([this.sessionId, 'tool', update.toolCallId])
       this.activeMessages.add(id)
-      const chunks: Chunk[] = [
-        {
+      const toolName = tool.name ?? tool.title ?? 'ACP tool'
+      const input = tool.rawInput ?? {}
+      const previousInput = this.emittedToolInputs.get(update.toolCallId)
+      const previousOutput = this.emittedToolOutputs.get(update.toolCallId)
+      const inputChanged =
+        !previousInput || previousInput.toolName !== toolName || !isDeepStrictEqual(previousInput.input, input)
+      const chunks: Chunk[] = []
+      if (inputChanged) {
+        this.emittedToolInputs.set(update.toolCallId, { toolName, input })
+        chunks.push({
           type: 'tool-input-available',
           toolCallId: update.toolCallId,
-          toolName: tool.name ?? tool.title ?? 'ACP tool',
-          input: tool.rawInput ?? {},
+          toolName,
+          input,
           dynamic: true
+        })
+      }
+      if (tool.status === 'completed') {
+        const output =
+          tool.rawOutput != null && tool.content?.length
+            ? { rawOutput: tool.rawOutput, content: tool.content }
+            : (tool.rawOutput ?? tool.content ?? null)
+        const terminal = { status: 'completed' as const, output }
+        if (inputChanged || !isDeepStrictEqual(previousOutput, terminal)) {
+          this.emittedToolOutputs.set(update.toolCallId, terminal)
+          chunks.push({
+            type: 'tool-output-available',
+            toolCallId: update.toolCallId,
+            output,
+            dynamic: true
+          })
         }
-      ]
-      if (tool.status === 'completed')
-        chunks.push({
-          type: 'tool-output-available',
-          toolCallId: update.toolCallId,
-          output: tool.rawOutput ?? tool.content ?? null,
-          dynamic: true
-        })
-      if (tool.status === 'failed')
-        chunks.push({
-          type: 'tool-output-error',
-          toolCallId: update.toolCallId,
-          errorText:
-            typeof tool.rawOutput === 'string'
-              ? tool.rawOutput
-              : JSON.stringify(tool.rawOutput ?? tool.content ?? tool.title ?? 'Tool failed'),
-          dynamic: true
-        })
-      let stream = this.streams.get(id)
-      if (!stream) this.streams.set(id, (stream = new RuntimeMessageStream(id)))
-      event = this.observeMessage(await stream.append(chunks, 'partial'))
+      }
+      if (tool.status === 'failed') {
+        const errorText =
+          typeof tool.rawOutput === 'string'
+            ? tool.rawOutput
+            : JSON.stringify(tool.rawOutput ?? tool.content ?? tool.title ?? 'Tool failed')
+        const terminal = { status: 'failed' as const, errorText }
+        if (inputChanged || !isDeepStrictEqual(previousOutput, terminal)) {
+          this.emittedToolOutputs.set(update.toolCallId, terminal)
+          chunks.push({
+            type: 'tool-output-error',
+            toolCallId: update.toolCallId,
+            errorText,
+            dynamic: true
+          })
+        }
+      }
+      if (chunks.length > 0) {
+        let stream = this.streams.get(id)
+        if (!stream) this.streams.set(id, (stream = new RuntimeMessageStream(id)))
+        event = this.observeMessage(await stream.append(chunks, 'partial'))
+      }
     } else {
       this.metadata.set(update.sessionUpdate, update)
       if (update.sessionUpdate === 'usage_update')
@@ -218,8 +249,8 @@ export class Projection {
       else if (content.text) changes.push({ type: 'append', part, text: content.text })
     } else {
       if (!user && last?.type === type && last.state === 'streaming') changes.push({ type: 'finish', part: lastIndex })
-      const file = filePart(content)
-      if (file) changes.push({ type: 'put', part: source.partCount++, value: file })
+      const projected = nonTextPart(content)
+      if (projected) changes.push({ type: 'put', part: source.partCount++, value: projected })
     }
     if (this.activeMessages.has(id))
       return { type: 'message.parts', ref: { session: this.thread, id: runtimeId(id) }, changes }
@@ -237,8 +268,71 @@ export class Projection {
   }
 }
 
-function filePart(content: ContentBlock): Extract<RuntimeMessage['parts'][number], { type: 'file' }> | undefined {
-  if (content.type === 'image' || content.type === 'audio')
-    return { type: 'file', mediaType: content.mimeType, url: `data:${content.mimeType};base64,${content.data}` }
-  return undefined
+function mergeToolCall(
+  previous: ToolCallUpdate | undefined,
+  update: SessionUpdate & { toolCallId: string }
+): ToolCallUpdate {
+  const next: Record<string, unknown> = { ...previous }
+  for (const [key, value] of Object.entries(update)) {
+    if (value !== undefined && value !== null) next[key] = value
+  }
+  return next as ToolCallUpdate
+}
+
+function resourceFilename(uri: string): string | undefined {
+  try {
+    const segment = new URL(uri).pathname.split('/').filter(Boolean).at(-1)
+    return segment ? decodeURIComponent(segment) : uri || undefined
+  } catch {
+    return uri || undefined
+  }
+}
+
+function nonTextPart(
+  content: Exclude<ContentBlock, { type: 'text' }>
+): Extract<RuntimeMessage['parts'][number], { type: 'file' | 'source-url' }> {
+  switch (content.type) {
+    case 'image':
+    case 'audio':
+      return { type: 'file', mediaType: content.mimeType, url: `data:${content.mimeType};base64,${content.data}` }
+    case 'resource_link': {
+      const metadata = {
+        ...(content.name && { name: content.name }),
+        ...(content.description && { description: content.description }),
+        ...(content.mimeType && { mimeType: content.mimeType })
+      }
+      return {
+        type: 'source-url',
+        sourceId: content.uri,
+        url: content.uri,
+        title: content.title ?? content.name,
+        ...(Object.keys(metadata).length > 0 && { providerMetadata: { acp: metadata } })
+      }
+    }
+    case 'resource': {
+      const { resource } = content
+      const filename = resourceFilename(resource.uri)
+      const providerMetadata = { acp: { uri: resource.uri } }
+      if ('blob' in resource) {
+        const mediaType = resource.mimeType ?? 'application/octet-stream'
+        return {
+          type: 'file',
+          mediaType,
+          ...(filename && { filename }),
+          url: `data:${mediaType};base64,${resource.blob}`,
+          providerMetadata
+        }
+      }
+      const mediaType = resource.mimeType ?? 'text/plain'
+      return {
+        type: 'file',
+        mediaType,
+        ...(filename && { filename }),
+        url: `data:${mediaType};base64,${Buffer.from(resource.text, 'utf8').toString('base64')}`,
+        providerMetadata
+      }
+    }
+    default:
+      return content satisfies never
+  }
 }
