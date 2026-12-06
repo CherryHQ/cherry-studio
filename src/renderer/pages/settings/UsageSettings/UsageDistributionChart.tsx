@@ -1,5 +1,5 @@
 import { CircleAlert } from 'lucide-react'
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState, Skeleton } from '@cherrystudio/ui'
@@ -52,26 +52,37 @@ interface UsageDistributionChartProps {
   chartType: UsageChartType
   topCount: number
   costCurrency?: Currency
+  exploreTimelineError?: Error
   exploreTimelineLoading: boolean
   dateFormatter: Intl.DateTimeFormat
   monthFormatter: Intl.DateTimeFormat
   getBucketLabel: (bucket: AiUsageRecordGroupIdentity) => string
+  sortLegendOnHover?: boolean
   onSelectPoint?: (selection: UsageChartPointSelection) => void
 }
 
 function makeUniqueNames(labels: string[]): string[] {
   const counts = new Map<string, number>()
   const occurrences = new Map<string, number>()
+  const usedNames = new Set(labels)
   for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1)
 
   return labels.map((label) => {
-    const occurrence = (occurrences.get(label) ?? 0) + 1
+    if (counts.get(label) === 1) return label
+
+    let occurrence = (occurrences.get(label) ?? 0) + 1
+    let name = `${label} (${occurrence})`
+    while (usedNames.has(name)) {
+      occurrence++
+      name = `${label} (${occurrence})`
+    }
     occurrences.set(label, occurrence)
-    return counts.get(label) === 1 ? label : `${label} (${occurrence})`
+    usedNames.add(name)
+    return name
   })
 }
 
-export function UsageDistributionChart({
+export const UsageDistributionChart = memo(function UsageDistributionChart({
   range,
   timelineBuckets,
   exploreTimelineRows,
@@ -85,10 +96,12 @@ export function UsageDistributionChart({
   chartType,
   topCount,
   costCurrency,
+  exploreTimelineError,
   exploreTimelineLoading,
   dateFormatter,
   monthFormatter,
   getBucketLabel,
+  sortLegendOnHover,
   onSelectPoint
 }: UsageDistributionChartProps) {
   const { t, i18n } = useTranslation()
@@ -212,7 +225,8 @@ export function UsageDistributionChart({
   )
   const chartClickHandler = onSelectPoint ? handlePointClick : undefined
 
-  if (rollup === 'total' && exploreStatsError) {
+  const error = rollup === 'total' ? exploreStatsError : exploreTimelineError
+  if (error) {
     return (
       <div role="alert">
         <EmptyState compact icon={CircleAlert} title={t('common.error')} />
@@ -341,6 +355,7 @@ export function UsageDistributionChart({
           loadingLabel={t('settings.usage.explore.loading')}
           onDataPointClick={chartClickHandler}
           series={series}
+          sortLegendOnHover={sortLegendOnHover}
           stack="total"
           visibleCategoryCount={rollup === 'daily' ? 30 : 16}
           option={{
@@ -356,4 +371,4 @@ export function UsageDistributionChart({
       </Suspense>
     </div>
   )
-}
+})

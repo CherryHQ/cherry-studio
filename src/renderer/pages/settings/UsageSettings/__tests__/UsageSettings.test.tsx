@@ -228,6 +228,22 @@ describe('UsageSettings', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByLabelText('总计 · Token')).toHaveTextContent('0')
   })
+  it('reports a failed trend query separately from a successful empty query', () => {
+    MockCacheUtils.setInitialState({ persist: [['settings.usage.rollup', 'daily']] })
+    usageDataOverride.current = { exploreTimelineError: new Error('Timeline unavailable') }
+    const view = render(<UsageSettings />)
+    const emptyLabel = i18n.t('settings.usage.explore.noBreakdown')
+
+    expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('common.error'))
+    expect(screen.queryByText(emptyLabel)).not.toBeInTheDocument()
+
+    usageDataOverride.current = {}
+    view.rerender(<UsageSettings />)
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText(emptyLabel)).toBeInTheDocument()
+  })
+
   it.each(['loading', 'error'])('does not show a numeric analysis summary while %s', (state) => {
     usageDataOverride.current = {
       overviewTotals: { ...EMPTY_STATS_METRICS, requestCount: 1 },

@@ -6,6 +6,7 @@ import type * as CherryStudioUi from '@cherrystudio/ui'
 import { toAgentSessionUIMessage } from '@renderer/hooks/useAgentSessionParts'
 import type { Topic } from '@renderer/types/topic'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MessageListProvider } from '../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem, type MessageListProviderValue } from '../../types'
@@ -105,7 +106,8 @@ function createMessage(
 
 function renderWithProvider(
   message: MessageListItem,
-  aiUsageMessageKind?: MessageListProviderValue['meta']['aiUsageMessageKind']
+  aiUsageMessageKind?: MessageListProviderValue['meta']['aiUsageMessageKind'],
+  parts: CherryMessagePart[] = [{ type: 'text', text: 'Example reply' }]
 ) {
   const locateMessage = vi.fn()
   const value: MessageListProviderValue = {
@@ -113,7 +115,7 @@ function renderWithProvider(
       topic,
       messages: [message],
       partsByMessageId: {
-        [message.id]: []
+        [message.id]: parts
       },
       hasOlder: false,
       messageNavigation: 'none',
@@ -248,6 +250,24 @@ describe('MessageTokens', () => {
     )
 
     expect(screen.getByRole('button', { name: '3.3K Tokens' })).toBeInTheDocument()
+  })
+
+  it('retains billed usage without showing generation speed for a marker-only reply', () => {
+    const message = createMessage('assistant', {
+      inputTokens: 36_430,
+      outputTokens: 8192,
+      totalTokens: 44_622,
+      costs: [{ currency: 'USD', amount: 0.30956, computedRequestCount: 0, providerReportedRequestCount: 1 }],
+      providerPerformance: { measuredOutputTokens: 8192, generationDurationMs: 142 },
+      runtimeTiming: { startedAt: 1_000, completedAt: 81_800, spans: [] }
+    })
+    renderWithProvider(message, 'chat', [{ type: 'step-start' }])
+
+    expect(screen.getByRole('button', { name: '44.6K Tokens' })).toBeInTheDocument()
+    openDetails()
+    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('8,192 Tokens')
+    expect(screen.getByText('Billed by provider')).toBeInTheDocument()
+    expect(screen.queryByText(/Tokens\/s/)).not.toBeInTheDocument()
   })
 
   it('hides unknown token counters while retaining measured performance details', () => {

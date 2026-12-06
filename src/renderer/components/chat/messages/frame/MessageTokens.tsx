@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@cherrystudio/ui'
 import { useInfiniteFlatItems, useInfiniteQuery } from '@renderer/data/hooks/useDataApi'
 
+import { isHiddenPart } from '../blocks/messagePartPresentation'
+import { useMessageParts } from '../blocks/MessagePartsContext'
 import { useMessageListActions, useMessageListMeta } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
 import {
@@ -33,10 +35,12 @@ function UserMessageTokens({ label, onLocate }: { label: string; onLocate: () =>
 function AssistantMessageTokens({
   label,
   message,
+  showThroughput,
   onLocate
 }: {
   label: string
   message: MessageListItem
+  showThroughput: boolean
   onLocate: () => void
 }) {
   const [showMoreDetails, setShowMoreDetails] = useState(false)
@@ -129,6 +133,7 @@ function AssistantMessageTokens({
         className="w-[28rem] max-w-(--radix-hover-card-content-available-width) p-0">
         <MessageTokenDetailsCard
           message={message}
+          showThroughput={showThroughput}
           records={records}
           showMoreDetails={showMoreDetails}
           isLoadingDetails={isLoading || isRefreshing}
@@ -142,6 +147,8 @@ function AssistantMessageTokens({
 const MessageTokens: FC<MessageTokensProps> = ({ message, variant = 'footer' }) => {
   const { t, i18n } = useTranslation()
   const actions = useMessageListActions()
+  const parts = useMessageParts(message.id)
+  const { aiUsageMessageKind } = useMessageListMeta()
   const stats = message.stats
   const compactFormatter = useMemo(
     () =>
@@ -184,8 +191,15 @@ const MessageTokens: FC<MessageTokensProps> = ({ message, variant = 'footer' }) 
   }
 
   if (message.role === 'assistant') {
+    const showThroughput =
+      aiUsageMessageKind === 'agent-session' ||
+      parts.some((part) =>
+        part.type === 'text' || part.type === 'reasoning'
+          ? !!part.text.trim()
+          : !isHiddenPart(part) && part.type !== 'data-error' && part.type !== 'data-compaction-anchor'
+      )
     const getThroughput = variant === 'header' ? getMessageModelTokensPerSecond : getMessageEndToEndTokensPerSecond
-    const tokensPerSecond = stats ? getThroughput(stats) : undefined
+    const tokensPerSecond = stats && showThroughput ? getThroughput(stats) : undefined
     const throughputLabel =
       tokensPerSecond === undefined
         ? undefined
@@ -194,7 +208,14 @@ const MessageTokens: FC<MessageTokensProps> = ({ message, variant = 'footer' }) 
           })
     const label = throughputLabel ? `${tokenLabel} · ${throughputLabel}` : tokenLabel
 
-    return <AssistantMessageTokens label={label} message={message} onLocate={locateMessage} />
+    return (
+      <AssistantMessageTokens
+        label={label}
+        message={message}
+        showThroughput={showThroughput}
+        onLocate={locateMessage}
+      />
+    )
   }
 
   return null

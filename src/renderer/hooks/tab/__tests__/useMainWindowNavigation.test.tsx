@@ -141,6 +141,39 @@ describe('useMainWindowNavigation', () => {
     expect(mocks.setActiveTab).toHaveBeenCalledWith('notes-1')
   })
 
+  it.each(['/app/knowledge', '/app/chat', '/app/agents'])(
+    'activates the open tab for a bare %s request instead of opening another',
+    (path) => {
+      mocks.tabs = [
+        { id: 'other-1', type: 'route', url: '/app/notes', title: 'Notes' },
+        { id: 'route-1', type: 'route', url: `${path}?x=abc`, title: 'Page' }
+      ]
+      render(<MainWindowNavigationHarness />)
+
+      window.dispatchEvent(new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { detail: { path } }))
+
+      expect(mocks.setActiveTab).toHaveBeenCalledWith('route-1')
+      expect(mocks.openTab).not.toHaveBeenCalled()
+      // The tab keeps the entity it is already showing.
+      expect(mocks.updateTab).not.toHaveBeenCalled()
+    }
+  )
+
+  it('opens a Knowledge tab for a bare request when none is open, and still opens distinct entity URLs', () => {
+    mocks.tabs = [{ id: 'knowledge-1', type: 'route', url: '/app/knowledge?baseId=a', title: 'Knowledge' }]
+    render(<MainWindowNavigationHarness />)
+
+    window.dispatchEvent(new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { detail: { path: '/app/knowledge?baseId=b' } }))
+    expect(mocks.openTab).toHaveBeenCalledWith('/app/knowledge?baseId=b')
+
+    mocks.tabs = []
+    mocks.openTab.mockClear()
+    cleanup()
+    render(<MainWindowNavigationHarness />)
+    window.dispatchEvent(new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { detail: { path: '/app/knowledge' } }))
+    expect(mocks.openTab).toHaveBeenCalledWith('/app/knowledge')
+  })
+
   it('keeps consecutive saved-note requests in one newly opened Notes tab', () => {
     mocks.openTab.mockReturnValue('notes-new')
     render(<MainWindowNavigationHarness />)
