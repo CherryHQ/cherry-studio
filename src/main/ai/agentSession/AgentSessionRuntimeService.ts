@@ -4540,6 +4540,20 @@ export class AgentSessionRuntimeService extends BaseService {
     const pending = getAgentSessionRuntimeTurns(entry.runtimeState)
       .filter((turn) => turn.runId !== savingMessageId && !entry.persistedMessageIds?.has(turn.runId))
       .map((turn) => turn.runId)
+    // Retained failed turns already left the runtime state but are still uncommitted.
+    // Exclude their reply IDs (except the one being saved) so one close-time retry
+    // cannot publish a checkpoint referencing another retained reply's uncommitted parts.
+    if (entry.retainedFailedTurns) {
+      for (const turn of entry.retainedFailedTurns.values()) {
+        if (
+          turn.runId !== savingMessageId &&
+          !entry.persistedMessageIds?.has(turn.runId) &&
+          !pending.includes(turn.runId)
+        ) {
+          pending.push(turn.runId)
+        }
+      }
+    }
     return projection.checkpoint(new Set(pending))
   }
 

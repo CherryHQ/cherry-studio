@@ -1718,7 +1718,7 @@
   "error.diagnosis.ai_result": "AI 診断結果",
   "error.diagnosis.auth": "API Key が無効です。確認して再設定してください",
   "error.diagnosis.bad_request": "プロバイダーへのリクエストに失敗しました（HTTP 400）",
-  "error.diagnosis.busy": "[to be translated]:This conversation is still busy with the previous turn. Wait for it to finish or stop it, then try again",
+  "error.diagnosis.busy": "この会話は前のターンでまだビジー状態です。完了するまで待つか、停止してから再試行してください",
   "error.diagnosis.codex_model_unsupported": "現在のアカウントまたは CLI バージョンでは、Codex でこのモデルを使用できません。モデルを切り替えるか、エージェントサービスで CLI を更新して再試行してください。",
   "error.diagnosis.content": "コンテンツがセキュリティシステムによりブロックされました。修正して再試行してください",
   "error.diagnosis.context_length": "会話が長すぎます。履歴をクリアするか、新しいチャットを開始してください。",

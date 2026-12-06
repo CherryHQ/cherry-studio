@@ -1718,7 +1718,7 @@
   "error.diagnosis.ai_result": "AI 진단 결과",
   "error.diagnosis.auth": "API 키가 유효하지 않습니다. 확인 후 다시 설정하세요",
   "error.diagnosis.bad_request": "제공자 요청 실패(HTTP 400)",
-  "error.diagnosis.busy": "[to be translated]:This conversation is still busy with the previous turn. Wait for it to finish or stop it, then try again",
+  "error.diagnosis.busy": "이 대화는 이전 턴으로 인해 아직 바쁩니다. 완료될 때까지 기다리거나 중지한 후 다시 시도하세요",
   "error.diagnosis.codex_model_unsupported": "현재 계정 또는 CLI 버전에서는 Codex가 이 모델을 사용할 수 없습니다. 모델을 전환하거나 에이전트 서비스에서 CLI를 업그레이드한 후 다시 시도하세요.",
   "error.diagnosis.content": "안전 시스템이 콘텐츠를 차단했습니다. 수정 후 다시 시도하세요",
   "error.diagnosis.context_length": "대화가 너무 깁니다. 기록을 지우거나 새 채팅을 시작하세요",

@@ -1718,7 +1718,7 @@
   "error.diagnosis.ai_result": "Resultado do diagnóstico IA",
   "error.diagnosis.auth": "Chave API inválida, por favor verifique e reconfigure",
   "error.diagnosis.bad_request": "O pedido ao fornecedor falhou (HTTP 400)",
-  "error.diagnosis.busy": "[to be translated]:This conversation is still busy with the previous turn. Wait for it to finish or stop it, then try again",
+  "error.diagnosis.busy": "Esta conversa ainda está ocupada com o turno anterior. Aguarde que termine ou pare-a e tente novamente",
   "error.diagnosis.codex_model_unsupported": "O Codex não pode utilizar este modelo com a conta ou versão da CLI atual. Mude de modelo ou atualize a CLI em Serviços de agentes e tente novamente.",
   "error.diagnosis.content": "Conteúdo bloqueado pelo sistema de segurança, modifique e tente novamente",
   "error.diagnosis.context_length": "Conversa muito longa, por favor limpe o histórico ou inicie um novo chat",

@@ -1742,7 +1742,7 @@
   "error.diagnosis.ai_result": "Wynik diagnozy AI",
   "error.diagnosis.auth": "Klucz API jest nieprawidłowy, sprawdź i skonfiguruj ponownie",
   "error.diagnosis.bad_request": "Żądanie do dostawcy nie powiodło się (HTTP 400)",
-  "error.diagnosis.busy": "[to be translated]:This conversation is still busy with the previous turn. Wait for it to finish or stop it, then try again",
+  "error.diagnosis.busy": "Ta rozmowa jest nadal zajęta poprzednią turą. Poczekaj na jej zakończenie lub ją zatrzymaj, a następnie spróbuj ponownie",
   "error.diagnosis.codex_model_unsupported": "Codex nie może użyć tego modelu z bieżącym kontem lub wersją CLI. Przełącz model lub zaktualizuj CLI w Usługach agentów i spróbuj ponownie.",
   "error.diagnosis.content": "Treść została zablokowana przez system bezpieczeństwa, zmodyfikuj ją i spróbuj ponownie",
   "error.diagnosis.context_length": "Rozmowa jest zbyt długa, wyczyść historię lub rozpocznij nowy czat",

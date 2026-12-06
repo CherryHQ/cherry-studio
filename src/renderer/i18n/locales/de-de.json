@@ -1718,7 +1718,7 @@
   "error.diagnosis.ai_result": "KI-Diagnoseergebnis",
   "error.diagnosis.auth": "API-Schlüssel ungültig, bitte überprüfen und neu konfigurieren",
   "error.diagnosis.bad_request": "Anfrage an den Anbieter fehlgeschlagen (HTTP 400)",
-  "error.diagnosis.busy": "[to be translated]:This conversation is still busy with the previous turn. Wait for it to finish or stop it, then try again",
+  "error.diagnosis.busy": "Diese Unterhaltung ist noch mit dem vorherigen Durchgang beschäftigt. Warten Sie auf dessen Abschluss oder stoppen Sie ihn und versuchen Sie es erneut",
   "error.diagnosis.codex_model_unsupported": "Codex kann dieses Modell mit dem aktuellen Konto oder der CLI-Version nicht verwenden. Wechseln Sie das Modell oder aktualisieren Sie die CLI unter Agent-Dienste und versuchen Sie es erneut.",
   "error.diagnosis.content": "Inhalt wurde vom Sicherheitssystem blockiert, bitte ändern und erneut versuchen",
   "error.diagnosis.context_length": "Unterhaltung zu lang, bitte Verlauf löschen oder einen neuen Chat beginnen",
