@@ -62,6 +62,7 @@ interface Compaction {
   stage: 'checking' | 'queued' | 'dispatched' | 'started'
   boundaryId?: string
   failure?: string
+  receiptConfirmed?: true
   readonly completion: ReturnType<CompactThread>
   finish: (result: Awaited<ReturnType<CompactThread>>) => void
 }
@@ -369,11 +370,19 @@ export class ClaudeOwner {
       completion: promise,
       finish: (result) => {
         if (this.compaction !== operation) return
+        clearTimeout(deadline)
         this.compaction = undefined
         resolve(result)
       }
     }
     this.compaction = operation
+    const deadline = setTimeout(() => {
+      operation.finish(
+        operation.receiptConfirmed
+          ? { status: 'confirmed', value: undefined }
+          : { status: 'unknown', error: runtimeError('compact', 'compaction-timeout') }
+      )
+    }, 300_000)
     void this.sdk!.reinitialize()
       .then(({ commands }) => {
         if (this.compaction !== operation) return
@@ -399,10 +408,11 @@ export class ClaudeOwner {
     return archive?.compactionSummary
   }
 
-  private async consumeCompaction(message: SDKMessage | ClaudeCommandLifecycle): Promise<boolean> {
+  private consumeCompaction(message: SDKMessage | ClaudeCommandLifecycle): boolean {
     const operation = this.compaction
     if (
       !operation ||
+      operation.receiptConfirmed ||
       !('session_id' in message) ||
       message.session_id !== operation.sessionId ||
       ('agent_id' in message && message.agent_id) ||
@@ -429,8 +439,10 @@ export class ClaudeOwner {
         operation.failure ?? (message.is_error || message.subtype !== 'success' ? 'native-result-error' : undefined)
       if (failure) operation.finish(rejected('compact', failure))
       else if (operation.boundaryId) {
-        const summary = await this.compactionSummary(operation.sessionId, operation.boundaryId)
-        operation.finish({ status: 'confirmed', value: summary ? { summary } : undefined })
+        operation.receiptConfirmed = true
+        void this.compactionSummary(operation.sessionId, operation.boundaryId).then((summary) => {
+          operation.finish({ status: 'confirmed', value: summary ? { summary } : undefined })
+        })
       } else if (operation.stage === 'started' && message.subtype === 'success' && message.local_command)
         operation.finish(rejected('compact', 'not-compacted'))
       else operation.finish({ status: 'unknown', error: runtimeError('compact', 'missing-compaction-boundary') })
@@ -474,9 +486,11 @@ export class ClaudeOwner {
     const compaction = this.compaction
     if (compaction)
       compaction.finish(
-        compaction.stage === 'checking' || compaction.stage === 'queued'
-          ? rejected('compact', 'closed')
-          : { status: 'unknown', error: runtimeError('compact', 'disconnected') }
+        compaction.receiptConfirmed
+          ? { status: 'confirmed', value: undefined }
+          : compaction.stage === 'checking' || compaction.stage === 'queued'
+            ? rejected('compact', 'closed')
+            : { status: 'unknown', error: runtimeError('compact', 'disconnected') }
       )
     for (const { input, resolve } of this.queue.splice(0))
       resolve({ ...rejected('submit', 'not-dispatched'), inputId: input.state.inputId })
@@ -577,7 +591,7 @@ export class ClaudeOwner {
   }
 
   private async consume(message: SDKMessage | ClaudeCommandLifecycle): Promise<void> {
-    if (await this.consumeCompaction(message)) return
+    if (this.consumeCompaction(message)) return
     if (isCommandLifecycle(message)) {
       const input = this.inputs.get(message.command_uuid)
       if (input) {

@@ -10,12 +10,13 @@ import type {
   SDKControlGetContextUsageResponse,
   SDKMessage,
   SDKUserMessage,
+  SlashCommand,
   SpawnedProcess
 } from '@anthropic-ai/claude-agent-sdk'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
 
-import { createClaudeCodeRuntime, type ClaudeCodeRuntimeOptions } from '../src'
+import { createClaudeCodeRuntime, type ClaudeCodeRuntimeOptions, type ClaudeCommandLifecycle } from '../src'
 import { confirmed, inputId, observe } from './nativeFixture'
 
 export function assistantMessage(
@@ -60,7 +61,10 @@ export function assistantMessage(
 }
 
 /** Controlled subprocess transport consumed by the real native SDK. */
-export function wireProcess(contextUsage?: () => Promise<SDKControlGetContextUsageResponse>) {
+export function wireProcess(
+  contextUsage?: () => Promise<SDKControlGetContextUsageResponse>,
+  commands: SlashCommand[] = []
+) {
   const stdin = new PassThrough()
   const stdout = new PassThrough()
   const process = new EventEmitter() as EventEmitter & SpawnedProcess
@@ -118,7 +122,7 @@ export function wireProcess(contextUsage?: () => Promise<SDKControlGetContextUsa
               subtype: 'success',
               request_id: frame.request_id,
               response: {
-                commands: [],
+                commands,
                 models: [
                   {
                     value: 'sonnet',
@@ -139,7 +143,7 @@ export function wireProcess(contextUsage?: () => Promise<SDKControlGetContextUsa
     process,
     inputs,
     exit,
-    send: (message: SDKMessage) => stdout.write(JSON.stringify(message) + '\n'),
+    send: (message: SDKMessage | ClaudeCommandLifecycle) => stdout.write(JSON.stringify(message) + '\n'),
     fail: (error: Error) => stdout.destroy(error)
   }
 }
