@@ -6327,6 +6327,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.help": "Folosit pentru /images/generations; lăsați gol pentru a utiliza URL-ul de bază implicit pentru endpoint-ul de chat",
   "settings.provider.image_endpoints.image_generation_base_url.label": "URL de bază pentru generarea de imagini",
   "settings.provider.logo_upload_failed": "Nu s-a putut procesa imaginea selectată",
+  "settings.provider.more_actions": "Mai multe acțiuni pentru {{name}}",
   "settings.provider.more_endpoints.add": "Adaugă punct final",
   "settings.provider.more_endpoints.anthropic": "Mesaje Anthropic",
   "settings.provider.more_endpoints.gemini": "Google Gemini",

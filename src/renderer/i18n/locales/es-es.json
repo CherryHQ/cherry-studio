@@ -6323,6 +6323,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.help": "Utilizado para /images/generations; déjelo en blanco para usar el endpoint de chat predeterminado Base URL",
   "settings.provider.image_endpoints.image_generation_base_url.label": "URL base de generación de imágenes",
   "settings.provider.logo_upload_failed": "Error al procesar la imagen seleccionada",
+  "settings.provider.more_actions": "Más acciones para {{name}}",
   "settings.provider.more_endpoints.add": "Agregar punto final",
   "settings.provider.more_endpoints.anthropic": "Mensajes de Anthropic",
   "settings.provider.more_endpoints.gemini": "Google Gemini",

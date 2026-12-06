@@ -6323,6 +6323,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.help": "用于 /images/generations；留空时使用默认对话端点的 Base URL",
   "settings.provider.image_endpoints.image_generation_base_url.label": "图像生成 Base URL",
   "settings.provider.logo_upload_failed": "无法处理所选图片",
+  "settings.provider.more_actions": "{{name}} 的更多操作",
   "settings.provider.more_endpoints.add": "添加端点",
   "settings.provider.more_endpoints.anthropic": "Anthropic",
   "settings.provider.more_endpoints.gemini": "Gemini",
