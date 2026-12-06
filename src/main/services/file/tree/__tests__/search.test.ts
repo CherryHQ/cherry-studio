@@ -1,7 +1,7 @@
 import type * as NodeChildProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import type * as NodeFs from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -203,6 +203,68 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (list mode, no searchPattern)'
     expect(basenames).toContain('top.md')
     expect(basenames).not.toContain('nested.md')
   })
+
+  it('follows symlink-to-directory entries and their content by default', async () => {
+    await writeFile(path.join(tmp, 'root.md'), 'root')
+    const target = path.join(tmp, 'real')
+    await mkdir(target)
+    await writeFile(path.join(target, 'inner.md'), 'inner')
+    // `junction` works on Windows without elevated privileges and behaves
+    // like a directory symlink on POSIX for this test.
+    await symlink(target, path.join(tmp, 'linked'), 'junction')
+
+    const results = await listDirectory(tmp)
+    const normalized = results.map((p) => p.replace(/\\/g, '/'))
+    expect(normalized).toContain(path.join(tmp, 'linked').replace(/\\/g, '/'))
+    expect(normalized).toContain(path.join(tmp, 'linked', 'inner.md').replace(/\\/g, '/'))
+  })
+
+  it('skips symlink entries when followSymlinks=false', async () => {
+    const target = path.join(tmp, 'real')
+    await mkdir(target)
+    await writeFile(path.join(target, 'inner.md'), 'inner')
+    await symlink(target, path.join(tmp, 'linked'), 'junction')
+
+    const results = await listDirectory(tmp, { followSymlinks: false })
+    const normalized = results.map((p) => p.replace(/\\/g, '/'))
+    expect(normalized).not.toContain(path.join(tmp, 'linked').replace(/\\/g, '/'))
+    expect(normalized).not.toContain(path.join(tmp, 'linked', 'inner.md').replace(/\\/g, '/'))
+  })
+
+  it('terminates on link cycles without hanging', async () => {
+    const sub = path.join(tmp, 'sub')
+    await mkdir(sub)
+    await writeFile(path.join(sub, 'inner.md'), 'inner')
+    await symlink(tmp, path.join(sub, 'loop'), 'junction')
+
+    const results = await listDirectory(tmp, { maxDepth: 10 })
+    const normalized = results.map((p) => p.replace(/\\/g, '/'))
+    // The cycle link itself is listed, but recursion stops — no infinite
+    // `sub/loop/sub/loop/...` expansion.
+    expect(normalized).toContain(path.join(sub, 'loop').replace(/\\/g, '/'))
+    expect(normalized.filter((p) => p.includes('loop/sub'))).toEqual([])
+  })
+
+  it('loads an empty tree for a dangling link with no regular files (depth 1)', async () => {
+    // Workspace Files panel depth: base `rg --files` exits 1 (no matches),
+    // head `--follow` exits 2 with empty stdout + ENOENT stderr. Must not
+    // throw — the directory walk skips the dangling link.
+    await symlink(path.join(tmp, 'missing-target'), path.join(tmp, 'dangling'), 'junction')
+
+    const results = await listDirectory(tmp, { maxDepth: 1 })
+    expect(results).toEqual([])
+  })
+
+  it('preserves a top-level cycle entry with no regular files (depth 1)', async () => {
+    // Same zero-file shape as above but with a self-cycle: `rg --follow`
+    // exits 2 (`File system loop found ... points to an ancestor`) with empty
+    // stdout. The walk must still list the cycle entry without recursing.
+    await symlink(tmp, path.join(tmp, 'loop'), 'junction')
+
+    const results = await listDirectory(tmp, { maxDepth: 1 })
+    const normalized = results.map((p) => p.replace(/\\/g, '/'))
+    expect(normalized).toContain(path.join(tmp, 'loop').replace(/\\/g, '/'))
+  })
 })
 
 describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntries)', () => {
@@ -325,6 +387,144 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
         searchPattern: 'readable'
       })
     ).rejects.toThrow(/Ripgrep failed with exit code 2:.*Access is denied/)
+  })
+
+  it('tolerates a dangling-link traversal error without usable files (list mode)', async () => {
+    // Head `--follow` with a top-level dangling link and no regular files
+    // exits 2 with empty stdout + ENOENT stderr. Must degrade to an empty
+    // file list (directories still come from the walk) instead of throwing.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: ./dangling: The system cannot find the file specified. (os error 2)\n'
+    })
+
+    await expect(
+      listDirectory(tmp, {
+        includeDirectories: false,
+        searchPattern: '.'
+      })
+    ).resolves.toEqual([])
+  })
+
+  it('tolerates a filesystem-loop traversal error without usable files (fuzzy mode)', async () => {
+    // Same zero-file shape via the fuzzy path: `searchFuzzyFiles` shares the
+    // `getUsableRipgrepOutput` error path and must not fail the search.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: File system loop found: ./loop points to an ancestor .\n'
+    })
+
+    await expect(
+      listDirectory(tmp, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'loop'
+      })
+    ).resolves.toEqual([])
+  })
+
+  it('preserves exact matches beyond any enumeration window (no pre-ranking truncation)', async () => {
+    // Regression for the 5,000-entry cap: an exact filename emitted after row
+    // 5,000 must still match. Results honor the caller's maxEntries only.
+    const total = 6000
+    const targetIndex = 5999
+    const lines =
+      Array.from({ length: total }, (_, i) => `${tmp.replace(/\\/g, '/')}/alias-${String(i).padStart(4, '0')}.md`).join(
+        '\n'
+      ) + '\n'
+    mockRipgrepResultOnce({ exitCode: 0, stdoutChunks: [lines], stderr: '' })
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      searchPattern: `alias-${String(targetIndex).padStart(4, '0')}`,
+      maxEntries: 6000
+    })
+    expect(results).toContain(`${tmp.replace(/\\/g, '/')}/alias-${String(targetIndex).padStart(4, '0')}.md`)
+  })
+
+  it('rejects permission errors even when the path contains a recoverable phrase', async () => {
+    // `rg: ./logs from os error 2: Permission denied (os error 13)` must not
+    // be misclassified as a dangling link just because the filename contains
+    // `os error 2`. The trailing diagnostic code is authoritative.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: ./logs from os error 2: Permission denied (os error 13)\n'
+    })
+
+    await expect(
+      listDirectory(tmp as AbsoluteFilePath, {
+        includeDirectories: false,
+        searchPattern: 'logs'
+      })
+    ).rejects.toThrow(/Ripgrep failed with exit code 2/)
+  })
+
+  it('tolerates macOS ELOOP (os error 62) without usable files (fuzzy mode)', async () => {
+    // Pinned ripgrep 14.1.1 emits `Too many levels of symbolic links
+    // (os error 62)` on macOS for nested symlink loops with empty stdout.
+    // Must degrade to an empty file list (directories still come from the
+    // walk) instead of rejecting the default Files search.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: ./nested/loop-a: Too many levels of symbolic links (os error 62)\n'
+    })
+
+    await expect(
+      listDirectory(tmp as AbsoluteFilePath, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'query'
+      })
+    ).resolves.toEqual([])
+  })
+
+  it('rejects fatal errors even when the path contains a recoverable phrase', async () => {
+    // A directory named `file system loop` must not turn
+    // `File name too long (os error 63)` into a recoverable link error.
+    // Only the diagnostic after the final `: ` is matched; the path prefix
+    // is ignored. Same-length `file system tree` control restores the same
+    // rejection, proving the pathname is not consulted.
+    for (const dirname of ['file system loop', 'file system tree']) {
+      mockRipgrepResultOnce({
+        exitCode: 2,
+        stdoutChunks: [],
+        stderr: `rg: ./${dirname}/overlong-child: File name too long (os error 63)\n`
+      })
+
+      await expect(
+        listDirectory(tmp as AbsoluteFilePath, {
+          includeFiles: true,
+          includeDirectories: false,
+          searchPattern: 'query'
+        })
+      ).rejects.toThrow(/Ripgrep failed with exit code 2/)
+    }
+  })
+
+  it('tolerates a loop diagnostic whose ancestor path contains ": " (macOS)', async () => {
+    // Pinned ripgrep 14.1.1 reports `rg: File system loop found:
+    // ./sub: x/loop points to an ancestor ./sub: x` when the ancestor path
+    // itself contains `: `. Splitting on the last `: ` would truncate the
+    // diagnostic to `x` and reject the default Files search; the anchored
+    // `File system loop found:` prefix keeps the whole cycle diagnostic.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: File system loop found: ./sub: x/loop points to an ancestor ./sub: x\n'
+    })
+
+    await expect(
+      listDirectory(tmp as AbsoluteFilePath, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'query'
+      })
+    ).resolves.toEqual([])
   })
 
   it('does not fuzzy-match candidates through the absolute search-root prefix', async () => {

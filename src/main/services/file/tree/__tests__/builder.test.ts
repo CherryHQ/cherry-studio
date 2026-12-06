@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -144,6 +144,61 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — initial scan', () =>
       }
     }
   )
+
+  it('includes symlink-to-directory entries and their content (issue #23903)', async () => {
+    await writeFile(path.join(tmp, 'README.md'), 'readme')
+    const target = path.join(tmp, 'real-target')
+    await mkdir(target)
+    await writeFile(path.join(target, 'inner.md'), 'inner')
+    await symlink(target, path.join(tmp, 'agent-data'), 'junction')
+
+    const builder = await createDirectoryTree(tmp)
+    try {
+      const link = builder.root.children['agent-data']
+      expect(link?.isTreeDir()).toBe(true)
+      expect(link?.isTreeDir() && link.hasChild('inner.md')).toBe(true)
+      expect(builder.getNode(path.join(tmp, 'agent-data', 'inner.md'))?.isTreeFile()).toBe(true)
+    } finally {
+      await builder.disposeAsync()
+    }
+  })
+
+  it('omits symlink entries when followSymlinks=false', async () => {
+    const target = path.join(tmp, 'real-target')
+    await mkdir(target)
+    await writeFile(path.join(target, 'inner.md'), 'inner')
+    await symlink(target, path.join(tmp, 'agent-data'), 'junction')
+
+    const builder = await createDirectoryTree(tmp, { followSymlinks: false })
+    try {
+      expect(builder.root.hasChild('agent-data')).toBe(false)
+      expect(builder.getNode(path.join(tmp, 'agent-data', 'inner.md'))).toBeNull()
+    } finally {
+      await builder.disposeAsync()
+    }
+  })
+
+  it('loads an empty tree for a dangling link with no regular files', async () => {
+    await symlink(path.join(tmp, 'missing-target'), path.join(tmp, 'dangling'), 'junction')
+
+    const builder = await createDirectoryTree(tmp, { maxDepth: 1 })
+    try {
+      expect(builder.root.children).toEqual({})
+    } finally {
+      await builder.disposeAsync()
+    }
+  })
+
+  it('preserves a top-level cycle entry with no regular files', async () => {
+    await symlink(tmp, path.join(tmp, 'loop'), 'junction')
+
+    const builder = await createDirectoryTree(tmp, { maxDepth: 1 })
+    try {
+      expect(builder.root.hasChild('loop')).toBe(true)
+    } finally {
+      await builder.disposeAsync()
+    }
+  })
 })
 
 describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', () => {
@@ -429,6 +484,36 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', 
       expect(snap.kind).toBe('directory')
       expect(JSON.stringify(snap)).toMatch(/"a\.md"/)
       expect(JSON.stringify(snap)).not.toMatch(/parent/)
+    } finally {
+      await builder.disposeAsync()
+    }
+  })
+
+  it('keeps symlinks created after ready absent when followSymlinks=false', async () => {
+    const target = path.join(tmp, 'real-target')
+    await mkdir(target)
+    await writeFile(path.join(target, 'inner.md'), 'inner')
+
+    const builder = await createDirectoryTree(tmp, { followSymlinks: false })
+    try {
+      const allEvents: TreeMutationEvent[] = []
+      const sub = builder.onMutation((e) => {
+        allEvents.push(e)
+      })
+      const linkPath = path.join(tmp, 'late-link')
+      await symlink(target, linkPath, 'junction')
+      // Canary flushes the watcher queue: once the real file's `added`
+      // arrives, any link `add` that chokidar emitted in its no-follow branch
+      // has had a chance to arrive too.
+      const canary = waitForEvent(builder, (e) => e.type === 'added' && e.path.endsWith('/canary.md'))
+      await writeFile(path.join(tmp, 'canary.md'), 'x')
+      await canary
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      sub.dispose()
+
+      expect(builder.root.hasChild('late-link')).toBe(false)
+      expect(builder.getNode(linkPath)).toBeNull()
+      expect(allEvents.some((e) => 'path' in e && e.path.endsWith('/late-link'))).toBe(false)
     } finally {
       await builder.disposeAsync()
     }
