@@ -61,7 +61,8 @@ export async function getDirectoryContents(token: string, target: string): Promi
     target = '/' + target
   }
 
-  let currentUrl = `${NUTSTORE_HOST}${target}`
+  const encodedPath = target.split('/').map(encodeURIComponent).join('/')
+  let currentUrl = `${NUTSTORE_HOST}${encodedPath}`
 
   while (true) {
     const response = await net.fetch(currentUrl, {
