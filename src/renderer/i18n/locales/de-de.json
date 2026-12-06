@@ -1724,6 +1724,7 @@
   "error.diagnosis.default_model_unavailable": "Die KI-Diagnose konnte nicht mit Ihrem Standardmodell ausgeführt werden. Prüfen Sie das Modell in den Einstellungen und versuchen Sie es erneut.",
   "error.diagnosis.deprecated": "Dieses Modell wurde außer Betrieb genommen, bitte wechseln Sie zu einem anderen Modell",
   "error.diagnosis.dsh": "Die Agent-Laufzeit konnte nicht gestartet werden. Erneut versuchen oder die App neu starten, falls der Fehler weiterhin auftritt",
+  "error.diagnosis.dsh_route_conflict": "Eine DeepSeek-Harness-Route steht im Konflikt mit der lokalen Konfiguration. Prüfen Sie die Einstellungen von DeepSeek Harness oder wählen Sie ein Modell direkt beim Anbieter.",
   "error.diagnosis.free_model_unavailable": "Die KI-Diagnose ist vorübergehend nicht verfügbar.",
   "error.diagnosis.go_to_settings": "Zu Einstellungen",
   "error.diagnosis.knowledge": "Vektorisierung der Wissensdatenbank fehlgeschlagen",

@@ -1724,6 +1724,7 @@
   "error.diagnosis.default_model_unavailable": "AI 诊断无法通过默认模型运行。请在设置中检查该模型后重试。",
   "error.diagnosis.deprecated": "该模型已弃用，请更换其他模型",
   "error.diagnosis.dsh": "Agent 运行时启动失败。请重试；若仍失败，请重启应用",
+  "error.diagnosis.dsh_route_conflict": "DeepSeek Harness 路由与本地配置冲突。请检查 DeepSeek Harness 设置，或选择直连提供商的模型。",
   "error.diagnosis.free_model_unavailable": "AI 诊断暂时不可用",
   "error.diagnosis.go_to_settings": "前往设置",
   "error.diagnosis.knowledge": "知识库向量化失败",
