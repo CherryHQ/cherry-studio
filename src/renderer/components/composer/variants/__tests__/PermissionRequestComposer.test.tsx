@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
@@ -70,12 +70,11 @@ vi.mock('@renderer/components/CodeViewer', () => ({
 
 const part = {
   type: 'tool-CustomTool',
-  toolName: 'CustomTool',
   toolCallId: 'call-1',
   state: 'approval-requested',
   input: { command: 'pnpm test' },
   approval: { id: 'approval-1' }
-} as unknown as CherryMessagePart
+} satisfies CherryMessagePart
 
 function makeRequest(overrides: Partial<PermissionRequestComposerRequest> = {}): PermissionRequestComposerRequest {
   const toolResponse: NormalToolResponse = {
@@ -615,9 +614,19 @@ describe('PermissionRequestComposer', () => {
   })
 
   describe('Agent settings changes', () => {
-    // Each test uses its own approval, as the preview is fetched once per approval.
+    beforeEach(() => {
+      vi.mocked(window.api.ipcApi.request).mockReset()
+    })
+
     function agentConfigRequest(approvalId: string, serverId: string, name: string, args: Record<string, unknown>) {
+      const { match } = makeRequest()
       return makeRequest({
+        match: {
+          ...match,
+          approvalId,
+          part: { ...part, approval: { id: approvalId }, input: args },
+          input: args
+        },
         approvalId,
         title: name,
         toolResponse: {
@@ -636,6 +645,162 @@ describe('PermissionRequestComposer', () => {
         }
       })
     }
+
+    const successfulPreview = { ok: true, data: { ok: true, summary: ['System Prompt: Old → New'] } }
+    const allowButton = () => screen.getByRole('button', { name: 'Allow' })
+
+    it.each([
+      ['cherry_tools', 'config_update'],
+      ['assistant', 'update_agent']
+    ])('blocks %s/%s until preview resolves and approves the matching request', async (server, name) => {
+      const preview = Promise.withResolvers<typeof successfulPreview>()
+      vi.mocked(window.api.ipcApi.request).mockReturnValueOnce(preview.promise)
+      const request = agentConfigRequest(`approval-prompt-edit-${name}`, server, name, { instructions: 'New' })
+      const onRespond = vi.fn()
+      render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
+
+      expect(allowButton()).toBeDisabled()
+      expect(within(allowButton()).queryByText('Enter')).not.toBeInTheDocument()
+      expect(allowButton()).toHaveAccessibleDescription('agent.toolPermission.agent_config.loading')
+      expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled()
+      fireEvent.click(allowButton())
+      fireEvent.keyDown(document, { key: 'Enter' })
+      expect(onRespond).not.toHaveBeenCalled()
+
+      await act(async () => preview.resolve(successfulPreview))
+      expect(allowButton()).toBeEnabled()
+      expect(within(allowButton()).getByText('Enter')).toBeInTheDocument()
+      if (name === 'config_update') fireEvent.click(allowButton())
+      else fireEvent.keyDown(document, { key: 'Enter' })
+      expect(onRespond).toHaveBeenCalledExactlyOnceWith({ match: request.match, approved: true })
+      expect(request.match.approvalId).toBe(request.approvalId)
+    })
+
+    it.each([
+      'approval_unavailable',
+      'protected_builtin_agent',
+      'no_changes',
+      'forbidden_permission_mode',
+      'invalid_request'
+    ])('disables Allow with an accessible reason for %s and keeps Deny available', async (code) => {
+      vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({ ok: true, data: { ok: false, code } })
+      const request = agentConfigRequest(`approval-terminal-${code}`, 'cherry_tools', 'config_update', {
+        instructions: 'New'
+      })
+      const onRespond = vi.fn()
+      render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
+
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent(`agent.toolPermission.agent_config.blocked.${code}`)
+      expect(allowButton()).toHaveAttribute('aria-describedby', alert.id)
+      expect(allowButton()).toBeDisabled()
+      expect(within(allowButton()).queryByText('Enter')).not.toBeInTheDocument()
+      expect(screen.getByText('New')).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
+      expect(onRespond).toHaveBeenCalledExactlyOnceWith({ match: request.match, approved: false })
+    })
+
+    it.each(['IPC rejection', 'preview_failed'])(
+      'recovers via Retry after %s without submitting a decision',
+      async (failure) => {
+        const ipc = vi.mocked(window.api.ipcApi.request)
+        if (failure === 'IPC rejection') ipc.mockRejectedValueOnce(new Error('Preview transport failed'))
+        else ipc.mockResolvedValueOnce({ ok: true, data: { ok: false, code: 'preview_failed' } })
+        const preview = Promise.withResolvers<typeof successfulPreview>()
+        ipc.mockReturnValueOnce(preview.promise)
+        const request = agentConfigRequest(`approval-retry-${failure}`, 'cherry_tools', 'config_update', {
+          instructions: 'New'
+        })
+        const onRespond = vi.fn()
+        render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
+
+        const retry = await screen.findByRole('button', { name: 'common.retry' })
+        expect(screen.getByRole('alert')).toHaveTextContent('agent.toolPermission.agent_config.error')
+        expect(allowButton()).toBeDisabled()
+        fireEvent.click(retry)
+        expect(ipc).toHaveBeenNthCalledWith(2, 'ai.agent.preview_config_change', { approvalId: request.approvalId })
+        expect(onRespond).not.toHaveBeenCalled()
+        expect(allowButton()).toBeDisabled()
+
+        await act(async () => preview.resolve(successfulPreview))
+        expect(allowButton()).toBeEnabled()
+        fireEvent.click(allowButton())
+        expect(onRespond).toHaveBeenCalledExactlyOnceWith({ match: request.match, approved: true })
+      }
+    )
+
+    it('ignores obsolete preview responses after approvalId changes', async () => {
+      const previous = Promise.withResolvers<typeof successfulPreview>()
+      const current = Promise.withResolvers<typeof successfulPreview>()
+      vi.mocked(window.api.ipcApi.request).mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
+      const onRespond = vi.fn()
+      const card = (id: string) => (
+        <PermissionRequestComposer
+          request={agentConfigRequest(id, 'cherry_tools', 'config_update', { instructions: 'New' })}
+          onRespond={onRespond}
+        />
+      )
+      const { rerender } = render(card('approval-old'))
+      rerender(card('approval-new'))
+      await act(async () => previous.resolve(successfulPreview))
+      expect(allowButton()).toBeDisabled()
+
+      await act(async () => current.resolve(successfulPreview))
+      expect(allowButton()).toBeEnabled()
+    })
+
+    it('does not reuse an earlier success across a same-ID remount after approval expires', async () => {
+      vi.mocked(window.api.ipcApi.request)
+        .mockResolvedValueOnce(successfulPreview)
+        .mockResolvedValueOnce({ ok: true, data: { ok: false, code: 'approval_unavailable' } })
+      const request = agentConfigRequest('approval-remount', 'cherry_tools', 'config_update', { instructions: 'New' })
+      const card = <PermissionRequestComposer request={request} onRespond={vi.fn()} />
+      const { unmount } = render(card)
+      await waitFor(() => expect(allowButton()).toBeEnabled())
+      unmount()
+
+      render(card)
+      expect(allowButton()).toBeDisabled()
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'agent.toolPermission.agent_config.blocked.approval_unavailable'
+      )
+      expect(allowButton()).toBeDisabled()
+    })
+
+    it.each(['qualified provider', 'local-option overlap'])('enforces preview gating for %s', async (kind) => {
+      const preview = Promise.withResolvers<typeof successfulPreview>()
+      vi.mocked(window.api.ipcApi.request).mockReturnValueOnce(preview.promise)
+      const request = agentConfigRequest(`approval-gated-${kind}`, 'cherry_tools', 'config_update', {
+        instructions: 'New'
+      })
+      if (kind === 'qualified provider') {
+        request.toolResponse = {
+          id: 'call-1',
+          toolCallId: 'call-1',
+          status: 'pending',
+          arguments: request.toolResponse.arguments,
+          tool: { id: 'config', type: 'provider', name: 'mcp__cherry_tools__config_update' }
+        }
+      } else {
+        request.toolResponse.arguments = {
+          instructions: 'New',
+          localPermissionOptions: [{ optionId: 'allow', decision: 'accept', name: 'Local Allow' }]
+        }
+      }
+      const onRespond = vi.fn()
+      render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
+
+      expect(screen.getByTestId('agent-config-change-preview')).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Local Allow' })).not.toBeInTheDocument()
+      expect(allowButton()).toBeDisabled()
+      fireEvent.click(allowButton())
+      fireEvent.keyDown(document, { key: 'Enter' })
+      expect(onRespond).not.toHaveBeenCalled()
+
+      await act(async () => preview.resolve(successfulPreview))
+      expect(allowButton()).toBeEnabled()
+    })
 
     it.each([
       ['update_agent', 'assistant', 'update_agent'],
@@ -726,7 +891,6 @@ describe('PermissionRequestComposer', () => {
       render(
         <PermissionRequestComposer
           request={agentConfigRequest('approval-loading', 'assistant', 'update_agent', { model: 'wire::other' })}
-          requiresAgentConfigPreview
           onRespond={vi.fn()}
         />
       )
@@ -737,7 +901,10 @@ describe('PermissionRequestComposer', () => {
     })
 
     it('falls back to the raw arguments when main cannot preview the change', async () => {
-      vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({ ok: true, data: { ok: false } })
+      vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({
+        ok: true,
+        data: { ok: false, code: 'preview_failed' }
+      })
       render(
         <PermissionRequestComposer
           request={agentConfigRequest('approval-refused', 'assistant', 'update_agent', {

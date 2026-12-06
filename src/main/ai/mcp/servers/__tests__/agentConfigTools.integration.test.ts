@@ -566,7 +566,66 @@ describe('Agent create and configure tools', () => {
         previewAgentConfigChange(
           pendingApproval('mcp__assistant__update_agent', { agentId: 'target', permissionMode: 'bypassPermissions' })
         )
-      ).toEqual({ ok: false })
+      ).toEqual({ ok: false, code: 'forbidden_permission_mode' })
+    })
+
+    it('returns structured failure codes for non-approvable previews', () => {
+      const builtinId = seedBuiltinAgent(BUILTIN_AGENT_ROLE.ASSISTANT)
+      seedAgent('target')
+      const session = createSession('target')
+      const self = (input: Record<string, unknown>) =>
+        pendingApproval('mcp__cherry_tools__config_update', input, session.id)
+
+      const failures = [
+        ['missing-approval', 'approval_unavailable'],
+        [
+          pendingApproval('mcp__assistant__update_agent', { agentId: builtinId, instructions: 'New' }),
+          'protected_builtin_agent'
+        ],
+        [self({ instructions: '  Original instructions  ' }), 'no_changes'],
+        [self({ permissionMode: 'bypassPermissions' }), 'forbidden_permission_mode'],
+        [self({ prompt: 'wrong' }), 'invalid_request'],
+        ...[undefined, null, '', KNOWLEDGE_BASE].map((cherryApprovalExecution) => [
+          self({ instructions: 'New', cherryApprovalExecution }),
+          'invalid_request'
+        ]),
+        [pendingApproval('mcp__cherry-tools__kb_manage', {}), 'invalid_request']
+      ]
+      for (const [approvalId, code] of failures) {
+        expect.soft(previewAgentConfigChange(approvalId)).toEqual({ ok: false, code })
+      }
+
+      const readAgent = vi.spyOn(agentService, 'getAgent').mockImplementationOnce(() => {
+        throw new Error('Settings read failed')
+      })
+      try {
+        expect(previewAgentConfigChange(self({ instructions: 'New' }))).toEqual({
+          ok: false,
+          code: 'preview_failed'
+        })
+      } finally {
+        readAgent.mockRestore()
+      }
+    })
+
+    it('previews, approves, executes config_update, and persists the new prompt in SQLite', async () => {
+      seedAgent('target')
+      const session = createSession('target')
+      const instructions = 'Always answer with bullet points.'
+      const approvalId = pendingApproval('mcp__cherry_tools__config_update', { instructions }, session.id)
+
+      expect(previewAgentConfigChange(approvalId)).toMatchObject({
+        ok: true,
+        summary: ['System Prompt: Original instructions → Always answer with bullet points.']
+      })
+      expect(agentService.getAgent('target')?.instructions).toBe('Original instructions')
+
+      const input = prepareAgentConfigApproval(approvalId, { approved: true }).executionInput!()
+      expect(input).toHaveProperty('cherryApprovalExecution', expect.any(String))
+      const result = await callBuiltinTool(cherryToolsServer('target', session.id), 'config_update', input)
+
+      expect(result.isError).not.toBe(true)
+      expect(agentService.getAgent('target')?.instructions).toBe(instructions)
     })
 
     // Catches an Allow on a card that showed only the description, while approving would now also rewrite the mode.
@@ -741,10 +800,10 @@ describe('Agent create and configure tools', () => {
     it('previews nothing for an approval that is not an Agent settings change', () => {
       seedAgent('target')
 
-      expect(previewAgentConfigChange('missing-approval')).toEqual({ ok: false })
+      expect(previewAgentConfigChange('missing-approval')).toEqual({ ok: false, code: 'approval_unavailable' })
       expect(
         previewAgentConfigChange(pendingApproval('mcp__cherry-tools__kb_manage', { agentId: 'target', name: 'x' }))
-      ).toEqual({ ok: false })
+      ).toEqual({ ok: false, code: 'invalid_request' })
     })
   })
 

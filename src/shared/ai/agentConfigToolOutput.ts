@@ -22,6 +22,16 @@ export const AssistantCreateToolOutputSchema = z.object({
 })
 export type AssistantCreateToolOutput = z.infer<typeof AssistantCreateToolOutputSchema>
 
+export const AgentConfigPreviewFailureCodeSchema = z.enum([
+  'approval_unavailable',
+  'protected_builtin_agent',
+  'no_changes',
+  'forbidden_permission_mode',
+  'invalid_request',
+  'preview_failed'
+])
+export type AgentConfigPreviewFailureCode = z.infer<typeof AgentConfigPreviewFailureCodeSchema>
+
 /** What a pending create or update would do, shown on its approval card before anything is written. */
 export const AgentConfigChangePreviewSchema = z.discriminatedUnion('ok', [
   z.strictObject({
@@ -41,6 +51,6 @@ export const AgentConfigChangePreviewSchema = z.discriminatedUnion('ok', [
       })
       .optional()
   }),
-  z.strictObject({ ok: z.literal(false) })
+  z.strictObject({ ok: z.literal(false), code: AgentConfigPreviewFailureCodeSchema })
 ])
 export type AgentConfigChangePreview = z.infer<typeof AgentConfigChangePreviewSchema>

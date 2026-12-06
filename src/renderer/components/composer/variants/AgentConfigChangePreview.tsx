@@ -1,10 +1,22 @@
-import { ChevronRight, Loader2 } from 'lucide-react'
+import { ChevronRight, Loader2, TriangleAlert } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@cherrystudio/ui'
 import { ResourceIdentityRow } from '@renderer/components/chat/messages/tools/agent'
 import { cn } from '@renderer/utils/style'
-import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agentConfigToolOutput'
+import type {
+  AgentConfigChangePreview as ConfigPreview,
+  AgentConfigPreviewFailureCode
+} from '@shared/ai/agentConfigToolOutput'
+
+const BLOCKED_REASON_KEYS = {
+  approval_unavailable: 'agent.toolPermission.agent_config.blocked.approval_unavailable',
+  protected_builtin_agent: 'agent.toolPermission.agent_config.blocked.protected_builtin_agent',
+  no_changes: 'agent.toolPermission.agent_config.blocked.no_changes',
+  forbidden_permission_mode: 'agent.toolPermission.agent_config.blocked.forbidden_permission_mode',
+  invalid_request: 'agent.toolPermission.agent_config.blocked.invalid_request'
+} satisfies Record<Exclude<AgentConfigPreviewFailureCode, 'preview_failed'>, string>
 
 /**
  * Approval body for an Agent or Assistant create or settings change, read from main: the new resource's
@@ -12,29 +24,57 @@ import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agent
  * screen until the preview arrives or when it cannot be built.
  */
 export function AgentConfigChangePreview({
+  status,
   data,
-  failed,
+  statusId,
+  isSubmitting,
+  onRetry,
   args
 }: {
+  status: 'loading' | 'ready' | 'failed'
   data?: ConfigPreview
-  failed: boolean
+  statusId?: string
+  isSubmitting?: boolean
+  onRetry?: () => void
   args: ReactNode
 }) {
   const { t } = useTranslation()
   const [showArgs, setShowArgs] = useState(false)
   const [showFull, setShowFull] = useState(false)
 
-  if (!data?.ok) {
+  if (status === 'loading') {
     return (
       <div data-testid="agent-config-change-preview">
-        <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
-          {failed || data ? (
-            t('agent.toolPermission.agent_config.error')
-          ) : (
-            <>
-              <Loader2 aria-hidden="true" className="size-3 animate-spin" />
-              {t('agent.toolPermission.agent_config.loading')}
-            </>
+        <div id={statusId} role="status" className="flex items-center gap-1.5 text-muted-foreground text-xs">
+          <Loader2 aria-hidden="true" className="size-3 animate-spin" />
+          {t('agent.toolPermission.agent_config.loading')}
+        </div>
+        {args}
+      </div>
+    )
+  }
+
+  if (status === 'failed' || !data?.ok) {
+    const code = data?.ok === false ? data.code : 'preview_failed'
+    const isRetryable = code === 'preview_failed'
+    const reason = t(isRetryable ? 'agent.toolPermission.agent_config.error' : BLOCKED_REASON_KEYS[code])
+    return (
+      <div data-testid="agent-config-change-preview">
+        <div className="rounded-[10px] border border-warning-border bg-warning-subtle px-2.5 py-2 text-warning-subtle-foreground text-xs">
+          <div id={statusId} role="alert" className="flex items-start gap-1.5">
+            <TriangleAlert aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+            {reason}
+          </div>
+          {isRetryable && onRetry && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-2"
+              disabled={isSubmitting}
+              onClick={onRetry}>
+              {t('common.retry')}
+            </Button>
           )}
         </div>
         {args}
