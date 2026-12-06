@@ -5,8 +5,32 @@ import { describe, expect, it } from 'vitest'
 import { normalizeProviderError } from '@main/ai/runtime/aiSdk/params/features/providerErrorBoundary'
 import { createLocalError } from '@shared/utils/localError'
 
-import { PiRetiredHistoryValidationError } from '../../runtime/pi/retiredSessionHistory'
 import { serializeError } from '../serializeError'
+
+/**
+ * Local stand-in for the removed legacy `PiRetiredHistoryValidationError`
+ * (src/main/ai/runtime/pi/retiredSessionHistory.ts, deleted with the legacy
+ * Pi runtime in #26394). The serialized shape -- app-owned `i18nKey` /
+ * `detailI18nKey` / `detailI18nValues` plus `sessionId` -- is what this suite
+ * verifies, so the double preserves the plumbing coverage without depending
+ * on the retired module.
+ */
+class PiRetiredHistoryValidationError extends Error {
+  override name = 'PiRetiredHistoryValidationError'
+  readonly i18nKey = 'pi_retired_history_validation_failed'
+  readonly detailI18nKey = 'pi_retired_history_validation_failed_detail'
+  readonly detailI18nValues: Record<string, string>
+  readonly sessionId: string
+
+  constructor(sessionId: string) {
+    super(
+      `Pi runtime retired-session migration failed validation for session ${sessionId}; ` +
+        `the migrated history was not saved. Retry opening the session — migration will be attempted again automatically.`
+    )
+    this.sessionId = sessionId
+    this.detailI18nValues = { sessionId }
+  }
+}
 
 describe('serializeError', () => {
   it.each([false, true])('serializes a local SQLite query failure (wrapped=%s)', (wrapped) => {
