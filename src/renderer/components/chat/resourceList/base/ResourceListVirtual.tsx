@@ -115,8 +115,9 @@ function isSectionVirtualGroup(group: ResourceListVirtualGroupData) {
 
 function getListViewportClassName() {
   return cn(
-    // The active option shows focus for the listbox.
-    'outline-none [contain:layout_paint]',
+    // The active option shows focus for the listbox. Without one, such as when its group is collapsed,
+    // the listbox draws its own halo.
+    'rounded-lg [contain:layout_paint] [&[aria-activedescendant]]:outline-none',
     // Sortable row shells take focus, so their halo follows the row radius.
     '[&_[aria-roledescription=draggable]]:rounded-lg',
     '[&>div>div>[data-index]]:transition-transform [&>div>div>[data-index]]:duration-200 [&>div>div>[data-index]]:ease-out',
@@ -529,14 +530,14 @@ export function VirtualItems<T extends ResourceListItemBase>({
         role="listbox"
         groups={groups}
         className={getListViewportClassName()}
-        // The cancelled 3px left padding keeps row focus halos inside the viewport clip.
-        contentProps={{ className: cn('pt-0.5 pr-2 pb-1.5 pl-[3px]', className) }}
+        // Cancelled 3px side padding keeps row halos inside the viewport and the listbox halo inside the pane.
+        contentProps={{ className: cn('px-[3px] pt-0.5 pb-1.5', className) }}
         scrollerProps={{
           'aria-label': ariaLabel,
           onKeyDown: handleListboxKeyDown,
           tabIndex: 0
         }}
-        scrollAreaClassName="-mr-2 -ml-[3px] min-h-0 flex-1"
+        scrollAreaClassName="-mx-[3px] min-h-0 flex-1"
         // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
         scrollPaddingStart={3}
         scrollPaddingEnd={3}
@@ -785,14 +786,14 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
         role="listbox"
         groups={groups}
         className={getListViewportClassName()}
-        // The cancelled 3px left padding keeps row focus halos inside the viewport clip.
-        contentProps={{ className: cn('pt-0.5 pr-2 pb-1.5 pl-[3px]', className) }}
+        // Cancelled 3px side padding keeps row halos inside the viewport and the listbox halo inside the pane.
+        contentProps={{ className: cn('px-[3px] pt-0.5 pb-1.5', className) }}
         scrollerProps={{
           'aria-label': ariaLabel,
           onKeyDown: handleListboxKeyDown,
           tabIndex: 0
         }}
-        scrollAreaClassName="-mr-2 -ml-[3px] min-h-0 flex-1"
+        scrollAreaClassName="-mx-[3px] min-h-0 flex-1"
         // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
         scrollPaddingStart={3}
         scrollPaddingEnd={3}
