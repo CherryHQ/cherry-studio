@@ -63,7 +63,7 @@ export function SkillSubscriptionBar({
         <Button
           size="sm"
           variant={sourceId === null ? 'default' : 'ghost'}
-          className="shrink-0 rounded-full focus-visible:underline"
+          className="shrink-0 rounded-full"
           style={sourceId === null ? { backgroundColor: 'var(--primary)' } : undefined}
           aria-pressed={sourceId === null}
           onClick={() => onSelect(null)}>

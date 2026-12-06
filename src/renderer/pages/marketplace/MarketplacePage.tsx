@@ -193,7 +193,7 @@ export default function MarketplacePage() {
               <Button
                 size="sm"
                 variant={moreMcpSources ? 'ghost' : 'default'}
-                className="shrink-0 rounded-full focus-visible:underline"
+                className="shrink-0 rounded-full"
                 aria-pressed={!moreMcpSources}
                 style={moreMcpSources ? undefined : { backgroundColor: 'var(--primary)' }}
                 onClick={() =>
