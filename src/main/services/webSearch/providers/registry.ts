@@ -1,6 +1,7 @@
 import type { WebSearchProvider } from '@shared/data/preference/preferenceTypes'
 
 import type { ApiKeyRotationState } from '../utils/provider'
+import { AutomProvider } from './api/AutomProvider'
 import { BochaProvider } from './api/BochaProvider'
 import { Crawl4AIProvider } from './api/Crawl4AIProvider'
 import { DeepSeekProvider } from './api/DeepSeekProvider'
@@ -50,5 +51,6 @@ export const WEB_SEARCH_PROVIDER_REGISTRY = {
   searchapi: SearchApiProvider,
   serpapi: SerpApiProvider,
   serpkite: SerpKiteProvider,
+  autom: AutomProvider,
   duckduckgo: DuckduckgoProvider
 } as const satisfies Record<WebSearchProvider['id'], WebSearchProviderConstructor>

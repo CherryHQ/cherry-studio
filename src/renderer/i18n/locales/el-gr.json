@@ -7623,6 +7623,7 @@
   "settings.tool.websearch.model_tools_preferred.description": "Αν το μοντέλο δεν διαθέτει αυτά τα εργαλεία, η συνομιλία χρησιμοποιεί τους παρακάτω παρόχους. Οι πράκτορες χρησιμοποιούν πάντα αυτούς τους παρόχους.",
   "settings.tool.websearch.model_tools_preferred.label": "Προτίμηση των εργαλείων ιστού του μοντέλου στη συνομιλία",
   "settings.tool.websearch.needs_configuration": "Απαιτείται ρύθμιση",
+  "settings.tool.websearch.provider_description.autom": "SERP API της Autom που επιστρέφει αποτελέσματα Google, Bing, Brave, DuckDuckGo ή Yahoo ως δομημένο JSON με ένα κλειδί.",
   "settings.tool.websearch.provider_description.bocha": "Κινέζικο API αναζήτησης τεχνητής νοημοσύνης με πραγματικές δυνατότητες στον ιστό και δομημένα αποτελέσματα.",
   "settings.tool.websearch.provider_description.crawl4ai": "Χρησιμοποιήστε το Crawl4AI Cloud με ένα κλειδί API ή εισαγάγετε τη διεύθυνση μιας αυτοφιλοξενούμενης εγκατάστασης Crawl4AI με προαιρετικό διακριτικό πρόσβασης.",
   "settings.tool.websearch.provider_description.deepseek": "Επίσημα API αναζήτησης και ανάκτησης της DeepSeek, με καταταγμένα αποτελέσματα και περιεχόμενο σελίδων σε Markdown.",

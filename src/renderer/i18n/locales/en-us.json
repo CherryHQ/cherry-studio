@@ -7623,6 +7623,7 @@
   "settings.tool.websearch.model_tools_preferred.description": "If the model lacks these tools, chats use the providers below. Agents always use these providers.",
   "settings.tool.websearch.model_tools_preferred.label": "Prefer model-native web tools in chat",
   "settings.tool.websearch.needs_configuration": "Needs setup",
+  "settings.tool.websearch.provider_description.autom": "Autom SERP API returning Google, Bing, Brave, DuckDuckGo or Yahoo results as structured JSON with one key.",
   "settings.tool.websearch.provider_description.bocha": "Chinese AI search API with real-time web and structured results.",
   "settings.tool.websearch.provider_description.crawl4ai": "Use Crawl4AI Cloud with an API key, or enter a self-hosted Crawl4AI address with an optional token.",
   "settings.tool.websearch.provider_description.deepseek": "DeepSeek official Search and Fetch APIs, returning ranked web results and Markdown page content.",

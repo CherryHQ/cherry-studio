@@ -7623,6 +7623,7 @@
   "settings.tool.websearch.model_tools_preferred.description": "모델에 이 도구가 없으면 채팅은 아래 제공자를 사용합니다. 에이전트는 항상 아래 제공자를 사용합니다.",
   "settings.tool.websearch.model_tools_preferred.label": "채팅에서 모델에 내장된 웹 도구 우선 사용",
   "settings.tool.websearch.needs_configuration": "설정 필요",
+  "settings.tool.websearch.provider_description.autom": "하나의 키로 Google, Bing, Brave, DuckDuckGo 또는 Yahoo 검색 결과를 구조화된 JSON으로 반환하는 Autom SERP API.",
   "settings.tool.websearch.provider_description.bocha": "실시간 웹 및 구조화된 결과를 제공하는 중국어 AI 검색 API입니다.",
   "settings.tool.websearch.provider_description.crawl4ai": "API 키로 Crawl4AI Cloud를 사용하거나, 자체 호스팅 Crawl4AI 주소와 선택적 토큰을 입력하세요.",
   "settings.tool.websearch.provider_description.deepseek": "순위가 매겨진 웹 결과와 Markdown 페이지 콘텐츠를 반환하는 DeepSeek 공식 Search 및 Fetch API입니다.",

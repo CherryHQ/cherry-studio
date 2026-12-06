@@ -7623,6 +7623,7 @@
   "settings.tool.websearch.model_tools_preferred.description": "หากโมเดลไม่มีเครื่องมือเหล่านี้ แชทจะใช้ผู้ให้บริการด้านล่าง เอเจนต์จะใช้ผู้ให้บริการเหล่านี้เสมอ",
   "settings.tool.websearch.model_tools_preferred.label": "ใช้เครื่องมือเว็บในตัวของโมเดลก่อนในแชท",
   "settings.tool.websearch.needs_configuration": "ต้องตั้งค่า",
+  "settings.tool.websearch.provider_description.autom": "Autom SERP API ส่งผลการค้นหา Google, Bing, Brave, DuckDuckGo หรือ Yahoo เป็น JSON แบบมีโครงสร้างด้วยคีย์เดียว",
   "settings.tool.websearch.provider_description.bocha": "AI search API จีนที่มีผลลัพธ์เว็บและโครงสร้างเวลาจริง",
   "settings.tool.websearch.provider_description.crawl4ai": "ใช้ Crawl4AI Cloud พร้อมคีย์ API หรือป้อนที่อยู่ Crawl4AI ที่โฮสต์เอง โดยจะระบุโทเค็นหรือไม่ก็ได้",
   "settings.tool.websearch.provider_description.deepseek": "API ค้นหาและดึงข้อมูลอย่างเป็นทางการของ DeepSeek ให้ผลการค้นหาเว็บที่จัดอันดับและเนื้อหาหน้าเว็บเป็น Markdown",

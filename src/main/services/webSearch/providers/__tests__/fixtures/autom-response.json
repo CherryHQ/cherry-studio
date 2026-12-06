@@ -1,0 +1,30 @@
+{
+  "search_parameters": {
+    "query": "latest web research",
+    "engine": "google"
+  },
+  "organic_results": [
+    {
+      "position": 1,
+      "title": " Autom Title ",
+      "link": "https://autom.example/result",
+      "snippet": " Autom Snippet ",
+      "date": "Mar 5, 2026"
+    },
+    {
+      "position": 2,
+      "title": "Ad without a link"
+    },
+    {
+      "position": 3,
+      "link": "https://second.example/page",
+      "snippet": "Untitled result"
+    },
+    {
+      "position": 4,
+      "title": "Third Title",
+      "link": "https://third.example/",
+      "snippet": "Third Snippet"
+    }
+  ]
+}

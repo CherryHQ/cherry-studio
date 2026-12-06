@@ -7623,6 +7623,7 @@
   "settings.tool.websearch.model_tools_preferred.description": "Modelde bu araçlar yoksa sohbet aşağıdaki sağlayıcıları kullanır. Ajanlar her zaman bu sağlayıcıları kullanır.",
   "settings.tool.websearch.model_tools_preferred.label": "Sohbette modelin yerleşik web araçlarını tercih et",
   "settings.tool.websearch.needs_configuration": "Kurulum gerekli",
+  "settings.tool.websearch.provider_description.autom": "Tek bir anahtarla Google, Bing, Brave, DuckDuckGo veya Yahoo sonuçlarını yapılandırılmış JSON olarak döndüren Autom SERP API'si.",
   "settings.tool.websearch.provider_description.bocha": "Gerçek zamanlı web ve yapılandırılmış sonuçlar sunan Çin merkezli yapay zekâ arama API'si.",
   "settings.tool.websearch.provider_description.crawl4ai": "Crawl4AI Cloud’u bir API anahtarıyla kullanın veya kendi sunucunuzda barındırdığınız Crawl4AI adresini girin; bu durumda token isteğe bağlıdır.",
   "settings.tool.websearch.provider_description.deepseek": "DeepSeek'in resmî Arama ve Getirme API'leri; sıralı web sonuçları ve Markdown sayfa içeriği sağlar.",

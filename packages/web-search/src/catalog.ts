@@ -70,6 +70,7 @@ export const WEB_SEARCH_PROVIDER_CATALOG: Readonly<Record<RemoteProviderId, WebS
         defaultApiHost: 'https://serpapi.com/search'
       })
     ]),
-    serpkite: provider('serpkite', 'SerpKite', [capability('searchKeywords', 'required', 'https://api.serpkite.com')])
+    serpkite: provider('serpkite', 'SerpKite', [capability('searchKeywords', 'required', 'https://api.serpkite.com')]),
+    autom: provider('autom', 'Autom', [capability('searchKeywords', 'required', 'https://api.autom.dev')])
   }
 )

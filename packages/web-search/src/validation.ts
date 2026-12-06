@@ -50,8 +50,8 @@ export function validateWebSearchCall(call: WebSearchCall): readonly WebSearchVa
     if (call.config.engine !== undefined && call.providerId !== 'serpapi') {
       add('option_unsupported', ['config', 'engine'], 'Only SerpApi supports engine')
     }
-    if (call.config.engines?.length && call.providerId !== 'searxng') {
-      add('option_unsupported', ['config', 'engines'], 'Only SearXNG supports engines')
+    if (call.config.engines?.length && !['searxng', 'autom'].includes(call.providerId)) {
+      add('option_unsupported', ['config', 'engines'], 'Only SearXNG and Autom support engines')
     }
     if (call.config.useDefaultResultCount !== undefined && call.providerId !== 'yuanbao') {
       add('option_unsupported', ['config', 'useDefaultResultCount'], 'Only Yuanbao supports the default result count')
