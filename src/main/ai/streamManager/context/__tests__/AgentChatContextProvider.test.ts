@@ -1,3 +1,4 @@
+import { v7 as uuid } from 'uuid'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
@@ -21,6 +22,9 @@ const mocks = vi.hoisted(() => ({
   runtimeBeginTurn: vi.fn(),
   runtimeEnqueueUserMessage: vi.fn(),
   runtimeIsSessionBusy: vi.fn(),
+  runtimeIsSessionBusyForArchive: vi.fn(),
+  runtimePrepareBranch: vi.fn(async () => {}),
+  runtimeCloseSession: vi.fn(async () => {}),
   runtimeAssertWritable: vi.fn(),
   runtimeAssertSessionEditable: vi.fn(),
   runtimeEditSession: vi.fn(),
@@ -137,7 +141,7 @@ describe('AgentChatContextProvider', () => {
     }))
     mocks.saveMessagesTx.mockImplementation((_tx, { sessionId, messages }) =>
       messages.map((message) => ({
-        id: message.id,
+        id: message.id ?? uuid(),
         sessionId,
         role: message.role,
         data: message.data,
@@ -158,7 +162,9 @@ describe('AgentChatContextProvider', () => {
       if (name === 'WindowManager') return { broadcast: mocks.broadcast }
       if (name === 'AgentSessionRuntimeService') {
         return {
-          prepareBranch: async () => {},
+          prepareBranch: mocks.runtimePrepareBranch,
+          closeSession: mocks.runtimeCloseSession,
+          isSessionBusyForArchive: mocks.runtimeIsSessionBusyForArchive,
           isSlashCommandPending: () => false,
           beginTurn: mocks.runtimeBeginTurn,
           enqueueUserMessage: mocks.runtimeEnqueueUserMessage,
@@ -177,10 +183,91 @@ describe('AgentChatContextProvider', () => {
     })
     mocks.runtimeValidateSession.mockResolvedValue(undefined)
     mocks.runtimeIsSessionBusy.mockReturnValue(false)
+    mocks.runtimeIsSessionBusyForArchive.mockReturnValue(false)
     mocks.runtimeEditSession.mockImplementation(async (_sessionId, _target, fn) => fn({}, 'native-session'))
     // clearAllMocks preserves return values: re-seed the name map so override
     // tests can't leak state into later cases.
     mocks.getModelNames.mockReturnValue(new Map())
+  })
+
+  it('closes warm session and prepends a data-clear boundary atomically when isolating a non-empty session', async () => {
+    mocks.hasSessionMessages.mockReturnValue(true)
+
+    const prepared = await provider.prepareAgentSessionDispatch(
+      makeSubscriber(),
+      openReq(),
+      {},
+      {
+        hasLiveStream: false,
+        isolateContext: true
+      }
+    )
+
+    expect(mocks.runtimeIsSessionBusyForArchive).toHaveBeenCalledExactlyOnceWith('session-1')
+    expect(mocks.runtimeCloseSession).toHaveBeenCalledExactlyOnceWith('session-1')
+    expect(mocks.runtimeCloseSession).toHaveBeenCalledBefore(mocks.saveMessagesTx)
+    expect(mocks.runtimePrepareBranch).not.toHaveBeenCalled()
+    expect(mocks.saveMessagesTx).toHaveBeenCalledOnce()
+    const [, params] = mocks.saveMessagesTx.mock.calls[0]
+    expect(params).not.toHaveProperty('contextId')
+    expect(params.messages).toEqual([
+      expect.objectContaining({
+        id: expect.any(String),
+        role: 'system',
+        status: 'success',
+        data: { parts: [{ type: 'data-clear', data: {} }] }
+      }),
+      expect.objectContaining({ role: 'user' }),
+      expect.objectContaining({ role: 'assistant' })
+    ])
+    expect(params.messages[0].id! < params.messages[1].id!).toBe(true)
+    expect(params.messages[1].id! < params.messages[2].id!).toBe(true)
+    const reserved = prepared.reservedMessages!
+    expect(reserved.map(({ role }) => role)).toEqual(['system', 'user', 'assistant'])
+    expect(mocks.runtimeBeginTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userMessage: expect.objectContaining({ id: params.messages[1].id, role: 'user' })
+      })
+    )
+    expect(mocks.broadcast.mock.calls.flatMap(([, effects]) => effects)).toContainEqual({
+      endpoint: '/agent-sessions/:sessionId/messages',
+      kind: 'membership',
+      routeParams: { sessionId: 'session-1' },
+      entityIds: reserved.map(({ id }) => id)
+    })
+  })
+
+  it('skips the data-clear divider when isolating an empty session (hasSessionMessages=false)', async () => {
+    await provider.prepareAgentSessionDispatch(
+      makeSubscriber(),
+      openReq(),
+      {},
+      {
+        hasLiveStream: false,
+        isolateContext: true
+      }
+    )
+
+    expect(mocks.saveMessagesTx).toHaveBeenCalledOnce()
+    expect(mocks.saveMessagesTx.mock.calls[0][1].messages.map(({ role }) => role)).toEqual(['user', 'assistant'])
+  })
+
+  it('rejects with RESOURCE_LOCKED before closing when background work is active (isSessionBusyForArchive=true)', async () => {
+    mocks.runtimeIsSessionBusyForArchive.mockReturnValue(true)
+
+    await expect(
+      provider.prepareAgentSessionDispatch(
+        makeSubscriber(),
+        openReq(),
+        {},
+        {
+          hasLiveStream: false,
+          isolateContext: true
+        }
+      )
+    ).rejects.toMatchObject({ code: 'RESOURCE_LOCKED' })
+    expect(mocks.runtimeCloseSession).not.toHaveBeenCalled()
+    expect(mocks.saveMessagesTx).not.toHaveBeenCalled()
   })
 
   it('keeps the captured branch when the user changes selection during validation', async () => {

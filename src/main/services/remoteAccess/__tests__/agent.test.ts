@@ -1586,6 +1586,7 @@ describe('remote agent access', () => {
           },
           userMessageId: randomUUID(),
           userMessageParts: [{ type: 'text', text: params.text }],
+          hasExistingMessages: false,
           shouldAutoNameInitialTurn: false
         }
       })
@@ -1681,6 +1682,7 @@ describe('remote agent access', () => {
         },
         userMessageId,
         userMessageParts: [{ type: 'text', text: 'reserved' }],
+        hasExistingMessages: false,
         shouldAutoNameInitialTurn: false
       })
       let activated = false

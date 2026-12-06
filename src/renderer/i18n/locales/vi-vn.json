@@ -547,7 +547,7 @@
   "agent.tasks.reuseSession.description": "Tiếp tục mỗi lần chạy trong cùng một phiên thay vì bắt đầu một phiên mới.",
   "agent.tasks.reuseSession.label": "Tái sử dụng phiên",
   "agent.tasks.reuseSession.pending": "Đang chờ lần chạy đầu tiên",
-  "agent.tasks.reuseSession.warning": "Một phiên được tái sử dụng liên tục tích lũy ngữ cảnh, điều này làm tăng chi phí token theo thời gian và có thể tràn cửa sổ ngữ cảnh của mô hình. Để gắn lại một phiên sạch, hãy tắt và lưu, sau đó bật và lưu.",
+  "agent.tasks.reuseSession.warning": "Mỗi lần chạy chỉ sử dụng ngữ cảnh của lần kích hoạt hiện tại. Tin nhắn từ các lần chạy trước vẫn hiển thị trong phiên này.",
   "agent.tasks.run": "Chạy",
   "agent.tasks.runSummary.cancelled": "Lần chạy gần nhất đã bị hủy · {{time}}",
   "agent.tasks.runSummary.completed": "Lần chạy gần nhất thành công · {{time}}",

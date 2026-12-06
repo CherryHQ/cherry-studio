@@ -547,7 +547,7 @@
   "agent.tasks.reuseSession.description": "Her seferinde yeni bir oturum başlatmak yerine tüm çalıştırmaları aynı oturumda sürdürür.",
   "agent.tasks.reuseSession.label": "Oturumu yeniden kullan",
   "agent.tasks.reuseSession.pending": "İlk çalıştırma bekleniyor",
-  "agent.tasks.reuseSession.warning": "Yeniden kullanılan bir oturumda bağlam birikmeye devam eder; bu durum zamanla token maliyetini artırır ve modelin bağlam penceresinin aşılmasına yol açabilir. Temiz bir oturumu yeniden bağlamak için devre dışı bırakıp kaydedin, ardından etkinleştirip kaydedin.",
+  "agent.tasks.reuseSession.warning": "Her çalıştırma yalnızca mevcut tetikleyicinin bağlamını kullanır. Önceki çalıştırmaların mesajları bu oturumda görünmeye devam eder.",
   "agent.tasks.run": "Çalıştır",
   "agent.tasks.runSummary.cancelled": "Son çalıştırma iptal edildi · {{time}}",
   "agent.tasks.runSummary.completed": "Son çalıştırma başarılı oldu · {{time}}",

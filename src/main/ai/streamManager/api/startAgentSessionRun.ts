@@ -26,6 +26,8 @@ export async function startAgentSessionRun(input: {
   userParts: CherryMessagePart[]
   listeners: StreamListener[]
   headless?: boolean
+  /** Close any warm runtime connection and start a fresh context boundary before appending this turn. */
+  isolateContext?: boolean
   /** Explicit override from a bound channel, scoped to this headless turn. */
   permissionModeOverride?: AgentPermissionMode
   /** Recipients authorized only for this run; [] deliberately disables notify. */
@@ -97,7 +99,8 @@ export async function startAgentSessionRun(input: {
           hasLiveStream: false,
           requireIdle: input.requireIdle !== undefined,
           expectedAgentId: input.requireIdle?.expectedAgentId,
-          beforePersist: input.beforePersist
+          beforePersist: input.beforePersist,
+          ...(input.isolateContext ? { isolateContext: true } : {})
         },
         input.onPersist
       )

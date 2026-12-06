@@ -547,7 +547,7 @@
   "agent.tasks.reuseSession.description": "每次执行都在同一个会话中继续，而不是新建会话。",
   "agent.tasks.reuseSession.label": "复用会话",
   "agent.tasks.reuseSession.pending": "等待首次执行",
-  "agent.tasks.reuseSession.warning": "复用会话会持续累积上下文，长期运行会推高 token 消耗，并可能超出模型的上下文窗口。如需重新绑定一个干净的会话，请先关闭并保存，再开启并保存。",
+  "agent.tasks.reuseSession.warning": "每次运行仅使用本次触发的上下文。先前运行的消息仍保存在此会话中。",
   "agent.tasks.run": "运行",
   "agent.tasks.runSummary.cancelled": "上次运行已取消 · {{time}}",
   "agent.tasks.runSummary.completed": "上次运行成功 · {{time}}",

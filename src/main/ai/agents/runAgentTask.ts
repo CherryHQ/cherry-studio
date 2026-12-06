@@ -7,10 +7,10 @@
  * window with stale state. Persistent agent memory belongs in workspace files
  * (`heartbeat.md`, agent memory) instead of session history.
  *
- * A task may opt into `reuseSession`, which binds one sticky session through a
- * constrained session→schedule relation and continues it on every
- * fire. Terminal context overflow on a reused session releases its binding so
- * the next fire can start fresh without replaying the failed job.
+ * With `reuseSession` enabled, each fire uses the same session with an isolated
+ * context. Earlier runs' messages remain visible in the session.
+ * Terminal context overflow or a LocalAgentSessionRestoreError still releases
+ * the automatic binding so the next fire can start fresh.
  *
  * Because a sticky session is reachable by the user (the run log links to it),
  * a reusing fire stands down when that session already has a turn in flight.
@@ -359,6 +359,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
         userParts: [{ type: 'text', text: effectivePrompt }],
         listeners: [sentinel, ...channelListeners],
         headless: true,
+        ...(resolved.reused && !rebound ? { isolateContext: true } : {}),
         trustedNotifyChannels,
         requireIdle: { expectedAgentId: agentId }
       })

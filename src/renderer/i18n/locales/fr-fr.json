@@ -547,7 +547,7 @@
   "agent.tasks.reuseSession.description": "Continuez chaque exécution dans la même session au lieu d'en démarrer une nouvelle.",
   "agent.tasks.reuseSession.label": "Réutiliser la session",
   "agent.tasks.reuseSession.pending": "En attente de la première exécution",
-  "agent.tasks.reuseSession.warning": "Une session réutilisée accumule continuellement du contexte, ce qui augmente le coût des tokens au fil du temps et peut déborder la fenêtre de contexte du modèle. Pour réinitialiser une session propre, désactivez et sauvegardez, puis activez et sauvegardez.",
+  "agent.tasks.reuseSession.warning": "Chaque exécution utilise uniquement le contexte du déclenchement en cours. Les messages des exécutions précédentes restent visibles dans cette session.",
   "agent.tasks.run": "Exécuter",
   "agent.tasks.runSummary.cancelled": "Dernière exécution annulée · {{time}}",
   "agent.tasks.runSummary.completed": "Dernière exécution réussie · {{time}}",

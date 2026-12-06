@@ -547,7 +547,7 @@
   "agent.tasks.reuseSession.description": "Pokračovat v každém spuštění ve stejné relaci místo založení nové.",
   "agent.tasks.reuseSession.label": "Znovu použít relaci",
   "agent.tasks.reuseSession.pending": "Čekání na první spuštění",
-  "agent.tasks.reuseSession.warning": "Znovu použitá relace neustále hromadí kontext, což časem zvyšuje spotřebu tokenů a může přesáhnout kontextové okno modelu. Chcete-li znovu připojit čistou relaci, vypněte a uložte, poté zapněte a uložte.",
+  "agent.tasks.reuseSession.warning": "Každé spuštění používá pouze kontext aktuálního spuštění úlohy. Zprávy z dřívějších spuštění zůstávají v této relaci viditelné.",
   "agent.tasks.run": "Spustit",
   "agent.tasks.runSummary.cancelled": "Poslední spuštění zrušeno · {{time}}",
   "agent.tasks.runSummary.completed": "Poslední spuštění úspěšné · {{time}}",

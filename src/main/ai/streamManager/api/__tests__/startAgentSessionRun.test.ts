@@ -3,12 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 
+import type { AgentChatContextProvider } from '../../context/AgentChatContextProvider'
 import type { StreamListener } from '../../types'
 
 const events: string[] = []
 const prepareResolvers: Array<() => void> = []
 
-const prepareDispatchMock = vi.fn((primary: StreamListener, req: { topicId: string }) => {
+const prepareDispatchMock = vi.fn<AgentChatContextProvider['prepareAgentSessionDispatch']>((primary, req) => {
   const seq = prepareResolvers.length
   events.push(`prepare:${req.topicId}:${seq}`)
   return new Promise((resolve) => {
@@ -16,10 +17,7 @@ const prepareDispatchMock = vi.fn((primary: StreamListener, req: { topicId: stri
       resolve({
         topicId: req.topicId,
         models: [],
-        listeners: [primary],
-        isMultiModel: false,
-        siblingsGroupId: undefined,
-        lifecycle: undefined
+        listeners: [primary]
       })
     )
   })
@@ -131,13 +129,10 @@ describe('startAgentSessionRun — per-topic dispatch serialization', () => {
     })
     await flush()
 
-    const [, request, authority] = prepareDispatchMock.mock.calls[0] as unknown as [
-      StreamListener,
-      { topicId: string },
-      unknown
-    ]
+    const [, request, authority, context] = prepareDispatchMock.mock.calls[0]
     expect(request).not.toHaveProperty('trustedNotifyChannels')
     expect(authority).toEqual({ trustedNotifyChannels })
+    expect(context).not.toHaveProperty('isolateContext')
 
     prepareResolvers[0]()
     await run
@@ -206,13 +201,32 @@ describe('startAgentSessionRun — per-topic dispatch serialization', () => {
     expect(sendSpy).not.toHaveBeenCalled()
   })
 
+  it('forwards isolateContext in DispatchContext without adding duplicate runtime checks', async () => {
+    prepareDispatchMock.mockRejectedValueOnce(
+      DataApiErrorFactory.resourceLocked('Agent session', 's', 'an active turn')
+    )
+
+    await expect(
+      startAgentSessionRun({
+        sessionId: 's',
+        userParts: [text('scheduled')],
+        listeners: [listener('task')],
+        isolateContext: true,
+        requireIdle: { expectedAgentId: 'agent-1' }
+      })
+    ).resolves.toEqual({ mode: 'not-started', reason: 'busy' })
+
+    expect(prepareDispatchMock.mock.calls[0][3]).toMatchObject({ isolateContext: true, requireIdle: true })
+    expect(runtimeBusy).toHaveBeenCalledOnce()
+    expect(sendSpy).not.toHaveBeenCalled()
+  })
+
   it('places task listeners before the runtime terminal listener', async () => {
     const runtimeTerminal = listener('agent-runtime:s')
-    prepareDispatchMock.mockImplementationOnce(async (primary: StreamListener, req: { topicId: string }) => ({
+    prepareDispatchMock.mockImplementationOnce(async (primary, req) => ({
       topicId: req.topicId,
       models: [],
-      listeners: [primary, runtimeTerminal],
-      isMultiModel: false
+      listeners: [primary, runtimeTerminal]
     }))
     const task = listener('task')
     const channel = listener('channel')

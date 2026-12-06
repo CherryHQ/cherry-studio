@@ -31,7 +31,7 @@ import { agentSessionService as sessions } from '@data/services/AgentSessionServ
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { runScopedAutoGc, sweepAgentOrphans } from '@main/ai/agents/agentOrphanSweep'
 import { readHistoryActions } from '@main/ai/agentSession/fork/readHistoryActions'
-import { localContext } from '@main/ai/agentSession/localContext'
+import { localContext, resolveLocalLaunch } from '@main/ai/agentSession/localContext'
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/AgentSessionMessageBackend'
 import { RootMessageProjection } from '@main/ai/agentSession/RootMessageProjection'
@@ -560,6 +560,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       messageSnapshot: { id: agentId, name: agentId, emoji: '🤖' },
       userMessageId,
       userMessageParts: [{ type: 'text', text }],
+      hasExistingMessages: false,
       shouldAutoNameInitialTurn: true
     })
 
@@ -677,6 +678,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
         messageSnapshot: { id: 'ag-dur', name: 'Durable Agent', emoji: '🤖' },
         userMessageId: uuidv7(),
         userMessageParts: [{ type: 'text', text: 'durable turn 2' }],
+        hasExistingMessages: true,
         shouldAutoNameInitialTurn: false
       })
     )
@@ -771,6 +773,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
         messageSnapshot: { id: 'ag-dur', name: 'Durable Agent', emoji: '🤖' },
         userMessageId: uuidv7(),
         userMessageParts: [{ type: 'text', text: 'durable turn 2 after missing store' }],
+        hasExistingMessages: true,
         shouldAutoNameInitialTurn: false
       })
     )
@@ -989,6 +992,67 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       handoffStatus: 'delivered',
       localProviderId: 'prov-cursor'
     })
+  })
+
+  it('resolves a fresh local launch with no handoff after a same-runtime data-clear', async () => {
+    const sessionId = 's-local-clear'
+    const agentId = 'ag-local-clear'
+    dbh.db.insert(agentProviderTable).values({ id: 'prov-local-clear', presetId: 'codex' }).run()
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: agentId,
+        type: 'local',
+        name: 'Local CLI',
+        instructions: '',
+        orderKey: 'a2'
+      })
+      .run()
+    dbh.db
+      .insert(agentProviderBindingTable)
+      .values({
+        agentId,
+        providerId: 'prov-local-clear',
+        enabled: true,
+        model: { kind: 'native-default' }
+      })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: sessionId,
+        agentId,
+        workspaceId: 'ws-1',
+        name: 'Local session',
+        orderKey: 'a0'
+      })
+      .run()
+    const initial = resolveLocalLaunch(sessionId, agentId)!.target
+    const original = localContext(sessionId, agentId, messages.captureHead(sessionId), initial, undefined, 'old-local')!
+    contexts.activateContext(original.id, 'old-local', { supersedeSession: false })
+    const answer = messages.saveMessage({
+      sessionId,
+      contextId: original.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Previous answer' }] } }
+    })
+    const { anchor } = messages.persistContextBoundary(sessionId, answer.id, () => undefined)
+    const input = messages.saveMessage({
+      sessionId,
+      parentId: anchor,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Independent question' }] } }
+    })
+
+    const pending = messages.saveMessage({
+      sessionId,
+      parentId: input.id,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    expect(messages.getLastRuntimeResumeToken(sessionId, pending.id)).toBeNull()
+    const { target } = resolveLocalLaunch(sessionId, agentId, pending.id)!
+    expect(target).toMatchObject({ kind: 'new', handoffCutoffMessageId: null })
+    const fresh = localContext(sessionId, agentId, input.id, target, undefined, 'fresh-local')!
+    expect(fresh).toMatchObject({ handoffStatus: 'none', handoffCutoffMessageId: null })
+    expect(await readSessionHistory(sessionId, input.id, fresh.id)).toBeUndefined()
   })
 
   it('keeps prior Claude transcript claimed during post-/clear empty-segment bind until native admission', async () => {
