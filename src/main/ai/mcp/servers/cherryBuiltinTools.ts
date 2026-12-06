@@ -143,7 +143,7 @@ function registerGenUiTool(server: McpServer): void {
     {
       description: GEN_UI_TOOL_DESCRIPTION,
       inputSchema: genUiInputSchema,
-      // A model never reaches for a tool it cannot see, so this one stays out of tool search.
+      // A model seldom calls a tool unasked when it must search for it first, so this one stays out of tool search.
       _meta: { [MCP_ALWAYS_LOAD_META_KEY]: true }
     },
     (input) => {
