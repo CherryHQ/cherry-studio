@@ -162,14 +162,11 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     InputGroupAddon: passthrough('div'),
     InputGroupButton: passthrough('button'),
     InputGroupInput: passthrough('input'),
-    SelectDropdown: ({ items, onSelect }: any) =>
-      React.createElement(
-        'div',
-        null,
-        items.map((item: any) =>
-          React.createElement('button', { key: item.id, onClick: () => onSelect(item.id) }, item.label)
-        )
-      )
+    DropdownMenu: passthrough('div'),
+    DropdownMenuTrigger: ({ children }: any) => children,
+    DropdownMenuContent: passthrough('div'),
+    DropdownMenuItem: ({ children, onSelect }: any) =>
+      React.createElement('button', { role: 'menuitem', onClick: () => onSelect?.() }, children)
   }
 })
 
