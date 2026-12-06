@@ -64,6 +64,8 @@ export type ToolApprovalEmitterHolder = {
   emit?: (request: AgentRuntimeToolApprovalRequest) => void
   /** Replaces a streamed tool call's raw input with the SDK-normalized input before approval. */
   emitInput?: (request: Pick<AgentRuntimeToolApprovalRequest, 'toolCallId' | 'toolName' | 'input'>) => void
+  /** Resolves a Claude subagent's native agentId to its spawning Agent toolCallId for card attribution. */
+  resolveParentToolCallId?: (agentId: string) => string | undefined
   /** Session-scoped cleanup (e.g. `toolApprovalRegistry.abort(sessionId)`). */
   dispose?: () => void
 }

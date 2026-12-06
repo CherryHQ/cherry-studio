@@ -131,6 +131,7 @@ export abstract class ClaudeSdkConnection<
     | { state: 'attached' | 'closing'; resource: ClaudeChildResource }
   >()
   private runActive = false
+  private readonly subagentParentToolCallIds = new Map<string, string>()
   private hasPendingBackgroundResults = false
   private pendingAdmissionContextId?: string
   private slashCommand?: {
@@ -766,6 +767,9 @@ export abstract class ClaudeSdkConnection<
   }
 
   private discoverChild(relation: Subagent): void {
+    if (relation.origin?.toolCallId) {
+      this.subagentParentToolCallIds.set(relation.id, relation.origin.toolCallId)
+    }
     if (relation.child) void this.observeChild(relation.child)
   }
 
@@ -931,6 +935,7 @@ export abstract class ClaudeSdkConnection<
 
   private bindApprovalEmitter(): void {
     if (!this.approvalEmitter) return
+    this.approvalEmitter.resolveParentToolCallId = (agentId) => this.subagentParentToolCallIds.get(agentId)
     this.approvalEmitter.emit = (request) => this.eventQueue.push({ type: 'tool-approval-request', request })
     this.approvalEmitter.emitInput = (request) =>
       this.eventQueue.push({

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -13,6 +13,7 @@ import { eq } from 'drizzle-orm'
 import sharp from 'sharp'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { runtimeId, type InputState } from '@cherrystudio/agent-runtime'
 import type { ClaudeThreadHandle } from '@cherrystudio/agent-runtime-claude-code'
 import { agentTable } from '@data/db/schemas/agent'
@@ -25,7 +26,11 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import {
+  type AgentSessionInteractionState,
+  AgentSessionRuntimeService
+} from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { savedChildView } from '@main/ai/agentSession/childArchive'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { bindNativeInput } from '@main/ai/agentSession/nativeSubmission'
@@ -34,6 +39,7 @@ import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProj
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode/claudeContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -46,9 +52,12 @@ import { assistantMessage, wireProcess } from '../../../../../../packages/agent-
 import type { AgentRuntimeConnection, AgentRuntimeEvent, AgentRuntimeConnectInput } from '../../types'
 import type * as AgentSessionWarmup from '../agentSessionWarmup'
 import { ClaudeCodeRuntimeDriver } from '../ClaudeCodeRuntimeDriver'
+import { ClaudeCodeSessionStateService } from '../ClaudeCodeSessionStateService'
 import type { ClaudeCodeProcessDiagnostics } from '../processExitDiagnostics'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
-import type * as SettingsBuilder from '../settingsBuilder'
+import * as SettingsBuilder from '../settingsBuilder'
+
+const { buildClaudeCodeSessionSettings } = SettingsBuilder
 
 vi.mock(
   '@cherrystudio/agent-runtime-claude-code',
@@ -1670,6 +1679,128 @@ it.each([
     second.reply.finish()
     await test.wait('turn-complete')
     expect(existsSync(path.join(test.options.cwd, 'marker.txt'))).toBe(runs)
+  },
+  30000
+)
+
+const approvalSessionState = new ClaudeCodeSessionStateService()
+
+it.each([
+  { scenario: 'foreground rejection', background: false, approved: false, mode: 'default' },
+  { scenario: 'foreground acceptance', background: false, approved: true, mode: 'default' },
+  { scenario: 'background rejection', background: true, approved: false, mode: 'default' },
+  { scenario: 'background acceptance', background: true, approved: true, mode: 'default' },
+  { scenario: 'native acceptEdits', background: false, approved: true, mode: 'acceptEdits' }
+] as const)(
+  'subagent approval for $scenario on the first write',
+  async ({ background, approved, mode }) => {
+    const test = await desktop({
+      permissionMode: mode,
+      tools: ['Agent', 'SendMessage', 'Write'],
+      allowedTools: ['Agent', 'SendMessage'],
+      agents: {
+        probe: {
+          description: 'Adapter child',
+          prompt: 'Return the requested content.',
+          tools: ['Write'],
+          model: 'inherit'
+        }
+      }
+    })
+    MockApplicationUtils.setService('ClaudeCodeSessionStateService', approvalSessionState)
+    MockApplicationUtils.setService('McpCatalogService', { listTools: vi.fn(() => []) })
+    MockApplicationUtils.setService('ClaudeCodeBinaryService', { requireExecutable: vi.fn() })
+    const getInteractionState = vi.fn<() => AgentSessionInteractionState>(() => ({
+      currentTurn: 'interactive',
+      userResponse: 'stream'
+    }))
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      getInteractionState,
+      getTurnTrustedNotifyChannels: () => undefined
+    })
+    const getPath = vi.mocked(application.getPath).getMockImplementation()!
+    const agentDataRoot = await realpath(test.directory)
+    using paths = vi.spyOn(application, 'getPath')
+    paths.mockImplementation((key, filename) =>
+      key === 'feature.agents.data' ? path.join(agentDataRoot, 'agents', filename ?? '') : getPath(key, filename)
+    )
+    const agentId = randomUUID()
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: agentId,
+        type: 'claude-code',
+        name: 'Agent',
+        instructions: '',
+        orderKey: 'a0',
+        configuration: { permission_mode: mode }
+      })
+      .run()
+    const session = agentSessionService.getById(test.sessionId)
+    const settings = await buildClaudeCodeSessionSettings({ ...session, agentId }, {} as never)
+    const built = await ports.build()
+    const canUseTool = vi.fn(settings.canUseTool)
+    built.options.canUseTool = canUseTool
+    built.settings.approvalEmitter = settings.approvalEmitter
+    built.settings.toolPolicySnapshot = settings.toolPolicySnapshot
+    built.connectionConfig.live.toolPolicy.permissionMode = mode
+
+    const connection = await test.connect(undefined, undefined, true, {
+      sessionId: test.sessionId,
+      agentId,
+      modelId: 'native-test::claude-sonnet-4-6'
+    })
+    await connection.send(test.input('Delegate a workspace write'))
+    const root = await test.request()
+    const spawnId = background ? 'toolu_bg_spawn' : 'toolu_fg_spawn'
+    const writeId = background ? 'toolu_bg_write' : 'toolu_fg_write'
+    root.reply.block(spawnChild(spawnId, background))
+    root.reply.finish('tool_use')
+
+    const first = await test.request()
+    let child = first
+    if (background) {
+      const requests = [first, await test.request()]
+      const parent = requests.find((request) =>
+        JSON.stringify(request.body.messages).includes(`"tool_use_id":"${spawnId}"`)
+      )!
+      child = requests.find((request) => request !== parent)!
+      parent.reply.block({ type: 'text', text: 'Parent done' })
+      parent.reply.finish()
+      await test.wait('turn-complete')
+      getInteractionState.mockReturnValue({ currentTurn: 'none', userResponse: 'message' })
+    }
+
+    const target = path.join(test.options.cwd, 'first-write.txt')
+    child.reply.block({ type: 'tool_use', id: writeId, name: 'Write', input: { file_path: target, content: 'child' } })
+    child.reply.finish('tool_use')
+
+    if (mode === 'default') {
+      const { request } = await test.wait('tool-approval-request', (event) => event.request.toolCallId === writeId)
+      expect(request).toMatchObject({
+        toolName: 'Write',
+        toolCallId: writeId,
+        presentation: 'message',
+        providerMetadata: { cherry: { parentToolCallId: spawnId } }
+      })
+      expect(existsSync(target)).toBe(false)
+      expect(toolApprovalRegistry.dispatch(request.approvalId, { approved })).toMatchObject({ toolCallId: writeId })
+    }
+
+    const childResult = await test.request()
+    if (approved) expect(await readFile(target, 'utf8')).toBe('child')
+    else expect(existsSync(target)).toBe(false)
+    if (mode === 'acceptEdits') expect(canUseTool).not.toHaveBeenCalled()
+
+    childResult.reply.block({ type: 'text', text: 'Child done' })
+    childResult.reply.finish()
+    const rootResult = await test.request()
+    rootResult.reply.block({ type: 'text', text: 'Root done' })
+    rootResult.reply.finish()
+    await test.wait(
+      'turn-complete',
+      (event) => !background || event !== test.events.find(({ type }) => type === 'turn-complete')
+    )
   },
   30000
 )
