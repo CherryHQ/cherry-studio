@@ -188,9 +188,7 @@ function GatewayModels({ theme }: { theme?: ThemeMode }) {
       className="overflow-hidden p-0 has-[[data-slot=scroll-area-viewport]:focus-visible]:border-ring has-[[data-slot=scroll-area-viewport]:focus-visible]:outline-3">
       <SettingTitle className="flex-wrap gap-2">
         <span>{t('common.models')}</span>
-        <InputGroup
-          size="sm"
-          className="w-52 max-w-full bg-background-subtle font-normal select-text has-[[data-slot=input-group-control]:focus-visible]:border-border-strong">
+        <InputGroup size="sm" className="w-52 max-w-full bg-background-subtle font-normal select-text">
           <InputGroupAddon>
             <Search className="size-3.5" aria-hidden="true" />
           </InputGroupAddon>
