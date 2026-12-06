@@ -356,6 +356,132 @@ describe('useChatVirtualizerRuntime', () => {
     }
   )
 
+  it('retains every group for an ancestor-container select-all range', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    const view = render(
+      <SelectionRuntimeProbe
+        items={['message-a', 'message-b', 'message-c']}
+        onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+        testId="message-list"
+      />
+    )
+    void view
+
+    // Native Select All can produce a range with both endpoints on a shared
+    // ancestor (e.g. document.body) and offsets on opposite sides of the
+    // scroller — node-order comparison alone leaves every group unpinned.
+    const selection = document.getSelection()
+    if (!selection) throw new Error('Selection API is unavailable')
+    const range = document.createRange()
+    range.selectNodeContents(document.body)
+    act(() => {
+      selection.removeAllRanges()
+      selection.addRange(range)
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+
+    expect(runtime?.keepMounted).toEqual([0, 1, 2])
+
+    act(() => {
+      selection.removeAllRanges()
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+    expect(runtime?.keepMounted).toEqual([])
+  })
+
+  it('ignores a padding-only selection that merely touches the list', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    const view = render(
+      <>
+        <div data-testid="chat-header">header</div>
+        <SelectionRuntimeProbe
+          items={['message-a', 'message-b']}
+          onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+          testId="message-list"
+        />
+      </>
+    )
+
+    // A selection fully inside the header must not pin every group, even
+    // though its ancestor chain crosses the list container.
+    selectContents(view.getByTestId('chat-header'))
+
+    expect(runtime?.keepMounted).toEqual([])
+  })
+
+  it('expands open-ended selection pins when older groups are prepended', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    const view = render(
+      <>
+        <div data-testid="chat-header">header</div>
+        <SelectionRuntimeProbe
+          items={['message-a', 'message-b']}
+          onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+          testId="message-list"
+        />
+      </>
+    )
+
+    // A live selection that starts before the list (open start bound) and
+    // ends inside message-b.
+    const selection = document.getSelection()
+    if (!selection) throw new Error('Selection API is unavailable')
+    const headerText = view.getByTestId('chat-header').firstChild
+    const lastText = view.getByText('message-b').firstChild
+    if (!headerText || !lastText) throw new Error('Selection endpoints are unavailable')
+    const range = document.createRange()
+    range.setStart(headerText, 0)
+    range.setEnd(lastText, lastText.textContent?.length ?? 0)
+    act(() => {
+      selection.removeAllRanges()
+      selection.addRange(range)
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+
+    expect(runtime?.keepMounted).toEqual([0, 1])
+
+    // Older messages load above while the boundary points stay unchanged:
+    // the open start must resolve against the current items so the newly
+    // prepended groups stay mounted for Copy/Quote.
+    view.rerender(
+      <>
+        <div data-testid="chat-header">header</div>
+        <SelectionRuntimeProbe
+          items={['older-1', 'older-2', 'message-a', 'message-b']}
+          onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+          testId="message-list"
+        />
+      </>
+    )
+
+    expect(runtime?.keepMounted).toEqual([0, 1, 2, 3])
+  })
+
+  it('keeps the same keepMounted pins when selectionchange repeats identical keys', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    const view = render(
+      <SelectionRuntimeProbe
+        items={['message-a', 'message-b']}
+        onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+        testId="message-list"
+      />
+    )
+
+    selectContents(view.getByText('message-a'))
+    expect(runtime?.keepMounted).toEqual([0])
+    const pins = runtime?.keepMounted
+
+    // Same live selection, another selectionchange (e.g. a drag inside one
+    // group): identical endpoint keys must keep the previous state so the
+    // keepMounted memo is preserved and the virtual list below skips a
+    // render instead of recomputing pins and remounting rows.
+    act(() => {
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+    expect(runtime?.keepMounted).toEqual([0])
+    expect(runtime?.keepMounted).toBe(pins)
+  })
+
   it('enables shift only for renders that add or remove items at the start', () => {
     let runtime: ChatVirtualizerRuntime<string> | undefined
     const initialItems = ['message-a', 'message-b']
