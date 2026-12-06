@@ -29,6 +29,7 @@ import { useIsPrivacyUpdateRequired } from '@renderer/hooks/useIsPrivacyUpdateRe
 import { useStorageMonitorNotification } from '@renderer/hooks/useStorageMonitorNotification'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
 import { ipcApi } from '@renderer/ipc'
+import { NotesMigrationHost } from '@renderer/pages/notes/NotesMigrationHost'
 import { registerImageModeChooser } from '@renderer/services/imageExportModeChooser'
 import { getSidebarDefaultLandingUrl } from '@renderer/utils/sidebar'
 import { WindowFileEditRecovery } from '@renderer/windows/WindowFileEditRecovery'
@@ -175,6 +176,7 @@ function MainApp(): React.ReactElement {
       <ThemeProvider>
         <CodeStyleProvider>
           <FileEditSessionProvider>
+            <NotesMigrationHost />
             <CommandContextKeyProvider>
               <CommandProvider>
                 <MainWindowContent />
