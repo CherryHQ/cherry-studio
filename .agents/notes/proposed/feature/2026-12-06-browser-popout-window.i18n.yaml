@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-06-browser-popout-window.md
+2026-12-06-browser-popout-window.md: 76f4e24fc99c8f19a63c133df18cf623193f4724
+2026-12-06-browser-popout-window.zh.md: e469a7bfed302530ef60e2ada9d5ea8784b3b4d6
