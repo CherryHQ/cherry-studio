@@ -4,7 +4,7 @@ import path from 'path'
 import type { CallToolResult } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
-import { expandHome, logger, validatePath } from '../types'
+import { expandHome, logger, validatePathWithRoot } from '../types'
 
 // Schema definition
 export const DeleteToolSchema = z.object({
@@ -21,23 +21,30 @@ export const deleteToolDefinition = {
 // Handler implementation
 export async function handleDeleteTool(
   args: z.infer<typeof DeleteToolSchema>,
-  baseDir: string
+  baseDir: string | string[]
 ): Promise<CallToolResult> {
   const targetPath = args.path
-  const validPath = await validatePath(targetPath, baseDir)
+  const { validPath, root } = await validatePathWithRoot(targetPath, baseDir)
   const recursive = args.recursive || false
 
   // validatePath resolves symlinks to their target; deleting a link must remove only the link entry.
-  const requestedPath = path.resolve(baseDir, expandHome(targetPath))
+  const expandedPath = expandHome(targetPath)
+  const firstRoot = Array.isArray(baseDir) ? baseDir[0] : baseDir
+  const requestedPath = path.resolve(expandHome(firstRoot), expandedPath)
   if ((await fs.lstat(requestedPath).catch(() => undefined))?.isSymbolicLink()) {
-    const linkPath = path.join(await validatePath(path.dirname(requestedPath), baseDir), path.basename(requestedPath))
+    const parentRoots = path.isAbsolute(expandedPath) ? baseDir : firstRoot
+    const { validPath: parentPath, root: linkRoot } = await validatePathWithRoot(
+      path.dirname(requestedPath),
+      parentRoots
+    )
+    const linkPath = path.join(parentPath, path.basename(requestedPath))
     try {
       await fs.unlink(linkPath)
     } catch (error: any) {
       throw new Error(`Failed to delete: ${error.message}`)
     }
     logger.info('Path deleted', { path: linkPath, type: 'symlink' })
-    return { content: [{ type: 'text', text: `Symlink deleted: ${path.relative(baseDir, requestedPath)}` }] }
+    return { content: [{ type: 'text', text: `Symlink deleted: ${path.relative(linkRoot, linkPath)}` }] }
   }
 
   // Check if path exists and get stats
@@ -52,7 +59,7 @@ export async function handleDeleteTool(
   }
 
   const isDirectory = stats.isDirectory()
-  const relativePath = path.relative(baseDir, validPath)
+  const relativePath = path.relative(root, validPath)
 
   // Perform deletion
   try {
