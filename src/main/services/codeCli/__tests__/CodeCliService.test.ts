@@ -50,9 +50,10 @@ vi.mock('@application', async () => {
     HermesDashboardService: hermesDashboardMock
   }
   const mock = mockApplicationFactory(services)
-  mock.application.getPath.mockImplementation((_key, filename) =>
-    filename ? path.join('/mock/binary-data', filename) : '/mock/binary-data'
-  )
+  mock.application.getPath.mockImplementation((key, filename) => {
+    const dir = key === 'feature.cli.launch' ? '/mock/userData/cli-launch' : '/mock/binary-data'
+    return filename ? path.join(dir, filename) : dir
+  })
   return mock
 })
 
@@ -149,7 +150,12 @@ vi.mock('semver', () => ({
 
 vi.mock('node:fs', () => ({
   default: {
-    promises: { access: vi.fn().mockResolvedValue(undefined) },
+    promises: {
+      access: vi.fn().mockResolvedValue(undefined),
+      readdir: vi.fn().mockResolvedValue([]),
+      stat: vi.fn(),
+      rm: vi.fn().mockResolvedValue(undefined)
+    },
     existsSync: vi.fn().mockReturnValue(false),
     statSync: vi.fn(),
     readFileSync: vi.fn().mockReturnValue(''),
@@ -235,6 +241,34 @@ describe('CodeCliService', () => {
       '2.0.9',
       'code-cli:pi'
     )
+  })
+
+  it('removes orphaned launch scripts on init but keeps ones a pending launch may still read', async () => {
+    const fs = (await import('node:fs')).default
+    const now = Date.now()
+    const ages: Record<string, number> = {
+      'launch_0b6c8f1e-1d7a-4c55-9a3e-5d2f1c7b8e90.sh': 11 * 60_000,
+      'launch_5f1e2d3c-4b5a-4968-8776-655443322110.sh': 60_000,
+      'launch_7c2b9a40-3e1f-4d8a-b6c5-0a9e8d7f6b21.cmd': 11 * 60_000,
+      'unrelated.sh': 60 * 60_000
+    }
+    vi.mocked(fs.promises.readdir).mockResolvedValueOnce(Object.keys(ages) as never)
+    vi.mocked(fs.promises.stat).mockImplementation((async (file: string) => ({
+      mtimeMs: now - ages[path.basename(file)]
+    })) as never)
+    const { codeCliService } = await loadModules()
+
+    await codeCliService._doInit()
+
+    expect(
+      vi
+        .mocked(fs.promises.rm)
+        .mock.calls.map(([file]) => String(file))
+        .sort()
+    ).toEqual([
+      path.join('/mock/userData/cli-launch', 'launch_0b6c8f1e-1d7a-4c55-9a3e-5d2f1c7b8e90.sh'),
+      path.join('/mock/userData/cli-launch', 'launch_7c2b9a40-3e1f-4d8a-b6c5-0a9e8d7f6b21.cmd')
+    ])
   })
 
   it('should clean up timers on stop', async () => {
@@ -994,8 +1028,11 @@ describe('CodeCliService', () => {
             usesCherryExecutionEnv: false
           })
         ).toMatchObject({ success: true })
+        const envScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-2)?.[1])
         const script = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
-        expect(script).toContain('set "NO_COLOR=1" && set "NO_COLOR=" && "C:\\Tools\\agent.exe"')
+        expect(envScript).toContain('set "NO_COLOR=1"')
+        expect(script).toContain('set "NO_COLOR=" && "C:\\Tools\\agent.exe"')
+        expect(script).not.toContain('NO_COLOR=1')
 
         // Inside double-quoted set statements, &, |, ^, <, > stay literal while % is doubled; quotes use unquoted lines.
         expect(
@@ -1006,7 +1043,7 @@ describe('CodeCliService', () => {
             usesCherryExecutionEnv: false
           })
         ).toMatchObject({ success: true })
-        const specialScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        const specialScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-2)?.[1])
         expect(specialScript).toContain('set "API_URL=https://example.invalid/?a=1&b=2^3|4%%5"')
         expect(specialScript).toContain('set QUOTED=a^" ^& whoami\r\n')
       } finally {
@@ -1096,7 +1133,6 @@ describe('CodeCliService', () => {
         expect(batContent).toContain('pushd "C:\\Users\\me\\100%% proj&calc&rem demo"')
         // The executable path crosses the same boundary as the directory paths.
         expect(batContent).toContain('"C:\\Tools\\100%% cli\\claude.exe"')
-        // The temp script can embed injected credentials via the env prefix; keep it owner-only.
         expect(vi.mocked(fs.chmodSync)).toHaveBeenCalledWith(batPath, 0o600)
 
         const launch = vi.mocked(spawn).mock.calls.at(-1)
@@ -1181,6 +1217,46 @@ describe('CodeCliService', () => {
       }
     })
 
+    it('keeps Antigravity credentials out of the .bat and deletes their env file before the CLI starts', async () => {
+      vi.useFakeTimers()
+      try {
+        const fs = (await import('node:fs')).default
+        const { codeCliService } = await loadModules()
+
+        const result = await codeCliService.run({
+          mode: 'normal',
+          cliTool: CodeCli.ANTIGRAVITY_CLI,
+          providerId: 'gemini',
+          model: 'gemini-2.5-pro',
+          directory: 'C:\\Users\\me\\project'
+        })
+
+        expect(result.success).toBe(true)
+        const [[envPath, envContent, envOptions], [, batContent]] = vi
+          .mocked(fs.writeFileSync)
+          .mock.calls.slice(-2) as unknown as [[string, string, object], [string, string]]
+        expect(envPath).toMatch(/launch_[0-9a-f-]+\.cmd$/)
+        expect(envOptions).toEqual({ mode: 0o600, flag: 'wx' })
+        expect(envContent).toContain('set "GEMINI_API_KEY=antigravity-secret"')
+        expect(envContent).toContain('set "GOOGLE_GEMINI_BASE_URL=https://gemini.example.test"')
+        expect(batContent).not.toContain('antigravity-secret')
+        expect(batContent).not.toContain('gemini.example.test')
+        const lines = batContent.split('\r\n')
+        const quoted = `"${envPath}"`
+        const runIndex = lines.findIndex((line) => line.includes('--model'))
+        expect(lines.indexOf(`call ${quoted}`)).toBeGreaterThan(
+          lines.indexOf(`if not exist ${quoted} goto :env_missing`)
+        )
+        expect(lines.indexOf(`del /f /q ${quoted}`)).toBeGreaterThan(lines.indexOf(`call ${quoted}`))
+        expect(lines.indexOf(`if exist ${quoted} goto :env_undeleted`)).toBeGreaterThan(
+          lines.indexOf(`del /f /q ${quoted}`)
+        )
+        expect(runIndex).toBeGreaterThan(lines.indexOf(`if exist ${quoted} goto :env_undeleted`))
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('includes cherry.bin and appends the bundled MinGit dir to a managed launch PATH tail (#16402)', async () => {
       // Regression (PR #16402 review): the launch env must carry the bundled
       // git dir at the very tail so a terminal-launched CLI resolves a bare
@@ -1207,9 +1283,9 @@ describe('CodeCliService', () => {
         expect(spawnEnv.Path.split(';').at(-1)).toBe(gitDir)
         expect(spawnEnv.Path).toContain('C:\\Windows\\System32')
         // The bat rewrites PATH inside the terminal, so the tail must be in the
-        // env prefix too, not only in the spawn env.
-        const batContent = vi.mocked(fs.writeFileSync).mock.calls.at(-1)![1] as string
-        expect(batContent).toContain(gitDir)
+        // launch environment too, not only in the spawn env.
+        const envContent = vi.mocked(fs.writeFileSync).mock.calls.at(-2)![1] as string
+        expect(envContent).toContain(gitDir)
       } finally {
         vi.useRealTimers()
       }
@@ -1434,6 +1510,29 @@ describe('CodeCliService', () => {
         '-c',
         expect.stringContaining('clear && ')
       ])
+    })
+
+    it('keeps Antigravity credentials out of the terminal argv', async () => {
+      const spawn = await mockLinuxSpawn(['gnome-terminal'])
+      const fs = (await import('node:fs')).default
+      const { codeCliService } = await loadModules()
+
+      const result = await codeCliService.run({
+        mode: 'normal',
+        cliTool: CodeCli.ANTIGRAVITY_CLI,
+        providerId: 'gemini',
+        model: 'gemini-2.5-pro',
+        directory: '/home/me/proj'
+      })
+
+      expect(result.success).toBe(true)
+      const [scriptPath, script] = vi.mocked(fs.writeFileSync).mock.calls.at(-1)!
+      expect(path.dirname(String(scriptPath))).toBe(path.join('/mock/userData/cli-launch'))
+      expect(String(script)).toContain("GEMINI_API_KEY='antigravity-secret'")
+      const argv = (vi.mocked(spawn).mock.calls.at(-1)![1] as string[]).join(' ')
+      expect(argv).not.toContain('antigravity-secret')
+      expect(argv).not.toContain('gemini.example.test')
+      expect(argv).toContain(`. '${String(scriptPath)}'`)
     })
 
     it('prefers a detected emulator over the xterm fallback when both exist', async () => {
