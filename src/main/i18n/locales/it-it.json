@@ -157,6 +157,7 @@
   "command_approval.truncation": "Troncamento di file",
   "common.agent_compaction_empty": "Non ci sono messaggi da compattare in questa sessione.",
   "common.agent_compaction_unchanged": "Nessun riepilogo è stato salvato; la conversazione resta invariata.",
+  "common.channel_attachment_dropped": "⚠️ Non è stato possibile consegnare alcuni allegati. Inviali di nuovo.",
   "common.channel_available_commands": "Comandi disponibili:",
   "common.channel_command_processing_error": "⚠️ Si è verificato un errore durante l'elaborazione del comando. Riprova più tardi.",
   "common.channel_error": "Errore: {{error}}",

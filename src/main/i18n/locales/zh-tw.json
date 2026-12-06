@@ -157,6 +157,7 @@
   "command_approval.truncation": "截斷檔案內容",
   "common.agent_compaction_empty": "目前工作階段沒有可壓縮的訊息。",
   "common.agent_compaction_unchanged": "未寫入摘要，對話內容保持不變。",
+  "common.channel_attachment_dropped": "⚠️ 部分附件未能送達，請重新傳送。",
   "common.channel_available_commands": "可用指令：",
   "common.channel_command_processing_error": "⚠️ 處理指令時發生錯誤。請稍後再試。",
   "common.channel_error": "錯誤：{{error}}",

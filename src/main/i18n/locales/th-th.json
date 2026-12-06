@@ -157,6 +157,7 @@
   "command_approval.truncation": "ตัดเนื้อหาไฟล์",
   "common.agent_compaction_empty": "เซสชันนี้ไม่มีข้อความให้ย่อ",
   "common.agent_compaction_unchanged": "ไม่ได้บันทึกสรุป การสนทนาไม่มีการเปลี่ยนแปลง",
+  "common.channel_attachment_dropped": "⚠️ ไม่สามารถส่งไฟล์แนบบางไฟล์ได้ โปรดส่งอีกครั้ง",
   "common.channel_available_commands": "คำสั่งที่ใช้ได้:",
   "common.channel_command_processing_error": "⚠️ เกิดข้อผิดพลาดในการประมวลผลคำสั่ง โปรดลองอีกครั้งภายหลัง",
   "common.channel_error": "ข้อผิดพลาด: {{error}}",
