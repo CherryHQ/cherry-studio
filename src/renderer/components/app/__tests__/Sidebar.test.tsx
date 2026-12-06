@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import type { ReactElement, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as UIModule from '@cherrystudio/ui'
 import { createSidebarShortcutId, type SidebarShortcutItem } from '@shared/data/preference/preferenceTypes'
 
 import { createSidebarShortcutTarget } from '../../../utils/sidebar'
@@ -62,7 +63,7 @@ vi.mock('../sidebarShortcuts', () => ({
   useSidebarShortcutRegistry: () => ({ resolve: mocks.registryResolve })
 }))
 vi.mock('../../UserAccountPanel', async () => {
-  const { DropdownMenuItem } = await vi.importActual<typeof import('@cherrystudio/ui')>('@cherrystudio/ui')
+  const { DropdownMenuItem } = await vi.importActual<UIModule>('@cherrystudio/ui')
   return {
     UserAccountPanel: ({ onRequestClose, children }: { onRequestClose?: () => void; children?: ReactNode }) => (
       <>

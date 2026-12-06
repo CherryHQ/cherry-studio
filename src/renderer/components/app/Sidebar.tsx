@@ -176,7 +176,7 @@ export default function Sidebar({
         align="start"
         side={showUserInFooter ? 'top' : 'bottom'}
         sideOffset={8}
-        className="w-56 p-1.5"
+        className="w-56"
         onCloseAutoFocus={(event) => {
           if (openingNotificationsRef.current) {
             event.preventDefault()
