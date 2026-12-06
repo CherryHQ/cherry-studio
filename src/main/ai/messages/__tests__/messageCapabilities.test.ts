@@ -170,6 +170,60 @@ describe('routeToolResultMedia', () => {
     expect(JSON.stringify(withoutVision)).not.toContain('image-data')
     expect(withoutVision).toHaveLength(1)
   })
+
+  it('flags unusable tool-result image data in place instead of relocating it', () => {
+    const badDataMessage = (data: string): ModelMessage => ({
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'call-1',
+          toolName: 'screenshot',
+          output: { type: 'content', value: [{ type: 'image-data', data, mediaType: 'image/png' }] }
+        }
+      ]
+    })
+    for (const data of ['', '   ', 'cherry-media://image/abc', 'C:\\shots\\a.png', 'not base64!!!']) {
+      const routed = routeToolResultMedia([badDataMessage(data)], VISION, NO_TOOL_MEDIA)
+      // No synthetic user message is created: the bad reference never reaches the wire,
+      // so it cannot 400 this turn — or any replayed turn — on a strict OpenAI-compatible server.
+      expect(routed.filter((message) => message.role === 'user')).toEqual([])
+      expect(JSON.stringify(routed)).not.toContain('image-data')
+      expect(JSON.stringify(routed)).toContain('omitted: unusable image data')
+    }
+  })
+
+  it('still relocates usable base64 image data', () => {
+    const routed = routeToolResultMedia(
+      [
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'call-1',
+              toolName: 'screenshot',
+              output: {
+                type: 'content',
+                value: [{ type: 'image-data', data: 'AQID', mediaType: 'image/png' }]
+              }
+            }
+          ]
+        }
+      ],
+      VISION,
+      NO_TOOL_MEDIA
+    )
+    expect(routed.map((message) => message.role)).toEqual(['tool', 'user'])
+    expect(routed[1]).toEqual({
+      role: 'user',
+      providerOptions: { cherry: { toolResultMedia: true } },
+      content: [
+        { type: 'text', text: '[tool-result attachment call_id="call-1" image=1]' },
+        { type: 'image', image: 'AQID', mediaType: 'image/png' }
+      ]
+    })
+  })
 })
 
 it('#22441 routes only the winning duplicate image and the distinct call image with their anchors', async () => {
