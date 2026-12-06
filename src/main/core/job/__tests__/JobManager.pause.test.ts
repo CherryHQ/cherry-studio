@@ -91,10 +91,10 @@ function makeCountingHandler(counter: { count: number }): JobHandler {
 function makeGateHandler(
   counter: { count: number },
   gate: Promise<void>,
-  opts: { abortDelayMs?: number; onSettled?: JobHandler['onSettled'] } = {}
+  opts: { abortDelayMs?: number; onSettled?: JobHandler['onSettled']; recovery?: 'retry' | 'abandon' } = {}
 ): JobHandler {
   return {
-    recovery: 'retry',
+    recovery: opts.recovery ?? 'retry',
     cancelTimeoutMs: 1500,
     defaultConcurrency: 2,
     async execute(ctx) {
@@ -1552,10 +1552,10 @@ describe('JobManager pause / drainInFlight', () => {
       await jobManager._doStop()
       // onStop must have waited for the executor signal — the attempt settled
       // before shutdown returned. A shutdown interruption is not a user
-      // cancellation: with retry budget left the row re-queues for replay
-      // instead of settling terminal-cancelled (issue #21645).
-      expect(jobService.getById(inserted.id)?.status).toBe('delayed')
-      expect(jobService.getById(inserted.id)?.attempt).toBe(1)
+      // cancellation: retryable handlers reset to pending without consuming
+      // retry budget so startup recovery replays them.
+      expect(jobService.getById(inserted.id)?.status).toBe('pending')
+      expect(jobService.getById(inserted.id)?.attempt).toBe(0)
 
       await scheduler._doStop()
     })
@@ -1569,6 +1569,7 @@ describe('JobManager pause / drainInFlight', () => {
           [
             'stop.settle',
             makeGateHandler(counter, gate.promise, {
+              recovery: 'abandon',
               onSettled: async () => {
                 await sleep(100)
                 settledDone = true
@@ -1578,8 +1579,8 @@ describe('JobManager pause / drainInFlight', () => {
         ]
       })
 
-      // maxAttempts 1: the shutdown abort settles terminally (budget
-      // exhausted), so onSettled still runs inside the drain (issue #21645).
+      // abandon recovery: the shutdown abort settles terminally as cancelled,
+      // so onSettled still runs inside the drain.
       const handle = jobManager.enqueue('stop.settle' as never, { message: 'x' } as never, { maxAttempts: 1 })
       await pollUntil(() => jobService.getById(handle.id)?.status === 'running')
 
@@ -1660,9 +1661,9 @@ describe('JobManager pause / drainInFlight', () => {
 
       const hold = jobManager.pause('test: onStop while paused')
       await jobManager._doStop()
-      // Retry budget remains, so the shutdown-interrupted attempt re-queues
-      // for replay instead of settling cancelled (issue #21645).
-      expect(jobService.getById(handle.id)?.status).toBe('delayed')
+      // Retryable handlers reset to pending for startup replay instead of
+      // settling cancelled or burning an attempt.
+      expect(jobService.getById(handle.id)?.status).toBe('pending')
 
       // Shutdown wins over pause bookkeeping: a late dispose must not run
       // compensation against a stopped service (and must not throw).

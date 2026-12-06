@@ -26,6 +26,7 @@ describe('LocalAgentMcpBridgeService', () => {
   let liveMessageId: string | undefined
   let capturedAccess: AutomationAccess | undefined
   let closeOwnerCalls: number
+  let blockingCall: { started: boolean; aborted: boolean }
 
   beforeEach(async () => {
     BaseService.resetInstances()
@@ -33,6 +34,7 @@ describe('LocalAgentMcpBridgeService', () => {
     liveMessageId = 'assistant-msg-1'
     capturedAccess = undefined
     closeOwnerCalls = 0
+    blockingCall = { started: false, aborted: false }
     terminal = new Emitter()
     idle = new Emitter()
 
@@ -71,8 +73,13 @@ describe('LocalAgentMcpBridgeService', () => {
       if (name === 'AutomationReplService') {
         return {
           beginRun: (_owner: AutomationOwner, _runId: string, access: () => AutomationAccess) => ({
-            execute: async (code: string) => {
+            execute: async (code: string, signal?: AbortSignal) => {
               capturedAccess = access()
+              if (code === 'block') {
+                blockingCall.started = true
+                await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true }))
+                blockingCall.aborted = true
+              }
               return { content: [{ type: 'text', text: `ran:${code}` }] }
             },
             reset: async () => {
@@ -124,6 +131,39 @@ describe('LocalAgentMcpBridgeService', () => {
       if (options.body) req.write(options.body)
       req.end()
     })
+  }
+
+  function startShim(url: string, token: string) {
+    const config = buildStdioHttpMcpShimConfig(url, token)
+    const child = spawn(config.command, config.args, {
+      env: { ...process.env, ...Object.fromEntries(config.env.map((item) => [item.name, item.value])) },
+      stdio: ['pipe', 'pipe', 'pipe']
+    })
+    const lines = createInterface({ input: child.stdout })
+    const received: Array<Record<string, unknown>> = []
+    lines.on('line', (line) => {
+      received.push(JSON.parse(line) as Record<string, unknown>)
+    })
+    return {
+      config,
+      received,
+      send: (message: Record<string, unknown>) =>
+        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`),
+      stop: () => {
+        lines.close()
+        child.kill()
+      }
+    }
+  }
+
+  async function initializeShim(shim: ReturnType<typeof startShim>) {
+    shim.send({
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'shim-test', version: '1.0.0' } }
+    })
+    await vi.waitFor(() => expect(shim.received.some((msg) => msg.id === 1)).toBe(true))
+    shim.send({ method: 'notifications/initialized' })
   }
 
   it('enforces Bearer token, Host, Origin, browser-only exposure, read-only propagation, and lease disposal', async () => {
@@ -230,9 +270,9 @@ describe('LocalAgentMcpBridgeService', () => {
       sessionId: 'session-1',
       agentId: 'agent-1'
     })
-    const shim = buildStdioHttpMcpShimConfig(lease.url, lease.token)
-    expect(shim.args.join(' ')).not.toContain(lease.token)
-    expect(shim.env).toEqual(
+    const shim = startShim(lease.url, lease.token)
+    expect(shim.config.args.join(' ')).not.toContain(lease.token)
+    expect(shim.config.env).toEqual(
       expect.arrayContaining([
         { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
         { name: 'CHERRY_MCP_URL', value: lease.url },
@@ -240,54 +280,48 @@ describe('LocalAgentMcpBridgeService', () => {
       ])
     )
 
-    const child = spawn(shim.command, shim.args, {
-      env: { ...process.env, ...Object.fromEntries(shim.env.map((item) => [item.name, item.value])) },
-      stdio: ['pipe', 'pipe', 'pipe']
-    })
-    const lines = createInterface({ input: child.stdout })
-    const received: Array<Record<string, unknown>> = []
-    lines.on('line', (line) => {
-      received.push(JSON.parse(line) as Record<string, unknown>)
-    })
-
     try {
-      child.stdin.write(
-        `${JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'initialize',
-          params: {
-            protocolVersion: '2025-03-26',
-            capabilities: {},
-            clientInfo: { name: 'shim-test', version: '1.0.0' }
-          }
-        })}\n`
-      )
-      await vi.waitFor(() => expect(received.some((msg) => msg.id === 1)).toBe(true))
+      await initializeShim(shim)
+      shim.send({ id: 2, method: 'tools/list' })
+      await vi.waitFor(() => expect(shim.received.some((msg) => msg.id === 2)).toBe(true))
 
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })}\n`)
-      await vi.waitFor(() => expect(received.some((msg) => msg.id === 2)).toBe(true))
-
-      const toolsResponse = received.find((msg) => msg.id === 2) as { result?: { tools?: Array<{ name: string }> } }
+      const toolsResponse = shim.received.find((msg) => msg.id === 2) as {
+        result?: { tools?: Array<{ name: string }> }
+      }
       expect(toolsResponse.result?.tools?.map((t) => t.name)).toEqual(['js', 'reset'])
 
-      child.stdin.write(
-        `${JSON.stringify({
-          jsonrpc: '2.0',
-          id: 3,
-          method: 'tools/call',
-          params: { name: 'js', arguments: { code: 'via-shim' } }
-        })}\n`
-      )
-      await vi.waitFor(() => expect(received.some((msg) => msg.id === 3)).toBe(true))
-      const callResponse = received.find((msg) => msg.id === 3) as {
+      shim.send({ id: 3, method: 'tools/call', params: { name: 'js', arguments: { code: 'via-shim' } } })
+      await vi.waitFor(() => expect(shim.received.some((msg) => msg.id === 3)).toBe(true))
+      const callResponse = shim.received.find((msg) => msg.id === 3) as {
         result?: { content?: Array<{ type: string; text: string }> }
       }
       expect(callResponse.result?.content).toEqual([{ type: 'text', text: 'ran:via-shim' }])
     } finally {
-      lines.close()
-      child.kill()
+      shim.stop()
+      await lease.dispose()
+    }
+  })
+
+  it('serves later requests during a long tool call and cancels it through the shim', async () => {
+    const lease = await bridge.issueBrowserLease({ sessionId: 'session-1', agentId: 'agent-1' })
+    const shim = startShim(lease.url, lease.token)
+
+    try {
+      await initializeShim(shim)
+      shim.send({ id: 3, method: 'tools/call', params: { name: 'js', arguments: { code: 'block' } } })
+      await vi.waitFor(() => expect(blockingCall.started).toBe(true))
+
+      shim.send({ id: 4, method: 'tools/list' })
+      await vi.waitFor(() => expect(shim.received.some((msg) => msg.id === 4)).toBe(true))
+
+      shim.send({ method: 'notifications/cancelled', params: { requestId: 3, reason: 'user stopped' } })
+      await vi.waitFor(() => expect(blockingCall.aborted).toBe(true))
+
+      shim.send({ id: 5, method: 'tools/list' })
+      await vi.waitFor(() => expect(shim.received.some((msg) => msg.id === 5)).toBe(true))
+      expect(shim.received.some((msg) => msg.id === 3)).toBe(false)
+    } finally {
+      shim.stop()
       await lease.dispose()
     }
   })

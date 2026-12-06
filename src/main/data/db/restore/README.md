@@ -15,7 +15,7 @@ Before Sentry initialization or asynchronous preboot work, active restores redir
 | `checkpoint.ts` | `checkpointTruncateAssert` | Asserted `wal_checkpoint(TRUNCATE)` — shared by both fingerprint sides |
 | `hashDbFile.ts` | `hashDbFile` | Streaming sha256 of the DB main file — shared by both fingerprint sides |
 | `snapshot.ts` | `snapshotTo` | `VACUUM INTO` snapshot (produces the merge base `work.sqlite`) |
-| `appliedChain.ts` | `readAppliedChain` | The only legitimate source of a journal's `chain` |
+| `appliedChain.ts` | `readAppliedChain`, `isMigrationChainPrefix` | Reads the recorded chain and checks its compatibility at staging and preboot |
 
 `DbService.createSnapshot` / `DbService.checkpointTruncate` are readiness guards delegating to `snapshotTo` / `checkpointTruncateAssert` on the live connection.
 
@@ -53,3 +53,5 @@ Before writing a `staged` journal:
 2. **Seal `work.sqlite`**: `checkpointTruncateAssert` + close ALL connections + assert no `-wal`/`-shm` remains. A dirty exit leaves committed restore data in the WAL; the gate renames only the main file, so unsealed WAL content would be silently lost (the gate re-seals defensively, but sealing is the writer's contract).
 3. **`chain` MUST come from `readAppliedChain(work)`** — never from the app's bundled migration list: drizzle's `migrate()` silently no-ops on an ahead-of-code DB, so the bundled list can be a strict subset of what the DB actually applied.
 4. **Add targets (`blob-add` / `dir-add` / `note-add` livePath) must not pre-exist**: the gate preflights this at admission and expires the restore on any conflict; a conflicted target is never clobbered by apply nor deleted by rollback.
+
+Both restore stages compare the recorded chain with the bundled migrations in order. An app bundling the optimized 0042 also accepts the original 0042 hash at that timestamp. Every other entry requires an exact match.

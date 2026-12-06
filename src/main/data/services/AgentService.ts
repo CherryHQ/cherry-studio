@@ -1258,6 +1258,7 @@ export class AgentService {
     pinService.purgeForEntityTx(tx, 'agent', id)
     promptService.purgeForTargetTx(tx, 'agent', id)
     const result = tx.delete(agentsTable).where(eq(agentsTable.id, id)).run()
+    if (result.changes) agentProviderService.pruneUnreferencedTx(tx)
     return { rowsAffected: result.changes }
   }
 

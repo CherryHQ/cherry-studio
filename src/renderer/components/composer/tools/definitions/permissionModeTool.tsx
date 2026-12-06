@@ -43,8 +43,8 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
   const presetId = localPermission?.providerId ? localPermission.presetId : agent?.localRuntime?.presetId
 
   const unifiedLocalMode = useMemo(
-    () => (isLocal ? resolveUnifiedLocalPermissionModes(localPermission?.mode) : undefined),
-    [isLocal, localPermission?.mode]
+    () => (isLocal ? resolveUnifiedLocalPermissionModes(localPermission?.mode, t) : undefined),
+    [isLocal, localPermission?.mode, t]
   )
 
   const savedMode = agent?.configuration?.permission_mode
@@ -80,9 +80,9 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
   const isDisabled = Boolean(isLocal && (localPermission?.disabled || configSaving))
   const localExitPlanMode = useMemo(() => {
     if (!planCard || !localPermission?.mode) return undefined
-    const safeNativeOption = findLocalDefaultNonPlanOption(localPermission.mode, planCard.value)
+    const safeNativeOption = findLocalDefaultNonPlanOption(localPermission.mode, planCard.value, presetId)
     return permissionModeCards.find((card) => card.value === safeNativeOption?.value)
-  }, [localPermission?.mode, permissionModeCards, planCard])
+  }, [localPermission?.mode, permissionModeCards, planCard, presetId])
   const [fullAccessPending, setFullAccessPending] = useState<PermissionMenuCard>()
   const [configPending, setConfigPending] = useState<LocalConfigChange>()
 
@@ -212,9 +212,10 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
       permissionModeCards
         .filter((card) => card.mode !== 'plan')
         .map((card, index) => {
-          const description = card.nativeName
-            ? card.nativeDescription
-            : t(card.descriptionKey, card.descriptionFallback)
+          const description =
+            card.nativeDescription ?? (card.nativeName ? undefined : t(card.descriptionKey, card.descriptionFallback))
+          const warningKey =
+            card.dangerous || (!card.nativeName && !card.nativeDescription) ? card.warningKey : undefined
           return {
             id: `permission-mode-${card.nativeName ? card.value : card.mode}`,
             kind: 'command' as const,
@@ -230,14 +231,8 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
             description: description && (
               <span className={card.dangerous ? 'text-destructive' : undefined}>{description}</span>
             ),
-            tooltip:
-              card.warningKey && (!card.nativeName || card.dangerous)
-                ? t(card.warningKey, card.warningFallback ?? '')
-                : undefined,
-            tooltipAnchor:
-              card.warningKey && (!card.nativeName || card.dangerous) ? (
-                <PermissionModeWarning card={card} showTooltip={false} t={t} />
-              ) : undefined,
+            tooltip: warningKey ? t(warningKey, card.warningFallback ?? '') : undefined,
+            tooltipAnchor: warningKey ? <PermissionModeWarning card={card} showTooltip={false} t={t} /> : undefined,
             icon: <PermissionModeIcon mode={card.mode} />,
             active: card.value === currentValue,
             ...(isDisabled ? { disabled: true, disabledReason } : {}),
