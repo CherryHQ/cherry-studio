@@ -17,10 +17,12 @@ import {
   type ErrorCategory,
   getClaudeCodeExitCategory,
   getClaudeCodeExitInfo,
+  getErrorHttpStatus,
   getLocalModelResolutionFailure,
   getProviderAuthenticationFailure,
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
+import { isInvalidInlineImageRequestError } from '@shared/utils/errorCategory'
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
@@ -61,11 +63,7 @@ const ErrorMessage: React.FC<{ error: Props['error']; category: ErrorCategory }>
   const i18nKey = error && 'i18nKey' in error ? `error.${(error as Record<string, unknown>).i18nKey}` : ''
   const errorKey = `error.${error?.message}`
   const localModelFailure = getLocalModelResolutionFailure(error)
-  const errorStatus =
-    error && ('status' in error || 'statusCode' in error)
-      ? ((error as Record<string, unknown>).status as number | undefined) ||
-        ((error as Record<string, unknown>).statusCode as number | undefined)
-      : undefined
+  const errorStatus = error ? getErrorHttpStatus(error) : undefined
 
   if (i18n.exists(i18nKey)) {
     const providerId =
@@ -118,6 +116,10 @@ const ErrorMessage: React.FC<{ error: Props['error']; category: ErrorCategory }>
   // The headline supplies either the missing model or configuration guidance; the raw local
   // resolution message adds no useful recovery detail.
   if (localModelFailure) return null
+
+  if (category === 'bad_request' && isInvalidInlineImageRequestError(providerErrorText(error), errorStatus)) {
+    return t('error.diagnosis.invalid_inline_image')
+  }
 
   if (
     typeof errorStatus === 'number' &&

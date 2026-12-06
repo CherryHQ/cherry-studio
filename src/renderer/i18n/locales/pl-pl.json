@@ -1696,6 +1696,7 @@
   "error.diagnosis.deprecated": "Ten model został wycofany, przełącz się na inny model",
   "error.diagnosis.free_model_unavailable": "Diagnoza AI jest tymczasowo niedostępna",
   "error.diagnosis.go_to_settings": "Przejdź do Ustawień",
+  "error.diagnosis.invalid_inline_image": "Nie udało się zdekodować danych obrazu. Usuń obraz, prześlij go ponownie i spróbuj jeszcze raz.",
   "error.diagnosis.knowledge": "Wektoryzacja bazy wiedzy nie powiodła się",
   "error.diagnosis.local_agent_auth": "Lokalny agent wymaga zalogowania lub konfiguracji uwierzytelniania. Zaloguj się przez CLI lub sprawdź ustawienia w Usługach agentów i spróbuj ponownie.",
   "error.diagnosis.local_agent_host_required": "Wymagana aplikacja hosta lub CLI lokalnego agenta nie jest zainstalowana. Zainstaluj ją i spróbuj ponownie.",

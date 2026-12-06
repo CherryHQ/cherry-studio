@@ -1672,6 +1672,7 @@
   "error.diagnosis.deprecated": "Este modelo foi descontinuado; por favor, mude para outro modelo.",
   "error.diagnosis.free_model_unavailable": "O diagnóstico por IA está temporariamente indisponível",
   "error.diagnosis.go_to_settings": "Ir para definições",
+  "error.diagnosis.invalid_inline_image": "Não foi possível descodificar os dados da imagem. Remova a imagem, carregue-a novamente e tente de novo.",
   "error.diagnosis.knowledge": "Falha na vetorização da base de conhecimento",
   "error.diagnosis.local_agent_auth": "O agente local requer início de sessão ou configuração de autenticação. Inicie sessão através da CLI ou verifique as definições em Serviços de agentes e tente novamente.",
   "error.diagnosis.local_agent_host_required": "A aplicação anfitriã ou CLI necessária para o agente local não está instalada. Instale-a e tente novamente.",

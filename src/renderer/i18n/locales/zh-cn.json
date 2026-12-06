@@ -1672,6 +1672,7 @@
   "error.diagnosis.deprecated": "该模型已弃用，请更换其他模型",
   "error.diagnosis.free_model_unavailable": "AI 诊断暂时不可用",
   "error.diagnosis.go_to_settings": "前往设置",
+  "error.diagnosis.invalid_inline_image": "无法解码图片数据。请移除图片并重新上传，然后重试。",
   "error.diagnosis.knowledge": "知识库向量化失败",
   "error.diagnosis.local_agent_auth": "本地智能体需要登录或认证配置，请先在终端完成 CLI 登录或在智能体服务设置中检查后重试。",
   "error.diagnosis.local_agent_host_required": "未检测到该本地智能体依赖的主程序或 CLI，请先安装后重试。",

@@ -1672,6 +1672,7 @@
   "error.diagnosis.deprecated": "이 모델은 지원이 종료되었습니다. 다른 모델로 전환하세요",
   "error.diagnosis.free_model_unavailable": "AI 진단을 일시적으로 사용할 수 없습니다",
   "error.diagnosis.go_to_settings": "설정으로 이동",
+  "error.diagnosis.invalid_inline_image": "이미지 데이터를 디코딩할 수 없습니다. 이미지를 삭제하고 다시 업로드한 후 재시도하세요.",
   "error.diagnosis.knowledge": "지식 베이스 벡터화 실패",
   "error.diagnosis.local_agent_auth": "로컬 에이전트에 로그인 또는 인증 설정이 필요합니다. CLI에서 로그인하거나 에이전트 서비스 설정을 확인한 후 다시 시도하세요.",
   "error.diagnosis.local_agent_host_required": "로컬 에이전트에 필요한 호스트 앱 또는 CLI가 설치되어 있지 않습니다. 설치한 후 다시 시도하세요.",
