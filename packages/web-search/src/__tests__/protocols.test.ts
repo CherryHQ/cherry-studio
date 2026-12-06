@@ -148,6 +148,25 @@ describe('portable provider contracts', () => {
     expect(requests[0].url).toBe(`https://api.autom.dev/v1/${engine}/search?query=hello`)
   })
 
+  it('skips Autom results whose link does not parse as an HTTP URL', async () => {
+    const body = JSON.stringify({
+      organic_results: [
+        { link: 'http://' },
+        { title: 'Not web', link: 'ftp://files.example/a' },
+        { title: 'Broken', link: 'https://' },
+        { link: ' https://valid.example/page ', snippet: 'Valid' }
+      ]
+    })
+    const { client } = setup(autom, body)
+    const result = await client.execute({
+      ...search('autom'),
+      config: { apiHost: 'https://api.autom.dev', maxResults: 1 }
+    })
+    expect(result.results).toEqual([
+      { title: 'valid.example', content: 'Valid', url: 'https://valid.example/page', sourceInput: 'hello' }
+    ])
+  })
+
   it('surfaces Autom error bodies without leaking the key', async () => {
     const failed = setup(autom, JSON.stringify({ error: 'Invalid API key test-key' }), 401)
     await expect(failed.client.execute(search('autom'))).rejects.toMatchObject({
