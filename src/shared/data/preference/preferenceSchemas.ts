@@ -857,7 +857,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'chat.message.multi_model.grid_popover_trigger': 'click',
     'chat.message.multi_model.style': 'horizontal',
     'chat.message.navigation_mode': 'anchor',
-    'chat.message.render_as_markdown': false,
+    'chat.message.render_as_markdown': true,
     'chat.message.scroll_to_bottom_on_send': true,
     'chat.message.show_divider': true,
     'chat.message.show_outline': false,
