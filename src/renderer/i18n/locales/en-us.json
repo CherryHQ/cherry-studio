@@ -1725,6 +1725,7 @@
   "error.diagnosis.deprecated": "This model has been retired, please switch to another model",
   "error.diagnosis.dsh": "The agent runtime failed to start. Retry, or restart the app if it keeps failing",
   "error.diagnosis.free_model_unavailable": "AI diagnosis is temporarily unavailable",
+  "error.diagnosis.gemini_builtin_tool_unsupported": "This tool is not supported by the current model.",
   "error.diagnosis.go_to_settings": "Go to Settings",
   "error.diagnosis.knowledge": "Knowledge base vectorization failed",
   "error.diagnosis.local_agent_auth": "Local agent requires sign-in or authentication configuration. Sign in via the CLI or check Agent Services settings and try again.",

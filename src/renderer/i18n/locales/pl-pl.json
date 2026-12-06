@@ -1749,6 +1749,7 @@
   "error.diagnosis.deprecated": "Ten model został wycofany, przełącz się na inny model",
   "error.diagnosis.dsh": "Nie udało się uruchomić środowiska agenta. Spróbuj ponownie lub uruchom ponownie aplikację, jeśli problem nadal występuje",
   "error.diagnosis.free_model_unavailable": "Diagnoza AI jest tymczasowo niedostępna",
+  "error.diagnosis.gemini_builtin_tool_unsupported": "Obecny model nie obsługuje tego narzędzia.",
   "error.diagnosis.go_to_settings": "Przejdź do Ustawień",
   "error.diagnosis.knowledge": "Wektoryzacja bazy wiedzy nie powiodła się",
   "error.diagnosis.local_agent_auth": "Lokalny agent wymaga zalogowania lub konfiguracji uwierzytelniania. Zaloguj się przez CLI lub sprawdź ustawienia w Usługach agentów i spróbuj ponownie.",

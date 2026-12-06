@@ -1727,6 +1727,7 @@
   "error.diagnosis.deprecated": "Tento model byl vyřazen, přepněte na jiný model",
   "error.diagnosis.dsh": "Spuštění runtime agenta se nezdařilo. Zkuste to znovu; pokud se chyba opakuje, restartujte aplikaci",
   "error.diagnosis.free_model_unavailable": "Diagnóza pomocí AI je dočasně nedostupná",
+  "error.diagnosis.gemini_builtin_tool_unsupported": "Aktuální model tento nástroj nepodporuje.",
   "error.diagnosis.go_to_settings": "Přejít do Nastavení",
   "error.diagnosis.knowledge": "Vektorizace znalostní báze se nezdařila",
   "error.diagnosis.local_agent_auth": "Místní agent vyžaduje přihlášení nebo konfiguraci ověření. Přihlaste se přes CLI nebo zkontrolujte nastavení ve Službách agentů a zkuste to znovu.",
