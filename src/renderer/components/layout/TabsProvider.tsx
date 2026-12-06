@@ -509,15 +509,17 @@ export function TabsProvider({
   )
 
   const addTab = useCallback(
-    (tab: Tab, position: OpenTabOptions['position'] = 'after-active') => {
+    (tab: Tab, position: OpenTabOptions['position'] = 'after-active', activate = true) => {
       const currentTabs = projectedTabsRef.current
+      const currentActiveId = activeTabIdRef.current
       const exists = currentTabs.some((item) => item.id === tab.id)
-      const activeIndex = position === 'end' ? -1 : currentTabs.findIndex((item) => item.id === activeTabIdRef.current)
-      const refreshed = { ...tab, lastAccessTime: Date.now(), isDormant: false }
+      const activeIndex = position === 'end' ? -1 : currentTabs.findIndex((item) => item.id === currentActiveId)
+      const keepActive = !activate && currentTabs.some((item) => item.id === currentActiveId)
+      const refreshed = { ...tab, lastAccessTime: Date.now(), isDormant: keepActive }
       const next = exists
         ? currentTabs.map((item) => (item.id === tab.id ? refreshed : item))
         : currentTabs.toSpliced(activeIndex < 0 ? currentTabs.length : activeIndex + 1, 0, refreshed)
-      commitTabs(next, tab.id)
+      commitTabs(next, keepActive ? currentActiveId : tab.id)
     },
     [commitTabs]
   )
@@ -580,12 +582,22 @@ export function TabsProvider({
    */
   const openTab = useCallback(
     (url: string, options: OpenTabOptions = {}) => {
-      const { forceNew = false, title, type = 'route', id, icon, metadata, isPinned, position } = options
+      const {
+        forceNew = false,
+        title,
+        type = 'route',
+        id,
+        icon,
+        metadata,
+        isPinned,
+        position,
+        activate = true
+      } = options
 
       if (!forceNew) {
         const existingTab = projectedTabsRef.current.find((t) => t.type === type && t.url === url)
         if (existingTab) {
-          addTab(existingTab)
+          if (activate) addTab(existingTab)
           return existingTab.id
         }
       }
@@ -602,7 +614,7 @@ export function TabsProvider({
         isDormant: false
       }
 
-      addTab(newTab, position)
+      addTab(newTab, position, activate)
       return newTab.id
     },
     [addTab]

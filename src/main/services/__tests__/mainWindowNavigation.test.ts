@@ -138,7 +138,8 @@ describe('mainWindowNavigation', () => {
       openRouteInMainWindow('/app/browser', { focus: false })
 
       expect(ipcApiServiceMock.send).toHaveBeenCalledWith('main-1', 'navigation.open_route_requested', {
-        to: '/app/browser'
+        to: '/app/browser',
+        focus: false
       })
       expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
     })

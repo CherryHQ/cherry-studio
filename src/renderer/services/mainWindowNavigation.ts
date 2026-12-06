@@ -6,7 +6,7 @@ const logger = loggerService.withContext('mainWindowNavigation')
 
 export const OPEN_MAIN_ROUTE_EVENT = 'cherry:open-main-route'
 
-export type OpenMainRouteEvent = CustomEvent<{ path: string }>
+export type OpenMainRouteEvent = CustomEvent<{ path: string; focus?: boolean }>
 
 /**
  * Open a route in the main window, from ANY window. Local-first delivery:
@@ -18,9 +18,9 @@ export type OpenMainRouteEvent = CustomEvent<{ path: string }>
 export function openRoute(path: string, query?: Record<string, string>, options?: { focus?: boolean }): void {
   const search = query ? new URLSearchParams(query).toString() : ''
   const targetPath = search ? `${path}?${search}` : path
-  const event = new CustomEvent<{ path: string }>(OPEN_MAIN_ROUTE_EVENT, {
+  const event = new CustomEvent<OpenMainRouteEvent['detail']>(OPEN_MAIN_ROUTE_EVENT, {
     cancelable: true,
-    detail: { path: targetPath }
+    detail: { path: targetPath, ...(options?.focus === false && { focus: false }) }
   })
 
   window.dispatchEvent(event)

@@ -166,7 +166,10 @@ export function openRouteInMainWindow(path: string, options?: { focus?: boolean 
   const mainWindowId = resolveLiveMainWindowId()
 
   if (mainWindowId) {
-    application.get('IpcApiService').send(mainWindowId, 'navigation.open_route_requested', { to: path })
+    application.get('IpcApiService').send(mainWindowId, 'navigation.open_route_requested', {
+      to: path,
+      ...(options?.focus === false && { focus: false })
+    })
     if (options?.focus !== false) mainWindowService.showMainWindow()
     return
   }

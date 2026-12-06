@@ -70,11 +70,12 @@ function useOpenSettingsRoute() {
   )
 }
 
-function useMainRouteEventBridge(handleRoute: (path: string) => void) {
+function useMainRouteEventBridge(handleRoute: (path: string, focus?: boolean) => void) {
   useEffect(() => {
     const handleOpenMainRoute = (event: Event) => {
       event.preventDefault()
-      handleRoute((event as OpenMainRouteEvent).detail.path)
+      const { path, focus } = (event as OpenMainRouteEvent).detail
+      handleRoute(path, focus)
     }
 
     window.addEventListener(OPEN_MAIN_ROUTE_EVENT, handleOpenMainRoute)
@@ -137,7 +138,7 @@ export function useMainWindowNavigation() {
   const handledNavigationRequestIdRef = useRef<number | null>(null)
 
   const handleRoute = useCallback(
-    (requestedPath: string) => {
+    (requestedPath: string, focus?: boolean) => {
       const to = redirectLegacyCodePath(requestedPath)
       if (isSettingsPath(to)) {
         openSettingsRoute(to)
@@ -160,13 +161,14 @@ export function useMainWindowNavigation() {
         if (openTabOfRoute) setActiveTab(openTabOfRoute.id)
         else openTab(to)
       } else {
-        openTab(to)
+        if (focus === false) openTab(to, { activate: false })
+        else openTab(to)
       }
     },
     [openSettingsRoute, openTab, tabs, activeTabId, updateTab, setActiveTab]
   )
 
-  useIpcOn('navigation.open_route_requested', ({ to }) => handleRoute(to))
+  useIpcOn('navigation.open_route_requested', ({ to, focus }) => handleRoute(to, focus))
 
   useEffect(() => {
     if (initData?.kind !== 'navigation') return
