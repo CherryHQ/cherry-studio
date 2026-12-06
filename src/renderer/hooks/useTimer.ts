@@ -99,7 +99,7 @@ export const useTimer = () => {
       const [callback, delay, ...callbackArgs] = args
       const timer = setTimeout(function (this: unknown) {
         timeoutMapRef.current.delete(key)
-        callback.apply(this, callbackArgs)
+        Reflect.apply(callback, this, callbackArgs)
       }, delay)
       timeoutMapRef.current.set(key, timer)
       return () => clearTimeoutTimer(key)

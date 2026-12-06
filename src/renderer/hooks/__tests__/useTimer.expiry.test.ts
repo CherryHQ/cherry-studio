@@ -67,6 +67,17 @@ describe('useTimer', () => {
     expect(clearTimeoutSpy).not.toHaveBeenCalled()
   })
 
+  it('runs a callable with a shadowed apply property and forwards the timer argument', () => {
+    const { result } = renderHook(() => useTimer())
+    const values: string[] = []
+    const callback = Object.assign((value: string) => values.push(value), { apply: undefined })
+    result.current.setTimeoutTimer('shadowed-apply', callback, 10, 'timer value')
+
+    void act(() => vi.advanceTimersByTime(10))
+
+    expect(values).toEqual(['timer value'])
+  })
+
   it('cancels a replaced timeout and executes only the latest callback', () => {
     const { result } = renderHook(() => useTimer())
     const delivered: string[] = []
