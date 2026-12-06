@@ -2254,6 +2254,58 @@ export class BinaryManager extends BaseService {
     return this.latestVersionsPromise
   }
 
+  public async getLatestVersion(name: string, snapshot?: BinaryToolSnapshot): Promise<string | undefined> {
+    if (!this.miseBin) return undefined
+    const network = application.getExisting('NetworkService')
+    if (network ? !network.isOnline() : application.get('CacheService').getShared('network.online') === false)
+      return undefined
+
+    const candidate = this.resolveDefinition(name)
+    if (!candidate) return undefined
+
+    const revision = this.mutationRevision
+    const currentSnapshot = snapshot ?? (await this.getToolSnapshots([name]))[name]
+    if (currentSnapshot?.application?.status !== 'applied') return undefined
+    const operation = currentSnapshot.operation
+    if (operation?.status === 'installing' || (operation?.status === 'failed' && operation.action === 'install'))
+      return undefined
+
+    try {
+      const version = await this.queryLatestVersion(candidate)
+      return this.mutationRevision === revision ? version : undefined
+    } catch (err) {
+      logger.debug('Latest managed version lookup unavailable', {
+        name,
+        tool: candidate.tool,
+        error: this.errorMessage(err)
+      })
+      return undefined
+    }
+  }
+
+  private async queryLatestVersion(candidate: CustomToolDefinition | FixedToolDefinition): Promise<string | undefined> {
+    const { tool } = candidate
+    if (tool === 'claude' && isWin && process.arch === 'arm64') {
+      const registries = claudeNpmRegistries((await this.getIsolatedEnv()).env.NPM_CONFIG_REGISTRY)
+      for (const [index, source] of registries.entries()) {
+        try {
+          return (await resolveClaudeNpmPackage(source, 'latest')).version
+        } catch (error) {
+          if (index === registries.length - 1) throw error
+        }
+      }
+      return undefined
+    }
+    const latestVersionPrefix = 'latestVersionPrefix' in candidate ? candidate.latestVersionPrefix : undefined
+    const includePrerelease = MISE_PRERELEASE_TOOLS.has(tool)
+    const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : []
+    const { stdout } = await this.runMise(
+      ['latest', ...releaseAgeArgs, latestVersionPrefix ? `${tool}@${latestVersionPrefix}` : tool],
+      { includePrerelease }
+    )
+    return stdout.trim().split(/\r?\n/)[0]?.trim() || undefined
+  }
+
   private async fetchLatestVersions(): Promise<Record<string, string>> {
     const result: Record<string, string> = {}
     if (!this.miseBin) return result
@@ -2285,29 +2337,8 @@ export class BinaryManager extends BaseService {
         const name = applied[cursor++]
         const candidate = candidates.get(name)!
         const { tool } = candidate
-        // Only the code-owned fixed catalog pins a version line; a custom
-        // definition carries no such fact.
-        const latestVersionPrefix = 'latestVersionPrefix' in candidate ? candidate.latestVersionPrefix : undefined
         try {
-          if (tool === 'claude' && isWin && process.arch === 'arm64') {
-            const registries = claudeNpmRegistries((await this.getIsolatedEnv()).env.NPM_CONFIG_REGISTRY)
-            for (const [index, source] of registries.entries()) {
-              try {
-                result[name] = (await resolveClaudeNpmPackage(source, 'latest')).version
-                break
-              } catch (error) {
-                if (index === registries.length - 1) throw error
-              }
-            }
-            continue
-          }
-          const includePrerelease = MISE_PRERELEASE_TOOLS.has(tool)
-          const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : []
-          const { stdout } = await this.runMise(
-            ['latest', ...releaseAgeArgs, latestVersionPrefix ? `${tool}@${latestVersionPrefix}` : tool],
-            { includePrerelease }
-          )
-          const version = stdout.trim().split(/\r?\n/)[0]?.trim()
+          const version = await this.queryLatestVersion(candidate)
           if (version) result[name] = version
         } catch (err) {
           logger.warn('Failed to query latest version', {
