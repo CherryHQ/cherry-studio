@@ -4,8 +4,10 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
+import { usePreference } from '@data/hooks/usePreference'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { useProviderDisplayName } from '@renderer/hooks/useProvider'
+import { shouldShowCallDetails } from '@renderer/utils/taskConfirm'
 import { createDurationFormatter } from '@renderer/utils/time'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
@@ -217,6 +219,8 @@ const MessageTokenDetailsCard = ({
 }) => {
   const { t, i18n } = useTranslation()
   const moreDetailsId = useId()
+  const [showCallDetailsPreference] = usePreference('chat.task.show_call_details')
+  const showCallDetails = shouldShowCallDetails(showCallDetailsPreference)
   const stats = message.stats ?? {}
   const model = getMessageListItemModel(message)
   const providerName = useProviderDisplayName(model?.provider)
@@ -439,6 +443,42 @@ const MessageTokenDetailsCard = ({
               <DetailMetric key={metric.id} label={metric.label} value={metric.value} />
             ))}
           </dl>
+        ) : null}
+
+        {records.length > 0 && showCallDetails ? (
+          <section className="space-y-1.5 border-border-subtle border-t pt-2" data-testid="message-call-breakdown">
+            <h3 className="font-medium text-foreground text-xs leading-5">
+              {t('chat.message.token_details.call_breakdown')}
+            </h3>
+            <ol className="space-y-1">
+              {records.map((record, index) => {
+                const input = record.inputTokens ?? 0
+                const output = record.outputTokens ?? 0
+                const total = record.totalTokens ?? input + output
+                const modelLabel = record.modelName ?? record.modelId ?? `#${index + 1}`
+                return (
+                  <li
+                    key={record.id ?? `${index}`}
+                    className="flex min-w-0 items-center justify-between gap-3 text-[11px] leading-4">
+                    <span className="min-w-0 flex-1 truncate text-muted-foreground" title={modelLabel}>
+                      <span className="mr-1.5 text-foreground-tertiary tabular-nums">{index + 1}.</span>
+                      {modelLabel}
+                    </span>
+                    <span className="shrink-0 text-foreground-tertiary tabular-nums">
+                      {t('chat.message.token_details.call_breakdown_value', {
+                        input: numberFormatter.format(input),
+                        output: numberFormatter.format(output),
+                        total: numberFormatter.format(total)
+                      })}
+                    </span>
+                  </li>
+                )
+              })}
+            </ol>
+            <p className="text-[11px] text-foreground-tertiary leading-4">
+              {t('chat.message.token_details.call_breakdown_hint', { count: records.length })}
+            </p>
+          </section>
         ) : null}
 
         {nativeSummary ? (
