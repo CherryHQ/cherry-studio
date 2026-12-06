@@ -10,6 +10,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { loggerService } from '@logger'
 import type { FormattingState } from '@renderer/components/RichEditor/types'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
+import { toast } from '@renderer/services/toast'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY, toMiB } from '@shared/ipc/limits'
 import { toFileUrl } from '@shared/utils/file'
 
 import { createRichEditorExtensions } from './createExtensions'
@@ -468,7 +470,13 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
           })
         }
 
-        // Convert file to buffer
+        // Convert file to buffer (pre-check: bytes cross IPC whole via
+        // `createInternalEntry`, whose route schema also enforces the cap).
+        if (processedFile.size > FILE_IPC_MAX_BYTES_PER_ENTRY) {
+          logger.warn('Skipping oversized pasted image', { size: processedFile.size })
+          toast.info(t('chat.input.file_too_large', { limit: toMiB(FILE_IPC_MAX_BYTES_PER_ENTRY) }))
+          return
+        }
         const arrayBuffer = await blobToArrayBuffer(processedFile)
         const buffer = new Uint8Array(arrayBuffer)
 

@@ -4,6 +4,7 @@ import { toast } from '@renderer/services/toast'
 import { COMPOSER_FILE_KIND, type FileMetadata } from '@renderer/types/file'
 import { anyFileExt } from '@renderer/utils/file'
 import { type ComposerAttachment, toComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY, exceedsUtf8ByteLimit } from '@shared/ipc/limits'
 import { FILE_TYPE } from '@shared/types/file'
 
 import { LONG_TEXT_PASTE_THRESHOLD } from '../../composerPaste'
@@ -206,6 +207,87 @@ describe('pasteHandling', () => {
       }
     ])
     expect(files[0]?.fileTokenSourceId).not.toBe(selectedFile.id)
+  })
+
+  it('rejects over-cap long pasted text before any file IPC with a size toast', async () => {
+    // UTF-8 bytes (not chars) cross IPC; 'x' is 1 byte each, so cap+1 chars
+    // exercises the byte guard without exotic unicode. One 50 MiB string is
+    // held for this boundary test only.
+    const clipboardText = 'x'.repeat(FILE_IPC_MAX_BYTES_PER_ENTRY + 1)
+    const preventDefault = vi.fn()
+    const setFiles = vi.fn()
+    const event = {
+      preventDefault,
+      clipboardData: {
+        getData: (type: string) => (type === 'text' ? clipboardText : ''),
+        files: []
+      }
+    } as unknown as ClipboardEvent
+
+    const handled = await pasteHandling.handlePaste(
+      event,
+      ['.txt'],
+      setFiles,
+      true,
+      LONG_TEXT_PASTE_THRESHOLD,
+      undefined,
+      (key) => key
+    )
+
+    expect(handled).toBe(true)
+    expect(preventDefault).toHaveBeenCalled()
+    expect(window.api.file.createTempFile).not.toHaveBeenCalled()
+    expect(window.api.file.write).not.toHaveBeenCalled()
+    expect(window.api.file.get).not.toHaveBeenCalled()
+    expect(setFiles).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenCalledWith('chat.input.file_too_large')
+  })
+
+  it('rejects oversized pasted text without materializing a full encoded buffer', async () => {
+    // The size preflight must not call `TextEncoder.encode` on the whole
+    // paste — a 100 MiB ASCII paste would otherwise allocate a second 100 MiB
+    // buffer in the renderer just to reject it.
+    const encodeSpy = vi.spyOn(TextEncoder.prototype, 'encode')
+    const clipboardText = 'x'.repeat(FILE_IPC_MAX_BYTES_PER_ENTRY + 1)
+    const event = {
+      preventDefault: vi.fn(),
+      clipboardData: {
+        getData: (type: string) => (type === 'text' ? clipboardText : ''),
+        files: []
+      }
+    } as unknown as ClipboardEvent
+
+    try {
+      const handled = await pasteHandling.handlePaste(
+        event,
+        ['.txt'],
+        vi.fn(),
+        true,
+        LONG_TEXT_PASTE_THRESHOLD,
+        undefined,
+        (key) => key
+      )
+      expect(handled).toBe(true)
+      expect(encodeSpy).not.toHaveBeenCalled()
+      expect(window.api.file.createTempFile).not.toHaveBeenCalled()
+      expect(toast.info).toHaveBeenCalledWith('chat.input.file_too_large')
+    } finally {
+      encodeSpy.mockRestore()
+    }
+  })
+
+  it('counts UTF-8 bytes without a full encode (early exit, multi-byte)', () => {
+    // '€' is 3 bytes in UTF-8; 3 chars = 9 bytes. ASCII fast path stays exact.
+    expect(exceedsUtf8ByteLimit('x'.repeat(10), 10)).toBe(false)
+    expect(exceedsUtf8ByteLimit('x'.repeat(11), 10)).toBe(true)
+    expect(exceedsUtf8ByteLimit('€'.repeat(3), 8)).toBe(true)
+    expect(exceedsUtf8ByteLimit('€'.repeat(3), 9)).toBe(false)
+    // Surrogate pair (emoji) counts as 4 bytes, matching TextEncoder.
+    expect(exceedsUtf8ByteLimit('😀', 3)).toBe(true)
+    expect(exceedsUtf8ByteLimit('😀', 4)).toBe(false)
+    // Early exit: a huge ASCII string over a tiny limit returns true without
+    // scanning the whole input for any other purpose.
+    expect(exceedsUtf8ByteLimit('x'.repeat(10000), 10)).toBe(true)
   })
 
   it('creates a text file instead of attaching an image for rich long clipboard text', async () => {
@@ -430,6 +512,42 @@ describe('pasteHandling', () => {
     expect(window.api.file.createTempFile).toHaveBeenCalledTimes(2)
     expect(files).toHaveLength(2)
     expect(files.map((attachment) => attachment.origin_name)).toEqual(['first.png', 'second.png'])
+  })
+
+  it('skips a pathless clipboard image over the IPC size cap without reading its bytes', async () => {
+    const arrayBuffer = vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]).buffer)
+    const clipboardImage = {
+      name: 'huge.png',
+      type: 'image/png',
+      size: FILE_IPC_MAX_BYTES_PER_ENTRY + 1,
+      arrayBuffer
+    } as unknown as File
+
+    let files: ComposerAttachment[] = []
+    const setFiles = vi.fn((updater: (prevFiles: ComposerAttachment[]) => ComposerAttachment[]) => {
+      files = updater(files)
+    })
+    const event = {
+      preventDefault: vi.fn(),
+      clipboardData: { getData: () => '', files: [clipboardImage] }
+    } as unknown as ClipboardEvent
+
+    const handled = await pasteHandling.handlePaste(
+      event,
+      ['.png'],
+      setFiles,
+      undefined,
+      undefined,
+      undefined,
+      (key) => key
+    )
+
+    expect(handled).toBe(true)
+    expect(arrayBuffer).not.toHaveBeenCalled()
+    expect(window.api.file.createTempFile).not.toHaveBeenCalled()
+    expect(window.api.file.write).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenCalledWith('chat.input.file_too_large')
+    expect(files).toHaveLength(0)
   })
 
   it('attaches a supported screenshot when the clipboard also exposes a text flavor', async () => {

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { COMPOSER_FILE_KIND } from '@renderer/types/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY } from '@shared/ipc/limits'
 import { createInternalEntryInputSchema } from '@shared/ipc/schemas/file'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 
@@ -141,5 +142,27 @@ describe('buildFilePartsForAttachments', () => {
       originalPath: '/tmp/pasted_text.txt',
       composerFileKind: 'pasted-text'
     })
+  })
+
+  it('rejects an oversized blob before reading it or creating an entry', async () => {
+    const arrayBuffer = vi.fn().mockResolvedValue(new ArrayBuffer(8))
+    const blob = { size: FILE_IPC_MAX_BYTES_PER_ENTRY + 1, arrayBuffer } as unknown as Blob
+
+    await expect(buildFilePartsForAttachments([attachment({ path: undefined, blob })])).rejects.toThrow(/size limit/)
+    expect(arrayBuffer).not.toHaveBeenCalled()
+    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+  })
+
+  it('rejects a mixed batch with an over-cap blob before creating any entry', async () => {
+    // A valid path attachment must not strand an unreferenced copy when its
+    // sibling blob is over-cap: the size preflight runs before the first IPC.
+    const arrayBuffer = vi.fn().mockResolvedValue(new ArrayBuffer(8))
+    const blob = { size: FILE_IPC_MAX_BYTES_PER_ENTRY + 1, arrayBuffer } as unknown as Blob
+    const goodAttachment = attachment()
+    const badAttachment = attachment({ path: undefined, blob, origin_name: 'huge.png', name: 'huge.png' })
+
+    await expect(buildFilePartsForAttachments([goodAttachment, badAttachment])).rejects.toThrow(/size limit/)
+    expect(arrayBuffer).not.toHaveBeenCalled()
+    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
   })
 })
