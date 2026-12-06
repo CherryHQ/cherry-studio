@@ -1,150 +1,280 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
+import i18next from 'i18next'
+import { Activity } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import PlantUmlPreview from '../PlantUmlPreview'
+import type { PlantUmlRenderResponse } from '@renderer/workers/plantUml.worker'
 
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise
-  })
-  return { promise, resolve }
+import PlantUmlPreview from '../PlantUmlPreview'
+import { usePreviewImageReady } from '../usePreviewImageReady'
+
+vi.mock('@renderer/components/ActionTools', () => ({
+  useImageTools: () => ({ pan: vi.fn(), zoom: vi.fn(), copy: vi.fn(), download: vi.fn(), dialog: vi.fn() })
+}))
+
+class FakeWorker {
+  static current: FakeWorker | undefined
+  onmessage: ((event: MessageEvent<PlantUmlRenderResponse>) => void) | null = null
+  onerror: ((event: ErrorEvent) => void) | null = null
+  postMessage() {}
+  terminate() {
+    FakeWorker.current = undefined
+  }
+  constructor() {
+    FakeWorker.current = this
+  }
 }
 
-describe('PlantUmlPreview', () => {
-  const content = '@startuml\nA -> B\n@enduml'
-  const nextContent = '@startuml\nA -> C\n@enduml'
-  let requests: ReturnType<typeof deferred<Response>>[]
-
-  beforeEach(() => {
-    vi.useFakeTimers()
-    requests = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => {
-        const request = deferred<Response>()
-        requests.push(request)
-        return request.promise
-      })
-    )
+const source = '@startuml\nAlice -> Bob\n@enduml'
+const nextSource = '@startuml\nBob -> Carol\n@enduml'
+const svg = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 80">${body}</svg>`
+const getHost = (container: HTMLElement) => container.querySelector<HTMLDivElement>('.plantuml-preview')!
+const advance = (ms = 300) => act(() => vi.advanceTimersByTimeAsync(ms))
+const reply = (data: PlantUmlRenderResponse) =>
+  act(async () => {
+    FakeWorker.current?.onmessage?.(new MessageEvent('message', { data }))
   })
 
-  afterEach(() => {
+describe('PlantUmlPreview', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('Worker', FakeWorker)
+  })
+
+  afterEach(async () => {
     cleanup()
-    vi.clearAllTimers()
+    await act(async () => {})
     vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
-  async function startRequest() {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300)
+  it('shows the local SVG without attaching elements that automatically load external resources', async () => {
+    const { container } = render(<PlantUmlPreview>{source}</PlantUmlPreview>)
+    await advance()
+    await reply({
+      svgs: [
+        svg(
+          '<text>Alice to Bob</text><image href="https://example.invalid/image.png"/><style>@import "https://example.invalid/diagram.css";</style>'
+        )
+      ]
     })
-  }
 
-  async function completeRequest(index: number, label: string) {
-    await act(async () => {
-      requests[index].resolve(new Response(`<svg xmlns="http://www.w3.org/2000/svg"><text>${label}</text></svg>`))
+    const diagram = getHost(container).shadowRoot?.querySelector('svg')
+    expect(diagram).toHaveTextContent('Alice to Bob')
+    expect(diagram?.querySelector('image, style')).toBeNull()
+  })
+
+  it('reports image readiness through onImageReadyChange', async () => {
+    const onImageReadyChange = vi.fn()
+    const { rerender } = render(<PlantUmlPreview onImageReadyChange={onImageReadyChange}>{source}</PlantUmlPreview>)
+    expect(onImageReadyChange).toHaveBeenLastCalledWith(false)
+
+    await advance()
+    await reply({ svgs: [svg('<text>Alice to Bob</text>')] })
+    expect(onImageReadyChange).toHaveBeenLastCalledWith(true)
+
+    rerender(<PlantUmlPreview onImageReadyChange={onImageReadyChange}>{nextSource}</PlantUmlPreview>)
+    expect(onImageReadyChange).toHaveBeenLastCalledWith(false)
+
+    await advance()
+    await reply({ error: 'Cannot include diagram' })
+    expect(onImageReadyChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it.each([undefined, '', '   '])('does not report ready when the engine supplies no SVG: %j', async (missingSvg) => {
+    const onImageReadyChange = vi.fn()
+    const { container } = render(<PlantUmlPreview onImageReadyChange={onImageReadyChange}>{source}</PlantUmlPreview>)
+    await advance()
+    await reply({ svgs: missingSvg === undefined ? [] : [missingSvg] })
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toBeFalsy()
+    expect(onImageReadyChange).not.toHaveBeenCalledWith(true)
+    expect(screen.getByText(i18next.t('error.render.block'))).toBeInTheDocument()
+  })
+
+  it('keeps the attached diagram and render job stable across preview layout switches', async () => {
+    const PreviewHost = ({ layout }: { layout: 'special' | 'split' | 'source' }) => {
+      const mounted = layout !== 'source'
+      const { onImageReadyChange, previewImageReady } = usePreviewImageReady(
+        JSON.stringify(['plantuml', source, false, mounted]),
+        true
+      )
+      return (
+        <div data-ready={String(previewImageReady)}>
+          {mounted && <PlantUmlPreview onImageReadyChange={onImageReadyChange}>{source}</PlantUmlPreview>}
+        </div>
+      )
+    }
+    const { container, rerender } = render(<PreviewHost layout="special" />)
+    await advance()
+    await reply({ svgs: [svg('<text>Preserved</text>')] })
+    const attached = getHost(container).shadowRoot?.querySelector('svg')
+    const worker = FakeWorker.current
+    expect(attached).toBeTruthy()
+    rerender(<PreviewHost layout="split" />)
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toBe(attached)
+    expect(container.firstElementChild).toHaveAttribute('data-ready', 'true')
+    await advance()
+    expect(FakeWorker.current).toBe(worker)
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toBe(attached)
+    rerender(<PreviewHost layout="source" />)
+    rerender(<PreviewHost layout="special" />)
+    expect(container.firstElementChild).toHaveAttribute('data-ready', 'false')
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toBeFalsy()
+  })
+
+  it('preserves the rendered diagram background when mounting the preview', async () => {
+    const { container } = render(<PlantUmlPreview>{source}</PlantUmlPreview>)
+    await advance()
+    await reply({
+      svgs: [svg('<text fill="#FFF">Alice to Bob</text>').replace('<svg ', '<svg style="background:#000000;" ')]
     })
-  }
 
-  function previewHost(container: HTMLElement) {
-    return container.querySelector<HTMLDivElement>('.plantuml-preview')!
-  }
-
-  it('shows the fetched diagram', async () => {
-    const { container } = render(<PlantUmlPreview>{content}</PlantUmlPreview>)
-    await startRequest()
-    await completeRequest(0, 'current diagram')
-
-    expect(previewHost(container).shadowRoot?.textContent).toContain('current diagram')
+    const diagram = getHost(container).shadowRoot?.querySelector('svg')
+    expect(diagram?.style.backgroundColor).toBe('rgb(0, 0, 0)')
+    expect(diagram?.querySelector('text')).toHaveAttribute('fill', '#FFF')
   })
 
-  it.each(['response', 'body'])('keeps the newer diagram when an obsolete %s finishes last', async (stage) => {
-    const { container, rerender } = render(<PlantUmlPreview>{content}</PlantUmlPreview>)
-    await startRequest()
-    const body = deferred<string>()
-    if (stage === 'body') {
-      await act(async () => {
-        requests[0].resolve({ ok: true, text: () => body.promise } as Response)
-      })
+  it('shows the reported PlantUML error and line when the source cannot render', async () => {
+    render(<PlantUmlPreview>{source}</PlantUmlPreview>)
+    await advance()
+    await reply({ error: 'Cannot include diagram', line: 2 })
+
+    expect(screen.getByText('2: Cannot include diagram')).toBeInTheDocument()
+  })
+
+  it('lets the user page through every page of a multi-page diagram', async () => {
+    const { container } = render(<PlantUmlPreview>{source}</PlantUmlPreview>)
+    await advance()
+    await reply({ svgs: [svg('<text>First page</text>'), svg('<text>Second page</text>')] })
+
+    expect(screen.getByText('第 1 页，共 2 页')).toBeInTheDocument()
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toHaveTextContent('First page')
+
+    await act(async () => {
+      screen.getByRole('button', { name: '下一页' }).click()
+    })
+    expect(screen.getByText('第 2 页，共 2 页')).toBeInTheDocument()
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toHaveTextContent('Second page')
+
+    await act(async () => {
+      screen.getByRole('button', { name: '上一页' }).click()
+    })
+    expect(screen.getByText('第 1 页，共 2 页')).toBeInTheDocument()
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toHaveTextContent('First page')
+  })
+
+  it('shows no pager for a single-page diagram', async () => {
+    render(<PlantUmlPreview>{source}</PlantUmlPreview>)
+    await advance()
+    await reply({ svgs: [svg('<text>Only page</text>')] })
+
+    expect(screen.queryByText(/第 \d+ 页/)).toBeNull()
+  })
+
+  it.each([nextSource, ''])('discards the obsolete result when the source changes to %j', async (next) => {
+    const { container, rerender } = render(<PlantUmlPreview>{source}</PlantUmlPreview>)
+    await advance()
+    const obsoleteReply = FakeWorker.current?.onmessage
+
+    rerender(<PlantUmlPreview>{next}</PlantUmlPreview>)
+    await act(async () =>
+      obsoleteReply?.(new MessageEvent('message', { data: { svgs: [svg('<text>Obsolete</text>')] } }))
+    )
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toBeFalsy()
+
+    if (next) {
+      await advance()
+      await reply({ svgs: [svg('<text>Bob to Carol</text>')] })
+      expect(getHost(container).shadowRoot?.querySelector('svg')).toHaveTextContent('Bob to Carol')
     }
-
-    rerender(<PlantUmlPreview>{nextContent}</PlantUmlPreview>)
-    await startRequest()
-    await completeRequest(1, 'new diagram')
-    expect(previewHost(container).shadowRoot?.textContent).toContain('new diagram')
-
-    if (stage === 'body') {
-      await act(async () => {
-        body.resolve('<svg xmlns="http://www.w3.org/2000/svg"><text>old diagram</text></svg>')
-      })
-    } else {
-      await completeRequest(0, 'old diagram')
-    }
-
-    expect(previewHost(container).shadowRoot?.textContent).toContain('new diagram')
-    expect(previewHost(container).shadowRoot?.textContent).not.toContain('old diagram')
   })
 
-  it('invalidates an old diagram as soon as the source changes, before the next request starts', async () => {
-    const { container, rerender } = render(<PlantUmlPreview>{content}</PlantUmlPreview>)
-    await startRequest()
-
-    rerender(<PlantUmlPreview>{nextContent}</PlantUmlPreview>)
-    await completeRequest(0, 'old diagram')
-    expect(Boolean(previewHost(container).shadowRoot?.querySelector('svg'))).toBe(false)
-
-    await startRequest()
-    await completeRequest(1, 'new diagram')
-    expect(previewHost(container).shadowRoot?.textContent).toContain('new diagram')
-  })
-
-  it('does not populate an empty preview with an obsolete diagram', async () => {
-    const { container, rerender } = render(<PlantUmlPreview>{content}</PlantUmlPreview>)
-    await startRequest()
-
-    rerender(<PlantUmlPreview>{''}</PlantUmlPreview>)
-    await completeRequest(0, 'old diagram')
-
-    expect(Boolean(previewHost(container).shadowRoot?.querySelector('svg'))).toBe(false)
-  })
-
-  it('does not write a pending diagram after unmount', async () => {
-    const { container, unmount } = render(<PlantUmlPreview>{content}</PlantUmlPreview>)
-    await startRequest()
-    const host = previewHost(container)
-
+  it('does not write a late SVG after leaving the preview', async () => {
+    const { container, unmount } = render(<PlantUmlPreview>{source}</PlantUmlPreview>)
+    await advance()
+    const obsoleteReply = FakeWorker.current?.onmessage
+    const host = getHost(container)
     unmount()
-    await completeRequest(0, 'old diagram')
 
-    expect(Boolean(host.shadowRoot?.querySelector('svg'))).toBe(false)
+    await act(async () =>
+      obsoleteReply?.(new MessageEvent('message', { data: { svgs: [svg('<text>Obsolete</text>')] } }))
+    )
+    expect(host.shadowRoot?.querySelector('svg')).toBeFalsy()
   })
 
-  it.each([
-    {
-      status: 400,
-      statusText: 'Bad Request',
-      message:
-        'Diagram rendering failed (400): This is likely due to a syntax error in the diagram. Please check your code.'
-    },
-    {
-      status: 503,
-      statusText: 'Service Unavailable',
-      message: 'Diagram rendering failed (503): The PlantUML server is temporarily unavailable. Please try again later.'
-    },
-    {
-      status: 418,
-      statusText: "I'm a teapot",
-      message: "Diagram rendering failed, server returned: 418 I'm a teapot"
-    }
-  ])('reports the user-facing error for a $status response', async ({ status, statusText, message }) => {
-    render(<PlantUmlPreview>{content}</PlantUmlPreview>)
-    await startRequest()
-    await act(async () => {
-      requests[0].resolve(new Response(null, { status, statusText }))
-    })
+  it('renders again after Activity hides a pending job and ignores its late result', async () => {
+    const { container, rerender } = render(
+      <Activity mode="visible">
+        <PlantUmlPreview>{source}</PlantUmlPreview>
+      </Activity>
+    )
+    await advance()
+    const obsoleteReply = FakeWorker.current?.onmessage
 
-    expect(screen.getByText(message)).toBeInTheDocument()
+    rerender(
+      <Activity mode="hidden">
+        <PlantUmlPreview>{source}</PlantUmlPreview>
+      </Activity>
+    )
+    await act(async () =>
+      obsoleteReply?.(new MessageEvent('message', { data: { svgs: [svg('<text>Obsolete</text>')] } }))
+    )
+    expect(Boolean(getHost(container).shadowRoot?.querySelector('svg'))).toBe(false)
+
+    rerender(
+      <Activity mode="visible">
+        <PlantUmlPreview>{source}</PlantUmlPreview>
+      </Activity>
+    )
+    await advance()
+    await reply({ svgs: [svg('<text>Current diagram</text>')] })
+    await act(async () =>
+      obsoleteReply?.(new MessageEvent('message', { data: { svgs: [svg('<text>Obsolete</text>')] } }))
+    )
+
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toHaveTextContent('Current diagram')
+    expect(getHost(container).shadowRoot?.textContent).not.toContain('Obsolete')
+  })
+
+  it('releases a timed-out worker so the next diagram can render', async () => {
+    const { container, rerender } = render(<PlantUmlPreview>{source}</PlantUmlPreview>)
+    await advance()
+    const timedOutWorker = FakeWorker.current
+
+    await advance(10_000)
+    expect(FakeWorker.current).toBeUndefined()
+
+    rerender(<PlantUmlPreview>{nextSource}</PlantUmlPreview>)
+    await advance()
+    expect(FakeWorker.current).not.toBe(timedOutWorker)
+    await reply({ svgs: [svg('<text>Bob to Carol</text>')] })
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toHaveTextContent('Bob to Carol')
+  })
+
+  it('re-renders on the reused worker after Activity hide and show', async () => {
+    const { rerender } = render(
+      <Activity mode="visible">
+        <PlantUmlPreview>{source}</PlantUmlPreview>
+      </Activity>
+    )
+    await advance()
+    const firstWorker = FakeWorker.current
+    await reply({ error: 'cannot include <C4/C4_Context>', line: 2 })
+    expect(screen.getByText('2: cannot include <C4/C4_Context>')).toBeInTheDocument()
+
+    rerender(
+      <Activity mode="hidden">
+        <PlantUmlPreview>{source}</PlantUmlPreview>
+      </Activity>
+    )
+    rerender(
+      <Activity mode="visible">
+        <PlantUmlPreview>{source}</PlantUmlPreview>
+      </Activity>
+    )
+    await advance()
+    expect(FakeWorker.current).toBe(firstWorker)
+    await reply({ error: 'cannot include <C4/C4_Context>', line: 2 })
+    expect(screen.getByText('2: cannot include <C4/C4_Context>')).toBeInTheDocument()
   })
 })

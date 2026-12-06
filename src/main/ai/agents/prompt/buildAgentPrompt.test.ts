@@ -11,6 +11,8 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { createAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
+import { buildClaudeAgentPrompt } from '@main/ai/runtime/claudeCode/settingsBuilder'
+import { buildPiAgentPrompt } from '@main/ai/runtime/piDurable/piPrompt'
 
 import { buildAgentPrompt } from './buildAgentPrompt'
 import { PromptBuilder } from './promptContext'
@@ -60,11 +62,76 @@ describe('Agent prompt onboarding', () => {
     expect(append).toContain(path.join(agentDataPath, 'USER.md'))
   })
 
+  it('names the config tool in the form the runtime can call during bootstrap', async () => {
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    agentService.createAgentWithId(id, { type: 'pi-durable', name: 'New Agent', model, instructions: undefined })
+    const agent = agentService.getAgent(id)!
+    const { append } = await buildAgentPrompt({
+      workspacePath,
+      agentDataPath,
+      agent,
+      referenceTool: (server, tool) => `\`await tools.mcp__${server.replace(/-/g, '_')}__${tool}({ ... })\``
+    })
+
+    expect(append).toContain('mcp__cherry_tools__config')
+    expect(append).not.toContain('mcp__cherry-tools__config')
+  })
+
+  describe('bootstrap names the config tool through each runtime prompt entry point', () => {
+    const newAgent = async (type: 'claude-code' | 'pi-durable') => {
+      const id = randomUUID()
+      const agentDataPath = await createAgentDataDirectory(root, id)
+      agentService.createAgentWithId(id, { type, name: 'New Agent', model, instructions: undefined })
+      return { agent: agentService.getAgent(id)!, agentDataPath }
+    }
+
+    it('Claude Code uses the direct tool name', async () => {
+      const { agent, agentDataPath } = await newAgent('claude-code')
+      const { append } = await buildClaudeAgentPrompt({ agent, cwd: workspacePath, agentDataPath, disallowedTools: [] })
+
+      expect(append).toContain('`mcp__cherry-tools__config`')
+      expect(append).not.toContain('tools.mcp__cherry_tools__config')
+    })
+
+    it('Pi Durable calls it from a codemode script', async () => {
+      const { agent, agentDataPath } = await newAgent('pi-durable')
+      const { append } = await buildPiAgentPrompt({
+        agent,
+        workspacePath,
+        agentDataPath,
+        channelLinked: false,
+        disabledTools: new Set(),
+        knowledgeBaseScope: []
+      })
+
+      expect(append).toContain('`await tools.mcp__cherry_tools__config({ ... })`')
+      expect(append).not.toContain('mcp__cherry-tools__config')
+    })
+
+    it('Pi Durable uses the deferred tool name once codemode is disabled', async () => {
+      const { agent, agentDataPath } = await newAgent('pi-durable')
+      const { append } = await buildPiAgentPrompt({
+        agent,
+        workspacePath,
+        agentDataPath,
+        channelLinked: false,
+        disabledTools: new Set(['codemode']),
+        knowledgeBaseScope: [],
+        toolSearchLoadsMcp: true
+      })
+
+      expect(append).toContain('`mcp__cherry_tools__config`')
+      expect(append).not.toContain('await tools.mcp__cherry_tools__config')
+      expect(append).not.toContain('mcp__cherry-tools__config')
+    })
+  })
+
   it('personalizes a new Agent with a configured role without replacing that role', async () => {
     const id = randomUUID()
     const agentDataPath = await createAgentDataDirectory(root, id)
     agentService.createAgentWithId(id, {
-      type: 'pi',
+      type: 'pi-durable',
       name: 'Researcher',
       model,
       instructions: 'Research primary sources and cite evidence.'
@@ -107,7 +174,12 @@ describe('Agent prompt onboarding', () => {
     const { blocks } = await buildAgentPrompt({
       workspacePath,
       agentDataPath: workspacePath,
-      agent: { instructions: 'Write the report.', configuration: { bootstrap_completed: true }, modelName: null },
+      agent: {
+        name: 'Reporter',
+        instructions: 'Write the report.',
+        configuration: { bootstrap_completed: true },
+        modelName: null
+      },
       referenceTool: (server, tool) => (tool === 'report_artifacts' ? `<${server}/${tool}>` : undefined),
       toolCallHint: 'Run the reporting tool from codemode.'
     })

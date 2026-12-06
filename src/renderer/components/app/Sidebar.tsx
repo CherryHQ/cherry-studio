@@ -22,7 +22,6 @@ import { usePreference } from '@data/hooks/usePreference'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
-import { trackSubscriptionEntryView } from '@renderer/services/cherryCloudSubscriptionAnalytics'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { isMac } from '@renderer/utils/platform'
@@ -114,9 +113,6 @@ export default function Sidebar({
 
   const avatar = useAvatar()
   const showSubscribeDot = useCherryCloudSubscribeReminder()
-  useEffect(() => {
-    if (showSubscribeDot) trackSubscriptionEntryView('avatar_dot')
-  }, [showSubscribeDot])
   const handleUserMenuOpenChange = useCallback(
     (open: boolean) => {
       setUserMenuOpen(open)
@@ -141,7 +137,7 @@ export default function Sidebar({
       avatar: avatar || undefined,
       indicator:
         notificationCenter?.hasUnread || showSubscribeDot ? (
-          <span className="pointer-events-none absolute right-0.5 top-0.5 size-1.5 rounded-full bg-destructive">
+          <span className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-destructive">
             <span id={unreadDescriptionId} className="sr-only" aria-hidden="true">
               {[
                 notificationCenter?.hasUnread && t('notification.center.unread'),
@@ -264,7 +260,7 @@ export default function Sidebar({
           ]
         }
       }),
-    [activateShortcut, navigation, registry, remove, resolutions, shortcuts, t]
+    [activateShortcut, navigation, registry, remove, resolutions, t]
   )
   const [entries, setOptimisticEntryOrder] = useOptimistic(resolvedEntries, applyEntryOrder)
 

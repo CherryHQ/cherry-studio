@@ -17,6 +17,7 @@ import { application } from '@application'
 import type * as RemoteProtocol from '@cherrystudio/remote-protocol'
 import { jsonRpcResponseSchema, remoteLimits } from '@cherrystudio/remote-protocol'
 import {
+  agentCheckpointPageSchema as legacyPageSchema,
   agentEventBatchSchema as legacyBatchSchema,
   applyAgentEvents as applyLegacyEvents,
   installAgentCheckpoint as installLegacyCheckpoint
@@ -30,7 +31,8 @@ import {
   type AgentResult,
   agentMethods,
   applyAgentEvents,
-  installAgentCheckpoint
+  installAgentCheckpoint,
+  interactionFormSchema
 } from '@cherrystudio/remote-protocol/agent'
 import {
   type ChannelOptions,
@@ -73,12 +75,13 @@ import { FileManager, FileIntakeService } from '@main/services/file'
 import type { FileManagerDeps } from '@main/services/file/internal/deps'
 import { createInternal } from '@main/services/file/internal/entry/create'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
+import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import { COALESCE_WINDOW_MS, RemoteAgentHub } from '../agentJournal'
-import { sha256, sliceContent, toMessageModel } from '../agentQueries'
+import { inputDigest, sha256, sliceContent, toMessageModel } from '../agentQueries'
 import { AttachmentPresenceService } from '../AttachmentPresenceService'
 import { RemoteAccessService } from '../RemoteAccessService'
 import { RemoteConnection } from '../RemoteConnection'
@@ -87,6 +90,17 @@ import { RemoteTokens } from '../RemoteTokens'
 
 const fake = vi.hoisted(() => {
   const streams = new Map<string, StreamListener[]>()
+  const cloudReceipt: {
+    models: {
+      freshness: 'unknown' | 'fresh' | 'stale'
+      observedRevision?: number
+      error?: string | null
+      value?: {
+        availableModelIds: { agent: string[]; general: string[] }
+        quotaExhaustedModelIds: string[]
+      }
+    }
+  } = { models: { freshness: 'unknown', error: null } }
   return {
     streams,
     files: {
@@ -95,6 +109,10 @@ const fake = vi.hoisted(() => {
       createInternalEntry: vi.fn(),
       getUrl: vi.fn(),
       getPhysicalPath: vi.fn()
+    },
+    cloud: {
+      receipt: cloudReceipt,
+      syncEntitledModelsIfStale: vi.fn(async (): Promise<unknown> => undefined)
     },
     replayBudget: undefined as number | undefined,
     onStarted: undefined as undefined | ((listeners: StreamListener[]) => Promise<void>),
@@ -118,6 +136,7 @@ const fake = vi.hoisted(() => {
     runtime: {
       assertSessionWritable() {},
       async prepareBranch() {},
+      isSlashCommandPending: () => false,
       isSessionBusy: () => false,
       isSessionBusyForArchive: () => false,
       respondToolApproval: vi.fn((): AiToolApprovalRespondResponse => ({ ok: true })),
@@ -145,6 +164,10 @@ vi.mock('@cherrystudio/remote-protocol', async (importOriginal) => {
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
+    CherryCloudService: {
+      getAccountReceipt: () => fake.cloud.receipt,
+      syncEntitledModelsIfStale: () => fake.cloud.syncEntitledModelsIfStale()
+    },
     FileManager: fake.files,
     AiStreamManager: fake.manager,
     AgentSessionRuntimeService: fake.runtime,
@@ -232,6 +255,7 @@ describe('remote agent access', () => {
   const notifications: unknown[] = []
   let connection: RemoteConnection
   let sessionId: string
+  let hello: { agentInteractionFormsVersion?: number }
 
   const call = async (method: string, params: unknown): Promise<any> => {
     const response = (await connection.rpc.receive(
@@ -326,6 +350,8 @@ describe('remote agent access', () => {
   })
 
   beforeEach(async () => {
+    fake.cloud.receipt = { models: { freshness: 'unknown', error: null } }
+    fake.cloud.syncEntitledModelsIfStale.mockReset().mockResolvedValue(undefined)
     fake.streams.clear()
     fake.replayBudget = undefined
     fake.onStarted = undefined
@@ -365,7 +391,7 @@ describe('remote agent access', () => {
       hub,
       async () => ({ desktopIdentity: 'desktop', endpoints: [] })
     )
-    await call('connection.hello', { protocolVersions: [1] })
+    hello = await call('connection.hello', { protocolVersions: [1] })
     await call('connection.authenticate', { deviceId: device.id })
   })
 
@@ -1242,6 +1268,134 @@ describe('remote agent access', () => {
     })
   })
 
+  it('persists the selected provider model on the new session and rejects a model disabled after browsing', async () => {
+    seedModel('model-picker-test', 'chat', 'Picker test chat')
+    dbh.db
+      .update(userProviderTable)
+      .set({ isEnabled: true })
+      .where(eq(userProviderTable.providerId, 'model-picker-test'))
+      .run()
+    const model = { providerId: 'model-picker-test', modelId: 'chat' }
+    const uniqueId = 'model-picker-test::chat'
+    const catalog = await call('agent.models.list', { agentId: 'agent-1', search: 'picker test' })
+    expect(catalog.items).toEqual([{ ...model, name: 'Picker test chat', providerName: 'Desktop provider' }])
+    const syncCallsBeforeCreate = fake.cloud.syncEntitledModelsIfStale.mock.calls.length
+    const create = { agentId: 'agent-1', workspace: { kind: 'system' as const }, commandId: randomUUID(), model }
+    const receipt = await call('agent.sessions.create', create)
+    expect(fake.cloud.syncEntitledModelsIfStale).toHaveBeenCalledTimes(syncCallsBeforeCreate)
+    expect(agentSessionService.getById(receipt.sessionId).model).toBe(uniqueId)
+    expect(agentSessionService.getById(sessionId).model).toBeNull()
+    dbh.db.update(userModelTable).set({ isEnabled: false }).where(eq(userModelTable.id, uniqueId)).run()
+    expect(await call('agent.sessions.create', create)).toEqual(receipt)
+    expect(await call('agent.sessions.create', { ...create, commandId: randomUUID() })).toMatchObject({
+      status: 'rejected',
+      error: { reason: 'MODEL_UNAVAILABLE' }
+    })
+  })
+
+  it('refreshes Cherry Cloud eligibility on new session creation, rejects stale or failed refreshes, and preserves replays', async () => {
+    const model = { providerId: CHERRY_CLOUD_PROVIDER_ID, modelId: 'cloud-chat' }
+    const uniqueId = `${CHERRY_CLOUD_PROVIDER_ID}::cloud-chat`
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: CHERRY_CLOUD_PROVIDER_ID, name: 'Cherry Cloud', isEnabled: true, orderKey: 'a0' })
+      .onConflictDoUpdate({ target: userProviderTable.providerId, set: { isEnabled: true } })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: uniqueId,
+        providerId: CHERRY_CLOUD_PROVIDER_ID,
+        modelId: 'cloud-chat',
+        name: 'Cloud Chat',
+        capabilities: [],
+        supportsStreaming: true,
+        isEnabled: true,
+        orderKey: 'a0'
+      })
+      .run()
+
+    const entitled = { availableModelIds: { agent: [uniqueId], general: [] }, quotaExhaustedModelIds: [] }
+    const revoked = { availableModelIds: { agent: [], general: [] }, quotaExhaustedModelIds: [] }
+    fake.cloud.receipt = { models: { freshness: 'fresh', observedRevision: 1, value: entitled } }
+
+    const createFresh = { agentId: 'agent-1', workspace: { kind: 'system' as const }, commandId: randomUUID(), model }
+    const applied = await call('agent.sessions.create', createFresh)
+    expect(fake.cloud.syncEntitledModelsIfStale).toHaveBeenCalledTimes(1)
+    expect(applied.status).toBe('applied')
+    expect(agentSessionService.getById(applied.sessionId).model).toBe(uniqueId)
+
+    // Replay with the same commandId must preserve the recorded receipt even after entitlement ends.
+    fake.cloud.receipt = { models: { freshness: 'fresh', observedRevision: 2, value: revoked } }
+    expect(await call('agent.sessions.create', createFresh)).toEqual(applied)
+    expect(fake.cloud.syncEntitledModelsIfStale).toHaveBeenCalledTimes(1)
+
+    const sessionCountBeforeReject = dbh.db.select().from(agentSessionTable).all().length
+
+    // New command when cached receipt is stale and refresh drops entitlement must reject with MODEL_UNAVAILABLE.
+    fake.cloud.receipt = { models: { freshness: 'fresh', observedRevision: 1, value: entitled } }
+    fake.cloud.syncEntitledModelsIfStale.mockImplementationOnce(async () => {
+      fake.cloud.receipt = { models: { freshness: 'fresh', observedRevision: 3, value: revoked } }
+    })
+    expect(await call('agent.sessions.create', { ...createFresh, commandId: randomUUID() })).toMatchObject({
+      status: 'rejected',
+      error: { reason: 'MODEL_UNAVAILABLE' }
+    })
+    expect(fake.cloud.syncEntitledModelsIfStale).toHaveBeenCalledTimes(2)
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(sessionCountBeforeReject)
+
+    // Refresh failure must also reject instead of trusting a stale Cloud snapshot.
+    fake.cloud.receipt = { models: { freshness: 'stale', observedRevision: 1, error: 'offline', value: entitled } }
+    fake.cloud.syncEntitledModelsIfStale.mockRejectedValueOnce(new Error('offline'))
+    expect(await call('agent.sessions.create', { ...createFresh, commandId: randomUUID() })).toMatchObject({
+      status: 'rejected',
+      error: { reason: 'MODEL_UNAVAILABLE' }
+    })
+    expect(fake.cloud.syncEntitledModelsIfStale).toHaveBeenCalledTimes(3)
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(sessionCountBeforeReject)
+  })
+
+  it('keeps models with overlong display names discoverable and creatable with surrogate-safe wire labels', async () => {
+    const providerId = 'long-name-provider'
+    const modelId = 'long-name-model'
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId, name: 'P'.repeat(4097), isEnabled: true, orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: `${providerId}::${modelId}`,
+        providerId,
+        modelId,
+        name: `${'A'.repeat(2047)}😀`,
+        capabilities: [],
+        supportsStreaming: true,
+        isEnabled: true,
+        orderKey: 'a0'
+      })
+      .run()
+
+    const catalog = await call('agent.models.list', { agentId: 'agent-1', search: modelId })
+    expect(catalog.items).toEqual([
+      {
+        providerId,
+        modelId,
+        name: 'A'.repeat(2047),
+        providerName: 'P'.repeat(4096)
+      }
+    ])
+
+    const receipt = await call('agent.sessions.create', {
+      agentId: 'agent-1',
+      workspace: { kind: 'system' as const },
+      commandId: randomUUID(),
+      model: { providerId, modelId }
+    })
+    expect(receipt.status).toBe('applied')
+    expect(agentSessionService.getById(receipt.sessionId).model).toBe(`${providerId}::${modelId}`)
+  })
+
   it('lists the current agent model display name and represents no configured model explicitly', async () => {
     expect((await call('agent.agents.list', {})).items[0].model).toBeNull()
     seedModel('remote-model-provider', 'model', 'Configured model')
@@ -1691,6 +1845,11 @@ describe('remote agent access', () => {
       expect(interaction).toMatchObject({
         configPreview: { ok: true, summary: expect.arrayContaining([expect.stringContaining('New description')]) }
       })
+      expect(listed.hasForm).toBe(true)
+      expect(listed.form).toBeUndefined()
+      expect(listed).not.toHaveProperty('configPreview')
+      expect(listed.inputDigest).toBe(interaction.inputDigest)
+      expect(hub.journal(sessionId).projection.interactions['edit-approval'].inputDigest).toBe(interaction.inputDigest)
       const params = {
         sessionId,
         interactionId: interaction.interactionId,
@@ -1702,7 +1861,7 @@ describe('remote agent access', () => {
         await call('agent.interactions.respond', {
           ...params,
           commandId: randomUUID(),
-          inputDigest: listed.inputDigest
+          inputDigest: inputDigest(input)
         })
       ).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
       expect(fake.runtime.respondToolApproval).not.toHaveBeenCalled()
@@ -1746,10 +1905,184 @@ describe('remote agent access', () => {
     expect(receipt.status).toBe('applied')
     expect(fake.runtime.respondToolApproval).toHaveBeenCalledWith(
       'read-approval',
-      { approved: false, reason: '请勿读取' },
+      { approved: false, reason: '请勿读取', reasonSource: 'user' },
       anchor
     )
   })
+
+  it('advertises forms and submits a runtime-owned permission action with idempotent recovery', async () => {
+    expect(hello.agentInteractionFormsVersion).toBe(1)
+    const { session } = await call('agent.sessions.get', { sessionId })
+    await call('agent.messages.send', {
+      commandId: randomUUID(),
+      sessionId,
+      expectedIdleRevision: session.idleRevision,
+      text: 'list files'
+    })
+    const anchor = randomUUID()
+    const input = {
+      command: 'ls',
+      localPermissionOptions: [
+        { optionId: 'session-only', decision: 'acceptForSession', label: 'allow_session', name: 'Allow for session' },
+        { optionId: 'never-mind', decision: 'cancel', label: 'cancel', name: 'Cancel' }
+      ]
+    }
+    emit({ type: 'tool-input-available', toolCallId: 'cmd', toolName: 'Codex: Command', input }, anchor)
+    emit({ type: 'tool-approval-request', toolCallId: 'cmd', approvalId: 'permissions' }, anchor)
+    const listed = (await call('agent.interactions.list', { sessionId })).items.find(
+      (item) => item.interactionId === 'permissions'
+    )!
+    const { interaction } = await call('agent.interactions.get', { sessionId, interactionId: 'permissions' })
+    expect(listed).toMatchObject({
+      interactionId: 'permissions',
+      toolName: 'Codex: Command',
+      hasForm: true,
+      summary: 'Codex: Command',
+      inputDigest: interaction.inputDigest
+    })
+    expect(listed.form).toBeUndefined()
+    expect(interaction).toMatchObject({
+      toolName: 'Codex: Command',
+      hasForm: true,
+      summary: 'Codex: Command',
+      form: { actions: [{ id: 'session-only' }, { id: 'never-mind' }], blocks: [{ kind: 'code', text: 'ls' }] }
+    })
+    const subscription = await call('agent.sessions.subscribe', { sessionId })
+    const checkpoint = await installCheckpoint(subscription.subscriptionId, subscription.checkpoint)
+    expect(checkpoint.projection.interactions.permissions).toMatchObject({
+      toolName: 'Codex: Command',
+      hasForm: true,
+      inputDigest: interaction.inputDigest
+    })
+    const target = {
+      sessionId,
+      interactionId: 'permissions',
+      expectedRevision: interaction.revision,
+      expectedExecutionId: interaction.executionId,
+      inputDigest: interaction.inputDigest
+    }
+    const invalid = await call('agent.interactions.respond', {
+      ...target,
+      commandId: randomUUID(),
+      response: { kind: 'submit', actionId: 'allow' }
+    })
+    expect(invalid).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
+    expect(fake.runtime.respondToolApproval).not.toHaveBeenCalled()
+    const params = { ...target, commandId: randomUUID(), response: { kind: 'submit', actionId: 'session-only' } }
+    const result = await call('agent.interactions.respond', params)
+    expect(result).toMatchObject({ status: 'applied', result: { decision: 'approve' } })
+    expect(await call('agent.interactions.respond', params)).toEqual(result)
+    expect(fake.runtime.respondToolApproval).toHaveBeenCalledExactlyOnceWith(
+      'permissions',
+      { approved: true, updatedInput: { localPermissionOption: 'session-only' } },
+      anchor
+    )
+  })
+
+  it('delivers a native reply when a legacy client submits a flat answer', async () => {
+    const { session } = await call('agent.sessions.get', { sessionId })
+    await call('agent.messages.send', {
+      commandId: randomUUID(),
+      sessionId,
+      expectedIdleRevision: session.idleRevision,
+      text: 'ask'
+    })
+    const anchor = randomUUID()
+    const input = {
+      responseMode: 'native-request',
+      questions: [{ id: 'folder', question: 'Which folder?', options: [{ label: 'src' }] }]
+    }
+    emit({ type: 'tool-input-available', toolCallId: 'native', toolName: 'AskUserQuestion', input }, anchor)
+    emit({ type: 'tool-approval-request', toolCallId: 'native', approvalId: 'native-question' }, anchor)
+    const { interaction } = await call('agent.interactions.get', { sessionId, interactionId: 'native-question' })
+    const answers = { 'Which folder?': 'src' }
+    const receipt = await call('agent.interactions.respond', {
+      commandId: randomUUID(),
+      sessionId,
+      interactionId: interaction.interactionId,
+      expectedRevision: interaction.revision,
+      expectedExecutionId: interaction.executionId,
+      inputDigest: interaction.inputDigest,
+      response: { kind: 'answer', answers }
+    })
+    expect(receipt.status).toBe('applied')
+    expect(fake.runtime.respondToolApproval).toHaveBeenCalledExactlyOnceWith(
+      'native-question',
+      { approved: true, updatedInput: { ...input, answers, action: 'submit', selections: [{ selected: ['src'] }] } },
+      anchor
+    )
+  })
+
+  it.each(['live', 'persisted'])(
+    'reads and submits an oversized %s form through content references',
+    async (source) => {
+      const input = { command: 'echo ' + '世界🌍'.repeat(3200) }
+      const anchor = randomUUID()
+      const approval = { id: 'large-form' }
+      if (source === 'live') {
+        const { session } = await call('agent.sessions.get', { sessionId })
+        await call('agent.messages.send', {
+          commandId: randomUUID(),
+          sessionId,
+          expectedIdleRevision: session.idleRevision,
+          text: 'preview'
+        })
+        emit({ type: 'tool-input-available', toolCallId: 'large', toolName: 'Bash', input }, anchor)
+        emit({ type: 'tool-approval-request', toolCallId: 'large', approvalId: approval.id }, anchor)
+      } else {
+        agentSessionMessageService.saveMessage({
+          sessionId,
+          message: {
+            id: anchor,
+            role: 'assistant',
+            status: 'success',
+            data: {
+              parts: [{ type: 'tool-Bash', toolCallId: 'large', state: 'approval-requested', input, approval }]
+            }
+          }
+        })
+      }
+      const { interaction } = await call('agent.interactions.get', { sessionId, interactionId: approval.id })
+      const { ref } = interaction.form
+      expect(ref).toMatchObject({ mediaType: 'application/json', revision: interaction.revision })
+      const chunks: Buffer[] = []
+      for (let offset = '0'; ;) {
+        const chunk = await call('agent.content.read', {
+          sessionId,
+          contentId: ref.contentId,
+          revision: ref.revision,
+          offset,
+          maxBytes: 24_576
+        })
+        expect(chunk.sha256).toBe(ref.sha256)
+        chunks.push(Buffer.from(chunk.dataBase64, 'base64'))
+        if (chunk.eof) break
+        offset = chunk.nextOffset
+      }
+      const bytes = Buffer.concat(chunks)
+      expect(chunks.length).toBeGreaterThan(1)
+      expect(String(bytes.length)).toBe(ref.byteLength)
+      expect(sha256(bytes)).toBe(ref.sha256)
+      expect(interactionFormSchema.parse(JSON.parse(bytes.toString('utf8'))).blocks).toEqual([
+        { kind: 'code', language: 'sh', text: input.command }
+      ])
+      const receipt = await call('agent.interactions.respond', {
+        commandId: randomUUID(),
+        sessionId,
+        interactionId: approval.id,
+        expectedRevision: interaction.revision,
+        expectedExecutionId: interaction.executionId,
+        inputDigest: interaction.inputDigest,
+        response: { kind: 'submit', actionId: 'deny', values: { reason: 'Too much output' } }
+      })
+      expect(receipt.status).toBe('applied')
+      expect(fake.runtime.respondToolApproval).toHaveBeenCalledExactlyOnceWith(
+        approval.id,
+        { approved: false, reason: 'Too much output', reasonSource: 'user' },
+        anchor
+      )
+    }
+  )
 
   it('refuses agent methods to a device paired without the agent capability', async () => {
     const { device } = apiGatewayPairedDeviceService.approveRemote({
@@ -1986,7 +2319,12 @@ describe('remote agent access', () => {
       state: 'completed'
     })
     expect(applyAgentEvents(applied.projection, batch, {}, integrity)).toEqual(applied)
-    const legacy = installLegacyCheckpoint(checkpoint.descriptor, checkpoint.pages, {}, integrity)
+    const legacy = installLegacyCheckpoint(
+      checkpoint.descriptor,
+      checkpoint.pages.map((page) => legacyPageSchema.parse(page)),
+      {},
+      integrity
+    )
     if (!legacy.ok) throw new Error(legacy.reason)
     expect(applyLegacyEvents(legacy.projection, legacyBatchSchema.parse(batch), {}, integrity).ok).toBe(true)
   })
@@ -2135,6 +2473,25 @@ describe('remote agent access', () => {
       events.findIndex((event) => event.kind === 'message.removed')
     )
     expect(() => agentSessionService.getConversationById(sessionId)).toThrow()
+  })
+
+  it('keeps the live journal readable when a runtime emits a long tool title', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const epoch = journal.epoch
+    const toolName = `Run ${'x'.repeat(8000)}`
+    emit({ type: 'tool-input-start', toolCallId: 'call', toolName }, 'answer')
+    emit({ type: 'tool-input-available', toolCallId: 'call', toolName, input: { command: 'pwd' } }, 'answer')
+    emit({ type: 'tool-output-available', toolCallId: 'call', output: '/workspace' }, 'answer')
+    expect(journal.epoch).toBe(epoch)
+    expect(journal.projection.parts['answer:tool:call:in']).toMatchObject({
+      toolName: 'Run ' + 'x'.repeat(252),
+      content: { text: '{"command":"pwd"}' }
+    })
+    expect(journal.projection.parts['answer:tool:call:out']).toMatchObject({
+      toolName: 'Run ' + 'x'.repeat(252),
+      content: { text: '"/workspace"' }
+    })
   })
 
   it('flushes reasoning and tool input before changing parts or replacing input', async () => {
