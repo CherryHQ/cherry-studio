@@ -1719,6 +1719,7 @@
   "error.diagnosis.auth": "Khóa API không hợp lệ, vui lòng kiểm tra và cấu hình lại",
   "error.diagnosis.bad_request": "Yêu cầu đến nhà cung cấp thất bại (HTTP 400)",
   "error.diagnosis.codex_model_unsupported": "Codex không thể sử dụng mô hình này với tài khoản hoặc phiên bản CLI hiện tại. Hãy đổi mô hình hoặc nâng cấp CLI trong Dịch vụ tác nhân rồi thử lại.",
+  "error.diagnosis.composite_key_endpoint_unsupported": "Điểm cuối này không hỗ trợ khóa API tổng hợp. Hãy dùng khóa tương thích trong cài đặt nhà cung cấp hoặc chọn mô hình khác.",
   "error.diagnosis.content": "Nội dung bị chặn bởi hệ thống an toàn, vui lòng sửa đổi và thử lại",
   "error.diagnosis.context_length": "Cuộc hội thoại quá dài, vui lòng xóa lịch sử hoặc bắt đầu cuộc trò chuyện mới",
   "error.diagnosis.default_model_unavailable": "Chẩn đoán bằng AI không thể chạy với mô hình mặc định. Hãy kiểm tra mô hình trong phần Cài đặt và thử lại.",

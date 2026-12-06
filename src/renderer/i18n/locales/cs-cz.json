@@ -1721,6 +1721,7 @@
   "error.diagnosis.auth": "Klíč API je neplatný, zkontrolujte jej a nastavte znovu",
   "error.diagnosis.bad_request": "Požadavek poskytovatele selhal (HTTP 400)",
   "error.diagnosis.codex_model_unsupported": "Codex nemůže tento model použít s aktuálním účtem nebo verzí CLI. Přepněte model, nebo aktualizujte CLI ve Službách agentů a zkuste to znovu.",
+  "error.diagnosis.composite_key_endpoint_unsupported": "Tento koncový bod nepodporuje složené klíče API. V nastavení poskytovatele použijte klíč, který tento koncový bod podporuje, nebo vyberte jiný model.",
   "error.diagnosis.content": "Obsah byl zablokován bezpečnostním systémem, upravte jej a zkuste to znovu",
   "error.diagnosis.context_length": "Konverzace je příliš dlouhá, vymažte historii nebo začněte nový chat",
   "error.diagnosis.default_model_unavailable": "Diagnostiku AI se nepodařilo spustit s výchozím modelem. Zkontrolujte model v nastavení a zkuste to znovu.",
