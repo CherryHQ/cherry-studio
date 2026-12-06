@@ -348,6 +348,19 @@ function deferredToolRefPartId(part: TerminalTool): string | undefined {
   return isDeferredToolOutput(result) ? result.$deferredToolResult.partId : undefined
 }
 
+/**
+ * Restore one deferred tool part from its sidecar body, using the same
+ * semantics as the read path (`hydrateAgentSessionMessageRowsTx`). Terminal
+ * persistence reuses this so completed results trimmed at settlement reopen
+ * byte-identically to history reads. Returns the part unchanged when it holds
+ * no deferred result; throws on a malformed archived pair (callers hydrate
+ * per-part and must keep the deferred ref on failure).
+ */
+export function hydrateStoredToolPart(part: CherryMessagePart, output: unknown): CherryMessagePart {
+  if (!hasDeferredResult(part)) return part
+  return hydrateResult(part, output)
+}
+
 export function hydrateAgentSessionMessageDataTx<T extends AgentSessionMessageData>(
   db: DbOrTx,
   messageId: string,

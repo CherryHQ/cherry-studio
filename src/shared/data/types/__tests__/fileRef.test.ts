@@ -53,7 +53,7 @@ describe('chatMessageFileRefSchema', () => {
 })
 
 describe('agentSessionMessageFileRefSchema', () => {
-  it('accepts only attachment refs owned by an agent-session message', () => {
+  it('accepts attachment and tool_output refs owned by an agent-session message', () => {
     const ref = {
       id: REF_ID,
       fileEntryId: ENTRY_ID,
@@ -65,7 +65,16 @@ describe('agentSessionMessageFileRefSchema', () => {
     }
 
     expect(agentSessionMessageFileRefSchema.parse(ref)).toEqual(ref)
-    expect(() => agentSessionMessageFileRefSchema.parse({ ...ref, role: 'tool_output' })).toThrow()
+    // #24555: persisted oversized tool outputs need `tool_output` refs to
+    // survive the `delete_when_unreferenced` cleanup (mirrors chat_message).
+    expect(agentSessionMessageFileRefSchema.parse({ ...ref, role: 'tool_output' })).toEqual({
+      ...ref,
+      role: 'tool_output'
+    })
+    expect(agentSessionMessageFileRefSchema.parse({ ...ref, role: 'author_avatar' })).toEqual({
+      ...ref,
+      role: 'author_avatar'
+    })
   })
 })
 

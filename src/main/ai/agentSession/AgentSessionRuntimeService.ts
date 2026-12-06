@@ -1913,7 +1913,13 @@ export class AgentSessionRuntimeService extends BaseService {
       if (!this.isCurrentEntry(entry)) return
       // The native settle reports its own terminal in place of the held paused one.
       stopped.terminal = undefined
-      this.settleFromNativeOutcome(entry, this.rootProjection(entry, connection.contextId), stopped.replyId, outcome)
+      const settled = this.settleFromNativeOutcome(
+        entry,
+        this.rootProjection(entry, connection.contextId),
+        stopped.replyId,
+        outcome
+      )
+      if (settled instanceof Promise) await settled
     } catch (error) {
       logger.warn('Failed to apply the native outcome to a stopped reply', { sessionId: entry.sessionId, error })
     }
@@ -4607,8 +4613,10 @@ export class AgentSessionRuntimeService extends BaseService {
   ): Promise<void> {
     try {
       await application.get('AiStreamManager').drainRuntimeReply(entry.topicId, replyId)
-      if (this.isCurrentEntry(entry))
-        this.settleFromNativeOutcome(entry, this.rootProjection(entry, contextId), replyId, input)
+      if (this.isCurrentEntry(entry)) {
+        const settled = this.settleFromNativeOutcome(entry, this.rootProjection(entry, contextId), replyId, input)
+        if (settled instanceof Promise) await settled
+      }
     } catch (error) {
       logger.warn('Failed to apply a late Durable outcome to a followed reply', {
         sessionId: entry.sessionId,
@@ -4624,7 +4632,7 @@ export class AgentSessionRuntimeService extends BaseService {
     projection: RootMessageProjection,
     replyId: string,
     input: NativeInputState
-  ): void {
+  ): void | Promise<void> {
     const terminal = nativeOutcomeTerminal(input)
     if (!terminal) return
     const { status } = terminal
@@ -4644,7 +4652,7 @@ export class AgentSessionRuntimeService extends BaseService {
           ]
         : parts
     }
-    new AgentSessionMessageBackend({
+    const persisted = new AgentSessionMessageBackend({
       sessionId: entry.sessionId,
       assistantMessageId: replyId,
       modelId: row.modelId ? UniqueModelIdSchema.parse(row.modelId) : undefined,
@@ -4658,7 +4666,11 @@ export class AgentSessionRuntimeService extends BaseService {
         entry.usageAttribution?.flush(replyId)
       }
     }).persistAssistant({ finalMessage: projection.prepare(message, status), status })
-    this._onTurnTerminal.fire({ sessionId: entry.sessionId, assistantMessageId: replyId, status, boundary: 'turn' })
+    const fireTerminal = (): void => {
+      this._onTurnTerminal.fire({ sessionId: entry.sessionId, assistantMessageId: replyId, status, boundary: 'turn' })
+    }
+    if (persisted instanceof Promise) return persisted.then(fireTerminal)
+    fireTerminal()
   }
 
   private deliverRuntimeChunk(
@@ -5415,7 +5427,7 @@ export class AgentSessionRuntimeService extends BaseService {
         role: 'assistant',
         parts: turn.projection?.parts(turn.runId) ?? []
       }
-      new AgentSessionMessageBackend({
+      const persisted = new AgentSessionMessageBackend({
         sessionId: entry.sessionId,
         assistantMessageId: turn.runId,
         modelId: getProviderModelId(turn.modelId),
@@ -5431,6 +5443,7 @@ export class AgentSessionRuntimeService extends BaseService {
           entry.usageAttribution?.flush(turn.runId)
         }
       }).persistAssistant({ finalMessage: turn.projection?.prepare(message, status) ?? message, status })
+      if (persisted instanceof Promise) await persisted
       this.closeTurn(turn)
     }
     if (this.entries.get(entry.sessionId) === entry) {

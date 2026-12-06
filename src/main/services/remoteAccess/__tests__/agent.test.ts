@@ -62,6 +62,7 @@ import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/AgentSessionMessageBackend'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
+import type * as StreamManagerModule from '@main/ai/streamManager'
 import type { StreamErrorResult } from '@main/ai/streamManager'
 import {
   agentChatContextProvider,
@@ -175,7 +176,8 @@ vi.mock('@application', async () => {
   } as never)
 })
 
-vi.mock('@main/ai/streamManager', () => ({
+vi.mock('@main/ai/streamManager', async (importOriginal) => ({
+  ...(await importOriginal<typeof StreamManagerModule>()),
   startAgentSessionRun: vi.fn(
     async (input: {
       sessionId: string

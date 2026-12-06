@@ -329,7 +329,7 @@ describe('local agents on migrated SQLite', () => {
     }
     aiUsageRecordService.recordInvocation(usageRecord)
     aiUsageRecordService.recordInvocation(usageRecord)
-    backend.persistAssistant({
+    await backend.persistAssistant({
       status: 'success',
       finalMessage: { id: persisted.assistantMessageId, role: 'assistant', parts: [{ type: 'text', text: 'world' }] }
     })
