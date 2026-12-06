@@ -38,6 +38,7 @@ export interface ImageViewerPreviewConfig {
 export interface ImageViewerProps extends Omit<React.ImgHTMLAttributes<HTMLImageElement>, 'src'> {
   contextMenuTransform?: Partial<ImagePreviewTransform>
   preview?: boolean | ImageViewerPreviewConfig
+  ref?: React.Ref<HTMLImageElement>
   src: string
 }
 
@@ -68,6 +69,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   contextMenuTransform,
   onClick,
   onContextMenu,
+  onKeyDown,
   preview,
   src,
   ...props
@@ -89,6 +91,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
 
   const initialIndex = React.useMemo(() => getPreviewIndex(items, src), [items, src])
   const [open, setOpen] = React.useState(false)
+  const previewOpenerRef = React.useRef<HTMLImageElement>(null)
   const [activeIndex, setActiveIndex] = React.useState(initialIndex)
 
   React.useEffect(() => {
@@ -267,14 +270,45 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
 
   const image = (
     <img
-      alt={alt}
-      className={cn(previewEnabled && 'cursor-zoom-in', className)}
+      alt={previewEnabled ? alt?.trim() || t('preview.label') : alt}
+      role={previewEnabled ? 'button' : undefined}
+      aria-haspopup={previewEnabled ? 'dialog' : undefined}
+      aria-keyshortcuts={previewEnabled ? 'Shift+F10' : undefined}
+      tabIndex={previewEnabled ? 0 : undefined}
+      className={cn(previewEnabled && 'cursor-zoom-in focus-visible:outline-2 focus-visible:outline-ring', className)}
       onClick={(event) => {
         onClick?.(event)
         if (!event.defaultPrevented && previewEnabled) {
+          previewOpenerRef.current = event.currentTarget
           setActiveIndex(initialIndex)
           setOpen(true)
         }
+      }}
+      onKeyDown={(event) => {
+        onKeyDown?.(event)
+        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
+
+        if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.repeat) return
+          const image = event.currentTarget
+          const rect = image.getBoundingClientRect()
+          image.dispatchEvent(
+            new MouseEvent('contextmenu', {
+              bubbles: true,
+              cancelable: true,
+              button: 2,
+              clientX: Math.max(0, Math.min(window.innerWidth - 1, rect.left + rect.width / 2)),
+              clientY: Math.max(0, Math.min(window.innerHeight - 1, rect.top + rect.height / 2))
+            })
+          )
+          return
+        }
+
+        if (!previewEnabled || (event.key !== 'Enter' && event.key !== ' ')) return
+        event.preventDefault()
+        if (!event.repeat) event.currentTarget.click()
       }}
       onContextMenu={onContextMenu}
       src={src}
@@ -296,6 +330,12 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
           labels={labels}
           onActionError={onActionError}
           onActiveIndexChange={setActiveIndex}
+          onCloseAutoFocus={(event) => {
+            const opener = previewOpenerRef.current
+            if (!opener?.isConnected) return
+            opener.focus({ preventScroll: true })
+            if (opener.ownerDocument.activeElement === opener) event.preventDefault()
+          }}
           onOpenChange={setOpen}
           open={open}
           toolbarActions={toolbarActions}
