@@ -302,6 +302,15 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   function validateConfiguration(config: NewSessionRequest): void {
     if (config.additionalDirectories?.length && !capabilities?.sessionCapabilities?.additionalDirectories)
       throw new Error('Agent does not support additional directories')
+    if (config.systemPrompt != null) {
+      const systemPrompt = capabilities?.sessionCapabilities?.systemPrompt
+      if (!systemPrompt) throw new Error('Agent does not support system prompt')
+      if (config.systemPrompt.mode === 'override' && !systemPrompt.mode?.override)
+        throw new Error('Agent does not support override system prompt mode')
+      if (config.systemPrompt.mode !== 'append' && config.systemPrompt.mode !== 'override')
+        throw new Error(`Agent does not support system prompt mode: ${config.systemPrompt.mode}`)
+      if (!config.systemPrompt.content.length) throw new Error('System prompt content cannot be empty')
+    }
     for (const server of config.mcpServers) {
       if ('type' in server && server.type === 'http' && !capabilities?.mcpCapabilities?.http)
         throw new Error('Agent does not support HTTP MCP')

@@ -2284,6 +2284,102 @@ describe('local protocol processes', () => {
     expect(huge).toMatchObject({ code: -32602 })
   })
 
+  it('preserves speed and model_config categories without misclassifying them as mode or reasoning', async () => {
+    const { connection } = create('acp', 'config-speed')
+    await connection.start(cwd)
+    const acp = connection as AcpConnection
+    expect(acp.localSessionInfo.mode).toMatchObject({ id: 'agent-mode', currentValue: 'ask' })
+    expect(acp.localSessionInfo.thoughtLevel).toMatchObject({ id: 'reasoning-budget', currentValue: 'balanced' })
+    expect(acp.localSessionInfo.configOptions).toMatchObject([
+      { id: 'speed', category: 'speed', type: 'select', currentValue: 'standard' },
+      { id: 'fast-toggle', category: 'speed', type: 'boolean', currentValue: false },
+      { id: 'context-size', category: 'model_config', type: 'select', currentValue: 'small' },
+      { id: 'agent-mode', category: 'mode', role: 'mode', type: 'select', currentValue: 'ask' }
+    ])
+    for (const option of acp.localSessionInfo.configOptions ?? []) {
+      if (option.category === 'speed' || option.category === 'model_config') {
+        expect(option.role).toBeUndefined()
+      }
+    }
+    await acp.setConfigOption('speed', 'fast')
+    await acp.setConfigOption('fast-toggle', true)
+    await acp.setConfigOption('context-size', 'large')
+    expect(acp.localSessionInfo.configOptions).toMatchObject([
+      { id: 'speed', category: 'speed', currentValue: 'fast' },
+      { id: 'fast-toggle', category: 'speed', currentValue: true },
+      { id: 'context-size', category: 'model_config', currentValue: 'large' },
+      { id: 'agent-mode', category: 'mode', role: 'mode', currentValue: 'ask' }
+    ])
+  })
+
+  it('forwards advertised systemPrompt and additionalDirectories on create and restore, and rejects unadvertised capabilities', async () => {
+    const extraDir = path.join(cwd, 'extra-workspace')
+    let runIndex = 0
+    const run = async (
+      scenario: string,
+      opts: {
+        systemPrompt?: string | { mode: 'append' | 'override'; text: string }
+        additionalDirectories?: string[]
+        resumeToken?: string
+      }
+    ) => {
+      const logFile = `wire-${++runIndex}.jsonl`
+      const base = fixtureConfig('acp', scenario)
+      const { config, target } = localLaunch({
+        ...base,
+        env: { FIXTURE_LOG: path.join(cwd, logFile) }
+      })
+      const connection = await connectAcp(
+        {
+          sessionId: 'session',
+          agentId: 'agent',
+          modelId: 'runtime:agent',
+          localTarget: target,
+          ...opts
+        },
+        config,
+        cwd
+      )
+      connections.push(connection)
+      const wire = await readWire(logFile)
+      return wire.find((message) => message.method === (opts.resumeToken ? 'session/resume' : 'session/new'))
+    }
+
+    await expect(run('session-caps-none', { systemPrompt: 'Append instructions' })).rejects.toThrow(
+      'Agent does not support system prompt'
+    )
+    await expect(run('session-caps-none', { additionalDirectories: [extraDir] })).rejects.toThrow(
+      'Agent does not support additional directories'
+    )
+    await expect(
+      run('session-caps-append', {
+        systemPrompt: { mode: 'override', text: 'Replace' },
+        additionalDirectories: [extraDir]
+      })
+    ).rejects.toThrow('Agent does not support override system prompt mode')
+
+    const appendCreate = await run('session-caps-append', {
+      systemPrompt: 'Append instructions',
+      additionalDirectories: [extraDir]
+    })
+    expect(appendCreate.params.systemPrompt).toEqual({
+      mode: 'append',
+      content: [{ type: 'text', text: 'Append instructions' }]
+    })
+    expect(appendCreate.params.additionalDirectories).toEqual([extraDir])
+
+    const overrideRestore = await run('session-caps-override', {
+      systemPrompt: { mode: 'override', text: 'Replace' },
+      additionalDirectories: [extraDir],
+      resumeToken: 'native-session'
+    })
+    expect(overrideRestore.params.systemPrompt).toEqual({
+      mode: 'override',
+      content: [{ type: 'text', text: 'Replace' }]
+    })
+    expect(overrideRestore.params.additionalDirectories).toEqual([extraDir])
+  })
+
   it.each(['permission', 'form', 'write', 'terminal', 'wait'])(
     'settles a cancelled %s request without lingering approval or unapproved side effects',
     async (kind) => {
