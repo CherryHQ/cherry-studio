@@ -2184,6 +2184,55 @@ describe('listModels — Poe declared chat endpoints', () => {
   })
 })
 
+describe('listModels — API Store chat-only catalog', () => {
+  const provider = makeProvider({
+    id: 'apistore',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.apistore.cloud/v1' }
+    }
+  })
+
+  it('lists only chat records and keeps the catalog limits', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'seedream-5.5', kind: 'image', owned_by: 'apigw', name: 'Seedream 5.5' },
+          { id: 'seedance-2-0', kind: 'video', owned_by: 'apigw', name: 'Seedance 2.0' },
+          {
+            id: 'deepseek-v4-1-flash',
+            kind: 'chat',
+            owned_by: 'apigw',
+            name: 'DeepSeek V4.1 Flash',
+            context_length: 1048576,
+            max_output_tokens: 393216
+          },
+          // A limit the catalog leaves out stays unset instead of becoming a guess.
+          { id: 'claude-haiku-5-5', kind: 'chat', context_length: null, max_output_tokens: null },
+          // A record with no kind is not known to be a chat model.
+          { id: 'unlabelled' }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(models.map((m) => m.apiModelId)).toEqual(['deepseek-v4-1-flash', 'claude-haiku-5-5'])
+    expect(models[0]).toMatchObject({
+      name: 'DeepSeek V4.1 Flash',
+      ownedBy: 'apigw',
+      contextWindow: 1048576,
+      maxOutputTokens: 393216
+    })
+    expect(models[1].name).toBe('claude-haiku-5-5')
+    expect(models[1].contextWindow).toBeUndefined()
+    expect(models[1].maxOutputTokens).toBeUndefined()
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'https://api.apistore.cloud/v1/models' })
+    )
+  })
+})
+
 describe('listModels — Command Code advertised routes', () => {
   const provider = makeProvider({
     id: 'commandcode',

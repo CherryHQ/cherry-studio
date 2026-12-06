@@ -64,6 +64,7 @@ import {
 } from './listModels/vertex'
 import {
   AIHubMixModelsResponseSchema,
+  APIStoreModelsResponseSchema,
   AnthropicModelsResponseSchema,
   CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
@@ -1107,6 +1108,37 @@ const commandCodeFetcher: ModelFetcher = {
   }
 }
 
+/**
+ * API Store's `/v1/models` lists chat, image and video models in one catalog and
+ * marks each record with `kind`. Only `kind: 'chat'` records are served on Chat
+ * Completions, so only those are listed; a record without a `kind` is not known
+ * to be a chat model. Chat records publish their context length and output
+ * limit, which are kept as the catalog reports them.
+ */
+const apiStoreFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.apistore),
+  fetch: async (provider, signal) => {
+    const response = await getFromApi({
+      url: `${formatApiHost(getBaseUrl(provider))}/models`,
+      headers: defaultHeaders(provider),
+      responseSchema: APIStoreModelsResponseSchema,
+      abortSignal: signal
+    })
+    return listing(
+      dedup(response.data, (m) => m.id)
+        .filter((m) => m.kind === 'chat')
+        .map((m) =>
+          toModel(m.id, provider, {
+            name: m.name || m.id,
+            ownedBy: m.owned_by,
+            ...(m.context_length ? { contextWindow: m.context_length } : {}),
+            ...(m.max_output_tokens ? { maxOutputTokens: m.max_output_tokens } : {})
+          })
+        )
+    )
+  }
+}
+
 const poeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.poe),
   fetch: async (provider, signal) => {
@@ -1321,6 +1353,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  apiStoreFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 
