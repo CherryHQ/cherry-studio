@@ -152,8 +152,9 @@ describe('cherry-tools render_ui', () => {
     ]
     const failed = (await client.callTool({ name: 'render_ui', arguments: { elements } })) as Result
     expect(failed.isError).toBe(true)
-    expect(textOf(failed)).toContain('Duplicate element ID "a".')
-    expect(textOf(failed)).toContain('lists missing child "missing"')
+    // The protocol package owns the issue wording; here each issue only has to name its element.
+    expect(textOf(failed)).toContain('"a"')
+    expect(textOf(failed)).toContain('"missing"')
 
     const rendered = (await client.callTool({
       name: 'render_ui',

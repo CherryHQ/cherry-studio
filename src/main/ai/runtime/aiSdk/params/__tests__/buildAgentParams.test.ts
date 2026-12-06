@@ -3078,6 +3078,28 @@ describe('assistant render_ui selection', () => {
     expect((await offered({ conversation: CONVERSATION })).inline).not.toContain('render_ui')
   })
 
+  // Catches render_ui moving behind tool_search once enough other tools are deferred.
+  it('keeps render_ui inline while large tools are deferred', async () => {
+    const large = Array.from({ length: 5 }, (_, index) => `test_large_${index}`)
+    const description = Array.from({ length: 3000 }, (_, word) => `word${word}`).join(' ')
+    for (const name of large) {
+      registry.register({
+        name,
+        namespace: 'test',
+        description: name,
+        defer: 'auto',
+        tool: { description, inputSchema: z.object({}) }
+      })
+    }
+    try {
+      const { inline, deferred } = await offered({ conversation: CONVERSATION })
+      expect(deferred).toEqual(large)
+      expect(inline).toContain('render_ui')
+    } finally {
+      for (const name of large) registry.deregister(name)
+    }
+  })
+
   it('withholds render_ui from requests outside a conversation', async () => {
     expect((await offered({ conversation: { id: 'temporary' } })).inline).not.toContain('render_ui')
     expect((await offered({ conversation: CONVERSATION }, null as never)).inline).not.toContain('render_ui')
