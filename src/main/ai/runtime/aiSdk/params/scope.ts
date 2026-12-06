@@ -43,6 +43,7 @@ export interface RequestScope extends ToolApplyScope {
   readonly reasoning: ResolvedReasoningInvocation
   readonly serviceTierControl?: ResolvedServiceTierControl
   readonly requestContext: RequestContext
+  readonly requestedMaxOutputTokens?: number
   /** Resolved context-build settings (global prefs; assistant/topic
    *  overrides wired in P2-D). */
   readonly contextSettings: EffectiveContextSettings

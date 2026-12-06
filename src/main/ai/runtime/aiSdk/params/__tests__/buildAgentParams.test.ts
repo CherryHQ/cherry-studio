@@ -1209,6 +1209,33 @@ describe('buildAgentParams standard model parameters', () => {
     expect(result.options.maxOutputTokens).toBe(32_000)
   })
 
+  it.each([
+    { callLimit: undefined, expected: 24_000 },
+    { callLimit: 32_000, expected: 32_000 }
+  ])('shares the resolved output reservation with request features ($callLimit)', async ({ callLimit, expected }) => {
+    const { provider, model } = makeSetup(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 65_536)
+    const reservations: (number | undefined)[] = []
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION, callOverrides: { maxOutputTokens: callLimit } },
+      signal: undefined,
+      provider,
+      model: { ...model, customParameters: [{ name: 'maxOutputTokens', type: 'number', value: 24_000 }] },
+      assistant: makeAssistant({ settings: { enableMaxTokens: true, maxTokens: 12_000 } }),
+      extraFeatures: [
+        {
+          name: 'capture-output-reservation',
+          contributeHooks: (scope) => {
+            reservations.push(scope.requestedMaxOutputTokens)
+            return {}
+          }
+        }
+      ]
+    })
+
+    expect(result.options.maxOutputTokens).toBe(expected)
+    expect(reservations).toEqual([expected])
+  })
+
   describe('DashScope serialized temperatures', () => {
     it.each([
       { apiModelId: 'qwen-long', source: 'assistant', temperature: 2, expected: 1.9 },

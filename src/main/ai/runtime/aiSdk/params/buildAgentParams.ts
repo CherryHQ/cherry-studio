@@ -329,6 +329,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   }
 
   const scope: RequestScope = {
+    requestedMaxOutputTokens,
     request,
     signal,
     registry,

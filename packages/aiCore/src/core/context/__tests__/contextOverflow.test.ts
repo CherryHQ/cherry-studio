@@ -6,6 +6,7 @@ import { isContextOverflowError } from '../contextOverflow'
 describe('context overflow classification', () => {
   it.each([
     { message: 'The request cannot be processed', data: { error: { code: 'context_length_exceeded' } } },
+    { message: 'Bad Request', data: { error: { type: 'exceed_context_size_error' } } },
     { message: "This model's maximum context length is 1048576 tokens. However, you requested 1065651 tokens." },
     { message: "This model's maximum context length is 1048576 tokens" },
     { message: 'Input exceeds the context limit (1048568 tokens)' },
