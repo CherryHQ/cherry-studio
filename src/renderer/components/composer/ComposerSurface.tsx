@@ -399,7 +399,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               }}
               onChange={(event) => {
                 updateSelection()
-                props.onTextChange(event.currentTarget.value)
+                props.onTextChange(event.currentTarget.value, props.draftTokens ? [...props.draftTokens] : undefined)
                 requestRuntime()
               }}
               onFocus={() => {
@@ -426,7 +426,9 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
                 // about to unmount, so read the final value here rather than waiting for `change`.
                 const input = event.currentTarget
                 selectionRef.current = { start: input.selectionStart, end: input.selectionEnd }
-                if (props.editable !== false && input.value !== props.text) props.onTextChange(input.value)
+                if (props.editable !== false && input.value !== props.text) {
+                  props.onTextChange(input.value, props.draftTokens ? [...props.draftTokens] : undefined)
+                }
                 setIsComposing(false)
               }}
               onKeyDown={(event) => {

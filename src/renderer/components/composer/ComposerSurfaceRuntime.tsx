@@ -323,7 +323,7 @@ type ComposerSurfaceSendAccessoryRenderer = (
 
 export interface ComposerSurfaceProps {
   text: string
-  onTextChange: (text: string) => void
+  onTextChange: (text: string, tokens?: ComposerSerializedToken[]) => void
   tokens: readonly ComposerDraftToken[]
   draftTokens?: readonly ComposerSerializedToken[]
   managedTokenKinds: readonly ComposerDraftToken['kind'][]
@@ -2221,7 +2221,7 @@ export default function ComposerSurfaceRuntime({
       const nextText = draft.text
       textRef.current = nextText
       pendingLocalTextEchoRef.current = nextText
-      onTextChange(nextText)
+      onTextChange(nextText, draft.tokens)
       const inputEventCause = isSyncingTokensRef.current ? 'state-sync' : 'user-input'
       if (!updatedEditor.view.composing && inputEventCause === 'user-input') {
         clearTimeoutTimer(COMPOSITION_END_NOTIFY_TIMER_KEY)

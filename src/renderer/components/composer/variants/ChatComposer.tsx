@@ -570,13 +570,14 @@ const ChatComposerInner = ({
     [actionsRef, navigateHistory]
   )
   const handleTextChange = useCallback(
-    (nextText: string) => {
+    (nextText: string, tokens?: ComposerSerializedToken[]) => {
       resetHistoryIndex()
       inputHistoryToolsRef.current = null
       skipDraftCacheWriteForHistoryPreviewRef.current = false
       setText(nextText)
+      if (!editingMessageForCurrentTopic) setDraftTokens(tokens?.length ? tokens : undefined)
     },
-    [resetHistoryIndex]
+    [editingMessageForCurrentTopic, resetHistoryIndex]
   )
   const savedDraftBeforeEditingRef = useRef<SavedComposerDraft | null>(null)
   const editSaveInFlightSessionIdRef = useRef<number | null>(null)
