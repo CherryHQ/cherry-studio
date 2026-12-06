@@ -887,6 +887,53 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     }
   })
 
+  it('2f. hard ceiling windows oldest turns when summarization fails over budget (#25897)', async () => {
+    // Window 4000 → trigger 3200, hard ceiling max(3200, 3600) = 3600.
+    // History ~5000 tokens: over both. Summarizer fails → non-LLM fallback
+    // must drop oldest turns so the provider never sees an over-window prompt.
+    const BIG = 'word '.repeat(1000)
+    const path = [
+      fakeMsg('u1', 'user', BIG),
+      fakeMsg('a1', 'assistant', BIG),
+      fakeMsg('u2', 'user', BIG),
+      fakeMsg('a2', 'assistant', BIG),
+      fakeMsg('u3', 'user', BIG)
+    ]
+    mockGetPathToNode.mockReturnValue(path)
+    compressionOn()
+    mockSummarizeModelMessages.mockRejectedValueOnce(new Error('compressor unavailable'))
+
+    const { messages } = await makeHistory('u3')
+
+    expect(mockSetCompactionSummary).not.toHaveBeenCalled()
+    const ids = messages.map((m) => m.id)
+    // Oldest history dropped, current question kept.
+    expect(ids).not.toContain('u1')
+    expect(ids).not.toContain('a1')
+    expect(ids).toContain('u3')
+  })
+
+  it('2g. custom 72192-token window with 72213-token history windows instead of sending as-is (#25897)', async () => {
+    // Exact issue shape: DaisyRose 27B declares 72192, prompt reaches 72213
+    // (21 over). Trigger 57753, hard ceiling 64972 — both exceeded.
+    // Summarizer fails → fallback windows to the hard ceiling.
+    const path = [
+      fakeMsg('u1', 'user', 'word '.repeat(30_000)),
+      fakeMsg('a1', 'assistant', 'word '.repeat(20_000)),
+      fakeMsg('u2', 'user', 'word '.repeat(22_213))
+    ]
+    mockGetPathToNode.mockReturnValue(path)
+    compressionOn()
+    mockSummarizeModelMessages.mockRejectedValueOnce(new Error('compressor unavailable'))
+
+    const { messages } = await makeHistory('u2', [DEFAULT_MODEL_ID], { contextWindow: 72_192 })
+
+    const ids = messages.map((m) => m.id)
+    expect(ids).not.toContain('u1')
+    expect(ids).toContain('u2')
+    expect(mockSetCompactionSummary).not.toHaveBeenCalled()
+  })
+
   it('3. existing marker, under budget → apply marker, no new summarization', async () => {
     // a1 has a compactionSummary → applyDeepestMarker replaces [u1,a1] with [summary(a1)].
     // Resulting effective = [summary(a1), u2, a2, u3] — well under 3200 token threshold.

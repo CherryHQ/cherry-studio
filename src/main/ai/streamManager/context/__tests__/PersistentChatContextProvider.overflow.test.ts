@@ -86,7 +86,11 @@ describe('persistent compaction overflow', () => {
     const result = await provider['resolveCompactedHistory']('u2', 'topic', [model], undefined)
 
     expect(attempts).toBeGreaterThan(0)
-    expect(result.messages.map((message) => message.id)).toEqual(['u1', 'a1', 'u2'])
+    // #25897: the summarizer cannot fit its own input, so no summary is
+    // persisted — but the over-window prompt must not be sent as-is either.
+    // The hard-ceiling fallback windows to the newest turn that fits, while
+    // the stored history stays untouched (no summary, no mutation).
+    expect(result.messages.map((message) => message.id)).toEqual(['u2'])
     expect(messageService.getPathToNode('u2').map((message) => message.compactionSummary)).toEqual([null, null, null])
     expect(messageService.getById('u1').data.parts?.[0]).toEqual({ type: 'text', text: 'old '.repeat(12_000) })
     const reopened = await new PersistentChatContextProvider()['resolveCompactedHistory'](
@@ -95,6 +99,6 @@ describe('persistent compaction overflow', () => {
       [model],
       undefined
     )
-    expect(reopened.messages.map((message) => message.id)).toEqual(['u1', 'a1', 'u2'])
+    expect(reopened.messages.map((message) => message.id)).toEqual(['u2'])
   })
 })

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-06-normal-chat-context-hard-ceiling.md
+2026-12-06-normal-chat-context-hard-ceiling.md: b570f34c29d11a1a1e31422d4055ef503c5ce292
+2026-12-06-normal-chat-context-hard-ceiling.zh.md: c2f523c924f93a612e89bf27aa0ba096614e1e4a

@@ -585,6 +585,49 @@ describe('inLoopCompactionFeature', () => {
     ]
     expect(await prepareStep({ messages, steps } as any)).toBeUndefined()
   })
+
+  describe('hard ceiling fallback (#25897)', () => {
+    // Window 100k → trigger 80k, hard ceiling max(80k, 90k) = 90k.
+    // A 95k prompt is a small-margin overshoot past the window margin that
+    // must never be sent as-is when summarization cannot run.
+    it('windows oldest turns when the summarizer no-ops over the hard ceiling', async () => {
+      compactModelMessages.mockClear()
+      const prepareStep = getPrepareStep()
+      const messages = [userMessage(50_000), assistantMessage(30_000), userMessage(20_000)]
+      compactModelMessages.mockImplementation(async (candidate: unknown) => candidate)
+      const result = await prepareStep({ messages } as any)
+      expect(compactModelMessages).toHaveBeenCalledOnce()
+      expect(result).toBeDefined()
+      const out = (result as { messages: ModelMessage[] }).messages
+      // Current question survives, oldest history is dropped, and the result fits.
+      expect(out.length).toBeLessThan(messages.length)
+      expect(out[out.length - 1].role).toBe('user')
+    })
+
+    it('windows oldest turns when the compressor fails over the hard ceiling', async () => {
+      compactModelMessages.mockClear()
+      compactModelMessages.mockRejectedValue(new Error('429 rate limited'))
+      const prepareStep = getPrepareStep()
+      const messages = [userMessage(50_000), assistantMessage(30_000), userMessage(20_000)]
+      const result = await prepareStep({ messages } as any)
+      expect(result).toBeDefined()
+      const out = (result as { messages: ModelMessage[] }).messages
+      expect(out.length).toBeLessThan(messages.length)
+      // The tail (current question) is preserved.
+      expect(out[out.length - 1].role).toBe('user')
+    })
+
+    it('leaves a single-message overflow alone so it classifies with recovery action', async () => {
+      compactModelMessages.mockClear()
+      compactModelMessages.mockRejectedValue(new Error('429 rate limited'))
+      const prepareStep = getPrepareStep()
+      const messages = [userMessage(95_000)]
+      const result = await prepareStep({ messages } as any)
+      // No safe window exists — serve as-is; the provider 400 then classifies
+      // as context_length with a clear/compact action.
+      expect(result).toBeUndefined()
+    })
+  })
 })
 
 // ---------------------------------------------------------------------------
