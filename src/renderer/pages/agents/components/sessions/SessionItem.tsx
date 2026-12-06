@@ -120,12 +120,13 @@ const SessionItem = ({
   // was last active, and the workspace it runs in (absent for system workspaces).
   const workspacePath = session.workspace?.path
   const primaryWorkdir = getPrimarySessionWorkdir(session)
+  const lastActivity = dayjs(session.lastActivityAt || null)
   const hoverCard = (
     <div className="flex max-w-72 flex-col gap-0.5 text-left">
       <span className="font-medium">{sessionName}</span>
       <span className="text-muted-foreground">
         {t('agent.session.hover.last_activity', {
-          time: dayjs(session.lastActivityAt).format('YYYY-MM-DD HH:mm')
+          time: lastActivity.isValid() ? lastActivity.format('YYYY-MM-DD HH:mm') : t('common.unknown')
         })}
       </span>
       {workspacePath && (
