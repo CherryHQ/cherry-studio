@@ -7,7 +7,7 @@
  * functionality through `FileManager` instead. Existing consumers should be
  * migrated off this module as part of the ongoing migration.
  */
-/* eslint-disable filepath-brand/no-as-filepath -- v1 raw-path regime: every
+/* oxlint-disable filepath-brand/no-as-filepath -- v1 raw-path regime: every
  * public method here takes a bare `string` path straight from legacy IPC or an
  * Electron dialog, with no validation layer of its own. Introducing
  * `AbsoluteFilePathSchema.parse()` would add new throw sites to a module that is
@@ -31,6 +31,7 @@ import { validateNotesDirectory as validateNotesDirectoryPath } from '@main/serv
 import { getFileType } from '@main/utils/file'
 import { extractLegacyDocText } from '@main/utils/legacyDoc'
 import { checkName, getName, readTextFileWithAutoEncoding, sanitizeFilename } from '@main/utils/legacyFile'
+import { tryExtractLegacyXlsText } from '@main/utils/legacyXls'
 import type { FileMetadata } from '@shared/data/types/legacyFile'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { parseDataUrl } from '@shared/utils/dataUrl'
@@ -321,6 +322,10 @@ class FileStorage {
           // Awaited, so a failure reaches the catch below like every other
           // document read here; returning the promise would settle it outside.
           return await extractLegacyDocText(filePath)
+        }
+        if (fileExtension === '.xls') {
+          const text = await tryExtractLegacyXlsText(await readFile(filePath))
+          if (text !== null) return text
         }
 
         // Delayed loading: officeparser (and the pdf stack it drags in) stays out of the boot path.

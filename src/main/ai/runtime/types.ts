@@ -260,6 +260,7 @@ export type AgentRuntimeEvent =
    *  skills discovered as the agent works in a subdirectory. `supportedCommands()` is captured at
    *  init and never reflects this, so the host REPLACES its cached list from `commands`. */
   | { type: 'session-title'; title: string }
+  | { type: 'session-info'; title?: string | null; updatedAt?: string | null }
   | { type: 'notice'; notice: LocalAgentNotice }
   | { type: 'local-session-info'; info: LocalAgentSessionInfo }
   | { type: 'supported-commands'; commands: AgentSessionSlashCommand[] }
@@ -340,7 +341,9 @@ export interface AgentRuntimeConnection {
   readonly usageCapture?: AgentSessionUsageCapture
   send(input: AgentRuntimeCommand): void | Promise<void>
   readonly threadInput?: AgentRuntimeInput
-  readonly compact?: (instructions?: string) => Promise<OperationResult<void | { compacted: boolean }>>
+  readonly compact?: (
+    instructions?: string
+  ) => Promise<OperationResult<void | { compacted?: boolean; summary?: string }>>
   readonly compactWithInstructions?: true
   /** Reconcile the captured context without submitting or resuming native execution. */
   lookupInput?(contextId: string, inputId: string): Promise<OperationResult<InputLookup>>
@@ -430,7 +433,10 @@ export interface AgentSessionRuntimeDriver {
   recoverWork?(blocked: ReadonlySet<string>, canWrite: () => boolean): Promise<void>
   fork?(input: RuntimeForkInput): Promise<RuntimeForkResult>
   /** Validate the opaque checkpoint and its claimed product binding when supplied. */
-  isForkCheckpoint?(value: unknown, binding?: Pick<AgentSessionContextRow, 'backendId' | 'nativeThreadId'>): boolean
+  isForkCheckpoint?(
+    value: unknown,
+    binding?: Pick<AgentSessionContextRow, 'durableStoreId' | 'nativeThreadId'>
+  ): boolean
   /**
    * Per-driver session prerequisite check: throws if the session can't be
    * served (e.g. workspace path missing, credentials absent). Hosts call
@@ -467,6 +473,10 @@ export interface AgentSessionRuntimeDriver {
    * Must be idempotent and no-op when the runtime root does not exist.
    */
   reclaimPurgedSessions?(purgedResumeTokens: ReadonlySet<string>): Promise<{ removed: string[] }>
+  /** Scoped autoGC for an explicitly reclaimable Pi Durable store. */
+  reclaimDurableBackend?(durableStoreId: string): Promise<string[]>
+  /** Scoped autoGC for an explicitly reclaimable Claude Code transcript. */
+  reclaimTranscript?(contextId: string, nativeThreadId: string, configDir?: string | null): Promise<string[]>
   /**
    * Diagnostic events (API errors, retries, failing tools, hook errors) from the tail of this runtime's
    * own transcript for a resume token, unredacted. Undefined when no readable transcript exists.

@@ -22,7 +22,7 @@ import { loggerService } from '@logger'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { isDataUrl, parseDataUrl } from '@shared/utils/dataUrl'
+import { parseDataUrl } from '@shared/utils/dataUrl'
 
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { openAiOutput } from './openAiOutput'
@@ -159,17 +159,23 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
           if (part.file.file_id || !part.file.file_data) {
             throw new UnsupportedFunctionalityError({ functionality: 'Provider-bound Chat file_id; supply file_data' })
           }
-          const mediaType =
-            parseDataUrl(part.file.file_data)?.mediaType ??
-            mime.getType(part.file.filename ?? '') ??
-            'application/octet-stream'
+          const fileData = part.file.file_data
+          const parsed = parseDataUrl(fileData)
+          const mediaType = parsed?.mediaType ?? mime.getType(part.file.filename ?? '') ?? 'application/octet-stream'
+          let url = fileData
+          if (parsed === null) {
+            url = `data:${mediaType};base64,${fileData}`
+          } else if (parsed.mediaType === 'application/pdf') {
+            const mediaTypeEnd = fileData.search(/[;,]/)
+            if (fileData.slice(0, mediaTypeEnd) !== 'data:application/pdf') {
+              url = `data:application/pdf${fileData.slice(mediaTypeEnd)}`
+            }
+          }
           parts.push({
             type: 'file',
             mediaType,
             filename: part.file.filename,
-            url: isDataUrl(part.file.file_data)
-              ? part.file.file_data
-              : `data:${mediaType};base64,${part.file.file_data}`
+            url
           })
         }
       }

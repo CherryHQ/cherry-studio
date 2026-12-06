@@ -224,6 +224,7 @@ type ComposerSurfaceProps = React.ComponentProps<typeof ComposerSurface>
 function ChatComposerContextUsage({ usage }: { usage?: ChatContextUsageSource | null }) {
   const { t } = useTranslation()
   const { model } = useModelById(usage?.modelId)
+  const [contextUsageFormat] = usePreference('chat.input.context_usage_format')
   const maxTokens = model?.contextWindow
   if (!usage || !model || typeof maxTokens !== 'number' || maxTokens <= 0) return null
 
@@ -243,6 +244,7 @@ function ChatComposerContextUsage({ usage }: { usage?: ChatContextUsageSource | 
         <ContextUsageSummary
           title={label}
           emptyLabel={t('common.none')}
+          tokenFormat={contextUsageFormat}
           data={{ usedTokens: usage.contextTokens, maxTokens, percentage, modelName: model.name }}
         />
       }>
@@ -1952,6 +1954,7 @@ const ChatComposerInner = ({
       }
     },
     [
+      actionsRef,
       buildQueuedPayload,
       canSteer,
       clearCurrentDraft,

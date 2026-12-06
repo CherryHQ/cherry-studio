@@ -26,7 +26,6 @@ function sessionMessageRow(id: string, sessionId = 'session-1'): AgentSessionMes
     modelId: null,
     messageSnapshot: null,
     stats: null,
-    runtimeResumeToken: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z'
   }
@@ -110,7 +109,6 @@ describe('toAgentSessionUIMessage', () => {
         model: { id: 'claude', name: 'Claude', provider: 'anthropic' }
       },
       stats: { totalTokens: 10 },
-      runtimeResumeToken: 'agent-session-1',
       provenance: { source: 'codex', sourceOrder: 2 },
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:01.000Z'
@@ -184,7 +182,6 @@ describe('useAgentSessionParts', () => {
       modelId: null,
       messageSnapshot: null,
       stats: null,
-      runtimeResumeToken: null,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:01.000Z'
     } as AgentSessionMessageEntity
@@ -219,7 +216,6 @@ describe('useAgentSessionParts', () => {
       modelId: null,
       messageSnapshot: null,
       stats: null,
-      runtimeResumeToken: null,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:01.000Z'
     })
@@ -279,7 +275,6 @@ describe('useAgentSessionParts', () => {
       modelId: null,
       messageSnapshot: null,
       stats: null,
-      runtimeResumeToken: null,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z'
     } as AgentSessionMessageEntity
