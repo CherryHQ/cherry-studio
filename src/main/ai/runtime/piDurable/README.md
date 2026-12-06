@@ -31,6 +31,18 @@ read-only annotation; other MCP operations use native unsafe replay semantics.
 Approvals, questions, model selection, summaries and large output storage use existing
 host services. Host calls resolve the native ownership tree to a product root. Model options and trace, usage, approvals, questions and attendance stay root-scoped. Each root selects its own named extensions, MCP transports, skills and execution environment. Host resources remain backend-owned while retained work can still use them. Each root stores its non-secret request selection in a native conversation document. Before shared recovery starts, roots with unfinished tasks acquire their Main connection and projection consumer; sibling opening cannot silently resume them with default parameters or without a transcript writer. No additional interaction table or AI SDK model port is introduced.
 
+A live model, effort, service tier or Fast change configures the existing
+conversation and switches its root host after the native commit. The next root
+request uses the new selection. A table shared by successive hosts retains each
+running child's binding by thread, including when the root keeps the same model
+key and changes effort. The old desktop stays available until native work in its
+subtree settles. Changes to transport metadata or API keys for the same model
+require a rebuild because provider registration can replace a running child's
+handler. If request persistence or the native reclamation commit fails after the
+native configure commit, the active root stays installed and reconcile returns
+`rebuild`. A retired desktop's `close()` failure logs a warning and retains that
+desktop in `retired` for retry.
+
 ## Telemetry
 
 The backend supplies Pi's native `HarnessOptions.telemetry`. Durable owns submission and task-phase

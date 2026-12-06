@@ -29,7 +29,8 @@ const mocks = vi.hoisted(() => ({
   getAppLanguage: vi.fn(),
   getProxyEnvironment: vi.fn(),
   getClaudeCodeLoginShellEnvironment: vi.fn(),
-  getTurnTrustedNotifyChannels: vi.fn()
+  getTurnTrustedNotifyChannels: vi.fn(),
+  loadBuiltinAgentDefinition: vi.fn()
 }))
 
 vi.mock('@data/services/AgentSessionService', () => ({
@@ -95,6 +96,10 @@ vi.mock('@application', () => ({
   }
 }))
 
+vi.mock('@main/ai/agents/builtin/BuiltinAgentProvisioner', () => ({
+  loadBuiltinAgentDefinition: mocks.loadBuiltinAgentDefinition
+}))
+
 vi.mock('@main/i18n', () => ({
   getAppLanguage: mocks.getAppLanguage
 }))
@@ -142,6 +147,7 @@ function resolveTestEffectiveEndpoint(provider: Provider, model: Model, preferre
 describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.loadBuiltinAgentDefinition.mockReset()
     mocks.resolveReasoningProfile.mockReturnValue({
       format: 'anthropic',
       wire: REASONING_FORMAT_PROFILES.anthropic.wire
@@ -285,9 +291,11 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     const overrideRequest = await buildClaudeCodeQueryRequestForAgentSession('session-1')
 
     expect(warmRequest?.connectionRebuildSignature).toBe(agentDefaultRequest?.connectionConfig.rebuildSignature)
-    expect(overrideRequest?.connectionConfig.rebuildSignature).not.toBe(
+    expect(overrideRequest?.connectionConfig.rebuildSignature).toBe(
       agentDefaultRequest?.connectionConfig.rebuildSignature
     )
+    expect(overrideRequest?.connectionConfig.live.model.uniqueModelId).toBe('provider-1::model-2')
+    expect(agentDefaultRequest?.connectionConfig.live.model.uniqueModelId).toBe('provider-1::model-1')
   })
 
   it('pins the rebuild baseline to the context window used to materialize settings', async () => {
@@ -305,9 +313,10 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     if (!request || !current.ok) throw new Error('expected materialized request and current config')
 
     expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
-    expect(request.connectionConfig.rebuildFactFingerprints.contextWindow).toBe(
-      current.config.rebuildFactFingerprints.contextWindow
+    expect(request.connectionConfig.rebuildFactFingerprints.autoCompactWindow).toBe(
+      current.config.rebuildFactFingerprints.autoCompactWindow
     )
+    expect(request.connectionConfig.live.model.contextWindow).toBe(128_000)
   })
 
   it('captures the proxy fingerprint from the environment that materializes settings', async () => {
@@ -404,6 +413,32 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
 
     expect(request?.settings.env).toMatchObject({ ENABLE_TOOL_SEARCH: 'auto' })
+  })
+
+  it('materializes distinct fixed thinking budgets and rebuild signatures for CLI effort tiers', async () => {
+    mocks.getProviderByProviderId.mockReturnValue({ id: 'provider-1', authMethods: ['external-cli'] })
+    mocks.getModelByKey.mockReturnValue({
+      id: 'model-1',
+      apiModelId: 'claude-sonnet-4-5',
+      maxOutputTokens: 32_000,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: { selectableEfforts: ['low', 'high'], thinkingTokenLimits: { min: 1024, max: 21_024 } }
+    })
+    mocks.resolveReasoningProfile.mockReturnValue({ wire: REASONING_FORMAT_PROFILES.anthropic.budgetWire })
+
+    const low = await buildClaudeCodeQueryRequestForAgentSession('session-1', undefined, undefined, 'low')
+    const high = await buildClaudeCodeQueryRequestForAgentSession('session-1', undefined, undefined, 'high')
+    if (!low || !high) throw new Error('expected CLI query requests')
+
+    expect(low.options.thinking).toMatchObject({ type: 'enabled', budgetTokens: 2024 })
+    expect(high.options.thinking).toMatchObject({ type: 'enabled', budgetTokens: 17_024 })
+    expect(low.connectionConfig.rebuildFactFingerprints.thinkingConfig).not.toBe(
+      high.connectionConfig.rebuildFactFingerprints.thinkingConfig
+    )
+    expect(low.connectionConfig.rebuildSignature).not.toBe(high.connectionConfig.rebuildSignature)
+    const reconciled = await deriveConnectionConfig('session-1', undefined, 'high')
+    if (!reconciled.ok) throw new Error('expected CLI reconcile config')
+    expect(reconciled.config.rebuildSignature).toBe(high.connectionConfig.rebuildSignature)
   })
 
   it('gates ToolSearch on the per-turn connection model, not the agent model', async () => {
@@ -518,7 +553,9 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     })
     expect(current.ok).toBe(true)
     if (!request || !current.ok) throw new Error('expected request and current config')
-    expect(request.connectionConfig.rebuildSignature).not.toBe(current.config.rebuildSignature)
+    expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
+    expect(request.connectionConfig.live.model.sdkModelId).toBe('provider-1:old-model')
+    expect(current.config.live.model.sdkModelId).toBe('provider-1:new-model')
   })
 
   it('captures MCP definition facts from the snapshot materialized before a connect-time edit', async () => {
@@ -1352,7 +1389,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
   })
 
-  it('freezes the selected gateway service tier in request headers and connection identity', async () => {
+  it('applies the selected gateway service tier through live headers', async () => {
     mocks.buildSessionSettings.mockResolvedValueOnce({
       env: { ANTHROPIC_CUSTOM_HEADERS: 'x-cherry-service-tier: fast' }
     })
@@ -1370,10 +1407,14 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     const changed = await deriveConnectionConfig('session-1')
     if (!current.ok || !changed.ok) throw new Error('expected routable gateway configuration')
     expect(request?.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
-    expect(current.config.rebuildSignature).not.toBe(changed.config.rebuildSignature)
+    expect(current.config.rebuildSignature).toBe(changed.config.rebuildSignature)
+    expect(current.config.live.reasoning.anthropicCustomHeaders?.['X-Cherry-Service-Tier']).toBe('flex')
+    expect(changed.config.live.reasoning.anthropicCustomHeaders?.['X-Cherry-Service-Tier']).toBe('standard')
+    expect(current.config.live.reasoning.gatewayTurnOptions?.serviceTier).toBe('flex')
+    expect(changed.config.live.reasoning.gatewayTurnOptions?.serviceTier).toBe('standard')
   })
 
-  it.each(['default', 'none', 'auto', 'ultra'] as const)(
+  it.each(['default', 'none', 'auto', 'ultra', 'low', 'high'] as const)(
     'carries the original %s reasoning selection to gateway execution',
     async (reasoningEffort) => {
       const request = await buildClaudeCodeQueryRequestForAgentSession(
@@ -1607,7 +1648,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     }
   })
 
-  it('rebuilds for a changed Gateway Fast selection independently of model support', async () => {
+  it('applies Gateway Fast live independently of model support', async () => {
     mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'claude-sonnet', supportsFastMode: false })
     const request = await buildClaudeCodeQueryRequestForAgentSession(
       'session-1',
@@ -1619,7 +1660,11 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     const current = await deriveConnectionConfig('session-1', undefined, 'default', true)
 
     if (!request || !current.ok) throw new Error('expected request and current config')
-    expect(request.connectionConfig.rebuildSignature).not.toBe(current.config.rebuildSignature)
+    expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
+    expect(request.connectionConfig.live.reasoning.anthropicCustomHeaders?.['X-Cherry-Fast-Mode']).toBe('false')
+    expect(current.config.live.reasoning.anthropicCustomHeaders?.['X-Cherry-Fast-Mode']).toBe('true')
+    expect(request.connectionConfig.live.reasoning.gatewayTurnOptions?.fastMode).toBe(false)
+    expect(current.config.live.reasoning.gatewayTurnOptions?.fastMode).toBe(true)
   })
 
   it('routes Gemini provider models through the local API gateway', async () => {
@@ -1663,6 +1708,7 @@ describe('deriveConnectionConfig', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.loadBuiltinAgentDefinition.mockReset()
     mocks.getSessionById.mockReturnValue(sessionWithWorkspace)
     mocks.getAgent.mockReturnValue({
       id: 'agent-1',
@@ -1908,51 +1954,203 @@ describe('deriveConnectionConfig', () => {
     ).toEqual(['promptUserName'])
   })
 
-  it('changes only the prompt model name rebuild fact when the resolved Agent model name changes', async () => {
-    const agent = {
-      id: 'agent-1',
-      model: 'provider-1::model-1',
-      modelName: 'Model One',
-      disabledTools: [],
-      mcps: [],
-      configuration: {}
+  it.each(['instructions', 'builtin', 'unused'] as const)(
+    'fingerprints the resolved model name only when used by %s',
+    async (source) => {
+      const agent = {
+        id: 'agent-1',
+        model: 'provider-1::model-1',
+        modelName: 'Model One',
+        instructions: source === 'instructions' ? 'You are {{model_name}}' : source === 'builtin' ? ' ' : 'Be concise.',
+        disabledTools: [],
+        mcps: [],
+        configuration: { builtin_role: 'assistant' }
+      }
+      mocks.loadBuiltinAgentDefinition.mockReturnValue({ instructions: 'Use {{model_name}}' })
+      mocks.getAgent.mockReturnValue(agent)
+      const original = await deriveSignature()
+      mocks.getAgent.mockReturnValue({ ...agent, modelName: 'Renamed Model' })
+      const renamed = await deriveSignature()
+      expect(
+        Object.keys(original.rebuildFactFingerprints).filter(
+          (name) => original.rebuildFactFingerprints[name] !== renamed.rebuildFactFingerprints[name]
+        )
+      ).toEqual(source === 'unused' ? [] : ['promptModelName'])
     }
-    mocks.getAgent.mockReturnValue(agent)
-    const original = await deriveSignature()
-
-    mocks.getAgent.mockReturnValue({ ...agent, modelName: 'Renamed Model' })
-    const renamed = await deriveSignature()
-
-    expect(renamed.rebuildSignature).not.toBe(original.rebuildSignature)
-    expect(
-      Object.keys(original.rebuildFactFingerprints).filter(
-        (name) => original.rebuildFactFingerprints[name] !== renamed.rebuildFactFingerprints[name]
-      )
-    ).toEqual(['promptModelName'])
-  })
+  )
 
   it('fingerprints the session override model name instead of the parent agent default', async () => {
-    mocks.getSessionById.mockReturnValue({
-      ...sessionWithWorkspace,
-      model: 'provider-1::model-2'
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      modelName: 'Default Model',
+      instructions: '{{model_name}}'
     })
+    mocks.getSessionById.mockReturnValue({ ...sessionWithWorkspace, model: 'provider-1::model-2' })
     mocks.getModelByKey.mockImplementation((_providerId: string, modelId: string) => ({
       id: modelId,
       name: modelId === 'model-2' ? 'Override Model' : 'Default Model',
       apiModelId: `${modelId}-api`
     }))
 
-    const withOverride = await deriveConnectionConfig('session-1')
+    const withOverride = await deriveSignature()
     mocks.getSessionById.mockReturnValue(sessionWithWorkspace)
-    const agentDefault = await deriveConnectionConfig('session-1')
+    const agentDefault = await deriveSignature()
+    expect(withOverride.rebuildSignature).not.toBe(agentDefault.rebuildSignature)
+    expect(
+      Object.keys(agentDefault.rebuildFactFingerprints).filter(
+        (name) => agentDefault.rebuildFactFingerprints[name] !== withOverride.rebuildFactFingerprints[name]
+      )
+    ).toEqual(['promptModelName'])
+    expect(withOverride.live.model.uniqueModelId).toBe('provider-1::model-2')
+  })
 
-    if (!withOverride.ok || !agentDefault.ok) throw new Error('expected ok derive')
-    expect(withOverride.config.rebuildSignature).not.toBe(agentDefault.config.rebuildSignature)
-    const changedFacts = Object.keys(agentDefault.config.rebuildFactFingerprints).filter(
-      (name) => agentDefault.config.rebuildFactFingerprints[name] !== withOverride.config.rebuildFactFingerprints[name]
+  it('hot-diffs all derived model slots and reasoning when launch facts match', async () => {
+    const first = await deriveSignature()
+    const next = await deriveConnectionConfig('session-1', 'provider-1::model-2', 'high')
+    if (!next.ok) throw new Error('expected live routing')
+    expect(next.config.rebuildSignature).toBe(first.rebuildSignature)
+    expect(next.config.live.model.modelIds).toEqual({
+      primary: 'provider-1:model-2-api',
+      opus: 'provider-1:model-2-api',
+      sonnet: 'provider-1:model-2-api',
+      haiku: 'provider-1:model-2-api'
+    })
+    expect(next.config.live.reasoning).toMatchObject({
+      reasoningEffort: 'high',
+      gatewayTurnOptions: { reasoningEffort: 'high', serviceTier: 'standard', fastMode: false },
+      anthropicCustomHeaders: { 'X-Cherry-Reasoning-Effort': 'high' }
+    })
+  })
+
+  it('honors shell and agent pins and detects removal of the managed budget', async () => {
+    mocks.getClaudeCodeLoginShellEnvironment.mockResolvedValue({
+      CLAUDE_CODE_SUBAGENT_MODEL: 'shell-child',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8192',
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: '200000'
+    })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      configuration: {
+        env_vars: {
+          CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL: 'agent-workflow',
+          CLAUDE_CODE_MAX_OUTPUT_TOKENS: '4096'
+        }
+      }
+    })
+    mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'example', contextWindow: 200000 })
+    const budgeted = await deriveSignature()
+    expect(budgeted.live.model).toMatchObject({
+      hasPinnedSubagentModel: true,
+      hasPinnedWorkflowSubagentModel: true,
+      hasPinnedMaxOutputTokens: true,
+      hasPinnedMaxContextTokens: true,
+      requestedOutputTokens: 4096,
+      autoCompactWindow: expect.any(Number)
+    })
+    mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'example' })
+    const unbudgeted = await deriveSignature()
+    expect(unbudgeted.live.model.autoCompactWindow).toBeUndefined()
+    expect(unbudgeted.rebuildFactFingerprints.autoCompactWindow).not.toBe(
+      budgeted.rebuildFactFingerprints.autoCompactWindow
     )
-    expect(changedFacts).toContain('modelId')
-    expect(changedFacts).toContain('promptModelName')
+    expect(unbudgeted.rebuildSignature).not.toBe(budgeted.rebuildSignature)
+  })
+
+  it('rebuilds when a model gains image support', async () => {
+    const first = await deriveSignature()
+    mocks.getModelByKey.mockReturnValue({
+      id: 'model-1',
+      apiModelId: 'model-1-api',
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+    })
+    const next = await deriveSignature()
+    expect(next.rebuildFactFingerprints.supportsImages).not.toBe(first.rebuildFactFingerprints.supportsImages)
+  })
+
+  it('rebuilds when the route changes ToolSearch compatibility', async () => {
+    mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'kimi-k3', contextWindow: 262_144 })
+    const compatible = await deriveSignature()
+    mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'kimi-for-coding', contextWindow: 262_144 })
+    const incompatible = await deriveSignature()
+
+    expect(incompatible.rebuildFactFingerprints.route).not.toBe(compatible.rebuildFactFingerprints.route)
+    expect(incompatible.rebuildSignature).not.toBe(compatible.rebuildSignature)
+  })
+
+  it('rebuilds for changes to explicit adaptive effort and CLI thinking modes', async () => {
+    mocks.getProviderByProviderId.mockReturnValue({ id: 'provider-1', authMethods: ['external-cli'] })
+    mocks.getModelByKey.mockReturnValue({
+      id: 'model-1',
+      apiModelId: 'claude-sonnet-4-6',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: { selectableEfforts: ['none', 'low', 'high'] }
+    })
+    const config = async (effort: 'default' | 'low' | 'high' | 'none') => {
+      const result = await deriveConnectionConfig('session-1', undefined, effort)
+      if (!result.ok) throw new Error('expected CLI routing')
+      return result.config
+    }
+    mocks.resolveReasoningProfile.mockReturnValue({ wire: REASONING_FORMAT_PROFILES.anthropic.wire })
+    const low = await config('low')
+    const high = await config('high')
+    expect(low.rebuildSignature).not.toBe(high.rebuildSignature)
+    expect((await config('default')).rebuildSignature).not.toBe(high.rebuildSignature)
+    const disabled = await config('none')
+    expect(disabled.rebuildSignature).not.toBe(high.rebuildSignature)
+    mocks.resolveReasoningProfile.mockReturnValue({ wire: REASONING_FORMAT_PROFILES.anthropic.budgetWire })
+    const budget = await config('high')
+    expect(budget.rebuildSignature).not.toBe(disabled.rebuildSignature)
+    expect(budget.rebuildSignature).not.toBe(high.rebuildSignature)
+  })
+
+  it('rebuilds for an explicit CLI effort equal to the model default', async () => {
+    mocks.getProviderByProviderId.mockReturnValue({ id: 'provider-1', authMethods: ['external-cli'] })
+    mocks.resolveReasoningProfile.mockReturnValue({ wire: REASONING_FORMAT_PROFILES.anthropic.wire })
+    mocks.getModelByKey.mockReturnValue({
+      id: 'model-1',
+      apiModelId: 'claude-sonnet-4-6',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: { selectableEfforts: ['low', 'high'] },
+      userDefaultReasoningEffort: 'high'
+    })
+
+    const baseline = await deriveConnectionConfig('session-1', undefined, 'default')
+    const explicit = await deriveConnectionConfig('session-1', undefined, 'high')
+    if (!baseline.ok || !explicit.ok) throw new Error('expected CLI routing')
+    expect(baseline.config.rebuildSignature).not.toBe(explicit.config.rebuildSignature)
+    expect(baseline.config.rebuildFactFingerprints.thinkingConfig).not.toBe(
+      explicit.config.rebuildFactFingerprints.thinkingConfig
+    )
+  })
+
+  it('keeps compatible adaptive CLI models live at the same requested effort', async () => {
+    mocks.getProviderByProviderId.mockReturnValue({ id: 'provider-1', authMethods: ['external-cli'] })
+    mocks.resolveReasoningProfile.mockReturnValue({ wire: REASONING_FORMAT_PROFILES.anthropic.wire })
+    mocks.getModelByKey.mockImplementation((_providerId: string, modelId: string) => ({
+      id: modelId,
+      apiModelId: modelId,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: { selectableEfforts: ['low', 'high'] }
+    }))
+    const sonnet = await deriveConnectionConfig('session-1', 'provider-1::claude-sonnet-4-6', 'high')
+    const opus = await deriveConnectionConfig('session-1', 'provider-1::claude-opus-4-6', 'high')
+    if (!sonnet.ok || !opus.ok) throw new Error('expected CLI routing')
+    expect(sonnet.config.rebuildSignature).toBe(opus.config.rebuildSignature)
+    expect(sonnet.config.live.model.sdkModelId).toBe('claude-sonnet-4-6')
+    expect(opus.config.live.model.sdkModelId).toBe('claude-opus-4-6')
+  })
+
+  it('requires rebuild when switching authentication branch or restarting the gateway', async () => {
+    const gateway = await deriveSignature()
+    mocks.internalGateway = { ...mocks.internalGateway, baseUrl: 'http://127.0.0.1:40123' }
+    const restarted = await deriveSignature()
+    expect(restarted.rebuildFactFingerprints.route).not.toBe(gateway.rebuildFactFingerprints.route)
+    mocks.getProviderByProviderId.mockReturnValue({ id: 'provider-1', authMethods: ['external-cli'] })
+    const subscription = await deriveSignature()
+    expect(subscription.live.reasoning.routeBranch).toBe('external-cli')
+    expect(subscription.rebuildFactFingerprints.route).not.toBe(restarted.rebuildFactFingerprints.route)
   })
 
   it('changes only the proxy-environment rebuild fact when the effective Cherry proxy changes', async () => {
@@ -2094,7 +2292,7 @@ describe('deriveConnectionConfig', () => {
       Object.keys(original.rebuildFactFingerprints).filter(
         (name) => original.rebuildFactFingerprints[name] !== changed.rebuildFactFingerprints[name]
       )
-    ).toEqual(['contextWindow'])
+    ).toEqual(['autoCompactWindow'])
   })
 
   it('rebuilds when browser control or browser permissions change', async () => {
@@ -2134,7 +2332,8 @@ describe('deriveConnectionConfig', () => {
       configuration: {}
     })
     const planModelChanged = await deriveSignature()
-    expect(planModelChanged.rebuildSignature).not.toBe(base.rebuildSignature)
+    expect(planModelChanged.rebuildSignature).toBe(base.rebuildSignature)
+    expect(planModelChanged.live.model.modelIds.sonnet).not.toBe(base.live.model.modelIds.sonnet)
 
     mocks.getAgent.mockReturnValue({
       id: 'agent-1',

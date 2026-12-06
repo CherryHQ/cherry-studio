@@ -2507,6 +2507,7 @@ describe('AgentSessionRuntimeService', () => {
         reconcile: vi.fn(async (target: any) => (target.reasoningEffort === baselineEffort ? 'current' : 'rebuild'))
       }
       entry.runtimeState.connection = { kind: 'connected', connection, occupancy: {} }
+      entry.contextUsageModel = entry.modelId
       connections.set(sessionId, connection)
     }
     return connections
@@ -3036,6 +3037,126 @@ describe('AgentSessionRuntimeService', () => {
 
       await reader.cancel().catch(() => undefined)
     })
+
+    it.each(['pull', 'push'] as const)(
+      'admits the hot model with background work and records both frozen prices after %s reconcile',
+      async (path) => {
+        const events = createAsyncQueue<AgentRuntimeEvent>()
+        const pricingA = { currency: 'USD', inputPerMillionTokens: 1, capturedAt: '2026-01-01T00:00:00.000Z' }
+        const pricingB = { currency: 'USD', inputPerMillionTokens: 2, capturedAt: '2026-01-01T01:00:00.000Z' }
+        const frozenA = {
+          modelId: 'catalog-a',
+          apiModelId: 'native-a',
+          modelName: 'Model A',
+          aliases: ['native-a'],
+          pricingSnapshot: pricingA
+        }
+        const frozenB = {
+          modelId: 'catalog-b',
+          apiModelId: 'native-b',
+          modelName: 'Model B',
+          aliases: ['native-b'],
+          pricingSnapshot: pricingB
+        }
+        const connection = {
+          events: events.iterable,
+          usageCapture: {
+            owner: 'agent-sdk',
+            providerId: 'claude-code',
+            providerName: 'Claude Code',
+            credentialReceipt: { attribution: 'unknown' },
+            source: null,
+            frozenModels: [frozenA]
+          },
+          send: vi.fn(),
+          close: vi.fn(async () => {
+            events.end()
+          }),
+          reconcile: vi.fn()
+        }
+        connection.reconcile.mockImplementation(async ({ modelId }) => {
+          if (modelId !== switchedModelId || connection.usageCapture.frozenModels.includes(frozenB)) return 'current'
+          connection.usageCapture = { ...connection.usageCapture, frozenModels: [frozenA, frozenB] }
+          return 'patched'
+        })
+        const connect = vi.fn().mockResolvedValue(connection)
+        runtimeDriverRegistry.register({ type: 'test-runtime', connect, validateSession: vi.fn() })
+        const service = new AgentSessionRuntimeService()
+        const open = (turnId: string) =>
+          openChunkStream(service, {
+            sessionId: 'session-1',
+            turnId,
+            signal: new AbortController().signal
+          }).getReader()
+        const first = open(service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') }).turnId)
+        await expect(first.read()).resolves.toMatchObject({ value: { type: 'start' } })
+        await vi.waitFor(() => expect(connection.send).toHaveBeenCalledTimes(1))
+        service.markTurnTerminal('session-1', 'success')
+        events.push({ type: 'background-work-state', active: true })
+        await vi.waitFor(() => expect(service.isSessionBusyForArchive('session-1')).toBe(true))
+        const second = service.beginTurn({
+          ...baseTurnInput,
+          modelId: switchedModelId,
+          userMessage: userMessage('user-2')
+        })
+        if (path === 'push') {
+          const agent = { ...mocks.getAgent(), id: 'agent-1', model: switchedModelId, type: 'test-runtime' }
+          mocks.getAgent.mockReturnValue(agent)
+          await service['handleAgentUpdated']('agent-1', { model: switchedModelId }, agent)
+          expect(connection.reconcile).toHaveBeenCalledWith(expect.objectContaining({ modelId: switchedModelId }))
+          expect(connection.usageCapture.frozenModels).toContain(frozenB)
+        }
+        const reader = open(second.turnId)
+        await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' } })
+        await vi.waitFor(() =>
+          expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ message: userMessage('user-2') }))
+        )
+        expect(connect).toHaveBeenCalledOnce()
+        expect(connection.close).not.toHaveBeenCalled()
+        expect(await connection.reconcile.mock.results.at(-1)!.value).toBe(path === 'push' ? 'current' : 'patched')
+
+        const reading = contextReading(64)
+        events.push({ type: 'context-usage', result: reading })
+        for (const frozen of [frozenB, frozenA]) {
+          events.push({
+            type: 'usage',
+            invocation: {
+              requestId: frozen.apiModelId,
+              responseId: frozen.apiModelId,
+              model: frozen.apiModelId,
+              messageAssociation: frozen === frozenA ? 'stateless' : 'current-turn',
+              usage: {
+                inputTokens: 10,
+                outputTokens: 5,
+                totalTokens: 15,
+                noCacheTokens: 10,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0
+              }
+            }
+          })
+        }
+        await vi.waitFor(() =>
+          expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
+            modelId: switchedModelId,
+            result: reading
+          })
+        )
+        for (const frozen of [frozenB, frozenA]) {
+          await vi.waitFor(() =>
+            expect(mocks.recordUsage).toHaveBeenCalledWith(
+              expect.objectContaining({
+                requestId: frozen.apiModelId,
+                context: expect.objectContaining({ modelId: frozen.modelId, pricingSnapshot: frozen.pricingSnapshot })
+              })
+            )
+          )
+        }
+        await reader.cancel().catch(() => undefined)
+        await first.cancel().catch(() => undefined)
+        events.end()
+      }
+    )
 
     it('never reconciles under an admitted streaming turn', async () => {
       const service = new AgentSessionRuntimeService()

@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import type { Message, MessageCreateParamsNonStreaming, MessageParam } from '@anthropic-ai/sdk/resources/messages'
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,10 +13,12 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
-import { modelService } from '@data/services/ModelService'
 import '@data/services/ProviderRegistryService'
+import { modelService } from '@data/services/ModelService'
 import { AiService } from '@main/ai/AiService'
+import { ClaudeCodeSessionStateService } from '@main/ai/runtime/claudeCode/ClaudeCodeSessionStateService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
+import { buildClaudeCodeHooks } from '@main/ai/runtime/claudeCode/hooks'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import type * as CustomFetch from '@main/ai/utils/customFetch'
@@ -23,6 +26,7 @@ import { BaseService } from '@main/core/lifecycle'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { createGatewayObjectTransports } from '../objectStream'
+import { gatewayPromptOptions, prepareGatewayMessage } from '../prepareGatewayMessage'
 import { processMessage } from '../proxyStream'
 
 const mocks = vi.hoisted(() => ({
@@ -210,6 +214,117 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       })
       .run()
   }
+
+  it('pins gateway options at child launch before any child HTTP request', async () => {
+    addModel('claude-sonnet-4-6', ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const { sessionId } = mocks
+    const state = new ClaudeCodeSessionStateService()
+    MockApplicationUtils.setService('ClaudeCodeSessionStateService', state)
+    try {
+      const hooks = buildClaudeCodeHooks({
+        sessionId,
+        cwd: '/workspace',
+        agentDataPath: '/workspace/.claude',
+        builtinRole: undefined,
+        mountedServers: new Set(),
+        pluginDirectories: new Map(),
+        supportsImages: false
+      })!
+      const launch = hooks.SubagentStart![0].hooks[0]
+      const stop = hooks.SubagentStop![0].hooks[0]
+      const hookInput = { session_id: sessionId, transcript_path: '/workspace/transcript.jsonl', cwd: '/workspace' }
+      const startChild = (agentId: string) =>
+        launch({ ...hookInput, hook_event_name: 'SubagentStart', agent_id: agentId, agent_type: 'probe' }, undefined, {
+          signal: new AbortController().signal
+        })
+      const initial = { reasoningEffort: 'low', serviceTier: 'standard', fastMode: false } as const
+      const updated = { reasoningEffort: 'high', serviceTier: 'flex', fastMode: true } as const
+      const prepare = (agentId?: string, { omitReasoningHeader }: { omitReasoningHeader?: boolean } = {}) => {
+        const headers = new Headers({
+          'x-cherry-service-tier': updated.serviceTier,
+          'x-cherry-fast-mode': String(updated.fastMode)
+        })
+        if (!omitReasoningHeader) headers.set('x-cherry-reasoning-effort', updated.reasoningEffort)
+        if (agentId) headers.set('x-claude-code-agent-id', agentId)
+        return prepareGatewayMessage({
+          params: {
+            model: 'wire:claude-sonnet-4-6',
+            messages: [{ role: 'user', content: 'Hello' }],
+            max_tokens: 4096,
+            thinking: { type: 'adaptive' },
+            output_config: { effort: 'medium' }
+          },
+          inputFormat: 'anthropic',
+          outputFormat: 'anthropic',
+          fastMode: mocks.internal && headers.get('x-cherry-fast-mode') === 'true',
+          requestHeaders: headers
+        })
+      }
+      state.setGatewayTurnOptions(sessionId, initial)
+      await startChild('child-1')
+      state.setGatewayTurnOptions(sessionId, updated)
+
+      const child = gatewayPromptOptions(await prepare('child-1'), undefined)
+      expect(child).toMatchObject(initial)
+      expect(child.callOverrides.providerOptions?.anthropic).not.toHaveProperty('thinking')
+      expect(child.callOverrides.providerOptions?.anthropic).not.toHaveProperty('effort')
+      const pinnedWithoutEffortHeader = gatewayPromptOptions(
+        await prepare('child-1', { omitReasoningHeader: true }),
+        undefined
+      )
+      expect(pinnedWithoutEffortHeader).toMatchObject(initial)
+      expect(pinnedWithoutEffortHeader.callOverrides.providerOptions?.anthropic).not.toHaveProperty('thinking')
+      expect(pinnedWithoutEffortHeader.callOverrides.providerOptions?.anthropic).not.toHaveProperty('effort')
+
+      // Negative control: without the effort header and without a pin, body reasoning is extracted.
+      const unpinnedWithoutEffortHeader = gatewayPromptOptions(
+        await prepare(undefined, { omitReasoningHeader: true }),
+        undefined
+      )
+      expect(unpinnedWithoutEffortHeader.callOverrides.providerOptions?.anthropic).toMatchObject({
+        thinking: { type: 'adaptive' },
+        effort: 'medium'
+      })
+      expect(gatewayPromptOptions(await prepare(), undefined)).toMatchObject(updated)
+      await startChild('child-2')
+      expect(gatewayPromptOptions(await prepare('child-2'), undefined)).toMatchObject(updated)
+
+      mocks.internal = false
+      const unauthenticated = gatewayPromptOptions(await prepare('child-2'), undefined)
+      expect(unauthenticated.fastMode).toBe(false)
+      expect(unauthenticated).not.toHaveProperty('reasoningEffort')
+      expect(unauthenticated).not.toHaveProperty('serviceTier')
+      mocks.internal = true
+
+      await stop(
+        {
+          ...hookInput,
+          hook_event_name: 'SubagentStop',
+          agent_id: 'child-1',
+          agent_type: 'probe',
+          agent_transcript_path: '/workspace/child.jsonl',
+          stop_hook_active: false
+        },
+        undefined,
+        { signal: new AbortController().signal }
+      )
+      expect(state.getSubagentGatewayTurnOptions(sessionId, 'child-1')).toEqual(initial)
+      expect(gatewayPromptOptions(await prepare('child-1'), undefined)).toMatchObject(initial)
+      await startChild('child-1')
+      expect.soft(state.getSubagentGatewayTurnOptions(sessionId, 'child-1')).toEqual(updated)
+      state.disposeSubagentGatewayTurnOptions(sessionId, 'child-1', 'run-1')
+      expect.soft(state.getSubagentGatewayTurnOptions(sessionId, 'child-1')).toEqual(updated)
+      state.disposeSubagentGatewayTurnOptions(sessionId, 'child-1', 'run-1')
+      expect(state.getSubagentGatewayTurnOptions(sessionId, 'child-1')).toEqual(updated)
+      state.disposeSubagentGatewayTurnOptions(sessionId, 'child-1', 'run-2')
+      expect(state.getSubagentGatewayTurnOptions(sessionId, 'child-1')).toBeUndefined()
+      expect(state.getSubagentGatewayTurnOptions(sessionId, 'child-2')).toEqual(updated)
+      state.disposeToolPolicySnapshot(sessionId)
+      expect(state.getSubagentGatewayTurnOptions(sessionId, 'child-2')).toBeUndefined()
+    } finally {
+      MockApplicationUtils.resetServices()
+    }
+  })
 
   it('streams a Chat Write argument to an Anthropic SDK caller while the upstream is paused', async () => {
     addModel('streamed-write', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)

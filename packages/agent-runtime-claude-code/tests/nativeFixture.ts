@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { createServer, type ServerResponse } from 'node:http'
+import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -32,6 +32,17 @@ export function confirmed<T>(result: OperationResult<T>): T {
 
 export const inputId = () => runtimeId<'input'>(randomUUID())
 export type ReplyBlock = { type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: object }
+type ModelRequest = {
+  body: {
+    messages: SDKUserMessage['message'][]
+    model: string
+    max_tokens: number
+    stream?: boolean
+    output_config?: { effort?: string }
+    thinking?: unknown
+  }
+  headers: IncomingHttpHeaders
+}
 
 function modelReply(res: ServerResponse, id: string, model: string) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'close' })
@@ -85,12 +96,14 @@ export async function fixture(overrides: Partial<ClaudeSessionOptions> = {}) {
   const configDir = path.join(directory, 'config')
   await mkdir(cwd)
   await mkdir(configDir)
-  const pending: { reply: ReturnType<typeof modelReply>; body: { messages: SDKUserMessage['message'][] } }[] = []
+  const pending: (ModelRequest & { reply: ReturnType<typeof modelReply> })[] = []
+  const requests: ModelRequest[] = []
   const responses = new Set<ServerResponse>()
   const errors: unknown[] = []
   const children: ChildProcess[] = []
   let count = 0
   let refusal: { status: number; body: object } | undefined
+  let probeRefusal: typeof refusal
   const server = createServer((req, res) => {
     if (req.method !== 'POST' || req.url?.split('?')[0] !== '/v1/messages') {
       res.writeHead(404).end('{}')
@@ -101,13 +114,30 @@ export async function fixture(overrides: Partial<ClaudeSessionOptions> = {}) {
     void (async () => {
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(Buffer.from(chunk))
-      const body = JSON.parse(Buffer.concat(chunks).toString())
+      const body: ModelRequest['body'] = JSON.parse(Buffer.concat(chunks).toString())
+      const capture = { body, headers: req.headers }
+      requests.push(capture)
       count++
-      if (refusal) {
-        res.writeHead(refusal.status, { 'Content-Type': 'application/json', 'x-should-retry': 'false' })
-        res.end(JSON.stringify(refusal.body))
+      const probe = body.max_tokens === 1 && !body.stream
+      const rejection = refusal ?? (probe ? probeRefusal : undefined)
+      if (rejection) {
+        res.writeHead(rejection.status, { 'Content-Type': 'application/json', 'x-should-retry': 'false' })
+        res.end(JSON.stringify(rejection.body))
+      } else if (probe) {
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(
+          JSON.stringify({
+            id: `msg_runtime_${count}`,
+            type: 'message',
+            role: 'assistant',
+            model: body.model,
+            content: [{ type: 'text', text: 'OK' }],
+            stop_reason: 'end_turn',
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 1 }
+          })
+        )
       } else {
-        pending.push({ body, reply: modelReply(res, `msg_runtime_${count}`, body.model) })
+        pending.push({ ...capture, reply: modelReply(res, `msg_runtime_${count}`, body.model) })
       }
     })().catch((error) => {
       errors.push(error)
@@ -167,12 +197,16 @@ export async function fixture(overrides: Partial<ClaudeSessionOptions> = {}) {
     options,
     errors,
     children,
+    requests,
     get requestCount() {
       return count
     },
     runtime,
     refuseRequests(status: number, body: object) {
       refusal = { status, body }
+    },
+    refuseModelProbe(status: number, body: object) {
+      probeRefusal = { status, body }
     },
     async request() {
       await expect.poll(() => pending.length, { timeout: 15000 }).toBeGreaterThan(0)

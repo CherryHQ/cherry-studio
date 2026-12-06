@@ -129,6 +129,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   private providerSessionId?: string
   private readonly turnUsage = new PiTurnUsage()
   private reconcileChain: Promise<unknown> = Promise.resolve()
+  private liveReconfigureDirty = false
   private readonly steers = new Set<string>()
   private readonly followupPromotions = new Map<string, { replyId?: string }>()
   /** Inputs submitted while native work ran; their placement is announced even with an outcome. */
@@ -163,7 +164,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   constructor(
-    private readonly input: AgentRuntimeConnectInput,
+    private input: AgentRuntimeConnectInput,
     access: NonNullable<PiDurableRuntimeConnection['access']>
   ) {
     this.access = access
@@ -1087,23 +1088,50 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   reconcile(input: Parameters<AgentRuntimeConnection['reconcile']>[0]): Promise<AgentRuntimeReconcileResult> {
     const work = this.reconcileChain.then(async (): Promise<AgentRuntimeReconcileResult> => {
+      if (this.closing || !this.access || !this.handle || !this.desktop) return 'rebuild'
       try {
         const nextInput = { ...this.input, ...input, permissionModeOverride: input.permissionModeOverride }
-        const next = await this.desktop!.reconcile(nextInput, this.active)
-        if (next.permissionChanged) await this.handle!.durable.permissionModeChanged()
+        const next = await this.desktop.reconcile(nextInput, this.active)
+        if (next.permissionChanged) await this.handle.durable.permissionModeChanged()
+        const baseline = this.desktop.snapshot
         if (
           this.failure ||
-          next.signature !== this.desktop!.snapshot.signature ||
-          input.reasoningEffort !== this.input.reasoningEffort ||
-          input.serviceTier !== this.input.serviceTier ||
-          Boolean(input.fastMode) !== Boolean(this.input.fastMode)
+          this.liveReconfigureDirty ||
+          next.rebuildSignature !== baseline.rebuildSignature ||
+          (nextInput.modelId === this.input.modelId && next.modelFactsSignature !== baseline.modelFactsSignature)
         )
           return 'rebuild'
+        if (
+          nextInput.modelId !== this.input.modelId ||
+          nextInput.reasoningEffort !== this.input.reasoningEffort ||
+          nextInput.serviceTier !== this.input.serviceTier ||
+          Boolean(nextInput.fastMode) !== Boolean(this.input.fastMode)
+        ) {
+          if (this.closing || !this.access || !this.handle) return 'rebuild'
+          const { owner, root } = this.access
+          const outcome = await owner.reconfigure(nextInput, root, this.handle, next)
+          if (outcome.status === 'rebuild') return 'rebuild'
+          this.access.root = outcome.root
+          this.desktop = outcome.root.desktop
+          this.input = outcome.root.input
+          try {
+            await saveDurableRequest(this.runtime!, this.handle.thread.id, this.input)
+            await owner.reclaimRetired(outcome.root)
+          } catch (error) {
+            this.liveReconfigureDirty = true
+            logger.warn('Failed to finish committed Durable root reconfiguration', {
+              contextId: root.context.id,
+              error
+            })
+            return 'rebuild'
+          }
+          return 'patched'
+        }
         if (
           nextInput.permissionModeOverride !== this.input.permissionModeOverride ||
           nextInput.headless !== this.input.headless
         ) {
-          await saveDurableRequest(this.runtime!, this.handle!.thread.id, nextInput)
+          await saveDurableRequest(this.runtime!, this.handle.thread.id, nextInput)
           this.input.permissionModeOverride = nextInput.permissionModeOverride
           this.input.headless = nextInput.headless
         }
@@ -1153,6 +1181,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       return
     }
     await this.access.release(async () => {
+      await this.reconcileChain
       toolApprovalRegistry.abort(this.input.sessionId, 'durable-access-closed', this.access!.root.context.id)
       await this.observation?.drain()
       for (const [key, entry] of this.children) {

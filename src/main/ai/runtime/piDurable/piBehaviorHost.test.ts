@@ -1,6 +1,7 @@
 import { setupTestDatabase } from '@test-helpers/db'
-import { createTestBinding, scriptedModel } from '@test-helpers/piTestSupport'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { assistantReply, createTestBinding, scriptedModel } from '@test-helpers/piTestSupport'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { callKeyOf } from '@cherrystudio/agent-behavior'
 import { runtimeId } from '@cherrystudio/agent-runtime'
@@ -11,7 +12,7 @@ import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 
 import type { AgentRuntimeEvent } from '../types'
-import { createPiBehaviorHost, createPiInteractionPorts } from './piBehaviorHost'
+import { createPiBehaviorHost, createPiInteractionPorts, type PiChildModelRecord } from './piBehaviorHost'
 
 const root = runtimeId<'thread'>('root')
 const child = { backendId: runtimeId<'backend'>('pi'), id: runtimeId<'thread'>('restored-child') }
@@ -92,12 +93,14 @@ describe('Pi behavior host model lookup', () => {
       .run()
   })
 
-  async function createHost() {
+  async function createHost(childModels?: Map<typeof root, PiChildModelRecord>, effort: 'low' | 'high' = 'low') {
     const rootModel = modelService.list({ enabled: true }).find((model) => model.id === 'anthropic::sonnet')!
-    const binding = await createTestBinding({ stream: scriptedModel([]).model })
+    const binding = await createTestBinding({
+      stream: scriptedModel([assistantReply(JSON.stringify({ verdict: 'met', reason: effort }))]).model
+    })
     return createPiBehaviorHost({
-      input: { sessionId: 'session', agentId: 'agent', modelId: rootModel.id },
-      root: () => root,
+      input: { sessionId: 'session', agentId: 'agent', modelId: rootModel.id, reasoningEffort: effort },
+      childModels,
       model: rootModel,
       binding,
       rootModelKey: anthropicKey,
@@ -129,6 +132,37 @@ describe('Pi behavior host model lookup', () => {
     const { host } = await createHost()
     const candidates = await host.models.find('OpenRouter Claude Sonnet 4.5', root)
     expect(candidates).toEqual([{ key: openRouterKey, provider: 'router', model: 'sonnet', exact: true }])
+  })
+
+  it('keeps each child binding visible across host generations sharing a model key', async () => {
+    MockApplicationUtils.setService('ApiGatewayService', {
+      captureAgentSessionUsage: () => ({ headers: {}, release: () => {} })
+    })
+    onTestFinished(() => MockApplicationUtils.resetServices())
+    const childModels = new Map<typeof root, PiChildModelRecord>()
+    const low = await createHost(childModels, 'low')
+    const high = await createHost(childModels, 'high')
+    const newer = { ...child, id: runtimeId<'thread'>('new-child') }
+    const oldBinding = await low.configureChild({ thread: child, modelKey: anthropicKey })
+    const newBinding = await high.configureChild({ thread: newer, modelKey: anthropicKey })
+    expect(newBinding).not.toBe(oldBinding)
+    expect(childModels.get(child.id)).toMatchObject({ modelKey: anthropicKey, binding: oldBinding })
+    expect(childModels.get(newer.id)).toMatchObject({ modelKey: anthropicKey, binding: newBinding })
+    expect(await high.host.models.current(child.id)).toEqual({
+      parentModelKey: anthropicKey,
+      defaultChildModelKey: anthropicKey,
+      supportsTools: true
+    })
+    const signal = new AbortController().signal
+    const verification = { objective: 'goal', claim: { evidence: 'done' }, context: [] }
+    await expect(high.host.verifier.verify({ ...verification, thread: child.id }, signal)).resolves.toEqual({
+      verdict: 'met',
+      reason: 'low'
+    })
+    await expect(high.host.verifier.verify({ ...verification, thread: newer.id }, signal)).resolves.toEqual({
+      verdict: 'met',
+      reason: 'high'
+    })
   })
 
   it('leaves duplicate bare names ambiguous for the decision owner', async () => {

@@ -1531,8 +1531,9 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!connection) return
 
     let verdict: AgentRuntimeReconcileResult
+    let target: AgentSessionConnectionTarget
     try {
-      const target = this.connectionTarget(entry, agent)
+      target = this.connectionTarget(entry, agent)
       verdict = await connection.reconcile(target)
       if (
         (verdict === 'current' || verdict === 'patched') &&
@@ -1554,6 +1555,11 @@ export class AgentSessionRuntimeService extends BaseService {
     switch (verdict) {
       case 'current':
       case 'patched':
+        if (
+          (entry.contextUsageModel !== target.modelId || entry.usageCapture !== connection.usageCapture) &&
+          this.connectionTargetEquals(entry, target)
+        )
+          this.syncConnectionModelState(entry, connection, target)
         return
       case 'rebuild': {
         // Safe live patches are already applied. Rebuild eagerly only when nothing is streaming —
@@ -2724,6 +2730,7 @@ export class AgentSessionRuntimeService extends BaseService {
           case 'current':
           case 'patched':
             if (!this.connectionTargetEquals(entry, target)) continue
+            this.syncConnectionModelState(entry, connection, target)
             return true
           case 'rebuild': {
             // Background work may keep the old connection alive, but it cannot make a spawn-frozen
@@ -2896,6 +2903,18 @@ export class AgentSessionRuntimeService extends BaseService {
         if (run && this.isTurnLive(entry, run) && this.isCurrentGeneration(entry, attemptId))
           this.attachRunInputs(entry, run, this.pendingInputValues(entry, inputIds))
       }
+    }
+  }
+
+  private syncConnectionModelState(
+    entry: AgentSessionRuntimeEntry,
+    connection: AgentRuntimeConnection,
+    target: AgentSessionConnectionTarget
+  ) {
+    entry.usageCapture = connection.usageCapture
+    if (entry.contextUsageModel !== target.modelId) {
+      entry.contextUsageModel = target.modelId
+      this.invalidateContextUsage(entry)
     }
   }
 

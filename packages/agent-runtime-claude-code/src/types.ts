@@ -139,6 +139,8 @@ export interface ClaudeThreadHandle extends ThreadHandle {
     supportedCommands(refresh?: boolean): Promise<OperationResult<RuntimeCommand[]>>
     executeCommand?(command: RuntimeCommandInvocation): Promise<SubmitResult>
     supportedModels(): Promise<OperationResult<Awaited<ReturnType<Query['supportedModels']>>>>
+    setModel(model?: string, contextWindow?: ClaudeCodeRuntimeOptions['contextWindow']): Promise<OperationResult<void>>
+    applyFlagSettings(settings: Parameters<Query['applyFlagSettings']>[0]): Promise<OperationResult<void>>
     setEffort(effort: NonNullable<Options['effort']> | null): Promise<OperationResult<void>>
     setPermissionMode(mode: Parameters<Query['setPermissionMode']>[0]): Promise<OperationResult<void>>
     readonly input?: ThreadInput<ClaudeInput>
