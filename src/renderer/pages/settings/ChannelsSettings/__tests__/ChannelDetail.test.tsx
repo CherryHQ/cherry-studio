@@ -415,6 +415,46 @@ describe('ChannelDetail', () => {
     })
   })
 
+  it('defaults Feishu reply-in-thread to off for legacy configs and persists toggles', async () => {
+    const user = userEvent.setup()
+    const config = {
+      app_id: 'app-id',
+      app_secret: 'app-secret',
+      encrypt_key: 'encrypt-key',
+      verification_token: 'verification-token',
+      domain: 'feishu',
+      allowed_chat_ids: ['chat-1']
+    }
+    channelMocks.channels = [{ ...channelMocks.channels[0], type: 'feishu', config }]
+    channelMocks.updateChannel.mockImplementationOnce(async (_id, patch) => ({
+      ...channelMocks.channels[0],
+      config: { ...config, ...patch.configPatch }
+    }))
+    const { rerender } = render(<ChannelDetail channelDef={feishuChannelDef} />)
+    await user.click(await screen.findByRole('button', { name: 'common.edit' }))
+
+    const threadSwitch = await screen.findByRole('switch', { name: 'agent.channels.feishu.replyInThreadLabel' })
+    expect(threadSwitch).toHaveAttribute('aria-checked', 'false')
+    await user.click(threadSwitch)
+    await waitFor(() => {
+      expect(channelMocks.updateChannel).toHaveBeenLastCalledWith('channel-1', {
+        configPatch: { reply_in_thread: true }
+      })
+    })
+
+    const savedChannel = await channelMocks.updateChannel.mock.results.at(-1)!.value
+    channelMocks.channels = [savedChannel]
+    rerender(<ChannelDetail channelDef={feishuChannelDef} />)
+    const reloadedSwitch = screen.getByRole('switch', { name: 'agent.channels.feishu.replyInThreadLabel' })
+    expect(reloadedSwitch).toHaveAttribute('aria-checked', 'true')
+    await user.click(reloadedSwitch)
+    await waitFor(() => {
+      expect(channelMocks.updateChannel).toHaveBeenLastCalledWith('channel-1', {
+        configPatch: { reply_in_thread: false }
+      })
+    })
+  })
+
   it('does not overwrite a credential edit that is still saving when the mention switch is toggled', async () => {
     const user = userEvent.setup()
     const config = { app_id: 'app-id', app_secret: 'old-secret', allowed_chat_ids: [] }

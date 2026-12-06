@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "等待扫描二维码...",
   "agent.channels.feishu.qrScanHint": "打开手机飞书，扫描二维码以创建机器人应用。",
   "agent.channels.feishu.qrTitle": "飞书扫码注册",
+  "agent.channels.feishu.replyInThreadHint": "开启后，群聊消息的回复会以话题形式发在触发消息下方，而不是直接发送到群聊主消息流中；话题内的后续追问也会继续在同一话题中回复。",
+  "agent.channels.feishu.replyInThreadLabel": "群聊中以话题回复",
   "agent.channels.feishu.setup": "接入方式",
   "agent.channels.feishu.setupManual": "手动填写",
   "agent.channels.feishu.setupQr": "扫码注册",

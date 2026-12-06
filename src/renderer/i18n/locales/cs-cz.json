@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "Čekání na naskenování QR kódu...",
   "agent.channels.feishu.qrScanHint": "Otevřete Feishu v telefonu a naskenujte QR kód pro vytvoření aplikace bota.",
   "agent.channels.feishu.qrTitle": "Registrace Feishu přes QR kód",
+  "agent.channels.feishu.replyInThreadHint": "Po zapnutí se odpovědi na skupinové zprávy zobrazí ve vlákně pod původní zprávou místo v hlavním chatu. Navazující dotazy zůstanou ve stejném vlákně.",
+  "agent.channels.feishu.replyInThreadLabel": "Odpovídat ve skupinách ve vlákně",
   "agent.channels.feishu.setup": "Způsob nastavení",
   "agent.channels.feishu.setupManual": "Zadat ručně",
   "agent.channels.feishu.setupQr": "Registrovat naskenováním",

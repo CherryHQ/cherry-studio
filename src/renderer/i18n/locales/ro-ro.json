@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "Se așteaptă scanarea codului QR...",
   "agent.channels.feishu.qrScanHint": "Deschide Feishu pe telefonul tău și scanează codul QR pentru a crea o aplicație bot.",
   "agent.channels.feishu.qrTitle": "Înregistrare prin cod QR Feishu",
+  "agent.channels.feishu.replyInThreadHint": "Când este activat, răspunsurile la mesajele de grup sunt publicate într-un fir sub mesajul inițial, nu în chatul principal. Întrebările ulterioare rămân în același fir.",
+  "agent.channels.feishu.replyInThreadLabel": "Răspunde în fir de discuție în grupuri",
   "agent.channels.feishu.setup": "Metodă de configurare",
   "agent.channels.feishu.setupManual": "Introducere manuală",
   "agent.channels.feishu.setupQr": "Înregistrare prin scanare",

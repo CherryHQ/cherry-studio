@@ -122,7 +122,10 @@ describe('FeishuAdapter', () => {
         verification_token: (overrides.verification_token as string) ?? '',
         allowed_chat_ids: (overrides.allowed_chat_ids as string[]) ?? ['oc_123'],
         domain: (overrides.domain as 'feishu' | 'lark') ?? 'feishu',
-        ...(Object.hasOwn(overrides, 'mention_only') ? { mention_only: overrides.mention_only as boolean } : {})
+        ...(Object.hasOwn(overrides, 'mention_only') ? { mention_only: overrides.mention_only as boolean } : {}),
+        ...(Object.hasOwn(overrides, 'reply_in_thread')
+          ? { reply_in_thread: overrides.reply_in_thread as boolean }
+          : {})
       }
     })
   }
@@ -496,6 +499,191 @@ describe('FeishuAdapter', () => {
     expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ chatId: 'oc_123' }))
     expect(onMessage.mock.calls[0][0]).not.toHaveProperty('conversationId')
     expect(onMessage.mock.calls[0][0]).not.toHaveProperty('replyInThread')
+  })
+
+  it.each([undefined, false])(
+    'keeps top-level group replies in the main chat stream when reply_in_thread is %s',
+    async (replyInThreadConfig) => {
+      const adapter = createAdapter(replyInThreadConfig === undefined ? {} : { reply_in_thread: replyInThreadConfig })
+      const onMessage = vi.fn()
+      adapter.on('message', onMessage)
+      await adapter.connect()
+
+      await channelHandlers.message(incomingMessage({ chatType: 'group', messageId: 'om_top_1', mentionedBot: true }))
+      await adapter.onTextUpdate('oc_123', 'partial', { replyToMessageId: 'om_top_1' })
+      await adapter.onStreamComplete('oc_123', 'final', { replyToMessageId: 'om_top_1' })
+      await adapter.sendMessage('oc_123', 'plain reply', { replyToMessageId: 'om_top_1' })
+
+      expect(onMessage).toHaveBeenCalledOnce()
+      expect(onMessage.mock.calls[0][0]).not.toHaveProperty('conversationId')
+      expect(onMessage.mock.calls[0][0]).not.toHaveProperty('replyInThread')
+      expect(mockStream).toHaveBeenCalledWith('oc_123', expect.any(Object), { replyTo: 'om_top_1' })
+      expect(mockSend).toHaveBeenCalledWith('oc_123', { markdown: 'plain reply' }, { replyTo: 'om_top_1' })
+    }
+  )
+
+  it('creates a thread for top-level group messages and routes in-thread follow-ups to the same thread when reply_in_thread is true', async () => {
+    const adapter = createAdapter({ reply_in_thread: true })
+    const onMessage = vi.fn()
+    adapter.on('message', onMessage)
+    await adapter.connect()
+
+    // Turn 1: top-level group @mention (no threadId/rootId yet)
+    await channelHandlers.message(incomingMessage({ chatType: 'group', messageId: 'om_1', mentionedBot: true }))
+    await adapter.onTextUpdate('oc_123', 'partial', { replyToMessageId: 'om_1', replyInThread: true })
+    await adapter.onStreamComplete('oc_123', 'final', { replyToMessageId: 'om_1', replyInThread: true })
+
+    // Turn 2 & 3: follow-ups inside the Feishu thread created from om_1
+    await channelHandlers.message(
+      incomingMessage({
+        chatType: 'group',
+        messageId: 'om_2',
+        threadId: 'omt_100',
+        rootId: 'om_1',
+        mentionedBot: true
+      })
+    )
+    await adapter.sendMessage('oc_123', 'follow-up reply', { replyToMessageId: 'om_2', replyInThread: true })
+    await channelHandlers.message(
+      incomingMessage({
+        chatType: 'group',
+        messageId: 'om_3',
+        threadId: 'omt_100',
+        rootId: 'om_1',
+        mentionedBot: true
+      })
+    )
+
+    // Unrelated top-level group message starts its own separate thread
+    await channelHandlers.message(incomingMessage({ chatType: 'group', messageId: 'om_99', mentionedBot: true }))
+
+    expect(onMessage).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        chatId: 'oc_123',
+        messageId: 'om_1',
+        conversationId: 'thread:om_1',
+        replyInThread: true
+      })
+    )
+    expect(onMessage).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        chatId: 'oc_123',
+        messageId: 'om_2',
+        conversationId: 'thread:om_1',
+        replyInThread: true
+      })
+    )
+    expect(onMessage).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        chatId: 'oc_123',
+        messageId: 'om_3',
+        conversationId: 'thread:om_1',
+        replyInThread: true
+      })
+    )
+    expect(onMessage).toHaveBeenNthCalledWith(
+      4,
+      expect.objectContaining({
+        chatId: 'oc_123',
+        messageId: 'om_99',
+        conversationId: 'thread:om_99',
+        replyInThread: true
+      })
+    )
+    expect(mockStream).toHaveBeenCalledWith('oc_123', expect.any(Object), {
+      replyTo: 'om_1',
+      replyInThread: true
+    })
+    expect(mockSend).toHaveBeenCalledWith(
+      'oc_123',
+      { markdown: 'follow-up reply' },
+      { replyTo: 'om_2', replyInThread: true }
+    )
+  })
+
+  it('keeps topic group starter and replies in the same conversation when reply_in_thread is true', async () => {
+    const adapter = createAdapter({ reply_in_thread: true })
+    const onMessage = vi.fn()
+    adapter.on('message', onMessage)
+    await adapter.connect()
+
+    await channelHandlers.message(
+      incomingMessage({ chatType: 'group', messageId: 'om_t1', threadId: 'omt_t1', mentionedBot: true })
+    )
+    await channelHandlers.message(
+      incomingMessage({
+        chatType: 'group',
+        messageId: 'om_t2',
+        threadId: 'omt_t1',
+        rootId: 'om_t1',
+        mentionedBot: true
+      })
+    )
+
+    expect(onMessage).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ messageId: 'om_t1', conversationId: 'thread:om_t1', replyInThread: true })
+    )
+    expect(onMessage).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ messageId: 'om_t2', conversationId: 'thread:om_t1', replyInThread: true })
+    )
+  })
+
+  it('does not apply reply_in_thread to direct messages (p2p)', async () => {
+    const adapter = createAdapter({ reply_in_thread: true })
+    const onMessage = vi.fn()
+    adapter.on('message', onMessage)
+    await adapter.connect()
+
+    await channelHandlers.message(incomingMessage({ chatType: 'p2p', messageId: 'om_dm_1' }))
+
+    expect(onMessage).toHaveBeenCalledOnce()
+    expect(onMessage.mock.calls[0][0]).not.toHaveProperty('conversationId')
+    expect(onMessage.mock.calls[0][0]).not.toHaveProperty('replyInThread')
+  })
+
+  it('scopes group slash commands and in-thread follow-up commands to the thread when reply_in_thread is true', async () => {
+    const adapter = createAdapter({ reply_in_thread: true })
+    const onCommand = vi.fn()
+    adapter.on('command', onCommand)
+    await adapter.connect()
+
+    await channelHandlers.message(
+      incomingMessage({ chatType: 'group', messageId: 'om_cmd_1', content: '/new', mentionedBot: true })
+    )
+    await channelHandlers.message(
+      incomingMessage({
+        chatType: 'group',
+        messageId: 'om_cmd_2',
+        threadId: 'omt_cmd',
+        rootId: 'om_cmd_1',
+        content: '/help',
+        mentionedBot: true
+      })
+    )
+
+    expect(onCommand).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        command: 'new',
+        messageId: 'om_cmd_1',
+        conversationId: 'thread:om_cmd_1',
+        replyInThread: true
+      })
+    )
+    expect(onCommand).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        command: 'help',
+        messageId: 'om_cmd_2',
+        conversationId: 'thread:om_cmd_1',
+        replyInThread: true
+      })
+    )
   })
 
   it('preserves partial output when finalizing a failed stream', async () => {

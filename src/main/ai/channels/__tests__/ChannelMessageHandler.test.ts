@@ -1085,6 +1085,59 @@ describe('ChannelMessageHandler', () => {
     })
   })
 
+  it('reuses the same session across a thread created from a group message and its in-thread follow-up while isolating other threads', async () => {
+    const adapter = createMockAdapter({ channelType: 'feishu' })
+
+    simulateStream([{ type: 'text-delta', delta: 'initial thread reply' }])
+    await handleIncomingAndFlush(adapter, {
+      chatId: 'group-1',
+      conversationId: 'thread:om_1',
+      userId: 'user-1',
+      userName: 'User',
+      messageId: 'om_1',
+      replyInThread: true,
+      text: 'start thread'
+    })
+
+    simulateStream([{ type: 'text-delta', delta: 'follow-up reply' }])
+    await handleIncomingAndFlush(adapter, {
+      chatId: 'group-1',
+      conversationId: 'thread:om_1',
+      userId: 'user-2',
+      userName: 'User Two',
+      messageId: 'om_2',
+      replyInThread: true,
+      text: 'follow up'
+    })
+
+    simulateStream([{ type: 'text-delta', delta: 'unrelated thread reply' }])
+    await handleIncomingAndFlush(adapter, {
+      chatId: 'group-1',
+      conversationId: 'thread:om_99',
+      userId: 'user-1',
+      userName: 'User',
+      messageId: 'om_99',
+      replyInThread: true,
+      text: 'new topic'
+    })
+
+    const sessionIds = mockStartAgentSessionRun.mock.calls.map(([input]) => input.sessionId)
+    expect(sessionIds[0]).toBe(sessionIds[1])
+    expect(sessionIds[2]).not.toBe(sessionIds[0])
+    expect(adapter.sendMessage).toHaveBeenNthCalledWith(1, 'group-1', 'initial thread reply', {
+      replyToMessageId: 'om_1',
+      replyInThread: true
+    })
+    expect(adapter.sendMessage).toHaveBeenNthCalledWith(2, 'group-1', 'follow-up reply', {
+      replyToMessageId: 'om_2',
+      replyInThread: true
+    })
+    expect(adapter.sendMessage).toHaveBeenNthCalledWith(3, 'group-1', 'unrelated thread reply', {
+      replyToMessageId: 'om_99',
+      replyInThread: true
+    })
+  })
+
   // channels-core-3: discarding a pending (un-flushed) batch must settle its callers'
   // handleIncoming promises instead of leaving them hanging forever, so .catch fires.
   it('clearSessionTracker rejects pending-batch handleIncoming promises', async () => {
