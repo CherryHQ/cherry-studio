@@ -133,7 +133,11 @@ export class RemoteAccessService extends BaseService {
     this.registerDisposable(preferences.subscribeChange('feature.remote_access.relay_mode', () => this.refreshRelay()))
     this.refreshRelay()
     remoteCommandService.interruptPending()
-    this.registerDisposable(agentSessionService.onSessionUpdated(({ sessionId }) => this.hub.publishSession(sessionId)))
+    this.registerDisposable(
+      agentSessionService.onSessionUpdated(({ sessionId, messagesChanged }) =>
+        this.hub.publishSession(sessionId, messagesChanged)
+      )
+    )
     powerMonitor.on('resume', this.refreshAdvertisement)
     this.registerDisposable(() => powerMonitor.removeListener('resume', this.refreshAdvertisement))
     this.registerDisposable(() => {

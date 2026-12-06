@@ -49,7 +49,7 @@ export class RemoteConnection {
   ) {
     this.subscriptions = new AgentSubscriptions(
       hub,
-      (notification) => this.send(notification),
+      (notification) => this.send(notification, true),
       () => this.hasFreshToken()
     )
     // The reply is queued on the write chain in a microtask; setImmediate runs after it, keeping events behind the response.
@@ -242,12 +242,12 @@ export class RemoteConnection {
   isAuthenticated(): boolean {
     return this.authentication !== undefined
   }
-  hasFreshToken(): boolean {
-    return !this.authentication || this.authentication.expiresAt > Date.now()
+  private hasFreshToken(): boolean {
+    return Boolean(this.authentication && this.authentication.expiresAt > Date.now())
   }
-  send(value: unknown): Promise<void> {
+  send(value: unknown, requireFreshToken = false): Promise<void> {
     const write = this.writes.then(() => {
-      this.checkAuthorization(true)
+      this.checkAuthorization(!requireFreshToken)
       return this.channel.write(value)
     })
     // Keep the chain resolved: a rejected link would make every later send skip

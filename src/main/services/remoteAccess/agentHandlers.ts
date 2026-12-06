@@ -15,7 +15,7 @@ import {
   encodeAgentCommand
 } from '@cherrystudio/remote-protocol/agent'
 import { RemoteRpcError, type RemoteRpcServer } from '@cherrystudio/remote-transport'
-import { AgentSessionDeliveryRoutingError } from '@data/services/AgentSessionMessageService'
+import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { remoteCommandService, type RemoteCommandOutcome } from '@data/services/RemoteCommandService'
 import { loggerService } from '@logger'
@@ -36,6 +36,7 @@ import {
   listPersistedInteractions,
   listSessions,
   listWorkspaces,
+  readManagedFileContent,
   readPersistedContent,
   readPersistedFileContent,
   sha256,
@@ -219,8 +220,21 @@ export function registerAgentMethods(
   )
   on('agent.content.read', async ({ sessionId, contentId, revision, offset, maxBytes }) => {
     getSession(sessionId)
+    const journal = hub.journal(sessionId)
+    const liveFile = journal.liveFile(contentId, revision)
+    if (liveFile) {
+      const file = await readManagedFileContent(liveFile.fileEntryId, liveFile.remoteAttachment, {
+        sessionId,
+        contentId,
+        revision,
+        offset,
+        maxBytes
+      })
+      access.requireAgent()
+      return file
+    }
     const bytes =
-      hub.journal(sessionId).readPin(contentId, revision) ??
+      journal.readPin(contentId, revision) ??
       subscriptions.readContent(sessionId, contentId, revision) ??
       readPersistedContent(sessionId, contentId, revision)
     const file = !bytes?.length
@@ -343,22 +357,29 @@ export function registerAgentMethods(
               response
             )
           : resolveLegacyInteractionResponse(interaction.kind, rawInput, response)
-      const settled = application
-        .get('AgentSessionRuntimeService')
-        .respondToolApproval(params.interactionId, decision, anchorId, buildAgentSessionTopicId(params.sessionId))
+      const runtime = application.get('AgentSessionRuntimeService')
+      const settled =
+        interaction.kind === 'question' && decision.approved
+          ? runtime.respondToolApproval(params.interactionId, decision, anchorId)
+          : runtime.respondToolApproval(
+              params.interactionId,
+              decision,
+              anchorId,
+              buildAgentSessionTopicId(params.sessionId)
+            )
+      if (!settled.ok && interaction.kind === 'question' && decision.approved) {
+        const message = 'The session stopped before receiving your answer'
+        agentSessionMessageService.retireAbandonedApproval(params.sessionId, params.interactionId, message)
+        return {
+          status: 'rejected',
+          error: { reason: 'NOT_FOUND', message }
+        }
+      }
       if (!settled.ok && settled.reason !== 'undelivered') {
         return { status: 'rejected', error: { reason: 'NOT_FOUND', message: 'Interaction is no longer pending' } }
       }
-      if (!settled.ok && settled.reason === 'undelivered' && interaction.kind === 'question' && decision.approved) {
-        if (!journal.liveInteraction(params.interactionId)) journal.publishSession()
-        return {
-          status: 'rejected',
-          error: { reason: 'NOT_FOUND', message: 'The session stopped before receiving your answer' }
-        }
-      }
       const appliedApproval = decision.approved && (!settled.ok || settled.approved !== false)
       journal.markInteraction(params.interactionId, appliedApproval ? 'approved' : 'denied')
-      if (!journal.liveInteraction(params.interactionId)) journal.publishSession()
       return {
         status: 'applied',
         executionId: interaction.executionId,

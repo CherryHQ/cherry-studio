@@ -1412,8 +1412,13 @@ export class AiStreamManager extends BaseService {
         exec.finalMessage = withResolvedApprovals(exec.finalMessage, exec)
         this.projections.get(topicId)?.accumulate(exec.modelId, exec.attemptId, exec.finalMessage)
       }
-      for (const listener of stream.listeners.values()) {
-        if (listener.isAlive()) listener.onApprovalResolved?.(approvalId, toolCallId, approved)
+      for (const [id, listener] of stream.listeners) {
+        if (!listener.isAlive()) continue
+        try {
+          listener.onApprovalResolved?.(approvalId, toolCallId, approved)
+        } catch (err) {
+          logger.warn('Listener threw', { topicId, listenerId: id, event: 'onApprovalResolved', err })
+        }
       }
       if (pendingApprovals.size === 0) pendingApprovalFlipped = true
     }

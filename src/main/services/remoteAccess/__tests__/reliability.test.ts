@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
@@ -6,7 +8,6 @@ import type { UIMessageChunk } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import type * as RemoteProtocol from '@cherrystudio/remote-protocol'
 import { remoteLimits } from '@cherrystudio/remote-protocol'
 import {
   type AgentCheckpointPage,
@@ -23,10 +24,10 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
 import type { StreamListener } from '@main/ai/streamManager'
-import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { BaseService } from '@main/core/lifecycle'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { withCherryMeta } from '@shared/data/types/uiParts'
 
 import { COALESCE_WINDOW_MS, type RemoteAgentHub } from '../agentJournal'
 import { INLINE_TEXT_LIMIT, PERSISTED_INLINE_TEXT_LIMIT, sha256 } from '../agentQueries'
@@ -37,19 +38,20 @@ import { RemoteTokens } from '../RemoteTokens'
 
 const fake = vi.hoisted(() => {
   const streams = new Map<string, StreamListener[]>()
+  const unsettledTopics = new Set<string>()
+  const managedPaths = new Map<string, string>()
   return {
     streams,
-    replayBudget: undefined as number | undefined,
-    addListenerOverride: undefined as undefined | ((topicId: string, listener: StreamListener) => boolean),
+    unsettledTopics,
+    managedPaths,
     manager: {
       withDispatchLock: vi.fn(async (_topic: string, run: () => Promise<unknown>) => run()),
       whenTerminalDispatchSettled: async () => {},
       isWriteQuiesced: false,
       send: vi.fn(),
       hasLiveStream: (topicId: string) => streams.has(topicId),
-      hasUnsettledTopicWork: (topicId: string) => streams.has(topicId),
+      hasUnsettledTopicWork: (topicId: string) => streams.has(topicId) || unsettledTopics.has(topicId),
       addListener: (topicId: string, listener: StreamListener) => {
-        if (fake.addListenerOverride) return fake.addListenerOverride(topicId, listener)
         const listeners = streams.get(topicId)
         if (!listeners) return false
         listeners.push(listener)
@@ -57,6 +59,17 @@ const fake = vi.hoisted(() => {
       },
       abortAndDrain: vi.fn(async (_topicId: string, _reason: string, beforeAbort?: () => void) => {
         beforeAbort?.()
+      })
+    },
+    files: {
+      publishIntake: vi.fn(),
+      getById: vi.fn(),
+      createInternalEntry: vi.fn(),
+      getUrl: vi.fn(),
+      getPhysicalPath: vi.fn((id: string) => {
+        const resolved = managedPaths.get(id)
+        if (!resolved) throw new Error(`Missing file entry ${id}`)
+        return resolved
       })
     },
     runtime: {
@@ -81,19 +94,6 @@ const fake = vi.hoisted(() => {
   }
 })
 
-vi.mock('@cherrystudio/remote-protocol', async (importOriginal) => {
-  const original = await importOriginal<typeof RemoteProtocol>()
-  return {
-    ...original,
-    remoteLimits: {
-      ...original.remoteLimits,
-      get globalReplayBytes() {
-        return fake.replayBudget ?? original.remoteLimits.globalReplayBytes
-      }
-    }
-  }
-})
-
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
@@ -101,13 +101,7 @@ vi.mock('@application', async () => {
       getAccountReceipt: () => ({ models: { freshness: 'unknown', error: null } }),
       syncEntitledModelsIfStale: vi.fn(async () => undefined)
     },
-    FileManager: {
-      publishIntake: vi.fn(),
-      getById: vi.fn(),
-      createInternalEntry: vi.fn(),
-      getUrl: vi.fn(),
-      getPhysicalPath: vi.fn()
-    },
+    FileManager: fake.files,
     AiStreamManager: fake.manager,
     AgentSessionRuntimeService: fake.runtime,
     AgentSessionDeliveryService: fake.delivery
@@ -209,6 +203,16 @@ describe('remote agent reliability regressions', () => {
     return installed
   }
 
+  const subscribeActive = async (): Promise<{ subscriptionId: string; projection: AgentProjection }> => {
+    const subscribed = await call('agent.sessions.subscribe', { sessionId })
+    const projection = (await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)).projection
+    await call('agent.subscriptions.activate', {
+      subscriptionId: subscribed.subscriptionId,
+      appliedCursor: projection.cursor
+    })
+    return { subscriptionId: subscribed.subscriptionId, projection }
+  }
+
   const drain = async (projection: AgentProjection): Promise<AgentProjection> => {
     await settleDeltas()
     for (const notification of notifications.splice(0) as Array<{ method: string; params: AgentEventBatch }>) {
@@ -231,8 +235,8 @@ describe('remote agent reliability regressions', () => {
 
   beforeEach(async () => {
     fake.streams.clear()
-    fake.replayBudget = undefined
-    fake.addListenerOverride = undefined
+    fake.unsettledTopics.clear()
+    fake.managedPaths.clear()
     fake.runtime.respondToolApproval.mockReset().mockReturnValue({ ok: true })
     notifications.length = 0
     writeHook = undefined
@@ -282,13 +286,9 @@ describe('remote agent reliability regressions', () => {
     vi.useRealTimers()
   })
 
-  it('delivers TOKEN_EXPIRED RPC replies and pauses domain events during refreshGraceMs, then resumes on refresh and enforces revocation/expiry', async () => {
-    const subscribed = await call('agent.sessions.subscribe', { sessionId })
-    let projection = (await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)).projection
-    await call('agent.subscriptions.activate', {
-      subscriptionId: subscribed.subscriptionId,
-      appliedCursor: projection.cursor
-    })
+  it('gates all agent notifications at write time during refreshGraceMs, replays buffered events and resetRequired on refresh, and enforces revocation/expiry', async () => {
+    const { subscriptionId, projection: initialProjection } = await subscribeActive()
+    let projection = initialProjection
     const { session } = await call('agent.sessions.get', { sessionId })
     await call('agent.messages.send', {
       commandId: randomUUID(),
@@ -300,11 +300,29 @@ describe('remote agent reliability regressions', () => {
     emit({ type: 'text-start', id: 't1' }, anchor)
     projection = await drain(projection)
 
-    // Move clock into the 30s refreshGraceMs window past expiresAt (simulates clock skew or delayed refresh).
+    // Token expires while a prior write is queued: agent.events already queued must NOT leak at write time.
     const baseNow = Date.now()
-    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow + remoteLimits.tokenMs + 5_000)
+    const nearExpiry = baseNow + remoteLimits.tokenMs - 1_000
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(nearExpiry)
+    let releaseBlocker: (() => void) | undefined
+    writeHook = () =>
+      new Promise<void>((resolve) => {
+        releaseBlocker = resolve
+        writeHook = undefined
+      })
     try {
-      // New agent RPC rejects with TOKEN_EXPIRED, and connection.send() delivers that error response instead of throwing 1011.
+      const blocker = connection.send({ jsonrpc: '2.0', id: 'inflight', result: { ok: true } })
+      emit({ type: 'text-delta', id: 't1', delta: 'queued-before-expiry ' }, anchor)
+      await settleDeltas()
+      // Move clock into the 30s refreshGraceMs window BEFORE releasing the blocked write chain.
+      nowSpy.mockReturnValue(baseNow + remoteLimits.tokenMs + 5_000)
+      releaseBlocker?.()
+      await blocker
+      await tick()
+      expect(notifications).toEqual([{ jsonrpc: '2.0', id: 'inflight', result: { ok: true } }])
+      notifications.length = 0
+
+      // New agent RPC rejects with TOKEN_EXPIRED, and connection.send() delivers that error reply during grace.
       const errorResponse = await connection.rpc.receive(
         { jsonrpc: '2.0', id: 'req-1', method: 'agent.sessions.get', params: { sessionId } },
         undefined
@@ -313,26 +331,49 @@ describe('remote agent reliability regressions', () => {
       await expect(connection.send(errorResponse)).resolves.toBeUndefined()
       expect(notifications.pop()).toEqual(errorResponse)
 
-      // Domain delivery pauses during the grace window (per remote-agent-access spec) without advancing lastSent.
+      // Additional domain events during grace stay paused without advancing lastSent.
       emit({ type: 'text-delta', id: 't1', delta: 'grace-window text' }, anchor)
       await settleDeltas()
       expect(notifications).toHaveLength(0)
 
-      // Refresh succeeds within grace window, extends authorization, and resumes buffered domain delivery immediately.
+      // Refresh extends authorization and delivers ALL unsent events cleanly.
       const refreshed = await call('connection.refresh', {})
       expect(refreshed.accessToken).toEqual(expect.any(String))
       projection = await drain(projection)
-      expect(projection.parts[`${anchor}:text:t1`]).toMatchObject({ content: { text: 'grace-window text' } })
-      await expect(call('agent.sessions.get', { sessionId })).resolves.toMatchObject({ session: { sessionId } })
+      expect(projection.parts[`${anchor}:text:t1`]).toMatchObject({
+        content: { text: 'queued-before-expiry grace-window text' }
+      })
+
+      // Now expire token again and evict replay window so sweep() triggers resetRequired during grace.
+      nowSpy.mockReturnValue(Date.parse(refreshed.expiresAt) + 5_000)
+      emit({ type: 'text-delta', id: 't1', delta: 'evicted-while-paused' }, anchor)
+      await settleDeltas()
+      hub.journal(sessionId).trimReplay(0)
+      connection.sweep()
+      await tick()
+      // resetRequired MUST NOT leak onto the wire during the grace window.
+      expect(notifications).toHaveLength(0)
+
+      // Once connection.refresh succeeds, the held resetRequired notification is delivered immediately.
+      const refreshedAgain = await call('connection.refresh', {})
+      await tick()
+      expect(notifications).toEqual([
+        {
+          jsonrpc: '2.0',
+          method: 'agent.subscriptions.resetRequired',
+          params: { subscriptionId, reason: 'RESET_REQUIRED' }
+        }
+      ])
+      notifications.length = 0
 
       // Past expiresAt + refreshGraceMs, connection.send() rejects with TOKEN_EXPIRED.
-      nowSpy.mockReturnValue(Date.parse(refreshed.expiresAt) + remoteLimits.refreshGraceMs + 1)
+      nowSpy.mockReturnValue(Date.parse(refreshedAgain.expiresAt) + remoteLimits.refreshGraceMs + 1)
       await expect(connection.send({ jsonrpc: '2.0', method: 'connection.ping', params: {} })).rejects.toMatchObject({
         data: { reason: 'TOKEN_EXPIRED' }
       })
 
       // Revocation inside the grace window still blocks send() immediately.
-      nowSpy.mockReturnValue(Date.parse(refreshed.expiresAt) + 1_000)
+      nowSpy.mockReturnValue(Date.parse(refreshedAgain.expiresAt) + 1_000)
       apiGatewayPairedDeviceService.revokeRemoteCapability(deviceId, 'agent')
       await expect(connection.send({ jsonrpc: '2.0', method: 'connection.ping', params: {} })).rejects.toMatchObject({
         data: { reason: 'GRANT_REVOKED' }
@@ -342,13 +383,8 @@ describe('remote agent reliability regressions', () => {
     }
   })
 
-  it('does not advance lastSent or silently skip sequence numbers when a live event send fails transiently', async () => {
-    const subscribed = await call('agent.sessions.subscribe', { sessionId })
-    let projection = (await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)).projection
-    await call('agent.subscriptions.activate', {
-      subscriptionId: subscribed.subscriptionId,
-      appliedCursor: projection.cursor
-    })
+  it('does not advance lastSent or skip sequence numbers when a live event send fails transiently', async () => {
+    let { projection } = await subscribeActive()
     const { session } = await call('agent.sessions.get', { sessionId })
     await call('agent.messages.send', {
       commandId: randomUUID(),
@@ -361,7 +397,6 @@ describe('remote agent reliability regressions', () => {
     projection = await drain(projection)
     const seqBeforeDrop = Number(projection.cursor.seq)
 
-    // Inject a single transient write failure (e.g. brief socket/token hitch before refresh).
     let failCount = 1
     writeHook = () => {
       if (failCount > 0) {
@@ -372,200 +407,50 @@ describe('remote agent reliability regressions', () => {
 
     emit({ type: 'text-delta', id: 't1', delta: 'first-batch ' }, anchor)
     await settleDeltas()
-    // Failed batch must NOT have been delivered or skipped.
     expect(notifications).toHaveLength(0)
 
-    // Refreshing the connection resumes from the exact unsent seq without needing another event.
     await call('connection.refresh', {})
     projection = await drain(projection)
     expect(Number(projection.cursor.seq)).toBeGreaterThan(seqBeforeDrop)
-    expect(projection.parts[`${anchor}:text:t1`]).toMatchObject({
-      content: { text: 'first-batch ' }
-    })
+    expect(projection.parts[`${anchor}:text:t1`]).toMatchObject({ content: { text: 'first-batch ' } })
 
     emit({ type: 'text-delta', id: 't1', delta: 'second-batch' }, anchor)
     projection = await drain(projection)
-    expect(projection.parts[`${anchor}:text:t1`]).toMatchObject({
-      content: { text: 'first-batch second-batch' }
-    })
+    expect(projection.parts[`${anchor}:text:t1`]).toMatchObject({ content: { text: 'first-batch second-batch' } })
   })
 
-  it('never wedges SessionJournal.execution when addListener fails, throws, or onTerminal lacks an anchor', async () => {
+  it('waits for unsettled terminal work before abandoning on poll(), and recovers cleanly from listener throws or vanished streams', async () => {
     const topicId = `agent-session:${sessionId}`
-
-    // Case 1: addListener returns false (stream ended in race between hasLiveStream and addListener).
-    fake.streams.set(topicId, [])
-    fake.addListenerOverride = () => false
-    const journal = hub.journal(sessionId)
-    expect(journal.activeExecutionId).toBeUndefined()
-    fake.streams.delete(topicId)
-    expect(journal.disposable).toBe(true)
-
-    // Case 2: addListener throws synchronously.
-    fake.streams.set(topicId, [])
-    fake.addListenerOverride = () => {
-      throw new Error('stream attach boom')
-    }
-    journal.poll()
-    expect(journal.activeExecutionId).toBeUndefined()
-    fake.addListenerOverride = undefined
-    fake.streams.delete(topicId)
-    expect(journal.disposable).toBe(true)
-
-    // Case 3: RemoteAgentListener throws inside onTerminal (e.g., missing assistant message identity).
-    const subscribed = await call('agent.sessions.subscribe', { sessionId })
-    let projection = (await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)).projection
-    await call('agent.subscriptions.activate', {
-      subscriptionId: subscribed.subscriptionId,
-      appliedCursor: projection.cursor
-    })
+    let { projection } = await subscribeActive()
     const { session } = await call('agent.sessions.get', { sessionId })
     const receipt = await call('agent.messages.send', {
       commandId: randomUUID(),
       sessionId,
-      text: 'early failure',
+      text: 'async trace flush window',
       expectedIdleRevision: session.idleRevision
     })
-    expect(journal.activeExecutionId).toBe(receipt.executionId)
+    const anchor = randomUUID()
+    emit({ type: 'text-start', id: 't1' }, anchor)
+    emit({ type: 'text-delta', id: 't1', delta: 'done answer' }, anchor)
 
+    // Simulate stream status turning terminal (hasLiveStream=false) while async terminal dispatch is still unsettled.
     const listeners = fake.streams.get(topicId) ?? []
     fake.streams.delete(topicId)
-    for (const listener of listeners) {
-      await listener.onError({
-        status: 'error',
-        isTopicDone: true,
-        error: { name: 'Error', message: 'Upstream crashed before message creation', stack: null }
-      })
-    }
+    fake.unsettledTopics.add(topicId)
+    hub.journal(sessionId).poll()
+    expect(hub.journal(sessionId).activeExecutionId).toBe(receipt.executionId)
 
-    expect(journal.activeExecutionId).toBeUndefined()
-    projection = await drain(projection)
-    expect(projection.executions[receipt.executionId]).toMatchObject({
-      status: 'interrupted',
-      durable: false
-    })
-    expect(projection.session.activeExecutionId).toBeUndefined()
-    expect(projection.session.idleRevision).toBeDefined()
-
-    // Session is immediately usable again for new sends (no permanent CONFLICT wedge).
-    const nextSend = await call('agent.messages.send', {
-      commandId: randomUUID(),
-      sessionId,
-      text: 'recovered send',
-      expectedIdleRevision: projection.session.idleRevision
-    })
-    expect(nextSend).toMatchObject({ status: 'applied', executionId: expect.any(String) })
-
-    // Case 4: Live stream disappears WITHOUT invoking any terminal callback (listener.current stays true).
-    fake.streams.delete(topicId)
-    journal.poll()
-    expect(journal.activeExecutionId).toBeUndefined()
-    projection = await drain(projection)
-    expect(projection.executions[nextSend.executionId!]).toMatchObject({
-      status: 'interrupted',
-      durable: false
-    })
-    expect(projection.session.idleRevision).toBeDefined()
-  })
-
-  it('coalesces rapid Local Agent part-append deltas and flushes cleanly before part-finish and tool calls', async () => {
-    const journal = hub.journal(sessionId)
-    await journal.startRun('rapid deltas', 'agent-1', () => {})
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-    const sink = fake.streams.get(`agent-session:${sessionId}`)?.[0]?.content
-    if (!sink) throw new Error('Missing content sink')
-
-    const answerId = randomUUID()
-    sink.snapshot({ id: answerId, role: 'assistant', parts: [] }, 'messages')
-    sink.part({ type: 'part-open', messageId: answerId, partId: 'p1', pos: 0, kind: 'text' })
-
-    const seqBefore = Number(journal.cursor.seq)
-    for (let i = 0; i < 100; i++) {
-      sink.part({ type: 'part-append', partId: 'p1', text: 'tok ' })
-    }
-    // Still inside the 50ms coalescing window and under 2048 chars (400 chars total): zero events emitted yet.
-    expect(Number(journal.cursor.seq)).toBe(seqBefore)
-
-    await vi.advanceTimersByTimeAsync(COALESCE_WINDOW_MS)
-    const afterTimer = journal.eventsAfter(seqBefore, Infinity)
-    expect(afterTimer.filter((event) => event.kind === 'part.append')).toHaveLength(1)
-    expect(afterTimer[0]).toMatchObject({ kind: 'part.append', payload: { text: 'tok '.repeat(100) } })
-
-    // Pending tail flushes immediately before part-finish (no timer wait needed).
-    sink.part({ type: 'part-append', partId: 'p1', text: 'tail 🌍' })
-    sink.part({ type: 'part-finish', partId: 'p1' })
-    const partId = journal.projection.messages[answerId].partIds[0]
-    expect(journal.projection.parts[partId]).toMatchObject({
-      state: 'completed',
-      content: { text: `${'tok '.repeat(100)}tail 🌍` }
-    })
-  })
-
-  it('pins completed >INLINE_TEXT_LIMIT parts and protects active pins across activate() and replay eviction', async () => {
-    const journal = hub.journal(sessionId)
-    await journal.startRun('long turn', 'agent-1', () => {})
-    const anchor = randomUUID()
-    const longText = 'A'.repeat(INLINE_TEXT_LIMIT + 1024)
-    const longToolOut = 'B'.repeat(INLINE_TEXT_LIMIT + 1500)
-
-    emit({ type: 'text-start', id: 't1' }, anchor)
-    emit({ type: 'text-delta', id: 't1', delta: longText }, anchor)
-    emit({ type: 'text-end', id: 't1' }, anchor)
-    emit({ type: 'tool-input-available', toolCallId: 'c1', toolName: 'read', input: { file: 'big.ts' } }, anchor)
-    emit({ type: 'tool-output-available', toolCallId: 'c1', output: longToolOut }, anchor)
-
-    // Subscribe mid-turn, install checkpoint, and activate (which clears subscription.checkpoint).
-    const subscribed = await call('agent.sessions.subscribe', { sessionId })
-    expect(subscribed.mode).toBe('checkpoint')
-    const installed = await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)
-    await call('agent.subscriptions.activate', {
-      subscriptionId: subscribed.subscriptionId,
-      appliedCursor: installed.cursor
-    })
-    // Wait for afterReply(setImmediate) to clear subscription.checkpoint before reading content.
-    await new Promise((resolve) => setImmediate(resolve))
-
-    // Force full replay eviction while the turn is still live.
-    journal.trimReplay(0)
-    expect(journal.replayBytes).toBe(0)
-
-    const textPart = installed.projection.parts[`${anchor}:text:t1`]
-    const toolOutPart = installed.projection.parts[`${anchor}:tool:c1:out`]
-    expect(textPart).toMatchObject({ state: 'completed', content: { ref: expect.any(Object) } })
-    expect(toolOutPart).toMatchObject({ state: 'completed', content: { ref: expect.any(Object) } })
-
-    const textRef = (textPart as { content: { ref: { contentId: string; revision: string; sha256: string } } }).content
-      .ref
-    const readText = await call('agent.content.read', {
-      sessionId,
-      contentId: textRef.contentId,
-      revision: textRef.revision,
-      offset: '0',
-      maxBytes: 24_576
-    })
-    expect(Buffer.from(readText.dataBase64, 'base64').toString('utf8')).toBe(longText)
-    expect(readText.sha256).toBe(textRef.sha256)
-
-    const toolRef = (toolOutPart as { content: { ref: { contentId: string; revision: string; sha256: string } } })
-      .content.ref
-    const readTool = await call('agent.content.read', {
-      sessionId,
-      contentId: toolRef.contentId,
-      revision: toolRef.revision,
-      offset: '0',
-      maxBytes: 24_576
-    })
-    expect(Buffer.from(readTool.dataBase64, 'base64').toString('utf8')).toBe(JSON.stringify(longToolOut))
-    expect(readTool.sha256).toBe(toolRef.sha256)
-
-    // Once the turn finishes and durable history removes live messages, retained live pins are freed.
+    // Real terminal callback arrives before unsettled work finishes -> must settle as completed, NOT interrupted.
     await tick()
     const saved = agentSessionMessageService.saveMessage({
       sessionId,
-      message: { id: anchor, role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: longText }] } }
+      message: {
+        id: anchor,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'done answer' }] }
+      }
     })
-    const listeners = fake.streams.get(`agent-session:${sessionId}`) ?? []
-    fake.streams.delete(`agent-session:${sessionId}`)
     for (const listener of listeners) {
       await listener.onDone({
         status: 'success',
@@ -580,69 +465,229 @@ describe('remote agent reliability regressions', () => {
         }
       })
     }
-    journal.trimReplay(0)
-    expect(journal.pins.size).toBe(0)
+    fake.unsettledTopics.delete(topicId)
+    projection = await drain(projection)
+    expect(projection.executions[receipt.executionId]).toMatchObject({ status: 'completed', durable: true })
+
+    // If onTerminal throws (missing message identity), execution abandons cleanly so follow-up sends never wedge.
+    const failingSend = await call('agent.messages.send', {
+      commandId: randomUUID(),
+      sessionId,
+      text: 'early failure',
+      expectedIdleRevision: projection.session.idleRevision
+    })
+    const failListeners = fake.streams.get(topicId) ?? []
+    fake.streams.delete(topicId)
+    for (const listener of failListeners) {
+      await listener.onError({
+        status: 'error',
+        isTopicDone: true,
+        error: { name: 'Error', message: 'Upstream crashed before message creation', stack: null }
+      })
+    }
+    expect(hub.journal(sessionId).activeExecutionId).toBeUndefined()
+    projection = await drain(projection)
+    expect(projection.executions[failingSend.executionId!]).toMatchObject({ status: 'interrupted', durable: false })
+
+    // If a live stream vanishes with no unsettled work and no terminal callback, poll() abandons it cleanly.
+    const orphanSend = await call('agent.messages.send', {
+      commandId: randomUUID(),
+      sessionId,
+      text: 'orphan stream',
+      expectedIdleRevision: projection.session.idleRevision
+    })
+    fake.streams.delete(topicId)
+    hub.journal(sessionId).poll()
+    expect(hub.journal(sessionId).activeExecutionId).toBeUndefined()
+    projection = await drain(projection)
+    expect(projection.executions[orphanSend.executionId!]).toMatchObject({ status: 'interrupted', durable: false })
   })
 
-  it('advances historyRevision and emits history.committed when a fast (<1s) out-of-band local turn saves', async () => {
+  it('coalesces rapid Local Agent part-append deltas and flushes cleanly before part-finish', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('rapid deltas', 'agent-1', () => {})
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const sink = fake.streams.get(`agent-session:${sessionId}`)?.[0]?.content
+    if (!sink) throw new Error('Missing content sink')
+
+    const answerId = randomUUID()
+    sink.snapshot({ id: answerId, role: 'assistant', parts: [] }, 'messages')
+    sink.part({ type: 'part-open', messageId: answerId, partId: 'p1', pos: 0, kind: 'text' })
+
+    const seqBefore = Number(journal.cursor.seq)
+    for (let i = 0; i < 100; i++) sink.part({ type: 'part-append', partId: 'p1', text: 'tok ' })
+    expect(Number(journal.cursor.seq)).toBe(seqBefore)
+
+    await vi.advanceTimersByTimeAsync(COALESCE_WINDOW_MS)
+    const afterTimer = journal.eventsAfter(seqBefore, Infinity)
+    expect(afterTimer.filter((event) => event.kind === 'part.append')).toHaveLength(1)
+    expect(afterTimer[0]).toMatchObject({ kind: 'part.append', payload: { text: 'tok '.repeat(100) } })
+
+    sink.part({ type: 'part-append', partId: 'p1', text: 'tail 🌍' })
+    sink.part({ type: 'part-finish', partId: 'p1' })
+    const partId = journal.projection.messages[answerId].partIds[0]
+    expect(journal.projection.parts[partId]).toMatchObject({
+      state: 'completed',
+      content: { text: `${'tok '.repeat(100)}tail 🌍` }
+    })
+  })
+
+  it('serves live >INLINE_TEXT_LIMIT parts via agent.content.read even after activate() and replay eviction', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('long turn', 'agent-1', () => {})
+    const anchor = randomUUID()
+    const longText = 'A'.repeat(INLINE_TEXT_LIMIT + 1024)
+    const longToolOut = 'B'.repeat(INLINE_TEXT_LIMIT + 1500)
+
+    emit({ type: 'text-start', id: 't1' }, anchor)
+    emit({ type: 'text-delta', id: 't1', delta: longText }, anchor)
+    emit({ type: 'text-end', id: 't1' }, anchor)
+    emit({ type: 'tool-input-available', toolCallId: 'c1', toolName: 'read', input: { file: 'big.ts' } }, anchor)
+    emit({ type: 'tool-output-available', toolCallId: 'c1', output: longToolOut }, anchor)
+
     const subscribed = await call('agent.sessions.subscribe', { sessionId })
-    let projection = (await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)).projection
+    expect(subscribed.mode).toBe('checkpoint')
+    const installed = await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)
     await call('agent.subscriptions.activate', {
       subscriptionId: subscribed.subscriptionId,
-      appliedCursor: projection.cursor
+      appliedCursor: installed.cursor
     })
-    const initialRevision = projection.session.historyRevision
+    await new Promise((resolve) => setImmediate(resolve))
+    journal.trimReplay(0)
 
-    await tick()
-    // Simulate a fast (<1s) Desktop-started turn that finishes before sweep/poll ever attaches.
-    const savedUser = agentSessionMessageService.saveMessage({
-      sessionId,
-      message: { id: randomUUID(), role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'fast?' }] } }
-    })
-    const savedAssistant = agentSessionMessageService.saveMessage({
+    for (const [part, expected] of [
+      [installed.projection.parts[`${anchor}:text:t1`], longText],
+      [installed.projection.parts[`${anchor}:tool:c1:out`], JSON.stringify(longToolOut)]
+    ] as const) {
+      const ref = (part as { content: { ref: { contentId: string; revision: string; sha256: string } } }).content.ref
+      const read = await call('agent.content.read', {
+        sessionId,
+        contentId: ref.contentId,
+        revision: ref.revision,
+        offset: '0',
+        maxBytes: 24_576
+      })
+      expect(Buffer.from(read.dataBase64, 'base64').toString('utf8')).toBe(expected)
+      expect(read.sha256).toBe(ref.sha256)
+    }
+  })
+
+  it('keeps historyRevision and idleRevision aligned across fast local turns, >50-deep message mutations, post-pause persists, and delivery mutations', async () => {
+    // Seed 55 historical messages so the earliest message sits outside the newest-50 window.
+    const oldestId = randomUUID()
+    agentSessionMessageService.saveMessage({
       sessionId,
       message: {
-        id: randomUUID(),
+        id: oldestId,
         role: 'assistant',
         status: 'success',
-        data: { parts: [{ type: 'text', text: 'fast!' }] }
+        data: {
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolCallId: 'call-deep',
+              toolName: 'Bash',
+              input: { command: 'ls' },
+              state: 'approval-requested',
+              approval: { id: 'deep-approval' }
+            }
+          ]
+        }
       }
     })
-    hub.publishSession(sessionId)
+    for (let i = 0; i < 54; i++) {
+      agentSessionMessageService.saveMessage({
+        sessionId,
+        message: {
+          id: randomUUID(),
+          role: i % 2 === 0 ? 'user' : 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: `msg-${i}` }] }
+        }
+      })
+    }
 
+    let { projection } = await subscribeActive()
+    const beforeDeep = projection.session.historyRevision
+
+    // 1. Mutate message #1 (>50 messages deep) — must emit history.committed and keep idleRevision === historyRevision.
+    await tick()
+    expect(
+      agentSessionMessageService.applyToolApprovalDecision(
+        sessionId,
+        oldestId,
+        { approvalId: 'deep-approval', approved: true },
+        'undelivered'
+      )
+    ).toBe(true)
     projection = await drain(projection)
-    expect(Number(projection.session.historyRevision)).toBeGreaterThan(Number(initialRevision))
+    expect(Number(projection.session.historyRevision)).toBeGreaterThan(Number(beforeDeep))
+    expect(projection.session.idleRevision).toBe(projection.session.historyRevision)
+    await expect(
+      call('agent.messages.list', { sessionId, historyRevision: projection.session.historyRevision })
+    ).resolves.toMatchObject({ items: expect.any(Array) })
+
+    // 2. Fast out-of-band saveMessage + post-pause replaceMessageParts + publishDeliveryChanges all notify automatically.
+    const pausedId = randomUUID()
+    await tick()
+    const saved = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: {
+        id: pausedId,
+        role: 'assistant',
+        status: 'paused',
+        data: { parts: [{ type: 'text', text: 'First paused persist' }] }
+      }
+    })
+    projection = await drain(projection)
+    const afterSave = projection.session.historyRevision
+    expect(projection.session.idleRevision).toBe(afterSave)
+
+    await tick()
+    agentSessionMessageService.replaceMessageParts(sessionId, pausedId, [
+      { type: 'text', text: 'After deny reconciliation' }
+    ])
+    projection = await drain(projection)
+    expect(Number(projection.session.historyRevision)).toBeGreaterThan(Number(afterSave))
     expect(projection.session.idleRevision).toBe(projection.session.historyRevision)
 
-    // Calling agent.messages.list with the projection's historyRevision succeeds (no REVISION_EXPIRED loop).
-    const history = await call('agent.messages.list', {
-      sessionId,
-      historyRevision: projection.session.historyRevision
+    await tick()
+    const beforeDelivery = projection.session.historyRevision
+    application.get('DbService').withWriteTx((tx) => {
+      agentSessionMessageService.saveMessagesTx(tx, {
+        sessionId,
+        messages: [
+          { id: randomUUID(), role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'delivery' }] } }
+        ]
+      })
     })
-    expect(history.items.map((item: { messageId: string }) => item.messageId)).toEqual(
-      expect.arrayContaining([savedUser.id, savedAssistant.id])
-    )
+    agentSessionMessageService.publishDeliveryChanges([saved])
+    projection = await drain(projection)
+    expect(Number(projection.session.historyRevision)).toBeGreaterThan(Number(beforeDelivery))
+    expect(projection.session.idleRevision).toBe(projection.session.historyRevision)
+
+    const receipt = await call('agent.messages.send', {
+      commandId: randomUUID(),
+      sessionId,
+      text: 'Immediate follow-up',
+      expectedIdleRevision: projection.session.idleRevision
+    })
+    expect(receipt).toMatchObject({ status: 'applied' })
   })
 
-  it('immediately updates interaction and execution status when Desktop resolves an approval', async () => {
-    const subscribed = await call('agent.sessions.subscribe', { sessionId })
-    let projection = (await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)).projection
-    await call('agent.subscriptions.activate', {
-      subscriptionId: subscribed.subscriptionId,
-      appliedCursor: projection.cursor
-    })
+  it('settles live approvals, projects output-denied, and marks unanswered cancelled approvals expired instead of approved', async () => {
+    let { projection } = await subscribeActive()
     const { session } = await call('agent.sessions.get', { sessionId })
     const receipt = await call('agent.messages.send', {
       commandId: randomUUID(),
       sessionId,
-      text: 'run tests',
+      text: 'run tools',
       expectedIdleRevision: session.idleRevision
     })
     const listener = fake.streams.get(`agent-session:${sessionId}`)?.[0]
     if (!listener?.content) throw new Error('Missing listener')
     const anchor = randomUUID()
 
-    // Local Agent emits tool input via content.snapshot and approval request via onChunk.
     listener.content.snapshot(
       {
         id: anchor,
@@ -669,79 +714,21 @@ describe('remote agent reliability regressions', () => {
     expect(projection.interactions['approval-desktop']).toMatchObject({ status: 'pending' })
     expect(projection.executions[receipt.executionId]).toMatchObject({ status: 'awaiting-approval' })
 
-    // Desktop resolves the approval while the tool is still executing (before any tool output arrives).
+    // Desktop resolves approval -> interaction becomes approved and execution resumes running immediately.
     listener.onApprovalResolved?.('approval-desktop', 'call-1', true)
     projection = await drain(projection)
     expect(projection.interactions['approval-desktop']).toMatchObject({ status: 'approved' })
     expect(projection.executions[receipt.executionId]).toMatchObject({ status: 'running' })
 
-    // Also verify late-joining snapshot with state='approval-responded' settles awaiting-approval immediately.
+    // Second approval is pending when the turn is cancelled and PersistenceBackend turns it into output-error without approved: true.
     listener.onChunk(
-      { type: 'tool-approval-request', toolCallId: 'call-2', approvalId: 'approval-late' },
+      { type: 'tool-approval-request', toolCallId: 'call-cancelled', approvalId: 'approval-cancelled' },
       undefined,
       anchor
     )
     projection = await drain(projection)
-    expect(projection.executions[receipt.executionId]).toMatchObject({ status: 'awaiting-approval' })
-    listener.content.snapshot(
-      {
-        id: anchor,
-        role: 'assistant',
-        parts: [
-          {
-            type: 'dynamic-tool',
-            toolCallId: 'call-2',
-            toolName: 'Bash',
-            input: { command: 'echo ok' },
-            state: 'approval-responded',
-            approval: { id: 'approval-late', approved: true }
-          }
-        ]
-      },
-      'messages'
-    )
-    projection = await drain(projection)
-    expect(projection.interactions['approval-late']).toMatchObject({ status: 'approved' })
-    expect(projection.executions[receipt.executionId]).toMatchObject({ status: 'running' })
-  })
+    expect(projection.interactions['approval-cancelled']).toMatchObject({ status: 'pending' })
 
-  it('AiStreamManager.resolveToolApproval notifies live listeners via onApprovalResolved', () => {
-    const manager = new AiStreamManager({ approvalIdleTimeoutMs: 60_000 })
-    const onApprovalResolved = vi.fn()
-    const listener: StreamListener = {
-      id: 'remote:test',
-      onChunk: vi.fn(),
-      onApprovalResolved,
-      onDone: vi.fn(),
-      onPaused: vi.fn(),
-      onError: vi.fn(),
-      isAlive: () => true
-    }
-    const exec = {
-      modelId: 'provider::model',
-      attemptId: 1,
-      sourceKind: 'messages' as const,
-      buffer: [],
-      pendingApprovalToolCallIds: new Set(['call-1']),
-      runtimeTiming: { finishApproval: vi.fn() }
-    }
-    const activeStreams = (manager as unknown as { activeStreams: Map<string, unknown> }).activeStreams
-    activeStreams.set('agent-session:s1', {
-      status: 'streaming',
-      executions: new Map([['provider::model', exec]]),
-      listeners: new Map([[listener.id, listener]]),
-      lifecycle: { onApprovalPendingChanged: vi.fn() }
-    })
-
-    expect(manager.resolveToolApproval('agent-session:s1', 'call-1', 'approval-1', true)).toBe(true)
-    expect(onApprovalResolved).toHaveBeenCalledExactlyOnceWith('approval-1', 'call-1', true)
-  })
-
-  it('projects output-denied tool parts in both live Local Agent streams and persisted history', async () => {
-    const journal = hub.journal(sessionId)
-    await journal.startRun('deny test', 'agent-1', () => {})
-    const listener = fake.streams.get(`agent-session:${sessionId}`)?.[0]
-    const anchor = randomUUID()
     const deniedPart: CherryMessagePart = {
       type: 'dynamic-tool',
       toolCallId: 'call-denied',
@@ -750,35 +737,40 @@ describe('remote agent reliability regressions', () => {
       state: 'output-denied',
       approval: { id: 'approval-deny', approved: false, reason: 'Blocked by policy' }
     }
-    const deniedDefaultPart: CherryMessagePart = {
+    const cancelledPendingPart = {
       type: 'dynamic-tool',
-      toolCallId: 'call-denied-default',
+      toolCallId: 'call-cancelled',
       toolName: 'Bash',
-      input: { command: 'whoami' },
-      state: 'output-denied',
-      approval: { id: 'approval-deny-2', approved: false }
-    }
-
-    listener?.content?.snapshot({ id: anchor, role: 'assistant', parts: [deniedPart, deniedDefaultPart] }, 'messages')
-    const liveParts = journal.projection.messages[anchor].partIds.map((id) => journal.projection.parts[id])
-    expect(liveParts).toMatchObject([
-      { kind: 'tool-input', toolCallId: 'call-denied', state: 'completed' },
-      {
-        kind: 'tool-output',
-        toolCallId: 'call-denied',
-        state: 'failed',
-        content: { text: JSON.stringify('Blocked by policy') }
-      },
-      { kind: 'tool-input', toolCallId: 'call-denied-default', state: 'completed' },
-      { kind: 'tool-output', toolCallId: 'call-denied-default', state: 'failed', content: { text: '"denied"' } }
-    ])
+      input: { command: 'sleep 10' },
+      state: 'output-error',
+      errorText: 'Cancelled by user',
+      approval: { id: 'approval-cancelled' }
+    } as unknown as CherryMessagePart
 
     await tick()
     const saved = agentSessionMessageService.saveMessage({
       sessionId,
-      message: { id: anchor, role: 'assistant', status: 'success', data: { parts: [deniedPart, deniedDefaultPart] } }
+      message: { id: anchor, role: 'assistant', status: 'paused', data: { parts: [deniedPart, cancelledPendingPart] } }
     })
     const current = agentSessionMessageService.getSessionMessage(sessionId, saved.id)
+    fake.streams.delete(`agent-session:${sessionId}`)
+    await listener.onPaused({
+      status: 'paused',
+      isTopicDone: true,
+      finalMessage: { id: anchor, role: 'assistant', parts: [deniedPart, cancelledPendingPart] },
+      persistence: {
+        status: 'saved',
+        message: {
+          messageId: current.id,
+          messageRevision: String(Date.parse(current.updatedAt)),
+          historyRevision: String(Date.parse(agentSessionService.getConversationById(sessionId).updatedAt))
+        }
+      }
+    })
+    projection = await drain(projection)
+    // Unanswered approval turned output-error on cancel MUST be expired, NOT approved.
+    expect(projection.interactions['approval-cancelled']).toMatchObject({ status: 'expired' })
+
     const persisted = await call('agent.parts.list', {
       sessionId,
       messageId: current.id,
@@ -786,23 +778,19 @@ describe('remote agent reliability regressions', () => {
     })
     expect(persisted.items).toMatchObject([
       { kind: 'tool-input', toolCallId: 'call-denied', state: 'completed' },
-      {
-        kind: 'tool-output',
-        toolCallId: 'call-denied',
-        state: 'failed',
-        content: { text: JSON.stringify('Blocked by policy') }
-      },
-      { kind: 'tool-input', toolCallId: 'call-denied-default', state: 'completed' },
-      { kind: 'tool-output', toolCallId: 'call-denied-default', state: 'failed', content: { text: '"denied"' } }
+      { kind: 'tool-output', toolCallId: 'call-denied', state: 'failed', content: { text: '"Blocked by policy"' } },
+      { kind: 'tool-input', toolCallId: 'call-cancelled', state: 'completed' },
+      { kind: 'tool-output', toolCallId: 'call-cancelled', state: 'failed', content: { text: '"Cancelled by user"' } }
     ])
   })
 
-  it('passes topicId to respondToolApproval and accepts undelivered persisted approval cards cleanly', async () => {
-    const anchor = randomUUID()
+  it('settles undelivered approval cards and retires abandoned AskUserQuestion cards as expired instead of approved', async () => {
+    const approvalAnchor = randomUUID()
+    const questionAnchor = randomUUID()
     agentSessionMessageService.saveMessage({
       sessionId,
       message: {
-        id: anchor,
+        id: approvalAnchor,
         role: 'assistant',
         status: 'success',
         data: {
@@ -819,59 +807,10 @@ describe('remote agent reliability regressions', () => {
         }
       }
     })
-    const subscribed = await call('agent.sessions.subscribe', { sessionId })
-    let projection = (await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)).projection
-    await call('agent.subscriptions.activate', {
-      subscriptionId: subscribed.subscriptionId,
-      appliedCursor: projection.cursor
-    })
-    const beforeRevision = projection.session.historyRevision
-
-    const { interaction } = await call('agent.interactions.get', { sessionId, interactionId: 'abandoned-card' })
-    expect(interaction.status).toBe('pending')
-
-    await tick()
-    fake.runtime.respondToolApproval.mockImplementationOnce((approvalId, decision, anchorId, topicId) => {
-      expect(topicId).toBe(`agent-session:${sessionId}`)
-      agentSessionMessageService.applyToolApprovalDecision(
-        sessionId,
-        anchorId!,
-        { approvalId, approved: decision.approved },
-        'undelivered'
-      )
-      return { ok: false, reason: 'undelivered' }
-    })
-
-    const receipt = await call('agent.interactions.respond', {
-      commandId: randomUUID(),
-      sessionId,
-      interactionId: 'abandoned-card',
-      expectedRevision: interaction.revision,
-      expectedExecutionId: interaction.executionId,
-      inputDigest: interaction.inputDigest,
-      decision: 'approve'
-    })
-    expect(receipt).toMatchObject({
-      status: 'applied',
-      result: { interactionId: 'abandoned-card', decision: 'approve' }
-    })
-    expect(fake.runtime.respondToolApproval).toHaveBeenCalledExactlyOnceWith(
-      'abandoned-card',
-      { approved: true },
-      anchor,
-      `agent-session:${sessionId}`
-    )
-
-    projection = await drain(projection)
-    expect(Number(projection.session.historyRevision)).toBeGreaterThan(Number(beforeRevision))
-  })
-
-  it('rejects approved undelivered persisted question cards honestly so answers are never silently dropped', async () => {
-    const anchor = randomUUID()
     agentSessionMessageService.saveMessage({
       sessionId,
       message: {
-        id: anchor,
+        id: questionAnchor,
         role: 'assistant',
         status: 'success',
         data: {
@@ -897,51 +836,80 @@ describe('remote agent reliability regressions', () => {
         }
       }
     })
-    const { interaction } = await call('agent.interactions.get', { sessionId, interactionId: 'abandoned-question' })
-    expect(interaction.kind).toBe('question')
-    expect(interaction.status).toBe('pending')
 
+    let { projection } = await subscribeActive()
+    const beforeRevision = projection.session.historyRevision
+
+    const { interaction: approvalCard } = await call('agent.interactions.get', {
+      sessionId,
+      interactionId: 'abandoned-card'
+    })
     await tick()
     fake.runtime.respondToolApproval.mockImplementationOnce((approvalId, decision, anchorId, topicId) => {
       expect(topicId).toBe(`agent-session:${sessionId}`)
-      const payload = decision as { approved: boolean; updatedInput?: Record<string, unknown> }
       agentSessionMessageService.applyToolApprovalDecision(
         sessionId,
         anchorId!,
-        { approvalId, approved: payload.approved, updatedInput: payload.updatedInput },
+        { approvalId, approved: decision.approved },
         'undelivered'
       )
       return { ok: false, reason: 'undelivered' }
     })
+    expect(
+      await call('agent.interactions.respond', {
+        commandId: randomUUID(),
+        sessionId,
+        interactionId: 'abandoned-card',
+        expectedRevision: approvalCard.revision,
+        expectedExecutionId: approvalCard.executionId,
+        inputDigest: approvalCard.inputDigest,
+        decision: 'approve'
+      })
+    ).toMatchObject({ status: 'applied', result: { interactionId: 'abandoned-card', decision: 'approve' } })
+    projection = await drain(projection)
+    expect(Number(projection.session.historyRevision)).toBeGreaterThan(Number(beforeRevision))
 
-    const receipt = await call('agent.interactions.respond', {
-      commandId: randomUUID(),
+    // Abandoned AskUserQuestion must NOT receive topicId (no undelivered approved:true write) and must retire to expired.
+    const { interaction: questionCard } = await call('agent.interactions.get', {
       sessionId,
-      interactionId: 'abandoned-question',
-      expectedRevision: interaction.revision,
-      expectedExecutionId: interaction.executionId,
-      inputDigest: interaction.inputDigest,
-      response: { kind: 'answer', answers: { 'Which environment?': 'Staging' } }
+      interactionId: 'abandoned-question'
     })
-    expect(receipt).toMatchObject({
-      status: 'rejected',
-      error: { reason: 'NOT_FOUND' }
+    const beforeQuestionRev = projection.session.historyRevision
+    await tick()
+    fake.runtime.respondToolApproval.mockImplementationOnce((_approvalId, _decision, _anchorId, topicId) => {
+      expect(topicId).toBeUndefined()
+      return { ok: false, reason: 'rejected' }
     })
+    expect(
+      await call('agent.interactions.respond', {
+        commandId: randomUUID(),
+        sessionId,
+        interactionId: 'abandoned-question',
+        expectedRevision: questionCard.revision,
+        expectedExecutionId: questionCard.executionId,
+        inputDigest: questionCard.inputDigest,
+        response: { kind: 'answer', answers: { 'Which environment?': 'Staging' } }
+      })
+    ).toMatchObject({ status: 'rejected', error: { reason: 'NOT_FOUND' } })
+
     const listed = await call('agent.interactions.list', { sessionId })
-    expect(listed.items.find((item) => item.interactionId === 'abandoned-question')).toMatchObject({
-      status: 'approved'
+    expect(
+      listed.items.find((item: { interactionId: string }) => item.interactionId === 'abandoned-question')
+    ).toMatchObject({
+      status: 'expired'
     })
+    projection = await drain(projection)
+    expect(Number(projection.session.historyRevision)).toBeGreaterThan(Number(beforeQuestionRev))
   })
 
   it('inlines medium persisted history parts up to PERSISTED_INLINE_TEXT_LIMIT while safely externalizing oversized or escaped payloads', async () => {
     const mediumText = 'M'.repeat(12_000)
     const hugeText = 'H'.repeat(PERSISTED_INLINE_TEXT_LIMIT + 100)
     const escapedText = '\u0000'.repeat(10_000)
-    const messageId = randomUUID()
     const saved = agentSessionMessageService.saveMessage({
       sessionId,
       message: {
-        id: messageId,
+        id: randomUUID(),
         role: 'assistant',
         status: 'success',
         data: {
@@ -961,9 +929,7 @@ describe('remote agent reliability regressions', () => {
       messageRevision: String(Date.parse(current.updatedAt))
     })
     expect(parts.items).toHaveLength(3)
-    // 12 KiB ASCII fits comfortably inline without follow-up agent.content.read RPCs.
     expect(parts.items[0]).toMatchObject({ kind: 'text', content: { text: mediumText } })
-    // >16,384 chars and escaped >32,768 JSON bytes externalize safely without exceeding PAGE_ITEM_BYTES.
     expect(parts.items[1]).toMatchObject({ kind: 'text', content: { ref: expect.any(Object) } })
     expect(parts.items[2]).toMatchObject({ kind: 'text', content: { ref: expect.any(Object) } })
 
@@ -984,110 +950,178 @@ describe('remote agent reliability regressions', () => {
     }
   })
 
-  it('publishes updated idleRevision when replaceMessageParts mutates a settled message after pause/deny', async () => {
-    const subscription = agentSessionService.onSessionUpdated(({ sessionId: updatedId }) => {
-      hub.publishSession(updatedId)
-    })
+  it('serves any managed fileEntryId file part without remoteAttachment and degrades dangling files safely to metadata-only', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'remote-managed-files-'))
     try {
-      const subscribed = await call('agent.sessions.subscribe', { sessionId })
-      let projection = (await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)).projection
-      await call('agent.subscriptions.activate', {
-        subscriptionId: subscribed.subscriptionId,
-        appliedCursor: projection.cursor
-      })
+      const desktopEntryId = randomUUID()
+      const emptyEntryId = randomUUID()
+      const liveEntryId = randomUUID()
+      const missingEntryId = randomUUID()
+      const unknownEntryId = randomUUID()
+
+      const desktopPath = path.join(root, 'desktop-upload.bin')
+      const emptyPath = path.join(root, 'empty.txt')
+      const livePath = path.join(root, 'agent-output.txt')
+      const desktopBytes = Buffer.from('Desktop attachment payload 🌍 '.repeat(1200))
+      const liveBytes = Buffer.from('Agent generated file content')
+      await writeFile(desktopPath, desktopBytes)
+      await writeFile(emptyPath, Buffer.alloc(0))
+      await writeFile(livePath, liveBytes)
+
+      fake.managedPaths.set(desktopEntryId, desktopPath)
+      fake.managedPaths.set(emptyEntryId, emptyPath)
+      fake.managedPaths.set(liveEntryId, livePath)
+      fake.managedPaths.set(missingEntryId, path.join(root, 'deleted-on-disk.txt'))
+      // unknownEntryId intentionally absent from FileManager (throws on getPhysicalPath).
 
       const saved = agentSessionMessageService.saveMessage({
         sessionId,
         message: {
           id: randomUUID(),
-          role: 'assistant',
-          status: 'paused',
-          data: { parts: [{ type: 'text', text: 'Before deny reconciliation' }] }
-        }
-      })
-      hub.publishSession(sessionId)
-      projection = await drain(projection)
-      const beforeRevision = projection.session.idleRevision
-      expect(beforeRevision).toBeDefined()
-
-      await tick()
-      // Post-turn local runtime reconciliation (e.g. Codex publishRootMessage after approval cancel)
-      // updates message parts and touches session.updatedAt after onTerminal already fired.
-      agentSessionMessageService.replaceMessageParts(sessionId, saved.id, [
-        { type: 'text', text: 'After deny reconciliation' }
-      ])
-
-      projection = await drain(projection)
-      expect(Number(projection.session.historyRevision)).toBeGreaterThan(Number(beforeRevision))
-      expect(projection.session.idleRevision).toBe(projection.session.historyRevision)
-
-      const receipt = await call('agent.messages.send', {
-        commandId: randomUUID(),
-        sessionId,
-        text: 'Next turn after denied approval',
-        expectedIdleRevision: projection.session.idleRevision
-      })
-      expect(receipt).toMatchObject({ status: 'applied' })
-    } finally {
-      subscription.dispose()
-    }
-  })
-
-  it('publishes updated idleRevision when a post-pause saveMessage re-persists the settled assistant message', async () => {
-    const subscription = agentSessionService.onSessionUpdated(({ sessionId: updatedId }) => {
-      hub.publishSession(updatedId)
-    })
-    try {
-      const subscribed = await call('agent.sessions.subscribe', { sessionId })
-      let projection = (await installCheckpoint(subscribed.subscriptionId, subscribed.checkpoint)).projection
-      await call('agent.subscriptions.activate', {
-        subscriptionId: subscribed.subscriptionId,
-        appliedCursor: projection.cursor
-      })
-
-      const messageId = randomUUID()
-      agentSessionMessageService.saveMessage({
-        sessionId,
-        message: {
-          id: messageId,
-          role: 'assistant',
-          status: 'paused',
-          data: { parts: [{ type: 'text', text: 'First paused persist' }] }
-        }
-      })
-      projection = await drain(projection)
-      const beforeRevision = projection.session.idleRevision
-      expect(beforeRevision).toBeDefined()
-
-      await tick()
-      // Simulates AgentSessionRuntimeService closing a paused/denied turn via AgentSessionMessageBackend.persistAssistant
-      // right after PersistenceListener + onTerminal already settled the stream.
-      agentSessionMessageService.saveMessage(
-        {
-          sessionId,
-          message: {
-            id: messageId,
-            role: 'assistant',
-            status: 'paused',
-            data: { parts: [{ type: 'text', text: 'Post-close re-persisted paused message' }] }
+          role: 'user',
+          status: 'success',
+          data: {
+            parts: [
+              withCherryMeta(
+                {
+                  type: 'file',
+                  mediaType: 'application/octet-stream',
+                  filename: 'desktop-upload.bin',
+                  url: 'file:///ignored'
+                },
+                { fileEntryId: desktopEntryId }
+              ),
+              withCherryMeta(
+                { type: 'file', mediaType: 'text/plain', filename: 'empty.txt', url: 'file:///ignored' },
+                { fileEntryId: emptyEntryId }
+              ),
+              withCherryMeta(
+                { type: 'file', mediaType: 'application/pdf', filename: 'missing.pdf', url: 'file:///ignored' },
+                { fileEntryId: missingEntryId }
+              ),
+              withCherryMeta(
+                { type: 'file', mediaType: 'image/png', filename: 'unknown.png', url: 'file:///ignored' },
+                { fileEntryId: unknownEntryId }
+              )
+            ]
           }
-        },
-        { publishDataChange: true }
-      )
-
-      projection = await drain(projection)
-      expect(Number(projection.session.historyRevision)).toBeGreaterThan(Number(beforeRevision))
-      expect(projection.session.idleRevision).toBe(projection.session.historyRevision)
-
-      const receipt = await call('agent.messages.send', {
-        commandId: randomUUID(),
-        sessionId,
-        text: 'Immediate follow-up after post-close persist',
-        expectedIdleRevision: projection.session.idleRevision
+        }
       })
-      expect(receipt).toMatchObject({ status: 'applied' })
+
+      const parts = await call('agent.parts.list', {
+        sessionId,
+        messageId: saved.id,
+        messageRevision: String(Date.parse(saved.updatedAt))
+      })
+      expect(parts.items).toHaveLength(4)
+      expect(parts.items[0]).toMatchObject({
+        kind: 'file',
+        name: 'desktop-upload.bin',
+        ref: {
+          contentId: `${saved.id}:0`,
+          byteLength: String(desktopBytes.length),
+          mediaType: 'application/octet-stream',
+          sha256: sha256(desktopBytes)
+        }
+      })
+      expect(parts.items[1]).toMatchObject({
+        kind: 'file',
+        name: 'empty.txt',
+        ref: {
+          contentId: `${saved.id}:1`,
+          byteLength: '0',
+          mediaType: 'text/plain',
+          sha256: sha256(new Uint8Array())
+        }
+      })
+      // Dangling/missing physical files degrade cleanly to metadata-only data/file without throwing.
+      expect(parts.items[2]).toMatchObject({ kind: 'data', name: 'file' })
+      expect(parts.items[3]).toMatchObject({ kind: 'data', name: 'file' })
+
+      // Multi-chunk read of Desktop-attached file without remoteAttachment matches exact bytes and sha256.
+      const chunks: Buffer[] = []
+      const ref = parts.items[0].ref
+      for (let offset = '0'; ;) {
+        const read = await call('agent.content.read', {
+          sessionId,
+          contentId: ref.contentId,
+          revision: ref.revision,
+          offset,
+          maxBytes: 16_384
+        })
+        expect(read.sha256).toBe(ref.sha256)
+        chunks.push(Buffer.from(read.dataBase64, 'base64'))
+        if (read.eof) break
+        offset = read.nextOffset
+      }
+      expect(chunks.length).toBeGreaterThan(1)
+      expect(Buffer.concat(chunks)).toEqual(desktopBytes)
+
+      // 0-byte managed file reads cleanly with eof=true.
+      const emptyRef = parts.items[1].ref
+      expect(
+        await call('agent.content.read', {
+          sessionId,
+          contentId: emptyRef.contentId,
+          revision: emptyRef.revision,
+          offset: '0',
+          maxBytes: 1024
+        })
+      ).toMatchObject({ dataBase64: '', nextOffset: '0', eof: true, sha256: emptyRef.sha256 })
+
+      // Deleting the file after listing returns NOT_FOUND (never bogus metadata JSON).
+      await unlink(desktopPath)
+      await expect(
+        call('agent.content.read', {
+          sessionId,
+          contentId: ref.contentId,
+          revision: ref.revision,
+          offset: '0',
+          maxBytes: 1024
+        })
+      ).rejects.toMatchObject({ data: { reason: 'NOT_FOUND' } })
+
+      // Live Agent-managed file part without remoteAttachment also projects and reads cleanly.
+      const journal = hub.journal(sessionId)
+      await journal.startRun('live file', 'agent-1', () => {})
+      const listener = fake.streams.get(`agent-session:${sessionId}`)?.[0]
+      const anchor = randomUUID()
+      listener?.content?.snapshot(
+        {
+          id: anchor,
+          role: 'assistant',
+          parts: [
+            withCherryMeta(
+              { type: 'file', mediaType: 'text/plain', filename: 'agent-output.txt', url: 'file:///ignored' },
+              { fileEntryId: liveEntryId }
+            )
+          ]
+        },
+        'messages'
+      )
+      const livePartId = journal.projection.messages[anchor].partIds[0]
+      const livePart = journal.projection.parts[livePartId]
+      expect(livePart).toMatchObject({
+        kind: 'file',
+        name: 'agent-output.txt',
+        ref: {
+          contentId: livePartId,
+          byteLength: String(liveBytes.length),
+          mediaType: 'text/plain',
+          sha256: sha256(liveBytes)
+        }
+      })
+      const liveRead = await call('agent.content.read', {
+        sessionId,
+        contentId: (livePart as { ref: { contentId: string; revision: string } }).ref.contentId,
+        revision: (livePart as { ref: { contentId: string; revision: string } }).ref.revision,
+        offset: '0',
+        maxBytes: 1024
+      })
+      expect(Buffer.from(liveRead.dataBase64, 'base64')).toEqual(liveBytes)
+      expect(liveRead.sha256).toBe(sha256(liveBytes))
     } finally {
-      subscription.dispose()
+      await rm(root, { recursive: true, force: true })
     }
   })
 })

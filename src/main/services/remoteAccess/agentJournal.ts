@@ -34,6 +34,7 @@ import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import {
   contentOf,
@@ -128,8 +129,10 @@ export class SessionJournal {
   projection: AgentProjection
   private writeEvent: ReturnType<typeof createAgentJournalWriter>
   readonly pins = new Map<string, Uint8Array>()
-  private readonly retainedLivePins = new Set<string>()
-  private lastCommittedMessageAt = 0
+  private readonly liveFiles = new Map<
+    string,
+    { fileEntryId: string; remoteAttachment?: { byteLength: number; sha256: string } }
+  >()
   lastUsedAt = Date.now()
   private starting = 0
   private seq = 0
@@ -155,7 +158,6 @@ export class SessionJournal {
   ) {
     this.topicId = buildAgentSessionTopicId(sessionId)
     this.projection = this.emptyProjection()
-    this.lastCommittedMessageAt = Number(this.projection.session.historyRevision)
     this.writeEvent = createAgentJournalWriter(this.projection, integrity)
   }
 
@@ -172,7 +174,7 @@ export class SessionJournal {
       !this.starting &&
       !this.execution &&
       !this.observers.size &&
-      !application.get('AiStreamManager').hasLiveStream(this.topicId) &&
+      !application.get('AiStreamManager').hasUnsettledTopicWork(this.topicId) &&
       !application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
     )
   }
@@ -281,6 +283,15 @@ export class SessionJournal {
     return text !== undefined ? utf8(text) : undefined
   }
 
+  liveFile(
+    contentId: string,
+    revision: string
+  ): { fileEntryId: string; remoteAttachment?: { byteLength: number; sha256: string } } | undefined {
+    const part = this.projection.parts[contentId]
+    if (!part || part.kind !== 'file' || part.revision !== revision) return undefined
+    return this.liveFiles.get(`${contentId}:${revision}`)
+  }
+
   /** Attach to a locally started execution; replay from the owner's buffer fills the projection. */
   poll(): void {
     const manager = application.get('AiStreamManager')
@@ -290,6 +301,7 @@ export class SessionJournal {
       if (
         this.execution &&
         this.listener &&
+        !manager.hasUnsettledTopicWork(this.topicId) &&
         !application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
       ) {
         this.listener.dispose()
@@ -313,9 +325,6 @@ export class SessionJournal {
     if (!attached) {
       listener.dispose()
       if (this.listener === listener) this.listener = undefined
-      if (this.execution?.executionId === listener.executionId) {
-        this.abandonExecution(listener.executionId, new Error('Live stream ended before listener attached'))
-      }
       return
     }
     if (listener.current) this.ensureExecution(listener.executionId)
@@ -561,8 +570,11 @@ export class SessionJournal {
     after?: string | null
   ): void {
     projected.partId = partId
-    if (projected.kind !== 'file' && 'ref' in projected.content)
+    if (projected.kind === 'file') {
+      projected.ref = { ...projected.ref, contentId: partId }
+    } else if ('ref' in projected.content) {
       projected.content = { ref: { ...projected.content.ref, contentId: partId } }
+    }
     const part: AgentPart =
       projected.kind === 'text' || projected.kind === 'reasoning'
         ? {
@@ -581,6 +593,15 @@ export class SessionJournal {
       })
     ) {
       return
+    }
+    if (part.kind === 'file' && source.type === 'file') {
+      const meta = readCherryMeta(source)
+      if (meta?.fileEntryId) {
+        this.liveFiles.set(`${part.partId}:${part.revision}`, {
+          fileEntryId: meta.fileEntryId,
+          remoteAttachment: meta.remoteAttachment
+        })
+      }
     }
     if (text.length > INLINE_TEXT_LIMIT) this.pins.set(`${part.partId}:${part.revision}`, utf8(text))
     if (previous) this.append({ kind: 'part.replaced', payload: { messageId, baseRevision: previous.revision, part } })
@@ -605,7 +626,7 @@ export class SessionJournal {
       }
       return
     }
-    if (part.state !== 'output-available' && part.state !== 'output-error' && part.state !== 'output-denied') return
+    if (part.state !== 'output-available' && part.state !== 'output-denied') return
     for (const [id, approval] of execution.approvals)
       if (approval.toolCallId === part.toolCallId)
         this.markInteraction(id, part.state === 'output-denied' ? 'denied' : 'approved')
@@ -727,15 +748,13 @@ export class SessionJournal {
           text,
           failed ? 'failed' : 'completed'
         )
-        for (const [approvalId, approval] of execution.approvals) {
-          if (approval.toolCallId === chunk.toolCallId)
-            this.markInteraction(approvalId, chunk.type === 'tool-output-denied' ? 'denied' : 'approved')
+        if (chunk.type === 'tool-output-available' || chunk.type === 'tool-output-denied') {
+          for (const [approvalId, approval] of execution.approvals) {
+            if (approval.toolCallId === chunk.toolCallId)
+              this.markInteraction(approvalId, chunk.type === 'tool-output-denied' ? 'denied' : 'approved')
+          }
         }
-        if (
-          execution.status === 'awaiting-approval' &&
-          ![...execution.approvals.values()].some((approval) => approval.status === 'pending')
-        )
-          this.setStatus(execution, 'running')
+        this.settleApprovals(execution)
         return
       }
       case 'tool-approval-request': {
@@ -903,9 +922,14 @@ export class SessionJournal {
     }
   }
 
-  publishSession(): void {
-    if (!this.execution && !this.starting && !application.get('AiStreamManager').hasLiveStream(this.topicId)) {
-      this.commitHistory(true)
+  publishSession(messagesChanged = false): void {
+    if (
+      messagesChanged &&
+      !this.execution &&
+      !this.starting &&
+      !application.get('AiStreamManager').hasLiveStream(this.topicId)
+    ) {
+      this.commitHistory()
     }
     const session = toSessionSummary(getSession(this.sessionId), this.execution?.executionId)
     if (session)
@@ -916,21 +940,12 @@ export class SessionJournal {
   }
 
   /** Durable rows changed since the last committed revision; the session's updatedAt is the history revision. */
-  private commitHistory(requireMessages = false): Set<string> {
+  private commitHistory(): Set<string> {
     const session = getSession(this.sessionId)
     const previous = Number(this.projection.session.historyRevision)
     const historyRevision = revisionOf(session.updatedAt)
     if (Number(historyRevision) <= previous) return new Set()
-    const threshold = Math.max(previous, this.lastCommittedMessageAt)
-    const messages = agentSessionMessageService
-      .listSessionMessages(this.sessionId, { limit: 50 })
-      .items.filter((message) => Date.parse(message.updatedAt) > threshold)
-    if (requireMessages && !messages.length) return new Set()
-    this.lastCommittedMessageAt = Math.max(
-      this.lastCommittedMessageAt,
-      Number(historyRevision),
-      ...messages.map((message) => Date.parse(message.updatedAt))
-    )
+    const messages = agentSessionMessageService.listUpdatedMessageRevisions(this.sessionId, previous)
     this.append({
       kind: 'history.committed',
       payload: {
@@ -1067,10 +1082,14 @@ export class SessionJournal {
       this.projection.parts[part.partId] = { ...part, content: { text: new TextDecoder().decode(bytes) } }
     }
     if (
-      this.retainedLivePins.size &&
+      this.liveFiles.size &&
       (pending.kind === 'message.removed' || pending.kind === 'part.removed' || pending.kind === 'part.replaced')
     ) {
-      this.pruneRetainedLivePins()
+      for (const liveKey of this.liveFiles.keys()) {
+        const split = liveKey.lastIndexOf(':')
+        const livePart = this.projection.parts[liveKey.slice(0, split)]
+        if (!livePart || livePart.revision !== liveKey.slice(split + 1)) this.liveFiles.delete(liveKey)
+      }
     }
     this.seq += 1
     const eventBytes = utf8(JSON.stringify(event)).length
@@ -1088,10 +1107,9 @@ export class SessionJournal {
     this.entries = []
     this.retainedBytes = 0
     this.pins.clear()
-    this.retainedLivePins.clear()
+    this.liveFiles.clear()
     this.interactionDetails.clear()
     this.projection = this.emptyProjection()
-    this.lastCommittedMessageAt = Number(this.projection.session.historyRevision)
     this.writeEvent = createAgentJournalWriter(this.projection, integrity)
     if (this.execution) {
       this.execution.messageId = undefined
@@ -1112,28 +1130,7 @@ export class SessionJournal {
     this.retainedBytes -= entry.bytes
     if (entry.contentKey) {
       this.retainedBytes -= this.pins.get(entry.contentKey)?.byteLength ?? 0
-      if (this.isLivePartPin(entry.contentKey)) {
-        this.retainedLivePins.add(entry.contentKey)
-      } else {
-        this.pins.delete(entry.contentKey)
-        this.retainedLivePins.delete(entry.contentKey)
-      }
-    }
-  }
-
-  private isLivePartPin(key: string): boolean {
-    const split = key.lastIndexOf(':')
-    if (split <= 0) return false
-    const part = this.projection.parts[key.slice(0, split)]
-    return Boolean(part && part.revision === key.slice(split + 1))
-  }
-
-  private pruneRetainedLivePins(): void {
-    for (const key of this.retainedLivePins) {
-      if (!this.isLivePartPin(key)) {
-        this.pins.delete(key)
-        this.retainedLivePins.delete(key)
-      }
+      this.pins.delete(entry.contentKey)
     }
   }
 }
@@ -1173,22 +1170,10 @@ class RemoteAgentListener implements StreamListener {
           this.journal.onPart(this, change)
           return
         }
-        if (
-          this.pending &&
-          (this.pending.source !== 'part' ||
-            this.pending.partId !== change.partId ||
-            this.pending.text.length + change.text.length > APPEND_CHARS)
+        this.queueDelta(
+          { source: 'part', partId: change.partId, text: change.text },
+          (pending) => pending.source === 'part' && pending.partId === change.partId
         )
-          this.flushPending()
-        if (this.pending) this.pending.text += change.text
-        else {
-          this.pending = { source: 'part', partId: change.partId, text: change.text }
-          this.pendingStartedAt = performance.now()
-          this.flushTimer = setTimeout(() => this.guard(() => this.flushPending()), COALESCE_WINDOW_MS)
-          this.flushTimer.unref()
-        }
-        if (this.pending.text.length >= APPEND_CHARS || performance.now() - this.pendingStartedAt >= COALESCE_WINDOW_MS)
-          this.flushPending()
       })
     }
   }
@@ -1212,25 +1197,28 @@ class RemoteAgentListener implements StreamListener {
       }
       const identifier = chunk.type === 'tool-input-delta' ? chunk.toolCallId : chunk.id
       const text = chunk.type === 'tool-input-delta' ? chunk.inputTextDelta : chunk.delta
-      if (
-        this.pending &&
-        (this.pending.source !== 'chunk' ||
-          this.pending.type !== chunk.type ||
-          this.pending.identifier !== identifier ||
-          this.pending.anchorMessageId !== anchorMessageId ||
-          this.pending.text.length + text.length > APPEND_CHARS)
+      this.queueDelta(
+        { source: 'chunk', type: chunk.type, identifier, anchorMessageId, text },
+        (pending) =>
+          pending.source === 'chunk' &&
+          pending.type === chunk.type &&
+          pending.identifier === identifier &&
+          pending.anchorMessageId === anchorMessageId
       )
-        this.flushPending()
-      if (this.pending) this.pending.text += text
-      else {
-        this.pending = { source: 'chunk', type: chunk.type, identifier, anchorMessageId, text }
-        this.pendingStartedAt = performance.now()
-        this.flushTimer = setTimeout(() => this.guard(() => this.flushPending()), COALESCE_WINDOW_MS)
-        this.flushTimer.unref()
-      }
-      if (this.pending.text.length >= APPEND_CHARS || performance.now() - this.pendingStartedAt >= COALESCE_WINDOW_MS)
-        this.flushPending()
     })
+  }
+  private queueDelta(next: PendingDelta, sameTarget: (pending: PendingDelta) => boolean): void {
+    if (this.pending && (!sameTarget(this.pending) || this.pending.text.length + next.text.length > APPEND_CHARS))
+      this.flushPending()
+    if (this.pending) this.pending.text += next.text
+    else {
+      this.pending = next
+      this.pendingStartedAt = performance.now()
+      this.flushTimer = setTimeout(() => this.guard(() => this.flushPending()), COALESCE_WINDOW_MS)
+      this.flushTimer.unref()
+    }
+    if (this.pending.text.length >= APPEND_CHARS || performance.now() - this.pendingStartedAt >= COALESCE_WINDOW_MS)
+      this.flushPending()
   }
   onDone(result: StreamDoneResult): void {
     this.onTerminal(result)
@@ -1289,8 +1277,8 @@ export class RemoteAgentHub {
   readonly uploads = new RemoteUploads()
   private readonly journals = new Map<string, SessionJournal>()
 
-  publishSession(sessionId: string): void {
-    this.journals.get(sessionId)?.publishSession()
+  publishSession(sessionId: string, messagesChanged = false): void {
+    this.journals.get(sessionId)?.publishSession(messagesChanged)
   }
 
   journal(sessionId: string): SessionJournal {

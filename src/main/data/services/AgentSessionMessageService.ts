@@ -7,6 +7,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -2239,6 +2240,33 @@ export class AgentSessionMessageService {
     }
   }
 
+  /** Active-path message IDs and revisions updated strictly after `updatedAfterMs`, regardless of depth. */
+  listUpdatedMessageRevisions(
+    sessionId: string,
+    updatedAfterMs: number,
+    limit = 50
+  ): Array<{ id: string; updatedAt: string }> {
+    const database = application.get('DbService').getDb()
+    this.assertActiveSession(database, sessionId)
+    const head = getAgentSessionHead(database, sessionId)
+    if (!head) return []
+    const rows = database
+      .select({ id: sessionMessagesTable.id, updatedAt: sessionMessagesTable.updatedAt })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          ne(sessionMessagesTable.role, 'root'),
+          inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)),
+          gt(sessionMessagesTable.updatedAt, updatedAfterMs)
+        )
+      )
+      .orderBy(desc(sessionMessagesTable.updatedAt))
+      .limit(limit)
+      .all()
+    return rows.map((row) => ({ id: row.id, updatedAt: timestampToISO(row.updatedAt) }))
+  }
+
   /**
    * Cursor-paginated message read. Walks newest-first; an absent cursor
    * returns the most recent page, each `nextCursor` walks one page older.
@@ -4325,6 +4353,9 @@ export class AgentSessionMessageService {
         entityIds: [messageId]
       }))
     ])
+    for (const sessionId of new Set([...activitySessionIds, ...changes.map(({ sessionId }) => sessionId)])) {
+      agentSessionService.notifySessionUpdated(sessionId)
+    }
   }
 
   /** Reject ownership changes before any message row is written in this transaction. */

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 
 import { getToolName, isToolUIPart } from 'ai'
@@ -32,7 +33,7 @@ import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type UniqueModelId, UniqueModelIdSchema, parseUniqueModelId } from '@shared/data/types/model'
-import { readCherryMeta } from '@shared/data/types/uiParts'
+import { type CherryFileMeta, readCherryMeta } from '@shared/data/types/uiParts'
 import type { SerializedError } from '@shared/types/error'
 import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvailability'
 
@@ -57,6 +58,69 @@ const DEFAULT_INLINE_LIMIT: InlineLimit = { maxChars: INLINE_TEXT_LIMIT }
 const PERSISTED_INLINE_LIMIT: InlineLimit = {
   maxChars: PERSISTED_INLINE_TEXT_LIMIT,
   maxJsonBytes: PERSISTED_INLINE_JSON_BYTES
+}
+const FILE_HASH_CHUNK_BYTES = 64 * 1024
+const MAX_FILE_HASH_CACHE = 256
+const managedFileHashCache = new Map<string, { size: number; mtimeMs: number; sha256: string }>()
+
+function rememberManagedFileHash(physicalPath: string, entry: { size: number; mtimeMs: number; sha256: string }): void {
+  managedFileHashCache.delete(physicalPath)
+  managedFileHashCache.set(physicalPath, entry)
+  if (managedFileHashCache.size > MAX_FILE_HASH_CACHE) {
+    const oldest = managedFileHashCache.keys().next().value
+    if (oldest !== undefined) managedFileHashCache.delete(oldest)
+  }
+}
+
+function resolveManagedFilePath(fileEntryId: string): string | undefined {
+  const parsed = FileEntryIdSchema.safeParse(fileEntryId)
+  if (!parsed.success) return undefined
+  try {
+    const physicalPath = application.get('FileManager').getPhysicalPath(parsed.data)
+    return typeof physicalPath === 'string' && physicalPath.length > 0 ? physicalPath : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function resolveManagedFileRef(meta: CherryFileMeta | undefined): { byteLength: number; sha256: string } | undefined {
+  if (!meta?.fileEntryId) return undefined
+  if (meta.remoteAttachment) return meta.remoteAttachment
+  const physicalPath = resolveManagedFilePath(meta.fileEntryId)
+  if (!physicalPath) return undefined
+  let fd: number | undefined
+  try {
+    fd = openSync(physicalPath, 'r')
+    const stats = fstatSync(fd)
+    if (!stats.isFile()) return undefined
+    const cached = managedFileHashCache.get(physicalPath)
+    if (cached && cached.size === stats.size && cached.mtimeMs === stats.mtimeMs) {
+      return { byteLength: stats.size, sha256: cached.sha256 }
+    }
+    const hash = createHash('sha256')
+    const chunk = Buffer.allocUnsafe(Math.min(FILE_HASH_CHUNK_BYTES, Math.max(1, stats.size)))
+    let totalRead = 0
+    for (;;) {
+      const bytesRead = readSync(fd, chunk, 0, chunk.length, null)
+      if (bytesRead === 0) break
+      hash.update(chunk.subarray(0, bytesRead))
+      totalRead += bytesRead
+    }
+    if (totalRead !== stats.size || fstatSync(fd).size !== stats.size) return undefined
+    const digest = hash.digest('hex')
+    rememberManagedFileHash(physicalPath, { size: stats.size, mtimeMs: stats.mtimeMs, sha256: digest })
+    return { byteLength: stats.size, sha256: digest }
+  } catch {
+    return undefined
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd)
+      } catch {
+        // Ignore close errors while degrading unreadable files.
+      }
+    }
+  }
 }
 
 export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
@@ -180,21 +244,23 @@ function dataPart(
 }
 
 /** Persisted parts get index-based IDs; live parts use stream IDs and are tombstoned once history commits. */
-export function projectPersistedParts(message: AgentSessionMessageEntity): ProjectedPart[] {
+export function projectPersistedParts(message: AgentSessionMessageEntity, resolveFiles = true): ProjectedPart[] {
   return projectMessageParts(
     { id: message.id, parts: message.data.parts ?? [], modelId: message.modelId },
     revisionOf(message.updatedAt),
-    PERSISTED_INLINE_LIMIT
+    PERSISTED_INLINE_LIMIT,
+    resolveFiles
   )
 }
 
 export function projectMessageParts(
   message: { id: string; parts: CherryMessagePart[]; modelId?: string | null },
   revision: string,
-  inlineLimit: InlineLimit = DEFAULT_INLINE_LIMIT
+  inlineLimit: InlineLimit = DEFAULT_INLINE_LIMIT,
+  resolveFiles = true
 ): ProjectedPart[] {
   return message.parts.flatMap((part, index) =>
-    projectMessagePart(part, `${message.id}:${index}`, revision, message.modelId, inlineLimit)
+    projectMessagePart(part, `${message.id}:${index}`, revision, message.modelId, inlineLimit, resolveFiles)
   )
 }
 
@@ -203,7 +269,8 @@ export function projectMessagePart(
   partId: string,
   revision: string,
   modelId?: string | null,
-  inlineLimit: InlineLimit = DEFAULT_INLINE_LIMIT
+  inlineLimit: InlineLimit = DEFAULT_INLINE_LIMIT,
+  resolveFiles = true
 ): ProjectedPart[] {
   const projected: ProjectedPart[] = []
   if (part.type === 'text' || part.type === 'reasoning') {
@@ -264,8 +331,8 @@ export function projectMessagePart(
       )
     )
   } else if (part.type === 'file') {
-    const metadata = readCherryMeta(part)?.remoteAttachment
-    if (metadata && readCherryMeta(part)?.fileEntryId) {
+    const fileRef = resolveFiles ? resolveManagedFileRef(readCherryMeta(part)) : undefined
+    if (fileRef) {
       projected.push({
         text: '',
         part: {
@@ -276,9 +343,9 @@ export function projectMessagePart(
           ref: {
             contentId: partId,
             revision,
-            byteLength: String(metadata.byteLength),
+            byteLength: String(fileRef.byteLength),
             mediaType: part.mediaType,
-            sha256: metadata.sha256
+            sha256: fileRef.sha256
           }
         }
       })
@@ -336,7 +403,10 @@ function toMessageMetadata(message: AgentSessionMessageEntity) {
 }
 
 export function toMessage(message: AgentSessionMessageEntity): AgentMessage {
-  return { ...toMessageMetadata(message), partIds: projectPersistedParts(message).map(({ part }) => part.partId) }
+  return {
+    ...toMessageMetadata(message),
+    partIds: projectPersistedParts(message, false).map(({ part }) => part.partId)
+  }
 }
 
 export function listMessages(
@@ -394,7 +464,21 @@ export function readPersistedContent(sessionId: string, contentId: string, revis
     const bytes = utf8(JSON.stringify(form))
     return contentId === `${inputId}:form:${sha256(bytes)}` ? bytes : undefined
   }
-  const projected = projectPersistedParts(message).find(({ part }) => part.partId === contentId)
+  const rest = contentId.slice(messageId.length + 1)
+  const [indexText] = rest.split(':')
+  const index = Number(indexText)
+  if (!Number.isInteger(index) || index < 0 || String(index) !== indexText) return undefined
+  const source = message.data.parts?.[index]
+  if (!source) return undefined
+  if (source.type === 'file' && readCherryMeta(source)?.fileEntryId) return undefined
+  const projected = projectMessagePart(
+    source,
+    `${message.id}:${index}`,
+    revision,
+    message.modelId,
+    PERSISTED_INLINE_LIMIT,
+    false
+  ).find(({ part }) => part.partId === contentId)
   return projected ? utf8(projected.text) : undefined
 }
 
@@ -572,6 +656,68 @@ export function createSessionTx(
   )
 }
 
+export async function readManagedFileContent(
+  fileEntryId: string,
+  remoteAttachment: { byteLength: number; sha256: string } | undefined,
+  params: AgentParams<'agent.content.read'>
+) {
+  const offset = Number(params.offset)
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new RemoteRpcError('NOT_FOUND', 'Invalid file offset')
+  const physicalPath = resolveManagedFilePath(fileEntryId)
+  if (!physicalPath) throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+  let handle: Awaited<ReturnType<typeof open>>
+  try {
+    handle = await open(physicalPath, 'r')
+  } catch {
+    throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+  }
+  try {
+    const stats = await handle.stat()
+    if (!stats.isFile()) throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+    let byteLength: number
+    let fileSha256: string
+    if (remoteAttachment) {
+      byteLength = remoteAttachment.byteLength
+      fileSha256 = remoteAttachment.sha256
+      if (stats.size !== byteLength) throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+    } else {
+      byteLength = stats.size
+      const cached = managedFileHashCache.get(physicalPath)
+      if (cached && cached.size === stats.size && cached.mtimeMs === stats.mtimeMs) {
+        fileSha256 = cached.sha256
+      } else {
+        const hash = createHash('sha256')
+        const chunk = Buffer.allocUnsafe(Math.min(FILE_HASH_CHUNK_BYTES, Math.max(1, byteLength)))
+        let position = 0
+        while (position < byteLength) {
+          const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, byteLength - position), position)
+          if (bytesRead === 0) break
+          hash.update(chunk.subarray(0, bytesRead))
+          position += bytesRead
+        }
+        if (position !== byteLength || (await handle.stat()).size !== byteLength)
+          throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+        fileSha256 = hash.digest('hex')
+        rememberManagedFileHash(physicalPath, { size: stats.size, mtimeMs: stats.mtimeMs, sha256: fileSha256 })
+      }
+    }
+    if (offset > byteLength) throw new RemoteRpcError('NOT_FOUND', 'Invalid file offset')
+    const bytes = Buffer.alloc(Math.min(params.maxBytes, byteLength - offset))
+    const { bytesRead } = bytes.length ? await handle.read(bytes, 0, bytes.length, offset) : { bytesRead: 0 }
+    if (bytesRead !== bytes.length || (await handle.stat()).size !== byteLength)
+      throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+    return {
+      ...params,
+      dataBase64: bytes.toString('base64'),
+      nextOffset: String(offset + bytesRead),
+      eof: offset + bytesRead === byteLength,
+      sha256: fileSha256
+    }
+  } finally {
+    await handle.close()
+  }
+}
+
 /** Resolve bytes only through a current message reference, never a client-supplied file path. */
 export async function readPersistedFileContent(params: AgentParams<'agent.content.read'>) {
   const [messageId] = params.contentId.split(':')
@@ -587,30 +733,8 @@ export async function readPersistedFileContent(params: AgentParams<'agent.conten
   const part = message.data.parts?.[index]
   if (part?.type !== 'file') return undefined
   const meta = readCherryMeta(part)
-  if (!meta?.remoteAttachment || !meta.fileEntryId) return undefined
+  if (!meta?.fileEntryId) return undefined
   if (revisionOf(message.updatedAt) !== params.revision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'Content revision expired')
-  const offset = Number(params.offset)
-  const { byteLength, sha256 } = meta.remoteAttachment
-  if (!Number.isSafeInteger(offset) || offset < 0 || offset > byteLength)
-    throw new RemoteRpcError('NOT_FOUND', 'Invalid file offset')
-  const handle = await open(
-    application.get('FileManager').getPhysicalPath(FileEntryIdSchema.parse(meta.fileEntryId)),
-    'r'
-  )
-  try {
-    const bytes = Buffer.alloc(Math.min(params.maxBytes, byteLength - offset))
-    const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset)
-    if (bytesRead !== bytes.length || (await handle.stat()).size !== byteLength)
-      throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
-    return {
-      ...params,
-      dataBase64: bytes.toString('base64'),
-      nextOffset: String(offset + bytesRead),
-      eof: offset + bytesRead === byteLength,
-      sha256
-    }
-  } finally {
-    await handle.close()
-  }
+  return readManagedFileContent(meta.fileEntryId, meta.remoteAttachment, params)
 }

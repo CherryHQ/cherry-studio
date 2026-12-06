@@ -1800,8 +1800,7 @@ describe('remote agent access', () => {
     expect(fake.runtime.respondToolApproval).toHaveBeenCalledWith(
       'question',
       { approved: true, updatedInput: { ...input, answers: params.response.answers } },
-      anchor,
-      `agent-session:${sessionId}`
+      anchor
     )
     expect(await call('agent.interactions.respond', params)).toEqual(receipt)
     expect(fake.runtime.respondToolApproval).toHaveBeenCalledTimes(1)
@@ -2012,8 +2011,7 @@ describe('remote agent access', () => {
     expect(fake.runtime.respondToolApproval).toHaveBeenCalledExactlyOnceWith(
       'native-question',
       { approved: true, updatedInput: { ...input, answers, action: 'submit', selections: [{ selected: ['src'] }] } },
-      anchor,
-      `agent-session:${sessionId}`
+      anchor
     )
   })
 
