@@ -51,6 +51,10 @@ function getRawModelId(model: Pick<Partial<Model>, 'apiModelId' | 'id'>): string
   return model.apiModelId ?? (model.id ? parseUniqueModelId(model.id).modelId : '')
 }
 
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
+}
+
 export function toCreateModelDto(
   providerId: string,
   model: Model,
@@ -67,9 +71,12 @@ export function toCreateModelDto(
     group: model.group,
     ...(capabilities ? { capabilities: [...capabilities] } : {}),
     ...(resolvedEndpointTypes?.length ? { endpointTypes: [...resolvedEndpointTypes] } : {}),
-    // Discovered rather than registry-supplied for local providers — Ollama's window comes from
-    // `/api/show`, and dropping it here leaves the row without one, so no `num_ctx` is ever sent.
-    ...(model.contextWindow ? { contextWindow: model.contextWindow } : {})
+    // Preserve discovered limits (e.g. Ollama `/api/show`, oMLX, UncensoredLabs `/v1/models`)
+    // through creation; for preset-backed models matching the registry baseline, ModelService
+    // strips baseline-equal fields from the stored delta so registry defaults stay inherited.
+    ...(isPositiveInteger(model.contextWindow) ? { contextWindow: model.contextWindow } : {}),
+    ...(isPositiveInteger(model.maxInputTokens) ? { maxInputTokens: model.maxInputTokens } : {}),
+    ...(isPositiveInteger(model.maxOutputTokens) ? { maxOutputTokens: model.maxOutputTokens } : {})
   }
 }
 
@@ -142,6 +149,12 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
       if (field === 'name' && keepFetchedName) {
         continue
       }
+      if (
+        (field === 'contextWindow' || field === 'maxInputTokens' || field === 'maxOutputTokens') &&
+        isPositiveInteger(base[field])
+      ) {
+        continue
+      }
       const value = registry[field]
       if (value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0)) {
         ;(merged as Record<string, unknown>)[field] = value
@@ -161,15 +174,23 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
 export async function fetchResolvedProviderModels(providerId: string): Promise<ListedModels<Model>> {
   try {
     logger.info('Fetching provider models via IPC', { providerId })
-    const { models: fetched, skippedModels } = await ipcApi.request('ai.provider.model.list', {
+    const {
+      models: fetched,
+      skippedModels,
+      isPartial
+    } = await ipcApi.request('ai.provider.model.list', {
       providerId,
       throwOnError: true
     })
     logger.info('Fetched provider models', { providerId, fetchedModelCount: fetched.length })
-    // Enrichment rebuilds the array, so the notice main reported alongside the
-    // models is carried onto the result.
+    // Enrichment rebuilds the array, so the notice and completeness flag main
+    // reported alongside the models are carried onto the result.
     const models = await enrichFetchedModels(providerId, fetched)
-    return skippedModels ? { models, skippedModels } : { models }
+    return {
+      models,
+      ...(skippedModels ? { skippedModels } : {}),
+      ...(isPartial ? { isPartial: true } : {})
+    }
   } catch (error) {
     logger.error('Failed to fetch and resolve provider models', {
       providerId,

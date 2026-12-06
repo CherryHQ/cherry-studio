@@ -433,10 +433,13 @@ export const aiRequestSchemas = {
       throwOnError: z.boolean().optional()
     }),
     // A listing, not a bare array: a provider whose "models" are its own files
-    // (ComfyUI) holds some back, and the caller has to be able to say which.
+    // (ComfyUI) holds some back, and the caller has to be able to say which;
+    // malformed rows also mark the listing partial so reconciliation does not
+    // treat missing saved models as stale.
     output: z.object({
       models: z.array(ModelSchema.partial()),
-      skippedModels: z.array(z.string()).optional()
+      skippedModels: z.array(z.string()).optional(),
+      isPartial: z.boolean().optional()
     })
   }),
   'ai.provider.model.check': defineRoute({

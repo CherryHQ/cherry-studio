@@ -123,7 +123,7 @@ export function useProviderModelPullReconcile(providerId: string) {
     setHasLoadedCompleteRemoteModels(false)
     setLoadErrorMessage(null)
     try {
-      const { models, skippedModels = [] } = await fetchResolvedProviderModels(providerId)
+      const { models, skippedModels = [], isPartial = false } = await fetchResolvedProviderModels(providerId)
       if (!isLatestLoad()) return null
 
       const fetched = models.filter((model) => model.name?.trim())
@@ -134,7 +134,7 @@ export function useProviderModelPullReconcile(providerId: string) {
         })
       }
       setFetchedModels(fetched)
-      setHasLoadedCompleteRemoteModels(true)
+      setHasLoadedCompleteRemoteModels(!isPartial)
       return { models: uniqueById(fetched), error: null }
     } catch (error) {
       if (!isLatestLoad()) return null
