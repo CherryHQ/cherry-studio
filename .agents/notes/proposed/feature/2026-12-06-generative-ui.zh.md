@@ -77,9 +77,9 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 
 ### 提供工具
 
-- **开关：** 设置 › 常规里有一个全局开关，同时管助手话题和智能体会话里的 `render_ui`，默认开启。关掉后，助手话题从下一次请求起、智能体会话从下一轮起，不再提供这个工具和它的提示词段落。对话里已有的界面照常渲染，也照常可以交互。
+- **开关：** 设置里「内置工具」分组下单独一页「界面组件」，上面有一个全局开关，同时管助手话题和智能体会话里的 `render_ui`，默认开启。关掉后，助手话题从下一次请求起、智能体会话从下一轮起，不再提供这个工具和它的提示词段落。对话里已有的界面照常渲染，也照常可以交互。
 - **助手话题：** `render_ui` 是内置工具。开关打开时，每次请求都提供，从不延迟加载，自动批准。
-- **智能体会话：** 进程内的 `cherry-tools` MCP 服务器注册 `render_ui`，并带上 MCP 的 `_meta['anthropic/alwaysLoad']` 键。Claude Agent SDK 原生读取这个键。Pi Durable 只读取 `cherry-tools` 工具上的这个键。这些工具不进工具搜索，一开始就提供，让模型能看到。这修改了 [Pi Durable MCP 工具搜索发现](../../implemented/bug-fix/2026-11-13-pi-durable-mcp-tool-search-discovery.md) 中的延迟加载规则，实现时会一并更新那篇 note。第三方服务器不能借这个键常驻 Pi 的提示词，它们的工具仍然延迟加载。Claude Agent SDK 对所有服务器都认这个键，与本次改动无关。[#26591](https://github.com/CherryHQ/cherry-studio/issues/26591) 跟进其他应该一开始就提供的 `cherry-tools` 工具。
+- **智能体会话：** 进程内的 `cherry-tools` MCP 服务器注册 `render_ui`，并带上 MCP 的 `_meta['anthropic/alwaysLoad']` 键。Claude Agent SDK 原生读取这个键。Pi Durable 只读取 `cherry-tools` 工具上的这个键。这些工具不进工具搜索，一开始就提供，让模型能看到。这修改了 [Pi Durable MCP 工具搜索发现](../../implemented/bug-fix/2026-11-13-pi-durable-mcp-tool-search-discovery.md) 中的延迟加载规则，实现时会一并更新那篇 note。第三方服务器不能借这个键常驻 Pi 的提示词，它们的工具仍然延迟加载。Claude Agent SDK 对所有服务器都认这个键，与本次改动无关。[#26591](https://github.com/CherryHQ/cherry-studio/issues/26591) 跟进其他应该一开始就提供的 `cherry-tools` 工具。在 Pi Durable 里，`render_ui` 只能由模型直接调用，codemode 脚本调用不了：消息直接根据这次工具调用绘制界面，从脚本调用时屏幕上什么也不会出现。内置的 Doctor 智能体不提供 `render_ui`，因为它运行时没有消息列表。
 - **渠道：** 接了微信、Telegram 等渠道的会话不提供 `render_ui`，因为通过渠道看消息的人只能收到文字。没接渠道的会话照常提供，包括定时任务。接入或解除渠道都会重建会话的 MCP 连接，所以工具集跟随渠道状态。
 
 执行时只检查 schema 表达不了的部分：重复的元素 ID 或字段名、缺失的子元素、一个元素被多次列为子元素或嵌套在自己里面、Tabs 里放了 Tab 以外的子元素、Tab 不在 Tabs 里，以及 Button 占位符引用了不存在的字段。存储的输入即使违反这些规则，读取方也只把每个元素渲染一次。失败时工具返回错误，逐条列出问题。成功时模型收到一段简短说明：界面已经显示，不要再复述内容；界面有 Button 时结束本轮。
@@ -90,7 +90,7 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 
 ### 渲染
 
-消息列表把 `render_ui` 调用显示为回复的一部分，而不是工具卡片。调用流式输出时，渲染端解析不完整的输入，每个元素一解析成功就画出来。第一个元素到达前用占位块撑住空间。不流式输出工具输入的运行时，在调用完成时渲染界面。失败的调用显示一个紧凑的失败状态。
+消息列表把 `render_ui` 调用显示为回复的一部分，而不是工具卡片。调用流式输出时，渲染端解析不完整的输入，每个元素一解析成功就画出来。第一个元素到达前用占位块撑住空间。不流式输出工具输入的运行时，在调用完成时渲染界面。失败的调用显示为普通工具卡片，列出模型收到的问题。
 
 平台无关的渲染逻辑也由这个包负责，保证桌面端和移动端表现一致：
 
@@ -145,9 +145,9 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 ## Acceptance criteria
 
 - AC1 — 在助手话题里要求按多项属性比较几个选项，会产生一次 `render_ui` 调用，并以 Cherry Studio 组件内联渲染，浅色和深色主题下都正常，调用流式输出时元素陆续出现。 (verification: Electron)
-- AC2 — Pi Durable 和 Claude Code 智能体会话不经工具搜索就提供 `render_ui`，并内联渲染其结果。在 Pi Durable 里，其他 `cherry-tools` 工具，以及带 always-load 键的第三方工具，仍然延迟加载。 (verification: unit | Electron)
-- AC3 — 接了渠道的智能体会话既不提供 `render_ui`，也没有 Inline UI 提示词段落。没接渠道的会话，包括定时任务，两者都有。 (verification: unit)
-- AC4 — 重复的元素 ID 或字段名、缺失的子元素、被列了两次或嵌套在自己里面的元素、放错位置的 Tab 或 Tabs 子元素，以及引用了不存在字段的 Button 占位符，都会返回列出该问题的工具错误，调用显示为失败状态。 (verification: unit | renderer)
+- AC2 — Pi Durable 和 Claude Code 智能体会话不经工具搜索就提供 `render_ui`，并内联渲染其结果。在 Pi Durable 里，其他 `cherry-tools` 工具，以及带 always-load 键的第三方工具，仍然延迟加载，codemode 脚本也调用不了 `render_ui`。 (verification: unit | Electron)
+- AC3 — 接了渠道的智能体会话和内置的 Doctor 智能体既不提供 `render_ui`，也没有 Inline UI 提示词段落。没接渠道的会话，包括定时任务，两者都有。 (verification: unit)
+- AC4 — 重复的元素 ID 或字段名、缺失的子元素、被列了两次或嵌套在自己里面的元素、放错位置的 Tab 或 Tabs 子元素，以及引用了不存在字段的 Button 占位符，都会返回列出该问题的工具错误，调用显示为普通工具卡片。 (verification: unit | renderer)
 - AC5 — 使用 DeepSeek V4.1 Flash 时，助手话题和两种智能体运行时在 5 个结构化提示（产品对比、开销结构、职业取舍、需要用户先给出需求的购买选择、团队进度总结）中至少有 4 个调用 `render_ui`，3 个纯文字提示（概念解释、代码片段、翻译）一个都不调用。智能体会话里，购买选择的提示通过 AskUserQuestion 提问。 (verification: Electron)
 - AC6 — 点击 Button 会把填好值的消息作为用户消息发出。必填字段都有值之前 Button 保持禁用。对话里的每个界面都保持可用，回复生成期间禁用，并且可以重复提交。不能发消息的界面里，控件显示为禁用。 (verification: renderer | Electron)
 - AC7 — 未提交的输入在滚走、折叠和切换对话后仍然保留，重启 app 后消失。 (verification: Electron)
