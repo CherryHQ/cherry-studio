@@ -11,7 +11,7 @@ type CommandResult = string | { prompt: string } | { running: true }
 
 export interface CommandDefinition<Session, Turn> extends Pick<
   CodexCommand,
-  'name' | 'description' | 'aliases' | 'subcommands' | 'goalStatus'
+  'name' | 'description' | 'aliases' | 'subcommands' | 'goalStatus' | 'requiresIdle'
 > {
   /** Omit for exact, argument-free commands such as /clear. */
   available?(session: Session): boolean

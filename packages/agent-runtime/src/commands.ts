@@ -14,6 +14,8 @@ export interface RuntimeCommand {
   subcommands?: readonly string[]
   /** The harness provides native goal snapshots for this /goal command. */
   goalStatus?: true
+  /** Require the session to be idle before executing this command. */
+  requiresIdle?: true
 }
 
 export interface RuntimeCommandCatalog<OfflineInput = never> {

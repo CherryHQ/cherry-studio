@@ -528,6 +528,8 @@ it('observes the native goal and controls it during a Plan turn without losing s
     peer.send({ id: goal.id, result: { goal: savedGoal } })
     const session = await opened
     const commands = CodexSession.listBuiltinCommands(session)
+    expect(commands.find(({ name }) => name === 'clear')).toMatchObject({ aliases: ['new'], requiresIdle: true })
+    expect(commands.find(({ name }) => name === 'goal')?.requiresIdle).toBeUndefined()
     expect(commands.find(({ name }) => name === 'goal')).toMatchObject({
       goalStatus: true,
       subcommands: ['pause', 'resume', 'clear']

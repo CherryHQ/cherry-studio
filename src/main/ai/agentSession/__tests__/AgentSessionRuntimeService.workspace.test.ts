@@ -23,7 +23,9 @@ import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeConnection, AgentRuntimeEvent } from '@main/ai/runtime/types'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { t } from '@main/i18n'
 import type * as ShellEnv from '@main/utils/shellEnv'
 import { AGENT_SESSION_COMPACTION_CACHE_KEY } from '@shared/ai/agentSessionCompaction'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
@@ -670,6 +672,33 @@ it('refreshes the Codex Skill catalog over the existing session connection', asy
   ])
   expect(requests.filter(({ method }) => method === 'thread/start')).toHaveLength(1)
   expect(requests.some(({ method }) => method === 'turn/start')).toBe(false)
+})
+
+it('requires an idle Codex session for /clear and /new', async () => {
+  setup('codex')
+  const commands = await service.refreshSessionCommands('session')
+  toolApprovalRegistry.register({
+    approvalId: 'clear-approval',
+    sessionId: 'session',
+    toolCallId: 'clear-tool-call',
+    toolName: 'Bash',
+    originalInput: {},
+    resolve: vi.fn()
+  })
+  try {
+    for (const command of ['/new', '/clear']) {
+      await expect(service.runSlashCommand('session', command)).resolves.toMatchObject({
+        accepted: false,
+        notice: { severity: 'error', title: t('common.agent_command_busy_approval') }
+      })
+      expect((await readAcpRequests()).filter(({ method }) => method === 'thread/start')).toHaveLength(1)
+    }
+  } finally {
+    toolApprovalRegistry.clear('test-cleanup')
+  }
+  expect(commands.find(({ name }) => name === 'clear')).toMatchObject({ aliases: ['new'], requiresIdle: true })
+  await expect(service.runSlashCommand('session', '/new')).resolves.toMatchObject({ accepted: true })
+  expect((await readAcpRequests()).filter(({ method }) => method === 'thread/start')).toHaveLength(2)
 })
 
 it('rechecks the directory if it changes while reconciliation is awaiting', async () => {
