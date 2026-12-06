@@ -4036,6 +4036,7 @@
   "provider.lmstudio": "LM Studio",
   "provider.local-embedding": "Локальные модели",
   "provider.longcat": "LongCat AI",
+  "provider.martllm": "MartLLM",
   "provider.mimo": "Xiaomi MiMo",
   "provider.mineru": "MinerU",
   "provider.minimax": "MiniMax CN",

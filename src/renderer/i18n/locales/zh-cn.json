@@ -3992,6 +3992,7 @@
   "provider.lmstudio": "LM Studio",
   "provider.local-embedding": "本地模型",
   "provider.longcat": "龙猫",
+  "provider.martllm": "MartLLM",
   "provider.mimo": "Xiaomi MiMo",
   "provider.mineru": "MinerU",
   "provider.minimax": "MiniMax",

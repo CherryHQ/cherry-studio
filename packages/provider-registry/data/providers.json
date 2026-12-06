@@ -813,6 +813,31 @@
       "name": "TokenDance"
     },
     {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "MartLLM - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.martllm.com"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.martllm.com"
+        }
+      },
+      "id": "martllm",
+      "metadata": {
+        "website": {
+          "apiKey": "https://martllm.com/dashboard/keys",
+          "docs": "https://martllm.com/docs",
+          "models": "https://martllm.com/models",
+          "official": "https://martllm.com"
+        }
+      },
+      "name": "MartLLM"
+    },
+    {
       "availableInEditions": ["global", "cn"],
       "description": "New API - AI model provider",
       "endpointConfigs": {
