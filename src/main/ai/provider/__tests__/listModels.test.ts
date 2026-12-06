@@ -1829,7 +1829,7 @@ describe('listModels — Rapid-MLX', () => {
 })
 
 describe('listModels — oMLX', () => {
-  it('lists only chat models, dropping the diffusion and non-chat families', async () => {
+  it('lists chat, embedding and reranking models while excluding hidden and unsupported models', async () => {
     const provider = makeProvider({
       id: 'omlx',
       defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
@@ -1862,14 +1862,33 @@ describe('listModels — oMLX', () => {
             max_context_window: null,
             max_tokens: null
           },
-          { id: 'hidden-model', model_type: 'llm', config_model_type: 'qwen3_5', is_hidden: true }
+          { id: 'hidden-model', model_type: 'llm', config_model_type: 'qwen3_5', is_hidden: true },
+          { id: 'embed-model', model_type: 'embedding', model_alias: 'Embedding model' },
+          { id: 'rerank-model', model_type: 'reranker' },
+          { id: 'hidden-reranker', model_type: 'reranker', is_hidden: true },
+          { id: 'audio-model', model_type: 'tts' }
         ]
       }
     })
 
     const { models } = await listModels(provider, undefined, { throwOnError: true })
 
-    expect(models.map((m) => m.apiModelId)).toEqual(['qwen3-coder', 'vlm-vision', 'markitdown'])
+    expect(models.map((m) => m.apiModelId)).toEqual([
+      'qwen3-coder',
+      'vlm-vision',
+      'markitdown',
+      'embed-model',
+      'rerank-model'
+    ])
+    expect(models[3]).toMatchObject({
+      name: 'Embedding model',
+      capabilities: [MODEL_CAPABILITY.EMBEDDING],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+    })
+    expect(models[4]).toMatchObject({
+      capabilities: [MODEL_CAPABILITY.RERANK],
+      endpointTypes: [ENDPOINT_TYPE.JINA_RERANK]
+    })
     expect(models[1].capabilities).toEqual([MODEL_CAPABILITY.IMAGE_RECOGNITION])
     // A VLM must also state its input modalities: exported configurations read
     // the capability, but the runtime model-compatibility checks read these.

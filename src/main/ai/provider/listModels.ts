@@ -1135,16 +1135,16 @@ const openAICompatibleFetcher: ModelFetcher = {
   fetch: (provider, signal) => listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal)
 }
 
+const omlxRetrievalEndpoints = new Map<string, EndpointType>([
+  ['embedding', ENDPOINT_TYPE.OPENAI_EMBEDDINGS],
+  ['reranker', ENDPOINT_TYPE.JINA_RERANK]
+])
+
 const omlxFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.omlx),
   fetch: async (provider, signal) => {
-    // `/v1/models` carries no type information, so every entry would present
-    // as a chat model — including block-diffusion canvas models, which the
-    // server only serves through its diffusion lane. `/v1/models/status`
-    // reports the model type: keep the models that chat ('llm'/'vlm') and
-    // drop the diffusion families. The status endpoint hangs off the server
-    // root, and a configured host may already carry an API version other than
-    // v1, so strip any trailing version segment rather than only /v1.
+    // `/v1/models/status` supplies model types and uses a fixed path from the server root.
+    // Strip any API version from the configured host before adding that path.
     const root = withoutTrailingApiVersion(formatApiHost(getBaseUrl(provider), false))
     const response = await getFromApi({
       url: `${root}/v1/models/status`,
@@ -1154,10 +1154,12 @@ const omlxFetcher: ModelFetcher = {
     })
     return listing(
       dedup(
-        // The markitdown virtual model rides the same chat completions endpoint,
-        // so the server's own model_type list of chat-servable kinds.
         response.models.filter(
-          (m) => m.model_type === 'llm' || m.model_type === 'vlm' || m.model_type === 'markitdown'
+          (m) =>
+            m.model_type === 'llm' ||
+            m.model_type === 'vlm' ||
+            m.model_type === 'markitdown' ||
+            omlxRetrievalEndpoints.has(m.model_type ?? '')
         ),
         (m) => m.id
       )
@@ -1165,25 +1167,12 @@ const omlxFetcher: ModelFetcher = {
         // The server hides models on purpose (operator-managed); keep them out.
         .filter((m) => m.is_hidden !== true)
         .map((m) => {
-          // `resolveEffectiveEndpoint` reads `endpointTypes[0]` before
-          // `provider.defaultChatEndpoint`, so listing chat-completions first
-          // silently overrode the registry's declared default (Responses, oMLX's
-          // native chat surface) and routed every discovered model to the legacy
-          // dialect. Derive the first entry from the provider's declaration so
-          // discovery inherits it — including a user who changes the default.
-          //
-          // The Anthropic endpoint stays declared for the Claude Agent SDK, which
-          // speaks only Messages and asks for it explicitly.
-          //
-          // MarkItDown is the exception: the server special-cases that virtual
-          // model only on the chat-completions route, so it must not advertise
-          // Responses or Anthropic — either would send a dialect the server does
-          // not implement for it. The registry's other declared endpoints stay
-          // listed behind the default: callers that prefer one (the pi runtime
-          // asks for Anthropic when both chat dialects are present) must still
-          // find it.
-          const endpointTypes: EndpointType[] =
-            m.model_type === 'markitdown'
+          const retrievalEndpoint = omlxRetrievalEndpoints.get(m.model_type ?? '')
+          // The first endpoint sets the request dialect. Preserve the provider's
+          // chat default and keep MarkItDown on Chat Completions.
+          const endpointTypes = retrievalEndpoint
+            ? [retrievalEndpoint]
+            : m.model_type === 'markitdown'
               ? [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
               : [
                   ...new Set([
@@ -1192,6 +1181,7 @@ const omlxFetcher: ModelFetcher = {
                     ENDPOINT_TYPE.ANTHROPIC_MESSAGES
                   ])
                 ]
+          const capability = endpointImpliedCapability(retrievalEndpoint)
 
           return toModel(m.id, provider, {
             ownedBy: 'omlx',
@@ -1213,7 +1203,8 @@ const omlxFetcher: ModelFetcher = {
                   capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
                   inputModalities: [MODALITY.TEXT, MODALITY.IMAGE]
                 }
-              : {})
+              : {}),
+            ...(capability ? { capabilities: [capability] } : {})
           })
         })
     )
