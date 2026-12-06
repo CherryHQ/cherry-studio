@@ -1106,7 +1106,12 @@ export class BinaryManager extends BaseService {
       if (providerActive === undefined) continue
       if (!shimNames.has(toShimStem(name)) && !exposedNames.has(name)) continue
       signal?.throwIfAborted()
-      const canonical = await this.resolveManagedBinaryPath(name).catch(() => null)
+      const canonical = await this.resolveManagedBinaryPath(name, signal).catch(() => {
+        // An abort during the provider target check must reject the inventory
+        // instead of reporting the alias as unverified.
+        signal?.throwIfAborted()
+        return null
+      })
       providerTargetVerified.set(name, canonical !== null && (await this.isWithinInstall(providerActive, canonical)))
     }
 
@@ -1442,11 +1447,11 @@ export class BinaryManager extends BaseService {
     }
   }
 
-  private async resolveManagedBinaryPath(toolName: string): Promise<string | null> {
+  private async resolveManagedBinaryPath(toolName: string, signal?: AbortSignal): Promise<string | null> {
     try {
       // `mise which` exits 0 if mise *thinks* the tool is installed; it does
       // not stat the resolved file. Verify the target before exposing it.
-      const { stdout } = await this.runMise(['which', toolName])
+      const { stdout } = await this.runMise(['which', toolName], { signal })
       const resolved = stdout.trim().split(/\r?\n/)[0]
       if (!resolved) return null
       // mise commonly returns an alias path such as `installs/<tool>/latest/bin`.
@@ -1457,6 +1462,9 @@ export class BinaryManager extends BaseService {
       await fsp.access(canonical, isWin ? fs.constants.F_OK : fs.constants.X_OK)
       return canonical
     } catch {
+      // An abort must reject the caller (e.g. CLI inventory) instead of
+      // degrading to an unverified target.
+      signal?.throwIfAborted()
       return null
     }
   }
