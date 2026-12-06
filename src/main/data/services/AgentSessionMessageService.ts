@@ -2780,6 +2780,26 @@ export class AgentSessionMessageService {
     if (existing?.inputContextId || ownsPendingReply) {
       throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
     }
+    // Agent recovery (#20174): deleting a settled assistant reply while its
+    // preceding input is still natively bound leaves the native thread intact.
+    // A warm send reuses the native follow-up handle and a cold send resumes
+    // the same thread, so the flagged content triggers the same rejection
+    // after the product row disappears. Fail fast and route recovery through
+    // a verified clean native checkpoint (fork-from-before) instead of
+    // presenting deletion as a retry fix.
+    if (existing?.role === 'assistant' && existing?.parentId) {
+      const parent = tx
+        .select({
+          inputContextId: sessionMessagesTable.inputContextId,
+          nativeSessionId: sql<string | null>`json_extract(${sessionMessagesTable.data}, '$.nativeSessionId')`
+        })
+        .from(sessionMessagesTable)
+        .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, existing.parentId)))
+        .get()
+      if (parent?.inputContextId || parent?.nativeSessionId) {
+        throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+      }
+    }
     this.invalidateForkPrefixTx(tx, sessionId, messageId)
     if (existing) {
       agentSessionContextService.removeRootMessagesTx(tx, sessionId, [messageId])
