@@ -9,7 +9,6 @@ import { cn } from '@renderer/utils/style'
 import type { CommandId } from '@shared/utils/command'
 
 import {
-  getResourceListOptionDomId,
   type ResourceListContextValue,
   type ResourceListItemBase,
   useResourceList,
@@ -437,13 +436,13 @@ function Item<T extends ResourceListItemBase>({
   ...props
 }: ItemProps<T>) {
   const actions = useResourceListActions()
-  const { getItemId } = useResourceListItemAccessors<T>()
+  const { getItemId, getOptionDomId } = useResourceListItemAccessors<T>()
   const id = getItemId(item)
   const rowState = useResourceListRowState(id)
   const content = (
     <div
       ref={ref}
-      id={elementId ?? getResourceListOptionDomId(id)}
+      id={elementId ?? getOptionDomId(id)}
       role="option"
       aria-selected={rowState.selected}
       data-active-descendant={rowState.active && !rowState.selected ? true : undefined}

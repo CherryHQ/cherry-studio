@@ -237,11 +237,7 @@ export type ResourceListControlsState = Pick<ResourceListState, 'filters' | 'que
 export type ResourceListItemAccessors<T extends ResourceListItemBase> = Pick<
   ResourceListMeta<T>,
   'getItemId' | 'getItemLabel'
->
-
-export function getResourceListOptionDomId(itemId: string) {
-  return `resource-list-option-${encodeURIComponent(itemId)}`
-}
+> & { getOptionDomId: (itemId: string) => string }
 
 export const ResourceListContext = createContext<ResourceListContextValue<ResourceListItemBase> | null>(null)
 export const ResourceListActionsContext = createContext<ResourceListActionMap | null>(null)

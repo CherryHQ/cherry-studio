@@ -1,6 +1,6 @@
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { dragRow, dropRow, hoverRow, startRowDrag } from '@test-mocks/dndDriver'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useMemo, useState } from 'react'
 import type * as ReactI18next from 'react-i18next'
@@ -569,39 +569,66 @@ describe('ResourceList', () => {
     )
 
     const listbox = screen.getByRole('listbox')
+    const alphaRow = screen.getByTestId('alpha-selected').closest<HTMLElement>('[role="option"]')!
+    const betaRow = screen.getByTestId('beta-active').closest<HTMLElement>('[role="option"]')!
+    const gammaRow = screen.getByTestId('gamma-active').closest<HTMLElement>('[role="option"]')!
     expect(listbox).toHaveAttribute('tabindex', '0')
-    expect(listbox).toHaveAttribute('aria-activedescendant', 'resource-list-option-alpha')
+    expect(listbox).toHaveAttribute('aria-activedescendant', alphaRow.id)
     expect(screen.getByTestId('alpha-active')).toHaveTextContent('active')
     expect(screen.getByTestId('alpha-selected')).toHaveTextContent('selected')
-    const alphaRow = screen.getByTestId('alpha-selected').closest('[role="option"]')
     expect(alphaRow).not.toHaveAttribute('data-active-descendant')
 
     fireEvent.keyDown(listbox, { key: 'ArrowDown' })
 
     expect(onSelectItem).not.toHaveBeenCalled()
-    expect(listbox).toHaveAttribute('aria-activedescendant', 'resource-list-option-beta')
+    expect(listbox).toHaveAttribute('aria-activedescendant', betaRow.id)
     expect(screen.getByTestId('alpha-active')).toHaveTextContent('idle')
     expect(screen.getByTestId('beta-active')).toHaveTextContent('active')
     expect(screen.getByTestId('alpha-selected')).toHaveTextContent('selected')
-    const betaRow = screen.getByTestId('beta-active').closest('[role="option"]')
     expect(betaRow).toHaveAttribute('data-active-descendant', 'true')
 
     expect(virtualMocks.scrollToIndex).toHaveBeenCalledWith(1, { align: 'auto' })
 
     fireEvent.keyDown(listbox, { key: 'End' })
 
-    expect(listbox).toHaveAttribute('aria-activedescendant', 'resource-list-option-gamma')
+    expect(listbox).toHaveAttribute('aria-activedescendant', gammaRow.id)
     expect(screen.getByTestId('gamma-active')).toHaveTextContent('active')
 
     fireEvent.keyDown(listbox, { key: 'Home' })
 
-    expect(listbox).toHaveAttribute('aria-activedescendant', 'resource-list-option-alpha')
+    expect(listbox).toHaveAttribute('aria-activedescendant', alphaRow.id)
     expect(screen.getByTestId('alpha-active')).toHaveTextContent('active')
 
     fireEvent.keyDown(listbox, { key: 'ArrowDown' })
     fireEvent.keyDown(listbox, { key: 'Enter' })
 
     expect(onSelectItem).toHaveBeenCalledWith('beta')
+  })
+
+  it('resolves the active option in its own list even when the same item is mounted in a hidden list', () => {
+    const Provider = ResourceList.Provider<TestItem>
+    const list = () => (
+      <Provider items={ITEMS} selectedId="alpha">
+        <ResourceList.Frame>
+          <ResourceList.VirtualItems<TestItem>
+            renderItem={(item) => <ResourceList.Item item={item}>{item.name}</ResourceList.Item>}
+          />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    render(
+      <>
+        <div hidden>{list()}</div>
+        {list()}
+      </>
+    )
+
+    const listbox = screen.getByRole('listbox')
+    const activeId = listbox.getAttribute('aria-activedescendant')
+    const option = within(listbox).getByRole('option', { name: 'Alpha' })
+    expect(activeId).toBe(option.id)
+    expect(document.getElementById(option.id)).toBe(option)
   })
 
   it('updates only the renamed row when inline rename starts', () => {
@@ -2296,7 +2323,7 @@ describe('ResourceList', () => {
     expect(screen.getByText('Topic 6')).toBeInTheDocument()
     const revealedRow = screen.getByText('Topic 6').closest('[role="option"]')
     expect(revealedRow).not.toBeNull()
-    expect(screen.getByRole('listbox')).toHaveAttribute('aria-activedescendant', 'resource-list-option-topic-6')
+    expect(screen.getByRole('listbox')).toHaveAttribute('aria-activedescendant', revealedRow!.id)
     expect(revealedRow!).toHaveAttribute('data-active-descendant', 'true')
     expect(revealedRow!).toHaveAttribute('data-reveal-focus', 'true')
 
