@@ -39,6 +39,8 @@ export function UserProfileEditor() {
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const emojiPickerOpenRequested = useRef(false)
+  const avatarButtonRef = useRef<HTMLButtonElement>(null)
+  const pickerClosedByOutsideInteraction = useRef(false)
   const { t } = useTranslation()
   const avatar = useAvatar()
 
@@ -122,6 +124,7 @@ export function UserProfileEditor() {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
+                  ref={avatarButtonRef}
                   type="button"
                   variant="ghost"
                   aria-label={t('common.avatar')}
@@ -171,7 +174,23 @@ export function UserProfileEditor() {
             </DropdownMenu>
           </div>
         </PopoverAnchor>
-        <PopoverContent className="w-auto p-2" align="center" sideOffset={6}>
+        <PopoverContent
+          className="w-auto p-2"
+          align="center"
+          sideOffset={6}
+          onInteractOutside={() => {
+            pickerClosedByOutsideInteraction.current = true
+          }}
+          onCloseAutoFocus={(event) => {
+            // PopoverAnchor is not a trigger, so Radix has no element to return focus to.
+            // Return it to the avatar on Escape or after a selection, but leave outside clicks alone.
+            event.preventDefault()
+            if (pickerClosedByOutsideInteraction.current) {
+              pickerClosedByOutsideInteraction.current = false
+              return
+            }
+            avatarButtonRef.current?.focus()
+          }}>
           <EmojiPicker onEmojiClick={handleEmojiClick} />
         </PopoverContent>
       </Popover>
