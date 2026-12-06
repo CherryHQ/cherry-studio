@@ -24,6 +24,7 @@ const logger = loggerService.withContext('ResourceEditDialogHost')
 export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDialogHostProps) {
   const [open, setOpen] = useState(target !== null)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current === null) return
@@ -36,9 +37,28 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
   useEffect(() => {
     clearCloseTimer()
     setOpen(target !== null)
+    if (target && typeof document !== 'undefined') {
+      const active = document.activeElement
+      openerRef.current =
+        active instanceof HTMLElement && !active.closest('[data-slot="dialog-content"]') ? active : null
+    }
   }, [clearCloseTimer, target])
 
   useEffect(() => clearCloseTimer, [clearCloseTimer])
+
+  // Radix returns focus to the opener on close, but the sidebar "More" menu
+  // indirection (menu close -> rAF -> dialog open) can leave it on <body>.
+  // If close leaves focus on <body>, put it back on the opener.
+  useEffect(() => {
+    if (open || !openerRef.current) return
+    const opener = openerRef.current
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body && opener.isConnected) {
+        opener.focus({ preventScroll: true })
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [open])
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -62,6 +82,7 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
   const handleOpenSettings = useCallback(
     (id: string) => {
       clearCloseTimer()
+      openerRef.current = null
       setOpen(false)
       // Navigation hides this host and cancels its delayed dialog cleanup.
       onOpenChange(false)
