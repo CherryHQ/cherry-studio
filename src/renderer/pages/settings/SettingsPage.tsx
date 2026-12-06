@@ -15,6 +15,7 @@ import SettingsSearchBox from '@renderer/pages/settings/settingsSearch/SettingsS
 import { SettingsSearchDomIdsProvider } from '@renderer/pages/settings/settingsSearch/SettingsSearchDomIds'
 import {
   settingsSubmenuDividerClassName,
+  settingsSubmenuHeaderClassName,
   settingsSubmenuItemClassName,
   settingsSubmenuItemLabelClassName,
   settingsSubmenuListClassName,
@@ -68,35 +69,34 @@ const SettingsPage: FC = () => {
         onClickCapture={openExternalLink}
         onAuxClickCapture={openExternalLink}
         className={cn(
-          'flex min-h-0 flex-1 flex-col dark:[--settings-group-background:var(--background-subtle)]',
+          'flex min-h-0 flex-1 flex-col dark:[--settings-group-background:color-mix(in_srgb,var(--foreground)_3.5%,transparent)]',
           isMacTransparentWindow ? 'bg-transparent' : 'bg-background'
         )}>
         <div className="flex min-h-0 flex-1 flex-row">
           <div
             data-ui="settings.navigation"
             className="flex min-h-0 w-(--settings-width) min-w-(--settings-width) flex-col border-r-[0.5px] border-border">
-            {searchOpen ? (
-              // Expanded: the field covers the whole header row at the standing
-              // box's width; mt-2.5 top-aligns it with the provider column's
-              // own search field (its searchRow rhythm)
-              <div className="mt-2.5 mb-1 flex h-8 shrink-0 items-center px-2.5">
-                <SettingsSearchBox onCollapse={() => setSearchOpen(false)} />
-              </div>
-            ) : (
-              <PageHeader
-                title={t('title.settings')}
-                className="mt-2.5 mb-1"
-                action={
-                  <button
-                    type="button"
-                    aria-label={t('settings.search.placeholder')}
-                    onClick={() => setSearchOpen(true)}
-                    className="text-muted-foreground flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent/40 hover:text-foreground">
-                    <Search className="size-4" />
-                  </button>
-                }
-              />
-            )}
+            <div className={settingsSubmenuHeaderClassName}>
+              {searchOpen ? (
+                <div className="flex h-8 w-full items-center px-2.5">
+                  <SettingsSearchBox onCollapse={() => setSearchOpen(false)} />
+                </div>
+              ) : (
+                <PageHeader
+                  title={t('title.settings')}
+                  className="my-0 w-full"
+                  action={
+                    <button
+                      type="button"
+                      aria-label={t('settings.search.placeholder')}
+                      onClick={() => setSearchOpen(true)}
+                      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground">
+                      <Search className="size-4" />
+                    </button>
+                  }
+                />
+              )}
+            </div>
             <ScrollArea className="min-h-0 flex-1 select-none">
               <MenuList className={settingsSubmenuListClassName}>
                 {settingsMenu.map((item, index) => {
@@ -139,7 +139,7 @@ const SettingsPage: FC = () => {
                               asChild>
                               <Badge
                                 variant="secondary"
-                                className="px-1.5 py-0 font-normal text-xs text-muted-foreground">
+                                className="px-1.5 py-0 text-xs font-normal text-muted-foreground">
                                 {t(item.badgeKey)}
                               </Badge>
                             </Tooltip>
@@ -159,7 +159,9 @@ const SettingsPage: FC = () => {
               <nav
                 aria-label={t(BUILTIN_TOOLS_GROUP_KEY)}
                 className={cn('flex flex-col', settingsSubmenuScrollClassName)}>
-                <PageHeader title={t(BUILTIN_TOOLS_GROUP_KEY)} />
+                <div className={settingsSubmenuHeaderClassName}>
+                  <PageHeader title={t(BUILTIN_TOOLS_GROUP_KEY)} className="my-0 w-full" />
+                </div>
                 <ScrollArea className="min-h-0 flex-1">
                   <MenuList className={settingsSubmenuListClassName}>
                     {builtinTools.map((tool) => (

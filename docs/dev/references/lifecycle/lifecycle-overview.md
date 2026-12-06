@@ -16,7 +16,7 @@ Services are initialized in three phases:
 
 | Phase         | Description                               | Timing                   | Await |
 | ------------- | ----------------------------------------- | ------------------------ | ----- |
-| `BeforeReady` | Services not requiring Electron API       | Before `app.whenReady()` | Yes   |
+| `BeforeReady` | Services not requiring Electron API       | Before `WhenReady`       | Yes   |
 | `Background`  | Independent services, fire-and-forget     | Immediately              | No    |
 | `WhenReady`   | Services requiring Electron API (default) | After `app.whenReady()`  | Yes   |
 
@@ -53,7 +53,8 @@ After all three phases complete (including Background), `LifecycleManager.allRea
 ```
 
 Key points:
-- **BeforeReady** runs in parallel with Electron's own initialization (`app.whenReady()`), providing "free time" — work here doesn't add to startup latency as long as it finishes before Electron is ready.
+- A foreground database worker running longer than one second can display an upgrade panel while **BeforeReady** continues. [Bootstrap flow](./application-overview.md#bootstrap-flow)
+- On other launches, **BeforeReady** runs in parallel with Electron's own initialization (`app.whenReady()`), providing "free time" — work here doesn't add to startup latency as long as it finishes before Electron is ready.
 - **WhenReady** runs only after both BeforeReady and Electron are ready — the only phase where Electron APIs are safe to use.
 - **Background** runs completely independently. It does not block any other phase, and no other phase can depend on it.
 

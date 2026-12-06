@@ -76,6 +76,7 @@ it('uses edited RPC input and actually rejects a disabled host callback', async 
   }
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The Sandbox suite has a dedicated test entry point.
 it.skipIf(process.platform !== 'darwin')(
   'enforces edited network grants against a reachable destination and bounds the response',
   async () => {
@@ -123,6 +124,7 @@ it.skipIf(process.platform !== 'darwin')(
 )
 
 // Trust the issuer in both cases; only the destination identity may decide acceptance.
+// oxlint-disable-next-line native-platform/explicit-tags -- The Sandbox suite has a dedicated test entry point.
 it.skipIf(process.platform !== 'darwin').each(['IP:127.0.0.1', 'DNS:localhost'])(
   'validates HTTPS IP destinations against %s in the bundled native guest',
   async (san) => {
