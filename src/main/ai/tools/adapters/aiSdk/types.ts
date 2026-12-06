@@ -22,6 +22,8 @@ export interface ToolApplyScope {
   readonly assistant?: Assistant
   readonly browserEnabled?: boolean
   readonly computerUseEnabled?: boolean
+  /** The `chat.gen_ui.enabled` switch, read once for this request — gates `render_ui`. Defaults to false. */
+  readonly genUiEnabled?: boolean
   /** Painting model resolved once for this request; dynamic builtins derive their schema from it. */
   readonly paintingModel?: {
     readonly uniqueModelId: UniqueModelId

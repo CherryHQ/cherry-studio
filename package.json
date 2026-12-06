@@ -249,6 +249,7 @@
     "@cherrystudio/computer-use": "0.1.11",
     "@cherrystudio/extension-table-plus": "workspace:^",
     "@cherrystudio/file-preview": "workspace:*",
+    "@cherrystudio/gen-ui-protocol": "workspace:*",
     "@cherrystudio/openai": "6.15.0",
     "@cherrystudio/provider-registry": "workspace:*",
     "@cherrystudio/relay-client": "0.1.0",
