@@ -3961,6 +3961,7 @@
   "provider.azure-openai": "Azure OpenAI",
   "provider.baichuan": "百川",
   "provider.baidu-cloud": "百度云千帆",
+  "provider.brocoding": "Brocoding",
   "provider.burncloud": "BurnCloud",
   "provider.cerebras": "Cerebras AI",
   "provider.cherryai": "CherryAI",
