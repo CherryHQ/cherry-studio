@@ -7,6 +7,10 @@ export const route = '/settings/about'
 // exception: normal builds always render them, portable jumps degrade silently.
 export const entries: SettingsSearchEntry[] = [
   {
+    anchorId: 'feedback',
+    titleKey: 'settings.about.feedback.title'
+  },
+  {
     anchorId: 'auto-check-update',
     titleKey: 'settings.general.auto_check_update.title',
     groupKey: 'settings.about.label',
