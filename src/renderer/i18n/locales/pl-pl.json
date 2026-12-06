@@ -1765,6 +1765,7 @@
   "error.diagnosis.parse": "Sztuczna inteligencja zwróciła nieprawidłową odpowiedź, spróbuj ponownie lub zmień model",
   "error.diagnosis.payload": "Treść żądania jest zbyt duża, zmniejsz rozmiar pliku lub tekstu",
   "error.diagnosis.permission": "Dostawca odrzucił to żądanie. Sprawdź szczegóły błędu, plan konta, uprawnienia klucza API lub dostęp do tego zasobu",
+  "error.diagnosis.pi_durable_subagent_model": "Model podagenta jest niedostępny w tej sesji. Sprawdź go w ustawieniach dostawców modeli.",
   "error.diagnosis.prefill_memory": "Za mało pamięci, aby przetworzyć to żądanie. Skróć rozmowę lub użyj mniejszego modelu.",
   "error.diagnosis.provider_unavailable": "Dostawca {{provider}} nie jest już dostępny w tej aplikacji. Wybierz model innego dostawcy dla tej rozmowy.",
   "error.diagnosis.proxy": "Błąd serwera proxy lub certyfikatu SSL, sprawdź ustawienia proxy i sieci",

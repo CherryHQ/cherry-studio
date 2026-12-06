@@ -1741,6 +1741,7 @@
   "error.diagnosis.parse": "AI가 유효하지 않은 응답을 반환했습니다. 다시 시도하거나 모델을 전환하세요",
   "error.diagnosis.payload": "요청 콘텐츠가 너무 큽니다. 파일 또는 텍스트 크기를 줄이세요",
   "error.diagnosis.permission": "제공자가 이 요청을 거부했습니다. 오류 상세 정보, 계정 요금제, API 키 권한 또는 해당 리소스 접근 권한을 확인하세요",
+  "error.diagnosis.pi_durable_subagent_model": "이 세션에서 하위 에이전트 모델을 사용할 수 없습니다. 모델 제공자 설정을 확인하세요.",
   "error.diagnosis.prefill_memory": "이 요청을 처리할 메모리가 부족합니다. 대화를 줄이거나 더 작은 모델을 사용하세요.",
   "error.diagnosis.provider_unavailable": "이 앱에 {{provider}} 제공업체가 더 이상 없습니다. 이 대화에서 다른 제공업체의 모델을 선택하세요.",
   "error.diagnosis.proxy": "프록시 또는 SSL 인증서 오류입니다. 프록시 및 네트워크 설정을 확인하세요",

@@ -1741,6 +1741,7 @@
   "error.diagnosis.parse": "L'IA ha restituito una risposta non valida, riprova o cambia modello",
   "error.diagnosis.payload": "Contenuto della richiesta troppo grande, riduci le dimensioni dei file o del testo",
   "error.diagnosis.permission": "Il fornitore ha rifiutato la richiesta. Verifica i dettagli dell'errore, il piano dell'account, i permessi della chiave API o l'accesso alla risorsa",
+  "error.diagnosis.pi_durable_subagent_model": "Un modello del sottoagente non è disponibile in questa sessione. Verificalo nelle impostazioni dei fornitori di modelli.",
   "error.diagnosis.prefill_memory": "Memoria insufficiente per elaborare questa richiesta. Accorcia la conversazione o usa un modello più piccolo.",
   "error.diagnosis.provider_unavailable": "Il provider {{provider}} non è più presente in questa app. Scegli un modello di un altro provider per questa conversazione.",
   "error.diagnosis.proxy": "Errore del proxy o del certificato SSL, verifica le impostazioni del proxy e della rete",
