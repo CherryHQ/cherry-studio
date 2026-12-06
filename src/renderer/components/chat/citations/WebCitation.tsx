@@ -178,7 +178,7 @@ export const WebCitationHoverContent: React.FC<{ citation: WebCitationHoverData;
         href={citation.url}
         target="_blank"
         rel="noopener noreferrer"
-        className="text-link cursor-pointer overflow-hidden text-xs text-ellipsis whitespace-nowrap hover:underline"
+        className="text-link cursor-pointer overflow-hidden text-xs text-ellipsis whitespace-nowrap hover:underline focus-visible:underline focus-visible:outline-hidden"
         aria-label={`Visit ${hostname}`}
         onClick={handleClick}>
         {hostname}

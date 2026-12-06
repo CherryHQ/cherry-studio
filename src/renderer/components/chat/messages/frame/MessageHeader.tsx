@@ -90,7 +90,7 @@ export const AgentSessionDeliveryBadge: FC<{
           type="button"
           aria-label={label}
           aria-description={failureReason}
-          className="text-foreground-tertiary hover:text-link focus-visible:text-link flex h-5 max-w-[min(18rem,45vw)] cursor-pointer items-center rounded-sm gap-1 text-xs hover:underline focus-visible:underline"
+          className="text-foreground-tertiary hover:text-link focus-visible:text-link flex h-5 max-w-[min(18rem,45vw)] cursor-pointer items-center gap-1 text-xs hover:underline focus-visible:underline focus-visible:outline-hidden"
           onClick={openSenderSession}>
           {content}
         </button>
