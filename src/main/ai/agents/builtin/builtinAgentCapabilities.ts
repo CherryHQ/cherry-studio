@@ -17,6 +17,7 @@ import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
+import { RENDER_UI_TOOL_NAME } from '@shared/ai/renderUi'
 import { AGENT_TYPES, type AgentEntity, type AgentType } from '@shared/data/api/schemas/agents'
 
 /**
@@ -122,13 +123,17 @@ export function resolveAgentMcpToolExposure(
   const hostTools = host && (host.tools ?? DEFAULT_ASSISTANT_TOOL_NAMES)
   const resourceCreateEnabled = resolveAgentCapabilities(agent).createResources
   const selfConfigEnabled = !isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)
+  // Channel users only receive text, so a drawn UI would never reach them.
+  const renderUiEnabled = !options.channelLinked
   return {
     hostTools,
     resourceCreateEnabled,
     selfConfigEnabled,
+    renderUiEnabled,
     allowsTool(server: string, name: string): boolean {
       if (server === CHERRY_MCP_SERVER.ASSISTANT) return hostTools?.some((tool) => tool === name) ?? false
       if (server !== CHERRY_MCP_SERVER.CHERRY_TOOLS) return false
+      if (name === RENDER_UI_TOOL_NAME) return renderUiEnabled
       const kind = getAgentConfigToolKind(server, name)
       return kind === 'self_update' ? selfConfigEnabled : !kind || resourceCreateEnabled
     }

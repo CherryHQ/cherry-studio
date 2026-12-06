@@ -44,6 +44,7 @@ import {
   WEB_FETCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
+import { RENDER_UI_TOOL_NAME } from '@shared/ai/renderUi'
 
 import { listBrowserToolPolicies } from './browserToolPolicy'
 
@@ -119,6 +120,7 @@ const BUILTIN_TOOL_POLICIES = {
   cherryCliInstall: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CLI_INSTALL_TOOL_NAME, 'required'),
   cherryToMarkdown: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, TO_MARKDOWN_TOOL_NAME, 'auto'),
   cherryGenerateImage: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, GENERATE_IMAGE_TOOL_NAME, 'required'),
+  cherryRenderUi: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, RENDER_UI_TOOL_NAME, 'auto'),
 
   agentMemory: tool(CHERRY_MCP_SERVER.AGENT_MEMORY, 'memory', 'auto'),
   listMcpSkills: tool(CHERRY_MCP_SERVER.SKILLS, 'list_mcp_skills', 'auto'),

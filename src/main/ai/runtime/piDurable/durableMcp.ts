@@ -5,6 +5,7 @@ import type { Schema } from '@earendil-works/pi-schema'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 
 import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
+import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
 
 import type { AgentMcpServer } from '../agentMcpServers'
 import { buildPiMcpToolName } from './piMcpExtension'
@@ -49,7 +50,7 @@ export async function createDurableMcp(servers: Record<string, AgentMcpServer>) 
             ...(tool.outputSchema && { structuredOutputSchema: tool.outputSchema }),
             replay: tool.annotations?.readOnlyHint === true ? 'safe' : 'unsafe',
             callers: ['model', 'tools'],
-            deferred: serverId !== 'automation' ? true : undefined,
+            deferred: serverId !== 'automation' && !isAlwaysLoadMcpTool(tool) ? true : undefined,
             async execute(args, _api, context) {
               const result = await client.callTool(
                 { name: tool.name, arguments: args },

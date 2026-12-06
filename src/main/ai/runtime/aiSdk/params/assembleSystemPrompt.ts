@@ -6,6 +6,7 @@ import type { ToolSet } from 'ai'
 
 import { getEffectiveAssistantLanguage } from '@main/ai/utils/agentLanguage'
 import { replacePromptVariables } from '@main/utils/prompt'
+import { buildRenderUiGuidance, RENDER_UI_TOOL_NAME } from '@shared/ai/renderUi'
 import type { Assistant } from '@shared/data/types/assistant'
 import type { Model } from '@shared/data/types/model'
 
@@ -52,6 +53,10 @@ export async function assembleSystemPrompt(input: AssembleSystemPromptInput): Pr
 
   if (hasCitableTools) {
     sections.push(CITATIONS_SYSTEM_PROMPT)
+  }
+
+  if (tools && RENDER_UI_TOOL_NAME in tools) {
+    sections.push(buildRenderUiGuidance(`\`${RENDER_UI_TOOL_NAME}\``))
   }
 
   if (webSearchEnabled) {

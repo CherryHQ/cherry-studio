@@ -258,6 +258,11 @@ export const useOptionalMessageListActions = (): MessageListActions | undefined 
   return use(MessageListActionsContext) ?? undefined
 }
 
+/** Messages of the surrounding list; undefined in embeds without one. */
+export const useOptionalMessageListMessages = (): MessageListItem[] | undefined => {
+  return use(MessageListMessagesContext) ?? undefined
+}
+
 /** Topic id of the surrounding message list; undefined in embeds without one. */
 export const useOptionalMessageListTopicId = (): string | undefined => {
   return use(MessageListDataContext)?.topic.id

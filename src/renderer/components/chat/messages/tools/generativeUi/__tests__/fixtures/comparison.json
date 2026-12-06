@@ -1,0 +1,101 @@
+{
+  "elements": [
+    { "id": "intro", "type": "Text", "props": { "text": "三款轻薄本对比", "variant": "heading", "weight": "bold" } },
+    {
+      "id": "tags",
+      "type": "Stack",
+      "props": { "direction": "horizontal", "gap": "xs", "align": "start", "justify": "start", "wrap": true },
+      "children": ["budget", "battery", "weight", "stock"]
+    },
+    { "id": "budget", "type": "Badge", "props": { "label": "预算 8000 内", "tone": "info" } },
+    { "id": "battery", "type": "Badge", "props": { "label": "续航优先", "tone": "success" } },
+    { "id": "weight", "type": "Badge", "props": { "label": "A 款偏重", "tone": "warning" } },
+    { "id": "stock", "type": "Badge", "props": { "label": "C 款缺货", "tone": "error" } },
+    { "id": "tabs", "type": "Tabs", "props": {}, "children": ["specTab", "prosTab", "verdictTab"] },
+    { "id": "specTab", "type": "Tab", "props": { "label": "参数" }, "children": ["prices", "specs"] },
+    {
+      "id": "prices",
+      "type": "Grid",
+      "props": { "columns": 3, "gap": "lg" },
+      "children": ["priceA", "priceB", "priceC"]
+    },
+    { "id": "priceA", "type": "Metric", "props": { "label": "A 款", "value": "¥6,999" } },
+    { "id": "priceB", "type": "Metric", "props": { "label": "B 款", "value": "¥7,499" } },
+    { "id": "priceC", "type": "Metric", "props": { "label": "C 款", "value": "¥7,999" } },
+    {
+      "id": "specs",
+      "type": "Table",
+      "props": {
+        "columns": [
+          { "key": "item", "label": "项目" },
+          { "key": "a", "label": "A 款", "align": "end" },
+          { "key": "b", "label": "B 款", "align": "end" },
+          { "key": "c", "label": "C 款", "align": "end" }
+        ],
+        "rows": [
+          { "item": "重量 (kg)", "a": 1.42, "b": 1.18, "c": 1.05 },
+          { "item": "续航 (h)", "a": 14, "b": 18, "c": 12 }
+        ]
+      }
+    },
+    { "id": "prosTab", "type": "Tab", "props": { "label": "优缺点" }, "children": ["prosRow"] },
+    {
+      "id": "prosRow",
+      "type": "Stack",
+      "props": { "direction": "horizontal", "gap": "md", "align": "stretch", "justify": "center" },
+      "children": ["pros", "cons"]
+    },
+    { "id": "pros", "type": "List", "props": { "items": ["B 款续航最长", "C 款最轻"], "ordered": true } },
+    { "id": "cons", "type": "List", "props": { "items": ["A 款偏重", "C 款接口少"], "ordered": false } },
+    {
+      "id": "verdictTab",
+      "type": "Tab",
+      "props": { "label": "结论" },
+      "children": ["verdict", "model", "priceHint", "noise", "outOfStock"]
+    },
+    {
+      "id": "verdict",
+      "type": "Text",
+      "props": { "text": "推荐 B 款：续航和重量最均衡。", "variant": "body", "tone": "success", "weight": "semibold" }
+    },
+    {
+      "id": "model",
+      "type": "Text",
+      "props": {
+        "text": "B14-2026 / 16GB / 1TB",
+        "variant": "code",
+        "tone": "default",
+        "weight": "regular",
+        "align": "start"
+      }
+    },
+    {
+      "id": "priceHint",
+      "type": "Text",
+      "props": { "text": "双十二可能还会降价", "tone": "info", "weight": "medium", "align": "center" }
+    },
+    { "id": "noise", "type": "Text", "props": { "text": "A 款满载时风扇噪音较大", "tone": "warning" } },
+    { "id": "outOfStock", "type": "Text", "props": { "text": "C 款目前官网缺货", "tone": "error" } },
+    { "id": "divider", "type": "Divider", "props": {} },
+    { "id": "notices", "type": "Card", "props": { "padding": "sm" }, "children": ["tip", "ok", "risk", "missing"] },
+    {
+      "id": "tip",
+      "type": "Alert",
+      "props": { "title": "购买建议", "text": "教育优惠可再省 500 元。", "tone": "info" }
+    },
+    { "id": "ok", "type": "Alert", "props": { "text": "三款都支持 PD 快充。", "tone": "success" } },
+    { "id": "risk", "type": "Alert", "props": { "text": "A 款屏幕色域偏窄，修图慎选。", "tone": "warning" } },
+    { "id": "missing", "type": "Alert", "props": { "text": "C 款的评测数据暂时查不到。", "tone": "error" } },
+    {
+      "id": "footer",
+      "type": "Stack",
+      "props": { "direction": "vertical", "gap": "sm", "align": "end", "justify": "end" },
+      "children": ["source"]
+    },
+    {
+      "id": "source",
+      "type": "Text",
+      "props": { "text": "价格取自 12 月 6 日官网", "variant": "caption", "tone": "muted", "align": "end" }
+    }
+  ]
+}

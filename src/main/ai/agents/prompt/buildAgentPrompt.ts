@@ -5,6 +5,7 @@ import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import { CONFIG_TOOL_NAME } from '@shared/ai/builtinTools'
+import { buildRenderUiGuidance, RENDER_UI_TOOL_NAME } from '@shared/ai/renderUi'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
 import { buildAgentConfigInstructions } from './agentConfigInstructions'
@@ -129,6 +130,16 @@ export async function buildAgentPrompt({
         referenceTool && buildArtifactReportingInstructions(referenceTool, toolCallHint)
       ],
       ['config_tools', 'guidance', referenceTool && buildAgentConfigInstructions(referenceTool, toolCallHint)],
+      [
+        'render_ui',
+        'guidance',
+        // Only a direct call streams into the message, so the codemode form referenceTool may give is not used.
+        referenceTool?.(CHERRY_MCP_SERVER.CHERRY_TOOLS, RENDER_UI_TOOL_NAME) &&
+          buildRenderUiGuidance(
+            'The cherry-tools `render_ui` tool, called directly and never from inside a script,',
+            'AskUserQuestion'
+          )
+      ],
       [
         'instructions',
         'instructions',

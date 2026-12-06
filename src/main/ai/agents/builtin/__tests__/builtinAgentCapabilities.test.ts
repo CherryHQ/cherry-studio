@@ -3,7 +3,12 @@ import { describe, expect, it } from 'vitest'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { AGENT_TYPES, type AgentType } from '@shared/data/api/schemas/agents'
 
-import { hostToolsEnabled, resolveAgentCapabilities, resolveMountedMcpServers } from '../builtinAgentCapabilities'
+import {
+  hostToolsEnabled,
+  resolveAgentCapabilities,
+  resolveAgentMcpToolExposure,
+  resolveMountedMcpServers
+} from '../builtinAgentCapabilities'
 
 const agentOf = (type: AgentType, builtinRole?: string) =>
   ({ type, configuration: builtinRole ? { builtin_role: builtinRole } : {} }) as never
@@ -27,6 +32,20 @@ describe('resolveAgentCapabilities', () => {
     expect(support.hostTools?.tools).not.toContain('create_agent')
     // Assistant declares no subset, so the server uses the default tool set.
     expect(assistant.hostTools?.tools).toBeUndefined()
+  })
+})
+
+// Catches a channel session offered render_ui: the channel user would get the text around a UI they never see.
+describe('resolveAgentMcpToolExposure render_ui', () => {
+  it('offers render_ui only in sessions not linked to a channel', () => {
+    for (const type of AGENT_TYPES) {
+      expect(
+        resolveAgentMcpToolExposure(agentOf(type), { channelLinked: false }).allowsTool('cherry-tools', 'render_ui')
+      ).toBe(true)
+      expect(
+        resolveAgentMcpToolExposure(agentOf(type), { channelLinked: true }).allowsTool('cherry-tools', 'render_ui')
+      ).toBe(false)
+    }
   })
 })
 

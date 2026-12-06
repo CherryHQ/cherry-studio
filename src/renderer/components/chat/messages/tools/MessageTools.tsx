@@ -4,6 +4,8 @@ import type { McpTool } from '@renderer/types/tool'
 import { agentInlineResultPresentationRegistry, isReportArtifactsToolResponse, MessageChannelConfigTool } from './agent'
 import { getAutomationReplKind } from './automation/automationRepl'
 import { isChannelAuthQrRequest, isChannelAuthQrToolResponse } from './channelConfigTool'
+import { MessageRenderUi } from './generativeUi/MessageRenderUi'
+import { isRenderUiToolResponse } from './generativeUi/renderUiResult'
 import MessageMcpTool from './mcp/MessageMcpTool'
 import MessageTool, { canRenderMessageToolResponse } from './MessageTool'
 
@@ -29,12 +31,14 @@ function rendersThroughChooseTool(toolResponse: McpToolResponse | NormalToolResp
 
 export function canRenderMessageTool(toolResponse: McpToolResponse | NormalToolResponse) {
   if (isReportArtifactsToolResponse(toolResponse)) return false
+  if (isRenderUiToolResponse(toolResponse)) return true
   if (isChannelAuthQrToolResponse(toolResponse)) return true
   if (toolResponse.tool.type === 'mcp' && !rendersThroughChooseTool(toolResponse)) return true
   return canRenderMessageToolResponse(toolResponse as NormalToolResponse)
 }
 
 export default function MessageTools({ toolResponse }: Props) {
+  if (isRenderUiToolResponse(toolResponse)) return <MessageRenderUi toolResponse={toolResponse} />
   const agentInlineResult = agentInlineResultPresentationRegistry.renderResult(toolResponse)
   if (agentInlineResult) return agentInlineResult
   if (isReportArtifactsToolResponse(toolResponse)) return null

@@ -28,6 +28,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
 import { type CherryDocumentContext, registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
 import { modelOutputToMcpResult } from '@main/ai/mcp/toolResult'
 import { buildGenerateImageToolSchema, type GenerateImageToolInput } from '@main/ai/tools/generateImageTool'
@@ -55,13 +56,25 @@ import {
   webFetchInputSchema,
   webSearchInputSchema
 } from '@shared/ai/builtinTools'
+import {
+  findRenderUiIssues,
+  RENDER_UI_DESCRIPTION,
+  RENDER_UI_RENDERED_NOTE,
+  RENDER_UI_TOOL_NAME,
+  renderUiInputSchema
+} from '@shared/ai/renderUi'
 
 import { type AutonomyToolsContext, registerAutonomyTools } from './cherryAutonomyTools'
 import { registerCliTools } from './cherryCliTools'
 import { type KnowledgeToolsContext, registerKnowledgeTools } from './cherryKnowledgeTools'
 import { recordReportedArtifacts, type ReportArtifactsContext } from './cherryReportArtifacts'
 
-export type CherryToolsOptions = AutonomyToolsContext & KnowledgeToolsContext & CherryDocumentContext
+export type CherryToolsOptions = AutonomyToolsContext &
+  KnowledgeToolsContext &
+  CherryDocumentContext & {
+    /** Offer `render_ui`; off where the user only reads text, such as channel-linked sessions. */
+    renderUiEnabled?: boolean
+  }
 
 const logger = loggerService.withContext('McpServer:CherryBuiltinTools')
 
@@ -87,7 +100,10 @@ async function readGeneratedImages(files: { id: string }[], signal: AbortSignal)
   return blocks
 }
 
-function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext): void {
+function registerBuiltinTools(
+  server: McpServer,
+  context: ReportArtifactsContext & Pick<CherryToolsOptions, 'renderUiEnabled'>
+): void {
   server.registerTool(
     WEB_SEARCH_TOOL_NAME,
     { description: WEB_SEARCH_DESCRIPTION, inputSchema: webSearchInputSchema },
@@ -108,6 +124,23 @@ function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext
       return { content: [{ type: 'text', text: `Recorded ${artifacts.length} artifact(s).` }] }
     }
   )
+
+  // The renderer draws the UI from the streamed input; the handler only vets the structure.
+  if (context.renderUiEnabled) {
+    server.registerTool(
+      RENDER_UI_TOOL_NAME,
+      {
+        description: RENDER_UI_DESCRIPTION,
+        inputSchema: renderUiInputSchema,
+        // A model never reaches for a tool it cannot see, so this one skips tool search.
+        _meta: { [MCP_ALWAYS_LOAD_META_KEY]: true }
+      },
+      ({ elements }) => {
+        const issues = findRenderUiIssues(elements)
+        return { content: [{ type: 'text', text: issues ?? RENDER_UI_RENDERED_NOTE }], isError: !!issues }
+      }
+    )
+  }
 
   const configuredModel = resolveConfiguredPaintingModel()
   server.registerTool(

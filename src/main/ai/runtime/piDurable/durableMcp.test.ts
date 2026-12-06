@@ -10,6 +10,8 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
+import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
+
 import { createDurableMcp } from './durableMcp'
 
 describe('Durable desktop MCP', () => {
@@ -68,6 +70,33 @@ describe('Durable desktop MCP', () => {
       expect(bridge.extension.tools?.find((tool) => tool.name === 'mcp__automation__write')?.replay).toBe('unsafe')
     } finally {
       await native.close(BACKGROUND_CONTEXT)
+      await bridge.close()
+    }
+  })
+
+  // Catches a core tool hidden behind tool_search, where the model never sees it unless told to look.
+  it('keeps tools marked always-load out of tool search', async () => {
+    const bridge = await createDurableMcp({
+      'cherry-tools': {
+        name: 'cherry-tools',
+        async connect(transport) {
+          const server = new McpServer({ name: 'fixture', version: '1' })
+          const handler = async () => ({ content: [{ type: 'text' as const, text: 'ok' }] })
+          server.registerTool(
+            'core',
+            { description: 'core', inputSchema: z.object({}), _meta: { [MCP_ALWAYS_LOAD_META_KEY]: true } },
+            handler
+          )
+          server.registerTool('optional', { description: 'optional', inputSchema: z.object({}) }, handler)
+          return serveStdio(() => server, { transport })
+        }
+      }
+    })
+    try {
+      const deferred = (name: string) => bridge.extension.tools?.find((tool) => tool.name === name)?.deferred
+      expect(deferred('mcp__cherry_tools__core')).toBeFalsy()
+      expect(deferred('mcp__cherry_tools__optional')).toBe(true)
+    } finally {
       await bridge.close()
     }
   })

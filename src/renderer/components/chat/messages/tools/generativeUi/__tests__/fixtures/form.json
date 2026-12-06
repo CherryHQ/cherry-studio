@@ -1,0 +1,83 @@
+{
+  "elements": [
+    {
+      "id": "card",
+      "type": "Card",
+      "props": {
+        "title": "帮你规划周末出行",
+        "description": "填好后点「生成行程」，我会按你的偏好安排。",
+        "padding": "lg"
+      },
+      "children": ["basics", "pace", "interests", "notes", "actions"]
+    },
+    { "id": "basics", "type": "Grid", "props": { "columns": 2, "gap": "xs" }, "children": ["city", "budget"] },
+    {
+      "id": "city",
+      "type": "Input",
+      "props": { "name": "city", "label": "目的地", "required": true, "placeholder": "比如：杭州" }
+    },
+    {
+      "id": "budget",
+      "type": "Select",
+      "props": {
+        "name": "budget",
+        "label": "预算",
+        "options": ["1000 以内", "1000–3000", "3000 以上"],
+        "placeholder": "选择预算",
+        "defaultValue": "1000–3000"
+      }
+    },
+    {
+      "id": "pace",
+      "type": "RadioGroup",
+      "props": {
+        "name": "pace",
+        "label": "节奏",
+        "required": true,
+        "options": ["轻松", "适中", "紧凑"],
+        "direction": "horizontal",
+        "defaultValue": "适中"
+      }
+    },
+    {
+      "id": "interests",
+      "type": "CheckboxGroup",
+      "props": {
+        "name": "interests",
+        "label": "兴趣",
+        "options": ["美食", "博物馆", "徒步", "购物"],
+        "defaultValue": ["美食"]
+      }
+    },
+    {
+      "id": "notes",
+      "type": "Input",
+      "props": { "name": "notes", "label": "补充说明", "multiline": true, "defaultValue": "同行有一位老人" }
+    },
+    {
+      "id": "actions",
+      "type": "Stack",
+      "props": { "direction": "horizontal", "gap": "sm", "justify": "end" },
+      "children": ["plan", "suggest", "skip"]
+    },
+    {
+      "id": "plan",
+      "type": "Button",
+      "props": {
+        "label": "生成行程",
+        "message": "帮我规划去{city}的周末行程：预算{budget}，节奏{pace}，兴趣是{interests}。{notes}",
+        "variant": "primary"
+      }
+    },
+    {
+      "id": "suggest",
+      "type": "Button",
+      "props": { "label": "随便推荐", "message": "预算{budget}，你直接推荐一个周末目的地吧。", "variant": "secondary" }
+    },
+    {
+      "id": "skip",
+      "type": "Button",
+      "props": { "label": "先不用了", "message": "先不规划了，谢谢。", "variant": "outline" }
+    }
+  ]
+}

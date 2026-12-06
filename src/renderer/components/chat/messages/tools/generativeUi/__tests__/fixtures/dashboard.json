@@ -1,0 +1,117 @@
+{
+  "elements": [
+    {
+      "id": "root",
+      "type": "Stack",
+      "props": { "gap": "lg" },
+      "children": ["header", "metrics", "charts", "status", "detail"]
+    },
+    {
+      "id": "header",
+      "type": "Stack",
+      "props": { "direction": "horizontal", "align": "center", "justify": "between" },
+      "children": ["title", "period"]
+    },
+    { "id": "title", "type": "Text", "props": { "text": "11 月运营概览", "variant": "title" } },
+    { "id": "period", "type": "Badge", "props": { "label": "月报", "tone": "neutral" } },
+    {
+      "id": "metrics",
+      "type": "Grid",
+      "props": { "columns": 4, "gap": "md" },
+      "children": ["revenue", "orders", "refund", "nps"]
+    },
+    {
+      "id": "revenue",
+      "type": "Metric",
+      "props": { "label": "营收", "value": "¥1,284,000", "delta": "+12.4%", "trend": "up" }
+    },
+    {
+      "id": "orders",
+      "type": "Metric",
+      "props": { "label": "订单数", "value": "8,421", "delta": "-3.1%", "trend": "down" }
+    },
+    {
+      "id": "refund",
+      "type": "Metric",
+      "props": { "label": "退款率", "value": "1.8%", "delta": "0.0%", "trend": "flat" }
+    },
+    { "id": "nps", "type": "Metric", "props": { "label": "NPS", "value": "46" } },
+    {
+      "id": "charts",
+      "type": "Grid",
+      "props": { "columns": 2, "gap": "sm" },
+      "children": ["channels", "dau", "categories", "regions"]
+    },
+    {
+      "id": "channels",
+      "type": "Chart",
+      "props": {
+        "type": "bar",
+        "title": "各渠道营收（万元）",
+        "categories": ["9 月", "10 月", "11 月"],
+        "series": [
+          { "name": "线上", "values": [52, 61, 70] },
+          { "name": "门店", "values": [48, 50, 58] }
+        ],
+        "height": "md",
+        "stacked": true
+      }
+    },
+    {
+      "id": "dau",
+      "type": "Chart",
+      "props": {
+        "type": "line",
+        "title": "日活跃用户",
+        "categories": ["第 1 周", "第 2 周", "第 3 周", "第 4 周"],
+        "series": [{ "name": "DAU", "values": [12000, 13400, 12900, 15100] }],
+        "height": "sm"
+      }
+    },
+    {
+      "id": "categories",
+      "type": "Chart",
+      "props": {
+        "type": "pie",
+        "title": "品类占比",
+        "categories": ["数码", "家居", "服饰"],
+        "series": [{ "name": "占比", "values": [45, 30, 25] }],
+        "height": "lg"
+      }
+    },
+    {
+      "id": "regions",
+      "type": "Chart",
+      "props": {
+        "type": "bar",
+        "categories": ["华东", "华南", "华北"],
+        "series": [{ "name": "订单", "values": [3200, 2800, 2400] }],
+        "horizontal": true
+      }
+    },
+    { "id": "status", "type": "Card", "props": { "title": "进度", "padding": "md" }, "children": ["progressList"] },
+    {
+      "id": "progressList",
+      "type": "Grid",
+      "props": { "columns": 1, "gap": "none" },
+      "children": ["target", "campaign"]
+    },
+    { "id": "target", "type": "Progress", "props": { "value": 86, "label": "季度目标完成度" } },
+    { "id": "campaign", "type": "Progress", "props": { "value": 40 } },
+    {
+      "id": "detail",
+      "type": "Table",
+      "props": {
+        "columns": [
+          { "key": "sku", "label": "商品" },
+          { "key": "units", "label": "销量", "align": "end" },
+          { "key": "note", "label": "备注", "align": "start" }
+        ],
+        "rows": [
+          { "sku": "无线耳机", "units": 1520, "note": "促销" },
+          { "sku": "保温杯", "units": 980, "note": null }
+        ]
+      }
+    }
+  ]
+}

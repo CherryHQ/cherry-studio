@@ -155,6 +155,19 @@ describe('cherry-tools builtin tools', () => {
     expect(listBasesForDiscovery).toHaveBeenCalledWith({ limit: 20, scope: { kind: 'unrestricted' } })
   })
 
+  // Catches the server ignoring the session flag, which would hand render_ui to channel-linked sessions.
+  it('registers render_ui only when the session enables it', async () => {
+    const names = async (renderUiEnabled: boolean) => {
+      const client = await connectMcpTestClient(() =>
+        createCherryToolsServer({ ...agentContext, renderUiEnabled, getKnowledgeAccess: restrictedTo(KB_SCOPE) })
+      )
+      clients.push(client)
+      return (await client.listTools()).tools.map((tool) => tool.name)
+    }
+    expect(await names(true)).toContain('render_ui')
+    expect(await names(false)).not.toContain('render_ui')
+  })
+
   it('routes web_search through WebSearchService and returns mapped json content', async () => {
     searchKeywords.mockResolvedValue(webResponse())
 

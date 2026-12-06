@@ -1,0 +1,12 @@
+{
+  "elements": [
+    { "id": "ask", "type": "Text", "props": { "text": "你更想先看哪部分？", "variant": "body" } },
+    {
+      "id": "topic",
+      "type": "RadioGroup",
+      "props": { "name": "topic", "options": ["价格", "性能", "售后"], "direction": "vertical", "required": true }
+    },
+    { "id": "row", "type": "Stack", "props": { "direction": "horizontal", "gap": "none" }, "children": ["go"] },
+    { "id": "go", "type": "Button", "props": { "label": "就看这个", "message": "先详细讲讲{topic}。" } }
+  ]
+}
