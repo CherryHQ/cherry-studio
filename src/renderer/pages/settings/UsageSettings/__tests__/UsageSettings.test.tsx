@@ -31,7 +31,7 @@ vi.mock('@renderer/hooks/useProvider', () => ({
   useProviders: () => ({ providers: [] })
 }))
 
-vi.mock('@renderer/components/Chart', () => ({
+vi.mock('@cherrystudio/ui/chart', () => ({
   Chart: ({
     onDataPointClick
   }: {

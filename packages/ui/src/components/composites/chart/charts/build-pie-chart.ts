@@ -4,8 +4,8 @@ import type { EChartsCoreOption } from 'echarts/core'
 import { use as registerEchartsModules } from 'echarts/core'
 
 import type { PieChartDatum, PieChartProps } from '../types'
-import type { ChartTheme } from '../useChartTheme'
-import { toOptionObject } from './buildCartesianOption'
+import type { ChartTheme } from '../use-chart-theme'
+import { toOptionObject } from './build-cartesian-option'
 
 registerEchartsModules([EchartsPieChart, LegendComponent, TimelineComponent, TooltipComponent])
 

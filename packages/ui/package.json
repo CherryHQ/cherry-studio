@@ -107,6 +107,16 @@
         "types": "./dist/mermaid.d.cts",
         "default": "./dist/mermaid.cjs"
       }
+    },
+    "./chart": {
+      "import": {
+        "types": "./dist/chart.d.mts",
+        "default": "./dist/chart.mjs"
+      },
+      "require": {
+        "types": "./dist/chart.d.cts",
+        "default": "./dist/chart.cjs"
+      }
     }
   },
   "scripts": {
@@ -175,6 +185,7 @@
     "cmdk": "^1.1.1",
     "codemirror-lang-mermaid": "0.5.0",
     "date-fns": "^4.1.0",
+    "echarts": "^6.1.0",
     "fast-diff": "^1.3.0",
     "katex": "0.16.22",
     "lucide-react": "^0.545.0",

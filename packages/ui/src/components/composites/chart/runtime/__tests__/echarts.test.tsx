@@ -1,9 +1,10 @@
+// @vitest-environment jsdom
 import { render } from '@testing-library/react'
 import type { TimelineComponentOption } from 'echarts/components'
 import type { EChartsCoreOption } from 'echarts/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { Echarts } from '../Echarts'
+import { Echarts } from '../echarts'
 
 const instance = vi.hoisted(() => ({
   dispose: vi.fn(),
