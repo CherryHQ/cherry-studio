@@ -37,7 +37,7 @@ const selectTriggerVariants = cva(
       variant: {
         default: 'border-border bg-transparent focus-visible:border-ring dark:bg-input/30',
         ghost:
-          'border-transparent bg-transparent hover:bg-muted/60 focus-visible:border-primary/40 focus-visible:bg-muted/60 data-[state=open]:bg-muted/60'
+          'border-transparent bg-transparent hover:bg-muted/60 focus-visible:bg-muted/60 data-[state=open]:bg-muted/60'
       },
       state: {
         default: '',
