@@ -22,6 +22,31 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships GenMagic as a keyed OpenAI-compatible aggregator', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('genmagic')
+
+    expect(provider).toMatchObject({
+      name: 'GenMagic',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://genmagic.co/api/v1',
+          modelsApiUrls: { default: 'https://genmagic.co/api/v1/models?category=text' }
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://genmagic.co/get-api-key',
+          docs: 'https://genmagic.co/developers',
+          models: 'https://genmagic.co/models',
+          official: 'https://genmagic.co'
+        }
+      }
+    })
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 

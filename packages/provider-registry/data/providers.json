@@ -2999,7 +2999,31 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "GenMagic - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://genmagic.co/api/v1",
+          "modelsApiUrls": {
+            "default": "https://genmagic.co/api/v1/models?category=text"
+          }
+        }
+      },
+      "id": "genmagic",
+      "metadata": {
+        "website": {
+          "apiKey": "https://genmagic.co/get-api-key",
+          "docs": "https://genmagic.co/developers",
+          "models": "https://genmagic.co/models",
+          "official": "https://genmagic.co"
+        }
+      },
+      "name": "GenMagic"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "0f91d4865dd735cf"
 }
