@@ -6,6 +6,31 @@ import { createLocalError } from '@shared/utils/localError'
 
 import { serializeError } from '../serializeError'
 
+/**
+ * Local stand-in for the removed legacy `PiRetiredHistoryValidationError`
+ * (src/main/ai/runtime/pi/retiredSessionHistory.ts, deleted with the legacy
+ * Pi runtime in #26394). The serialized shape -- app-owned `i18nKey` /
+ * `detailI18nKey` / `detailI18nValues` plus `sessionId` -- is what this suite
+ * verifies, so the double preserves the plumbing coverage without depending
+ * on the retired module.
+ */
+class PiRetiredHistoryValidationError extends Error {
+  override name = 'PiRetiredHistoryValidationError'
+  readonly i18nKey = 'pi_retired_history_validation_failed'
+  readonly detailI18nKey = 'pi_retired_history_validation_failed_detail'
+  readonly detailI18nValues: Record<string, string>
+  readonly sessionId: string
+
+  constructor(sessionId: string) {
+    super(
+      `Pi runtime retired-session migration failed validation for session ${sessionId}; ` +
+        `the migrated history was not saved. Retry opening the session — migration will be attempted again automatically.`
+    )
+    this.sessionId = sessionId
+    this.detailI18nValues = { sessionId }
+  }
+}
+
 describe('serializeError', () => {
   it('retains only the allowlisted local source distinction', () => {
     const local = serializeError(createLocalError('[SQLITE_BUSY] database is locked'))
@@ -381,6 +406,18 @@ describe('serializeError', () => {
 
       expect(result.toolName).toBe('missing_tool')
       expect(result.availableTools).toEqual(['alpha', 'beta'])
+    })
+
+    it('carries retired-history validation recovery copy through the localized error path', () => {
+      const result = serializeError(new PiRetiredHistoryValidationError('session-abc'))
+
+      expect(result).toMatchObject({
+        name: 'PiRetiredHistoryValidationError',
+        i18nKey: 'pi_retired_history_validation_failed',
+        detailI18nKey: 'pi_retired_history_validation_failed_detail',
+        detailI18nValues: { sessionId: 'session-abc' },
+        sessionId: 'session-abc'
+      })
     })
   })
 })
