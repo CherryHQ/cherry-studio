@@ -5,6 +5,7 @@ import { getBrowserStartPageUrl, rememberBrowserPageUrl } from '@renderer/servic
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn } from '@shared/ai/transport'
+import type { BrowserPopoutSecurityProfile } from '@shared/types/subWindow'
 import { normalizeBrowserEntryUrl } from '@shared/utils/browserUrl'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
@@ -12,7 +13,7 @@ export interface AgentBrowserResource {
   sessionId: string
   pageId: string
   sourceUrl: string
-  securityProfile: WebviewSecurityProfile
+  securityProfile: BrowserPopoutSecurityProfile
   anchor: HTMLElement | null
   overlays: HTMLElement | null
   reloadKey?: number | string
@@ -40,9 +41,10 @@ export class AgentBrowserRuntimeService {
   private readonly sessions = new Map<string, BrowserPages>()
   private readonly listeners = new Set<() => void>()
   private ids: readonly string[] = []
+  private readonly pendingReveals = new Map<string, { userInitiated: boolean }>()
   private readonly turnSubscriptions = new Map<string, () => void>()
 
-  constructor(private readonly scope: 'agent' | 'topic' = 'agent') {}
+  constructor(readonly scope: 'agent' | 'topic' = 'agent') {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -50,10 +52,25 @@ export class AgentBrowserRuntimeService {
   }
 
   getIds = () => this.ids
+  hasOwner = (sessionId: string) => Boolean(this.owners.get(sessionId)?.size)
   hasSession = (sessionId: string) => this.sessions.has(sessionId)
   getPages = (sessionId: string) => this.sessions.get(sessionId)?.pages ?? emptyPages
   get = (sessionId: string, pageId = this.sessions.get(sessionId)?.activePageId) =>
     this.getPages(sessionId).find((page) => page.pageId === pageId)
+
+  requestReveal(sessionId: string, { userInitiated }: { userInitiated: boolean }): void {
+    const previous = this.pendingReveals.get(sessionId)
+    this.pendingReveals.set(sessionId, { userInitiated: userInitiated || previous?.userInitiated === true })
+    this.emit()
+  }
+
+  getPendingReveal = (sessionId: string) => this.pendingReveals.get(sessionId)
+
+  consumePendingReveal(sessionId: string): { userInitiated: boolean } | undefined {
+    const reveal = this.pendingReveals.get(sessionId)
+    if (this.pendingReveals.delete(sessionId)) this.emit()
+    return reveal
+  }
 
   declare(sessionId: string, ownerTabId: string): void {
     for (const [previousSessionId, previousOwners] of this.owners) {
@@ -67,7 +84,11 @@ export class AgentBrowserRuntimeService {
     this.turnSubscriptions.delete(sessionId)
   }
 
-  ensure(sessionId: string, url?: string, profile: WebviewSecurityProfile = WebviewSecurityProfile.AgentBrowser): void {
+  ensure(
+    sessionId: string,
+    url?: string,
+    profile: BrowserPopoutSecurityProfile = WebviewSecurityProfile.AgentBrowser
+  ): void {
     const existing = this.get(sessionId)
     if (existing) {
       if (url) this.navigate(sessionId, existing.pageId, url, profile)
@@ -83,7 +104,7 @@ export class AgentBrowserRuntimeService {
   openPage(
     sessionId: string,
     url = 'about:blank',
-    profile: WebviewSecurityProfile = WebviewSecurityProfile.AgentBrowser,
+    profile: BrowserPopoutSecurityProfile = WebviewSecurityProfile.AgentBrowser,
     options: { pageId?: string; activate?: boolean; previewKey?: string; reuse?: boolean } = {}
   ): string | undefined {
     if (!this.owners.has(sessionId)) return
@@ -135,7 +156,7 @@ export class AgentBrowserRuntimeService {
     return pageId
   }
 
-  navigate(sessionId: string, pageId: string, url: string, profile?: WebviewSecurityProfile): void {
+  navigate(sessionId: string, pageId: string, url: string, profile?: BrowserPopoutSecurityProfile): void {
     const existing = this.get(sessionId, pageId)
     if (!existing) return
     if (url !== 'about:blank') url = normalizeBrowserEntryUrl(url)
@@ -168,6 +189,7 @@ export class AgentBrowserRuntimeService {
     const closed = new Set(pageIds)
     const pages = session.pages.filter((page) => !closed.has(page.pageId))
     if (pages.length === session.pages.length) return
+    if (!pages.length) this.pendingReveals.delete(sessionId)
     const activeIndex = session.pages.findIndex((page) => page.pageId === session.activePageId)
     this.sessions.set(sessionId, {
       pages,
@@ -251,6 +273,7 @@ export class AgentBrowserRuntimeService {
     this.turnSubscriptions.get(sessionId)?.()
     this.turnSubscriptions.delete(sessionId)
     this.owners.delete(sessionId)
+    this.pendingReveals.delete(sessionId)
     if (!this.sessions.delete(sessionId)) return
     this.ids = [...this.sessions.keys()]
     this.emit()
@@ -261,6 +284,7 @@ export class AgentBrowserRuntimeService {
     this.turnSubscriptions.clear()
     this.owners.clear()
     this.sessions.clear()
+    this.pendingReveals.clear()
     this.ids = []
     this.emit()
   }

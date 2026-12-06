@@ -1,6 +1,17 @@
 import { Activity, GitBranch, Globe } from 'lucide-react'
 import type { PropsWithChildren } from 'react'
-import { createContext, lazy, Suspense, use, useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  createContext,
+  lazy,
+  Suspense,
+  use,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { TopicMessageFlowLiveState } from '@renderer/components/chat/flow'
@@ -172,6 +183,15 @@ function TopicBrowserRightPanel({ active, scope }: RightPanelComponentProps<Topi
 function TopicBrowserPaneOpener({ topicId }: { topicId?: string }) {
   const actions = useRightPanelActions()
   const [autoOpenPanel] = usePreference('app.browser.auto_open_panel')
+  const canOpenBrowser = actions.canOpen('browser')
+  const pendingReveal = useSyncExternalStore(browserRuntime.subscribe, () =>
+    topicId ? browserRuntime.getPendingReveal(topicId) : undefined
+  )
+  useEffect(() => {
+    if (!topicId || !pendingReveal || !canOpenBrowser) return
+    const reveal = browserRuntime.consumePendingReveal(topicId)
+    if (reveal) actions.tryOpen('browser', reveal)
+  }, [actions, canOpenBrowser, pendingReveal, topicId])
   useIpcOn('browser.pane.open_requested', ({ sessionId, scope }) => {
     if (autoOpenPanel && scope === 'topic' && sessionId === topicId) actions.tryOpen('browser')
   })
