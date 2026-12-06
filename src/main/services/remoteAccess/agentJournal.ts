@@ -356,7 +356,7 @@ export class SessionJournal {
       for (const [approvalId, approval] of execution.approvals) {
         if (approval.status === 'pending') this.setInteractionStatus(approvalId, 'expired')
       }
-      this.publishSession()
+      this.publishSession(true)
     } catch (cleanupError) {
       logger.error('Remote journal execution cleanup failed; resetting epoch', cleanupError as Error)
       this.reset()
