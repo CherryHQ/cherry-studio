@@ -1,12 +1,14 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MessagePartsScopeProvider } from '../../../blocks/MessagePartsContext'
 import MessageTools from '../../MessageTools'
+import { buildToolResponseFromPart } from '../../toolResponse'
 
 const list = vi.hoisted(() => ({
   sendMessage: undefined as ((text: string) => Promise<boolean>) | undefined,
@@ -62,6 +64,22 @@ describe('render_ui in a message', () => {
     expect(list.sendMessage).toHaveBeenCalledWith('Find hotels in Kyoto')
   })
 
+  // Catches a double click sending the message twice before the reply starts.
+  it('sends once while the first click is still being sent', async () => {
+    const user = userEvent.setup()
+    const { promise, resolve: finish } = Promise.withResolvers<boolean>()
+    list.sendMessage = vi.fn(() => promise)
+    render(<MessageTools toolResponse={genUiCall()} />)
+    await user.type(screen.getByRole('textbox', { name: 'City' }), 'Kyoto')
+
+    await user.click(screen.getByRole('button', { name: 'Find hotels' }))
+    await user.click(screen.getByRole('button', { name: 'Find hotels' }))
+    expect(list.sendMessage).toHaveBeenCalledTimes(1)
+
+    finish(true)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Find hotels' })).toBeEnabled())
+  })
+
   // Catches a click racing the reply in progress, or offered where the list cannot send.
   it.each([
     ['a reply is generating', () => (list.generating = true)],
@@ -96,6 +114,20 @@ describe('render_ui in a message', () => {
 
     render(inMessage(call, 'message-b'))
     expect(screen.getByRole('textbox', { name: 'City' })).toHaveValue('')
+  })
+
+  // Catches a runtime's wire name drawing the generic tool card, or a third-party render_ui drawing UI.
+  it.each([
+    ['the Assistant', true, { type: 'tool-render_ui' }],
+    ['Claude Code', true, { type: 'dynamic-tool', toolName: 'mcp__cherry-tools__render_ui' }],
+    ['Pi', true, { type: 'dynamic-tool', toolName: 'mcp__cherry_tools__render_ui' }],
+    ['another MCP server', false, { type: 'dynamic-tool', toolName: 'mcp__weather__render_ui' }]
+  ])('draws a render_ui call from %s inline: %s', (_source, drawn, wire) => {
+    const part = { ...wire, toolCallId: 'call-wire', state: 'output-available', input: { elements }, output: 'ok' }
+    const response = buildToolResponseFromPart(part as CherryMessagePart)!
+    render(inMessage(response as NormalToolResponse))
+
+    expect(screen.queryByRole('textbox', { name: 'City' }) !== null).toBe(drawn)
   })
 
   it('names a failed Assistant call without an empty server prefix', () => {

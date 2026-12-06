@@ -264,13 +264,16 @@ describe('capturePiConnectionSnapshot', () => {
     })
   })
 
-  it('invalidates cached tools when Agent browser control changes', async () => {
-    MockMainPreferenceServiceUtils.setPreferenceValue('app.browser.agent_control.enabled', false)
+  it.each([
+    ['Agent browser control', 'app.browser.agent_control.enabled'],
+    ['the inline UI switch', 'chat.gen_ui.enabled']
+  ] as const)('invalidates cached tools when %s changes', async (_name, key) => {
+    MockMainPreferenceServiceUtils.setPreferenceValue(key, false)
     const disabled = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
-    MockMainPreferenceServiceUtils.setPreferenceValue('app.browser.agent_control.enabled', true)
+    MockMainPreferenceServiceUtils.setPreferenceValue(key, true)
     const enabled = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     expect(enabled.signature).not.toBe(disabled.signature)
-    MockMainPreferenceServiceUtils.setPreferenceValue('app.browser.agent_control.enabled', false)
+    MockMainPreferenceServiceUtils.setPreferenceValue(key, false)
     expect((await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')).signature).toBe(
       disabled.signature
     )

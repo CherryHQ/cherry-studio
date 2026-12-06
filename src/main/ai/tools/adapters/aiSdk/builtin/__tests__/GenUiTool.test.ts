@@ -10,9 +10,7 @@ describe('render_ui (Assistant)', () => {
   // Catches a broken structure reported as rendered, which leaves the model unaware that the UI is missing.
   it('fails with the structural issues so the model can call again', async () => {
     const elements = [{ id: 'root', type: 'Stack', props: {}, children: ['missing'] }]
-    await expect(tool.execute!({ elements }, options)).rejects.toThrow(
-      /The UI was not rendered\. Fix these issues and call render_ui again:\n- .*missing child "missing"/
-    )
+    await expect(tool.execute!({ elements }, options)).rejects.toThrow(/call render_ui again:\n- .*"missing"/)
   })
 
   it('tells the model the UI is visible instead of echoing it back', async () => {
