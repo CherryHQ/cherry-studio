@@ -61,16 +61,19 @@ vi.mock('../sidebarShortcuts', () => ({
   useSidebarShortcutActivation: () => mocks.activate,
   useSidebarShortcutRegistry: () => ({ resolve: mocks.registryResolve })
 }))
-vi.mock('../../UserAccountPanel', () => ({
-  UserAccountPanel: ({ onRequestClose, children }: { onRequestClose?: () => void; children?: ReactNode }) => (
-    <>
-      <button type="button" data-testid="account-menu" onClick={onRequestClose}>
-        account-menu
-      </button>
-      {children}
-    </>
-  )
-}))
+vi.mock('../../UserAccountPanel', async () => {
+  const { DropdownMenuItem } = await vi.importActual<typeof import('@cherrystudio/ui')>('@cherrystudio/ui')
+  return {
+    UserAccountPanel: ({ onRequestClose, children }: { onRequestClose?: () => void; children?: ReactNode }) => (
+      <>
+        <DropdownMenuItem data-testid="account-menu" onSelect={() => onRequestClose?.()}>
+          account-menu
+        </DropdownMenuItem>
+        {children}
+      </>
+    )
+  }
+})
 vi.mock('../../layout/ShellTabBarActions', () => ({
   AppUpdateButton: () => (
     <button type="button" aria-label="Install update" onClick={mocks.showUpdatePopup}>
@@ -195,7 +198,7 @@ describe('app Sidebar', () => {
     const sidebar = screen.getByTestId(width === 0 ? 'floating-sidebar' : 'docked-sidebar')
     await user.click(within(sidebar).getByRole('button', { name: 'User' }))
     expect(screen.getByLabelText('sidebar.account_menu')).toBeVisible()
-    fireEvent.blur(within(screen.getByLabelText('sidebar.account_menu')).getAllByRole('button')[0])
+    fireEvent.blur(within(screen.getByLabelText('sidebar.account_menu')).getAllByRole('menuitem')[0])
     expect(screen.getByLabelText('sidebar.account_menu')).toBeVisible()
     fireEvent.blur(window)
     expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument()
@@ -268,17 +271,17 @@ describe('app Sidebar', () => {
     expect(screen.queryByTestId('account-menu')).not.toBeInTheDocument()
   })
 
-  it('keeps pointer focus on the avatar and focuses the first account action for keyboard access', async () => {
+  it('returns focus to the avatar on close and focuses the first account action for keyboard access', async () => {
     const user = userEvent.setup()
     render(<Sidebar />)
     const avatar = screen.getByRole('button', { name: 'User' })
 
     await user.click(avatar)
     expect(screen.getByTestId('account-menu')).toBeVisible()
-    expect(avatar).toHaveFocus()
 
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByTestId('account-menu')).not.toBeInTheDocument())
+    await waitFor(() => expect(avatar).toHaveFocus())
     await user.keyboard('{Enter}')
 
     await waitFor(() => expect(screen.getByTestId('account-menu')).toHaveFocus())
@@ -396,7 +399,7 @@ describe('app Sidebar', () => {
 
     await user.click(within(sidebar).getByRole('button', { name: 'User' }))
     const accountMenu = screen.getByLabelText('sidebar.account_menu')
-    await user.click(within(accountMenu).getByRole('button', { name: 'help.title' }))
+    await user.click(within(accountMenu).getByRole('menuitem', { name: 'help.title' }))
 
     expect(screen.getByRole('menuitem', { name: 'help.whats_new' })).toBeVisible()
     expect(screen.getByRole('menuitem', { name: 'help.guide' })).toBeVisible()
@@ -404,13 +407,7 @@ describe('app Sidebar', () => {
     expect(screen.getByRole('menuitem', { name: 'help.feedback' })).toBeVisible()
     expect(screen.getByRole('menuitem', { name: 'settings.doctor.entry.title' })).toBeVisible()
 
-    await user.keyboard('{Escape}')
-    expect(screen.queryByRole('menuitem', { name: 'help.whats_new' })).not.toBeInTheDocument()
-    expect(screen.getByLabelText('sidebar.account_menu')).toBeVisible()
-    expect(within(accountMenu).getByRole('button', { name: 'help.title' })).toHaveFocus()
-
-    await user.click(within(accountMenu).getByRole('button', { name: 'help.title' }))
-    await user.click(screen.getByRole('menuitem', { name: 'help.whats_new' }))
+    await user.keyboard('{ArrowRight}{Enter}')
     await waitFor(() => expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument())
   })
 
@@ -419,8 +416,10 @@ describe('app Sidebar', () => {
     render(<Sidebar />)
 
     await user.click(screen.getByRole('button', { name: 'User' }))
-    await user.click(screen.getByRole('button', { name: 'help.title' }))
-    await user.click(screen.getByRole('menuitem', { name: 'help.feedback' }))
+    await user.click(screen.getByRole('menuitem', { name: 'help.title' }))
+    await user.keyboard('{ArrowRight}{ArrowDown}{ArrowDown}{ArrowDown}')
+    expect(screen.getByRole('menuitem', { name: 'help.feedback' })).toHaveFocus()
+    await user.keyboard('{Enter}')
 
     const dialog = await screen.findByRole('dialog', { name: 'settings.about.feedback.dialog.title' })
     expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument()
