@@ -2969,6 +2969,27 @@
       "presetProviderId": "minimax"
     },
     {
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "ModelRush - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.modelrush.ai/v1"
+        }
+      },
+      "id": "modelrush",
+      "metadata": {
+        "website": {
+          "apiKey": "https://modelrush.ai/dashboard",
+          "docs": "https://modelrush.ai/docs",
+          "models": "https://modelrush.ai/models",
+          "official": "https://modelrush.ai"
+        }
+      },
+      "name": "ModelRush"
+    },
+    {
       "availableInEditions": ["global"],
       "defaultChatEndpoint": "openai-chat-completions",
       "description": "Command Code - AI model provider",
@@ -3001,5 +3022,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "1b545bd49c964adb"
 }
