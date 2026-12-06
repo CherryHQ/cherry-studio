@@ -45,7 +45,12 @@ import { getWebSearchFallbackProviderIds, resolveReadyWebSearchProvider } from '
 import { resolveRequestContextSettings } from '../../../contextBuild/resolveRequestContextSettings'
 import type { FileAttachmentRef } from '../../../messages/attachmentTypes'
 import { collectRetainedContext, type RetainedContext } from '../../../messages/retainedContext'
-import { applyHttpTrace, type AgentRuntimeTraceContext } from '../../../observability'
+import {
+  applyHttpTrace,
+  type AgentRuntimeTraceContext,
+  type ProviderExchangeAttempt,
+  resolveHttpTraceAttempt
+} from '../../../observability'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
 import { resolveSdkConfig } from '../../../provider/sdkConfig'
@@ -105,6 +110,7 @@ const NO_WEB_TOOL_ROUTES: WebToolRoutes = { webSearch: 'none', webFetch: 'none' 
 
 export interface BuildAgentParamsInput {
   traceContext?: AgentRuntimeTraceContext
+  providerExchangeAttempt?: ProviderExchangeAttempt
   request: AiChatRequest & {
     system?: string
     messageId?: string
@@ -154,6 +160,13 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   )
   const replayRouteId = getReplayRouteId(provider.id, resolvedEndpoint.endpointType, sdkConfig)
   applyHttpTrace(sdkConfig.providerSettings, {
+    attempt: request.utilityTask
+      ? undefined
+      : resolveHttpTraceAttempt(
+          input.providerExchangeAttempt?.topicId ?? request.conversation.topicId,
+          input.providerExchangeAttempt?.messageId ?? request.messageId,
+          input.providerExchangeAttempt
+        ),
     topicId: input.traceContext?.topicId ?? request.conversation.topicId,
     modelName: model.name ?? model.id
   })

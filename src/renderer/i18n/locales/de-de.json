@@ -4484,7 +4484,7 @@
   "settings.about.diagnostics.report.failure_reasons.submission_rejected": "Der Server hat diese Problemmeldung abgelehnt. Verwenden Sie die manuelle Problemmeldung und hängen Sie bei Bedarf die gespeicherte Diagnosedatei an.",
   "settings.about.diagnostics.report.feedback_id": "Feedback-ID",
   "settings.about.diagnostics.report.history_save_failed": "Der Bericht wurde gesendet, konnte aber nicht im Verlauf dieses Geräts gespeichert werden. Bewahren Sie die Feedback-ID oder den Statuslink auf.",
-  "settings.about.diagnostics.report.include_chat_history": "Chatverlauf dieser Unterhaltung einschließen (letzte 24 Stunden). Das hilft uns, die Ursache zu finden und das Problem zu beheben.",
+  "settings.about.diagnostics.report.include_incident_context": "Verlauf dieser Unterhaltung sowie Modellanfragen und Antworten des fehlgeschlagenen Durchlaufs beifügen, sofern verfügbar.",
   "settings.about.diagnostics.report.open_failed": "Die Diagnosestatusseite konnte nicht geöffnet werden.",
   "settings.about.diagnostics.report.open_location": "Speicherort öffnen",
   "settings.about.diagnostics.report.open_manual_form": "Manuelles Feedback",

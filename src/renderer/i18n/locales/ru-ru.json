@@ -4528,7 +4528,7 @@
   "settings.about.diagnostics.report.failure_reasons.submission_rejected": "Сервер отклонил это сообщение о проблеме. Воспользуйтесь формой обратной связи и при необходимости приложите сохранённый файл диагностики.",
   "settings.about.diagnostics.report.feedback_id": "Идентификатор обращения",
   "settings.about.diagnostics.report.history_save_failed": "Отчёт отправлен, но не сохранён в истории на этом устройстве. Сохраните ID обращения или ссылку на статус.",
-  "settings.about.diagnostics.report.include_chat_history": "Включить историю этой беседы (за последние 24 часа), чтобы помочь нам найти причину и устранить проблему.",
+  "settings.about.diagnostics.report.include_incident_context": "Приложить историю этой беседы и, если доступны, запросы к модели и её ответы для неудачного хода.",
   "settings.about.diagnostics.report.open_failed": "Не удалось открыть страницу состояния диагностики.",
   "settings.about.diagnostics.report.open_location": "Открыть расположение",
   "settings.about.diagnostics.report.open_manual_form": "Ручная отправка",
