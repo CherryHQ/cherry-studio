@@ -20,6 +20,7 @@ import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { t } from '@main/i18n'
 import { isOutsidePath } from '@main/utils/file'
 import type { AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
+import type { CherryMessagePart } from '@shared/data/types/message'
 import { Sequencer } from '@shared/utils/async'
 
 import { runtimeDriverRegistry } from '../../runtime/registry'
@@ -78,7 +79,13 @@ export class AgentSessionForkOperations {
     sessionId: string,
     target: AgentSessionEditTarget,
     closeSource: () => Promise<void>,
-    persist: (tx: DbOrTx, nativeSessionId: string, nativeContextId?: string, sourceBackendId?: string) => T
+    persist: (
+      tx: DbOrTx,
+      nativeSessionId: string,
+      nativeContextId: string | undefined,
+      sourceBackendId: string | undefined,
+      storedUserParts: CherryMessagePart[]
+    ) => T
   ): Promise<T> {
     if (this.edits.has(sessionId)) return Promise.reject(new AgentSessionEditError('busy'))
     const operationId = randomUUID()
@@ -96,7 +103,13 @@ export class AgentSessionForkOperations {
     operationId: string,
     signal: AbortSignal,
     closeSource: () => Promise<void>,
-    persist: (tx: DbOrTx, nativeSessionId: string, nativeContextId?: string, sourceBackendId?: string) => T
+    persist: (
+      tx: DbOrTx,
+      nativeSessionId: string,
+      nativeContextId: string | undefined,
+      sourceBackendId: string | undefined,
+      storedUserParts: CherryMessagePart[]
+    ) => T
   ): Promise<T> {
     const database = application.get('DbService')
     const source = database.withWriteTx((tx) =>
@@ -190,8 +203,9 @@ export class AgentSessionForkOperations {
           ? agentSessionContextService.resolveBranchContextTx(tx, sessionId, sourceHead, 'claude-code').branchContext
               ?.row.id
           : undefined
-        orphanedContexts = agentSessionMessageService.replaceEditBranchTx(tx, sessionId, source.plan)
-        const result = persist(tx, nativeSessionId, nativeContextId, sourceBackendId)
+        const edited = agentSessionMessageService.replaceEditBranchTx(tx, sessionId, source.plan)
+        orphanedContexts = edited.orphanedContexts
+        const result = persist(tx, nativeSessionId, nativeContextId, sourceBackendId, edited.storedUserParts)
         if (resources) {
           const preferredKind = agent && isLiveRuntimeKind(agent.type) ? agent.type : undefined
           const targetContext = agentSessionContextService.resolveBranchContextTx(
