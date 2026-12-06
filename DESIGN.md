@@ -220,7 +220,8 @@ Keyboard focus uses two channels, both colored by `--ring`:
   `outline-hidden`, so forced colors mode draws a frame around them. Popup list items (menu items, select options,
   command items) use the `accent` highlight instead of the halo, and a checked option shows only its check mark.
 
-`--ring` derives from the brand color rather than the user's theme color, so no theme color can hide focus.
+`--ring` is a blue of its own, derived from neither the brand color nor the user's theme color, so no theme color
+can hide focus and focus stays apart from the destructive red.
 
 Pointer focus, an open popup, or a pressed control shows neither the halo nor a ring-colored border. Text-entry
 controls match `:focus-visible` on click, so they show both while editing. Persistent states such as selected,

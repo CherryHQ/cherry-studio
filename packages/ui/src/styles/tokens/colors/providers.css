@@ -38,9 +38,9 @@
   --cs-border-selected: oklch(0 0 0 / 0.3);
 
   /* Ring (Focus) */
-  /* Brand hue at the highest in-gamut chroma that still reaches 3:1 on white (3.05:1);
-     brand-600 falls short (2.78:1) and brand-700 reads too dull. */
-  --cs-ring: oklch(0.645 0.195 146);
+  /* A blue of its own, tied to neither the brand nor the user's theme color: a ring derived from the
+     cherry brand sits next to the destructive red. Reaches 3:1 on white (3.06:1). */
+  --cs-ring: oklch(0.666 0.15 255);
 
   /* UI Element Colors */
   --cs-secondary: oklch(0 0 0 / 0.05); /* Secondary Button Background */
@@ -123,8 +123,8 @@
   --cs-border-selected: oklch(1 0 0 / 0.3);
 
   /* Ring (Focus) */
-  /* Same as the light theme (5.81:1 on #181818): a ring dark enough to sit near 3:1 left the halo too faint. */
-  --cs-ring: oklch(0.645 0.195 146);
+  /* Same as the light theme (5.85:1 on #181818): a ring dark enough to sit near 3:1 left the halo too faint. */
+  --cs-ring: oklch(0.666 0.15 255);
 
   /* UI Element Colors - Dark Mode */
   --cs-secondary: oklch(1 0 0 / 0.1); /* Secondary Button Background */
