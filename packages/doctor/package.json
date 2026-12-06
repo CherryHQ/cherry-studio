@@ -1,0 +1,9 @@
+{
+  "name": "@cherrystudio/doctor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Packaging glue that stages the released Cherry Studio Doctor binary",
+  "scripts": {
+    "fetch": "node scripts/fetch-doctor.cjs --dev"
+  }
+}
