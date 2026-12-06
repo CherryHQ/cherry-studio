@@ -139,13 +139,13 @@ const NpxSearch: FC = () => {
         </Center>
       )}
       {!searchLoading && (
-        <div className="mx-auto flex w-full max-w-300 flex-1 flex-col gap-2 pr-1">
+        <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-2 pr-1">
           {searchResults?.map((record) => {
             const isInstalled = mcpServers.some((server) => server.name === record.name)
             return (
               <div
                 key={record.name}
-                className="rounded-lg border border-transparent bg-transparent px-3 py-2 transition-colors hover:bg-accent">
+                className="rounded-lg border border-transparent bg-transparent px-3 py-2 transition-[color] hover:bg-accent">
                 <div className="mb-1.5 flex items-start justify-between gap-3">
                   <h3 className="selectable m-0 min-w-0 truncate text-sm leading-6">{record.name}</h3>
                   <Flex className="shrink-0 items-center gap-1">

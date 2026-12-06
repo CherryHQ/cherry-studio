@@ -6,6 +6,30 @@ export interface AppliedMigration {
   hash: string
 }
 
+const agentHistory0042 = {
+  folderMillis: 1795662594367,
+  originalHash: '9d6f8519588650f63310279138a9733d2ad03c4361c323fc50168f6d199bc9c6',
+  optimizedHash: 'e08d0b24a0baed5af792929261ba48a96c356b444da5f6c794e69ec2434bb905'
+}
+
+/** An older backup may be a strict prefix. Only the optimized 0042 also accepts its original SQL hash. */
+export function isMigrationChainPrefix(
+  applied: readonly AppliedMigration[],
+  bundled: readonly AppliedMigration[]
+): boolean {
+  if (applied.length > bundled.length) return false
+  return applied.every(({ folderMillis, hash }, index) => {
+    const expected = bundled[index]
+    if (folderMillis !== expected.folderMillis) return false
+    return (
+      hash === expected.hash ||
+      (folderMillis === agentHistory0042.folderMillis &&
+        hash === agentHistory0042.originalHash &&
+        expected.hash === agentHistory0042.optimizedHash)
+    )
+  })
+}
+
 /**
  * Read the COMPLETE applied-migration sequence from a database's
  * `__drizzle_migrations` table, in application order.

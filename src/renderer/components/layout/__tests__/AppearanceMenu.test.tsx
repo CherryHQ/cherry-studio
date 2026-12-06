@@ -32,14 +32,14 @@ describe('AppearanceMenu', () => {
     expect(trigger).toHaveTextContent('深色')
 
     await user.hover(trigger)
-    expect(await screen.findByRole('button', { name: '深色', pressed: true })).toBeVisible()
-    await user.click(screen.getByRole('button', { name: '浅色', pressed: false }))
+    expect(await screen.findByRole('menuitemradio', { name: '深色', checked: true })).toBeVisible()
+    await user.click(screen.getByRole('menuitemradio', { name: '浅色', checked: false }))
 
-    await waitFor(() => expect(screen.queryByRole('group', { name: '外观' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('menu', { name: '外观' })).not.toBeInTheDocument())
     expect(trigger).toHaveTextContent('浅色')
     await user.click(trigger)
-    expect(await screen.findByRole('button', { name: '浅色', pressed: true })).toBeVisible()
-    expect(screen.getByRole('button', { name: '深色', pressed: false })).toBeVisible()
+    expect(await screen.findByRole('menuitemradio', { name: '浅色', checked: true })).toBeVisible()
+    expect(screen.getByRole('menuitemradio', { name: '深色', checked: false })).toBeVisible()
   })
 
   it('supports opening the selected mode and choosing system mode with the keyboard', async () => {
@@ -49,10 +49,10 @@ describe('AppearanceMenu', () => {
     trigger.focus()
 
     await user.keyboard('{ArrowRight}')
-    expect(await screen.findByRole('button', { name: '深色', pressed: true })).toHaveFocus()
-    await user.keyboard('{Tab}{Enter}')
+    expect(await screen.findByRole('menuitemradio', { name: '深色', checked: true })).toHaveFocus()
+    await user.keyboard('{ArrowDown}{Enter}')
 
-    await waitFor(() => expect(screen.queryByRole('group', { name: '外观' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('menu', { name: '外观' })).not.toBeInTheDocument())
     expect(trigger).toHaveTextContent('系统')
     expect(trigger).toHaveFocus()
   })
@@ -64,11 +64,27 @@ describe('AppearanceMenu', () => {
     trigger.focus()
 
     await user.keyboard('{Enter}')
-    await screen.findByRole('button', { name: '深色', pressed: true })
+    await screen.findByRole('menuitemradio', { name: '深色', checked: true })
     await user.keyboard('{Escape}')
 
     await waitFor(() => expect(trigger).toHaveFocus())
     expect(trigger).toHaveTextContent('深色')
-    expect(screen.queryByRole('group', { name: '外观' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menu', { name: '外观' })).not.toBeInTheDocument()
+  })
+
+  it.each(['{Enter}', ' '])('moves focus into the submenu with %s after hover-dismiss', async (key) => {
+    const user = userEvent.setup()
+    render(<ThemeMenu />)
+    const trigger = screen.getByRole('button', { name: '外观' })
+
+    await user.hover(trigger)
+    await screen.findByRole('menuitemradio', { name: '深色', checked: true })
+    await user.unhover(trigger)
+    await waitFor(() => expect(screen.queryByRole('menu', { name: '外观' })).not.toBeInTheDocument())
+
+    trigger.focus()
+    await user.keyboard(key)
+
+    expect(await screen.findByRole('menuitemradio', { name: '深色', checked: true })).toHaveFocus()
   })
 })

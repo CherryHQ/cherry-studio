@@ -3,6 +3,9 @@ description: How the SQLite DB is built at boot - drizzle migrations, CUSTOM_SQL
 sources:
   - src/main/data/db/DbService.ts
   - src/main/data/db/applyMigrations.ts
+  - src/main/data/db/databaseUpgrade.ts
+  - src/main/data/db/databaseUpgradeWorker.ts
+  - src/main/data/db/runMigrations.ts
   - src/main/data/db/customSqls.ts
   - migrations/sqlite-drizzle
 ---
@@ -22,11 +25,15 @@ How the SQLite database is **built at boot and evolved over time**. Scope: drizz
 | 1 | `ensureDatabaseIntegrity()` (constructor) | Deletes a 0-byte `.db` and orphaned `-wal`/`-shm` sidecars to avoid `SQLITE_IOERR_SHORT_READ`. Opening the DB can delete files. |
 | 2 | Check the applied migration timestamp | If it is ahead of the latest bundled migration, startup exits with an upgrade prompt before configuring WAL or writing schema data. |
 | 3 | `configurePragmas()` | `journal_mode=WAL` via `db.run()` (persisted in the file, once); `synchronous=NORMAL` + `foreign_keys=ON` set once on the single persistent connection (see below). |
-| 4 | `applyMigrations()`: `migrate()` | Applies un-applied drizzle migrations from `migrations/sqlite-drizzle/`. |
-| 5 | `applyMigrations()`: custom SQL replay | Replays `CUSTOM_SQL_STATEMENTS` (FTS vtables + triggers) — **every boot**, unconditionally. |
+| 4 | `runMigrations()`: legacy tree repair and `migrate()` | Repairs legacy Agent Session parent edges before `0039`, then applies pending Drizzle migrations from `migrations/sqlite-drizzle/`. Migration `0043` restores invalid active nodes from their session trees. |
+| 5 | `runMigrations()`: custom SQL replay | Replays `CUSTOM_SQL_STATEMENTS` (FTS vtables + triggers) — **every boot**, unconditionally. |
 | 6 | `SeedRunner.runAll(seeders)` | Runs on the just-migrated schema; a schema change a seeder relies on must land in the migration first. See [database-seeding-guide.md](./database-seeding-guide.md). |
 
-**Single persistent connection — PRAGMAs set once.** better-sqlite3 keeps **one connection** open for the whole process, so the per-connection PRAGMAs (`synchronous=NORMAL`, `foreign_keys=ON`) are applied a single time in `configurePragmas()` and stay in effect — there is no transaction-boundary reconnect that could reset them, and no per-statement replay machinery is needed. `WAL` is also set once and persisted in the file.
+After configuring PRAGMAs, `DbService` compares the bundled journal with the last applied timestamp on its open connection. A pending upgrade starts immediately in a worker. The upgrade event exposes worker completion and a snapshot reader on the existing connection. If the worker is still running after one second, the panel requests its display preferences and the occupied byte count. Preference keys missing from an older schema use their defaults. The calculation `(page_count − freelist_count) × page_size` paces the visual estimate. [Application bootstrap](../lifecycle/application-overview.md#bootstrap-flow)
+
+`DbService` checks the journal on its own connection. For an existing database with pending migrations, a worker opens the same WAL database, enables foreign keys, registers the SQLite functions and runs steps 4–5. The worker closes its connection before seeding. Tray launches also use the worker. Fresh and current databases run steps 4–5 on the main connection.
+
+The main process keeps one persistent business connection. Its per-connection settings remain in effect for its lifetime.
 
 ## 2. Drizzle migrations
 
@@ -106,7 +113,7 @@ A table rebuild (drizzle's `INSERT…SELECT` drops the implicit rowid) **and `VA
 | Nullable by design | The AFTER INSERT trigger fills it after the row exists; a `NOT NULL` column would reject the row before the trigger runs. |
 | Assignment | `fts_rowid = (SELECT COALESCE(MAX(fts_rowid),0)+1 FROM <table>)` in the AFTER INSERT trigger. The `…_fts_rowid_uniq` UNIQUE index makes this an O(log N) min/max lookup (a bare column → O(N²) bulk migration) and rejects any duplicate loudly. Race-free **only** because writes serialize through `DbService.withWriteTx` (see [database-patterns.md](./database-patterns.md) → Write Serialization). |
 | Local-only physical identity | Like `rowid`: never set by app code, **never exported/imported in backups**. Restore MUST insert row-by-row through the trigger; a content row left with NULL `fts_rowid` makes `integrity-check, 1` fail and the row unsearchable. |
-| `searchable_text` | Trigger-populated (NOT a SQLite `GENERATED` column). `group_concat` over text parts wrapped in `COALESCE(…,'')` (it returns NULL for tool-only/empty messages; the column is `NOT NULL DEFAULT ''`). `message` extracts `text` parts + `data-code`/`data-translation`/`data-compact` content + `data-error` message; `agent_session_message` extracts only `text` parts so hidden reasoning cannot leak through search snippets. Adding a searchable part type means updating the relevant trigger expression — and because triggers are DROP+CREATE, the fix lands on existing DBs at the next boot replay. |
+| `searchable_text` | Trigger-populated (NOT a SQLite `GENERATED` column). `group_concat` over text parts wrapped in `COALESCE(…,'')` (it returns NULL for tool-only/empty messages; the column is `NOT NULL DEFAULT ''`). `message` extracts `text` parts + `data-code`/`data-translation`/`data-compact` content + `data-error` message; `agent_session_message` is the exception: its body lives in `agent_session_message_part` rows, so `writeAgentSessionMessagePartsTx` recomputes `searchable_text` from `text` parts only when a text part is written, moved or removed (hidden reasoning cannot leak through search snippets; tool updates do not touch the index) and the triggers just mirror the column into FTS. Adding a searchable part type means updating the `message` trigger expression or the agent part writer — trigger changes are DROP+CREATE, so they land on existing DBs at the next boot replay. |
 
 ### Knowledge `search_text_fts` follows the same rule
 

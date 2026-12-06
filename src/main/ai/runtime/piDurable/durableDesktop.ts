@@ -2,37 +2,32 @@ import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
-import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
-import { PromptBuilder } from '@main/ai/agents/prompt'
+import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { rtkRewrite } from '@main/utils/rtk'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
-import {
-  KB_READ_TOOL_NAME,
-  KB_SEARCH_TOOL_NAME,
-  WEB_FETCH_TOOL_NAME,
-  WEB_SEARCH_TOOL_NAME
-} from '@shared/ai/builtinTools'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
-import { buildFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
+import { isUniqueModelId } from '@shared/data/types/model'
 
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
-import { buildAgentRuntimePrompt } from '../agentPrompt'
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
-import { buildCitationsGuidance } from '../citationsGuidance'
-import { capturePiConnectionSnapshot } from '../pi/piConnectionSignature'
-import { buildPiMcpToolName } from '../pi/piMcpExtension'
-import { loadPiSdk } from '../pi/piSdk'
-import { buildPiLoginPathPrefix, mergePiShellExecutionEnv, resolvePiShellPath } from '../pi/piShell'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createDurableMcp } from './durableMcp'
+import { buildDurablePrompt } from './durablePrompt'
 import { withDurableShellTimeout } from './durableShellTimeout'
+import { capturePiConnectionSnapshot } from './piConnectionSignature'
+import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
+import { loadPiSdk } from './piSdk'
+import { buildPiLoginPathPrefix, mergePiShellExecutionEnv, resolvePiShellPath } from './piShell'
 
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
   emit: (event: AgentRuntimeEvent) => void,
-  namespace?: string
+  root?: { contextId: string; namespace: string }
 ) {
+  const namespace = root?.namespace
+  if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
   const discovery = await capturePiConnectionSnapshot(
     input.sessionId,
     input.agentId,
@@ -49,7 +44,7 @@ export async function prepareDurableDesktop(
   const { session, agent } = snapshot
   const cwd = session.workspace.path
   await prepareAgentSessionWorkspaceDirectory(session)
-  let permissionMode = agent.configuration?.permission_mode ?? 'default'
+  let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'
   let disabled = new Set((agent.disabledTools ?? []).map(normalizePiDisabledToolId))
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
   const mountedServers = resolveMountedMcpServers(agent, {
@@ -64,25 +59,11 @@ export async function prepareDurableDesktop(
         .filter((policy) => policy.approval === approval && (!enforce || policy.bypassApproval === 'enforce'))
         .map((policy) => buildPiMcpToolName(policy.serverName, policy.toolName))
     )
-  const scope = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds)
-  const enabled = (name: string) => !disabled.has(buildPiMcpToolName('cherry-tools', name))
-  const prompt = await buildAgentRuntimePrompt({
-    agent,
-    workspacePath: cwd,
-    agentDataPath,
-    effectiveLanguage: snapshot.effectiveLanguage,
-    modelName: snapshot.model.name ?? snapshot.model.id,
-    citationsGuidance: buildCitationsGuidance({
-      web: enabled(WEB_SEARCH_TOOL_NAME) || enabled(WEB_FETCH_TOOL_NAME),
-      kb:
-        (resolveAgentCapabilities(agent).allKnowledgeBases || scope.length > 0) &&
-        (enabled(KB_SEARCH_TOOL_NAME) || enabled(KB_READ_TOOL_NAME))
-    })
-  })
   const [
     native,
     tools,
     { NodeExecutionEnv },
+    { BACKGROUND_CONTEXT },
     { createCodemodeExtension },
     { createToolSearchExtension },
     { CodemodeSandbox },
@@ -93,6 +74,7 @@ export async function prepareDurableDesktop(
     import('@earendil-works/pi-durable'),
     import('@earendil-works/pi-durable/tools'),
     import('@earendil-works/pi-durable/env/node'),
+    import('@earendil-works/chord/context'),
     import('@earendil-works/pi-durable/codemode'),
     import('@earendil-works/pi-durable/tool-search'),
     import('@earendil-works/pi-codemode'),
@@ -100,6 +82,18 @@ export async function prepareDurableDesktop(
     loadPiSdk(),
     getShellEnv()
   ])
+  const prompt = await buildDurablePrompt(pi, {
+    agent,
+    cwd,
+    agentDataPath,
+    effectiveLanguage: snapshot.effectiveLanguage,
+    modelName: snapshot.model.name ?? snapshot.model.id,
+    channelLinked: snapshot.linkedChannel !== null,
+    disabledTools: disabled,
+    knowledgeBaseScope: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds),
+    skillPaths: snapshot.additionalSkillPaths,
+    mcpInstructions: snapshot.mcpInstructions
+  })
   const mcp = await createDurableMcp(
     buildAgentMcpServers(
       session,
@@ -114,28 +108,12 @@ export async function prepareDurableDesktop(
     )
   )
   try {
-    const isDisabled = (name: string) => {
-      const tool = mcp.metadata.get(name)
-      return (
-        disabled.has(name) ||
-        Boolean(
-          tool &&
-          (disabled.has(buildFunctionCallToolName(tool.serverName, tool.name)) ||
-            disabled.has(`mcp__${tool.serverId}__${tool.name}`))
-        )
-      )
-    }
-    const skills = pi.loadSkills({
-      cwd,
-      agentDir: application.getPath('feature.agents.pi.root'),
-      skillPaths: [...snapshot.additionalSkillPaths],
-      includeDefaults: false
-    })
+    disabled = resolvePiDisabledTools(agent.disabledTools ?? [], mcp.metadata)
+    const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
-    const bash = tools.createBashTool({
-      commandPrefix: buildPiLoginPathPrefix(getPathFromEnvironment(env))
-    })
+    const commandPrefix = buildPiLoginPathPrefix(getPathFromEnvironment(env))
+    const bash = tools.createBashTool({ commandPrefix })
     registry.install(
       native.defineExtension({
         ...coding,
@@ -149,60 +127,7 @@ export async function prepareDurableDesktop(
     registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
     registry.install(createToolSearchExtension())
     registry.install(mcp.extension)
-    const builder = new PromptBuilder()
-    registry.install(
-      native.defineExtension({
-        name: 'cherry.desktop',
-        sections: [
-          {
-            key: 'agent_identity',
-            async render() {
-              const { text, resources } = await builder.buildMemoriesContext(agentDataPath)
-              return { text, source: { kind: 'memory-files', resources } }
-            }
-          },
-          {
-            key: 'project_context',
-            render() {
-              const files = pi.loadProjectContextFiles({ cwd, agentDir: application.getPath('feature.agents.pi.root') })
-              if (!files.length) return undefined
-              const entries = files.map((file) => ({
-                ...file,
-                text: `<project_instructions path="${file.path}">\n${file.content}\n</project_instructions>`
-              }))
-              return {
-                text: ['Project-specific instructions and guidelines:', ...entries.map((entry) => entry.text)].join(
-                  '\n\n'
-                ),
-                source: {
-                  kind: 'memory-files',
-                  resources: entries.map((entry) => ({
-                    id: entry.path,
-                    name: entry.path,
-                    source: entry.path,
-                    characters: entry.text.length
-                  }))
-                }
-              }
-            }
-          },
-          {
-            key: 'skills',
-            render: () => ({
-              text: pi.formatSkillsForPrompt(skills.skills),
-              source: { kind: 'skills', resources: pi.skillPromptResources(skills.skills) }
-            })
-          },
-          {
-            key: 'mcp_instructions',
-            render: () =>
-              snapshot.mcpInstructions
-                ? { text: snapshot.mcpInstructions, source: { kind: 'mcp-instructions' } }
-                : undefined
-          }
-        ]
-      })
-    )
+    registry.install(native.defineExtension({ name: 'cherry.desktop', sections: prompt.sections }))
     if (namespace) {
       for (const extension of registry.snapshot().installed()) {
         registry.uninstall(extension)
@@ -225,9 +150,7 @@ export async function prepareDurableDesktop(
           .filter((tool) => isDisabled(tool.name))
       },
       cwd,
-      instructions: [prompt.base.kind === 'custom' ? prompt.base.content : undefined, prompt.append]
-        .filter(Boolean)
-        .join('\n\n')
+      instructions: prompt.instructions
     }
     return {
       snapshot,
@@ -240,34 +163,59 @@ export async function prepareDurableDesktop(
         workspacePath: cwd,
         agentDataPath,
         emit,
-        getInteractionState: () => application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId),
+        getInteractionState: () =>
+          application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
         getPermissionMode: () => permissionMode,
         builtinRole: agent.configuration?.builtin_role,
         isDisabled,
-        additionalReadOnlyRoots: [...snapshot.additionalSkillPaths, application.getPath('feature.agents.outputs')],
+        async rewriteBashCommand(command: string): Promise<string | null> {
+          // The tool argument can replace PATH after Bash has started.
+          if (/(?:^|[\s;&|()'"])(?:PATH|'PATH'|"PATH")\+?=/.test(command)) return null
+          try {
+            const candidate = await rtkRewrite(command)
+            if (candidate === null) return null
+            // A startup hook can change what the approved Bash would resolve.
+            if (env.BASH_ENV ?? process.env.BASH_ENV) return null
+            // A relative lookup can stop resolving after the command changes directories.
+            const absolutePath =
+              process.platform === 'win32' ? '( "$rtk_path" == /* || "$rtk_path" == [a-zA-Z]:/* )' : '"$rtk_path" == /*'
+            const probe = `rtk_path=$(command -v rtk) && [[ ${absolutePath} && -f "$rtk_path" && -x "$rtk_path" ]]`
+            const lookup = commandPrefix ? `${commandPrefix}\n${probe}` : probe
+            const result = await environment.exec(
+              lookup,
+              { cwd, env: { BASH_ENV: '' }, inheritEnv: true, timeout: 2 },
+              BACKGROUND_CONTEXT
+            )
+            return result.ok && result.value.exitCode === 0 ? candidate : null
+          } catch {
+            return null
+          }
+        },
+        additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
         autoApprovedTools: policies('auto'),
         approvalRequiredTools: policies('required'),
         nonBypassableApprovalTools: policies('required', true),
         delegationTools: policies('delegation')
       },
       async reconcile(next: AgentRuntimeConnectInput, active: boolean) {
+        if (!isUniqueModelId(next.modelId)) throw new Error('Provider model required')
         const current = await capturePiConnectionSnapshot(
           next.sessionId,
           next.agentId,
           next.modelId,
           next.knowledgeBaseIds
         )
-        const mode = current.agent.configuration?.permission_mode ?? 'default'
+        const names = resolvePiDisabledTools(current.agent.disabledTools ?? [], mcp.metadata)
+        const mode = next.permissionModeOverride ?? current.agent.configuration?.permission_mode ?? 'default'
         // The approval gate reads the mode per tool call, so a change applies mid-turn from the next call.
         const permissionChanged = mode !== permissionMode
         permissionMode = mode
-        const names = (current.agent.disabledTools ?? []).map(normalizePiDisabledToolId)
-        disabled = active ? new Set([...disabled, ...names]) : new Set(names)
+        disabled = active ? new Set([...disabled, ...names]) : names
         return { signature: current.signature, permissionChanged }
       },
       async close() {
         await mcp.close()
-        await environment.cleanup((await import('@earendil-works/chord/context')).BACKGROUND_CONTEXT)
+        await environment.cleanup(BACKGROUND_CONTEXT)
       }
     }
   } catch (error) {

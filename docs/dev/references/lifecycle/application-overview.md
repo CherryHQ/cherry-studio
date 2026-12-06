@@ -3,6 +3,7 @@ description: How the Application orchestrator registers services, runs the three
 sources:
   - src/main/core/application
   - src/main/core/lifecycle
+  - src/main/services/databaseUpgradeWindow.ts
 ---
 
 # Application Overview
@@ -45,14 +46,15 @@ const dbService = application.get('DbService')
 ```
 setupSignalHandlers()                    ← SIGINT/SIGTERM → graceful shutdown
 setupQuitHandlers()                      ← before-quit (preventQuit gate) + will-quit (shutdown)
+setupWindowCloseHandler()                ← window-all-closed once runtime window management is active
     │
     ├── startPhase(Background)           ← fire-and-forget (non-blocking)
+    │
+    ├── watchDatabaseUpgradeWindow()     ← observe the worker during BeforeReady
     │
     ├── startPhase(BeforeReady)  ─┐
     │                             ├──── run in parallel
     └── app.whenReady()          ─┘
-            │
-            ├── setupElectronHandlers()  ← window-all-closed
             │
             ├── startPhase(WhenReady)    ← services requiring Electron API
             │
@@ -61,7 +63,13 @@ setupQuitHandlers()                      ← before-quit (preventQuit gate) + wi
             └── allReady()               ← notify all services the system is fully ready
 ```
 
-If a `fail-fast` service throws during bootstrap, a dialog generally offers Exit or Restart. If the database has a migration newer than this build bundles, the dialog prompts the user to update Cherry Studio and offers Quit.
+BeforeReady starts immediately. A pending database upgrade holds application quit until its worker settles. After one second of ongoing work, a foreground launch prepares a frameless panel and shows it if the worker is still active at first paint. Worker success sends 100% to a visible panel. A failure dismisses it before the startup error dialog.
+
+During WhenReady, WindowManager creates Main with its saved geometry and native controls. MainWindowService presents its first committed screen as soon as the native window can paint. After one second from bootstrap, a slow first screen can show the main window’s Logo. A visible upgrade panel stays in the Dock and hands off directly to the first screen. A tray launch waits for explicit activation.
+
+`ProtocolService` listens for a plain second launch and a macOS Finder or Dock reopen from Background. These requests focus the visible upgrade panel or ask MainWindowService to present Main once services are ready. A tray request follows the same first-screen timing. A navigation deep link received after Main has closed creates a new Main with the destination in its init data. Links targeting a live renderer wait until its navigation listener is ready.
+
+If a `fail-fast` service throws, bootstrap closes any window it still owns and generally shows the Exit or Restart dialog. If the database has a migration newer than this build bundles, the dialog prompts the user to update Cherry Studio and offers Quit.
 
 ## Shutdown Flow
 

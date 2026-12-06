@@ -5,7 +5,7 @@ import type { LanguageVarious } from '@shared/data/preference/preferenceTypes'
  * Determines when a service should be initialized relative to app.whenReady()
  */
 export enum Phase {
-  /** Initialize before app.whenReady(), must complete before WhenReady phase */
+  /** Initialize core services before the WhenReady phase. */
   BeforeReady = 'beforeReady',
   /** Initialize independently, fire-and-forget, does not block other phases */
   Background = 'background',

@@ -1,4 +1,4 @@
-import { minimaxOverrides } from './minimax'
+import { minimaxM4Offer, minimaxOverrides } from './minimax'
 import { openaiCompatible } from './types'
 
 export default openaiCompatible({
@@ -14,5 +14,15 @@ export default openaiCompatible({
     official: 'https://platform.minimax.io/'
   },
   presetProviderId: 'minimax',
-  overrides: minimaxOverrides
+  overrides: [
+    ...minimaxOverrides,
+    {
+      ...minimaxM4Offer,
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 0.8 },
+        output: { currency: 'USD', perMillionTokens: 3.1 },
+        cacheRead: { currency: 'USD', perMillionTokens: 0.05 }
+      }
+    }
+  ]
 })

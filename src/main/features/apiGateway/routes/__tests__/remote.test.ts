@@ -35,6 +35,7 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { pinTable } from '@data/db/schemas/pin'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
@@ -480,6 +481,59 @@ describe('remote ws route', () => {
           2
         )
       )
+    })
+
+    it.each(['stored as the tool name', 'stored separately'])('opens a long native tool title %s', async (storage) => {
+      const agentId = 'local-agent'
+      dbh.db.transaction((tx) => {
+        tx.insert(agentTable)
+          .values({ id: agentId, type: 'local', name: 'Local', instructions: '', orderKey: 'a1' })
+          .run()
+        agentProviderService.setBindingTx(tx, agentId, { presetId: 'antigravity-acp', enabled: true })
+      })
+      sessionId = agentSessionService.create({ agentId, name: 'Local chat', workspace: { type: 'system' } }).id
+      const title = `Run ${'x'.repeat(246)}🌍${'x'.repeat(8000)}`
+      save('native-reply', [
+        {
+          type: 'dynamic-tool',
+          toolName: storage === 'stored separately' ? 'ACP: run_command' : `ACP: ${title}`,
+          toolCallId: 'native-call',
+          state: 'output-available',
+          input: { localAcpTool: { name: 'run_command', title, rawInput: { command: 'pwd' } } },
+          output: '/workspace'
+        },
+        { type: 'text', text: 'Finished' }
+      ])
+
+      const sessions = await call('agent.sessions.list', { agentId })
+      expect(sessions.items).toMatchObject([{ sessionId, title: 'Local chat' }])
+      const { session } = await call('agent.sessions.get', { sessionId })
+      const history = await call('agent.messages.list', {
+        sessionId,
+        historyRevision: session.historyRevision,
+        partsMode: 'paged'
+      })
+      const parts = await readParts(history.items[0])
+      expect(parts).toMatchObject([
+        { kind: 'tool-input', toolName: 'ACP: Run ' + 'x'.repeat(246), content: { ref: { mediaType: 'text/plain' } } },
+        { kind: 'tool-output', toolName: 'ACP: Run ' + 'x'.repeat(246), content: { text: '"/workspace"' } },
+        { kind: 'text', content: { text: 'Finished' } }
+      ])
+      const input = parts[0]
+      if (input.kind !== 'tool-input' || !('ref' in input.content)) throw new Error('Expected tool input content')
+      const { contentId, revision } = input.content.ref
+      const content = await call('agent.content.read', {
+        sessionId,
+        contentId,
+        revision,
+        offset: '0',
+        maxBytes: 24_576
+      })
+      expect(content.eof).toBe(true)
+      expect(JSON.parse(Buffer.from(content.dataBase64, 'base64').toString())).toEqual({
+        localAcpTool: { name: 'run_command', title, rawInput: { command: 'pwd' } }
+      })
+      await survive()
     })
 
     it.each([6, 25, 41])('traverses %i near-inline parts without losing the connection', async (count) => {
