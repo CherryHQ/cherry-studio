@@ -7,7 +7,6 @@ import {
   isBuiltinWebFetchAvailable,
   isBuiltinWebSearchAvailable,
   isServerToolModelEligible,
-  resolveWebSearchCapabilityState,
   resolveWebToolRoutes
 } from '@shared/utils/provider'
 
@@ -759,30 +758,41 @@ describe('DashScope hosted search endpoint contract', () => {
 describe('zai/zhipu GLM native web search (#19633)', () => {
   const glmFlash = (apiModelId = 'glm-5-3-flash'): Model =>
     model(apiModelId, { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+  const glmText = (apiModelId = 'glm-5-3'): Model =>
+    model(apiModelId, { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
 
-  it.each(['zhipu', 'zai'])('serves native web search for GLM-5.3 Flash on %s', (providerId) => {
+  it.each(['zhipu', 'zai'])('serves native web search for GLM-5.3 text on %s', (providerId) => {
     const host = bundledProviders.providers.find((p) => p.id === providerId)! as unknown as Provider
     expect(host.serverTools?.some((tool) => tool.id === SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isServerToolModelEligible(glmText(), host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmText(), host)).toBe(true)
+  })
+
+  it.each(['zhipu', 'zai'])('serves native web search for GLM-5.3 Flash/FlashX on %s', (providerId) => {
+    const host = bundledProviders.providers.find((p) => p.id === providerId)! as unknown as Provider
+    // Z.AI's unified Chat Completions schema admits `web_search` alongside
+    // function tools for the whole GLM line, including the Flash family —
+    // the separate-vision-schema exclusion no longer applies.
     expect(isServerToolModelEligible(glmFlash(), host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
     expect(isBuiltinWebSearchAvailable(glmFlash(), host)).toBe(true)
-    expect(resolveWebSearchCapabilityState(glmFlash(), host)).toBe('native')
+    expect(isServerToolModelEligible(glmFlash('glm-5-3-flashx'), host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmFlash('glm-5-3-flashx'), host)).toBe(true)
   })
 
-  it('reports external when the provider declares no native tool but the model can call tools', () => {
-    const custom = { id: 'custom', serverTools: [] } as unknown as Provider
-    expect(resolveWebSearchCapabilityState(glmFlash(), custom)).toBe('external')
-    expect(resolveWebSearchCapabilityState(glmFlash(), undefined)).toBe('external')
+  it.each(['zhipu', 'zai'])('serves native web search for GLM-5.4 on %s', (providerId) => {
+    const host = bundledProviders.providers.find((p) => p.id === providerId)! as unknown as Provider
+    const glm54 = glmFlash('glm-5-4')
+    expect(isServerToolModelEligible(glm54, host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glm54, host)).toBe(true)
   })
 
-  it('reports unsupported when the model can neither use native search nor call tools', () => {
-    const custom = { id: 'custom', serverTools: [] } as unknown as Provider
-    const withoutTools = model('glm-5-3-flash')
-    expect(resolveWebSearchCapabilityState(withoutTools, custom)).toBe('unsupported')
-    // Native search needs no function-call capability: the same model on
-    // zhipu still resolves to native.
-    const zhipu = bundledProviders.providers.find((p) => p.id === 'zhipu')! as unknown as Provider
-    expect(resolveWebSearchCapabilityState(withoutTools, zhipu)).toBe('native')
-    // A non-GLM model on zhipu has neither side.
-    expect(resolveWebSearchCapabilityState(model('gpt-4o'), zhipu)).toBe('unsupported')
+  it('keeps user-copied providers resolving through their preset when they own no declarations', () => {
+    const copy = {
+      id: 'user-copy-1',
+      presetProviderId: 'zhipu',
+      serverTools: [{ id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent' as const }]
+    } as unknown as Provider
+    expect(isServerToolModelEligible(glmText(), copy, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmText(), copy)).toBe(true)
   })
 })

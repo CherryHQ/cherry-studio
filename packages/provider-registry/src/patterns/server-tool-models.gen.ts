@@ -1316,6 +1316,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'glm-5-3-fast',
           'glm-5-3-flash',
           'glm-5-3-flashx',
+          'glm-5-4',
           'glm-5-maas',
           'glm-5-turbo'
         ]

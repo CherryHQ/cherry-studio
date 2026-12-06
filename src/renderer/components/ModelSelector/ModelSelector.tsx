@@ -48,6 +48,7 @@ import type {
 import { useModelListKeyboardNav } from './useModelListKeyboardNav'
 import { useModelSelectorData } from './useModelSelectorData'
 import { getProviderDisplayName } from './utils'
+import { resolveWebSearchCapabilityState } from './webSearchCapability'
 
 const logger = loggerService.withContext('ModelSelector')
 
@@ -288,10 +289,33 @@ function ModelRow({
       <Pin className="size-3" />
     </ModelSelectorRowActionButton>
   )
+  // Keyboard-reachable shortcut for the external web-search path. The detail
+  // card's settings button lives inside a HoverCard portal whose Radix content
+  // sets tabindex="-1" on focusable descendants, so Tab skips it — this row
+  // button stays in the listbox tab order and opens the same settings tab.
+  const webSearchState = useMemo(
+    () => resolveWebSearchCapabilityState(item.model, item.provider),
+    [item.model, item.provider]
+  )
+  const webSearchSettingsAction =
+    webSearchState === 'external' && onNavigateToWebSearchSettings ? (
+      <ModelSelectorRowActionButton
+        aria-label={t('models.detail.web_search_open_settings')}
+        className="size-4 rounded-sm hover:bg-transparent"
+        pinned={false}
+        selected={isSelected}
+        onClick={(event) => {
+          event.stopPropagation()
+          onNavigateToWebSearchSettings()
+        }}>
+        <Settings2 className="size-3" />
+      </ModelSelectorRowActionButton>
+    ) : null
   const actions =
-    pinAction || hasDescription ? (
+    pinAction || webSearchSettingsAction || hasDescription ? (
       <>
         {pinAction}
+        {webSearchSettingsAction}
         {hasDescription ? (
           <span id={descriptionId} className="sr-only">
             {description}

@@ -40,6 +40,15 @@ const qwencloudResponsesOnlySearch =
   /^(?:deepseek-v4-(?:pro(?:-0813)?|flash(?:-0731)?)|deepseek-v4[.-]1-flash(?:-1017)?|glm-5[.-]2|kimi-k3)$/
 
 export function getWebSearchParams(model: Model, provider: Provider | undefined): Record<string, any> {
+  if (provider && matchesPreset(provider, 'zai')) {
+    // Z.AI global endpoint serves the same `web_search` tool shape as BigModel
+    // but documents only `search_pro_jina` (docs.z.ai/api-reference/llm/chat-completion.md
+    // WebSearchObject, default `search_pro_jina`); the domestic `search_pro`
+    // engine is outside the global contract. transformZhipuRequestBody still
+    // moves this marker into `tools` since zai matches the zhipu preset.
+    return { web_search: { enable: true, search_engine: 'search_pro_jina', search_result: true } }
+  }
+
   if (provider && matchesPreset(provider, 'zhipu')) {
     // BigModel's web search rides the tools array, which providerOptions cannot
     // reach — transformZhipuRequestBody moves this marker into `tools`
