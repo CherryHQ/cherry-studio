@@ -438,6 +438,28 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     }
   })
 
+  // Catches a child task drawing UI that its parent, which reads only the child's final text, never sees.
+  it('removes render_ui from child tasks and keeps it for the session', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)
+    const agent = agentService.createAgentWithId('gen-ui-agent', { type: 'pi-durable', name: 'UI agent', model: MODEL })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    try {
+      const removesRenderUi = {
+        remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__cherry_tools__render_ui' })])
+      }
+      expect(desktop.agentConfig.tools).not.toMatchObject(removesRenderUi)
+      expect(desktop.childAgentConfig.tools).toMatchObject(removesRenderUi)
+    } finally {
+      await desktop.close()
+    }
+  })
+
   it('requires reconfiguration for an unresolved migrated MCP exclusion before opening a desktop', async () => {
     const agent = agentService.createAgentWithId('migrated-agent', {
       type: 'pi-durable',

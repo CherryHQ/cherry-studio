@@ -167,6 +167,23 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
     )
   })
 
+  // Catches a subagent drawing UI that only the user's conversation shows and its parent never reads.
+  describe('gen-ui-subagent', () => {
+    const toolName = 'mcp__cherry-tools__render_ui'
+
+    it.each(['default', 'bypassPermissions'] as const)('denies render_ui from a subagent under %s', async (mode) => {
+      expect(await evaluate(makeCtx({ toolName, permissionMode: mode, fromSubagent: true }))).toMatchObject({
+        effect: 'deny',
+        ruleId: 'gen-ui-subagent'
+      })
+    })
+
+    it('leaves render_ui on the main thread and other subagent tools alone', async () => {
+      expect(await evaluate(makeCtx({ toolName }))).toBeUndefined()
+      expect(await evaluate(makeCtx({ toolName: 'mcp__cherry-tools__kb_search', fromSubagent: true }))).toBeUndefined()
+    })
+  })
+
   describe('disabled-tool', () => {
     it.each(['default', 'acceptEdits', 'bypassPermissions'] as const)(
       'denies a disabled tool under %s',
