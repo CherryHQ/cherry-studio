@@ -61,8 +61,13 @@ export function safeSerialize(
 /**
  * 尽力而为地序列化一个值，即使它不符合 Serializable。
  * 适用于调试、日志等非关键场景。
+ *
+ * `undefined` 的处理与 `JSON.stringify` 一致：对象键被省略（replacer 返回
+ * `undefined`），数组元素变为 `null`。此前返回 `"[undefined]"`
+ * 字符串会导致错误详情中的 `requestBodyValues` 看起来像线上传输了字面量，
+ * 而实际 wire 早已省略这些字段（#19254）。
  */
-function tryLenientSerialize(value: unknown, space?: string | number): string {
+function tryLenientSerialize(value: unknown, space?: string | number): string | null {
   const seen = new WeakSet()
 
   const serialized = JSON.stringify(
@@ -84,12 +89,14 @@ function tryLenientSerialize(value: unknown, space?: string | number): string {
       if (typeof val === 'symbol') return `Symbol(${String(val.description)})`
       if (val instanceof Map) return Object.fromEntries(val.entries())
       if (val instanceof Set) return Array.from(val)
-      if (val === undefined) return '[undefined]'
+      // 与 JSON.stringify 一致：省略 undefined（对象键消失，数组元素变 null），
+      // 而不是输出 "[undefined]" 字面量。
+      if (val === undefined) return undefined
 
       return val
     },
     space
   )
 
-  return serialized
+  return serialized ?? null
 }

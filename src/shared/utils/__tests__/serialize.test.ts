@@ -28,4 +28,13 @@ describe('safeSerialize', () => {
     expect(safeSerialize(value, { onError: 'omit' })).toBeNull()
     expect(() => safeSerialize(value, { onError: 'error' })).toThrow(TypeError)
   })
+
+  it('omits undefined like JSON.stringify instead of emitting "[undefined]" (#19254)', () => {
+    expect(safeSerialize({ a: undefined, b: 1 }, { pretty: false })).toBe('{"b":1}')
+    expect(safeSerialize({ user: undefined, max_tokens: undefined, messages: [] }, { pretty: false })).toBe(
+      '{"messages":[]}'
+    )
+    expect(safeSerialize([undefined], { pretty: false })).toBe('[null]')
+    expect(safeSerialize(undefined)).toBeNull()
+  })
 })
