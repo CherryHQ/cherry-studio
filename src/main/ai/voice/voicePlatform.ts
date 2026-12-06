@@ -1,5 +1,8 @@
+import os from 'node:os'
+
 import { shell, systemPreferences } from 'electron'
 
+import { isWindowsLegacy, parseOsMajorVersion } from '@main/core/platform'
 import {
   VoiceModelSupport,
   APPLE_ASR_MODEL_ID,
@@ -24,11 +27,26 @@ export interface VoiceEnvironment {
 }
 
 export function getVoiceEnvironment(): VoiceEnvironment {
+  if (process.platform === 'darwin') {
+    return {
+      platform: process.platform,
+      arch: process.arch,
+      majorVersion: Number.parseInt(process.getSystemVersion?.() ?? '', 10),
+      minorVersion: Number(process.getSystemVersion?.().split('.')[1] ?? 0)
+    }
+  }
+  if (process.platform === 'win32') {
+    const version = process.getSystemVersion?.() || os.release()
+    return {
+      platform: process.platform,
+      arch: process.arch,
+      majorVersion: parseOsMajorVersion(version),
+      minorVersion: Number(version.split('.')[1] ?? 0)
+    }
+  }
   return {
     platform: process.platform,
-    arch: process.arch,
-    majorVersion: process.platform === 'darwin' ? Number.parseInt(process.getSystemVersion?.() ?? '', 10) : undefined,
-    minorVersion: process.platform === 'darwin' ? Number(process.getSystemVersion?.().split('.')[1] ?? 0) : undefined
+    arch: process.arch
   }
 }
 
@@ -42,6 +60,7 @@ export function getMicrophoneStatus(): 'not-determined' | 'granted' | 'denied' |
 }
 
 export async function openMicrophoneSettings(): Promise<void> {
+  if (isWindowsLegacy()) throw new VoiceRuntimeError('unsupported')
   const urls: Partial<Record<NodeJS.Platform, string>> = {
     darwin: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
     win32: 'ms-settings:privacy-microphone'
@@ -51,17 +70,30 @@ export async function openMicrophoneSettings(): Promise<void> {
   await shell.openExternal(url)
 }
 
+function isLegacyWindowsPlatform(platform: { platform: string; majorVersion?: number }): boolean {
+  return (
+    platform.platform === 'win32' &&
+    platform.majorVersion !== undefined &&
+    (!Number.isInteger(platform.majorVersion) || platform.majorVersion < 10)
+  )
+}
+
+function isSupportedWindowsX64(platform: { platform: string; arch?: string; majorVersion?: number }): boolean {
+  return platform.platform === 'win32' && platform.arch === 'x64' && !isLegacyWindowsPlatform(platform)
+}
+
 /** A recommendation only: unavailable resources never change an explicit selection. */
 export function resolveDefaultAsrModel(
   platform: { platform: string; arch?: string; majorVersion?: number },
   explicitModelId?: LocalTranscriptionModelId
 ): LocalTranscriptionModelId | undefined {
   if (explicitModelId !== undefined) return explicitModelId
+  if (isLegacyWindowsPlatform(platform)) return undefined
   if (platform.platform === 'darwin') {
     if (platform.majorVersion !== undefined && Number.isInteger(platform.majorVersion) && platform.majorVersion >= 13)
       return APPLE_ASR_MODEL_ID
   }
-  if (platform.platform === 'win32' && platform.arch === 'x64') return WINDOWS_ASR_MODEL_ID
+  if (isSupportedWindowsX64(platform)) return WINDOWS_ASR_MODEL_ID
   const platformKey = `${platform.platform}-${platform.arch}`
   return FUNASR_SUPPORTED_PLATFORM_KEYS.some((supported) => supported === platformKey) ? FUNASR_MODEL_ID : undefined
 }
@@ -72,7 +104,8 @@ export function resolveDefaultSpeechModel(platform: {
   majorVersion?: number
   minorVersion?: number
 }): LocalSpeechModelId | undefined {
-  if (platform.platform === 'win32' && platform.arch === 'x64') return WINDOWS_TTS_MODEL_ID
+  if (isLegacyWindowsPlatform(platform)) return undefined
+  if (isSupportedWindowsX64(platform)) return WINDOWS_TTS_MODEL_ID
   if (
     platform.platform === 'darwin' &&
     platform.majorVersion !== undefined &&
@@ -86,6 +119,7 @@ export function resolveDefaultSpeechModel(platform: {
 }
 
 export async function openSystemVoiceSettings(): Promise<void> {
+  if (isWindowsLegacy()) throw new VoiceRuntimeError('unsupported')
   const urls: Partial<Record<NodeJS.Platform, string>> = {
     darwin: 'x-apple.systempreferences:com.apple.preference.universalaccess',
     win32: 'ms-settings:speech'

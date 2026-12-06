@@ -66,6 +66,7 @@ jobs:
       remote-tag-sha: ${{ steps.release-state.outputs.remote-tag-sha }}
       tag: ${{ steps.release-ref.outputs.tag }}
       targets: ${{ steps.release-ref.outputs.targets }}
+      legacy-targets: ${{ steps.release-ref.outputs.legacy-targets }}
       draft-id: ${{ steps.draft.outputs.id }}
     steps:
       - name: Validate release selection
@@ -116,6 +117,7 @@ jobs:
           node -e 'const tools = require("./release-source/scripts/download-binaries.js"); if (tools.PACKAGING_DOWNLOAD_VERSION !== 1) throw new Error("Release source does not support packaging tool assets v1"); require("node:fs").accessSync("release-source/scripts/release/prepare-tools.js")'
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "targets=$(node scripts/release/targets.js "$PLATFORM")" >> "$GITHUB_OUTPUT"
+          echo "legacy-targets=$(node scripts/release/legacy-artifacts.js targets "$PLATFORM")" >> "$GITHUB_OUTPUT"
 
       - name: Verify release commit passed CI
         shell: bash
@@ -280,6 +282,25 @@ jobs:
       control-sha: ${{ github.workflow_sha }}
       tag: ${{ needs.prepare.outputs.tag }}
       draft-id: ${{ needs.prepare.outputs.draft-id }}
+      clean: ${{ inputs.clean }}
+    secrets: inherit
+
+  release-legacy:
+    name: Build legacy (${{ matrix.target.legacyTarget }}-${{ matrix.target.arch }})
+    needs: [prepare, bundle]
+    if: needs.prepare.outputs.legacy-targets != '[]'
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        target: ${{ fromJSON(needs.prepare.outputs.legacy-targets) }}
+      fail-fast: false
+    uses: ./.github/workflows/release-legacy-target.yml
+    with:
+      target: ${{ toJSON(matrix.target) }}
+      source-sha: ${{ inputs.expected_sha }}
+      control-sha: ${{ github.workflow_sha }}
+      tag: ${{ needs.prepare.outputs.tag }}
       clean: ${{ inputs.clean }}
     secrets: inherit
 
@@ -536,6 +557,76 @@ jobs:
           TENCENT_CLOUD_SECRET_ID: ${{ secrets.TENCENT_CLOUD_SECRET_ID }}
           TENCENT_CLOUD_SECRET_KEY: ${{ secrets.TENCENT_CLOUD_SECRET_KEY }}
         run: python scripts/release/release-cos.py record
+
+  publish-legacy:
+    name: Upload legacy release assets
+    needs: [prepare, finalize-build, release-legacy]
+    if: >-
+      always() && needs.finalize-build.result == 'success' &&
+      needs.release-legacy.result != 'skipped' && needs.release-legacy.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-state
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ".node-version"
+
+      - name: Install release script dependencies
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/release-tools" --ignore-scripts --no-audit --no-fund yaml@2.8.2 zod@4.4.3 semver@7.7.1
+          echo "NODE_PATH=$RUNNER_TEMP/release-tools/node_modules" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - run: python -m pip install cos-python-sdk-v5==1.9.44
+
+      - name: Assemble legacy release inventory from COS
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TENCENT_CLOUD_SECRET_ID: ${{ secrets.TENCENT_CLOUD_SECRET_ID }}
+          TENCENT_CLOUD_SECRET_KEY: ${{ secrets.TENCENT_CLOUD_SECRET_KEY }}
+        run: python scripts/release/release-cos.py assemble-legacy "$PLATFORM"
+
+      - name: Upload legacy artifacts to release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          shopt -s nullglob
+          ASSETS=(github-legacy-artifacts/*)
+          if [ "${#ASSETS[@]}" -eq 0 ]; then
+            echo "No legacy artifacts built; skipping upload"
+            exit 0
+          fi
+
+          RELEASE="$(gh api --paginate --slurp "repos/$REPO/releases?per_page=100" |
+            jq -c --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)][0] // empty')"
+          if [ -z "$RELEASE" ]; then
+            echo "Release $TAG does not exist" >&2
+            exit 1
+          fi
+          if [ "$(jq -r '.target_commitish' <<< "$RELEASE")" != "$RELEASE_SHA" ]; then
+            echo "Release $TAG does not target $RELEASE_SHA" >&2
+            exit 1
+          fi
+
+          gh release upload "$TAG" "${ASSETS[@]}" --repo "$REPO" --clobber
 
   performance:
     name: Release build performance

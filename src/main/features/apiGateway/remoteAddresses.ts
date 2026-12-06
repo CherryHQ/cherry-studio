@@ -2,12 +2,16 @@ import type { NetworkInterfaceInfo } from 'node:os'
 
 import { networkInterfaces, type Systeminformation } from 'systeminformation'
 
+import { isWindowsLegacy } from '@main/core/platform'
+
 type InterfaceMetadata = Pick<
   Systeminformation.NetworkInterfacesData,
   'iface' | 'ifaceName' | 'type' | 'virtual' | 'default'
 >
 
 export async function getInterfaceMetadata(): Promise<InterfaceMetadata[]> {
+  // systeminformation.networkInterfaces() shells out to Get-CimInstance on Windows, which fails on Windows 7.
+  if (isWindowsLegacy()) return []
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([

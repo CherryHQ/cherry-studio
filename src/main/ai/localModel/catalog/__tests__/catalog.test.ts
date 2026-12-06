@@ -8,9 +8,10 @@ import {
 } from '@shared/data/presets/localModel'
 
 import { bundleDtype, bundleFile, defaultBundleForCapability, LOCAL_MODEL_BUNDLES, SHARED_ARTIFACTS } from '../catalog'
+import type { SharedArtifact } from '../types'
 
 const bundles = Object.values(LOCAL_MODEL_BUNDLES)
-const artifacts = Object.values(SHARED_ARTIFACTS)
+const artifacts: readonly SharedArtifact[] = Object.values(SHARED_ARTIFACTS)
 
 /**
  * Guards on the catalog itself — the checks that catch a model added by hand with a
@@ -60,7 +61,11 @@ describe('local model catalog', () => {
   })
 
   it.each(artifacts)('$id ships a complete file set for each platform it supports', (artifact) => {
-    for (const [platform, files] of Object.entries(artifact.platforms)) {
+    for (const [platform, files] of [
+      ...Object.entries(artifact.platforms),
+      ...Object.entries(artifact.platformVariants ?? {})
+    ]) {
+      if (!files) continue
       expect(files.packageName, `${artifact.id}/${platform} has no npm package`).toBeTruthy()
       expect(files.entryFile, `${artifact.id}/${platform} has no entry file`).toBeTruthy()
       expect(files.installSubdir, `${artifact.id}/${platform} has no install subdir`).toBeTruthy()
@@ -74,7 +79,9 @@ describe('local model catalog', () => {
   })
 
   it.each(artifacts)('$id installs each platform into its own directory', (artifact) => {
-    const subdirs = Object.values(artifact.platforms).map((files) => files.installSubdir)
+    const subdirs = [...Object.values(artifact.platforms), ...Object.values(artifact.platformVariants ?? {})]
+      .filter((files) => files != null)
+      .map((files) => files.installSubdir)
     expect(new Set(subdirs).size).toBe(subdirs.length)
   })
 
@@ -168,5 +175,19 @@ describe('local model catalog', () => {
     // means a caller confused the two runtimes.
     expect(() => bundleDtype(defaultBundleForCapability('ocr'))).toThrow(/declares no runtime dtype/)
     expect(bundleDtype(defaultBundleForCapability('embedding'))).toBe('q8')
+  })
+
+  it('declares Win7 runtime variants and macOS 14 minimum for onnxruntime-node', () => {
+    expect(SHARED_ARTIFACTS['onnxruntime-node'].minimumMacOS).toBe('14.0')
+    expect(SHARED_ARTIFACTS['onnxruntime-node'].platformVariants?.['win32-x64:win7']).toMatchObject({
+      tarballSha256: '77eedcb59257f7374bbb2174ad40c938507d28148fba91cf25c73c6bbd429350',
+      entryFile: 'onnxruntime_binding.node',
+      supportFiles: ['onnxruntime.dll']
+    })
+    expect(SHARED_ARTIFACTS['sherpa-onnx'].platformVariants?.['win32-x64:win7']).toMatchObject({
+      tarballSha256: '95847b27470fabd0da5ad7b5921d5088311e0586bb09d2bc036219c6b5759ba4',
+      entryFile: 'sherpa-onnx.node',
+      supportFiles: ['onnxruntime_providers_shared.dll', 'onnxruntime.dll', 'sherpa-onnx-c-api.dll']
+    })
   })
 })

@@ -1,8 +1,10 @@
+import os from 'node:os'
+
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { validate as isUuid } from 'uuid'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getClientId } from '../systemInfo'
+import { generateUserAgent, getClientId, getSystemInfo } from '../systemInfo'
 
 describe('getClientId', () => {
   beforeEach(() => {
@@ -34,5 +36,27 @@ describe('getClientId', () => {
 
     expect(getClientId()).toBe(storedClientId)
     expect(MockMainPreferenceServiceUtils.getPreferenceValue('app.user.id')).toBe(storedClientId)
+  })
+})
+
+describe('getSystemInfo and generateUserAgent', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ['6.1.7601', 'Windows 7'],
+    ['6.2.9200', 'Windows 8'],
+    ['6.3.9600', 'Windows 8.1'],
+    ['10.0.19045', 'Windows 10'],
+    ['10.0.22631', 'Windows 11']
+  ])('maps Windows release %s to %s in getSystemInfo and User-Agent', (osRelease, expectedOsString) => {
+    vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64' })
+    vi.spyOn(os, 'release').mockReturnValue(osRelease)
+
+    const info = getSystemInfo()
+    expect(info.osString).toBe(expectedOsString)
+    expect(generateUserAgent()).toContain(`(${expectedOsString}; x86_64)`)
   })
 })

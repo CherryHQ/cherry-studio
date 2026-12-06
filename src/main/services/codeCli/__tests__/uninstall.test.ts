@@ -5,9 +5,14 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { executeCommand } from '@main/utils/processRunner'
 
 import { installBinaryAgent } from '../installBinary'
-import { ownsNpmExecutable, ownsUvExecutable, uninstallBinaryAgent } from '../uninstall'
+import { ownsNpmExecutable, ownsUvExecutable, stopWindowsBundleProcesses, uninstallBinaryAgent } from '../uninstall'
+
+vi.mock('@main/utils/processRunner', () => ({
+  executeCommand: vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }))
+}))
 
 // Catch deleting a neighboring installation or following a replaced command outside its owner.
 describe('local agent uninstall ownership', () => {
@@ -190,5 +195,23 @@ describe('local agent uninstall ownership', () => {
     expect(await uninstallBinaryAgent('example', secondEntry)).toBe(false)
     expect(await fs.readFile(firstCommand, 'utf8')).toContain('hello')
     expect(await fs.readdir(path.join(root, 'agents'))).toHaveLength(2)
+  })
+  it('uses Get-WmiObject on Windows 7 and Get-CimInstance on Windows 10+ when stopping bundle processes', async () => {
+    vi.mocked(executeCommand).mockClear()
+    vi.stubGlobal('process', { ...process, platform: 'win32', getSystemVersion: () => '6.1.7601' })
+    await stopWindowsBundleProcesses(root)
+    expect(vi.mocked(executeCommand)).toHaveBeenLastCalledWith(
+      'powershell.exe',
+      expect.arrayContaining([expect.stringContaining('Get-WmiObject Win32_Process')]),
+      expect.anything()
+    )
+
+    vi.stubGlobal('process', { ...process, platform: 'win32', getSystemVersion: () => '10.0.19045' })
+    await stopWindowsBundleProcesses(root)
+    expect(vi.mocked(executeCommand)).toHaveBeenLastCalledWith(
+      'powershell.exe',
+      expect.arrayContaining([expect.stringContaining('Get-CimInstance Win32_Process')]),
+      expect.anything()
+    )
   })
 })

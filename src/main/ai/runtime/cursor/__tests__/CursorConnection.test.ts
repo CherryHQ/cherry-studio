@@ -263,4 +263,18 @@ describe('CursorConnection', () => {
       }
     ])
   })
+
+  it('rejects starting on Windows 7 before acquiring a browser lease or opening a session', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64', getSystemVersion: () => '6.1.7601' })
+    try {
+      const launch = localLaunch({ presetId: 'cursor', enabled: true, args: [], env: {} })
+      const connection = new CursorConnection('session-win7', 'agent-cursor', launch.config, launch.target)
+
+      await expect(connection.start('/tmp/cursor-workspace')).rejects.toThrow('Windows 10 or later is required')
+      expect(acquireLocalAgentBrowserLease).not.toHaveBeenCalled()
+      expect(openCursorSession).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

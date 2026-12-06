@@ -3,9 +3,12 @@ import type { NetworkInterfaceInfo } from 'node:os'
 import { networkInterfaces } from 'systeminformation'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { isWindowsLegacy } from '@main/core/platform'
+
 import { getInterfaceMetadata, getRemoteAddressOptions } from '../remoteAddresses'
 
 vi.mock('systeminformation', () => ({ networkInterfaces: vi.fn() }))
+vi.mock('@main/core/platform', () => ({ isWindowsLegacy: vi.fn(() => false) }))
 
 const address = (value: string, internal = false): NetworkInterfaceInfo =>
   ({
@@ -103,5 +106,11 @@ describe('remote address priority', () => {
     const result = getInterfaceMetadata()
     await vi.advanceTimersByTimeAsync(1000)
     await expect(result).resolves.toEqual([])
+  })
+
+  it('skips systeminformation metadata lookup on legacy Windows', async () => {
+    vi.mocked(isWindowsLegacy).mockReturnValueOnce(true)
+    await expect(getInterfaceMetadata()).resolves.toEqual([])
+    expect(networkInterfaces).not.toHaveBeenCalled()
   })
 })

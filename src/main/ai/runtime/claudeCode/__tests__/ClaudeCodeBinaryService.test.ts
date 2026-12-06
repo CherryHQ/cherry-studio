@@ -380,6 +380,18 @@ describe('Claude runtime acquisition', () => {
     expect(vi.mocked(net.fetch).mock.calls).toHaveLength(0)
   })
 
+  it('skips startup download and reports unsupported when OS lacks claudeCodeBuiltin support', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: () => '12.7.6' })
+    try {
+      await service._doAllReady()
+      expect(service.getStatus().phase).toBe('missing')
+      expect(service.ensure()).toMatchObject({ phase: 'error', error: 'unsupported' })
+      expect(vi.mocked(net.fetch).mock.calls).toHaveLength(0)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('reports storage failures without treating them as a complete installation', async () => {
     const file = path.join(root, 'not-a-directory')
     await writeFile(file, '')

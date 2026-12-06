@@ -57,8 +57,14 @@ vi.mock('../../catalog/catalog', async (importOriginal) => {
 })
 
 const { localModelStorageService } = await import('../../installation/LocalModelStorageService')
-const { artifactEntryPath, artifactRegistryOrder, installArtifact, isArtifactSupported, removeArtifact } =
-  await import('../tarballArtifact')
+const {
+  artifactEntryPath,
+  artifactPlatformFiles,
+  artifactRegistryOrder,
+  installArtifact,
+  isArtifactSupported,
+  removeArtifact
+} = await import('../tarballArtifact')
 
 /** A `net.fetch` Response shell streaming `content`. */
 function tarballResponse(content: Buffer) {
@@ -119,14 +125,71 @@ describe('shared artifact acquisition', () => {
   })
 
   it('enforces the runtime minimum macOS version before offering installation', () => {
-    const artifact = { ...FIXTURE_ARTIFACT, minimumMacOS: '26.2' }
-    vi.stubGlobal('process', { ...process, getSystemVersion: () => '26.1' })
+    const artifact = {
+      ...FIXTURE_ARTIFACT,
+      platforms: {
+        ...FIXTURE_ARTIFACT.platforms,
+        'darwin-arm64': FIXTURE_ARTIFACT.platforms['linux-x64'],
+        'win32-x64': FIXTURE_ARTIFACT.platforms['linux-x64']
+      },
+      minimumMacOS: '26.2'
+    }
+    vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: () => '26.1' })
     expect(isArtifactSupported(artifact)).toBe(false)
-    vi.stubGlobal('process', { ...process, getSystemVersion: () => '26.2' })
+    vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: () => '26.2' })
     expect(isArtifactSupported(artifact)).toBe(true)
-    vi.stubGlobal('process', { ...process, getSystemVersion: () => '27.0' })
+    vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: () => '27.0' })
     expect(isArtifactSupported(artifact)).toBe(true)
-    vi.stubGlobal('process', { ...process, getSystemVersion: undefined })
+    vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: undefined })
+    expect(isArtifactSupported(artifact)).toBe(false)
+    vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64', getSystemVersion: () => '10.0.19045' })
+    expect(isArtifactSupported(artifact)).toBe(true)
+    vi.unstubAllGlobals()
+  })
+
+  it('enforces the runtime minimum Windows version on win32 before offering installation', () => {
+    const winArtifact = {
+      ...FIXTURE_ARTIFACT,
+      minimumWindows: '10.0',
+      platforms: {
+        ...FIXTURE_ARTIFACT.platforms,
+        'win32-x64': FIXTURE_ARTIFACT.platforms['linux-x64']
+      }
+    }
+    vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64', getSystemVersion: () => '6.1.7601' })
+    expect(isArtifactSupported(winArtifact)).toBe(false)
+    vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64', getSystemVersion: () => '10.0.19045' })
+    expect(isArtifactSupported(winArtifact)).toBe(true)
+    vi.stubGlobal('process', { ...process, platform: 'linux', arch: 'x64', getSystemVersion: () => '6.1.0' })
+    expect(isArtifactSupported(winArtifact)).toBe(true)
+    vi.unstubAllGlobals()
+  })
+
+  it('prefers matching platformVariants on legacy OS even when minimumWindows is set', () => {
+    const win7Variant = {
+      ...FIXTURE_ARTIFACT.platforms['linux-x64'],
+      installSubdir: 'napi-v6/win32/x64-win7',
+      supportFiles: ['onnxruntime.dll']
+    }
+    const artifact = {
+      ...FIXTURE_ARTIFACT,
+      minimumMacOS: '14.0',
+      minimumWindows: '10.0',
+      platforms: {
+        ...FIXTURE_ARTIFACT.platforms,
+        'win32-x64': FIXTURE_ARTIFACT.platforms['linux-x64'],
+        'darwin-arm64': FIXTURE_ARTIFACT.platforms['linux-x64']
+      },
+      platformVariants: {
+        'win32-x64:win7': win7Variant
+      }
+    }
+
+    vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64', getSystemVersion: () => '6.1.7601' })
+    expect(isArtifactSupported(artifact)).toBe(true)
+    expect(artifactPlatformFiles(artifact)).toEqual(win7Variant)
+
+    vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: () => '12.7.6' })
     expect(isArtifactSupported(artifact)).toBe(false)
     vi.unstubAllGlobals()
   })
