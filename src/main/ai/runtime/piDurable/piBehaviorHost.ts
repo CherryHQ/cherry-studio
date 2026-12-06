@@ -169,7 +169,7 @@ async function readCurrentPiApprovalFacts(approval: PiApprovalContext, name: str
 }
 
 export function createPiInteractionPorts(
-  options: Pick<HostOptions, 'input' | 'approval' | 'emit' | 'toolCallIdentity' | 'contextId'>
+  options: Pick<HostOptions, 'input' | 'root' | 'approval' | 'emit' | 'toolCallIdentity' | 'contextId'>
 ): Pick<HostPorts, 'approvals' | 'questions'> {
   const { input, approval } = options
   async function ask(
@@ -232,7 +232,10 @@ export function createPiInteractionPorts(
 
   return {
     approvals: {
-      facts: (_call, tool) => readPiApprovalFacts(approval, tool.name, recordSchema.parse(tool.args)),
+      facts: (call, tool) =>
+        readPiApprovalFacts(approval, tool.name, recordSchema.parse(tool.args), {
+          fromSubagent: call.thread !== options.root()
+        }),
       async ask({ call, tool, details }, signal) {
         const parsedArgs = recordSchema.parse(tool.args)
         const modeAtAsk = approval.getPermissionMode()

@@ -18,6 +18,10 @@ export const GEN_UI_TOOL_DESCRIPTION =
   "value. The click may come several turns later, so write the message in the user's voice and make it clear on " +
   "its own. After the call, do not repeat the UI's contents in text, and if the UI has Buttons, end your turn."
 
+/** Why a subagent's call is denied: its parent agent reads only the subagent's final text, never a drawn UI. */
+export const GEN_UI_SUBAGENT_DENIAL =
+  'Subagents cannot draw inline UI: the agent you work for sees only your final text. Answer in text.'
+
 /** What the model reads after a call that rendered. */
 export const GEN_UI_RENDERED_NOTE =
   'The UI is now visible to the user. Do not repeat its contents in text. If it has Buttons, end your turn: a ' +

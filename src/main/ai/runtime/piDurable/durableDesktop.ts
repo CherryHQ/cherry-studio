@@ -1,7 +1,6 @@
 import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
-import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { mcpServerService } from '@data/services/McpServerService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
@@ -177,18 +176,9 @@ export async function prepareDurableDesktop(
       cwd,
       instructions: prompt.instructions
     }
-    const isGenUiTool = (name: string) => {
-      const tool = mcp.metadata.get(name)
-      return tool !== undefined && isGenUiToolName(tool.name, tool.serverId)
-    }
-    // A child task works for its parent, which reads only the child's final text and never sees a drawn UI.
     const childAgentConfig: AgentChange = {
       extensions: installed.filter((extension) => extension.name !== rootDesktopName),
-      tools: {
-        remove: installed
-          .flatMap((extension) => extension.tools ?? [])
-          .filter((tool) => isDisabled(tool.name) || isGenUiTool(tool.name))
-      },
+      tools: { remove: disabledTools },
       cwd,
       instructions: null
     }
