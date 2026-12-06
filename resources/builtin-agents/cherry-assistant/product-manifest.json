@@ -897,8 +897,8 @@
     }
   ],
   "providers": {
-    "version": "838dd44dfad6e333",
-    "count": 69,
+    "version": "8362c046e7ac5370",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -979,6 +979,10 @@
       {
         "id": "radeon-cloud",
         "name": "AMD GPU Cloud"
+      },
+      {
+        "id": "worldrouter",
+        "name": "WorldRouter"
       },
       {
         "id": "tokendance",
