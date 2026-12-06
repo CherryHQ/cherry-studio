@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 
-import { MockMainPreferenceServiceExport } from '@test-mocks/main/PreferenceService'
+import { MockMainPreferenceServiceExport, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 import { parse } from 'yaml'
 
@@ -659,6 +659,299 @@ describe('DeepSeekHarnessService', () => {
       await service.stop()
       expect(disposals).toEqual(['service-key-1', 'service-key-2'])
     })
+  })
+
+  it('fails fast with a repair action when the managed install is missing dsh-scope (#19313)', async () => {
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
+      if (name === 'BinaryManager') {
+        return {
+          getToolSnapshots: vi.fn(async () => ({
+            dsh: {
+              availability: { source: 'mise', path: '/mock/mise/shims/dsh', version: '0.1.1-rc.2' },
+              application: { status: 'broken', version: '0.1.1-rc.2' }
+            }
+          })),
+          isToolPeerMissing: vi.fn(async () => true)
+        }
+      }
+      if (name === 'ApiGatewayService') {
+        return {
+          start: mocks.gatewayStart,
+          ensureValidApiKey: mocks.gatewayEnsureKey,
+          getCurrentConfig: mocks.gatewayGetConfig
+        }
+      }
+      if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
+      if (name === 'CacheService') return { setShared: mocks.setShared }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    const result = await new DeepSeekHarnessService().start(startInput)
+
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.message).toContain('@deepseek-ai/dsh-scope')
+      expect(result.message).toContain('@deepseek-ai/dsh-agent-loop')
+      expect(result.message).toContain('Code → DeepSeek Harness → Install')
+    }
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(mocks.writeConfig).not.toHaveBeenCalled()
+  })
+
+  it('localizes the missing-peer repair action instead of hardcoding English (#19313)', async () => {
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
+      if (name === 'BinaryManager') {
+        return {
+          getToolSnapshots: vi.fn(async () => ({
+            dsh: {
+              availability: { source: 'mise', path: '/mock/mise/shims/dsh', version: '0.1.1-rc.2' },
+              application: { status: 'broken', version: '0.1.1-rc.2' }
+            }
+          })),
+          isToolPeerMissing: vi.fn(async () => true)
+        }
+      }
+      if (name === 'ApiGatewayService') {
+        return {
+          start: mocks.gatewayStart,
+          ensureValidApiKey: mocks.gatewayEnsureKey,
+          getCurrentConfig: mocks.gatewayGetConfig
+        }
+      }
+      if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
+      if (name === 'CacheService') return { setShared: mocks.setShared }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+    try {
+      const result = await new DeepSeekHarnessService().start(startInput)
+
+      expect(result.success).toBe(false)
+      if (!result.success) {
+        // Package identifiers stay literal; the surrounding guidance is localized.
+        expect(result.message).toContain('@deepseek-ai/dsh-scope')
+        expect(result.message).toContain('@deepseek-ai/dsh-agent-loop')
+        expect(result.message).toContain('托管的 DeepSeek Harness 安装不完整')
+        expect(result.message).not.toContain('Managed DeepSeek Harness installation is incomplete')
+      }
+    } finally {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', null)
+    }
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(mocks.writeConfig).not.toHaveBeenCalled()
+  })
+
+  it('fails fast when the managed install state cannot be determined (#19313)', async () => {
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
+      if (name === 'BinaryManager') {
+        return {
+          getToolSnapshots: vi.fn(async () => ({
+            dsh: {
+              availability: { source: 'mise', path: '/mock/mise/shims/dsh' },
+              application: { status: 'unknown', reason: 'query_failed' }
+            }
+          }))
+        }
+      }
+      if (name === 'ApiGatewayService') {
+        return {
+          start: mocks.gatewayStart,
+          ensureValidApiKey: mocks.gatewayEnsureKey,
+          getCurrentConfig: mocks.gatewayGetConfig
+        }
+      }
+      if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
+      if (name === 'CacheService') return { setShared: mocks.setShared }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    const result = await new DeepSeekHarnessService().start(startInput)
+
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.message).toContain('Cannot determine DeepSeek Harness state')
+    }
+    expect(mocks.spawn).not.toHaveBeenCalled()
+  })
+
+  it('preserves a working system executable when the managed copy is broken (#19313)', async () => {
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'BinaryManager') {
+        return {
+          getToolSnapshots: vi.fn(async () => ({
+            dsh: {
+              availability: { source: 'system', path: '/usr/local/bin/dsh' },
+              application: { status: 'broken', version: '0.1.1-rc.2' }
+            }
+          }))
+        }
+      }
+      if (name === 'ApiGatewayService') {
+        return {
+          start: mocks.gatewayStart,
+          ensureValidApiKey: mocks.gatewayEnsureKey,
+          getCurrentConfig: mocks.gatewayGetConfig
+        }
+      }
+      if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
+      if (name === 'CacheService') return { setShared: mocks.setShared }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    spawnChild((child) => child.stdout.write('dsh web: http://127.0.0.1:43123\n'))
+    const service = new DeepSeekHarnessService()
+
+    await expect(service.start(startInput)).resolves.toEqual({
+      success: true,
+      url: 'http://127.0.0.1:43123'
+    })
+    expect(mocks.spawn).toHaveBeenCalledWith('/usr/local/bin/dsh', expect.arrayContaining(['web']), expect.anything())
+    await service.stop()
+  })
+
+  it('preserves a working system executable when the managed query fails (#19313)', async () => {
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'BinaryManager') {
+        return {
+          getToolSnapshots: vi.fn(async () => ({
+            dsh: {
+              availability: { source: 'system', path: '/usr/local/bin/dsh' },
+              application: { status: 'unknown', reason: 'query_failed', message: 'mise ls boom' }
+            }
+          }))
+        }
+      }
+      if (name === 'ApiGatewayService') {
+        return {
+          start: mocks.gatewayStart,
+          ensureValidApiKey: mocks.gatewayEnsureKey,
+          getCurrentConfig: mocks.gatewayGetConfig
+        }
+      }
+      if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
+      if (name === 'CacheService') return { setShared: mocks.setShared }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    spawnChild((child) => child.stdout.write('dsh web: http://127.0.0.1:43123\n'))
+    const service = new DeepSeekHarnessService()
+
+    await expect(service.start(startInput)).resolves.toEqual({
+      success: true,
+      url: 'http://127.0.0.1:43123'
+    })
+    expect(mocks.spawn).toHaveBeenCalledWith('/usr/local/bin/dsh', expect.arrayContaining(['web']), expect.anything())
+    await service.stop()
+  })
+
+  it('carries a verified peer failure with no fallback into an actionable repair (#19313)', async () => {
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
+      if (name === 'BinaryManager') {
+        return {
+          getToolSnapshots: vi.fn(async () => ({
+            dsh: {
+              availability: { source: 'none' },
+              application: { status: 'broken', version: '0.1.1-rc.2' }
+            }
+          })),
+          isToolPeerMissing: vi.fn(async () => true)
+        }
+      }
+      if (name === 'ApiGatewayService') {
+        return {
+          start: mocks.gatewayStart,
+          ensureValidApiKey: mocks.gatewayEnsureKey,
+          getCurrentConfig: mocks.gatewayGetConfig
+        }
+      }
+      if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
+      if (name === 'CacheService') return { setShared: mocks.setShared }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    const result = await new DeepSeekHarnessService().start(startInput)
+
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.message).toContain('@deepseek-ai/dsh-scope')
+      expect(result.message).toContain('@deepseek-ai/dsh-agent-loop')
+      expect(result.message).toContain('Code → DeepSeek Harness → Install')
+    }
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(mocks.writeConfig).not.toHaveBeenCalled()
+  })
+
+  it('reports a generic runnable error for a shim-only broken install without naming the peer (#19313)', async () => {
+    // An intact tree with a missing shim shares the same `broken` + `none`
+    // snapshot as a verified peer loss. Only a verified peer may name
+    // `dsh-scope`; otherwise keep the Install guidance with a generic message.
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
+      if (name === 'BinaryManager') {
+        return {
+          getToolSnapshots: vi.fn(async () => ({
+            dsh: {
+              availability: { source: 'none' },
+              application: { status: 'broken', version: '0.1.1-rc.2' }
+            }
+          })),
+          isToolPeerMissing: vi.fn(async () => false)
+        }
+      }
+      if (name === 'ApiGatewayService') {
+        return {
+          start: mocks.gatewayStart,
+          ensureValidApiKey: mocks.gatewayEnsureKey,
+          getCurrentConfig: mocks.gatewayGetConfig
+        }
+      }
+      if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
+      if (name === 'CacheService') return { setShared: mocks.setShared }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    const result = await new DeepSeekHarnessService().start(startInput)
+
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.message).toContain('Code → DeepSeek Harness → Install')
+      expect(result.message).not.toContain('dsh-scope')
+    }
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(mocks.writeConfig).not.toHaveBeenCalled()
+  })
+
+  it('reports a generic runnable error for a managed mise broken install when the peer is present (#19313)', async () => {
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
+      if (name === 'BinaryManager') {
+        return {
+          getToolSnapshots: vi.fn(async () => ({
+            dsh: {
+              availability: { source: 'mise', path: '/mock/mise/shims/dsh', version: '0.1.1-rc.2' },
+              application: { status: 'broken', version: '0.1.1-rc.2' }
+            }
+          })),
+          isToolPeerMissing: vi.fn(async () => false)
+        }
+      }
+      if (name === 'ApiGatewayService') {
+        return {
+          start: mocks.gatewayStart,
+          ensureValidApiKey: mocks.gatewayEnsureKey,
+          getCurrentConfig: mocks.gatewayGetConfig
+        }
+      }
+      if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
+      if (name === 'CacheService') return { setShared: mocks.setShared }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    const result = await new DeepSeekHarnessService().start(startInput)
+
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.message).toContain('Code → DeepSeek Harness → Install')
+      expect(result.message).not.toContain('dsh-scope')
+    }
+    expect(mocks.spawn).not.toHaveBeenCalled()
   })
 
   it('rolls back configuration and redacts credentials when the child exits before readiness', async () => {
