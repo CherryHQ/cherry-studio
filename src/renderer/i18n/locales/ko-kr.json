@@ -351,6 +351,7 @@
   "agent.right_pane.tabs.details": "세션 상세 정보",
   "agent.right_pane.tabs.files": "파일",
   "agent.runtime_download.downloading": "런타임 다운로드 중…",
+  "agent.runtime_download.errors.cancelled": "다운로드가 취소되었습니다.",
   "agent.runtime_download.errors.installation": "런타임 설치에 실패했습니다. 다시 시도하세요.",
   "agent.runtime_download.errors.integrity": "다운로드 검증에 실패했습니다. 다시 시도하세요.",
   "agent.runtime_download.errors.network": "다운로드에 실패했습니다. 연결을 확인하고 다시 시도하세요.",

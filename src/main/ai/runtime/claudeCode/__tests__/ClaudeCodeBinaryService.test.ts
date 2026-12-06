@@ -329,6 +329,46 @@ describe('Claude runtime acquisition', () => {
     expect((await readdir(root)).filter((name) => name.startsWith('.download-'))).toEqual([])
   })
 
+  it('ignores cancel when no download is in flight', async () => {
+    expect(service.cancel().phase).toBe('missing')
+    expect(vi.mocked(net.fetch).mock.calls).toHaveLength(0)
+    service.ensure()
+    expect((await settled()).phase).toBe('ready')
+    expect(service.cancel().phase).toBe('ready')
+    expect(() => service.requireExecutable()).not.toThrow()
+    expect(vi.mocked(net.fetch).mock.calls).toHaveLength(1)
+  })
+
+  it('cancels an in-flight download and unblocks waiters with a retryable error', async () => {
+    vi.mocked(net.fetch).mockImplementation(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array([1]))
+            }
+          })
+        )
+    )
+    service.ensure()
+    await vi.waitFor(() => expect(service.getStatus().receivedBytes).toBe(1))
+    const waiting = service.ensureExecutable()
+    const waiter = expect(waiting).rejects.toThrow()
+    service.cancel()
+    await waiter
+    expect(service.getStatus()).toMatchObject({ phase: 'error', error: 'cancelled' })
+    expect(() => service.requireExecutable()).toThrow()
+    expect((await readdir(root)).filter((name) => name.startsWith('.download-'))).toEqual([])
+    // A cancelled download stays put until an explicit retry instead of restarting on its own.
+    service.ensure()
+    expect(vi.mocked(net.fetch).mock.calls).toHaveLength(1)
+    vi.mocked(net.fetch).mockImplementation(async () => new Response(new Uint8Array(archive)))
+    service.ensure(true)
+    const executable = await service.ensureExecutable()
+    expect(service.getStatus().phase).toBe('ready')
+    expect(await readFile(executable, 'utf8')).toBe('native-cli-fixture')
+  })
+
   it('does not download an unsupported architecture', () => {
     claudeCodeBinaryManifest.packages = {}
     expect(service.ensure()).toMatchObject({ phase: 'error', error: 'unsupported' })
