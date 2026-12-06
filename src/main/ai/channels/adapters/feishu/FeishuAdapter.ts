@@ -514,8 +514,17 @@ class FeishuAdapter extends ChannelAdapter {
       return
     }
 
-    const { images, files } = await this.downloadResources(message)
+    const { images, files, downloadFailed } = await this.downloadResources(message)
     if (!isCurrent()) return
+    if (downloadFailed) {
+      void this.getChannel()
+        .send(
+          message.chatId,
+          { markdown: t('common.feishu_attachment_download_failed') },
+          replyOptions({ replyToMessageId: message.messageId, replyInThread: Boolean(conversationId) })
+        )
+        .catch((error) => this.log.warn('Failed to send Feishu attachment download notice', { error }))
+    }
     if (!text && images.length === 0 && files.length === 0) {
       this.log.warn('Dropping message with no text and no resources', { chatId: message.chatId })
       return
@@ -534,9 +543,10 @@ class FeishuAdapter extends ChannelAdapter {
 
   private async downloadResources(
     message: Lark.NormalizedMessage
-  ): Promise<{ images: ImageAttachment[]; files: FileAttachment[] }> {
+  ): Promise<{ images: ImageAttachment[]; files: FileAttachment[]; downloadFailed: boolean }> {
     const images: ImageAttachment[] = []
     const files: FileAttachment[] = []
+    let downloadFailed = false
 
     for (const resource of message.resources) {
       if (resource.type === 'sticker') {
@@ -560,7 +570,10 @@ class FeishuAdapter extends ChannelAdapter {
           chunks.push(buffer)
         }
         const buffer = Buffer.concat(chunks)
-        if (size > MAX_FILE_SIZE_BYTES) continue
+        if (size > MAX_FILE_SIZE_BYTES) {
+          downloadFailed = true
+          continue
+        }
 
         const detected = await fileTypeFromBuffer(buffer)
         if (resource.type === 'image') {
@@ -577,6 +590,7 @@ class FeishuAdapter extends ChannelAdapter {
           size: buffer.length
         })
       } catch (error) {
+        downloadFailed = true
         this.log.warn('Failed to download Feishu resource', {
           fileKey: resource.fileKey,
           resourceType: resource.type,
@@ -585,7 +599,7 @@ class FeishuAdapter extends ChannelAdapter {
       }
     }
 
-    return { images, files }
+    return { images, files, downloadFailed }
   }
 
   private shouldNotifyDrop(chatId: string): boolean {

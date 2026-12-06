@@ -700,6 +700,51 @@ describe('FeishuAdapter', () => {
     )
   })
 
+  it('warns in the originating Feishu thread while delivering successfully downloaded attachments', async () => {
+    const adapter = createAdapter()
+    const onMessage = vi.fn()
+    adapter.on('message', onMessage)
+    await adapter.connect()
+    const notice = Promise.withResolvers<{ messageId: string }>()
+    mockSend.mockReturnValueOnce(notice.promise)
+    const pdf = Buffer.from('%PDF-1.7')
+    mockMessageResourceGet
+      .mockRejectedValueOnce(new Error('download failed'))
+      .mockRejectedValueOnce(new Error('download failed again'))
+      .mockResolvedValueOnce({
+        getReadableStream: async function* () {
+          yield pdf
+        }
+      })
+
+    channelHandlers.message(
+      incomingMessage({
+        threadId: 'thread-1',
+        content: 'Summarize these files',
+        resources: [
+          { type: 'file', fileKey: 'missing', fileName: 'missing.pdf' },
+          { type: 'file', fileKey: 'another-missing', fileName: 'another-missing.pdf' },
+          { type: 'file', fileKey: 'available', fileName: 'available.pdf' }
+        ]
+      })
+    )
+
+    await vi.waitFor(() => {
+      expect(onMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: 'Summarize these files',
+          files: [expect.objectContaining({ filename: 'available.pdf' })]
+        })
+      )
+      expect(mockSend).toHaveBeenCalledExactlyOnceWith(
+        'oc_123',
+        { markdown: 'common.feishu_attachment_download_failed' },
+        { replyTo: 'msg-in-1', replyInThread: true }
+      )
+    })
+    notice.resolve({ messageId: 'notice-1' })
+  })
+
   it('downloads audio as a file and skips unsupported stickers', async () => {
     const adapter = createAdapter()
     const onMessage = vi.fn()

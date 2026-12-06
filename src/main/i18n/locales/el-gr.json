@@ -181,6 +181,7 @@
   "common.dingtalk_file_type": "Το όνομα αρχείου χρειάζεται επέκταση που υποστηρίζει το DingTalk.",
   "common.dingtalk_processing": "Επεξεργασία…",
   "common.dingtalk_unsupported_message": "Αυτός ο τύπος μηνύματος δεν υποστηρίζεται. Στείλτε κείμενο, φωνητικά μηνύματα, εικόνες, βίντεο ή αρχεία.",
+  "common.feishu_attachment_download_failed": "Δεν ήταν δυνατή η λήψη ορισμένων συνημμένων. Στείλτε τα ξανά.",
   "common.inspect": "Επιθεώρηση",
   "common.paste": "Επικόλληση",
   "common.wecom_attachment_failed": "Αδυναμία ανάγνωσης συνημμένων. Στείλτε τα ξανά (20 MB ανά αρχείο, 40 MB συνολικά).",

@@ -181,6 +181,7 @@
   "common.dingtalk_file_type": "Název souboru musí obsahovat příponu podporovanou v DingTalk.",
   "common.dingtalk_processing": "Zpracovávám…",
   "common.dingtalk_unsupported_message": "Tento typ zprávy není podporován. Odešlete text, hlasovou zprávu, obrázky, videa nebo soubory.",
+  "common.feishu_attachment_download_failed": "Některé přílohy se nepodařilo stáhnout. Odešlete je prosím znovu.",
   "common.inspect": "Zkontrolovat",
   "common.paste": "Vložit",
   "common.wecom_attachment_failed": "Přílohy se nepodařilo načíst. Odešlete je znovu (až 20 MB na soubor, celkem 40 MB).",
