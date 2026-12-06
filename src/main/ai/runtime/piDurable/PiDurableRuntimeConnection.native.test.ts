@@ -40,6 +40,7 @@ import {
   toolCallPart
 } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 // oxlint-disable-next-line no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { eq } from 'drizzle-orm'
@@ -66,6 +67,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { mcpServerService } from '@data/services/McpServerService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
@@ -79,6 +81,7 @@ import { readForkResources } from '@main/ai/agentSession/fork/resources'
 import { bindNativeInput, lookupNativeInput, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
+import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { getPiTraceContext, observabilitySinks } from '@main/ai/observability'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
@@ -99,6 +102,7 @@ import { ProviderSchema } from '@shared/data/types/provider'
 import type { SpanEntity } from '@shared/data/types/trace'
 import { withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
+import type { McpTool } from '@shared/types/mcp'
 
 import type * as AgentMcpServers from '../agentMcpServers'
 import { prepareClaudeBranch } from '../claudeCode/claudeContext'
@@ -110,11 +114,13 @@ import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx 
 import { prepareDurableDesktop } from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
 import type * as GatewayBinding from './gatewayModelBinding'
+import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL } from './piApprovalFacts'
 import { listPiSkillCommands } from './piCommandCatalog'
 import type * as PiConnectionSources from './piConnectionSignature'
 import type { PiConnectionSnapshot } from './piConnectionSignature'
 import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
+import { buildPiMcpToolName } from './piMcpExtension'
 
 const modelId = 'test::test-model'
 
@@ -2402,6 +2408,171 @@ describe('desktop Pi Durable connection', () => {
     expect(existsSync(join(directory, 'original.txt'))).toBe(false)
     expect(JSON.stringify(script.calls.at(-1)!.messages)).toContain('Redis')
     expect(toolApprovalRegistry.size()).toBe(0)
+  })
+
+  describe('MCP Auto Approve in auto mode', () => {
+    function mountApprovalTools() {
+      const allowed = 'allowed_tool'
+      const restricted = 'restricted_tool'
+      const server = mcpServerService.create({
+        name: 'Approval Fixture',
+        isActive: true,
+        disabledAutoApproveTools: [restricted]
+      })
+      snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'auto' }
+      snapshot.agent.mcps = [server.id]
+      snapshot.mcpServerSnapshots = new Map([[server.id, server]])
+      const tools = [allowed, restricted].map(
+        (name): McpTool => ({
+          id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: name }),
+          name,
+          description: 'Approval fixture tool',
+          inputSchema: { type: 'object', properties: {} },
+          serverId: server.id,
+          serverName: server.name,
+          type: 'mcp'
+        })
+      )
+      mocks.catalog.mockImplementation((serverId: string) => (serverId === server.id ? tools : []))
+      const counts = { allowed: 0, restricted: 0 }
+      vi.spyOn(application.get('McpRuntimeService'), 'callTool').mockImplementation(async ({ serverId, name }) => {
+        expect(serverId).toBe(server.id)
+        if (name === allowed) counts.allowed++
+        else if (name === restricted) counts.restricted++
+        else throw new Error(`Unexpected MCP tool: ${name}`)
+        return { content: [{ type: 'text', text: `Executed ${name}` }] }
+      })
+
+      return {
+        server,
+        allowed,
+        counts,
+        allowedPiName: buildPiMcpToolName(server.id, allowed),
+        restrictedPiName: buildPiMcpToolName(server.id, restricted),
+        search: assistantReply(
+          [toolCallPart('search', 'tool_search', { query: 'approval fixture', limit: 2 })],
+          'toolUse'
+        )
+      }
+    }
+
+    beforeEach(async () => {
+      const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
+      mocks.mcpServers.mockImplementation(buildAgentMcpServers)
+      // Browser and computer automation need a live Electron session.
+      for (const key of ['app.browser.agent_control.enabled', 'app.computer_use.agent_control.enabled'] as const) {
+        const previous = MockMainPreferenceServiceUtils.getPreferenceValue(key)
+        MockMainPreferenceServiceUtils.setPreferenceValue(key, false)
+        onTestFinished(() => MockMainPreferenceServiceUtils.setPreferenceValue(key, previous))
+      }
+    })
+
+    const callTool = (id: string, name: string, args = {}) => assistantReply([toolCallPart(id, name, args)], 'toolUse')
+
+    it('executes only approved MCP calls and applies saved policy changes on the same connection', async () => {
+      const { server, allowed, counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
+      setScript([
+        search,
+        callTool('allowed', allowedPiName),
+        callTool('approve-restricted', restrictedPiName),
+        callTool('deny-restricted', restrictedPiName),
+        assistantReply('Finished first turn'),
+        callTool('newly-allowed', restrictedPiName),
+        assistantReply('Finished second turn'),
+        callTool('newly-restricted', allowedPiName),
+        assistantReply('Finished third turn')
+      ])
+      const { connection, events } = await connect()
+      const approvalEvents = () => events.filter((event) => event.type === 'tool-approval-request')
+
+      await connection.send({ message: message('Use both tools') })
+      await expect.poll(() => approvalEvents().length, APPROVAL_WAIT).toBe(1)
+      expect(script.calls[1].tools.map(({ name }) => name)).toEqual(
+        expect.arrayContaining([allowedPiName, restrictedPiName])
+      )
+      expect(approvalEvents()[0].request).toMatchObject({
+        toolCallId: 'approve-restricted',
+        toolName: restrictedPiName
+      })
+      expect(counts).toEqual({ allowed: 1, restricted: 0 })
+      toolApprovalRegistry.dispatch(approvalEvents()[0].request.approvalId, { approved: true })
+
+      await expect.poll(() => approvalEvents().length, APPROVAL_WAIT).toBe(2)
+      expect(approvalEvents()[1].request).toMatchObject({
+        toolCallId: 'deny-restricted',
+        toolName: restrictedPiName
+      })
+      expect(counts.restricted).toBe(1)
+      toolApprovalRegistry.dispatch(approvalEvents()[1].request.approvalId, { approved: false })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(counts.restricted).toBe(1)
+      expect(script.calls[4].messages).toContainEqual(
+        expect.objectContaining({ role: 'toolResult', toolCallId: 'deny-restricted', isError: true })
+      )
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+      expect(approvalEvents()).toHaveLength(2)
+
+      events.length = 0
+      mcpServerService.update(server.id, { disabledAutoApproveTools: [] })
+      await connection.send({ message: message('Use the newly allowed tool') })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+      expect(approvalEvents()).toHaveLength(0)
+      expect(counts.restricted).toBe(2)
+
+      events.length = 0
+      mcpServerService.update(server.id, { disabledAutoApproveTools: [allowed] })
+      await connection.send({ message: message('Use the newly restricted tool') })
+      await expect.poll(() => approvalEvents().length, APPROVAL_WAIT).toBe(1)
+      expect(approvalEvents()[0].request).toMatchObject({
+        toolCallId: 'newly-restricted',
+        toolName: allowedPiName
+      })
+      expect(counts.allowed).toBe(1)
+      toolApprovalRegistry.dispatch(approvalEvents()[0].request.approvalId, { approved: true })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+      expect(approvalEvents()).toHaveLength(1)
+      expect(counts).toEqual({ allowed: 2, restricted: 2 })
+    })
+
+    it('returns unattended denials for direct and nested MCP calls to the next model request', async () => {
+      const { counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
+      input.headless = true
+      mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+      setScript([
+        search,
+        callTool('allowed', allowedPiName),
+        callTool('restricted', restrictedPiName),
+        callTool('nested', 'codemode', { code: `await tools.${restrictedPiName}({})` }),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Use both tools, including from a script') })
+      await done(events, APPROVAL_WAIT.timeout)
+
+      expect(events.filter((event) => event.type === 'error' || event.type === 'tool-approval-request')).toEqual([])
+      expect(script.calls[1].tools.map(({ name }) => name)).toEqual(
+        expect.arrayContaining([allowedPiName, restrictedPiName])
+      )
+      expect(counts).toEqual({ allowed: 1, restricted: 0 })
+      for (const [index, toolCallId, toolName] of [
+        [3, 'restricted', restrictedPiName],
+        [4, 'nested', 'codemode']
+      ] as const) {
+        expect(script.calls[index].messages).toContainEqual(
+          expect.objectContaining({
+            role: 'toolResult',
+            toolCallId,
+            toolName,
+            isError: true,
+            content: expect.arrayContaining([
+              expect.objectContaining({ text: expect.stringContaining(MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL) })
+            ])
+          })
+        )
+      }
+    })
   })
 
   // Catches a mid-turn mode switch that only reaches the next turn: the running turn's next tool call

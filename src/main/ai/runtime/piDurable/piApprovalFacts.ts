@@ -31,7 +31,11 @@ export interface PiApprovalContext {
   nonBypassableApprovalTools: ReadonlySet<string>
   delegationTools: ReadonlySet<string>
   builtinRole?: string
+  isMcpToolApprovalRequired?(toolName: string): boolean
 }
+
+export const MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL =
+  'This MCP tool requires manual approval in MCP settings and cannot run in an unattended turn. Turn on Auto Approve for this tool in MCP settings so unattended runs can use it when the agent permission mode allows, or retry interactively.'
 
 const BEHAVIOR_META_TOOLS = new Set([
   'AskUserQuestion',
@@ -60,6 +64,7 @@ export async function readPiApprovalFacts(
   const interaction = ctx.getInteractionState()
   const mode = ctx.getPermissionMode() ?? 'default'
   const skillAccess = resolveMcpSkillToolAccess(name, input)
+  const mcpApprovalRequired = ctx.isMcpToolApprovalRequired?.(name) === true
   const disabled = ctx.isDisabled(name) || browser === 'deny' || skillAccess?.enabled === false
   const sqlite = disabled
     ? undefined
@@ -102,9 +107,11 @@ export async function readPiApprovalFacts(
       browser === 'allow' || (skillAccess ? skillAccess.approval === 'auto' : ctx.autoApprovedTools.has(name)),
     approvalRequired:
       (skillAccess ? skillAccess.approval === 'prompt' : ctx.approvalRequiredTools.has(name)) ||
+      mcpApprovalRequired ||
       policyAsk ||
       guard?.effect === 'ask',
     nonBypassable: ctx.nonBypassableApprovalTools.has(name),
+    ...(mcpApprovalRequired ? { unattendedReason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL } : {}),
     withinAllowedRoots:
       (category === 'read' || category === 'edit') &&
       (await isToolPathInsideAllowedRoots(

@@ -188,7 +188,6 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const renderSection = (title: string, children: ReactNode) => (
     <PageSettingGroup theme={theme} className={sectionClassName}>
       <SettingTitle>{title}</SettingTitle>
-      <SettingDivider />
       <SettingGroup>{children}</SettingGroup>
     </PageSettingGroup>
   )

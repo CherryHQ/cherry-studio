@@ -278,6 +278,39 @@ const semanticConfig = () => [
   { id: 'future-option', name: 'Future', type: 'future', currentValue: 'default' },
   extraConfig()[1]
 ]
+const speedConfig = () => [
+  {
+    id: 'speed',
+    name: 'Speed',
+    category: 'speed',
+    type: 'select',
+    currentValue: secondaryValues.speed ?? 'standard',
+    options: [
+      { value: 'standard', name: 'Standard' },
+      { value: 'fast', name: 'Fast' }
+    ]
+  },
+  {
+    id: 'fast-toggle',
+    name: 'Fast toggle',
+    category: 'speed',
+    type: 'boolean',
+    currentValue: secondaryValues['fast-toggle'] ?? false
+  },
+  {
+    id: 'context-size',
+    name: 'Context size',
+    category: 'model_config',
+    type: 'select',
+    currentValue: secondaryValues['context-size'] ?? 'small',
+    options: [
+      { value: 'small', name: 'Small' },
+      { value: 'large', name: 'Large' }
+    ]
+  },
+  mode(),
+  thought()
+]
 let promptId
 let previousGrokPromptId
 const finish = (turnId = 'turn') => {
@@ -344,11 +377,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             agentCapabilities: {
               loadSession: scenario !== 'no-resume' && scenario !== 'resume-only',
               ...(scenario === 'acp-http-mcp' ? { mcpCapabilities: { http: true } } : {}),
-              ...(scenario.startsWith('resume') || scenario.startsWith('close')
+              ...(scenario === 'auth-logout' ? { auth: { logout: {} } } : {}),
+              ...(scenario.startsWith('resume') || scenario.startsWith('close') || scenario.startsWith('session-caps-')
                 ? {
                     sessionCapabilities: {
-                      ...(scenario.startsWith('resume') ? { resume: scenario === 'resume-null' ? null : {} } : {}),
-                      ...(scenario.startsWith('close') ? { close: scenario === 'close-null' ? null : {} } : {})
+                      ...(scenario.startsWith('resume') || scenario.startsWith('session-caps-')
+                        ? { resume: scenario === 'resume-null' ? null : {} }
+                        : {}),
+                      ...(scenario.startsWith('close') ? { close: scenario === 'close-null' ? null : {} } : {}),
+                      ...(scenario === 'session-caps-append'
+                        ? { additionalDirectories: {}, systemPrompt: {} }
+                        : scenario === 'session-caps-override'
+                          ? { additionalDirectories: {}, systemPrompt: { mode: { override: {} } } }
+                          : {})
                     }
                   }
                 : {}),
@@ -364,6 +405,14 @@ createInterface({ input: process.stdin }).on('line', (line) => {
                     id: 'oauth-personal',
                     name: 'Google',
                     ...(scenario === 'auth-terminal' ? { type: 'terminal', args: ['--login'] } : {}),
+                    ...(scenario === 'auth-terminal-metadata'
+                      ? {
+                          type: 'terminal',
+                          description: 'Authenticate via interactive terminal',
+                          args: ['auth', '--sso'],
+                          env: { ACP_ENV: 'prod' }
+                        }
+                      : {}),
                     ...(scenario === 'auth-legacy-terminal'
                       ? { _meta: { 'terminal-auth': { command: 'fixture' } } }
                       : {})
@@ -373,6 +422,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           }
         : { userAgent: 'fixture' }
     )
+  } else if (method === 'logout') {
+    reply(id, {})
   } else if (method === 'authenticate') {
     if (scenario === 'auth-pending') return
     if (scenario === 'auth-rejected' || scenario === 'auth-secret') {
@@ -635,42 +686,44 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         nativePermissionOptions[scenario]?.() ??
         (scenario === 'config-semantics'
           ? semanticConfig()
-          : scenario === 'config-multiple'
-            ? multipleConfig()
-            : scenario === 'mode-legacy' ||
-                scenario === 'grok-legacy-effort' ||
-                scenario === 'thought-legacy-only' ||
-                scenario.startsWith('mode-legacy-upgrade')
-              ? undefined
-              : scenario === 'mode-legacy-null'
-                ? null
-                : scenario === 'mode-legacy-empty' ||
-                    scenario === 'no-models' ||
-                    scenario === 'legacy-models' ||
-                    scenario === 'initial-updates'
-                  ? []
-                  : [
-                      ...((scenario.startsWith('mode') && scenario !== 'mode-legacy') ||
-                      scenario.startsWith('resume') ||
-                      scenario.startsWith('acp-policy-')
-                        ? [mode()]
-                        : []),
-                      ...(scenario.startsWith('thought') || scenario.startsWith('resume') ? [thought()] : []),
-                      ...(scenario.startsWith('config') ? extraConfig() : []),
-                      {
-                        id: 'model',
-                        category: 'model',
-                        name: 'Model',
-                        type: 'select',
-                        currentValue:
-                          scenario === 'thought-resume'
-                            ? 'fixture-model'
-                            : scenario === 'acp-usage-zero-size'
-                              ? 'google/gemini-4-neon'
-                              : 'fixture-default',
-                        options: [fixtureModelOption]
-                      }
-                    ])
+          : scenario === 'config-speed'
+            ? speedConfig()
+            : scenario === 'config-multiple'
+              ? multipleConfig()
+              : scenario === 'mode-legacy' ||
+                  scenario === 'grok-legacy-effort' ||
+                  scenario === 'thought-legacy-only' ||
+                  scenario.startsWith('mode-legacy-upgrade')
+                ? undefined
+                : scenario === 'mode-legacy-null'
+                  ? null
+                  : scenario === 'mode-legacy-empty' ||
+                      scenario === 'no-models' ||
+                      scenario === 'legacy-models' ||
+                      scenario === 'initial-updates'
+                    ? []
+                    : [
+                        ...((scenario.startsWith('mode') && scenario !== 'mode-legacy') ||
+                        scenario.startsWith('resume') ||
+                        scenario.startsWith('acp-policy-')
+                          ? [mode()]
+                          : []),
+                        ...(scenario.startsWith('thought') || scenario.startsWith('resume') ? [thought()] : []),
+                        ...(scenario.startsWith('config') ? extraConfig() : []),
+                        {
+                          id: 'model',
+                          category: 'model',
+                          name: 'Model',
+                          type: 'select',
+                          currentValue:
+                            scenario === 'thought-resume'
+                              ? 'fixture-model'
+                              : scenario === 'acp-usage-zero-size'
+                                ? 'google/gemini-4-neon'
+                                : 'fixture-default',
+                          options: [fixtureModelOption]
+                        }
+                      ])
     })
   } else if (method === '_x.ai/models/list') {
     if (scenario !== 'grok-model-catalog') return emit({ id, error: { code: -32601, message: 'Method not found' } })
@@ -730,6 +783,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       return reply(id, { configOptions: nativePermissionOptions[scenario]() })
     }
     if (scenario === 'config-semantics') return reply(id, { configOptions: [extraConfig()[1], mode()] })
+    if (scenario === 'config-speed') {
+      secondaryValues[message.params.configId] = message.params.value
+      return reply(id, { configOptions: speedConfig() })
+    }
     if (scenario === 'config-multiple') {
       secondaryValues[message.params.configId] = message.params.value
       return reply(id, { configOptions: multipleConfig() })
@@ -1566,6 +1623,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       if (scenario === 'compaction-cancel') return
       if (scenario === 'compaction-failed') compact('first', 'failed', { error: 'Summary failed' })
       if (scenario === 'compaction-completed') compact('first', 'completed')
+      if (scenario === 'compaction-summary') {
+        update({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'first',
+          content: { type: 'text', text: 'First chunk. ' }
+        })
+        update({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'first',
+          content: { type: 'text', text: 'Second chunk.' }
+        })
+        compact('first', 'completed')
+      }
     }
     if (scenario === 'session-cost') {
       for (const cost of [
@@ -1764,6 +1834,27 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (scenario === 'crash') process.exit(7)
     if (scenario === 'cancel') return
+    if (scenario.startsWith('elicitation-url-')) {
+      const elicitationId = scenario
+      const url = scenario === 'elicitation-url-unsafe' ? 'javascript:alert(1)' : 'https://example.com/oauth'
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'url',
+          sessionId: 'native-session',
+          elicitationId,
+          url,
+          message: 'Authorize browser access'
+        }
+      })
+      if (scenario === 'elicitation-url-complete') {
+        setTimeout(() => {
+          emit({ method: 'elicitation/complete', params: { elicitationId } })
+        }, 30)
+      }
+      return
+    }
     if (scenario.startsWith('elicitation')) {
       emit({
         id: 'elicitation',

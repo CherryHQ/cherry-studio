@@ -262,6 +262,7 @@
   "local_agent.configuration_required": "Aracı terminalinde bir model ve API anahtarı yapılandırıp tekrar deneyin.",
   "local_agent.host_required": "{{agent}} için {{host}} kurulu olmalı ve PATH üzerinde bulunmalıdır.",
   "local_agent.host_required_with_env": "{{agent}} için {{host}} kurulu olmalıdır (veya {{envVar}} ile yapılandırılmalıdır).",
+  "local_agent.refusal": "ACP aracısı yanıtı tamamlamayı reddetti.",
   "local_agent.runtime_required": "{{runtime}} {{version}} veya daha yenisi gereklidir.",
   "local_agent.scheduled_output_limit": "ACP ajanı, zamanlanmış görevi tamamlamadan önce çıktı veya istek sınırına ulaştı.",
   "local_agent.scheduled_refusal": "ACP aracısı zamanlanmış görevi tamamlamayı reddetti.",

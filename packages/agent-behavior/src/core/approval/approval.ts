@@ -121,11 +121,12 @@ export function decideApproval(
     return {
       kind: 'block',
       reason:
-        host.globalInstall && !host.nonBypassable
+        host.unattendedReason ??
+        (host.globalInstall && !host.nonBypassable
           ? UNATTENDED
           : host.approvalRequired
             ? UNATTENDED_REQUIRED
-            : UNATTENDED
+            : UNATTENDED)
     }
   }
   return {
