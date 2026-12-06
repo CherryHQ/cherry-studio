@@ -98,6 +98,7 @@ interface Props {
   wrapLines?: boolean
   expanded?: boolean
   className?: string
+  scrollViewportLabel?: string
   /** Columns per tab stop. */
   tabSize?: number
   /** When false, Tab and Shift+Tab move focus instead of indenting. */
@@ -119,6 +120,7 @@ export default function FileEditor({
   wrapLines = false,
   expanded = false,
   className,
+  scrollViewportLabel,
   tabSize = 2,
   tabIndent = true,
   indentGuides = false,
@@ -330,43 +332,55 @@ export default function FileEditor({
     },
     [expanded, virtualizer]
   )
+  const file = (
+    <File
+      file={input.file}
+      metrics={metrics}
+      options={options}
+      edit={createEditor !== undefined}
+      editorOptions={editorOptions}
+      editStateKey={sessionKey}
+      onEditChange={editable ? handleChange : undefined}
+      onEditComplete={() => 'accept'}
+      lineAnnotations={commentAnnotations}
+      // The gutter click selects lines; clear it so the box sits on the editor's own background.
+      selectedLines={commentable && !location ? null : undefined}
+      renderAnnotation={
+        commentable
+          ? () => (
+              // Unwrapped rows are as wide as the longest line; size to the visible editor and stay in view.
+              <FileCommentBox
+                className="sticky left-2 mx-2 my-1.5 max-w-[min(42rem,calc(100cqw-6rem))]"
+                onSubmit={submitComment}
+                onCancel={closeCommentDraft}
+              />
+            )
+          : undefined
+      }
+      style={
+        {
+          '--diffs-font-family': 'var(--code-font-family)',
+          '--diffs-font-size': `${fontSize}px`,
+          '--diffs-line-height': `${lineHeight}px`,
+          '--diffs-tab-size': tabSize
+        } as CSSProperties
+      }
+    />
+  )
   const surface = (
     <div
       ref={attachViewport}
-      className={cn('pb-[var(--chat-composer-inset,0px)]', expanded ? 'min-h-full' : 'h-full min-h-0 overflow-auto')}>
-      <File
-        file={input.file}
-        metrics={metrics}
-        options={options}
-        edit={createEditor !== undefined}
-        editorOptions={editorOptions}
-        editStateKey={sessionKey}
-        onEditChange={editable ? handleChange : undefined}
-        onEditComplete={() => 'accept'}
-        lineAnnotations={commentAnnotations}
-        // The gutter click selects lines; clear it so the box sits on the editor's own background.
-        selectedLines={commentable && !location ? null : undefined}
-        renderAnnotation={
-          commentable
-            ? () => (
-                // Unwrapped rows are as wide as the longest line; size to the visible editor and stay in view.
-                <FileCommentBox
-                  className="sticky left-2 mx-2 my-1.5 max-w-[min(42rem,calc(100cqw-6rem))]"
-                  onSubmit={submitComment}
-                  onCancel={closeCommentDraft}
-                />
-              )
-            : undefined
-        }
-        style={
-          {
-            '--diffs-font-family': 'var(--code-font-family)',
-            '--diffs-font-size': `${fontSize}px`,
-            '--diffs-line-height': `${lineHeight}px`,
-            '--diffs-tab-size': tabSize
-          } as CSSProperties
-        }
-      />
+      role={scrollViewportLabel && !expanded ? 'region' : undefined}
+      aria-label={!expanded ? scrollViewportLabel : undefined}
+      tabIndex={scrollViewportLabel && !expanded ? 0 : undefined}
+      className={cn(
+        'pb-[var(--chat-composer-inset,0px)]',
+        expanded ? 'min-h-full' : 'h-full min-h-0 overflow-auto',
+        scrollViewportLabel &&
+          !expanded &&
+          'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
+      )}>
+      {createEditor ? <EditProvider createEditor={createEditor}>{file}</EditProvider> : file}
       {scrollPastEnd && !expanded ? <div aria-hidden style={{ height: `calc(100% - ${lineHeight}px)` }} /> : null}
     </div>
   )
@@ -394,9 +408,7 @@ export default function FileEditor({
       {loadFailed ? <p role="alert">{t('file_preview.load_error.description')}</p> : null}
       <WorkerPoolContextProvider poolOptions={poolOptions} highlighterOptions={runtimeOptions}>
         <FileEditorTheme theme={theme} />
-        <VirtualizerContext value={virtualizer}>
-          {createEditor ? <EditProvider createEditor={createEditor}>{surface}</EditProvider> : surface}
-        </VirtualizerContext>
+        <VirtualizerContext value={virtualizer}>{surface}</VirtualizerContext>
       </WorkerPoolContextProvider>
     </div>
   )
