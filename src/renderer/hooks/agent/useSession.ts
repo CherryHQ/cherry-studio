@@ -576,9 +576,8 @@ export const useUpdateSession = () => {
   )
 
   /**
-   * Replace a session's workspace. Backend rejects this once the session has
-   * any message (only empty sessions may rebind), so callers should gate on an
-   * untouched session.
+   * Replace a session's workspace. Allowed after messages exist too; callers
+   * with a started conversation should confirm with the user first.
    */
   const setSessionWorkspace = useCallback(
     async (id: string, workspace: SetAgentSessionWorkspaceDto): Promise<AgentSessionEntity | undefined> => {

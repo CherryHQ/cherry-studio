@@ -1119,76 +1119,94 @@ describe('AgentSessionService', () => {
     expect(allWorkspaceRows[0]?.id).toBe(originalSystemWorkspaceId)
   })
 
-  it('rejects workspace updates after messages are sent', async () => {
-    const firstWorkspace = await createWorkspace('before-locked-switch')
-    const secondWorkspace = await createWorkspace('after-locked-switch')
-    const session = await createSession('Locked workspace switch', firstWorkspace.id)
-    await insertSessionMessage(session.id, 'message-locks-workspace')
+  it('rebinds a messaged session to a different user workspace', async () => {
+    const firstWorkspace = await createWorkspace('before-rebind')
+    const secondWorkspace = await createWorkspace('after-rebind')
+    const session = await createSession('Messaged user workspace switch', firstWorkspace.id)
+    await insertSessionMessage(session.id, 'message-before-rebind')
 
-    expect(
-      captureError(() =>
-        agentSessionService.setWorkspace(session.id, {
-          type: 'user',
-          workspaceId: secondWorkspace.id
-        })
-      )
-    ).toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+    const updated = agentSessionService.setWorkspace(session.id, {
+      type: 'user',
+      workspaceId: secondWorkspace.id
+    })
 
-    expect(agentSessionService.getById(session.id)).toMatchObject({
-      workspaceId: firstWorkspace.id
+    expect(updated).toMatchObject({
+      workspaceId: secondWorkspace.id,
+      workspace: { type: 'user' }
     })
   })
 
-  it('rejects switching a messaged system workspace session to a user workspace', async () => {
-    const userWorkspace = await createWorkspace('locked-system-to-user')
+  it('keeps the system workspace row when a messaged session switches to a user workspace', async () => {
+    const userWorkspace = await createWorkspace('system-to-user-kept')
     const session = agentSessionService.create({
       agentId: 'agent-session-test',
-      name: 'Locked system workspace',
+      name: 'Messaged system workspace',
       workspace: { type: 'system' }
     })
-    await insertSessionMessage(session.id, 'message-locks-system-to-user')
+    const systemWorkspaceId = session.workspaceId
+    await insertSessionMessage(session.id, 'message-before-system-to-user')
 
-    expect(
-      captureError(() =>
-        agentSessionService.setWorkspace(session.id, {
-          type: 'user',
-          workspaceId: userWorkspace.id
-        })
-      )
-    ).toMatchObject({ code: ErrorCode.INVALID_OPERATION })
-
-    expect(agentSessionService.getById(session.id)).toMatchObject({
-      workspaceId: session.workspaceId,
-      workspace: { type: 'system' }
+    const updated = agentSessionService.setWorkspace(session.id, {
+      type: 'user',
+      workspaceId: userWorkspace.id
     })
+
+    expect(updated).toMatchObject({
+      workspaceId: userWorkspace.id,
+      workspace: { type: 'user' }
+    })
+    // The system row is preserved (not deleted) so a switch back can reattach it.
     const [systemWorkspaceRow] = await dbh.db
       .select()
       .from(agentWorkspaceTable)
-      .where(eq(agentWorkspaceTable.id, session.workspaceId))
+      .where(eq(agentWorkspaceTable.id, systemWorkspaceId))
     expect(systemWorkspaceRow).toMatchObject({
-      id: session.workspaceId,
+      id: systemWorkspaceId,
       type: 'system'
     })
   })
 
-  it('rejects switching a messaged user workspace session to a system workspace', async () => {
-    const userWorkspace = await createWorkspace('locked-user-to-system')
-    const session = await createSession('Locked user workspace', userWorkspace.id)
-    await insertSessionMessage(session.id, 'message-locks-user-to-system')
+  it('creates a system workspace for a messaged user workspace session', async () => {
+    const userWorkspace = await createWorkspace('user-to-system-created')
+    const session = await createSession('Messaged user workspace', userWorkspace.id)
+    await insertSessionMessage(session.id, 'message-before-user-to-system')
 
-    expect(captureError(() => agentSessionService.setWorkspace(session.id, { type: 'system' }))).toMatchObject({
-      code: ErrorCode.INVALID_OPERATION
-    })
+    const updated = agentSessionService.setWorkspace(session.id, { type: 'system' })
 
-    expect(agentSessionService.getById(session.id)).toMatchObject({
-      workspaceId: userWorkspace.id,
-      workspace: { type: 'user' }
+    expect(updated.workspace.type).toBe('system')
+    expect(updated.workspaceId).not.toBe(userWorkspace.id)
+    const [systemWorkspaceRow] = await dbh.db
+      .select()
+      .from(agentWorkspaceTable)
+      .where(eq(agentWorkspaceTable.id, updated.workspaceId))
+    expect(systemWorkspaceRow).toMatchObject({ type: 'system' })
+  })
+
+  it('reattaches the preserved system workspace on a messaged roundtrip', async () => {
+    const userWorkspace = await createWorkspace('roundtrip-reattach')
+    const session = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: 'Messaged roundtrip',
+      workspace: { type: 'system' }
     })
+    const systemWorkspaceId = session.workspaceId
+    const systemPath = session.workspace.path
+    await insertSessionMessage(session.id, 'message-before-roundtrip')
+
+    agentSessionService.setWorkspace(session.id, {
+      type: 'user',
+      workspaceId: userWorkspace.id
+    })
+    const restored = agentSessionService.setWorkspace(session.id, { type: 'system' })
+
+    // The preserved row is reattached: same id, same deterministic path, no new row.
+    expect(restored.workspaceId).toBe(systemWorkspaceId)
+    expect(restored.workspace.path).toBe(systemPath)
     const systemWorkspaceRows = await dbh.db
       .select()
       .from(agentWorkspaceTable)
       .where(eq(agentWorkspaceTable.type, 'system'))
-    expect(systemWorkspaceRows).toHaveLength(0)
+    expect(systemWorkspaceRows).toHaveLength(1)
   })
 
   it('deletes a session', async () => {
@@ -1949,6 +1967,90 @@ describe('AgentSessionService', () => {
 
     expect(result.deletedIds).toEqual(expect.arrayContaining([systemSession.id, userSession.id]))
     expect(result.purgedSystemWorkspacePaths).toEqual([systemSession.workspace.path])
+  })
+
+  it('releases the detached system workspace of a rebound session on permanent delete', async () => {
+    const userWorkspace = await createWorkspace('detached-purge-target')
+    const session = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: 'Rebound then deleted',
+      workspace: { type: 'system' }
+    })
+    const systemPath = session.workspace.path
+    await insertSessionMessage(session.id, 'message-before-detached-purge')
+    agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: userWorkspace.id })
+    expect(await dbh.db.select().from(agentWorkspaceTable).where(eq(agentWorkspaceTable.type, 'system'))).toHaveLength(
+      1
+    )
+
+    expect(agentSessionService.listSystemWorkspaceSessions([session.id])).toEqual([])
+    expect(
+      agentSessionService.listSystemWorkspaceSessions([session.id], { includeDetached: true }).map((row) => row.path)
+    ).toEqual([systemPath])
+
+    agentSessionService.deleteByIds([session.id])
+    const result = agentSessionService.deleteByIdsWithImpact([session.id], { permanent: true })
+
+    expect(result.purgedSystemWorkspacePaths).toEqual([systemPath])
+    expect(await dbh.db.select().from(agentWorkspaceTable).where(eq(agentWorkspaceTable.type, 'system'))).toEqual([])
+    expect(
+      await dbh.db.select().from(agentWorkspaceTable).where(eq(agentWorkspaceTable.id, userWorkspace.id))
+    ).toHaveLength(1)
+  })
+
+  it('releases the detached system workspace when the user workspace of a rebound session is deleted', async () => {
+    const userWorkspace = await createWorkspace('detached-user-workspace-delete')
+    const session = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: 'Rebound then workspace deleted',
+      workspace: { type: 'system' }
+    })
+    const systemPath = session.workspace.path
+    await insertSessionMessage(session.id, 'message-before-workspace-delete')
+    agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: userWorkspace.id })
+
+    const result = agentSessionService.deleteWorkspaceCascadeWithImpact(userWorkspace.id)
+
+    expect(result.deletedIds).toEqual([session.id])
+    expect(result.purgedSystemWorkspaces).toEqual([{ id: session.id, path: systemPath }])
+    expect(await dbh.db.select().from(agentWorkspaceTable)).toEqual([])
+  })
+
+  it('releases the detached system workspace when an expired trashed rebound session is purged', async () => {
+    const userWorkspace = await createWorkspace('detached-expiry-target')
+    const session = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: 'Rebound then expired',
+      workspace: { type: 'system' }
+    })
+    await insertSessionMessage(session.id, 'message-before-detached-expiry')
+    agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: userWorkspace.id })
+    dbh.db.transaction((tx) => agentSessionService.trashByIdsTx(tx, [session.id], { deletedAt: 100 }))
+
+    const purged = dbh.db.transaction((tx) => agentSessionService.purgeExpiredByIdsTx(tx, [session.id], 200))
+
+    expect(purged).toEqual([session.id])
+    expect(await dbh.db.select().from(agentWorkspaceTable).where(eq(agentWorkspaceTable.type, 'system'))).toEqual([])
+  })
+
+  it('marks native claude-code and local root contexts reclaimable when a started session changes workspace', async () => {
+    const userWorkspace = await createWorkspace('context-supersede-target')
+    const session = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: 'Claude rebind',
+      workspace: { type: 'system' }
+    })
+    await insertSessionMessage(session.id, 'message-before-context-supersede')
+    const claude = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: session.id,
+      runtimeKind: 'claude-code',
+      nativeThreadId: 'native-claude-a',
+      status: 'active'
+    })
+
+    agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: userWorkspace.id })
+
+    expect(agentSessionContextService.context(claude.id).status).toBe('reclaimable')
   })
 
   it('permanently deletes only trashed sessions from a mixed batch', async () => {

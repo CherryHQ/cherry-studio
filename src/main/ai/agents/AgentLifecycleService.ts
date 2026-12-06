@@ -470,7 +470,7 @@ export class AgentLifecycleService extends BaseService {
         const failedDrain = drains.find((result): result is PromiseRejectedResult => result.status === 'rejected')
         if (failedDrain) throw failedDrain.reason
 
-        const workspaces = agentSessionService.listSystemWorkspaceSessions(expiredSessionIds)
+        const workspaces = agentSessionService.listSystemWorkspaceSessions(expiredSessionIds, { includeDetached: true })
         const tokensBySession = agentSessionMessageService.listRuntimeResumeTokensBySession(expiredSessionIds)
         const purgedIds =
           expiredSessionIds.length === 0
@@ -504,7 +504,7 @@ export class AgentLifecycleService extends BaseService {
   ): Promise<{ deletedIds: string[] }> {
     const deleteSessions = async () => {
       await application.get('AgentDelegationService').cancelOwnedBy(ids)
-      const workspaces = agentSessionService.listSystemWorkspaceSessions(ids)
+      const workspaces = agentSessionService.listSystemWorkspaceSessions(ids, { includeDetached: permanent })
       const tokensBySession = permanent
         ? agentSessionMessageService.listRuntimeResumeTokensBySession(ids)
         : new Map<string, Set<string>>()
@@ -565,7 +565,9 @@ export class AgentLifecycleService extends BaseService {
     if (permanent && agentService.getLifecycleState(agentId) !== targetState) return { deleted: false }
     const deleteAgent = async () => {
       await application.get('AgentDelegationService').cancelOwnedBy(agentSessionService.listIdsByAgent(agentId))
-      const workspaces = agentSessionService.listSystemWorkspaceSessions(agentSessionService.listIdsByAgent(agentId))
+      const workspaces = agentSessionService.listSystemWorkspaceSessions(agentSessionService.listIdsByAgent(agentId), {
+        includeDetached: permanent && deleteSessions
+      })
       const tokensBySession =
         permanent && targetState === 'active' && deleteSessions
           ? agentSessionMessageService.listRuntimeResumeTokensBySession(agentSessionService.listIdsByAgent(agentId))
@@ -810,6 +812,7 @@ export class AgentLifecycleService extends BaseService {
           .cancelOwnedBy(agentSessionService.listIdsByWorkspace(workspaceId))
         const result = agentSessionService.deleteWorkspaceCascadeWithImpact(workspaceId)
         await this.finishDeletion(result.deletedIds, result.deliveryResults)
+        await this.removePurgedSystemWorkspaces(result.purgedSystemWorkspaces)
         return { deletedIds: result.deletedIds }
       },
       true
