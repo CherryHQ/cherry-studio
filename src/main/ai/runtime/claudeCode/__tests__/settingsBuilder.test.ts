@@ -18,6 +18,7 @@ import { BrowserSessionService } from '@main/features/browser'
 import type * as FileUtils from '@main/utils/file'
 
 import { GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL, SHELL_PLAN_DENIAL } from '../guardRules'
+import type * as SandboxSettings from '../sandboxSettings'
 
 const APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies()
   .filter(({ approval }) => approval !== 'auto')
@@ -69,7 +70,13 @@ const mocks = vi.hoisted(() => ({
   getTurnTrustedNotifyChannels: vi.fn(),
   rtkRewrite: vi.fn(),
   platform: { isLinux: false, isMac: false },
-  isWin: false
+  isWin: false,
+  sandboxAvailability: vi.fn()
+}))
+
+vi.mock('../sandboxSettings', async (importOriginal) => ({
+  ...(await importOriginal<typeof SandboxSettings>()),
+  checkClaudeCodeSandboxAvailability: mocks.sandboxAvailability
 }))
 
 vi.mock('electron', () => ({
@@ -333,6 +340,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     mocks.applicationGetPath.mockImplementation((key: string) => `/app/${key}`)
     mocks.platform.isLinux = false
     mocks.platform.isMac = false
+    mocks.sandboxAvailability.mockResolvedValue({ available: false, reason: 'not under test' })
     mocks.getShellEnv.mockResolvedValue({})
     mocks.refreshShellEnv.mockResolvedValue({})
     mocks.getBinaryPath.mockResolvedValue('/usr/local/bin/bun')
@@ -3498,7 +3506,47 @@ describe('buildClaudeCodeSessionSettings', () => {
     }
 
     beforeEach(() => {
-      mocks.platform.isMac = true
+      mocks.sandboxAvailability.mockResolvedValue({ available: true })
+    })
+
+    describe('on Linux', () => {
+      const untrustedPath = [
+        'tools',
+        '',
+        '/workspace/project/node_modules/.bin',
+        '/app/feature.agents.data/agent-1/bin',
+        `/tmp/claude-${process.getuid?.() ?? 0}/bin`,
+        '/tmp/claude/bin',
+        '/usr/local/bin',
+        '/usr/bin'
+      ].join(path.delimiter)
+
+      beforeEach(() => {
+        mocks.platform.isLinux = true
+        mocks.getShellEnv.mockResolvedValue({ PATH: untrustedPath, DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/bus' })
+      })
+
+      it('probes and sandboxes the CLI with only PATH entries the session cannot write', async () => {
+        useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
+
+        const settings = await build()
+
+        const trusted = ['/usr/local/bin', '/usr/bin'].join(path.delimiter)
+        expect(mocks.sandboxAvailability.mock.calls[0][1].PATH).toBe(trusted)
+        expect(settings.sandbox).toBeDefined()
+        expect(settings.env?.PATH).toBe(trusted)
+      })
+
+      it('keeps per-call approval and the session PATH when the trusted dependencies are missing', async () => {
+        mocks.sandboxAvailability.mockResolvedValue({ available: false, reason: 'bubblewrap (bwrap) not installed' })
+        useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
+
+        const settings = await build()
+
+        expect(settings.sandbox).toBeUndefined()
+        expect(settings.env?.PATH).toBe(untrustedPath)
+        await expect(preToolUseDecision(settings, { command: 'ls' })).resolves.toBe('ask')
+      })
     })
 
     it('sandboxes Support Bash on macOS and runs local commands without asking (AC1, AC2)', async () => {
@@ -3512,6 +3560,8 @@ describe('buildClaudeCodeSessionSettings', () => {
         autoAllowBashIfSandboxed: true,
         network: { strictAllowlist: true, allowedDomains: [] }
       })
+      // Relative PATH entries must resolve in the probe as they will for the CLI.
+      expect(mocks.sandboxAvailability).toHaveBeenCalledWith(expect.any(String), expect.any(Object), settings.cwd)
       await expect(preToolUseDecision(settings, { command: 'ls -la' })).resolves.toBeUndefined()
     })
 
@@ -3551,8 +3601,8 @@ describe('buildClaudeCodeSessionSettings', () => {
       )
     })
 
-    it('keeps per-call approval and no sandbox for Support outside macOS (AC6)', async () => {
-      mocks.platform.isMac = false
+    it('keeps per-call approval and no sandbox for Support when the CLI reports none', async () => {
+      mocks.sandboxAvailability.mockResolvedValue({ available: false, reason: 'bubblewrap is not installed' })
       useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
 
       const settings = await build()
@@ -3620,7 +3670,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       })
 
       it('adds nothing when the session has no sandbox', async () => {
-        mocks.platform.isMac = false
+        mocks.sandboxAvailability.mockResolvedValue({ available: false, reason: 'bubblewrap is not installed' })
         useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
         const settings = await build()
 

@@ -51,6 +51,9 @@ import type { ClaudeCodeProcessDiagnostics } from '../processExitDiagnostics'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SettingsBuilder from '../settingsBuilder'
 
+// Live tests start the CLI with its sandbox on; Linux CI jobs that install its dependencies set this flag.
+const hostCanSandbox = isMac || process.env.AGENT_SANDBOX_LINUX_TESTS === '1'
+
 vi.mock(
   '@cherrystudio/agent-runtime-claude-code',
   () => import('../../../../../../packages/agent-runtime-claude-code/src')
@@ -399,8 +402,7 @@ it('settles the original Main reply when the CLI background wake is rejected', a
   expect(unexpected).toEqual([])
 }, 30000)
 
-// The live CLI has to start with its sandbox on, which needs a host that can sandbox.
-it.runIf(isMac)('re-checks sandbox settings before each turn on a live connection', async () => {
+it.runIf(hostCanSandbox)('re-checks sandbox settings before each turn on a live connection', async () => {
   const test = await desktop()
   const request = await ports.build()
   ports.build.mockResolvedValue({
@@ -418,7 +420,7 @@ it.runIf(isMac)('re-checks sandbox settings before each turn on a live connectio
   await expect(connection.send(test.input('List the workspace'))).resolves.toBeUndefined()
 })
 
-it.runIf(isMac)(
+it.runIf(hostCanSandbox)(
   're-checks sandbox settings before a steer on a live turn and rejects a refused steer before dispatch',
   async () => {
     const test = await desktop()
