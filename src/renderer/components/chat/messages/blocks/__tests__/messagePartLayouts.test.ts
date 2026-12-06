@@ -36,6 +36,8 @@ function generateImagePart(toolName: string, overrides: Record<string, unknown> 
   }
 }
 
+const generatedImagePart = generateImagePart('generate_image', { output: [{ id: 'file-1', name: 'sunset.png' }] })
+
 function entriesWithSpecialParts(): PartEntry[] {
   return entries([
     { type: 'text', text: 'First update' },
@@ -48,7 +50,7 @@ function entriesWithSpecialParts(): PartEntry[] {
     { type: 'reasoning', text: 'Checking', state: 'done' },
     { type: 'dynamic-tool', toolCallId: 'edit', toolName: 'Edit', state: 'output-available' },
     { type: 'dynamic-tool', toolCallId: 'ask', toolName: 'AskUserQuestion', state: 'output-available' },
-    generateImagePart('generate_image', { output: [{ id: 'file-1', name: 'sunset.png' }] }),
+    generatedImagePart,
     {
       type: 'dynamic-tool',
       toolCallId: 'channel-auth',
@@ -79,6 +81,75 @@ function entriesWithSpecialParts(): PartEntry[] {
 function nonTextIndexes(items: readonly PartEntry[]): number[] {
   return items.filter((entry) => entry.part.type !== 'text').map((entry) => entry.index)
 }
+
+describe('inline result introductions', () => {
+  const options = { keepIntermediateAssistantText: false }
+
+  it('keeps consecutive introductions with the image result between two process groups', () => {
+    const parts = entries([
+      { type: 'reasoning', text: 'Preparing', state: 'done' },
+      { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+      { type: 'text', text: 'I made an image.' },
+      { type: 'step-start' },
+      { type: 'reasoning', text: ' ', state: 'done' },
+      { type: 'text', text: 'Here is the preview:' },
+      { type: 'text', text: '...' },
+      generatedImagePart,
+      { type: 'reasoning', text: 'Checking the result', state: 'done' },
+      { type: 'text', text: 'Done.' }
+    ])
+    parts[2].partId = 'image-intro'
+    const expected: MessagePartLayoutItem[] = [
+      { kind: 'process', key: 0, entries: [parts[0], parts[1]] },
+      { kind: 'part', key: 'image-intro', entry: parts[2] },
+      { kind: 'part', key: 5, entry: parts[5] },
+      { kind: 'part', key: 7, entry: parts[7] },
+      { kind: 'process', key: 8, entries: [parts[8]] },
+      { kind: 'part', key: 9, entry: parts[9] }
+    ]
+
+    expect(projectLiveMessageParts(parts, options)).toEqual(expected)
+    expect(projectCompletedMessageParts(parts, options)).toEqual({ items: expected, reportEntries: [] })
+  })
+
+  it.each([
+    ['reasoning', { type: 'reasoning', text: 'Making another decision', state: 'done' }],
+    [
+      'report_artifacts',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'report',
+        toolName: 'mcp__cherry__report_artifacts',
+        state: 'output-available'
+      }
+    ]
+  ])('keeps prose in process history when %s intervenes before the image', (name, boundary) => {
+    const parts = entries([
+      { type: 'text', text: 'Earlier narration' },
+      boundary,
+      generatedImagePart,
+      { type: 'reasoning', text: 'Checking the result', state: 'done' },
+      { type: 'text', text: 'Done.' }
+    ])
+    const tail: MessagePartLayoutItem[] = [
+      { kind: 'part', key: 2, entry: parts[2] },
+      { kind: 'process', key: 3, entries: [parts[3]] },
+      { kind: 'part', key: 4, entry: parts[4] }
+    ]
+    const hasReport = name === 'report_artifacts'
+    const process = { kind: 'process', key: 0, entries: hasReport ? [parts[0]] : [parts[0], parts[1]] }
+
+    expect(projectLiveMessageParts(parts, options)).toEqual([
+      process,
+      ...(hasReport ? [{ kind: 'part', key: 1, entry: parts[1] }] : []),
+      ...tail
+    ])
+    expect(projectCompletedMessageParts(parts, options)).toEqual({
+      items: [process, ...tail],
+      reportEntries: hasReport ? [parts[1]] : []
+    })
+  })
+})
 
 describe('projectLiveMessageParts', () => {
   it('keeps special parts on their existing side of live process boundaries when enabled', () => {
