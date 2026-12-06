@@ -25,7 +25,7 @@ Changing the global routing preference would affect existing Assistants and woul
 - AC1 — Users can select Auto or turn search off from the Assistant composer. Existing saved settings retain their prior behavior until users select Auto, and the selection survives reopening the conversation. (verification: renderer)
 - AC2 — The final serialized request for eligible native Auto exposes optional native search without forced-search parameters or client search and fetch from the composer. A request with search off exposes none of those web tools. An explicit override that would force a search is reported as an Auto conflict. (verification: unit)
 - AC3 — An Auto request without eligible optional native search can expose the configured client search as an optional tool when supported, including when native eligibility is lost in final compatibility checks. When neither route is available, the composer shows the existing configuration or unavailable state. (verification: renderer and unit)
-- AC4 — On a verified native endpoint, a plain question completes without a client search or fetch and a question that asks for current information can return a native search result. (verification: Electron with live provider)
+- AC4 — On a verified native endpoint with native search available for both requests, a plain question completes without native search or client search or fetch, and a question that asks for current information returns a native search result. A live provider trace or reliable provider metadata confirms whether native search ran for each request. (verification: Electron with live provider)
 
 ## Risks
 
