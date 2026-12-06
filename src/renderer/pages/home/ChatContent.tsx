@@ -220,12 +220,23 @@ const ChatContentInner: FC<InnerProps> = ({
     onBranchLiveStateChange
   })
   const locateRuntimeMessage = runtime.locateMessage
+  const composerModelIdsRef = useRef<UniqueModelId[]>([])
   const handleConversationControlsChange = useCallback<ChatConversationControlsChangeHandler>(
     (snapshot) => {
       setSupportsImageInput(snapshot?.supportsImageInput ?? false)
+      composerModelIdsRef.current = snapshot?.submittedMentionedModels.map((model) => model.id) ?? []
       onConversationControlsChange?.(snapshot)
     },
     [onConversationControlsChange]
+  )
+  // An inline UI Button sends with the models the top bar has selected, like a typed message.
+  const sendRuntimeMessage = runtime.sendMessage
+  const sendListMessage = useCallback<NonNullable<MessageListActions['sendMessage']>>(
+    (text) => {
+      const mentionedModels = composerModelIdsRef.current
+      return sendRuntimeMessage(text, mentionedModels.length > 0 ? { mentionedModels } : undefined)
+    },
+    [sendRuntimeMessage]
   )
   const addGeneratedImageToComposer = useCallback<NonNullable<MessageListActions['addGeneratedImageToComposer']>>(
     (image) =>
@@ -373,7 +384,7 @@ const ChatContentInner: FC<InnerProps> = ({
     selectAllPagination,
     openCitationsPanel: onOpenCitationsPanel,
     addGeneratedImageToComposer: supportsImageInput ? addGeneratedImageToComposer : undefined,
-    sendMessage: runtime.sendMessage,
+    sendMessage: sendListMessage,
     onStartBranchDraft: reserveBranch,
     messageHead: pagesBelongToTopic ? contextWindowSlots.messageHead : undefined,
     afterMessages: pagesBelongToTopic ? contextWindowSlots.afterMessages : undefined
