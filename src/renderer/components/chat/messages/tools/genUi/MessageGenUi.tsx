@@ -6,6 +6,7 @@ import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 
+import { useMessagePartsScopeId } from '../../blocks/MessagePartsContext'
 import { useOptionalMessageListActions, useOptionalMessageListGenerating } from '../../MessageListProvider'
 import { readGenUiInput } from './genUiToolParts'
 
@@ -35,9 +36,14 @@ export function MessageGenUi({ toolResponse }: Props) {
     [sendMessage]
   )
 
-  const draftKey = `chat.gen_ui.draft.${toolResponse.id}` as const
-  const [initialValues] = useState(() => cacheService.get(draftKey) ?? undefined)
-  const saveDraft = useCallback((values: Record<string, unknown>) => cacheService.set(draftKey, values), [draftKey])
+  // Some providers number tool calls per reply (call_0), so the message id keeps drafts apart.
+  const messageId = useMessagePartsScopeId()
+  const draftKey = messageId ? (`chat.gen_ui.draft.${messageId}.${toolResponse.id}` as const) : undefined
+  const [initialValues] = useState(() => (draftKey ? (cacheService.get(draftKey) ?? undefined) : undefined))
+  const saveDraft = useCallback(
+    (values: Record<string, unknown>) => draftKey && cacheService.set(draftKey, values),
+    [draftKey]
+  )
 
   return (
     <GenUiRenderer

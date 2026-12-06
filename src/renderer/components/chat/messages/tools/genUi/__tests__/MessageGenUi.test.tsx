@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 
+import { MessagePartsScopeProvider } from '../../../blocks/MessagePartsContext'
 import MessageTools from '../../MessageTools'
 
 const list = vi.hoisted(() => ({
@@ -36,6 +37,12 @@ const genUiCall = (overrides: Partial<NormalToolResponse> = {}): NormalToolRespo
   status: 'done',
   ...overrides
 })
+
+const inMessage = (toolResponse: NormalToolResponse, messageId = 'message-1') => (
+  <MessagePartsScopeProvider messageId={messageId} parts={[]}>
+    <MessageTools toolResponse={toolResponse} />
+  </MessagePartsScopeProvider>
+)
 
 beforeEach(async () => {
   await i18n.changeLanguage('en-US')
@@ -71,12 +78,24 @@ describe('render_ui in a message', () => {
   it('restores an unsent draft when the message mounts again', async () => {
     const user = userEvent.setup()
     const call = genUiCall()
-    const first = render(<MessageTools toolResponse={call} />)
+    const first = render(inMessage(call))
     await user.type(screen.getByRole('textbox', { name: 'City' }), 'Oslo')
     first.unmount()
 
-    render(<MessageTools toolResponse={call} />)
+    render(inMessage(call))
     expect(screen.getByRole('textbox', { name: 'City' })).toHaveValue('Oslo')
+  })
+
+  // Catches a draft leaking into another reply whose provider numbered its tool call the same way.
+  it('keeps drafts apart when two messages reuse a tool call id', async () => {
+    const user = userEvent.setup()
+    const call = genUiCall({ id: 'call_0', toolCallId: 'call_0' })
+    const first = render(inMessage(call, 'message-a'))
+    await user.type(screen.getByRole('textbox', { name: 'City' }), 'Oslo')
+    first.unmount()
+
+    render(inMessage(call, 'message-b'))
+    expect(screen.getByRole('textbox', { name: 'City' })).toHaveValue('')
   })
 
   it('names a failed Assistant call without an empty server prefix', () => {
