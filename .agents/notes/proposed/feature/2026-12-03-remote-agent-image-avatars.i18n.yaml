@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-03-remote-agent-image-avatars.md
-2026-12-03-remote-agent-image-avatars.md: 68e536a7e6974686b7778e596470ccbfb2003175
-2026-12-03-remote-agent-image-avatars.zh.md: 4251950c0beb82e07dd1d393c067e35cdc734f98
+2026-12-03-remote-agent-image-avatars.md: 195014a663ce4f5138f04d9540679c6257805f7d
+2026-12-03-remote-agent-image-avatars.zh.md: bf24193cbeeef91e903449946512f329a27e7230
