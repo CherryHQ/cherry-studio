@@ -462,12 +462,12 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
       return
     }
 
-    const scrollElement = scrollContainerRef.current ?? messageListRef.current?.getScrollElement()
-    if (!scrollElement) return
+    const list = messageListRef.current
+    const scrollElement = scrollContainerRef.current ?? list?.getScrollElement()
+    if (!list || !scrollElement) return
 
     const containerRect = scrollElement.getBoundingClientRect()
-    const scrollRange = scrollElement.scrollHeight - scrollElement.clientHeight
-    const atBottom = scrollElement.scrollTop >= scrollRange - 2
+    const atBottom = list.getDistanceToBottom() <= 2
     // The reading line sits near the viewport top (so a turn jumped to via its
     // tick immediately reads as current); at the very bottom it clamps to the
     // bottom edge so the last turn wins regardless of its height.

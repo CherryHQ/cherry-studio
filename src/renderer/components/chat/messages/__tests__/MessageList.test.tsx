@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import type { HTMLAttributes, ReactNode, Ref } from 'react'
@@ -26,6 +26,7 @@ const messageVirtualListMocks = vi.hoisted(() => ({
   deferScrollContainerReady: false,
   renderItemLimit: undefined as number | undefined,
   renderVersion: 0,
+  bottomInset: 0,
   readyCallbacks: [] as ((element: HTMLDivElement) => void)[],
   scrollElement: null as HTMLDivElement | null
 }))
@@ -158,7 +159,9 @@ vi.mock('../layout/MessageListLoading', () => ({
 
 vi.mock('../list/MessageAnchorLine', () => ({
   __esModule: true,
-  default: () => null
+  default: ({ activeMessageId }: { activeMessageId: string | null }) => (
+    <output data-testid="active-anchor">{activeMessageId}</output>
+  )
 }))
 
 vi.mock('../list/MessageGroup', async () => {
@@ -309,7 +312,14 @@ vi.mock('../list/MessageVirtualList', async () => {
           scrollToRange,
           getNavigationBaseKey: () => null,
           isFollowing: () => false,
-          getScrollElement: () => messageVirtualListMocks.scrollElement
+          getScrollElement: () =>
+            messageVirtualListMocks.scrollElement ??
+            (messageVirtualListMocks.deferScrollContainerReady ? null : renderedScrollElementRef.current),
+          getDistanceToBottom: () => {
+            const element = messageVirtualListMocks.scrollElement ?? renderedScrollElementRef.current
+            if (!element) return Infinity
+            return element.scrollHeight - element.clientHeight - messageVirtualListMocks.bottomInset - element.scrollTop
+          }
         }),
         []
       )
@@ -436,6 +446,7 @@ describe('MessageList', () => {
     messageVirtualListMocks.deferScrollContainerReady = false
     messageVirtualListMocks.renderItemLimit = undefined
     messageVirtualListMocks.renderVersion = 0
+    messageVirtualListMocks.bottomInset = 0
     messageVirtualListMocks.readyCallbacks = []
     messageVirtualListMocks.scrollElement = document.createElement('div')
     messageGroupRenderCounts.clear()
@@ -463,6 +474,38 @@ describe('MessageList', () => {
 
     expect(screen.queryByRole('button', { name: /Previous Message|chat.navigation.prev/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Next Message|chat.navigation.next/ })).not.toBeInTheDocument()
+  })
+
+  it('highlights the last turn at the content bottom even with a temporary spacer', async () => {
+    messageVirtualListMocks.scrollElement = null
+    messageVirtualListMocks.bottomInset = 200
+    const messages = [createMessage('first-turn', 'user'), createMessage('last-turn', 'user')]
+    render(
+      <MessageListProvider value={createValue(messages, { messageNavigation: 'anchor' })}>
+        <MessageList />
+      </MessageListProvider>
+    )
+
+    const viewport = screen.getByTestId('virtual-list')
+    Object.defineProperties(viewport, {
+      scrollHeight: { value: 1500 },
+      clientHeight: { value: 500 }
+    })
+    viewport.scrollTop = 800
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 700, 500))
+    vi.spyOn(screen.getByTestId('message-node-first-turn'), 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, -100, 700, 400)
+    )
+    vi.spyOn(screen.getByTestId('message-node-last-turn'), 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 300, 700, 200)
+    )
+    fireEvent.scroll(viewport)
+
+    await waitFor(() => expect(screen.getByTestId('active-anchor')).toHaveTextContent('last-turn'))
+
+    viewport.scrollTop = 700
+    fireEvent.scroll(viewport)
+    await waitFor(() => expect(screen.getByTestId('active-anchor')).toHaveTextContent('first-turn'))
   })
 
   it('keeps artifact popup and approval state when the source virtual row unmounts', async () => {
