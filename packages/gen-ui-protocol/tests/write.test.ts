@@ -78,6 +78,43 @@ describe('structural checks', () => {
     ).toEqual(['Button "go" message references missing field {car}.'])
   })
 
+  // The renderer draws only a pie's first series and pairs values with categories by index.
+  it('reports Chart series that do not match the categories', () => {
+    expect(
+      issues([
+        { id: 'root', type: 'Stack', props: {}, children: ['trend', 'share'] },
+        {
+          id: 'trend',
+          type: 'Chart',
+          props: {
+            type: 'line',
+            categories: ['Jan', 'Feb', 'Mar'],
+            series: [
+              { name: 'Weight', values: [78, 77.2] },
+              { name: 'Goal', values: [78, 77, 76] }
+            ]
+          }
+        },
+        {
+          id: 'share',
+          type: 'Chart',
+          props: {
+            type: 'pie',
+            categories: ['Rent', 'Food'],
+            series: [
+              { name: 'May', values: [5200, 2300] },
+              { name: 'June', values: [5200, 2100, 600] }
+            ]
+          }
+        }
+      ])
+    ).toEqual([
+      'Chart "trend" series "Weight" has 2 values for 3 categories; give one value per category.',
+      'Chart "share" is a pie, which takes a single series; it has 2.',
+      'Chart "share" series "June" has 3 values for 2 categories; give one value per category.'
+    ])
+  })
+
   it('reports an element listed twice and a cycle once', () => {
     expect(
       issues([

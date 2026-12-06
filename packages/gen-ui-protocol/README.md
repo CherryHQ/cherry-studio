@@ -16,7 +16,8 @@ enter through the package exports.
   defaults out, so a stored input is exactly what the model sent.
 - `findGenUiIssues` reports what the schema cannot express: duplicate element IDs or field names,
   missing children, an element listed as a child twice or nested inside itself, misplaced Tabs and
-  Tab elements, and Button placeholders that name no field.
+  Tab elements, Button placeholders that name no field, Chart series without exactly one value per
+  category, and pie Charts with more than one series.
 - `buildGenUiView` reads a stored or still-streaming input leniently and returns the render tree.
 - `composeGenUiMessage`, `formatGenUiFieldValue` and `isGenUiField` implement Button messages.
 - `genUiMetricTone` picks the color of a Metric's change: its own tone, otherwise green for up and red

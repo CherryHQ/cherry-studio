@@ -47,6 +47,19 @@ export function findGenUiIssues({ elements }: GenUiInput): string[] {
         if (!fields.has(name)) issues.push(`Button "${element.id}" message references missing field {${name}}.`)
       }
     }
+    if (element.type === 'Chart') {
+      const { type, categories, series } = element.props
+      if (type === 'pie' && series.length > 1) {
+        issues.push(`Chart "${element.id}" is a pie, which takes a single series; it has ${series.length}.`)
+      }
+      for (const { name, values } of series) {
+        if (values.length !== categories.length) {
+          issues.push(
+            `Chart "${element.id}" series "${name}" has ${values.length} values for ${categories.length} categories; give one value per category.`
+          )
+        }
+      }
+    }
     const ancestors = new Set<string>()
     let id = parents.get(element.id)
     while (id !== undefined && id !== element.id && !ancestors.has(id)) {
