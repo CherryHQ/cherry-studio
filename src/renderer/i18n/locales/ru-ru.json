@@ -1916,7 +1916,7 @@
   "error.diagnosis.auth": "API-ключ недействителен, проверьте и перенастройте",
   "error.diagnosis.auto_tool_choice_unsupported": "Провайдер отклонил вызовы инструментов. Попросите администратора сервера включить --enable-auto-tool-choice и настроить --tool-call-parser или отключите «Инструкция» для этой модели в настройках провайдера.",
   "error.diagnosis.bad_request": "Ошибка запроса к провайдеру (HTTP 400)",
-"error.diagnosis.busy": "[to be translated]:This conversation is still busy with the previous turn. Wait for it to finish or stop it, then try again",
+"error.diagnosis.busy": "Этот разговор всё ещё занят предыдущим ходом. Дождитесь его завершения или остановите его, затем повторите попытку",
 "error.diagnosis.chat_completions_disabled": "Этот провайдер отключил Chat Completions. Переключите эту модель на OpenAI Responses API в настройках провайдера и повторите попытку.",
   "error.diagnosis.codex_model_unsupported": "Codex не может использовать эту модель с текущей учётной записью или версией CLI. Выберите другую модель или обновите CLI в разделе сервисов агентов и повторите попытку.",
   "error.diagnosis.content": "Содержимое заблокировано системой безопасности, измените и повторите",
