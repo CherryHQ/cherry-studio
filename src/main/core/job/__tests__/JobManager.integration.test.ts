@@ -950,6 +950,23 @@ describe('JobManager integration', () => {
     })
   })
 
+  it('lets a short job finish with a 25-day execution timeout', async () => {
+    const type = 'task.long-timeout'
+    const { scheduler, jobManager } = await bootstrapManager({
+      handlers: [[type, makeSlowHandler('retry') as JobHandler]]
+    })
+    try {
+      const job = jobManager.enqueue(type as never, { message: 'done' } as never, {
+        timeoutMs: 25 * 24 * 60 * 60_000,
+        maxAttempts: 1
+      })
+      expect(await job.finished).toMatchObject({ status: 'completed', output: { echoed: 'echo: done' } })
+    } finally {
+      await drainAllQueues(jobManager)
+      await teardownManager(scheduler, jobManager)
+    }
+  })
+
   describe('graceful shutdown', () => {
     it('aborts in-flight retry handlers and resets them to pending without burning retry budget', async () => {
       const { scheduler, jobManager } = await bootstrapManager({
