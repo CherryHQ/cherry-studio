@@ -84,6 +84,7 @@ const sessionContexts = (sessionId: string) =>
   dbh.db.select().from(agentSessionContextTable).where(eq(agentSessionContextTable.sessionId, sessionId)).all()
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => {
+  vi.unstubAllEnvs()
   for (const close of cleanups.splice(0).reverse()) await close()
   MockApplicationUtils.resetServices()
   vi.clearAllMocks()
@@ -1737,6 +1738,7 @@ it.each([
       })
       .run()
     const session = agentSessionService.getById(test.sessionId)
+    vi.stubEnv('DBUS_SESSION_BUS_ADDRESS', 'unix:path=/flatpak/session-bus')
     const settings = await buildClaudeCodeSessionSettings({ ...session, agentId }, {} as never)
     const built = await ports.build()
     const canUseTool = vi.fn(settings.canUseTool)
