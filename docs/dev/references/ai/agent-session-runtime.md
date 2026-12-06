@@ -1629,3 +1629,9 @@ Cross-Session delivery acceptance tests additionally pin these crash and securit
 - concurrent dispatch attempts for one durable message atomically persist one placeholder plus one
   CAS owner before producing one send;
 - list, search, send, and deliveries queries enforce the same visibility rules.
+
+### Pi root run limits
+
+Pi-durable root runs admit at most 20 approved top-level tool calls and issue at most 20 model requests. Denied calls do not consume tool admissions; nested calls do not consume that budget. Calls after the cap are refused before approval prompts, and already admitted calls may settle normally. Child runs retain the behavior meter's existing request policy.
+
+A model request includes an in-run compaction request. Because a durable run is scoped to one root input, per-run budgets reset exactly when the legacy behavior run's did: a queued follow-up after a final answer opens a new run with a fresh budget, while mid-turn steering keeps the budget of the run it joins. Admissions and the exhaustion refusal persist in the conversation's request-meter doc, so they survive restarts. A refused call marks its run exhausted; the run's next model request replays the refusal and ends the run after every admitted call has settled, and queued steers follow the runtime's existing withdrawal behavior on failed runs, rather than being silently re-queued. Public input settlement reports `failed` with error code `run-limit` and an actionable retry/reduce-scope message.
