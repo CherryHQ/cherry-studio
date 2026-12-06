@@ -373,6 +373,7 @@ const ChatContentInner: FC<InnerProps> = ({
     selectAllPagination,
     openCitationsPanel: onOpenCitationsPanel,
     addGeneratedImageToComposer: supportsImageInput ? addGeneratedImageToComposer : undefined,
+    sendMessage: runtime.sendMessage,
     onStartBranchDraft: reserveBranch,
     messageHead: pagesBelongToTopic ? contextWindowSlots.messageHead : undefined,
     afterMessages: pagesBelongToTopic ? contextWindowSlots.afterMessages : undefined

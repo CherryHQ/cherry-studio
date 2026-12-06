@@ -15,6 +15,7 @@ import path from 'node:path'
 import type { CanUseTool, Options, PermissionResult, SdkPluginConfig } from '@anthropic-ai/claude-agent-sdk'
 
 import { application } from '@application'
+import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
@@ -46,6 +47,7 @@ import {
 import { isAutomationSkillAvailable } from '@main/ai/skills/automationSkills'
 import { skillService } from '@main/ai/skills/SkillService'
 import {
+  CHERRY_MCP_SERVER,
   findBuiltinToolPolicy,
   listBuiltinToolPolicies,
   resolveDelegationApproval,
@@ -876,7 +878,8 @@ export async function buildSystemPrompt(
     disallowedTools,
     effectiveLanguage,
     promptModelName,
-    channelLinked
+    channelLinked,
+    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
   })
 
   // Rebuilding and resuming must apply changed Cherry instructions without waiting for compaction.
@@ -899,6 +902,7 @@ export function buildClaudeAgentPrompt({
   effectiveLanguage,
   promptModelName,
   channelLinked = false,
+  genUiEnabled = false,
   instructionsSlot
 }: {
   agent: Pick<
@@ -912,9 +916,12 @@ export function buildClaudeAgentPrompt({
   effectiveLanguage?: string | null
   promptModelName?: string | null
   channelLinked?: boolean
+  /** The `chat.gen_ui.enabled` switch. */
+  genUiEnabled?: boolean
   instructionsSlot?: string
 }) {
-  const { allowsTool } = resolveAgentMcpToolExposure(agent, { channelLinked })
+  const { allowsTool } = resolveAgentMcpToolExposure(agent, { channelLinked, genUiEnabled })
+  const genUiName = toMcpRuntimeName({ serverName: CHERRY_MCP_SERVER.CHERRY_TOOLS, toolName: GEN_UI_TOOL_NAME })
   const customBaseContext = [
     '## Current Workspace',
     `Current working directory: ${JSON.stringify(cwd)}`,
@@ -928,6 +935,10 @@ export function buildClaudeAgentPrompt({
       const name = toMcpRuntimeName({ serverName: server, toolName: tool })
       return allowsTool(server, tool) && !isToolDisallowed(name, disallowedTools) ? `\`${name}\`` : undefined
     },
+    genUiTool:
+      allowsTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, GEN_UI_TOOL_NAME) && !isToolDisallowed(genUiName, disallowedTools)
+        ? `\`${genUiName}\``
+        : undefined,
     includeKnowledgeCitations: resolveAgentCapabilities(agent).allKnowledgeBases || knowledgeBaseIds.length > 0,
     customBaseContext,
     nativeBaseEnabled: agent.configuration?.claude_code_native_prompt_enabled !== false,

@@ -30,6 +30,7 @@ import { createDashScopeProvider } from '../../../../provider/custom/dashscope/d
 const CONVERSATION = { id: 'conversation-1', topicId: 'topic-1' }
 import { createAutomationReplToolEntries } from '../../../../tools/adapters/aiSdk/builtin/AutomationReplTools'
 import { createFsReadToolEntry } from '../../../../tools/adapters/aiSdk/builtin/FsReadTool'
+import { createGenUiToolEntry } from '../../../../tools/adapters/aiSdk/builtin/GenUiTool'
 import type { RequestContext } from '../../../../tools/adapters/aiSdk/context'
 import { registry } from '../../../../tools/adapters/aiSdk/registry'
 import type { ToolEntry } from '../../../../tools/adapters/aiSdk/types'
@@ -3048,6 +3049,55 @@ describe('resolveTools fs_read gating', () => {
       false
     )
     expect(tools?.[FS_READ_TOOL_NAME]).toBeDefined()
+  })
+})
+
+describe('assistant render_ui selection', () => {
+  const offered = async (request: Parameters<typeof resolveTools>[0], assistant = makeAssistant()) => {
+    const { tools, deferredEntries } = await resolveTools(request, assistant, makeModel(), false, [])
+    return {
+      inline: Object.keys(tools ?? {}),
+      deferred: deferredEntries.map((entry) => entry.name)
+    }
+  }
+
+  beforeEach(() => {
+    registry.register(createGenUiToolEntry())
+    preferenceGetMock.mockImplementation((key) => key === 'chat.gen_ui.enabled')
+  })
+  afterEach(() => {
+    registry.deregister('render_ui')
+    registry.deregister(FS_READ_TOOL_NAME)
+  })
+
+  // Catches the switch being ignored, or the tool hidden behind tool_search where models never call it unasked.
+  it('offers render_ui inline in conversations while the switch is on', async () => {
+    expect(await offered({ conversation: CONVERSATION })).toEqual({ inline: ['render_ui'], deferred: [] })
+
+    preferenceGetMock.mockReturnValue(false)
+    expect((await offered({ conversation: CONVERSATION })).inline).not.toContain('render_ui')
+  })
+
+  it('withholds render_ui from requests outside a conversation', async () => {
+    expect((await offered({ conversation: { id: 'temporary' } })).inline).not.toContain('render_ui')
+    expect((await offered({ conversation: CONVERSATION }, null as never)).inline).not.toContain('render_ui')
+  })
+
+  // Catches render_ui keeping a lone fs_read alive: its short note is never offloaded, so fs_read has nothing to read.
+  it('still drops an fs_read whose only companion is render_ui', async () => {
+    registry.register(createFsReadToolEntry())
+    const { tools } = await resolveTools(
+      { conversation: CONVERSATION },
+      makeAssistant(),
+      makeModel(),
+      false,
+      [],
+      undefined,
+      undefined,
+      false,
+      true
+    )
+    expect(Object.keys(tools ?? {})).toEqual(['render_ui'])
   })
 })
 

@@ -28,6 +28,8 @@ interface DurablePromptOptions {
   /** Effective turn model display name for `{{model_name}}`; defaults to `agent.modelName`. */
   modelName?: string | null
   channelLinked: boolean
+  /** The `chat.gen_ui.enabled` switch. */
+  genUiEnabled?: boolean
   /** Normalized disabled tool IDs. */
   disabledTools: ReadonlySet<string>
   knowledgeBaseScope: readonly string[]
@@ -49,6 +51,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     modelName: options.modelName,
     instructionsSlot: options.instructionsSlot,
     channelLinked: options.channelLinked,
+    genUiEnabled: options.genUiEnabled,
     toolSearchLoadsMcp: true,
     disabledTools: options.disabledTools,
     knowledgeBaseScope: options.knowledgeBaseScope

@@ -123,6 +123,47 @@ function textOf(result: Result): string {
   return part.type === 'text' ? (part.text ?? '') : ''
 }
 
+describe('cherry-tools render_ui', () => {
+  const connect = async (genUiEnabled: boolean) => {
+    const client = await connectMcpTestClient(() =>
+      createCherryToolsServer({ ...agentContext, genUiEnabled, getKnowledgeAccess: restrictedTo(KB_SCOPE) })
+    )
+    clients.push(client)
+    return client
+  }
+
+  afterEach(async () => {
+    await Promise.all(clients.splice(0).map((client) => client.close()))
+  })
+
+  // Catches the session flag being ignored, which would hand render_ui to channel-linked sessions.
+  it('registers render_ui, marked always-load, only when the session enables it', async () => {
+    const tool = (await (await connect(true)).listTools()).tools.find((entry) => entry.name === 'render_ui')
+    expect(tool?._meta).toEqual({ 'anthropic/alwaysLoad': true })
+    expect((await (await connect(false)).listTools()).tools.map((entry) => entry.name)).not.toContain('render_ui')
+  })
+
+  // Catches a broken structure reported as rendered, which leaves the model unaware that the UI is missing.
+  it('returns the structural issues as a tool error', async () => {
+    const client = await connect(true)
+    const elements = [
+      { id: 'a', type: 'Stack', props: {}, children: ['missing'] },
+      { id: 'a', type: 'Text', props: { text: 'x' } }
+    ]
+    const failed = (await client.callTool({ name: 'render_ui', arguments: { elements } })) as Result
+    expect(failed.isError).toBe(true)
+    expect(textOf(failed)).toContain('Duplicate element ID "a".')
+    expect(textOf(failed)).toContain('lists missing child "missing"')
+
+    const rendered = (await client.callTool({
+      name: 'render_ui',
+      arguments: { elements: [{ id: 't', type: 'Text', props: { text: 'Hi' } }] }
+    })) as Result
+    expect(rendered.isError).toBeFalsy()
+    expect(textOf(rendered)).toContain('The UI is now visible to the user.')
+  })
+})
+
 describe('cherry-tools builtin tools', () => {
   beforeEach(() => {
     searchKeywords.mockReset()
