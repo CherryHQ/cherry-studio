@@ -1,10 +1,19 @@
 # Remote access
 
-Direct remote access over the API Gateway's existing HTTP listener, using reachable LAN,
-company or VPN addresses. The lifecycle
-service owns encrypted WebSocket connections, pairing invitations and delivery.
+Remote access uses the API Gateway's direct listener or an outbound Relay connection.
+`RemoteAccessService` owns both ingress lifetimes, one Noise identity, pairing and delivery.
+Turning off LAN closes only direct streams; disabling Relay or changing its origin cancels
+its listener, pending attaches and active Relay streams. A lost listener alone preserves
+already admitted data streams.
 Agent and configuration capabilities share identity and transport, and are approved
 together during pairing. Each capability has an independent authorization grant.
+
+Official Relay requires a Cherry Cloud access grant for each socket upgrade.
+`OfficialRelayAccessService` binds grant issuance and caching to the current Cloud
+session and registers the official route with `RemoteAccessService`. The listener
+and each attach use that route through the same Relay adapter as self-hosted
+connections. Self-hosted Relay uses its configured origin and requires no Cloud
+session. Grant expiry alone leaves admitted sockets running.
 
 For chunk sources, the remote stream listener coalesces adjacent deltas for the same message and part for
 up to 50 ms or 2048 UTF-16 units. Part changes and structural/terminal events flush pending
@@ -29,13 +38,16 @@ listener flushes pending text while the session still exists.
 | File | Owns |
 |---|---|
 | `RemoteAccessService.ts` | Accepts sockets from the gateway's `/v1/remote/connect` ws route, identity, sweep, connection registry |
+| `relayConnection.ts` / `relayHostKey.ts` | Outbound listen/offer/attach, bounded reconnect and a host key derived per canonical origin |
 | `RemoteAdvertisement.ts` | Publishes the actual Gateway port and public identity while LAN access is enabled; refreshes interface changes and withdraws on shutdown |
 | `RemoteConnection.ts` | Per-connection RPC: hello/authenticate/refresh/ping, pairing, configuration export |
 | `RemotePairing.ts` / `RemoteTokens.ts` / `deviceIdentity.ts` | Invitation + claim state, access tokens, Ed25519 identity file |
 | `agentHandlers.ts` | Every `agent.*` method, including durable command receipts |
 | `agentPagination.ts` | Page byte budget: projected DTO sizing, offset prefixes and keyset query retries |
 | `agentQueries.ts` | Persisted sessions/messages/parts/interactions projected onto wire DTOs |
+| `agentTaskQueries.ts` | Task and run owner queries projected onto stable Task DTOs, bounded pages and prompt reads |
 | `agentJournal.ts` | Shared per-session journal: stream listener → protocol events, checkpoints, epoch |
+| `interactionProjection.ts` | Declarative forms and runtime decisions for pending tool approvals and questions |
 | `agentSubscriptions.ts` | Connection-private subscriptions: prepare, activate, ack credit, reset |
 
 Historical message lists support the advertised `partsMode: 'paged'` extension:
@@ -63,7 +75,27 @@ stored unencrypted with mode `0600`. An existing identity is never regenerated: 
 key store disappears is an error, since replacing it would unpair every device.
 
 SQLite writes stay in their owning data services. Agent execution stays in the
-existing stream manager and runtime. No relay service is provided here.
+existing stream manager and runtime. The Relay runtime remains a separate service with no account database dependency.
+Relay settings default off. Main derives the registration host key with HKDF-SHA256 from
+the existing desktop identity and the canonical Relay origin. Invitations include the
+public Relay origin and targetId in QR v4. The App pins the Noise identity and obtains
+grants through desktop approval.
+
+Task reads use `AgentTaskService` for visibility, status, execution facts and saved
+result ownership. The adapter owns only wire projection, cursors and content references;
+it persists no task state and starts no runtime. The complete Task handler map is
+derived from protocol method keys and registered through the existing per-call Agent
+authorization check. See [Task queries](../../../../packages/remote-protocol/README.md#task-queries).
+
+Session discovery explicitly requests `all-conversations`, including task results
+for existing mobile clients. Desktop DataApi uses `ordinary`. Both scopes preserve
+pin ordering and exclude background sessions; explicit IDs and trash queries retain
+their existing behavior.
+
+The optional remote session-list `taskId` filter goes through
+`AgentTaskService.listTaskSessions`, which checks task visibility and Agent ownership,
+then delegates relation filtering and both pagination sections to `AgentSessionService`.
+It reads `session.taskId` directly, so Job retention cannot hide surviving conversations.
 
 Discovery publishes only the eligible interface addresses passed to Bonjour, excluding scoped and link-local IPv6.
 The pinned Bonjour patch adds an optional address allowlist to record generation; the same list is used for publication and withdrawal.
@@ -80,10 +112,17 @@ model failures. Terminal events retain the failure and message identity even whe
 and live-message removal arrive in the same batch; clients can display the result before loading
 history. Provider rejection never revokes the device grant or rewrites an applied command receipt.
 
-Question interactions are declared in live events, checkpoints and persisted views. Their form
-stays in the input resource. `agent.interactions.respond` validates the revision/execution/digest
-and complete answer keys, then forwards original input plus answers (or denial reason) to the
-existing Agent runtime. It never accepts caller-supplied replacement tool input.
+Pending interaction summaries appear in live events, checkpoints and persisted views.
+`agent.interactions.get` exposes the declarative form inline or as revision-bound JSON content
+alongside the legacy input, while `agent.interactions.list` returns compact entries with
+`hasForm` and `inputDigest` to stay within page byte budgets. The journal captures the registered
+runtime request when it publishes the summary. Persisted cards use their saved message part.
+Both paths hash the original input and any pending configuration preview with the same function.
+
+`agent.interactions.respond` checks the revision, execution and digest, then maps a form action
+and its values to the runtime's approval decision. The runtime retains permission enforcement
+and approval settlement. Legacy responses still work, including denial feedback and native
+replies synthesized from flat answers. See the [protocol contract](../../../../packages/remote-protocol/README.md#declarative-interaction-forms).
 
 Workspace catalogs advertise system creation. `agent.sessions.create` resolves explicit system or
 registered selections through `AgentSessionService`; the phone cannot supply a directory. Responses

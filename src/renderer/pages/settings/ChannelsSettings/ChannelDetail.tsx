@@ -12,9 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
   EmptyState,
-  Input,
   Label,
-  ScrollArea,
   Select,
   SelectContent,
   SelectItem,
@@ -25,25 +23,22 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { ChannelConfigDialog } from '@renderer/components/channel/ChannelConfigDialog'
+import type { AvailableChannel, ChannelData, ChannelUpdates } from '@renderer/components/channel/channelTypes'
 import CopyButton from '@renderer/components/CopyButton'
-import { WorkspaceSelector } from '@renderer/components/resourceCatalog/selectors'
-import {
-  SettingDivider,
-  SettingGroup,
-  SettingsContentBody,
-  SettingTitle
-} from '@renderer/components/SettingsPrimitives'
+import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
+import { SettingGroup, SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useSharedCacheSelector } from '@renderer/data/hooks/useCache'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
+import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
+import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import type { AgentPermissionMode, AgentType } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { ChannelStatus } from '@shared/data/types/channel'
-
-import { getFormForType } from './ChannelForms'
-import type { AvailableChannel, ChannelData, ChannelUpdates } from './channelTypes'
 
 const logger = loggerService.withContext('ChannelDetail')
 
@@ -101,6 +96,19 @@ function getChannelSummary(channel: ChannelData): string {
   return parts.join(' \u00b7 ')
 }
 
+const MAX_LOG_ENTRIES = 200
+
+function mergeLogs(history: LogEntry[], live: LogEntry[]): LogEntry[] {
+  const seen = new Set<string>()
+  const merged = [...history, ...live].filter((entry) => {
+    const key = `${entry.timestamp}:${entry.level}:${entry.message}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return merged.slice(-MAX_LOG_ENTRIES)
+}
+
 function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString()
 }
@@ -132,19 +140,24 @@ const ChannelLogModal: FC<{
       return
     }
 
-    // Load existing logs
+    let disposed = false
     ipcApi
       .request('channel.get_logs', channelId)
-      .then(setLogs)
+      .then((history) => {
+        if (!disposed) setLogs((current) => mergeLogs(history, current))
+      })
       .catch((err) => {
         logger.warn('Failed to load channel logs', { channelId, err })
       })
+    return () => {
+      disposed = true
+    }
   }, [open, channelId])
 
   // Subscribe to real-time logs
   useIpcOn('channel.log', (entry) => {
     if (entry.channelId === channelId) {
-      setLogs((prev) => [...prev.slice(-199), entry])
+      setLogs((prev) => [...prev.slice(-(MAX_LOG_ENTRIES - 1)), entry])
     }
   })
 
@@ -168,10 +181,10 @@ const ChannelLogModal: FC<{
         </DialogHeader>
         <div className="max-h-100 overflow-y-auto rounded-md bg-background-subtle p-2 font-mono text-[11px] leading-[1.6]">
           {logs.length === 0 && (
-            <div className="py-8 text-center text-muted-foreground text-xs">{t('agent.channels.noLogs')}</div>
+            <div className="py-8 text-center text-xs text-muted-foreground">{t('agent.channels.noLogs')}</div>
           )}
           {logs.map((entry, i) => (
-            <div key={i} className="flex gap-2 whitespace-pre-wrap py-px">
+            <div key={i} className="flex gap-2 py-px whitespace-pre-wrap">
               <span className="shrink-0 text-muted-foreground">{formatTime(entry.timestamp)}</span>
               <span style={{ color: LOG_LEVEL_COLORS[entry.level] ?? 'var(--foreground-tertiary)' }}>
                 [{entry.level.toUpperCase()}]
@@ -191,40 +204,29 @@ const ChannelLogModal: FC<{
 type EditModalProps = {
   open: boolean
   channel: ChannelData | null
-  agents: Array<{ id: string; name: string }>
+  agents: ChannelAgentOption[]
   onClose: () => void
   onSave: (id: string, updates: ChannelUpdates) => void
   onDelete: (id: string) => void
 }
 
+/** An Agent a channel can bind to, with what decides which permission overrides the channel may pick. */
+type ChannelAgentOption = { id: string; name: string; type: AgentType; permissionMode: AgentPermissionMode }
+
 const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, onSave, onDelete }) => {
   const { t } = useTranslation()
-  const [name, setName] = useState('')
   const [agentId, setAgentId] = useState<string | null>(null)
-  const lastChannelRef = useRef<ChannelData | null>(channel)
   // `null` = "No work directory" (system workspace); a string binds the channel to that user workspace.
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const { data: workspaces, refetch: refetchWorkspaces } = useQuery('/agent-workspaces')
   useDataChange('/agent-workspaces', () => void refetchWorkspaces())
 
-  if (channel) {
-    lastChannelRef.current = channel
-  }
-  const renderedChannel = channel ?? (!open ? lastChannelRef.current : null)
-
   useEffect(() => {
     if (channel) {
-      setName(channel.name)
       setAgentId(channel.agentId ?? null)
       setWorkspaceId(channel.workspace?.type === AGENT_WORKSPACE_TYPE.USER ? channel.workspace.workspaceId : null)
     }
   }, [channel])
-
-  const handleNameBlur = useCallback(() => {
-    if (channel && name.trim() && name.trim() !== channel.name) {
-      onSave(channel.id, { name: name.trim() })
-    }
-  }, [channel, name, onSave])
 
   const handleAgentChange = useCallback(
     (value: string) => {
@@ -252,6 +254,7 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
     [channel, onSave]
   )
 
+  const boundAgent = agents.find((agent) => agent.id === agentId)
   const isSystemWorkspace = workspaceId === null
   const workspaceLabel = isSystemWorkspace
     ? t('agent.session.workspace_selector.no_project')
@@ -264,74 +267,49 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
     [channel, onSave]
   )
 
-  const FormComponent = renderedChannel ? getFormForType(renderedChannel.type) : null
-
   return (
-    <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
-      <DialogContent
-        closeOnOverlayClick={false}
-        className="flex max-h-[calc(100dvh-2rem)] max-w-125 flex-col overflow-hidden"
-        closeLabel={t('common.close')}>
-        {renderedChannel && (
-          <>
-            <DialogHeader className="shrink-0">
-              <DialogTitle>{renderedChannel.name}</DialogTitle>
-            </DialogHeader>
-            <ScrollArea contentProps={{ className: 'flex flex-col gap-4' }} className="min-h-0">
-              <div>
-                <Label className="mb-1 block text-xs">{t('common.name')}</Label>
-                <Input
-                  autoFocus
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  onBlur={handleNameBlur}
-                  className="h-8 text-sm"
-                />
-              </div>
-              <div>
-                <Label className="mb-1 block text-xs">{t('agent.channels.bindAgent')}</Label>
-                <Select value={agentId ?? NO_AGENT_VALUE} onValueChange={handleAgentChange}>
-                  <SelectTrigger size="sm" className="w-full">
-                    <SelectValue placeholder={t('agent.channels.selectAgent')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NO_AGENT_VALUE}>{t('common.none')}</SelectItem>
-                    {agents.map((agent) => (
-                      <SelectItem key={agent.id} value={agent.id}>
-                        {agent.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {/* Workspace is a secondary detail — channel sessions default to "No work directory". */}
-                <div className="mt-2 flex items-center gap-1.5 text-muted-foreground text-xs">
-                  <span>{t('agent.session.display.workdir')}</span>
-                  <WorkspaceSelector
-                    value={workspaceId}
-                    onChange={handleWorkspaceChange}
-                    align="start"
-                    trigger={
-                      <Button variant="ghost" size="sm" className="h-6 gap-1 px-1.5 text-muted-foreground">
-                        {isSystemWorkspace ? <CircleSlash className="size-3.5" /> : <Folder className="size-3.5" />}
-                        <span className="max-w-40 truncate">{workspaceLabel}</span>
-                        <ChevronDown className="size-3.5" />
-                      </Button>
-                    }
-                  />
-                </div>
-              </div>
-              {FormComponent && (
-                <FormComponent
-                  channel={renderedChannel}
-                  onConfigChange={handleUpdate}
-                  onRemove={() => channel && onDelete(channel.id)}
-                />
-              )}
-            </ScrollArea>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+    <ChannelConfigDialog
+      open={open}
+      channel={channel}
+      onClose={onClose}
+      onConfigChange={handleUpdate}
+      // Only modes the bound Agent's runtime can run, so Pi never offers Plan.
+      agentPermissionMode={boundAgent?.permissionMode}
+      permissionModes={boundAgent ? AGENT_RUNTIME_CAPABILITIES[boundAgent.type].permissionModes : undefined}
+      onRemove={() => channel && onDelete(channel.id)}>
+      <div>
+        <Label className="mb-1 block text-xs">{t('agent.channels.bindAgent')}</Label>
+        <Select value={agentId ?? NO_AGENT_VALUE} onValueChange={handleAgentChange}>
+          <SelectTrigger size="sm" className="w-full">
+            <SelectValue placeholder={t('agent.channels.selectAgent')} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NO_AGENT_VALUE}>{t('common.none')}</SelectItem>
+            {agents.map((agent) => (
+              <SelectItem key={agent.id} value={agent.id}>
+                {agent.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {/* Workspace is a secondary detail — channel sessions default to "No work directory". */}
+        <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span>{t('agent.session.display.workdir')}</span>
+          <WorkspaceSelector
+            value={workspaceId}
+            onChange={handleWorkspaceChange}
+            align="start"
+            trigger={
+              <Button variant="ghost" size="sm" className="h-6 gap-1 px-1.5 text-muted-foreground">
+                {isSystemWorkspace ? <CircleSlash className="size-3.5" /> : <Folder className="size-3.5" />}
+                <span className="max-w-40 truncate">{workspaceLabel}</span>
+                <ChevronDown className="size-3.5" />
+              </Button>
+            }
+          />
+        </div>
+      </div>
+    </ChannelConfigDialog>
   )
 }
 
@@ -339,7 +317,7 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
 
 const ChannelInstanceRow: FC<{
   channel: ChannelData
-  agents: Array<{ id: string; name: string }>
+  agents: ChannelAgentOption[]
   connectionStatus: ChannelStatus | undefined
   onEdit: () => void
   onDelete: () => void
@@ -360,7 +338,7 @@ const ChannelInstanceRow: FC<{
     if (isConnected) {
       statusColor = 'bg-success'
       statusTag = (
-        <Badge className="border-success-border bg-success-subtle px-1.5 py-0 text-[10px] text-success-subtle-foreground leading-3.5">
+        <Badge className="border-success-border bg-success-subtle px-1.5 py-0 text-[10px] leading-3.5 text-success-subtle-foreground">
           {t('agent.channels.connected')}
         </Badge>
       )
@@ -368,7 +346,7 @@ const ChannelInstanceRow: FC<{
       statusColor = 'bg-error'
       statusTag = (
         <Tooltip title={hasError}>
-          <Badge className="border-error-border bg-error-subtle px-1.5 py-0 text-[10px] text-error-subtle-foreground leading-3.5">
+          <Badge className="border-error-border bg-error-subtle px-1.5 py-0 text-[10px] leading-3.5 text-error-subtle-foreground">
             {t('agent.channels.error')}
           </Badge>
         </Tooltip>
@@ -377,25 +355,35 @@ const ChannelInstanceRow: FC<{
   }
 
   return (
-    <div className="flex items-center gap-3 border-border border-b-[0.5px] px-1 py-2.5 last:border-b-0">
+    <div className="flex items-center gap-3 border-b-[0.5px] border-border px-1 py-2.5 last:border-b-0">
       <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${statusColor}`} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-sm">
           {channel.name}
           {statusTag}
         </div>
-        <div className="truncate text-foreground-400 text-xs">
+        <div className="text-foreground-400 truncate text-xs">
           {agentName && <span className="mr-2 text-info">{agentName}</span>}
           {summary}
         </div>
       </div>
       <Tooltip title={t('agent.channels.logs')}>
-        <Button variant="ghost" size="icon-sm" aria-label={t('agent.channels.logs')} onClick={onShowLogs}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('agent.channels.logs')}
+          onClick={onShowLogs}
+          className="text-muted-foreground">
           <FileText className="size-4" />
         </Button>
       </Tooltip>
       <Tooltip title={t('common.edit')}>
-        <Button variant="ghost" size="icon-sm" aria-label={t('common.edit')} onClick={onEdit}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('common.edit')}
+          onClick={onEdit}
+          className="text-muted-foreground">
           <Pencil className="size-4" />
         </Button>
       </Tooltip>
@@ -403,7 +391,7 @@ const ChannelInstanceRow: FC<{
         <Button
           variant="ghost"
           size="icon-sm"
-          className="hover:text-destructive!"
+          className="text-muted-foreground hover:text-destructive! focus-visible:text-destructive!"
           aria-label={t('common.delete')}
           onClick={() => setDeleteConfirmOpen(true)}>
           <Trash2 className="size-4" />
@@ -418,7 +406,7 @@ const ChannelInstanceRow: FC<{
         destructive
         onConfirm={onDelete}
       />
-      <Switch checked={channel.isActive} size="sm" onCheckedChange={onToggle} />
+      <Switch checked={channel.isActive} onCheckedChange={onToggle} />
     </div>
   )
 }
@@ -433,9 +421,20 @@ const ChannelDetail: FC<ChannelDetailProps> = ({ channelDef }) => {
   const { t } = useTranslation()
 
   // SWR-managed remote data
-  const { channels, isLoading, mutate, createChannel, updateChannel, deleteChannel } = useChannels(channelDef.type)
+  const { channels, isLoading, mutate, createChannel, updateChannel, deleteChannel } = useChannels({
+    type: channelDef.type
+  })
   const { agents: agentList } = useAgents()
-  const agents = useMemo(() => (agentList ?? []).map((a) => ({ id: a.id, name: a.name ?? a.id })), [agentList])
+  const agents = useMemo<ChannelAgentOption[]>(
+    () =>
+      (agentList ?? []).map((a) => ({
+        id: a.id,
+        name: a.name ?? a.id,
+        type: a.type,
+        permissionMode: normalizePermissionMode(a.configuration?.permission_mode)
+      })),
+    [agentList]
+  )
 
   const channelList: ChannelData[] = useMemo(
     () =>
@@ -547,47 +546,37 @@ const ChannelDetail: FC<ChannelDetailProps> = ({ channelDef }) => {
 
   if (isLoading) {
     return (
-      <ScrollArea
-        contentProps={{ className: 'flex flex-col' }}
-        className="flex-1"
-        style={{ height: 'calc(100vh - var(--navbar-height))' }}>
-        <SettingsContentBody className="flex-1 items-center justify-center">
-          <Spinner text={t('common.loading')} />
-        </SettingsContentBody>
-      </ScrollArea>
+      <SettingsContentColumn innerClassName="flex min-h-[40vh] items-center justify-center">
+        <Spinner text={t('common.loading')} />
+      </SettingsContentColumn>
     )
   }
 
   const icon = getChannelTypeIcon(channelDef.type)
 
   return (
-    <ScrollArea
-      contentProps={{ className: 'flex flex-col' }}
-      className="flex-1"
-      style={{ height: 'calc(100vh - var(--navbar-height))' }}>
-      <SettingsContentBody>
-        <SettingGroup>
-          <div className="flex items-center justify-between gap-4 pb-1">
-            <div className="min-w-0">
-              <SettingTitle className="justify-start gap-2">
-                {icon && <img src={icon} className="h-5 w-5 rounded-sm object-contain" />}
-                <span className="truncate">{channelDef.name}</span>
-              </SettingTitle>
-              <p className="mt-1.5 mb-0 text-muted-foreground text-xs">
-                {channelDef.available ? t(channelDef.description) : t('agent.channels.comingSoon')}
-              </p>
-            </div>
+    <>
+      <SettingsContentColumn>
+        <SettingsPageHeader
+          title={
+            <>
+              {icon && <img src={icon} className="size-6 rounded-md object-contain" alt="" />}
+              <span className="truncate">{channelDef.name}</span>
+            </>
+          }
+          description={channelDef.available ? t(channelDef.description) : t('agent.channels.comingSoon')}
+          action={
             <Button size="sm" disabled={!channelDef.available} variant="outline" onClick={handleAdd}>
               <Plus className="size-4" />
               {t('agent.channels.add')}
             </Button>
-          </div>
-          <SettingDivider className="m-0 mt-2" />
+          }
+        />
+        <SettingGroup>
           <div className="flex flex-col">
             {channelList.length === 0 && (
               <EmptyState
                 compact
-                preset="no-resource"
                 description={t('agent.channels.noInstances', { type: channelDef.name })}
                 className="py-8"
               />
@@ -606,7 +595,7 @@ const ChannelDetail: FC<ChannelDetailProps> = ({ channelDef }) => {
             ))}
           </div>
         </SettingGroup>
-      </SettingsContentBody>
+      </SettingsContentColumn>
 
       <ChannelEditModal
         open={isEditModalOpen}
@@ -623,7 +612,7 @@ const ChannelDetail: FC<ChannelDetailProps> = ({ channelDef }) => {
         channelName={logChannel?.name ?? ''}
         onClose={() => setLogChannel(null)}
       />
-    </ScrollArea>
+    </>
   )
 }
 

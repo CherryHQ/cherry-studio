@@ -6,30 +6,46 @@ import { useEffect, useRef } from 'react'
 
 import { cn } from '@renderer/utils/style'
 
+import type { CartesianChartProps, ChartClickParams } from '../types'
+
 echarts.use([AriaComponent, CanvasRenderer])
 
 interface EchartsProps {
   ariaLabel: string
   className?: string
+  hoverLegendSeries?: CartesianChartProps['series']
   loading: boolean | undefined
   loadingColor: string
   loadingLabel: string | undefined
   loadingTextColor: string
+  onClick?: (params: ChartClickParams) => void
+  onTimelineChange?: (currentIndex: number) => void
   option: EChartsCoreOption
+  timelineIndex?: number
 }
 
 export function Echarts({
   ariaLabel,
   className,
+  hoverLegendSeries,
   loading = false,
   loadingColor,
   loadingLabel,
   loadingTextColor,
-  option
+  onClick,
+  onTimelineChange,
+  option,
+  timelineIndex
 }: EchartsProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const instanceRef = useRef<EChartsType | null>(null)
   const appliedOptionRef = useRef<{ option: EChartsCoreOption; settings: SetOptionOpts } | null>(null)
+  const onClickRef = useRef(onClick)
+  onClickRef.current = onClick
+  const onTimelineChangeRef = useRef(onTimelineChange)
+  onTimelineChangeRef.current = onTimelineChange
+  const timelineIndexRef = useRef(timelineIndex)
+  timelineIndexRef.current = timelineIndex
 
   useEffect(() => {
     const container = containerRef.current
@@ -37,6 +53,35 @@ export function Echarts({
 
     const instance = echarts.init(container, undefined, { renderer: 'canvas' })
     instanceRef.current = instance
+    const handleClick = (params: {
+      componentType?: string
+      seriesIndex?: number
+      seriesId?: string
+      dataIndex?: number
+      name?: string
+    }) => {
+      if (params.componentType !== 'series' || typeof params.dataIndex !== 'number') return
+      onClickRef.current?.({
+        seriesIndex: params.seriesIndex,
+        seriesId: params.seriesId,
+        dataIndex: params.dataIndex,
+        name: params.name,
+        timelineIndex: timelineIndexRef.current
+      })
+    }
+    const handleTimelineChanged = (params: unknown) => {
+      if (
+        typeof params === 'object' &&
+        params !== null &&
+        'currentIndex' in params &&
+        typeof params.currentIndex === 'number'
+      ) {
+        timelineIndexRef.current = params.currentIndex
+        onTimelineChangeRef.current?.(params.currentIndex)
+      }
+    }
+    instance.on?.('click', handleClick)
+    instance.on?.('timelinechanged', handleTimelineChanged)
     let hasSized = container.clientWidth > 0 && container.clientHeight > 0
     const resizeObserver = new ResizeObserver(() => {
       if (container.clientWidth === 0 || container.clientHeight === 0) return
@@ -49,6 +94,8 @@ export function Echarts({
     resizeObserver.observe(container)
 
     return () => {
+      instance.off?.('click', handleClick)
+      instance.off?.('timelinechanged', handleTimelineChanged)
       resizeObserver.disconnect()
       instance.dispose()
       instanceRef.current = null
@@ -72,6 +119,35 @@ export function Echarts({
     appliedOptionRef.current = { option: nextOption, settings }
     instanceRef.current?.setOption(nextOption, settings)
   }, [ariaLabel, loading, option])
+
+  useEffect(() => {
+    const instance = instanceRef.current
+    if (!instance || loading || !hoverLegendSeries || hoverLegendSeries.length < 2) return
+
+    let hoveredIndex: number | undefined
+    const handleAxisPointer = (event: unknown) => {
+      if (!event || typeof event !== 'object' || !('axesInfo' in event) || !Array.isArray(event.axesInfo)) return
+      const value: unknown = event.axesInfo[0]?.value
+      const index = typeof value === 'number' ? value : undefined
+      if (index === hoveredIndex) return
+      hoveredIndex = index
+      const data =
+        index === undefined
+          ? null
+          : [...hoverLegendSeries]
+              .sort((a, b) => (b.values[index] ?? 0) - (a.values[index] ?? 0))
+              .map((series) => series.name)
+      instance.setOption({ legend: { data } }, { silent: true })
+    }
+    instance.on('updateaxispointer', handleAxisPointer)
+    return () => {
+      if (instanceRef.current !== instance) return
+      instance.off('updateaxispointer', handleAxisPointer)
+      if (hoveredIndex !== undefined) {
+        instance.setOption({ legend: { data: null } }, { silent: true })
+      }
+    }
+  }, [hoverLegendSeries, loading])
 
   useEffect(() => {
     if (loading) {

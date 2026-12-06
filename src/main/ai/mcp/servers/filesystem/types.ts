@@ -6,12 +6,14 @@ import { loggerService } from '@logger'
 import { getBinaryExecutionEnv } from '@main/utils/binaryEnv'
 import { getBinaryPath } from '@main/utils/binaryResolver'
 import { canonicalizePathForContainment, isOutsidePath } from '@main/utils/file'
+import { MB } from '@shared/utils/constants'
 
 export const logger = loggerService.withContext('Mcp:FileSystemServer')
 
 // Constants
 export const MAX_LINE_LENGTH = 2000
 export const DEFAULT_READ_LIMIT = 2000
+export const MAX_READ_FILE_BYTES = 50 * MB
 export const MAX_FILES_LIMIT = 100
 export const MAX_GREP_MATCHES = 100
 

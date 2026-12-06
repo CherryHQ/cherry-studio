@@ -21,6 +21,7 @@ import AppLogo from '@renderer/assets/images/logo.png'
 import { DoctorPopup } from '@renderer/components/doctor'
 import FeedbackDialog from '@renderer/components/feedback/FeedbackDialog'
 import LogoAvatar from '@renderer/components/icons/LogoAvatar'
+import SandboxDialog from '@renderer/components/sandbox/SandboxDialog'
 import {
   SettingGroup,
   SettingRow,
@@ -47,12 +48,13 @@ const AboutSettings: FC = () => {
   const [version, setVersion] = useState('')
   const [isPortable, setIsPortable] = useState(false)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const [sandboxOpen, setSandboxOpen] = useState(false)
   const { t } = useTranslation()
   const { theme } = useTheme()
   const showReleases = useOpenReleaseNotes()
   const location = useLocation()
   const navigate = useNavigate()
-  const search = useSearch({ strict: false }) as Partial<Record<typeof DOCTOR_OPEN_QUERY_PARAM, DoctorPanel>>
+  const search: Partial<Record<typeof DOCTOR_OPEN_QUERY_PARAM, DoctorPanel>> = useSearch({ strict: false })
   const consumedDoctorPanelRef = useRef<DoctorPanel | undefined>(undefined)
 
   const { appUpdateState, updateAppUpdateState, checkForUpdate } = useAppUpdateState(async (releaseInfo) => {
@@ -92,7 +94,9 @@ const AboutSettings: FC = () => {
   }
 
   const showEnterprise = async () => {
-    onOpenWebsite('https://enterprise.cherry-ai.com')
+    onOpenWebsite(
+      i18n.language.startsWith('zh') ? 'https://enterprise.cherry-ai.com' : 'https://enterprise.cherryai.com/'
+    )
   }
 
   const currentChannelByVersion =
@@ -281,7 +285,10 @@ const AboutSettings: FC = () => {
             </SettingRowTitle>
           </SettingRow>
           <Divider className="my-3" />
-          <ScrollArea viewportProps={{ className: 'overflow-x-hidden pr-2' }} className="max-h-96">
+          <ScrollArea
+            contentProps={{ className: 'pr-2' }}
+            viewportProps={{ className: 'overflow-x-hidden' }}
+            className="max-h-96">
             <UpgradeReleaseNotes releaseInfo={appUpdateState.info} />
           </ScrollArea>
         </SettingGroup>
@@ -344,7 +351,16 @@ const AboutSettings: FC = () => {
           actionLabel={t('settings.about.debug.open')}
           onAction={debug}
         />
+        <Divider className="my-3" />
+        <AboutActionRow
+          id="setting-about-sandbox"
+          icon={<Bug className="size-4.5" />}
+          title={t('settings.about.sandbox.title')}
+          actionLabel={t('common.open')}
+          onAction={() => setSandboxOpen(true)}
+        />
       </SettingGroup>
+      <SandboxDialog open={sandboxOpen} onOpenChange={setSandboxOpen} />
       <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
     </SettingsContentColumn>
   )

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { useState } from 'react'
+import userEvent from '@testing-library/user-event'
+import { Activity, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { DIALOG_UNMOUNT_DELAY_MS } from '../../../utils'
@@ -63,7 +64,7 @@ function DialogWithSelect({ onOpenChange }: { onOpenChange: (open: boolean) => v
       <DialogContent aria-describedby={undefined}>
         <DialogTitle>Configure item</DialogTitle>
         <input aria-label="Name" />
-        <Select open={selectOpen} value="alpha" onOpenChange={setSelectOpen}>
+        <Select open={selectOpen} defaultValue="alpha" onOpenChange={setSelectOpen}>
           <SelectTrigger aria-label="Mode">
             <SelectValue />
           </SelectTrigger>
@@ -270,11 +271,10 @@ describe('Dialog primitive', () => {
     const content = document.querySelector('[data-slot="dialog-content"]')
     expect(content).not.toBeNull()
     expect(content?.className).toContain(`data-[state=closed]:animation-duration-[${DIALOG_CLOSE_DURATION_MS}ms]`)
-    expect(DIALOG_CLOSE_DURATION_MS).toBe(200)
     expect(DIALOG_UNMOUNT_DELAY_MS).toBe(DIALOG_CLOSE_DURATION_MS)
   })
 
-  it('uses asymmetric directional motion and disables it when reduced motion is requested', () => {
+  it('disables overlay and content animations for reduced motion', () => {
     render(
       <Dialog open>
         <DialogContent aria-describedby={undefined}>
@@ -286,45 +286,11 @@ describe('Dialog primitive', () => {
     const overlay = document.querySelector('[data-slot="dialog-overlay"]')
     const content = document.querySelector('[data-slot="dialog-content"]')
 
-    expect(overlay).toHaveClass(
-      'data-[state=open]:animation-duration-[220ms]',
-      'data-[state=open]:ease-[cubic-bezier(0.16,1,0.3,1)]',
-      'data-[state=closed]:animation-duration-[200ms]',
-      'data-[state=closed]:ease-[cubic-bezier(0.4,0,1,1)]',
-      'motion-reduce:animate-none'
-    )
-    expect(content).toHaveClass(
-      'data-[state=open]:animation-duration-[260ms]',
-      'data-[state=open]:ease-[cubic-bezier(0.16,1,0.3,1)]',
-      'data-[state=open]:slide-in-from-bottom-4',
-      'data-[state=closed]:animation-duration-[200ms]',
-      'data-[state=closed]:ease-[cubic-bezier(0.4,0,1,1)]',
-      'data-[state=closed]:slide-out-to-bottom-4',
-      'motion-reduce:animate-none'
-    )
+    expect(overlay).toHaveClass('motion-reduce:animate-none')
+    expect(content).toHaveClass('motion-reduce:animate-none')
     // Scaling the whole content layer re-rasterizes it every frame; large emoji lists lose most frames.
     expect(content).not.toHaveClass('data-[state=open]:zoom-in-99')
     expect(content).not.toHaveClass('data-[state=closed]:zoom-out-99')
-  })
-
-  it('supports fade-scale motion without directional translation for alerts and confirmations', () => {
-    render(
-      <Dialog open>
-        <DialogContent motion="fade-scale" aria-describedby={undefined}>
-          <DialogTitle>Confirm action</DialogTitle>
-        </DialogContent>
-      </Dialog>
-    )
-
-    const content = document.querySelector('[data-slot="dialog-content"]')
-
-    expect(content).toHaveClass('data-[state=open]:fade-in-0', 'data-[state=closed]:fade-out-0')
-    expect(content).not.toHaveClass('data-[state=open]:zoom-in-99')
-    expect(content).not.toHaveClass('data-[state=closed]:zoom-out-99')
-    expect(content).not.toHaveClass(
-      'data-[state=open]:slide-in-from-bottom-4',
-      'data-[state=closed]:slide-out-to-bottom-4'
-    )
   })
 
   it('marks dialog content as no-drag so it stays clickable over titlebar drag regions', () => {
@@ -476,6 +442,28 @@ describe('Dialog primitive', () => {
     expect(handleOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it('keeps a guarded dialog open on Escape and overlay clicks and lets its close button work', () => {
+    function GuardedDialog() {
+      const [open, setOpen] = useState(true)
+      return (
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent guardDismiss aria-describedby={undefined}>
+            <DialogTitle>Unsaved draft</DialogTitle>
+          </DialogContent>
+        </Dialog>
+      )
+    }
+
+    render(<GuardedDialog />)
+    const dialog = screen.getByRole('dialog', { name: 'Unsaved draft' })
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    fireEvent.click(document.querySelector('[data-slot="dialog-overlay"]')!)
+    expect(dialog).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('does not close when overlay click close is disabled', () => {
     const handleOpenChange = vi.fn()
 
@@ -533,6 +521,23 @@ describe('Dialog primitive', () => {
     expect(handleOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it('closes a select on a second trigger click without changing the selection or closing the dialog', async () => {
+    const user = userEvent.setup()
+    const handleOpenChange = vi.fn()
+    render(<DialogWithSelect onOpenChange={handleOpenChange} />)
+
+    const trigger = screen.getByRole('combobox', { name: 'Mode' })
+    await user.click(trigger)
+    expect(await screen.findByRole('option', { name: 'Beta' })).toBeInTheDocument()
+
+    await user.click(trigger)
+
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveTextContent('Alpha')
+    expect(handleOpenChange).not.toHaveBeenCalledWith(false)
+    await waitFor(() => expect(trigger).toHaveFocus())
+  })
+
   it('keeps the dialog open when dismissing an in-dialog select from another dialog field', async () => {
     const handleOpenChange = vi.fn()
 
@@ -574,5 +579,36 @@ describe('Dialog primitive', () => {
 
     expect(screen.getByRole('button', { name: '关闭' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the inner dialog interactive when an Activity-hidden tab is shown again', () => {
+    function NestedDialogs({ visible, inner }: { visible: boolean; inner: boolean }) {
+      return (
+        <Activity mode={visible ? 'visible' : 'hidden'}>
+          <Dialog open>
+            <DialogContent aria-describedby={undefined}>
+              <DialogTitle>Presets</DialogTitle>
+              {inner && (
+                <Dialog open>
+                  <DialogContent aria-describedby={undefined}>
+                    <DialogTitle>Add prompt</DialogTitle>
+                  </DialogContent>
+                </Dialog>
+              )}
+            </DialogContent>
+          </Dialog>
+        </Activity>
+      )
+    }
+
+    // The inner dialog opens after the outer one, then its tab is hidden and shown again.
+    const { rerender } = render(<NestedDialogs visible inner={false} />)
+    rerender(<NestedDialogs visible inner />)
+    expect(getDialogContent('Add prompt')).toHaveStyle({ pointerEvents: 'auto' })
+
+    rerender(<NestedDialogs visible={false} inner />)
+    rerender(<NestedDialogs visible inner />)
+
+    expect(getDialogContent('Add prompt')).toHaveStyle({ pointerEvents: 'auto' })
   })
 })

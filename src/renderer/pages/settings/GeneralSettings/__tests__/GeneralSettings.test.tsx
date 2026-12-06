@@ -12,7 +12,7 @@ import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { toast } from '@renderer/services/toast'
@@ -30,6 +30,13 @@ const mockUseModelSelectorData = vi.fn(() => ({
 }))
 const defaultPreferenceImplementation = mockUsePreference.getMockImplementation()!
 const { ipcRequestMock, translationSpy } = vi.hoisted(() => ({ ipcRequestMock: vi.fn(), translationSpy: vi.fn() }))
+const i18nMock = vi.hoisted(() => ({
+  language: 'zh-CN',
+  resolvedLanguage: 'zh-CN',
+  changeLanguage: vi.fn().mockResolvedValue(undefined)
+}))
+
+vi.mock('@renderer/i18n/resolver', () => ({ default: i18nMock }))
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: vi.fn() },
@@ -62,29 +69,6 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: ipcRequestMock }
 }))
 
-vi.mock('@renderer/components/Selector', () => ({
-  default: ({
-    value,
-    onChange,
-    options
-  }: {
-    value: string | null
-    onChange: (value: 'system' | 'custom' | 'none') => void
-    options: Array<{ value: 'system' | 'custom' | 'none'; label: string }>
-  }) => (
-    <select
-      aria-label="settings.proxy.mode.title"
-      value={value ?? ''}
-      onChange={(event) => onChange(event.target.value as 'system' | 'custom' | 'none')}>
-      {options.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
-  )
-}))
-
 vi.mock('@renderer/components/ModelSelector', async () => {
   const selection = await import('@renderer/components/ModelSelector/selection')
   return {
@@ -114,6 +98,7 @@ vi.mock('@renderer/components/SettingsPrimitives', () => ({
   ),
   SettingRowTitle: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   SettingsContentColumn: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+  SettingsPageHeader: ({ title }: { title: ReactNode }) => <h1>{title}</h1>,
   SettingTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>
 }))
 
@@ -126,8 +111,11 @@ vi.mock('@renderer/services/toast', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
-  const { InputNumber } = await importOriginal<typeof CherryStudioUi>()
+  const { InputNumber, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } =
+    await importOriginal<typeof CherryStudioUi>()
   return {
+    HelpTooltip: () => null,
+
     Button: ({ children, loading, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { loading?: boolean }) => (
       <button type="button" data-loading={loading || undefined} {...props}>
         {children}
@@ -159,6 +147,11 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     ),
     Input: (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
     InputNumber,
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
     Switch: ({
       checked,
       onCheckedChange,
@@ -176,9 +169,15 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 
 const requestedRoutes = () => vi.mocked(window.api.ipcApi.request).mock.calls.map(([route]) => route)
 
+beforeAll(() => {
+  HTMLElement.prototype.scrollIntoView = vi.fn()
+})
+
 describe('GeneralSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    i18nMock.language = 'zh-CN'
+    i18nMock.resolvedLanguage = 'zh-CN'
     mockUsePreference.mockImplementation(defaultPreferenceImplementation)
     mockUseModelSelectorData.mockReturnValue({
       resolvedSelectedModelIds: [],
@@ -706,6 +705,32 @@ describe('GeneralSettings', () => {
     })
   })
 
+  it('shows the resolved interface language in its own module when no preference is saved', () => {
+    MockUsePreferenceUtils.setPreferenceValue('app.language', null)
+    render(<GeneralSettings />)
+
+    const languageModule = screen.getByRole('heading', { name: 'common.language' }).closest('section')!
+    expect(within(languageModule).getByRole('combobox', { name: '中文' })).toBeInTheDocument()
+    expect(within(languageModule).queryByText('settings.general.sections.startup')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['en-US', /English$/],
+    ['ko-KR', /한국어$/]
+  ] as const)('persists the selected interface language %s and applies it immediately', async (language, label) => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('app.language', 'zh-CN')
+    render(<GeneralSettings />)
+
+    screen.getByRole('combobox', { name: '中文' }).focus()
+    await user.keyboard('{Enter}')
+    screen.getByRole('option', { name: label }).focus()
+    await user.keyboard('{Enter}')
+
+    await waitFor(() => expect(MockUsePreferenceUtils.getPreferenceValue('app.language')).toBe(language))
+    expect(i18nMock.changeLanguage).toHaveBeenCalledWith(language)
+  })
+
   it('renders the agent reply language row defaulting to follow conversation', () => {
     render(<GeneralSettings />)
 
@@ -812,7 +837,15 @@ describe('GeneralSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'settings.proxy.test.action' }))
     await waitFor(() => expect(screen.getByText('settings.proxy.test.success')).toBeInTheDocument())
 
-    fireEvent.change(screen.getByLabelText('settings.proxy.mode.title'), { target: { value: 'none' } })
+    if (!HTMLElement.prototype.hasPointerCapture) HTMLElement.prototype.hasPointerCapture = () => false
+    if (!HTMLElement.prototype.releasePointerCapture) HTMLElement.prototype.releasePointerCapture = () => {}
+    if (!HTMLElement.prototype.setPointerCapture) HTMLElement.prototype.setPointerCapture = () => {}
+    if (!HTMLElement.prototype.scrollIntoView) HTMLElement.prototype.scrollIntoView = () => {}
+
+    const proxyModeTrigger = screen.getByRole('combobox', { name: 'settings.proxy.mode.title' })
+    fireEvent.pointerDown(proxyModeTrigger)
+    fireEvent.click(proxyModeTrigger)
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.proxy.mode.none' }))
     expect(screen.queryByText('settings.proxy.test.success')).not.toBeInTheDocument()
   })
 })

@@ -11,7 +11,7 @@ export async function stickyWindow(app: ElectronApplication): Promise<Page> {
     .poll(
       async () => {
         for (const candidate of app.windows()) {
-          if ((await candidate.title()) === 'Cherry Studio') page = candidate
+          if (/\/windows\/main\/index\.html(?:[?#]|$)/.test(candidate.url())) page = candidate
         }
         return Boolean(page)
       },
@@ -67,6 +67,19 @@ export async function frames(list: Locator) {
 
 export async function scroll(list: Locator, target: number) {
   expect(target, 'Requested scroll must be reachable').toBeGreaterThanOrEqual(0)
+  // Let the virtualizer's deferred scroll restoration settle before taking control.
+  await expect
+    .poll(() =>
+      list.evaluate(async (el) => {
+        const position = el.scrollTop
+        for (let frame = 0; frame < 2; frame++) {
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+          if (el.scrollTop !== position) return false
+        }
+        return true
+      })
+    )
+    .toBe(true)
   expect(await list.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThanOrEqual(target)
   await list.evaluate((el, value) => {
     el.scrollTop = value

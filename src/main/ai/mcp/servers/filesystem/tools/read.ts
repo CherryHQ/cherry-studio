@@ -7,7 +7,7 @@ import * as z from 'zod'
 import { isTextByContent } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
-import { DEFAULT_READ_LIMIT, MAX_LINE_LENGTH, validatePathWithRoot } from '../types'
+import { DEFAULT_READ_LIMIT, MAX_LINE_LENGTH, MAX_READ_FILE_BYTES, validatePathWithRoot } from '../types'
 
 // Schema definition
 export const ReadToolSchema = z.object({
@@ -35,6 +35,9 @@ export async function handleReadTool(
     const stats = await fs.stat(validPath)
     if (!stats.isFile()) {
       throw new Error(`Path is not a file: ${filePath}`)
+    }
+    if (stats.size > MAX_READ_FILE_BYTES) {
+      throw new Error(`File is ${stats.size} bytes, above the ${MAX_READ_FILE_BYTES}-byte read limit: ${filePath}`)
     }
   } catch (error: any) {
     if (error.code === 'ENOENT') {

@@ -37,11 +37,21 @@ export interface CartesianChartOptionExtension extends ChartTooltipOptionExtensi
   yAxis?: ChartAxisOption
 }
 
+export interface ChartClickParams {
+  seriesIndex?: number
+  seriesId?: string
+  dataIndex: number
+  name?: string
+  timelineIndex?: number
+}
+
 interface ChartPropsBase {
   ariaLabel: string
   className?: string
   loading?: boolean
   loadingLabel?: string
+  onDataPointClick?: (params: ChartClickParams) => void
+  onTimelineChange?: (currentIndex: number) => void
 }
 
 interface CartesianChartSeries {
@@ -57,6 +67,7 @@ export interface CartesianChartProps extends ChartPropsBase {
   barWidth?: number
   horizontal?: boolean
   option?: CartesianChartOptionExtension
+  sortLegendOnHover?: boolean
   stack?: string
   visibleCategoryCount?: number
 }

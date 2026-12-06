@@ -3,6 +3,7 @@ description: How the Application orchestrator registers services, runs the three
 sources:
   - src/main/core/application
   - src/main/core/lifecycle
+  - src/main/services/databaseUpgradeWindow.ts
 ---
 
 # Application Overview
@@ -45,14 +46,15 @@ const dbService = application.get('DbService')
 ```
 setupSignalHandlers()                    ← SIGINT/SIGTERM → graceful shutdown
 setupQuitHandlers()                      ← before-quit (preventQuit gate) + will-quit (shutdown)
+setupWindowCloseHandler()                ← window-all-closed once runtime window management is active
     │
     ├── startPhase(Background)           ← fire-and-forget (non-blocking)
+    │
+    ├── watchDatabaseUpgradeWindow()     ← observe the worker during BeforeReady
     │
     ├── startPhase(BeforeReady)  ─┐
     │                             ├──── run in parallel
     └── app.whenReady()          ─┘
-            │
-            ├── setupElectronHandlers()  ← window-all-closed, preventQuit IPC
             │
             ├── startPhase(WhenReady)    ← services requiring Electron API
             │
@@ -61,7 +63,13 @@ setupQuitHandlers()                      ← before-quit (preventQuit gate) + wi
             └── allReady()               ← notify all services the system is fully ready
 ```
 
-If a `fail-fast` service throws during bootstrap, a dialog is shown offering Exit or Restart.
+BeforeReady starts immediately. A pending database upgrade holds application quit until its worker settles. After one second of ongoing work, a foreground launch prepares a frameless panel and shows it if the worker is still active at first paint. Worker success sends 100% to a visible panel. A failure dismisses it before the startup error dialog.
+
+During WhenReady, WindowManager creates Main with its saved geometry and native controls. MainWindowService presents its first committed screen as soon as the native window can paint. After one second from bootstrap, a slow first screen can show the main window’s Logo. A visible upgrade panel stays in the Dock and hands off directly to the first screen. A tray launch waits for explicit activation.
+
+`ProtocolService` listens for a plain second launch and a macOS Finder or Dock reopen from Background. These requests focus the visible upgrade panel or ask MainWindowService to present Main once services are ready. A tray request follows the same first-screen timing. A navigation deep link received after Main has closed creates a new Main with the destination in its init data. Links targeting a live renderer wait until its navigation listener is ready.
+
+If a `fail-fast` service throws, bootstrap closes any window it still owns and shows the Exit or Restart dialog.
 
 ## Shutdown Flow
 
@@ -257,25 +265,12 @@ or an application shutdown.
 
 ### Renderer Usage
 
-The renderer relaunches through `ipcApi.request('app.relaunch')`, which takes no options. The legacy application bridge remains only for the quit-hold protocol; it does not expose a generic `quit()` method.
+The renderer relaunches through `ipcApi.request('app.relaunch')`, which takes no options. Quit holds are main-process only; the renderer has no quit or quit-hold bridge.
 
 ```typescript
 // Relaunch the app
 await ipcApi.request('app.relaunch')
-
-// Prevent quit during critical operations (returns opaque holdId)
-const holdId = await window.api.application.preventQuit('Migrating user data')
-try {
-  await performCriticalWork()
-} finally {
-  await window.api.application.allowQuit(holdId)
-}
 ```
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `preventQuit(reason)` | `Promise<string>` (holdId) | Block app quit until released |
-| `allowQuit(holdId)` | `Promise<void>` | Release a specific quit prevention hold |
 
 ## The `application` Proxy
 

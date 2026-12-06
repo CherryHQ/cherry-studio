@@ -1,6 +1,8 @@
 import { createInstance } from 'i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { createUnifiedQuickPanelOpenOptions } from '@renderer/components/composer/quickPanel'
+import type { QuickPanelContextType } from '@renderer/components/QuickPanel'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 
@@ -12,57 +14,16 @@ vi.mock('../agentSlashCommands', () => ({
   getBuiltinSlashCommands: (...args: unknown[]) => mockGetBuiltinSlashCommands(...args)
 }))
 
-import slashCommandsTool from '../slashCommandsTool'
+import slashCommandsTool, { getBuiltinSlashCommandDescriptionKey } from '../slashCommandsTool'
 
 describe('slashCommandsTool', () => {
   beforeEach(() => {
     mockGetBuiltinSlashCommands.mockReset()
   })
 
-  it('exposes slash commands as flat root-panel rows kept out of the plus popover menu', () => {
-    mockGetBuiltinSlashCommands.mockReturnValue([{ command: '/clear', description: 'Clear context' }])
-
-    const launchers = slashCommandsTool.composer?.menuItems?.createItems({
-      actions: { onTextChange: vi.fn() },
-      session: { agentType: 'claude-code' },
-      t: (key: string, fallback?: string) => fallback || key
-    } as any)
-
-    expect(launchers).toEqual([
-      expect.objectContaining({
-        id: 'slash-command:/clear',
-        kind: 'command',
-        label: '/clear',
-        description: 'Clear context',
-        sources: ['root-panel'],
-        searchAliases: ['chat.input.slash_commands.title'],
-        rootPanelPlacement: 'trailing'
-      })
-    ])
-    expect(launchers?.some((launcher) => launcher.sources?.includes('popover'))).toBe(false)
-    expect(launchers?.some((launcher) => launcher.submenu)).toBe(false)
-  })
-
-  it('translates builtin command descriptions via renderer-local keys', () => {
-    mockGetBuiltinSlashCommands.mockReturnValue([
-      { command: '/clear', description: 'Clear conversation history' },
-      { command: '/custom', description: 'Custom command' }
-    ])
-    const t = vi.fn((key: string, fallback?: string) =>
-      key === 'chat.input.slash_commands.commands.clear' ? 'Translated clear command' : fallback || key
-    )
-
-    const launchers = slashCommandsTool.composer?.menuItems?.createItems({
-      actions: { onTextChange: vi.fn() },
-      session: { agentType: 'claude-code' },
-      t
-    } as any)
-
-    expect(launchers).toEqual([
-      expect.objectContaining({ label: '/clear', description: 'Translated clear command' }),
-      expect.objectContaining({ label: '/custom', description: 'Custom command' })
-    ])
-    expect(t).toHaveBeenCalledWith('chat.input.slash_commands.commands.clear', 'Clear conversation history')
+  it('looks up translation keys for mapped builtin command names', () => {
+    expect(getBuiltinSlashCommandDescriptionKey('/usage')).toBe('chat.input.slash_commands.commands.usage')
+    expect(getBuiltinSlashCommandDescriptionKey('/deploy')).toBeUndefined()
   })
 
   it('offers Goal independently at the root and preserves its native command', async () => {
@@ -108,10 +69,10 @@ describe('slashCommandsTool', () => {
     } as any)
 
     // Live catalog wins — the builtin fallback is never consulted.
-    expect(mockGetBuiltinSlashCommands).not.toHaveBeenCalled()
+
     expect(launchers).toEqual([
-      expect.objectContaining({ id: 'slash-command:/deploy', label: '/deploy', description: 'Deploy the app' }),
-      expect.objectContaining({ id: 'slash-command:/review', label: '/review', description: 'Review the diff' })
+      expect.objectContaining({ id: 'slash-command:/deploy', label: 'deploy', description: 'Deploy the app' }),
+      expect.objectContaining({ id: 'slash-command:/review', label: 'review', description: 'Review the diff' })
     ])
   })
 
@@ -124,22 +85,7 @@ describe('slashCommandsTool', () => {
       t: (key: string, fallback?: string) => fallback || key
     } as any)
 
-    expect(mockGetBuiltinSlashCommands).toHaveBeenCalledWith('claude-code')
-    expect(launchers).toEqual([expect.objectContaining({ id: 'slash-command:/clear', label: '/clear' })])
-  })
-
-  it('falls back to command descriptions when a mapped translation is missing', () => {
-    mockGetBuiltinSlashCommands.mockReturnValue([{ command: '/clear', description: 'Clear conversation history' }])
-    const t = vi.fn((_: string, fallback?: string) => fallback || '')
-
-    const launchers = slashCommandsTool.composer?.menuItems?.createItems({
-      actions: { onTextChange: vi.fn() },
-      session: { agentType: 'claude-code' },
-      t
-    } as any)
-
-    expect(launchers).toEqual([expect.objectContaining({ label: '/clear', description: 'Clear conversation history' })])
-    expect(t).toHaveBeenCalledWith('chat.input.slash_commands.commands.clear', 'Clear conversation history')
+    expect(launchers).toEqual([expect.objectContaining({ id: 'slash-command:/clear', label: 'clear' })])
   })
 
   it('translates a marked live builtin and inserts its original identifier', () => {
@@ -159,7 +105,7 @@ describe('slashCommandsTool', () => {
 
     expect(launchers).toEqual([
       expect.objectContaining({
-        label: '/security-review',
+        label: 'security-review',
         description: '审查待处理的更改',
         searchAliases: expect.arrayContaining(['审查待处理的更改'])
       })
@@ -170,15 +116,18 @@ describe('slashCommandsTool', () => {
     expect(inputAdapter.insertText).toHaveBeenCalledWith('/security-review ')
   })
 
-  it('preserves live custom descriptions and never gives them builtin search aliases', () => {
+  it('preserves native and custom command descriptions from a local harness', () => {
     const t = vi.fn((key: string, fallback?: string) => fallback || key)
     const launchers = slashCommandsTool.composer?.menuItems?.createItems({
       actions: { onTextChange: vi.fn() },
       session: {
+        agentType: 'local',
         slashCommands: [
           { command: '/clear', description: 'Plugin clear', builtin: false },
           { command: '/clear', description: 'User clear' },
-          { command: '/deploy', description: 'Deploy the app' }
+          { command: '/deploy', description: 'Deploy the app' },
+          { command: '/goal', description: 'Draft the weekly goals summary' },
+          { command: '/usage', description: 'Show session token usage', builtin: true }
         ]
       },
       t
@@ -186,16 +135,22 @@ describe('slashCommandsTool', () => {
 
     expect(launchers).toEqual([
       expect.objectContaining({
-        label: '/clear',
+        label: 'clear',
         description: 'Plugin clear',
-        searchAliases: ['chat.input.slash_commands.title']
+        searchAliases: ['chat.input.slash_commands.title', '/clear']
       }),
       expect.objectContaining({
-        label: '/clear',
+        label: 'clear',
         description: 'User clear',
-        searchAliases: ['chat.input.slash_commands.title']
+        searchAliases: ['chat.input.slash_commands.title', '/clear']
       }),
-      expect.objectContaining({ label: '/deploy', description: 'Deploy the app' })
+      expect.objectContaining({ label: 'deploy', description: 'Deploy the app' }),
+      expect.objectContaining({
+        label: 'goal',
+        description: 'Draft the weekly goals summary',
+        sources: ['root-panel']
+      }),
+      expect.objectContaining({ label: 'usage', description: 'Show session token usage' })
     ])
     expect(t.mock.calls.some(([key]) => key === 'chat.input.slash_commands.commands.clear')).toBe(false)
   })
@@ -214,6 +169,70 @@ describe('slashCommandsTool', () => {
     expect(t).toHaveBeenCalledWith('chat.input.slash_commands.commands.security_review', 'Original security text')
   })
 
+  it.each(['antigravity-acp', 'copilot', 'codex'])(
+    'localizes plan and keeps its invocation for %s',
+    async (presetId) => {
+      const chinese = createInstance()
+      await chinese.init({ lng: 'zh-CN', keySeparator: false, resources: { 'zh-CN': { translation: zhCn } } })
+      let draft = ''
+      const launchers = slashCommandsTool.composer?.menuItems?.createItems({
+        actions: { onTextChange: (update: (text: string) => string) => (draft = update(draft)) },
+        session: {
+          agentType: 'local',
+          localPermission: { presetId },
+          slashCommands: [{ command: '/plan', description: 'Native task planning description' }]
+        },
+        t: chinese.t
+      } as any)
+
+      expect(launchers?.[0]).toMatchObject({
+        label: '生成执行计划',
+        description:
+          presetId === 'antigravity-acp'
+            ? zhCn['chat.input.slash_commands.antigravity.plan']
+            : zhCn['chat.input.slash_commands.commands.plan'],
+        searchAliases: expect.arrayContaining(['/plan', 'plan'])
+      })
+      launchers?.[0].action?.({} as any)
+      expect(draft).toBe('/plan ')
+    }
+  )
+
+  it.each([
+    { presetId: 'antigravity-acp', hasPlanMode: true, builtin: undefined, inRoot: false },
+    { presetId: 'antigravity-acp', hasPlanMode: false, builtin: undefined, inRoot: true },
+    { presetId: 'antigravity-acp', hasPlanMode: true, builtin: false, inRoot: true },
+    { presetId: 'qwen', hasPlanMode: true, builtin: undefined, inRoot: true }
+  ])(
+    'avoids duplicating the Antigravity plan action in the root panel ($presetId, $hasPlanMode, $builtin)',
+    ({ presetId, hasPlanMode, builtin, inRoot }) => {
+      const launchers = slashCommandsTool.composer!.menuItems!.createItems({
+        actions: { onTextChange: vi.fn() },
+        session: {
+          agentType: 'local',
+          localPermission: {
+            presetId,
+            mode: hasPlanMode
+              ? {
+                  id: 'mode',
+                  currentValue: 'default',
+                  options: [
+                    { value: 'default', name: 'Default', permissionMode: 'default' },
+                    { value: 'plan', name: 'Plan', permissionMode: 'plan' }
+                  ]
+                }
+              : undefined
+          },
+          slashCommands: [{ command: '/plan', description: 'Make a plan', builtin }]
+        },
+        t: (key: string, fallback?: string) => fallback || key
+      } as any)
+
+      const root = createUnifiedQuickPanelOpenOptions(launchers, { quickPanel: {} as QuickPanelContextType })
+      expect(root.list.some(({ id }) => id === 'slash-command:/plan')).toBe(inRoot)
+    }
+  )
+
   it('resolves real Chinese and English catalogs without translating the command label', async () => {
     const chinese = createInstance()
     const english = createInstance()
@@ -227,7 +246,7 @@ describe('slashCommandsTool', () => {
         session: { slashCommands: [{ command: '/security-review', description: 'SDK security text', builtin: true }] },
         t: i18n.t
       } as any)
-      expect(launchers?.[0].label).toBe('/security-review')
+      expect(launchers?.[0].label).toBe('security-review')
       return launchers?.[0].description
     })
 

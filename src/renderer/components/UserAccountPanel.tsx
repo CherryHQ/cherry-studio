@@ -1,5 +1,5 @@
 import { ChevronRight, CreditCard, Gauge, LogIn, RotateCcw, Settings } from 'lucide-react'
-import { type ReactNode, useEffect } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -15,14 +15,13 @@ import {
 import { usePreference } from '@data/hooks/usePreference'
 import { CherryCloudQuotaUsage } from '@renderer/components/CherryCloudQuotaUsage'
 import { CommandShortcut } from '@renderer/components/command'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { useCherryCloudPlans, useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { openCherryCloudAccountPortal } from '@renderer/services/cherryCloudAccountPortal'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
-import { trackSubscriptionEntryView } from '@renderer/services/cherryCloudSubscriptionAnalytics'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
-import { getAppEdition } from '@renderer/utils/appEdition'
 import { formatQuotaPercent, getLowestRemainingPercent } from '@renderer/utils/cherryCloudQuota'
 import { isEmoji } from '@renderer/utils/naming'
 
@@ -50,7 +49,7 @@ export function UserAccountPanel({
     isCancellingLogin,
     isAuthorizing
   } = useCherryAccountSession()
-  const isGlobalEdition = getAppEdition() === 'global'
+  const isGlobalEdition = useAppEdition() === 'global'
   const showSubscribeDot = useCherryCloudSubscribeReminder()
   const isCloudSignedIn = cloudStatus?.phase === 'signed-in'
 
@@ -105,16 +104,11 @@ export function UserAccountPanel({
   ) : (
     <span className="text-link">{t('settings.subscription.go_to_subscribe')}</span>
   )
-  const offersSubscription =
-    !subscriptionLoading && !subscriptionFailed && !paidPlanName && (!isCloudSignedIn || isPlansReady)
-  useEffect(() => {
-    if (offersSubscription) trackSubscriptionEntryView('account_panel')
-  }, [offersSubscription])
   const handleSubscriptionClick = () => {
     if (cloudStatusLoadState === 'error') {
       void loadCloudStatus()
     } else if (!isCloudSignedIn) {
-      void startCherryCloudSubscription('account_panel')
+      void startCherryCloudSubscription()
     } else if (!isPlansReady && !paidPlanName) {
       void reloadPlans().catch(() => {})
     } else if (plans) {
@@ -122,7 +116,7 @@ export function UserAccountPanel({
       if (paidPlanName) {
         openSettingsTab('/settings/profile')
       } else {
-        void startCherryCloudSubscription('account_panel')
+        void startCherryCloudSubscription()
       }
     }
   }
@@ -192,7 +186,7 @@ export function UserAccountPanel({
   )
 
   return (
-    <ColFlex className="w-56 p-1.5">
+    <ColFlex className="w-56 p-1.5 [&_button]:transition-[color]">
       <ColFlex className="pb-1">
         <Button
           type="button"

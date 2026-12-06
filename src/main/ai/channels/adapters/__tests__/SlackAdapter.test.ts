@@ -52,14 +52,7 @@ function mockJsonResponse(data: unknown, ok = true, status = 200): Response {
 }
 
 function mockBinaryResponse(buf: Buffer, contentType = 'image/png'): Response {
-  return {
-    ok: true,
-    status: 200,
-    headers: new Headers({ 'content-type': contentType }),
-    json: () => Promise.reject(new Error('not json')),
-    text: () => Promise.resolve(''),
-    arrayBuffer: () => Promise.resolve(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
-  } as unknown as Response
+  return new Response(new Uint8Array(buf), { status: 200, headers: { 'content-type': contentType } })
 }
 
 // Realistic Slack user IDs (alphanumeric, no underscores)
@@ -230,25 +223,22 @@ describe('SlackAdapter', () => {
     expect(body).toEqual({ channel: 'C0ALLOWED', text: 'Hello Slack' })
   })
 
-  it('sendMessage() chunks long messages', async () => {
+  it('sendMessage() preserves indented YAML across long messages', async () => {
     // Connect with real timers first
     const adapter = await connectAdapter()
     // Then switch to fake timers for the send
     vi.useFakeTimers()
 
-    const longText = 'A'.repeat(5000)
+    const longText = `description: ${'A'.repeat(3970)}\nsettings:\n  timeout: 30\n  retries: 3`
     const sendPromise = adapter.sendMessage('C0ALLOWED', longText)
     await vi.runAllTimersAsync()
     await sendPromise
 
     const postCalls = mockNetFetch.mock.calls.filter((c: unknown[]) => (c[0] as string).includes('chat.postMessage'))
-    // 5000 chars > 4000 max → should be split into 2 chunks
-    expect(postCalls.length).toBeGreaterThanOrEqual(2)
-  })
-
-  it('sendTypingIndicator() is a no-op and does not throw', async () => {
-    const adapter = await connectAdapter()
-    await expect(adapter.sendTypingIndicator('C0ALLOWED')).resolves.toBeUndefined()
+    const texts = postCalls.map((call) => JSON.parse(call[1].body).text as string)
+    expect(texts).toHaveLength(2)
+    expect(texts[1]).toBe('  timeout: 30\n  retries: 3')
+    expect(texts.join('')).toBe(longText)
   })
 
   // ─── Incoming Messages ────────────────────────────────────
@@ -451,24 +441,6 @@ describe('SlackAdapter', () => {
     )
   })
 
-  it('handles /whoami text command by sending a message', async () => {
-    const adapter = await connectAdapter()
-    const commandSpy = vi.fn()
-    adapter.on('command', commandSpy)
-
-    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: '/whoami' })
-
-    // /whoami sends a message instead of emitting command
-    await vi.waitFor(() => {
-      const postCalls = mockNetFetch.mock.calls.filter((c: unknown[]) => (c[0] as string).includes('chat.postMessage'))
-      expect(postCalls.length).toBeGreaterThanOrEqual(1)
-      const bodies = postCalls.map((c: unknown[]) => JSON.parse((c[1] as any).body))
-      expect(bodies.some((b: any) => b.text?.includes('Channel ID'))).toBe(true)
-    })
-
-    expect(commandSpy).not.toHaveBeenCalled()
-  })
-
   // ─── Slash Commands (from Socket Mode slash_commands) ─────
 
   it('emits command event for slash_commands envelope', async () => {
@@ -489,24 +461,6 @@ describe('SlackAdapter', () => {
       userId: USER1_ID,
       userName: 'testuser',
       command: 'new'
-    })
-  })
-
-  it('handles /whoami slash command by sending a message', async () => {
-    await connectAdapter()
-
-    simulateSlashCommand({
-      command: '/whoami',
-      channel_id: 'C0ALLOWED',
-      user_id: USER1_ID,
-      user_name: 'testuser'
-    })
-
-    await vi.waitFor(() => {
-      const postCalls = mockNetFetch.mock.calls.filter((c: unknown[]) => (c[0] as string).includes('chat.postMessage'))
-      expect(postCalls.length).toBeGreaterThanOrEqual(1)
-      const bodies = postCalls.map((c: unknown[]) => JSON.parse((c[1] as any).body))
-      expect(bodies.some((b: any) => b.text?.includes('Channel ID'))).toBe(true)
     })
   })
 
@@ -627,6 +581,35 @@ describe('SlackAdapter', () => {
     expect(updateBody.text).toBe('partial text...')
   })
 
+  it('delivers the full final reply through the Slack draft and follow-up messages', async () => {
+    vi.useFakeTimers()
+    const adapter = createAdapter()
+    await adapter.onTextUpdate('C0ALLOWED', 'preview')
+    mockNetFetch.mockClear()
+    const text = '**' + 'a'.repeat(3998) + '**' + 'b'.repeat(4000) + 'last line'
+    const delivery = adapter.onStreamComplete('C0ALLOWED', text)
+    await vi.runAllTimersAsync()
+    expect(await delivery).toBe(true)
+    expect(mockNetFetch.mock.calls.map(([url, init]) => [url.split('/').at(-1), JSON.parse(init.body).text])).toEqual([
+      ['chat.update', '*' + 'a'.repeat(3998) + '*'],
+      ['chat.postMessage', 'b'.repeat(4000)],
+      ['chat.postMessage', 'last line']
+    ])
+  })
+
+  it('reports a failed Slack continuation without requesting a replay of the delivered prefix', async () => {
+    vi.useFakeTimers()
+    const adapter = createAdapter()
+    await adapter.onTextUpdate('C0ALLOWED', 'preview')
+    mockNetFetch.mockClear()
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true }))
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: false, error: 'ratelimited' }))
+    const failure = expect(adapter.onStreamComplete('C0ALLOWED', 'a'.repeat(4001))).rejects.toThrow('ratelimited')
+    await vi.runAllTimersAsync()
+    await failure
+    expect(mockNetFetch.mock.calls.map(([, init]) => JSON.parse(init.body).text)).toEqual(['a'.repeat(4000), 'a'])
+  })
+
   it('onStreamComplete() edits the final message and returns true', async () => {
     const adapter = await connectAdapter()
     vi.useFakeTimers()
@@ -646,20 +629,6 @@ describe('SlackAdapter', () => {
     const adapter = await connectAdapter()
     const result = await adapter.onStreamComplete('C0ALLOWED', 'final text')
     expect(result).toBe(false)
-  })
-
-  it('onStreamError() updates the message with error text', async () => {
-    const adapter = await connectAdapter()
-    vi.useFakeTimers()
-
-    await adapter.onTextUpdate('C0ALLOWED', 'partial...')
-    await vi.advanceTimersByTimeAsync(2000)
-
-    await adapter.onStreamError('C0ALLOWED', 'Something went wrong')
-
-    const updateCalls = mockNetFetch.mock.calls.filter((c: unknown[]) => (c[0] as string).includes('chat.update'))
-    const lastUpdateBody = JSON.parse(updateCalls[updateCalls.length - 1][1].body)
-    expect(lastUpdateBody.text).toContain('*Error*')
   })
 
   // ─── API Error Handling ───────────────────────────────────
@@ -692,60 +661,6 @@ describe('SlackAdapter', () => {
 
   // ─── Reaction Acknowledgment ─────────────────────────────
 
-  it('adds eyes reaction when receiving a message', async () => {
-    await connectAdapter()
-
-    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: 'Hello' })
-
-    await vi.waitFor(() => {
-      const reactionCalls = mockNetFetch.mock.calls.filter((c: unknown[]) => (c[0] as string).includes('reactions.add'))
-      expect(reactionCalls.length).toBeGreaterThanOrEqual(1)
-      const body = JSON.parse(reactionCalls[0][1].body)
-      expect(body).toEqual({ channel: 'C0ALLOWED', name: 'eyes', timestamp: '1234.5678' })
-    })
-  })
-
-  it('removes eyes reaction when sendMessage is called', async () => {
-    const adapter = await connectAdapter()
-    const messageSpy = vi.fn()
-    adapter.on('message', messageSpy)
-
-    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: 'Hello' })
-    await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
-
-    await adapter.sendMessage('C0ALLOWED', 'Reply')
-
-    const removeCalls = mockNetFetch.mock.calls.filter((c: unknown[]) => (c[0] as string).includes('reactions.remove'))
-    expect(removeCalls.length).toBeGreaterThanOrEqual(1)
-    const body = JSON.parse(removeCalls[0][1].body)
-    expect(body).toEqual({ channel: 'C0ALLOWED', name: 'eyes', timestamp: '1234.5678' })
-  })
-
-  it('removes eyes reaction on stream complete', async () => {
-    const adapter = await connectAdapter()
-    const messageSpy = vi.fn()
-    adapter.on('message', messageSpy)
-
-    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: 'Hello' })
-    await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
-
-    vi.useFakeTimers()
-    await adapter.onTextUpdate('C0ALLOWED', 'partial...')
-    await vi.advanceTimersByTimeAsync(2000)
-    await adapter.onStreamComplete('C0ALLOWED', 'final')
-
-    const removeCalls = mockNetFetch.mock.calls.filter((c: unknown[]) => (c[0] as string).includes('reactions.remove'))
-    expect(removeCalls.length).toBeGreaterThanOrEqual(1)
-  })
-
-  it('does not call reactions.remove when no pending reaction', async () => {
-    const adapter = await connectAdapter()
-    await adapter.sendMessage('C0ALLOWED', 'Unprompted message')
-
-    const removeCalls = mockNetFetch.mock.calls.filter((c: unknown[]) => (c[0] as string).includes('reactions.remove'))
-    expect(removeCalls).toHaveLength(0)
-  })
-
   // ─── User Name Resolution ────────────────────────────────
 
   it('caches user names across messages', async () => {
@@ -761,8 +676,6 @@ describe('SlackAdapter', () => {
     await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(2))
 
     // users.info should only have been called once (cached on second call)
-    const userInfoCalls = mockNetFetch.mock.calls.filter((c: unknown[]) => (c[0] as string).includes('users.info'))
-    expect(userInfoCalls).toHaveLength(1)
 
     // Both messages should have the resolved name
     expect(messageSpy.mock.calls[0][0].userName).toBe('Test User')

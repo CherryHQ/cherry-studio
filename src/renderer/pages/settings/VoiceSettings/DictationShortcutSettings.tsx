@@ -1,16 +1,12 @@
-import { CircleAlert, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Switch, Tooltip } from '@cherrystudio/ui'
+import { Button, HelpTooltip, Switch, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
-import {
-  SettingDescription,
-  SettingDivider,
-  SettingRow,
-  SettingRowTitle
-} from '@renderer/components/SettingsPrimitives'
+import { SettingDivider, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { useCommandContextSnapshot, useCommandShortcutPreferences } from '@renderer/hooks/command'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import {
   dictationShortcutsConflict,
   formatDictationShortcut,
@@ -19,9 +15,10 @@ import {
   parseDictationShortcut
 } from '@renderer/utils/dictationShortcut'
 import { isMac, isWin } from '@renderer/utils/platform'
+import { cn } from '@renderer/utils/style'
 import { getShortcutBindingFromKeyboardEvent, isShortcutModifier } from '@shared/utils/shortcut'
 
-function ShortcutRow({ mode }: { mode: 'hold' | 'toggle' }) {
+function ShortcutRow({ mode, disabled }: { mode: 'hold' | 'toggle'; disabled: boolean }) {
   const { t } = useTranslation()
   const platform = isMac ? 'darwin' : isWin ? 'win32' : 'linux'
   const [value, setValue] = usePreference(`feature.voice.dictation.${mode}_shortcut`)
@@ -37,7 +34,15 @@ function ShortcutRow({ mode }: { mode: 'hold' | 'toggle' }) {
     .set('webview.focused', false)
   const pressed = useRef(new Map<string, string>())
   useEffect(() => {
-    if (!recording) return
+    if (disabled) {
+      pressed.current.clear()
+      setPending('')
+      setRecording(false)
+      setError(undefined)
+    }
+  }, [disabled])
+  useEffect(() => {
+    if (disabled || !recording) return
     const cancel = () => {
       pressed.current.clear()
       setRecording(false)
@@ -51,32 +56,29 @@ function ShortcutRow({ mode }: { mode: 'hold' | 'toggle' }) {
       window.removeEventListener('blur', cancel)
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [recording])
+  }, [disabled, recording])
   const label = t(mode === 'hold' ? 'settings.voice.shortcuts.hold.label' : 'settings.voice.shortcuts.toggle.label')
+  const description = t(
+    mode === 'hold' ? 'settings.voice.shortcuts.hold.description' : 'settings.voice.shortcuts.toggle.description'
+  )
   const display = (binding: string) =>
     formatDictationShortcut(binding, isMac, t('settings.voice.shortcuts.left'), t('settings.voice.shortcuts.right'))
   return (
     <SettingRow id={`setting-voice-dictation-${mode}`} className="scroll-mt-6 flex-wrap gap-3">
       <div className="flex flex-col gap-1">
         <SettingRowTitle className="gap-1.5">
-          {label}
-          <Tooltip content={t('settings.voice.shortcuts.rules')} asChild>
-            <span
-              role="img"
-              tabIndex={0}
-              aria-label={t('settings.voice.shortcuts.rules')}
-              className="text-muted-foreground inline-flex shrink-0 rounded-sm outline-none focus-visible:bg-accent">
-              <CircleAlert size={14} aria-hidden="true" />
-            </span>
-          </Tooltip>
+          <span>{label}</span>
+          <HelpTooltip
+            ariaLabel={description}
+            content={
+              <div className="space-y-2">
+                <p>{description}</p>
+                <p>{t('settings.voice.shortcuts.rules')}</p>
+              </div>
+            }
+            placement="right"
+          />
         </SettingRowTitle>
-        <SettingDescription>
-          {t(
-            mode === 'hold'
-              ? 'settings.voice.shortcuts.hold.description'
-              : 'settings.voice.shortcuts.toggle.description'
-          )}
-        </SettingDescription>
         {error && (
           <span role="alert" className="text-error">
             {t(
@@ -89,10 +91,12 @@ function ShortcutRow({ mode }: { mode: 'hold' | 'toggle' }) {
           </span>
         )}
       </div>
-      <div className="flex items-center gap-1">
+      <div className={cn('flex items-center gap-1.5', settingsControlClasses.model)}>
         <Button
+          disabled={disabled}
           variant="outline"
-          className="w-full justify-start sm:w-64"
+          size="lg"
+          className="min-w-0 flex-1 justify-start px-3"
           aria-label={label}
           aria-pressed={recording}
           onClick={() => {
@@ -106,7 +110,7 @@ function ShortcutRow({ mode }: { mode: 'hold' | 'toggle' }) {
             setRecording(false)
           }}
           onKeyDown={(event) => {
-            if (!recording) return
+            if (disabled || !recording) return
             event.preventDefault()
             event.stopPropagation()
             if (event.key === 'Escape') {
@@ -118,7 +122,7 @@ function ShortcutRow({ mode }: { mode: 'hold' | 'toggle' }) {
             setPending([...pressed.current.keys()].sort().join('+'))
           }}
           onKeyUp={(event) => {
-            if (!recording || !pressed.current.has(event.code)) return
+            if (disabled || !recording || !pressed.current.has(event.code)) return
             event.preventDefault()
             event.stopPropagation()
             const candidate = parseDictationShortcut([...pressed.current.keys()].join('+')).join('+')
@@ -156,8 +160,9 @@ function ShortcutRow({ mode }: { mode: 'hold' | 'toggle' }) {
         {value && (
           <Tooltip content={t('settings.voice.shortcuts.clear', { name: label })}>
             <Button
+              disabled={disabled}
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label={t('settings.voice.shortcuts.clear', { name: label })}
               onClick={() => void setValue('').catch(() => setError('save_failed'))}>
               <X className="size-4" />
@@ -169,7 +174,7 @@ function ShortcutRow({ mode }: { mode: 'hold' | 'toggle' }) {
   )
 }
 
-export function DictationShortcutSettings() {
+export function DictationShortcutSettings({ disabled = false }: { disabled?: boolean }) {
   const { t } = useTranslation()
   const [mouseHold, setMouseHold] = usePreference('feature.voice.dictation.mouse_hold_enabled')
   const [saveFailed, setSaveFailed] = useState(false)
@@ -177,8 +182,10 @@ export function DictationShortcutSettings() {
     <>
       <SettingRow id="setting-voice-dictation-mouse-hold" className="scroll-mt-6 flex-wrap gap-3">
         <div>
-          <SettingRowTitle>{t('settings.voice.mouse_hold.label')}</SettingRowTitle>
-          <SettingDescription>{t('settings.voice.mouse_hold.description')}</SettingDescription>
+          <SettingRowTitle className="gap-1">
+            <span>{t('settings.voice.mouse_hold.label')}</span>
+            <HelpTooltip content={t('settings.voice.mouse_hold.description')} placement="right" />
+          </SettingRowTitle>
           {saveFailed && (
             <span role="alert" className="text-error">
               {t('settings.voice.shortcuts.save_failed')}
@@ -186,6 +193,7 @@ export function DictationShortcutSettings() {
           )}
         </div>
         <Switch
+          disabled={disabled}
           aria-label={t('settings.voice.mouse_hold.label')}
           checked={mouseHold}
           onCheckedChange={(value) => {
@@ -195,9 +203,9 @@ export function DictationShortcutSettings() {
         />
       </SettingRow>
       <SettingDivider />
-      <ShortcutRow mode="hold" />
+      <ShortcutRow mode="hold" disabled={disabled} />
       <SettingDivider />
-      <ShortcutRow mode="toggle" />
+      <ShortcutRow mode="toggle" disabled={disabled} />
     </>
   )
 }

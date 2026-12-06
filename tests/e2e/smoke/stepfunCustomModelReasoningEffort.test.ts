@@ -1,4 +1,5 @@
 import { expect, test } from './fixtures/electron.fixture'
+import { openSettings } from './utils/navigation'
 
 test('manually added StepFun preview exposes low, medium and high reasoning effort', async ({
   mainWindow
@@ -12,7 +13,7 @@ test('manually added StepFun preview exposes low, medium and high reasoning effo
     await mainWindow.getByRole('button', { name: 'Set up later', exact: true }).click()
   }
 
-  await mainWindow.getByRole('button', { name: 'Settings', exact: true }).first().click()
+  await openSettings(mainWindow)
   await mainWindow
     .locator('[data-ui~="settings.navigation"]')
     .getByRole('button', { name: 'Model Provider', exact: true })
@@ -44,17 +45,16 @@ test('manually added StepFun preview exposes low, medium and high reasoning effo
   await composer.getByRole('button', { name: 'Response settings', exact: true }).click()
 
   const slider = mainWindow.getByRole('slider', { name: 'Effort', exact: true })
-  const label = mainWindow.locator('[data-ui~="ui.model-speed-control.model-speed-effort-label"]')
   await expect(slider).toBeVisible()
   await expect(slider).toHaveAttribute('aria-valuemin', '0')
   await expect(slider).toHaveAttribute('aria-valuemax', '2')
   await slider.focus()
   await slider.press('End')
-  await expect(label).toHaveText('High')
+  await expect(slider).toHaveAttribute('aria-valuetext', 'High')
   await slider.press('ArrowLeft')
-  await expect(label).toHaveText('Medium')
+  await expect(slider).toHaveAttribute('aria-valuetext', 'Medium')
   await slider.press('ArrowLeft')
-  await expect(label).toHaveText('Low')
+  await expect(slider).toHaveAttribute('aria-valuetext', 'Low')
 
   const screenshotPath = testInfo.outputPath('stepfun-custom-model-effort.png')
   await mainWindow.screenshot({ path: screenshotPath })

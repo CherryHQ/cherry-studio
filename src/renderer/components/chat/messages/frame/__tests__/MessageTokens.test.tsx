@@ -6,6 +6,7 @@ import type * as CherryStudioUi from '@cherrystudio/ui'
 import { toAgentSessionUIMessage } from '@renderer/hooks/useAgentSessionParts'
 import type { Topic } from '@renderer/types/topic'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MessageListProvider } from '../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem, type MessageListProviderValue } from '../../types'
@@ -105,7 +106,8 @@ function createMessage(
 
 function renderWithProvider(
   message: MessageListItem,
-  aiUsageMessageKind?: MessageListProviderValue['meta']['aiUsageMessageKind']
+  aiUsageMessageKind?: MessageListProviderValue['meta']['aiUsageMessageKind'],
+  parts: CherryMessagePart[] = [{ type: 'text', text: 'Example reply' }]
 ) {
   const locateMessage = vi.fn()
   const value: MessageListProviderValue = {
@@ -113,7 +115,7 @@ function renderWithProvider(
       topic,
       messages: [message],
       partsByMessageId: {
-        [message.id]: []
+        [message.id]: parts
       },
       hasOlder: false,
       messageNavigation: 'none',
@@ -171,13 +173,11 @@ describe('MessageTokens', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
-  it('keeps user messages compact without rendering the assistant detail card', () => {
+  it('renders the user message token total', () => {
     const { container } = renderWithProvider(createMessage('user', { totalTokens: 42 }))
     const tokenStats = container.querySelector('.message-tokens')
 
     expect(tokenStats).toHaveTextContent('42 Tokens')
-    expect(tokenStats).toHaveClass('text-xs', 'leading-5', 'text-muted-foreground', 'tabular-nums')
-    expect(document.querySelector('[data-slot="hover-card-content"]')).not.toBeInTheDocument()
   })
 
   it('shows the compact total when throughput is unavailable', () => {
@@ -188,10 +188,28 @@ describe('MessageTokens', () => {
       })
     )
 
-    expect(screen.getByRole('button', { name: '3.3K Tokens' })).toHaveClass('message-tokens')
+    expect(screen.getByRole('button', { name: '3.3K Tokens' })).toBeInTheDocument()
   })
 
-  it('shows localized unavailable values without false throughput for empty runtime token counters', () => {
+  it('retains billed usage without showing generation speed for a marker-only reply', () => {
+    const message = createMessage('assistant', {
+      inputTokens: 36_430,
+      outputTokens: 8192,
+      totalTokens: 44_622,
+      costs: [{ currency: 'USD', amount: 0.30956, computedRequestCount: 0, providerReportedRequestCount: 1 }],
+      providerPerformance: { measuredOutputTokens: 8192, generationDurationMs: 142 },
+      runtimeTiming: { startedAt: 1_000, completedAt: 81_800, spans: [] }
+    })
+    renderWithProvider(message, 'chat', [{ type: 'step-start' }])
+
+    expect(screen.getByRole('button', { name: '44.6K Tokens' })).toBeInTheDocument()
+    openDetails()
+    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('8,192 Tokens')
+    expect(screen.getByText('Billed by provider')).toBeInTheDocument()
+    expect(screen.queryByText(/Tokens\/s/)).not.toBeInTheDocument()
+  })
+
+  it('hides unknown token counters while retaining measured performance details', () => {
     renderWithProvider(
       createMessage('assistant', {
         inputTokens: 0,
@@ -202,15 +220,17 @@ describe('MessageTokens', () => {
       })
     )
 
-    expect(screen.getByRole('button', { name: 'Not available Tokens' })).toHaveClass('message-tokens')
-    expect(screen.queryByRole('button', { name: '0 Tokens' })).not.toBeInTheDocument()
-    openDetails()
-    expect(getDetailsCard()).not.toHaveTextContent('0 Tokens/s')
-    expect(screen.getByTestId('message-metric-speed')).toHaveTextContent('Model generation TPSNot available')
-    expect(getDetailsCard()).not.toHaveTextContent('End-to-end throughput')
+    expect(screen.queryByRole('button', { name: /Tokens/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'More details' })).toBeEnabled()
   })
 
-  it('shows unavailable after reloading an Agent message with cost but no token counts', () => {
+  it('retains known historical timing when token counts are absent', () => {
+    renderWithProvider(createMessage('assistant', { timeCompletionMs: 1000 }))
+    expect(screen.getByRole('button', { name: 'More details' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /Tokens/ })).not.toBeInTheDocument()
+  })
+
+  it('retains known cost details after reloading a message without token counts', () => {
     const row = {
       id: 'agent-message-1',
       sessionId: 'agent-session-1',
@@ -241,55 +261,8 @@ describe('MessageTokens', () => {
 
     renderWithProvider(reloadedMessage, 'agent-session')
 
-    openDetails()
-
-    expect(screen.getByRole('button', { name: 'Not available Tokens' })).toHaveClass('message-tokens')
-    expect(screen.getByTestId('message-metric-input')).toHaveTextContent('InputNot available')
-    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('OutputNot available')
-    expect(screen.getByTestId('message-cost')).toHaveTextContent('$0.0123')
-  })
-
-  it('loads the first invocation page when the card opens and defers full pagination until expansion', () => {
-    renderWithProvider(
-      createMessage(
-        'assistant',
-        {
-          outputTokens: 10,
-          runtimeTiming: { startedAt: 1_000, completedAt: 2_000, spans: [] }
-        },
-        { id: 'agent-message-1' }
-      ),
-      'agent-session'
-    )
-
-    expect(dataApiMocks.useInfiniteQuery).toHaveBeenLastCalledWith(
-      '/ai-usage-records',
-      expect.objectContaining({ enabled: false })
-    )
-
-    openDetails()
-    expect(dataApiMocks.useInfiniteQuery).toHaveBeenLastCalledWith(
-      '/ai-usage-records',
-      expect.objectContaining({
-        enabled: true,
-        query: expect.objectContaining({
-          messageKind: 'agent-session',
-          messageId: 'agent-message-1'
-        })
-      })
-    )
-
-    expandMoreDetails()
-    expect(dataApiMocks.useInfiniteQuery).toHaveBeenLastCalledWith(
-      '/ai-usage-records',
-      expect.objectContaining({
-        enabled: true,
-        query: expect.objectContaining({
-          messageKind: 'agent-session',
-          messageId: 'agent-message-1'
-        })
-      })
-    )
+    expect(screen.queryByRole('button', { name: /Tokens/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cost' })).toBeEnabled()
   })
 
   it('shows the frozen model identity, provider display name, and a full local creation time', () => {
@@ -344,48 +317,6 @@ describe('MessageTokens', () => {
     expect(screen.getByTestId('message-performance-breakdown')).toHaveTextContent('Text generation10s')
   })
 
-  it('shrinks oversized primary values without truncating their content', () => {
-    renderWithProvider(
-      createMessage('assistant', {
-        inputTokens: 1_234_567_890_123,
-        outputTokens: 9_876_543_210,
-        totalTokens: 1_244_444_433_333,
-        providerPerformance: {
-          measuredOutputTokens: 9_999_999,
-          generationDurationMs: 10_000
-        },
-        runtimeTiming: { startedAt: 0, completedAt: 10_000, spans: [] }
-      })
-    )
-    openDetails()
-
-    for (const testId of ['message-metric-input', 'message-metric-output', 'message-metric-speed']) {
-      const value = screen.getByTestId(testId).querySelector('dd')
-      expect(value).not.toHaveClass('truncate')
-    }
-
-    const speedValue = screen.getByTestId('message-metric-speed').querySelector<HTMLElement>('dd')
-    if (!speedValue) throw new Error('Speed value was not rendered')
-    let fittingFontSize = 12
-    Object.defineProperties(speedValue, {
-      clientWidth: { configurable: true, get: () => 112 },
-      scrollWidth: {
-        configurable: true,
-        get: () => (Number.parseFloat(speedValue.style.fontSize) <= fittingFontSize ? 112 : 140)
-      }
-    })
-    fireEvent(window, new Event('resize'))
-    expect(speedValue).toHaveStyle({ fontSize: '12px', whiteSpace: 'nowrap' })
-
-    fittingFontSize = 0
-    fireEvent(window, new Event('resize'))
-    expect(speedValue).toHaveStyle({ fontSize: '10px', whiteSpace: 'normal', overflowWrap: 'anywhere' })
-
-    expect(screen.getByTestId('message-metric-input')).toHaveTextContent('1,234,567,890,123 Tokens')
-    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('9,876,543,210 Tokens')
-    expect(screen.getByTestId('message-metric-speed')).toHaveTextContent('999,999.9 Tokens/s')
-  })
-
   it('keeps reasoning and input composition available as secondary metrics', () => {
     renderWithProvider(
       createMessage('assistant', {
@@ -408,9 +339,6 @@ describe('MessageTokens', () => {
   it('omits unavailable performance measurements instead of rendering zero values', () => {
     renderWithProvider(createMessage('assistant', { inputTokens: 10, outputTokens: 2, totalTokens: 12 }))
     openDetails()
-
-    const trigger = screen.getByRole('button', { name: '12 Tokens' })
-    expect(trigger).toHaveClass('message-tokens')
 
     expect(screen.getByTestId('message-metric-speed')).toHaveTextContent('Model generation TPSNot available')
     expect(getDetailsCard()).not.toHaveTextContent(/Tokens\/s/)

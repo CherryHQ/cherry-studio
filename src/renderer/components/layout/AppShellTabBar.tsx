@@ -1,14 +1,6 @@
+import { Slot } from '@radix-ui/react-slot'
 import { ArrowLeft, Plus, X } from 'lucide-react'
-import {
-  cloneElement,
-  isValidElement,
-  type ReactElement,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import { isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Kbd, Tooltip } from '@cherrystudio/ui'
@@ -151,9 +143,6 @@ const PinnedTabButton = ({
   )
 }
 
-const MACOS_TAB_STRIP_TRAFFIC_LIGHT_RESERVE =
-  'max(0px, calc(env(titlebar-area-x, 0px) - max(0.375rem, var(--sidebar-width, 0px)) + 2px))'
-
 type FocusedTabButtonProps = {
   tab: Tab
   onBack: () => void
@@ -190,7 +179,7 @@ const FocusedTabButton = ({ tab, onBack, drag, tabRef, ref, ...rest }: FocusedTa
         opacity: drag.isGhost ? 0.3 : 1
       }}
       className={cn(
-        'group nodrag flex h-8 w-auto shrink-0 appearance-none items-center gap-1.5 border-0 bg-transparent px-2.5 text-muted-foreground text-sm shadow-none transition-colors [-webkit-app-region:no-drag] hover:text-foreground',
+        'group nodrag flex h-8 w-auto shrink-0 appearance-none items-center gap-1.5 border-0 bg-transparent px-2.5 text-sm text-muted-foreground shadow-none transition-colors [-webkit-app-region:no-drag] hover:text-foreground',
         drag.isDragging ? 'cursor-grabbing' : 'cursor-pointer',
         rest.className
       )}>
@@ -262,7 +251,7 @@ const NormalTabButton = ({
       onClose()
       return
     }
-    const tabButton = e.currentTarget.closest('[data-tab-id]') as HTMLElement | null
+    const tabButton = e.currentTarget.closest<HTMLElement>('[data-tab-id]')
     // Fractional width: freezing to a rounded offsetWidth would shift every tab
     // boundary at the freeze snap (flexbox resolves fractional widths).
     onClose(tabButton?.getBoundingClientRect().width || undefined)
@@ -339,7 +328,7 @@ const NormalTabButton = ({
         opacity: drag.isGhost ? 0.3 : isClosing ? 0 : 1
       }}
       className={cn(
-        'shell-navigation-item nodrag group relative flex h-[30px] min-w-[56px] max-w-[160px] items-center gap-1.5 rounded-[10px] px-2 [-webkit-app-region:no-drag]',
+        'shell-navigation-item nodrag group relative flex h-[30px] max-w-[160px] min-w-[56px] items-center gap-1.5 rounded-[10px] px-2 [-webkit-app-region:no-drag]',
         drag.isDragging ? 'cursor-grabbing' : 'cursor-default',
         isClosing && 'min-w-0 overflow-hidden px-0'
       )}>
@@ -353,7 +342,7 @@ const NormalTabButton = ({
         data-tab-divider
         data-visible={showDivider || undefined}
         className={cn(
-          '-left-[3px] -translate-y-1/2 pointer-events-none absolute top-1/2 transition-opacity duration-150',
+          'pointer-events-none absolute top-1/2 -left-[3px] -translate-y-1/2 transition-opacity duration-150',
           TAB_DIVIDER_CLASS,
           showDivider ? 'opacity-100' : 'opacity-0'
         )}
@@ -361,7 +350,7 @@ const NormalTabButton = ({
       <TabIcon tab={tab} size={iconSize} className="shrink-0" />
       <span
         className={cn(
-          'min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left text-xs/(--line-height-body-xs)',
+          'min-w-0 flex-1 overflow-hidden text-left text-xs/(--line-height-body-xs) whitespace-nowrap',
           (isClosing ? closingWasActive : isActive) ? 'font-medium' : 'font-normal'
         )}
         style={{
@@ -407,7 +396,7 @@ const NormalTabButton = ({
               // matches once pointer events are off, and the handover cleared isActive.
               isActive || isClosing
                 ? 'w-[18px] opacity-100'
-                : 'pointer-events-none w-0 opacity-0 focus-visible:pointer-events-auto focus-visible:w-[18px] focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:w-[18px] group-hover:opacity-100'
+                : 'pointer-events-none w-0 opacity-0 group-hover:pointer-events-auto group-hover:w-[18px] group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:w-[18px] focus-visible:opacity-100'
             )}>
             <X size={10} />
           </div>
@@ -585,11 +574,7 @@ const TabRightClickMenu = ({
       onOpenChange={handleOpenChange}>
       {/* data-menu-open drives the tab's menu-open highlight. Unlike Radix's
           data-state, it is also set when the menu shows as a native OS popup. */}
-      {isValidElement(children)
-        ? cloneElement(children as ReactElement<{ 'data-menu-open'?: boolean }>, {
-            'data-menu-open': menuOpen || undefined
-          })
-        : children}
+      {isValidElement(children) ? <Slot data-menu-open={menuOpen || undefined}>{children}</Slot> : children}
     </CommandContextMenu>
   )
 }
@@ -614,6 +599,40 @@ export const AppShellTabBar = ({
   const { t } = useTranslation()
   const isMacTransparentWindow = useMacTransparentWindow()
   const hasLeadingWindowControls = useLeadingWindowControlsOverlay()
+  const [macWindowControls, setMacWindowControls] = useState<{
+    width: number
+    height: number
+    scale: number
+  } | null>(null)
+  useLayoutEffect(() => {
+    if (!isMac) return
+    const overlay = (
+      navigator as Navigator & {
+        windowControlsOverlay?: EventTarget & { visible: boolean; getTitlebarAreaRect(): DOMRect }
+      }
+    ).windowControlsOverlay
+    if (!overlay) return
+    const update = () => {
+      const { x, width, height } = overlay.getTitlebarAreaRect()
+      if (!overlay.visible || height <= 0 || Math.abs(x + width - window.innerWidth) > 1) return
+      const scale = window.devicePixelRatio
+      // Native resize shifts x and rounds width; reserve changes only with titlebar height or scale.
+      setMacWindowControls((current) =>
+        current?.height === height && current.scale === scale
+          ? current
+          : { width: window.innerWidth - width, height, scale }
+      )
+    }
+    update()
+    overlay.addEventListener('geometrychange', update)
+    window.addEventListener('resize', update)
+    return () => {
+      overlay.removeEventListener('geometrychange', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [])
+  const leadingWindowControlsWidth =
+    isMac && macWindowControls ? `${macWindowControls.width}px` : 'env(titlebar-area-x, 0px)'
   // Chrome-style close-in-place: a pointer-initiated close freezes every normal
   // tab at the closed tab's width, so the next tab's X lands under the cursor for
   // repeated closing. Tabs re-flex once the mouse leaves the strip.
@@ -907,12 +926,12 @@ export const AppShellTabBar = ({
           paddingLeft:
             (isMac || hasLeadingWindowControls) && !isFullscreen
               ? isFocusedTab
-                ? 'calc(env(titlebar-area-x, 0px) + 2px)'
-                : MACOS_TAB_STRIP_TRAFFIC_LIGHT_RESERVE
+                ? `calc(${leadingWindowControlsWidth} + 2px)`
+                : `max(0px, calc(${leadingWindowControlsWidth} - max(0.375rem, var(--sidebar-width, 0px)) + 2px))`
               : undefined
         }}
         className={cn(
-          'shell-navigation relative flex h-11 w-full shrink-0 select-none items-center gap-2 [-webkit-app-region:drag]',
+          'shell-navigation relative flex h-11 w-full shrink-0 items-center gap-2 select-none [-webkit-app-region:drag]',
           isMacTransparentWindow ? 'bg-transparent' : 'bg-sidebar',
           'pl-0'
         )}>

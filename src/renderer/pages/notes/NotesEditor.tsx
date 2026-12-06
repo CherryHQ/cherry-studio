@@ -40,6 +40,8 @@ export function NotesEditorLoading({ label }: { label: string }) {
 
 interface NotesEditorProps {
   activeNodeId?: string
+  /** Directory used to resolve relative image sources for display only. */
+  imageBaseDir?: string
   voiceNoteId?: string
   currentContent: string
   readOnly?: boolean
@@ -54,6 +56,7 @@ interface NotesEditorProps {
 const NotesEditor: FC<NotesEditorProps> = memo(
   ({
     activeNodeId,
+    imageBaseDir,
     voiceNoteId,
     currentContent,
     readOnly = false,
@@ -205,12 +208,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
     if (!activeNodeId) {
       return (
         <div data-ui="notes.editor" className="flex h-full w-full flex-1 items-center justify-center">
-          <EmptyState
-            preset="no-note"
-            title={t('notes.empty')}
-            actionLabel={t('notes.new_note')}
-            onAction={onCreateNote}
-          />
+          <EmptyState title={t('notes.empty')} actionLabel={t('notes.new_note')} onAction={onCreateNote} />
         </div>
       )
     }
@@ -218,11 +216,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
     if (contentLoadError) {
       return (
         <div data-ui="notes.editor" className="flex h-full w-full flex-1 items-center justify-center">
-          <EmptyState
-            preset="no-note"
-            title={t('notes.load_failed')}
-            description={t('notes.load_failed_description')}
-          />
+          <EmptyState title={t('notes.load_failed')} description={t('notes.load_failed_description')} />
         </div>
       )
     }
@@ -265,6 +259,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
                   key={`${activeNodeId}-${tmpViewMode === 'preview' ? 'preview' : 'read'}`}
                   ref={setRichEditorRef}
                   initialContent={currentContent}
+                  imageBaseDir={imageBaseDir}
                   onMarkdownChange={tmpViewMode === 'preview' ? acceptMarkdown : undefined}
                   showToolbar={tmpViewMode === 'preview' && !readOnly}
                   editable={tmpViewMode === 'preview' && !readOnly}
@@ -309,7 +304,8 @@ const NotesEditor: FC<NotesEditorProps> = memo(
                   size="icon-sm"
                   aria-label={t('chat.message.read_aloud.label')}
                   disabled={!currentContent.trim()}
-                  onClick={readCurrentNote}>
+                  onClick={readCurrentNote}
+                  className="text-muted-foreground">
                   <Volume2 className="size-4" />
                 </Button>
               )}

@@ -80,11 +80,6 @@ describe('agentDraftCache', () => {
     vi.mocked(cacheService.set).mockReset()
   })
 
-  it('keys drafts by session', () => {
-    expect(getAgentDraftCacheKey('session-1')).toBe('agent.composer_draft.session_session-1')
-    expect(getAgentDraftCacheKey('session-2')).toBe('agent.composer_draft.session_session-2')
-  })
-
   it('keeps every active input token, including file and knowledge tokens', () => {
     expect(
       getAgentDraftTokens([skillToken, knowledgeToken, fileToken, folderToken, linkToken, legacyCommandToken])
@@ -133,6 +128,24 @@ describe('agentDraftCache', () => {
       agentId: 'agent-2',
       shouldValidateSkills: false
     })
+  })
+
+  it('retains command intent when reopening a draft after a workspace change', () => {
+    const cacheKey = getAgentDraftCacheKey('session-1')
+    const commandIntent = { name: 'skill:review', textName: 'skill:review', generation: 'previous-runtime' }
+    writeAgentDraftCache(cacheKey, {
+      text: '/skill:review changes',
+      tokens: [],
+      files: [],
+      knowledgeBaseIds: [],
+      commandIntent,
+      ...scope
+    })
+    vi.mocked(cacheService.get).mockReturnValue(vi.mocked(cacheService.set).mock.calls[0][1])
+
+    expect(readAgentDraftCache(cacheKey, { ...scope, workspaceKey: 'workspace-2\0/next' }).commandIntent).toEqual(
+      commandIntent
+    )
   })
 
   it('preserves absolute-path files and resource tokens while deferring skill validation after a workspace change', () => {

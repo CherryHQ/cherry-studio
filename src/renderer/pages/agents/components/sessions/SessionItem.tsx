@@ -10,6 +10,7 @@ import type {
   SessionActionContext,
   SessionExportMenuOptions
 } from '@renderer/components/chat/actions/sessionItemActions'
+import { useSessionMenuActions } from '@renderer/components/chat/actions/useSessionMenuActions'
 import { useOptionalRightPanelActions, useOptionalRightPanelState } from '@renderer/components/chat/panes/Shell'
 import {
   CONVERSATION_ROW_STATUS_TITLE_CLASS,
@@ -19,11 +20,13 @@ import {
   useResourceListRowState
 } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreview } from '@renderer/components/chat/resourceList/SessionHoverPreview'
-import { useSessionMenuActions } from '@renderer/hooks/chat/useSessionMenuActions'
+import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
-import { buildAgentSessionTopicId, getChannelTypeIcon } from '@renderer/utils/agentSession'
+import { getChannelTypeIcon } from '@renderer/utils/agentSession'
+import { getPrimarySessionWorkdir } from '@renderer/utils/chat/sessionListHelpers'
 import { cn } from '@renderer/utils/style'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn } from '@shared/ai/transport'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
@@ -54,9 +57,12 @@ interface SessionItemProps {
 export interface SessionItemMenuActions {
   exportMenuOptions: SessionExportMenuOptions
   onAutoRename: (session: AgentSessionEntity) => void | Promise<void>
+  onCopyId: (session: AgentSessionEntity) => void | Promise<void>
   onCopyImage: (session: AgentSessionEntity) => void | Promise<void>
   onCopyMarkdown: (session: AgentSessionEntity) => void | Promise<void>
   onCopyPlainText: (session: AgentSessionEntity) => void | Promise<void>
+  onCopyTitle: (session: AgentSessionEntity) => void | Promise<void>
+  onCopyWorkspacePath: (session: AgentSessionEntity) => void | Promise<void>
   onExportImage: (session: AgentSessionEntity) => void | Promise<void>
   onExportJoplin: (session: AgentSessionEntity) => void | Promise<void>
   onExportMarkdown: (session: AgentSessionEntity) => void | Promise<void>
@@ -105,7 +111,7 @@ const SessionItem = ({
     isFulfilled: isStreamFulfilled,
     isPending: isStreamPending,
     markSeen
-  } = useTopicStreamStatus(topicId)
+  } = useTopicStreamStatus(useAgentSessionStreamTopic(session.id))
   const channelIcon = getChannelTypeIcon(channelType)
   const isActive = rowState.selected
   const sessionName = !session.isNameManuallyEdited && !session.name.trim() ? t('agent.session.new') : session.name
@@ -113,6 +119,7 @@ const SessionItem = ({
   // The row truncates its title, so the hover card carries the full name, when the session
   // was last active, and the workspace it runs in (absent for system workspaces).
   const workspacePath = session.workspace?.path
+  const primaryWorkdir = getPrimarySessionWorkdir(session)
   const hoverCard = (
     <div className="flex max-w-72 flex-col gap-0.5 text-left">
       <span className="font-medium">{sessionName}</span>
@@ -181,9 +188,12 @@ const SessionItem = ({
       isActiveInCurrentTab: active,
       isRenaming,
       onAutoRename: () => sessionMenuActions.onAutoRename(session),
+      onCopyId: () => sessionMenuActions.onCopyId(session),
       onCopyImage: () => sessionMenuActions.onCopyImage(session),
       onCopyMarkdown: () => sessionMenuActions.onCopyMarkdown(session),
       onCopyPlainText: () => sessionMenuActions.onCopyPlainText(session),
+      onCopyTitle: () => sessionMenuActions.onCopyTitle(session),
+      onCopyWorkspacePath: primaryWorkdir ? () => sessionMenuActions.onCopyWorkspacePath(session) : undefined,
       onDelete: handleDelete,
       onDeletePermanently: handleDeletePermanently,
       permanentDeleteShortcut,
@@ -232,6 +242,7 @@ const SessionItem = ({
       onToggleSidebar,
       panePosition,
       pinned,
+      primaryWorkdir,
       sidebarPinned,
       session,
       sessionMenuActions,
@@ -242,10 +253,7 @@ const SessionItem = ({
   )
 
   const { getActions: getMenuActions, handleMenuAction } = useSessionMenuActions(actionContext)
-  const deleteAction = useMemo(
-    () => getMenuActions().find((action) => action.id === 'session.delete'),
-    [getMenuActions]
-  )
+  const isDeleteDisabled = isStreamPending || showAwaitingApprovalBadge
 
   const handlePress = useCallback(
     (event: MouseEvent) => {
@@ -361,9 +369,10 @@ const SessionItem = ({
         <Tooltip title={t('common.archive')} delay={500}>
           <ResourceList.ItemAction
             aria-label={t('common.archive')}
-            disabled={!deleteAction?.availability.enabled}
+            disabled={isDeleteDisabled}
             onClick={(event) => {
               event.stopPropagation()
+              const deleteAction = getMenuActions().find((action) => action.id === 'session.delete')
               if (deleteAction) void handleMenuAction(deleteAction)
             }}>
             <Archive size={14} className="size-3.5!" />

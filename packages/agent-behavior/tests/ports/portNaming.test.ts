@@ -2,13 +2,25 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import ts from 'typescript'
-import { describe, expect, it } from 'vitest'
+import { getJSDocTags, getTextOfJSDocComment, type InterfaceDeclaration, type Node } from '@typescript/native/ast'
+import {
+  isIdentifier,
+  isInterfaceDeclaration,
+  isMethodSignatureDeclaration,
+  isParameterDeclaration,
+  isPropertySignatureDeclaration,
+  isTypeAliasDeclaration,
+  isTypeReferenceNode
+} from '@typescript/native/ast/is'
+import { API } from '@typescript/native/sync'
+import { afterAll, describe, expect, it } from 'vitest'
 
 const PORTS = fileURLToPath(new URL('../../src/ports/', import.meta.url))
+const api = new API()
+afterAll(() => api.close())
 const files = readdirSync(PORTS)
   .filter((name) => name.endsWith('.ts'))
-  .map((name) => ts.createSourceFile(name, readFileSync(join(PORTS, name), 'utf8'), ts.ScriptTarget.Latest, true))
+  .map((name) => api.createSourceFile(join(PORTS, name), readFileSync(join(PORTS, name), 'utf8')))
 const HARNESS_NOUNS = new Set(['hook', 'commit', 'session', 'task', 'extension', 'durable', 'pi'])
 /** Ports the design assigns keys or waits to (design §6). */
 const KEYS_AND_WAITS: Readonly<Record<string, readonly ('keys' | 'waits')[]>> = {
@@ -22,8 +34,7 @@ const KEYS_AND_WAITS: Readonly<Record<string, readonly ('keys' | 'waits')[]>> = 
   Approvals: ['keys', 'waits'],
   Questions: ['keys', 'waits'],
   Verifier: ['keys', 'waits'],
-  OutputStore: ['keys'],
-  Summarizer: ['keys']
+  OutputStore: ['keys']
 }
 
 const segments = (name: string) =>
@@ -34,44 +45,43 @@ const segments = (name: string) =>
 
 function identifiers(): string[] {
   const names: string[] = []
-  const visit = (node: ts.Node): void => {
+  const visit = (node: Node): void => {
     if (
-      (ts.isInterfaceDeclaration(node) ||
-        ts.isTypeAliasDeclaration(node) ||
-        ts.isPropertySignature(node) ||
-        ts.isMethodSignature(node) ||
-        ts.isParameter(node)) &&
-      ts.isIdentifier(node.name)
+      (isInterfaceDeclaration(node) ||
+        isTypeAliasDeclaration(node) ||
+        isPropertySignatureDeclaration(node) ||
+        isMethodSignatureDeclaration(node) ||
+        isParameterDeclaration(node)) &&
+      isIdentifier(node.name)
     )
       names.push(node.name.text)
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
-  for (const file of files) visit(file)
+  for (const file of files) visit(file.sourceFile)
   return names
 }
 
-function portInterfaces(): ts.InterfaceDeclaration[] {
-  const declared = new Map<string, ts.InterfaceDeclaration>()
+function portInterfaces(): InterfaceDeclaration[] {
+  const declared = new Map<string, InterfaceDeclaration>()
   for (const file of files)
-    for (const statement of file.statements)
-      if (ts.isInterfaceDeclaration(statement)) declared.set(statement.name.text, statement)
+    for (const statement of file.sourceFile.statements)
+      if (isInterfaceDeclaration(statement)) declared.set(statement.name.text, statement)
   return ['HarnessPorts', 'HostPorts']
     .flatMap((group) => declared.get(group)?.members ?? [])
-    .filter(ts.isPropertySignature)
+    .filter(isPropertySignatureDeclaration)
     .map((member) =>
-      member.type && ts.isTypeReferenceNode(member.type) && ts.isIdentifier(member.type.typeName)
+      member.type && isTypeReferenceNode(member.type) && isIdentifier(member.type.typeName)
         ? member.type.typeName.text
         : ''
     )
     .map((name) => declared.get(name))
-    .filter((port): port is ts.InterfaceDeclaration => port !== undefined)
+    .filter((port): port is InterfaceDeclaration => port !== undefined)
 }
 
-const tagTexts = (node: ts.Node, tag: string) =>
-  ts
-    .getJSDocTags(node)
+const tagTexts = (node: Node, tag: string) =>
+  getJSDocTags(node)
     .filter((t) => t.tagName.text === tag)
-    .map((t) => ts.getTextOfJSDocComment(t.comment)?.trim() ?? '')
+    .map((t) => getTextOfJSDocComment(t.comment)?.trim() ?? '')
 
 describe('port naming and documentation', () => {
   // Catches a port, method or parameter named after one harness's primitive (a Durable task, a Pi session or hook,
@@ -85,7 +95,7 @@ describe('port naming and documentation', () => {
   it('documents every port for each harness, with its keys and waits', () => {
     const ports = portInterfaces()
     // Catches a port the discovery skips (a member not typed by a plain reference), which would escape this check.
-    expect(ports).toHaveLength(20)
+    expect(ports).toHaveLength(19)
     const gaps = ports.flatMap((port) => {
       const name = port.name.text
       const harnesses = tagTexts(port, 'harness').map((text) => text.split(/\s+/)[0])

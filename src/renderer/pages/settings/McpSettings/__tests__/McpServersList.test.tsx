@@ -47,8 +47,8 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 
 vi.mock('@renderer/pages/settings/DependenciesSettings/EnvironmentDependencies', () => ({ default: () => null }))
-vi.mock('../AddMcpServerModal', () => ({ default: () => null }))
-vi.mock('../QuickCreateMcpServerDialog', () => ({ default: () => null }))
+vi.mock('@renderer/components/mcp/AddMcpServerModal', () => ({ default: () => null }))
+vi.mock('@renderer/components/mcp/QuickCreateMcpServerDialog', () => ({ default: () => null }))
 vi.mock('../McpServerCard', () => ({ default: () => null }))
 
 vi.mock('react-i18next', async (importOriginal) => {
@@ -56,11 +56,10 @@ vi.mock('react-i18next', async (importOriginal) => {
   return {
     ...actual,
     useTranslation: () => ({
-      t: (key: string, values?: { name?: string }) =>
+      t: (key: string) =>
         ({
           'settings.mcp.exportAsJson': 'Export as JSON',
           'settings.mcp.exportFailed': 'Failed to export MCP servers',
-          'settings.mcp.exportDuplicateName': `Cannot export MCP servers with duplicate names: ${values?.name}`,
           'common.add': 'Add',
           'settings.mcp.search.tooltip': 'Search MCP servers',
           'common.no_results': 'No results'
@@ -136,11 +135,13 @@ describe('McpServersList protocol install', () => {
       expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.protocol_install.install', { requestId: 'request-1' })
     )
     expect(mocks.refetch).toHaveBeenCalledOnce()
-    expect(mocks.navigate).toHaveBeenCalledWith({
-      to: '/settings/mcp/settings/$serverId',
-      params: { serverId: 'second-server-id' },
-      search: { autoEnable: 'true' }
-    })
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith({
+        to: '/settings/mcp/settings/$serverId',
+        params: { serverId: 'second-server-id' },
+        search: { autoEnable: 'true' }
+      })
+    )
   })
 
   it('restores a pending request after remount and removes it only after cancellation', async () => {
@@ -161,6 +162,41 @@ describe('McpServersList protocol install', () => {
     )
     expect(screen.queryByText('first-server')).not.toBeInTheDocument()
     expect(mocks.navigate).not.toHaveBeenCalled()
+  })
+
+  it('retains the canceled request through its exit before showing the next request', async () => {
+    const getComputedStyle = window.getComputedStyle
+    const styleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
+      const styles = getComputedStyle(element)
+      return new Proxy(styles, {
+        get(target, property, receiver) {
+          if (property === 'animationName') return element.getAttribute('data-state') === 'closed' ? 'exit' : 'enter'
+          if (property === 'display') return 'grid'
+          return Reflect.get(target, property, receiver)
+        }
+      })
+    })
+    mocks.pendingProtocolInstalls.push({
+      requestId: 'request-2',
+      servers: [{ ...protocolServers[0], name: 'queued-server' }]
+    })
+    const user = userEvent.setup()
+    try {
+      render(<McpServersList />)
+      await screen.findByText('first-server')
+      const closingDialog = screen.getByRole('dialog')
+
+      await user.click(screen.getByRole('button', { name: 'common.cancel' }))
+
+      expect(closingDialog).toBeInTheDocument()
+      expect(closingDialog).toHaveAttribute('data-state', 'closed')
+      expect(closingDialog).toHaveTextContent('first-server')
+      expect(screen.queryByText('queued-server')).not.toBeInTheDocument()
+      expect(await screen.findByText('queued-server')).toBeInTheDocument()
+      expect(closingDialog).not.toBeInTheDocument()
+    } finally {
+      styleSpy.mockRestore()
+    }
   })
 
   it('keeps a new request queued until the current install completes', async () => {
@@ -258,28 +294,26 @@ describe('MCP JSON export', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
-  it('refuses duplicate names before Save and disables a second export while Save is pending', async () => {
+  it('exports servers that share a name and disables a second export while Save is pending', async () => {
     const user = userEvent.setup()
-    const save = vi.spyOn(window.api.file, 'save')
-    mocks.servers = [
-      { id: 'a', name: 'same', isActive: false },
-      { id: 'b', name: 'same', isActive: true }
-    ]
-    const view = render(<McpServersList />)
-    await user.click(screen.getByRole('button', { name: 'Add' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Export as JSON' }))
-    expect(save).not.toHaveBeenCalled()
-    expect(toast.error).toHaveBeenCalledWith('Cannot export MCP servers with duplicate names: same')
-    mocks.servers = [mocks.servers[0]]
     let resolve!: (path: string | null) => void
-    save.mockReturnValue(
+    const save = vi.spyOn(window.api.file, 'save').mockReturnValue(
       new Promise((done) => {
         resolve = done
       })
     )
-    view.rerender(<McpServersList />)
+    mocks.servers = [
+      { id: 'a', name: 'same', isActive: false },
+      { id: 'b', name: 'same', isActive: true }
+    ]
+    render(<McpServersList />)
     await user.click(screen.getByRole('button', { name: 'Add' }))
     await user.click(screen.getByRole('menuitem', { name: 'Export as JSON' }))
+    expect(save).toHaveBeenCalledOnce()
+    expect(Object.keys(JSON.parse(new TextDecoder().decode(save.mock.calls[0][1] as Uint8Array)).mcpServers)).toEqual([
+      'same',
+      'same-2'
+    ])
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(screen.getByRole('menuitem', { name: 'Export as JSON' })).toHaveAttribute('aria-disabled', 'true')
     await act(async () => resolve(null))

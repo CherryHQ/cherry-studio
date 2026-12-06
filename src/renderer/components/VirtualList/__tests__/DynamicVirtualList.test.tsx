@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import React, { useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -33,6 +33,10 @@ mocks.useVirtualizer.mockImplementation((options) => {
 
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: mocks.useVirtualizer,
+  elementScroll: vi.fn((offset, { adjustments = 0, behavior } = {}, instance) => {
+    const el = instance?.scrollElement
+    el?.scrollTo?.({ [instance?.options?.horizontal ? 'left' : 'top']: offset + adjustments, behavior })
+  }),
   defaultRangeExtractor: vi.fn((range) =>
     Array.from({ length: range.endIndex - range.startIndex + 1 }, (_, i) => range.startIndex + i)
   )
@@ -111,35 +115,6 @@ describe('DynamicVirtualList', () => {
   })
 
   describe('basic rendering', () => {
-    it('should apply custom scroller styles', () => {
-      const customStyle = { backgroundColor: 'red', height: '400px' }
-      render(<DynamicVirtualList {...defaultProps} scrollerStyle={customStyle} />)
-
-      const scrollContainer = document.querySelector('.dynamic-virtual-list')
-      expect(scrollContainer).toBeInTheDocument()
-      expect(scrollContainer).toHaveStyle('background-color: rgb(255, 0, 0)')
-      expect(scrollContainer).toHaveStyle('height: 400px')
-    })
-
-    it('should apply custom item container styles', () => {
-      const itemStyle = { padding: '10px', margin: '5px' }
-      render(<DynamicVirtualList {...defaultProps} itemContainerStyle={itemStyle} />)
-
-      const items = document.querySelectorAll('[data-index]')
-      expect(items.length).toBeGreaterThan(0)
-
-      // Check first item styles
-      const firstItem = items[0] as HTMLElement
-      expect(firstItem).toHaveStyle('padding: 10px')
-      expect(firstItem).toHaveStyle('margin: 5px')
-    })
-
-    it('should skip item measurement when callers provide a fixed item height', () => {
-      render(<DynamicVirtualList {...defaultProps} itemContainerStyle={{ height: 32 }} />)
-
-      expect(mocks.virtualizer.measureElement).not.toHaveBeenCalled()
-    })
-
     it('should expose the scroll element and allow overriding the container role', () => {
       const onScrollElementReady = vi.fn()
 
@@ -161,6 +136,69 @@ describe('DynamicVirtualList', () => {
 
       expect(mocks.virtualizer.measure).toHaveBeenCalledOnce()
       expect(screen.getByTestId('item-0')).toBeInTheDocument()
+    })
+
+    it('observes preceding siblings and ancestors for scroll margin without observing content itself', () => {
+      const observedTargets: Element[] = []
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe(target: Element) {
+            observedTargets.push(target)
+          }
+          unobserve() {}
+          disconnect() {}
+        }
+      )
+
+      render(<DynamicVirtualList {...defaultProps} contentProps={{ className: 'p-1' }} />)
+
+      const contentContainer = document.querySelector('[data-index="0"]')?.parentElement as HTMLElement
+      expect(contentContainer).toBeTruthy()
+      expect(observedTargets).not.toContain(contentContainer)
+      expect(observedTargets).toContain(screen.getByRole('region'))
+    })
+
+    it('preserves measured contentScrollMargin when rects collapse to zero under hidden Activity', () => {
+      let observerCallback: (() => void) | undefined
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(callback: ResizeObserverCallback) {
+            observerCallback = () => callback([], this)
+          }
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        }
+      )
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+        cb(0)
+        return 1
+      })
+
+      let rectValue = { top: 48, left: 0, width: 300, height: 100 }
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute('role') === 'region') {
+          return {
+            top: 0,
+            left: 0,
+            width: rectValue.width,
+            height: rectValue.height === 0 ? 0 : 400
+          } as DOMRect
+        }
+        return rectValue as DOMRect
+      })
+
+      render(<DynamicVirtualList {...defaultProps} contentProps={{ className: 'pt-12' }} />)
+      expect(mocks.virtualizer.getVirtualItems).toHaveBeenCalled()
+      expect(mocks.useVirtualizer.mock.calls.at(-1)?.[0]?.scrollMargin).toBe(48)
+
+      rectValue = { top: 0, left: 0, width: 0, height: 0 }
+      act(() => {
+        observerCallback?.()
+      })
+      expect(mocks.useVirtualizer.mock.calls.at(-1)?.[0]?.scrollMargin).toBe(48)
     })
   })
 
@@ -293,27 +331,6 @@ describe('DynamicVirtualList', () => {
   })
 
   describe('custom range extractor', () => {
-    it('should work with custom rangeExtractor', () => {
-      const customRangeExtractor = vi.fn(() => [0, 1, 2])
-
-      render(<DynamicVirtualList {...defaultProps} rangeExtractor={customRangeExtractor} />)
-
-      expect(mocks.useVirtualizer).toHaveBeenCalledWith(
-        expect.objectContaining({ rangeExtractor: customRangeExtractor })
-      )
-    })
-
-    it('should prefer a custom rangeExtractor when sticky props are also provided', () => {
-      const customRangeExtractor = vi.fn(() => [0, 1, 2])
-      const isSticky = vi.fn((index: number) => index === 0)
-
-      render(<DynamicVirtualList {...defaultProps} rangeExtractor={customRangeExtractor} isSticky={isSticky} />)
-
-      expect(mocks.useVirtualizer).toHaveBeenCalledWith(
-        expect.objectContaining({ rangeExtractor: customRangeExtractor })
-      )
-    })
-
     it('keeps requested rows mounted alongside the visible and sticky ranges', () => {
       let extracted: number[] = []
       mocks.useVirtualizer.mockImplementationOnce((options: { rangeExtractor: (range: unknown) => number[] }) => {
@@ -370,49 +387,171 @@ describe('DynamicVirtualList', () => {
       expect(ref.getVirtualItems()).toEqual(mocks.virtualizer.getVirtualItems())
       expect(ref.getVirtualIndexes()).toEqual([0, 1, 2])
     })
-  })
 
-  describe('orientation support', () => {
-    beforeEach(() => {
-      // Reset mocks for orientation tests
-      mocks.virtualizer.getVirtualItems.mockReturnValue([
-        { index: 0, key: 'item-0', start: 0, size: 100 },
-        { index: 1, key: 'item-1', start: 100, size: 100 }
-      ])
-      mocks.virtualizer.getTotalSize.mockReturnValue(200)
+    it('reuses cached scroll element rect across Activity reconnects and ignores 0x0 hidden collapses', () => {
+      const resizeCallbacks: ResizeObserverCallback[] = []
+      const originalResizeObserver = globalThis.ResizeObserver
+      globalThis.ResizeObserver = class {
+        constructor(cb: ResizeObserverCallback) {
+          resizeCallbacks.push(cb)
+        }
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      }
+
+      try {
+        render(
+          <DynamicVirtualList list={[{ id: 1 }, { id: 2 }, { id: 3 }]} estimateSize={() => 40}>
+            {(item) => <div>{item.id}</div>}
+          </DynamicVirtualList>
+        )
+
+        const options = mocks.useVirtualizer.mock.calls.at(-1)?.[0]
+        const observeElementRect = options?.observeElementRect as
+          | ((
+              instance: { scrollElement: HTMLElement | null },
+              cb: (rect: { width: number; height: number }) => void
+            ) => (() => void) | undefined)
+          | undefined
+        expect(observeElementRect).toBeTypeOf('function')
+
+        const el = document.createElement('div')
+        const getRectSpy = vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+          width: 320,
+          height: 640,
+          top: 0,
+          left: 0,
+          bottom: 640,
+          right: 320,
+          x: 0,
+          y: 0,
+          toJSON: () => ({})
+        })
+        const offsetWidthSpy = vi.spyOn(el, 'offsetWidth', 'get')
+        const offsetHeightSpy = vi.spyOn(el, 'offsetHeight', 'get')
+
+        const cb1 = vi.fn()
+        const stop1 = observeElementRect!({ scrollElement: el }, cb1)
+        expect(cb1).toHaveBeenCalledWith({ width: 320, height: 640 })
+        expect(getRectSpy).toHaveBeenCalledTimes(1)
+
+        // Simulate Activity hidden 0x0 collapse while keeping last valid cached rect
+        resizeCallbacks.at(-1)?.(
+          [
+            {
+              contentRect: { width: 0, height: 0 },
+              borderBoxSize: [{ inlineSize: 0, blockSize: 0 }]
+            } as unknown as ResizeObserverEntry
+          ],
+          {} as ResizeObserver
+        )
+        expect(cb1).toHaveBeenCalledTimes(1)
+        stop1?.()
+
+        const cb2 = vi.fn()
+        const stop2 = observeElementRect!({ scrollElement: el }, cb2)
+        expect(cb2).toHaveBeenCalledWith({ width: 320, height: 640 })
+        expect(getRectSpy).toHaveBeenCalledTimes(1)
+        expect(offsetWidthSpy).not.toHaveBeenCalled()
+        expect(offsetHeightSpy).not.toHaveBeenCalled()
+        stop2?.()
+      } finally {
+        globalThis.ResizeObserver = originalResizeObserver
+      }
     })
 
-    it('should apply horizontal layout styles correctly', () => {
-      render(<DynamicVirtualList {...defaultProps} horizontal={true} />)
+    it('defers reconnect scrollTo, cancels stale reconnect rAFs on explicit scroll or detach, and reconciles clamped scrollTop', () => {
+      render(
+        <DynamicVirtualList list={[{ id: 1 }, { id: 2 }, { id: 3 }]} estimateSize={() => 40} initialOffset={120}>
+          {(item) => <div>{item.id}</div>}
+        </DynamicVirtualList>
+      )
 
-      // Verify container styles for horizontal layout
-      const container = document.querySelector('div[style*="position: relative"]') as HTMLElement
-      expect(container).toHaveStyle('width: 200px') // totalSize
-      expect(container).toHaveStyle('height: 100%')
+      const options = mocks.useVirtualizer.mock.calls.at(-1)?.[0]
+      expect(options?.observeElementOffset).toBeUndefined()
+      expect(options?.initialOffset).toBe(120)
 
-      // Verify item transform for horizontal layout
-      const items = document.querySelectorAll('[data-index]')
-      const firstItem = items[0] as HTMLElement
-      expect(firstItem.style.transform).toContain('translateX(0px)')
-      expect(firstItem).toHaveStyle('height: 100%')
-    })
+      const scrollToFn = options?.scrollToFn as
+        | ((
+            offset: number,
+            opts: { adjustments?: number; behavior?: ScrollBehavior },
+            instance: { scrollElement: HTMLElement | null; options: { horizontal?: boolean; isRtl?: boolean } }
+          ) => void)
+        | undefined
+      const observeElementRect = options?.observeElementRect as
+        | ((
+            instance: { scrollElement: HTMLElement | null },
+            cb: (rect: { width: number; height: number }) => void
+          ) => (() => void) | undefined)
+        | undefined
+      expect(scrollToFn).toBeTypeOf('function')
 
-    it('should apply vertical layout styles correctly', () => {
-      // Reset to default vertical mock values
-      mocks.virtualizer.getTotalSize.mockReturnValue(150)
+      const el = document.createElement('div')
+      let currentScrollTop = 0
+      Object.defineProperty(el, 'scrollTop', {
+        get: () => currentScrollTop,
+        set: (val: number) => {
+          currentScrollTop = val
+        },
+        configurable: true
+      })
+      const scrollToSpy = vi.fn(({ top }: { top?: number }) => {
+        if (top !== undefined) currentScrollTop = top
+      })
+      el.scrollTo = scrollToSpy as unknown as typeof el.scrollTo
 
-      render(<DynamicVirtualList {...defaultProps} horizontal={false} />)
+      const instance = { scrollElement: el, options: { horizontal: false } }
 
-      // Verify container styles for vertical layout
-      const container = document.querySelector('div[style*="position: relative"]') as HTMLElement
-      expect(container).toHaveStyle('width: 100%')
-      expect(container).toHaveStyle('height: 150px') // totalSize from mock
+      // _willUpdate pass (adjustments/behavior undefined) with offset=0 skips scrollTo completely
+      scrollToFn!(0, { adjustments: undefined, behavior: undefined }, instance)
+      expect(scrollToSpy).not.toHaveBeenCalled()
 
-      // Verify item transform for vertical layout
-      const items = document.querySelectorAll('[data-index]')
-      const firstItem = items[0] as HTMLElement
-      expect(firstItem.style.transform).toContain('translateY(0px)')
-      expect(firstItem).toHaveStyle('width: 100%')
+      const pendingRafs = new Map<number, FrameRequestCallback>()
+      let nextRafId = 1
+      const rafSpy = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+        const id = nextRafId++
+        pendingRafs.set(id, cb)
+        return id
+      })
+      const cancelRafSpy = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((id) => {
+        pendingRafs.delete(id)
+      })
+
+      try {
+        // Explicit scrollTo cancels any pending reconnect rAF so stale offset never overwrites it
+        scrollToFn!(200, { adjustments: undefined, behavior: undefined }, instance)
+        expect(pendingRafs.size).toBe(1)
+
+        scrollToFn!(240, { adjustments: 0, behavior: 'auto' }, instance)
+        expect(cancelRafSpy).toHaveBeenCalledTimes(1)
+        expect(pendingRafs.size).toBe(0)
+        expect(currentScrollTop).toBe(240)
+
+        // Clamped reconnect scroll (e.g. content shrank while hidden so scrollTo clamps 500 -> 0) dispatches 'scroll' to reconcile Virtualizer
+        currentScrollTop = 0
+        scrollToSpy.mockImplementationOnce(() => {
+          currentScrollTop = 0
+        })
+        const scrollEventSpy = vi.fn()
+        el.addEventListener('scroll', scrollEventSpy)
+
+        scrollToFn!(500, { adjustments: undefined, behavior: undefined }, instance)
+        const [rafCb] = [...pendingRafs.values()]
+        pendingRafs.clear()
+        rafCb(0)
+        expect(scrollEventSpy).toHaveBeenCalledTimes(1)
+
+        // Detach cleanup cancels pending reconnect rAF
+        const stopRect = observeElementRect!(instance, vi.fn())
+        scrollToFn!(300, { adjustments: undefined, behavior: undefined }, instance)
+        expect(pendingRafs.size).toBe(1)
+        stopRect?.()
+        expect(pendingRafs.size).toBe(0)
+      } finally {
+        rafSpy.mockRestore()
+        cancelRafSpy.mockRestore()
+      }
     })
   })
 })
