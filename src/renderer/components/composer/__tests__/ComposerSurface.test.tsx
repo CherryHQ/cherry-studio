@@ -2061,28 +2061,36 @@ describe('ComposerSurface', () => {
   })
 
   it('completes only declared first arguments and keeps the draft on dismiss', async () => {
-    const commands = [{ command: '/goal', subcommands: ['pause', 'resume', 'clear'] }, { command: '/deploy' }]
+    const commands = [
+      { command: '/goal', subcommands: ['pause', 'resume', 'clear', 'edit', 'rounds', 'budget'] },
+      { command: '/deploy' }
+    ]
     const view = render(<ComposerSurface {...baseProps} quickPanelEnabled agentSlashCommands={[]} />)
     const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
     const editor = new Editor({ extensions: createComposerEditorPreset(mocks.editorPresetOptions) })
     try {
       await act(async () => {
-        editor.commands.insertContent('/goal ')
+        editor.commands.insertContent('/goal pa')
       })
       expect(mocks.quickPanelOpen).not.toHaveBeenCalled()
       view.rerender(<ComposerSurface {...baseProps} quickPanelEnabled agentSlashCommands={commands} />)
-      expect(mocks.quickPanelOpen.mock.lastCall?.[0].list.map((item: QuickPanelListItem) => item.label)).toEqual([
-        'pause',
-        'resume',
-        'clear'
-      ])
-      await act(async () => {
-        editor.commands.insertContent('pa')
-      })
       const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
       expect(panel?.list.map((item: QuickPanelListItem) => item.label)).toEqual(['pause'])
       await act(async () => panel.list[0].action())
       expect(editor.getText()).toBe('/goal pause')
+
+      await act(async () => {
+        editor.commands.clearContent()
+        editor.commands.insertContent('/goal ')
+      })
+      expect(mocks.quickPanelOpen.mock.lastCall?.[0].list.map((item: QuickPanelListItem) => item.label)).toEqual([
+        'pause',
+        'resume',
+        'clear',
+        'edit',
+        'rounds',
+        'budget'
+      ])
 
       for (const text of ['/goal pause now', '/goal edit', '/deploy pa', '/unknown pa']) {
         mocks.quickPanelOpen.mockClear()
