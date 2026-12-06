@@ -1085,9 +1085,10 @@ function resolveDeclaredChatEndpointTypes(
 const iteracomputeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.iteracompute),
   fetch: async (provider, signal) => {
-    const modelsUrl =
-      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
-      `${formatApiHost(getBaseUrl(provider))}/models`
+    const baseUrl = formatApiHost(getBaseUrl(provider))
+    const modelsUrl = baseUrl
+      ? `${baseUrl}/models`
+      : (provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ?? '')
     const response = await getFromApi({
       url: modelsUrl,
       headers: defaultHeaders(provider),

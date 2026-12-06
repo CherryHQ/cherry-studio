@@ -2406,4 +2406,28 @@ describe('listModels — IteraCompute advertised routes', () => {
     expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
     expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
+
+  it('uses the overridden base URL for discovery even when preset modelsApiUrls.default is present', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'Auto' }] } })
+    const { models } = await listModels(
+      makeProvider({
+        ...provider,
+        endpointConfigs: {
+          ...provider.endpointConfigs,
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            adapterFamily: 'openai-compatible',
+            baseUrl: 'https://relay.example.com/v1',
+            modelsApiUrls: { default: 'https://api.iteracompute.com/v1/models' }
+          }
+        },
+        settings: { extraHeaders: { 'X-Custom': 'override-only' } }
+      })
+    )
+    expect(models.map((m) => m.apiModelId)).toEqual(['Auto'])
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
+    const request = aiSdkGetFromApiMock.mock.calls[0][0]
+    expect(request.url).toBe('https://relay.example.com/v1/models')
+    expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
+    expect(new Headers(request.headers).get('x-custom')).toBe('override-only')
+  })
 })
