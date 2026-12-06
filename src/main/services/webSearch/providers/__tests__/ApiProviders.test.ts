@@ -43,6 +43,7 @@ vi.mock('@main/services/RegionService', () => ({
 }))
 
 import { ApiKeyRotationState } from '../../utils/provider'
+import { AutomProvider } from '../api/AutomProvider'
 import { BochaProvider } from '../api/BochaProvider'
 import { Crawl4AIProvider } from '../api/Crawl4AIProvider'
 import { DeepSeekProvider } from '../api/DeepSeekProvider'
@@ -652,6 +653,70 @@ describe('main web search API providers', () => {
         }
       ]
     })
+  })
+
+  it('matches the Autom search request and normalizes fixture results', async () => {
+    fetchMock.mockResolvedValue(createJsonResponse(loadFixtureJson('autom-response.json')))
+
+    const provider = createProviderDriver(
+      AutomProvider,
+      createProvider({ id: 'autom', name: 'Autom', apiKeys: ['autom-key'], apiHost: 'https://api.autom.dev' })
+    )
+
+    const abortController = new AbortController()
+    const result = await provider.searchKeywords('latest web research', runtimeConfig, {
+      signal: abortController.signal
+    })
+
+    expect(fetchMock.mock.lastCall?.[1]?.signal).toBe(abortController.signal)
+    expect(toRequestSnapshot(fetchMock.mock.lastCall as [string, RequestInit | undefined])).toEqual({
+      body: null,
+      headers: {
+        accept: 'application/json',
+        'x-api-key': 'autom-key'
+      },
+      method: 'GET',
+      url: 'https://api.autom.dev/v1/google/search?query=latest+web+research'
+    })
+    expect(result).toEqual({
+      capability: 'searchKeywords',
+      inputs: ['latest web research'],
+      providerId: 'autom',
+      query: 'latest web research',
+      results: [
+        {
+          content: 'Autom Snippet',
+          sourceInput: 'latest web research',
+          title: 'Autom Title',
+          url: 'https://autom.example/result'
+        },
+        {
+          content: 'Untitled result',
+          sourceInput: 'latest web research',
+          title: 'second.example',
+          url: 'https://second.example/page'
+        },
+        {
+          content: 'Third Snippet',
+          sourceInput: 'latest web research',
+          title: 'Third Title',
+          url: 'https://third.example/'
+        }
+      ]
+    })
+  })
+
+  it('routes Autom searches to the engine saved in the provider settings', async () => {
+    fetchMock.mockResolvedValue(createJsonResponse(loadFixtureJson('autom-response.json')))
+
+    const provider = createProviderDriver(
+      AutomProvider,
+      createProvider({ id: 'autom', apiKeys: ['autom-key'], apiHost: 'https://api.autom.dev', engines: ['bing'] })
+    )
+
+    await provider.searchKeywords('latest web research', runtimeConfig)
+
+    expect(fetchMock.mock.lastCall?.[0]).toBe('https://api.autom.dev/v1/bing/search?query=latest+web+research')
   })
 
   it('matches the DeepSeek search request and prefers the model-facing summary', async () => {

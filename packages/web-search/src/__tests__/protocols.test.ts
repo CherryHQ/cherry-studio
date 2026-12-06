@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 import { createWebSearchClient } from '../createWebSearchClient'
+import { autom } from '../providers/autom'
 import { bocha } from '../providers/bocha'
 import { crawl4ai } from '../providers/crawl4ai'
 import { deepseek } from '../providers/deepseek'
@@ -115,6 +116,51 @@ describe('portable provider contracts', () => {
     expect(requests[0].body).toBeUndefined()
     expect(new Headers(requests[0].headers).get('x-api-key')).toBe('test-key')
     expect(result.results[0].content).toBe('Serply Description')
+  })
+
+  it('sends Autom searches as an x-api-key GET to Google and keeps only linked organic results', async () => {
+    const { client, requests } = setup(autom, fixture('autom-response.json'))
+    const result = await client.execute({
+      ...search('autom'),
+      input: 'a&b/c',
+      config: { apiHost: 'https://service.example/proxy', maxResults: 2 }
+    })
+    expect(requests[0].url).toBe('https://service.example/proxy/v1/google/search?query=a%26b%2Fc')
+    expect(requests[0].method).toBe('GET')
+    expect(requests[0].body).toBeUndefined()
+    const headers = new Headers(requests[0].headers)
+    expect(headers.get('x-api-key')).toBe('test-key')
+    expect(headers.get('authorization')).toBeNull()
+    expect(result.results).toEqual([
+      { title: 'Autom Title', content: 'Autom Snippet', url: 'https://autom.example/result', sourceInput: 'a&b/c' },
+      { title: 'second.example', content: 'Untitled result', url: 'https://second.example/page', sourceInput: 'a&b/c' }
+    ])
+  })
+
+  it.each([
+    [['bing'], 'bing'],
+    [[' Brave '], 'brave'],
+    [['unknown'], 'google'],
+    [[], 'google']
+  ])('routes Autom engines %j to /v1/%s/search with only the query', async (engines, engine) => {
+    const { client, requests } = setup(autom, fixture('autom-response.json'))
+    await client.execute({ ...search('autom'), config: { apiHost: 'https://api.autom.dev', maxResults: 4, engines } })
+    expect(requests[0].url).toBe(`https://api.autom.dev/v1/${engine}/search?query=hello`)
+  })
+
+  it('surfaces Autom error bodies without leaking the key', async () => {
+    const failed = setup(autom, JSON.stringify({ error: 'Invalid API key test-key' }), 401)
+    await expect(failed.client.execute(search('autom'))).rejects.toMatchObject({
+      kind: 'http',
+      status: 401,
+      message: 'autom request failed: HTTP 401 Invalid API key [redacted]'
+    })
+    const soft = setup(autom, JSON.stringify({ error: 'Search failed' }))
+    await expect(soft.client.execute(search('autom'))).rejects.toMatchObject({
+      kind: 'provider',
+      code: 'provider_error',
+      message: 'Search failed'
+    })
   })
 
   it('sends SearchApi keys as a bearer header and keeps only the requested organic results', async () => {

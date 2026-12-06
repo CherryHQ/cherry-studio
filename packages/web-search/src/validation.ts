@@ -49,8 +49,8 @@ export function validateWebSearchCall(call: WebSearchCall): readonly WebSearchVa
     if (!Number.isInteger(call.config.maxResults) || call.config.maxResults <= 0) {
       add('input_invalid', ['config', 'maxResults'], 'maxResults must be a positive integer')
     }
-    if (call.config.engines?.length && call.providerId !== 'searxng') {
-      add('option_unsupported', ['config', 'engines'], 'Only SearXNG supports engines')
+    if (call.config.engines?.length && !['searxng', 'autom'].includes(call.providerId)) {
+      add('option_unsupported', ['config', 'engines'], 'Only SearXNG and Autom support engines')
     }
     if (call.config.useDefaultResultCount !== undefined && call.providerId !== 'yuanbao') {
       add('option_unsupported', ['config', 'useDefaultResultCount'], 'Only Yuanbao supports the default result count')
