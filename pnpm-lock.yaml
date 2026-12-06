@@ -385,6 +385,9 @@ importers:
       better-sqlite3:
         specifier: 13.0.3
         version: 13.0.3
+      bmp-js:
+        specifier: 0.1.0
+        version: 0.1.0
       cross-spawn:
         specifier: 7.0.6
         version: 7.0.6
