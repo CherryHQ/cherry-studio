@@ -52,6 +52,7 @@ import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/mod
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { SerializedError } from '@shared/types/error'
 import { KeyedMutex } from '@shared/utils/async'
+import { isBusyErrorMessage } from '@shared/utils/errorCategory'
 
 import type { AiRequestOptions, AsInProcess } from '../AiService'
 import { applyTurnOutputAttributes } from '../observability'
@@ -313,6 +314,53 @@ function findBufferedToolInput(exec: StreamExecution, toolCallId: string): UIMes
  *  thrown error whenever it still carries them. */
 function hasHttpMetadata(error: SerializedError): boolean {
   return error.statusCode != null || error.responseBody != null
+}
+
+/**
+ * Agent-session busy rejections must never be labeled as stream interruptions.
+ * The external runtime surfaces them as `RequestError -32600` with
+ * `data.code = turn.agent_busy` ("another turn is already in progress").
+ */
+function isBusySerializedError(error: SerializedError): boolean {
+  if (error.providerErrorCategory === 'busy') return true
+  if ((error as Record<string, unknown>).code === -32600 || (error as Record<string, unknown>).code === '-32600') {
+    const haystack = [
+      error.message,
+      error.responseBody,
+      (() => {
+        try {
+          return error.data !== undefined && error.data !== null
+            ? typeof error.data === 'string'
+              ? error.data
+              : JSON.stringify(error.data)
+            : ''
+        } catch {
+          return ''
+        }
+      })()
+    ]
+      .filter(Boolean)
+      .join('\n')
+    if (/busy|already in progress/i.test(haystack)) return true
+  }
+  const text = [
+    error.message,
+    typeof error.responseBody === 'string' ? error.responseBody : '',
+    (() => {
+      try {
+        return error.data !== undefined && error.data !== null
+          ? typeof error.data === 'string'
+            ? error.data
+            : JSON.stringify(error.data)
+          : ''
+      } catch {
+        return ''
+      }
+    })()
+  ]
+    .filter(Boolean)
+    .join('\n')
+  return isBusyErrorMessage(text)
 }
 
 /**
@@ -2373,7 +2421,11 @@ export class AiStreamManager extends BaseService {
           { topicId, modelId, err: chatErrorContext(err) }
         )
       }
-      await this.onExecutionError(topicId, modelId, serializeError(err), exec, err)
+      const serializedPreStream = serializeError(err)
+      if (isBusySerializedError(serializedPreStream)) {
+        serializedPreStream.providerErrorCategory = 'busy'
+      }
+      await this.onExecutionError(topicId, modelId, serializedPreStream, exec, err)
       return
     }
 
@@ -2497,7 +2549,13 @@ export class AiStreamManager extends BaseService {
           ? errorFromStreamChunk(result.streamErrorText)
           : fromThrow
       if (fromThrow.reportingHandled === true) serialized.reportingHandled = true
-      if (!abortShaped) serialized.streamStage = 'response-stream'
+      // Busy rejections are session-state errors, not transport interruptions:
+      // keep them out of the `stream` bucket and preserve the busy diagnosis.
+      if (isBusySerializedError(serialized)) {
+        serialized.providerErrorCategory = 'busy'
+      } else if (!abortShaped) {
+        serialized.streamStage = 'response-stream'
+      }
       await this.onExecutionError(topicId, modelId, serialized, exec, result.threw.error)
       return
     }

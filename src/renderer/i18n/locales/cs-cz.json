@@ -1720,6 +1720,7 @@
   "error.diagnosis.ai_result": "Výsledek diagnózy pomocí AI",
   "error.diagnosis.auth": "Klíč API je neplatný, zkontrolujte jej a nastavte znovu",
   "error.diagnosis.bad_request": "Požadavek poskytovatele selhal (HTTP 400)",
+  "error.diagnosis.busy": "Tato konverzace je stále zaneprázdněna předchozím tahem. Počkejte na jeho dokončení, nebo jej zastavte a zkuste to znovu",
   "error.diagnosis.codex_model_unsupported": "Codex nemůže tento model použít s aktuálním účtem nebo verzí CLI. Přepněte model, nebo aktualizujte CLI ve Službách agentů a zkuste to znovu.",
   "error.diagnosis.content": "Obsah byl zablokován bezpečnostním systémem, upravte jej a zkuste to znovu",
   "error.diagnosis.context_length": "Konverzace je příliš dlouhá, vymažte historii nebo začněte nový chat",
