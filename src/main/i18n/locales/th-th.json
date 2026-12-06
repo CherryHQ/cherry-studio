@@ -56,6 +56,7 @@
   "agent.session.workspace_status.inaccessible": "ไม่สามารถเข้าถึงเส้นทางเวิร์กสเปซ: {{path}}",
   "agent.session.workspace_status.missing": "ไม่มีเส้นทางเวิร์กสเปซ: {{path}}",
   "agent.session.workspace_status.not_directory": "เส้นทางเวิร์กสเปซไม่ใช่ไดเรกทอรี: {{path}}",
+  "agent.session.workspace_system_prompt_unreadable": "ไม่สามารถอ่านพรอมต์ system.md ในพื้นที่ทำงานได้ ให้กู้คืนเป็นไฟล์ Markdown ปกติ หรือย้ายรายการออกจากพื้นที่ทำงานเพื่อใช้พรอมต์เริ่มต้น",
   "agent.tools.to_markdown.unsupported_windows_arm64": "ไม่รองรับ to_markdown บน Windows ARM64 เนื่องจากตัวแปลงเอกสารที่มาพร้อมแอปไม่มีบิลด์แบบเนทีฟสำหรับแพลตฟอร์มนี้ การติดตั้งส่วนที่ต้องพึ่งพาใหม่จะไม่แก้ไขข้อจำกัดนี้",
   "apiGateway.docs.description": "HTTP API ที่เข้ากันได้กับ OpenAI, Anthropic และ Gemini สำหรับ Cherry Studio พร้อมด้วยเอนด์พอยต์เฉพาะของ Cherry (โมเดล, ความรู้)",
   "apiGateway.docs.language_switcher_label": "ภาษาของเอกสาร",
