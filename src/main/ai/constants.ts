@@ -76,6 +76,24 @@ export const ATTACHMENT_INPUT_SAFETY_RATIO = 0.9
  */
 export const MIN_INPUT_ROOM_RATIO = 0.2
 
+/**
+ * Emergency hard-ceiling ratio for the about-to-send prompt (#25897).
+ *
+ * The compaction trigger (`compress.thresholdPercent`, default 80%) leaves
+ * room for the completion in the common case, but it is only a trigger for
+ * LLM summarization — when summarization is disabled, fails, or cannot find
+ * a boundary (single large message, estimator undercount), the prompt can
+ * still reach 100% of the window and the provider rejects it outright
+ * (`request (72213 tokens) exceeds the available context size (72192 tokens)`).
+ *
+ * The hard ceiling is a non-LLM sliding-window fallback: when the estimate
+ * still exceeds `max(trigger, inputRoom * RATIO)`, drop oldest turns until it
+ * fits. 0.9 mirrors `ATTACHMENT_INPUT_SAFETY_RATIO` — the estimate is
+ * deliberately not a ledger, so the margin absorbs framing and tokenizer
+ * error while leaving the reply landing room.
+ */
+export const CONTEXT_HARD_CEILING_RATIO = 0.9
+
 /** Internal Claude Agent SDK → Cherry API Gateway bridge for Codex priority requests. */
 export const CHERRY_FAST_MODE_HEADER = 'X-Cherry-Fast-Mode'
 
