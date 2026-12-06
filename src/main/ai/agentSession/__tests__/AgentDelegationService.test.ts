@@ -236,4 +236,51 @@ describe('delegation ownership and terminal results', () => {
       await service._doStop()
     }
   })
+
+  it('reads and cancels the live retry through the original receipt', async () => {
+    const task = create()
+    messages.failSessionDelivery(task.message, { code: 'TARGET_UNAVAILABLE', message: 'Target unavailable' })
+    const followup = messages.retrySessionDelivery(task.session.id, task.message.id)
+    expect(followup).not.toBeNull()
+    expect(followup!.id).not.toBe(task.message.id)
+
+    expect(service.read(owner, task.message.id)).toMatchObject({ requestId: followup!.id, terminal: false })
+
+    await service.cancel(owner, task.message.id)
+    expect(service.read(owner, task.message.id)).toMatchObject({
+      requestId: followup!.id,
+      terminal: true,
+      delivery: { status: 'failed', error: { code: 'CANCELLED' } }
+    })
+  })
+
+  it('routes approvals and responses through the original receipt after retry', async () => {
+    const task = create()
+    messages.failSessionDelivery(task.message, { code: 'TARGET_UNAVAILABLE', message: 'Target unavailable' })
+    const followup = messages.retrySessionDelivery(task.session.id, task.message.id)
+    expect(followup).not.toBeNull()
+    const assistant = messages.saveMessage({
+      sessionId: task.session.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Working' }] } }
+    })
+    messages.transitionSessionDelivery(task.session.id, followup!.id, 'delivering', {
+      expected: ['accepted'],
+      turnRef: assistant.id
+    })
+    liveTurn = assistant.id
+    let resolved: boolean | undefined
+    toolApprovalRegistry.register({
+      approvalId: 'approval',
+      sessionId: task.session.id,
+      toolCallId: 'tool',
+      toolName: 'Bash',
+      originalInput: { command: 'pwd' },
+      resolve: (decision) => {
+        resolved = decision.approved
+      }
+    })
+    expect(service.read(owner, task.message.id).approvals).toMatchObject([{ approvalId: 'approval' }])
+    expect(service.respond(owner, task.message.id, 'approval', { approved: false })).toBe(true)
+    expect(resolved).toBe(false)
+  })
 })

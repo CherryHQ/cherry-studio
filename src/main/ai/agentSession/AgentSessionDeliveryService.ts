@@ -3,6 +3,7 @@ import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@d
 import { loggerService } from '@logger'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import type { AgentSessionDeliveryReadSnapshot } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
@@ -417,6 +418,51 @@ export class AgentSessionDeliveryService extends BaseService {
       }
     })
     return outcome
+  }
+
+  readDelivery(originSessionId: string, requestId: string): AgentSessionDeliveryReadSnapshot {
+    const candidates = agentSessionMessageService.listSessionDeliveries({ sessionId: originSessionId, requestId })
+    let request =
+      candidates.find(
+        (message) => message.id === requestId && message.delivery?.sender.sessionId === originSessionId
+      ) ?? candidates.find((message) => message.delivery?.sender.sessionId === originSessionId)
+    if (!request?.delivery) throw new Error('Delivery does not belong to this Session')
+    // A retry mints a follow-up request and links it from the failed attempt. Follow
+    // the chain so the sender card tracks the live attempt instead of going stale.
+    // The seen set is the cycle protection: retry links only ever point forward,
+    // so a repeated id ends the walk.
+    const seen = new Set([request.id])
+    for (;;) {
+      const nextId = request.delivery?.retriedAsRequestId
+      if (!nextId || seen.has(nextId)) break
+      seen.add(nextId)
+      let next: AgentSessionMessageEntity | null = null
+      try {
+        next = agentSessionMessageService.getSessionMessage(request.sessionId, nextId)
+      } catch (error) {
+        if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) break
+        throw error
+      }
+      if (!next?.delivery || next.delivery.sender.sessionId !== originSessionId) break
+      request = next
+    }
+    if (!request?.delivery) throw new Error('Delivery does not belong to this Session')
+    const delivery = request.delivery
+    return {
+      requestId: request.id,
+      originSessionId,
+      sessionId: request.sessionId,
+      delivery,
+      terminal: delivery.status === 'consumed' || delivery.status === 'failed'
+    }
+  }
+
+  retryDelivery(sessionId: string, messageId: string): boolean {
+    if (this.isShuttingDown || this.isWriteQuiesced) throw new Error('Agent Session delivery writes are paused')
+    const retried = agentSessionMessageService.retrySessionDelivery(sessionId, messageId)
+    if (!retried) return false
+    this.kick(retried.sessionId)
+    return true
   }
 
   private failBeforeStart(message: AgentSessionMessageEntity, error: unknown): void {

@@ -174,6 +174,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     if (!senderId) return false
     return application.get('AgentDelegationService').respond(originSessionId, requestId, approvalId, decision)
   },
+  'ai.agent.delivery.read': async ({ originSessionId, requestId }) =>
+    application.get('AgentSessionDeliveryService').readDelivery(originSessionId, requestId),
+  'ai.agent.delivery.retry': async ({ sessionId, messageId }) =>
+    application.get('AgentSessionDeliveryService').retryDelivery(sessionId, messageId),
   'ai.agent.session.predict_prompt': (input) => application.get('AgentSessionRuntimeService').predictPrompt(input),
   'ai.agent.session.abort_prediction': async ({ sessionId, requestId }) =>
     application.get('AgentSessionRuntimeService').abortPromptPrediction(sessionId, requestId),
