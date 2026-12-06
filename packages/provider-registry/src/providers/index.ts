@@ -56,8 +56,10 @@ import p_qiniu from './qiniu'
 import p_qwencloud from './qwencloud'
 import p_radeon_cloud from './radeon-cloud'
 import p_rapid_mlx from './rapid-mlx'
+import p_seb_ai from './seb-ai'
 import p_silicon from './silicon'
 import p_sophnet from './sophnet'
+
 import p_stepfun from './stepfun'
 import p_together from './together'
 import p_tokendance from './tokendance'
@@ -139,5 +141,6 @@ export const PROVIDERS: Provider[] = [
   p_mimo,
   p_zai,
   p_minimax_global,
-  p_commandcode
+  p_commandcode,
+  p_seb_ai
 ]
