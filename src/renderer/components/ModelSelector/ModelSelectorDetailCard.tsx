@@ -13,10 +13,10 @@ import { reasoningEffortLabel, SERVICE_TIER_LABEL_KEYS } from '@renderer/utils/r
 import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { resolveWebSearchCapabilityState, type WebSearchCapabilityState } from '@shared/utils/provider'
 
 import type { ModelSelectorModelItem } from './types'
 import { getProviderDisplayName } from './utils'
+import { resolveWebSearchCapabilityState, type WebSearchCapabilityState } from './webSearchCapability'
 
 type HoverCardPortalContainer = ComponentPropsWithoutRef<typeof HoverCardContent>['portalContainer']
 type HoverCardSide = NonNullable<ComponentPropsWithoutRef<typeof HoverCardContent>['side']>
