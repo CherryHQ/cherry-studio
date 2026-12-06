@@ -210,6 +210,29 @@ describe('LocalAgentAuthService', () => {
     await expect(service.readSubscriptionUsage(agent.id)).resolves.toEqual({ status: 'unavailable' })
   })
 
+  it('serves subscription quota again after a lifecycle restart', async () => {
+    const agent = agentService.createAgentWithId('restart-cursor', {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: {
+        presetId: 'cursor',
+        enabled: true,
+        args: [],
+        env: {},
+        account: { methodId: cursorLoginMethod.id, accountId: 'personal' }
+      }
+    })
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'personal' } })
+    mocks.readCursorQuota.mockResolvedValue({ status: 'available', readAt: 1, windows: [] })
+
+    await service._doInit()
+    await service._doStop()
+    await service._doInit()
+
+    await expect(service.readSubscriptionUsage(agent.id)).resolves.toMatchObject({ status: 'available' })
+  })
+
   it('executes CLI auth shims (.cmd on Windows, shell script on POSIX), routes prompts to the requesting window and supports cancellation', async () => {
     const helper = path.join(tmpDir, 'auth-helper.mjs')
     await fs.writeFile(

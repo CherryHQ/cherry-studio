@@ -88,7 +88,7 @@ Build test cases from the PR description and changed files:
 
 Consider UI rendering, interactions, persistence, light/dark themes, relevant
 window sizes, i18n, empty states, and rapid interaction only when in scope.
-Make the report's screenshots and recordings with the `capture-ui` skill.
+Make the report's screenshots and recordings with [UI capture](../../verification/references/ui-capture.md).
 
 Store screenshots and the report under `.context/cherry-electron-dev/pr-<NUMBER>/`:
 
