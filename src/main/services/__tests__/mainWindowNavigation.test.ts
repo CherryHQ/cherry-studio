@@ -132,6 +132,24 @@ describe('mainWindowNavigation', () => {
       })
     })
 
+    it('sends the route without showing the existing main window when focus is false', () => {
+      windowManagerMock.getWindowsByType.mockReturnValue([aliveWindow])
+
+      openRouteInMainWindow('/app/browser', { focus: false })
+
+      expect(ipcApiServiceMock.send).toHaveBeenCalledWith('main-1', 'navigation.open_route_requested', {
+        to: '/app/browser'
+      })
+      expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+    })
+
+    it('does not create a main window for a route when focus is false', () => {
+      openRouteInMainWindow('/app/browser', { focus: false })
+
+      expect(ipcApiServiceMock.send).not.toHaveBeenCalled()
+      expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+    })
+
     it('uses a fresh request id for repeated cold-start navigations', () => {
       openRouteInMainWindow('/knowledge')
       openRouteInMainWindow('/agents')

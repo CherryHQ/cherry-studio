@@ -305,3 +305,88 @@ it('auto-focuses the address bar on an idle manual blank page', () => {
   setup()
   expect(screen.getByRole('combobox', { name: 'Web address' })).toHaveFocus()
 })
+
+it('pops out each captured page once even when the selected page changes during the request', async () => {
+  const user = userEvent.setup()
+  const first = page('https://example.com/docs', 'Docs')
+  const second = page('https://example.com/app', 'Preview')
+  runtime.activate('conversation', first)
+  const request = vi.mocked(window.api.ipcApi.request)
+  const opened = Promise.withResolvers<{ ok: true; data: { windowId: string; reused: boolean } }>()
+  request.mockReturnValueOnce(opened.promise)
+  setup()
+
+  const popout = screen.getByRole('button', { name: en['webview.popout.open'] })
+  await user.dblClick(popout)
+  expect(request.mock.calls.filter(([route]) => route === 'browser.popout.open')).toHaveLength(1)
+  expect(request).toHaveBeenCalledWith(
+    'browser.popout.open',
+    expect.objectContaining({
+      scope: 'topic',
+      sessionId: 'conversation',
+      pageId: first,
+      url: 'https://example.com/docs'
+    })
+  )
+  await user.click(screen.getByRole('tab', { name: 'Preview' }))
+  await act(async () => opened.resolve({ ok: true, data: { windowId: 'docs-window', reused: false } }))
+  expect(screen.queryByRole('tab', { name: 'Docs' })).not.toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: 'Preview' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByLabelText('Sidebar state')).toHaveTextContent('open')
+
+  request.mockResolvedValueOnce({ ok: true, data: { windowId: 'preview-window', reused: false } })
+  await user.click(popout)
+  expect(request).toHaveBeenLastCalledWith(
+    'browser.popout.open',
+    expect.objectContaining({
+      pageId: second,
+      url: 'https://example.com/app'
+    })
+  )
+  expect(screen.getByLabelText('Sidebar state')).toHaveTextContent('closed')
+})
+
+it('removes the popped-out last page without closing the sidebar after the host becomes inactive', async () => {
+  const user = userEvent.setup()
+  const pageId = page('https://example.com/docs', 'Docs')
+  const opened = Promise.withResolvers<{ ok: true; data: { windowId: string; reused: boolean } }>()
+  const request = vi.mocked(window.api.ipcApi.request)
+  request.mockReturnValueOnce(opened.promise)
+  const onEmpty = vi.fn()
+  const browser = (isHostActive: boolean) => (
+    <I18nextProvider i18n={i18n}>
+      <SessionBrowserView
+        runtime={runtime}
+        sessionId="conversation"
+        securityProfile={WebviewSecurityProfile.AgentBrowser}
+        target={{ id: 'browser', label: 'Browser' }}
+        isHostActive={isHostActive}
+        onEmpty={onEmpty}
+      />
+    </I18nextProvider>
+  )
+  const view = render(browser(true))
+  await user.click(screen.getByRole('button', { name: en['webview.popout.open'] }))
+  expect(request).toHaveBeenCalledWith('browser.popout.open', expect.objectContaining({ pageId }))
+  view.rerender(browser(false))
+  await act(async () => opened.resolve({ ok: true, data: { windowId: 'docs-window', reused: false } }))
+
+  expect(runtime.getPages('conversation')).toHaveLength(0)
+  expect(onEmpty).not.toHaveBeenCalled()
+})
+
+it.each(['failed', 'reused', 'replaced'])('keeps the original tab when its pop-out request is %s', async (outcome) => {
+  const user = userEvent.setup()
+  const pageId = page('https://example.com/docs', 'Docs')
+  const opened = Promise.withResolvers<{ ok: true; data: { windowId: string; reused: boolean } }>()
+  vi.mocked(window.api.ipcApi.request).mockReturnValueOnce(opened.promise)
+  setup()
+  await user.click(screen.getByRole('button', { name: en['webview.popout.open'] }))
+  await act(async () => {
+    if (outcome === 'replaced') runtime.update('conversation', { guest: document.createElement('webview') }, pageId)
+    if (outcome === 'failed') opened.reject(new Error('Window failed to open'))
+    else opened.resolve({ ok: true, data: { windowId: 'docs-window', reused: outcome === 'reused' } })
+  })
+  expect(screen.getByRole('tab', { name: 'Docs' })).toBeVisible()
+  expect(screen.getByLabelText('Sidebar state')).toHaveTextContent('open')
+})

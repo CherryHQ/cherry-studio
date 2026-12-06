@@ -123,6 +123,7 @@ export const MockApplicationUtils = {
 export const defaultServiceInstances = {
   PreferenceService: MockMainPreferenceServiceExport.preferenceService,
   CacheService: MockMainCacheServiceExport.cacheService,
+  ScreenshotChatService: { registerCaptureOriginResolver: vi.fn(() => () => {}) },
   DataApiService: MockMainDataApiServiceExport.dataApiService,
   DbService: MockMainDbServiceExport.dbService,
   FileManager: MockMainFileManagerExport.fileManager,
