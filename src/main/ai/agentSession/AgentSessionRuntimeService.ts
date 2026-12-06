@@ -4507,8 +4507,22 @@ export class AgentSessionRuntimeService extends BaseService {
         : projection.completions('partId' in changed ? (projection.replyEntries(turn.runId) ?? []) : changed)
     if (!completed.parts.size) return
     try {
-      if (agentSessionMessageService.saveCompletedMessageParts(entry.sessionId, turn.runId, completed))
-        projection.committed(turn.runId, completed.parts)
+      const persisted = agentSessionMessageService.saveCompletedMessageParts(entry.sessionId, turn.runId, completed)
+      // #24453: only release live payloads actually persisted. A shed batch
+      // (empty IDs) or partial shed keeps the remaining live parts so final
+      // settlement can still budget them instead of omitting them.
+      if (persisted !== false && persisted.length > 0) {
+        if (persisted.length === completed.parts.size) {
+          projection.committed(turn.runId, completed.parts)
+        } else {
+          const persistedSet = new Set(persisted)
+          const kept: typeof completed.parts = new Map()
+          for (const [id, part] of completed.parts) {
+            if (persistedSet.has(id)) kept.set(id, part)
+          }
+          if (kept.size > 0) projection.committed(turn.runId, kept)
+        }
+      }
     } catch (error) {
       // Reply completion saves the same parts again; a failed early save only narrows crash recovery.
       logger.warn('Failed to save completed agent reply parts', {

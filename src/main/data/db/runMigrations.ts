@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 
 import { CUSTOM_SQL_STATEMENTS } from './customSqls'
+import { repairAgentSessionTaskOwnership } from './repairAgentSessionTaskOwnership'
 import { repairLegacyAgentSessionTrees } from './repairLegacyAgentSessionTrees'
 import type { DbType } from './types'
 
@@ -17,6 +18,7 @@ import type { DbType } from './types'
  * and the backup restore pipeline (detached work.sqlite migrate-forward).
  */
 export function runMigrations(db: DbType, migrationsFolder: string) {
+  const taskOwnershipRepair = repairAgentSessionTaskOwnership(db, migrationsFolder)
   const repairedEdges = repairLegacyAgentSessionTrees(db, migrationsFolder)
 
   // SQLite ignores foreign_keys changes inside Drizzle's transaction. Disable it first
@@ -35,7 +37,7 @@ export function runMigrations(db: DbType, migrationsFolder: string) {
   for (const statement of CUSTOM_SQL_STATEMENTS) {
     db.run(sql.raw(statement))
   }
-  return { repairedEdges, violations }
+  return { repairedEdges, taskOwnershipRepair, violations }
 }
 
 function isForeignKeysEnforced(db: DbType): boolean {
