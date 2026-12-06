@@ -13706,6 +13706,53 @@
       "ownedBy": "minimax"
     },
     {
+      "capabilities": ["image-generation"],
+      "endpointTypes": ["openai-image-generation", "openai-image-edit"],
+      "id": "minimax-h3-image",
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 16,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 10,
+                "min": 1,
+                "type": "range"
+              },
+              "size": {
+                "default": "4096x4096",
+                "options": ["auto", "1024x1024", "2048x2048", "4096x4096"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 10,
+                "min": 1,
+                "type": "range"
+              },
+              "size": {
+                "default": "4096x4096",
+                "options": ["auto", "1024x1024", "2048x2048", "4096x4096"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "metadata": {},
+      "name": "MiniMax-H3-Image",
+      "outputModalities": ["image"],
+      "ownedBy": "minimax"
+    },
+    {
       "capabilities": ["image-recognition", "video-generation", "file-input"],
       "family": "minimax",
       "id": "minimax-h3-max",
@@ -14071,6 +14118,28 @@
           "perMillionTokens": 0
         }
       },
+      "reasoning": {
+        "controls": [
+          {
+            "default": "max",
+            "kind": "effort",
+            "values": ["low", "medium", "high", "xhigh", "max"]
+          }
+        ],
+        "defaultEffort": "max",
+        "supportedEfforts": ["low", "medium", "high", "xhigh", "max"]
+      }
+    },
+    {
+      "capabilities": ["reasoning", "function-call", "image-recognition", "video-recognition"],
+      "contextWindow": 1000000,
+      "id": "minimax-m4",
+      "inputModalities": ["text", "image", "video"],
+      "maxOutputTokens": 262144,
+      "metadata": {},
+      "name": "MiniMax-M4",
+      "outputModalities": ["text"],
+      "ownedBy": "minimax",
       "reasoning": {
         "controls": [
           {
@@ -24888,6 +24957,52 @@
       }
     },
     {
+      "capabilities": [
+        "function-call",
+        "reasoning",
+        "image-recognition",
+        "video-recognition",
+        "structured-output",
+        "file-input"
+      ],
+      "contextWindow": 1048576,
+      "family": "glm",
+      "id": "glm-5-4",
+      "inputModalities": ["text", "image", "video"],
+      "maxOutputTokens": 131072,
+      "metadata": {},
+      "name": "GLM-5.4",
+      "outputModalities": ["text"],
+      "ownedBy": "zhipu",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.14
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.4
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.4
+        }
+      },
+      "reasoning": {
+        "controls": [
+          {
+            "kind": "effort",
+            "values": ["low", "high", "max"]
+          }
+        ],
+        "supportedEfforts": ["low", "high", "max"]
+      }
+    },
+    {
       "capabilities": ["function-call", "reasoning"],
       "contextWindow": 202752,
       "family": "glm",
@@ -25104,5 +25219,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "dc37b4aaa96df773"
+  "version": "1121b27f7dcbe7d2"
 }

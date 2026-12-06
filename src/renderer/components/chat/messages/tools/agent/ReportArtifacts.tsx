@@ -9,6 +9,7 @@ import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu 
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { getOpenTargetBadge, getOpenTargetLabel, OpenTargetIcon } from '@renderer/components/OpenTarget'
 import { useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
+import { ipcApi } from '@renderer/ipc'
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
@@ -16,9 +17,11 @@ import { extractLocalAcpRawInputPaths, LocalAcpToolSchema } from '@shared/ai/loc
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import { archiveExts, getFileTypeByExt } from '@shared/utils/file'
+import { archiveExts, createFilePathHandle, getFileTypeByExt } from '@shared/utils/file'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+
+const FILE_MANAGER_TARGET = { id: 'file_manager', kind: 'file_manager' } satisfies ExternalOpenTarget
 
 export type ReportArtifactsToolResponse = McpToolResponse | NormalToolResponse
 
@@ -246,6 +249,14 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
     [notifyError, openTarget, t, targetPath]
   )
 
+  const handleReveal = useCallback(async () => {
+    try {
+      await ipcApi.request('file.show_in_folder', createFilePathHandle(AbsoluteFilePathSchema.parse(targetPath)))
+    } catch {
+      notifyError?.(t('chat.input.tools.open_file_error', { path: targetPath }))
+    }
+  }, [notifyError, t, targetPath])
+
   const contextMenuItems = useMemo<readonly CommandContextMenuExtraItem[]>(() => {
     const items: CommandContextMenuExtraItem[] = []
     if (openArtifactFile) {
@@ -254,6 +265,15 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
         id: 'artifact.preview',
         label: t('common.preview'),
         onSelect: handlePreview
+      })
+    }
+    if (hasAbsoluteTargetPath) {
+      items.push({
+        type: 'item',
+        id: 'artifact.open-target.file_manager',
+        label: getOpenTargetLabel(FILE_MANAGER_TARGET, t),
+        icon: <OpenTargetIcon target={FILE_MANAGER_TARGET} />,
+        onSelect: handleReveal
       })
     }
     if (hasAbsoluteTargetPath && targets.length === 0 && !data && !error) {
@@ -266,6 +286,7 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
       })
     }
     for (const target of targets) {
+      if (target.kind === 'file_manager') continue
       items.push({
         type: 'item',
         id: `artifact.open-target.${target.id}`,
@@ -292,6 +313,7 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
     handleCopyPath,
     handleOpenTarget,
     handlePreview,
+    handleReveal,
     hasAbsoluteTargetPath,
     openArtifactFile,
     t,

@@ -24,6 +24,44 @@ const excelColor = (color: { theme?: number; tint?: number; indexed?: number }):
 describe('parseWorkbook — sheets, values, hidden', () => {
   let model: WorkbookRenderModel
 
+  it('distinguishes error cells and formula errors from text with the same spelling', async () => {
+    const wb = new ExcelJS.Workbook()
+    const sheet = wb.addWorksheet('Report')
+    sheet.getCell('A1').value = { error: '#N/A' }
+    sheet.getCell('A2').value = { formula: 'NA()', result: { error: '#N/A' } }
+    sheet.getCell('A3').value = { formula: '1/0' }
+    sheet.getCell('A4').value = '#N/A'
+    sheet.getCell('A5').value = { formula: '"#N/A"' }
+    for (let row = 1; row <= 5; row++) sheet.getCell(`B${row}`).value = { formula: `IFERROR(A${row},0)` }
+    sheet.getCell('C1').value = { formula: 'MAX(A4:A5,7)' }
+
+    const { sheets } = await parseWorkbook(await toArrayBuffer(wb), 'report.xlsx')
+    const { cells } = sheets[0]
+    expect([1, 2, 3, 4, 5].map((row) => cells[`${row}:2`].raw)).toEqual([0, 0, 0, '#N/A', '#N/A'])
+    expect(cells['1:3'].raw).toBe(7)
+  })
+
+  it('preserves stored #NAME? errors through references and leaves unresolved names unevaluated', async () => {
+    const wb = new ExcelJS.Workbook()
+    const sheet = wb.addWorksheet('Report')
+    sheet.getCell('A1').value = { error: '#NAME?' }
+    sheet.getCell('A2').value = { formula: 'MissingName', result: { error: '#NAME?' } }
+    sheet.getCell('A3').value = { formula: 'MissingName' }
+    for (const row of [1, 2, 3]) {
+      sheet.getCell(`B${row}`).value = { formula: `A${row}` }
+      sheet.getCell(`C${row}`).value = { formula: `IFERROR(B${row},0)` }
+    }
+
+    const { sheets } = await parseWorkbook(await toArrayBuffer(wb), 'names.xlsx')
+    const { cells } = sheets[0]
+    for (const row of [1, 2]) {
+      expect(cells[`${row}:2`]).toMatchObject({ text: '#NAME?', formulaState: 'evaluated' })
+      expect(cells[`${row}:3`]).toMatchObject({ raw: 0, formulaState: 'evaluated' })
+    }
+    expect(cells['3:1']).toMatchObject({ text: '=MissingName', formulaState: 'unevaluated' })
+    expect(cells['3:3']).toMatchObject({ text: '=IFERROR(B3,0)', formulaState: 'unevaluated' })
+  })
+
   beforeAll(async () => {
     const wb = new ExcelJS.Workbook()
 
@@ -330,6 +368,20 @@ describe('parseWorkbook — per-sheet defaults + cell-less row definitions', () 
 describe('parseWorkbook — formulas: three states', () => {
   let model: WorkbookRenderModel
 
+  it.each([false, true])('reads cached zero and false in a workbook with date1904=%s', async (date1904) => {
+    const wb = new ExcelJS.Workbook()
+    wb.properties.date1904 = date1904
+    const ws = wb.addWorksheet('Inventory')
+    ws.getCell('A1').value = 12
+    ws.getCell('A2').value = 0
+    ws.fillFormula('B1:B2', 'A1*2', [24, 0])
+    ws.getCell('C2').value = { formula: 'B2>0', result: false }
+
+    const { sheets } = await parseWorkbook(await toArrayBuffer(wb), 'inventory.xlsx')
+    expect(sheets[0].cells['2:2']).toMatchObject({ formulaState: 'cached', raw: 0, text: '0' })
+    expect(sheets[0].cells['2:3']).toMatchObject({ formulaState: 'cached', raw: false, text: 'FALSE' })
+  })
+
   beforeAll(async () => {
     const wb = new ExcelJS.Workbook()
     const ws = wb.addWorksheet('S1')
@@ -495,6 +547,25 @@ describe('parseWorkbook — formulas: shared formula text is translated per cell
 })
 
 describe('parseWorkbook — number formats', () => {
+  it.each([false, true])('preserves elapsed time in a workbook with date1904=%s', async (date1904) => {
+    const workbook = new ExcelJS.Workbook()
+    workbook.properties.date1904 = date1904
+    const sheet = workbook.addWorksheet('Timesheet')
+    sheet.getCell('A1').value = 0.25
+    sheet.getCell('A1').numFmt = '[h]:mm'
+    sheet.getCell('A2').value = { formula: 'A1*6', result: 1.5 }
+    sheet.getCell('A2').numFmt = '[h]:mm'
+    sheet.getCell('B1').value = 0.25
+    sheet.getCell('B1').numFmt = '[mm]:ss'
+    sheet.getCell('B2').value = { formula: 'A2*24' }
+
+    const { cells } = (await parseWorkbook(await toArrayBuffer(workbook), 'timesheet.xlsx')).sheets[0]
+    expect(cells['1:1'].text).toBe('6:00')
+    expect(cells['2:1'].text).toBe('36:00')
+    expect(cells['1:2'].text).toBe('360:00')
+    if (!date1904) expect(cells['2:2'].raw).toBe(36)
+  })
+
   let model: WorkbookRenderModel
 
   beforeAll(async () => {
