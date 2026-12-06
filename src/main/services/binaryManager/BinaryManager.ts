@@ -13,6 +13,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
+import { t } from '@main/i18n'
 import { regionService } from '@main/services/RegionService'
 import {
   dedupePathSegments,
@@ -1410,22 +1411,22 @@ export class BinaryManager extends BaseService {
     }
   }
 
-  /**
-   * Whether a recipe is applied AND runnable: an active install entry, a proven
-   * shim, and a target inside that entry's install. The per-recipe counterpart of
-   * the snapshot derivation, which reads the same facts from its batched listing.
-   */
-  private async isRecipeRunnable(name: string, tool: string): Promise<boolean> {
+  /** Reports which installation check failed, using the same facts as the tool snapshot. */
+  private async getRecipeRunnabilityFailure(name: string, tool: string): Promise<string | undefined> {
     const { stdout } = await this.runMise(['ls', '--json', tool])
     const entries = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>).flat()
     const activeEntry = entries.find((entry) => entry.active)
-    if (!activeEntry) return false
+    if (!activeEntry) return t('binary.verification.no_active_installation')
+
     const runnable = await this.resolveRunnableShim(name, tool)
-    return (
-      runnable !== null &&
-      (await this.isWithinInstall(activeEntry, runnable.canonical)) &&
-      this.hasRequiredRuntimeDependencies(tool, runnable.canonical)
-    )
+    if (!runnable) return t('binary.verification.no_runnable_shim')
+    if (!(await this.isWithinInstall(activeEntry, runnable.canonical))) {
+      return t('binary.verification.unverified_installation')
+    }
+    if (!this.hasRequiredRuntimeDependencies(tool, runnable.canonical)) {
+      return t('binary.verification.missing_runtime_dependency')
+    }
+    return undefined
   }
 
   /**
@@ -1880,9 +1881,8 @@ export class BinaryManager extends BaseService {
     // installWithMise resolves the installed version as verification that mise
     // actually applied the request; the value itself is not consumed.
     await this.installWithMise(definition, targetVersion, definitions)
-    if (!(await this.isRecipeRunnable(definition.name, definition.tool))) {
-      throw new Error(`Tool installed but not runnable: ${definition.name}`)
-    }
+    const failure = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
+    if (failure) throw new Error(t('binary.verification.after_install', { name: definition.name, reason: failure }))
 
     // Only explicit updates clean versions no longer referenced by mise.
     if (targetVersion) {
@@ -1896,8 +1896,9 @@ export class BinaryManager extends BaseService {
         return
       }
       await this.runMise(['reshim'])
-      if (!(await this.isRecipeRunnable(definition.name, definition.tool))) {
-        throw new Error(`Tool not runnable after pruning obsolete versions: ${definition.name}`)
+      const failureAfterPruning = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
+      if (failureAfterPruning) {
+        throw new Error(t('binary.verification.after_prune', { name: definition.name, reason: failureAfterPruning }))
       }
     }
   }

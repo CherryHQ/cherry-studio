@@ -92,6 +92,7 @@ vi.mock('node:child_process', () => ({
 }))
 
 vi.mock('electron', () => ({
+  app: { getLocale: () => 'en-US' },
   BrowserWindow: { getAllWindows: vi.fn(() => []) }
 }))
 
@@ -138,6 +139,7 @@ const DEFAULT_INSTALL_PREFERENCES = {
 
 const mockInstallPreferences = (values = DEFAULT_INSTALL_PREFERENCES) => {
   mockPreferenceService.get.mockImplementation((key: string) => {
+    if (key === 'app.language') return 'en-US'
     if (key === 'feature.binary.tools') return manifestRef.value
     if (key === 'feature.binary.install_settings') return values
     return []
@@ -2431,7 +2433,7 @@ describe('BinaryManager', () => {
 
       await expect(
         (service as any).applyDefinition({ name: 'rust', tool: 'core:rust' }, undefined, [])
-      ).rejects.toThrow('not runnable')
+      ).rejects.toThrow('Could not verify that the resolved executable belongs to the active mise installation')
     })
 
     it('rejects when mise reports the installed version but no active entry', async () => {
@@ -2445,7 +2447,7 @@ describe('BinaryManager', () => {
       })
 
       await expect((service as any).applyDefinition({ name: 'fd', tool: 'fd' }, undefined, [])).rejects.toThrow(
-        'not runnable'
+        'mise did not report an active installation'
       )
     })
 
@@ -2461,7 +2463,7 @@ describe('BinaryManager', () => {
       })
 
       await expect((service as any).applyDefinition({ name: 'fd', tool: 'fd' }, undefined, [])).rejects.toThrow(
-        'not runnable'
+        'No executable shim could be resolved to a runnable target'
       )
     })
 
@@ -2540,6 +2542,73 @@ describe('BinaryManager', () => {
       expect(mockPreferenceService.set).not.toHaveBeenCalledWith('feature.binary.tools', expect.anything())
       expect(manifestRef.value).toEqual([])
     })
+
+    it.each([
+      ['inactive', 'fd', 'fd', 'mise 未报告有效安装'],
+      ['shim', 'fd', 'fd', '无法将任何可执行垫片解析为可运行的目标'],
+      ['ownership', 'fd', 'fd', '无法验证解析出的可执行文件属于当前有效的 mise 安装'],
+      ['dependency', 'mydsh', 'npm:@deepseek-ai/dsh', '缺少必需的运行时依赖'],
+      ['prune', 'fd', 'fd', 'mise 未报告有效安装']
+    ])(
+      'localizes the %s verification failure returned and retained for the dependency card',
+      async (failure, name, tool, reason) => {
+        const service = makeService()
+        let pruned = false
+        const getPreference = mockPreferenceService.get.getMockImplementation()!
+        mockPreferenceService.get.mockImplementation((key: string) =>
+          key === 'app.language' ? 'zh-CN' : getPreference(key)
+        )
+        mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+          if (args[0] === 'prune') pruned = true
+          if (args[0] === 'latest') return { stdout: '22.23.2\n', stderr: '' }
+          if (args[0] === 'which' && (args[1] === 'node' || args[1] === 'npm')) {
+            return { stdout: `/mock/runtime/bin/${args[1]}\n`, stderr: '' }
+          }
+          if (args[0] === 'ls' && args.length === 2) return { stdout: '{}', stderr: '' }
+          if (args[0] === 'ls')
+            return {
+              stdout: JSON.stringify({
+                [tool]: [
+                  { version: '10.0.0', active: failure !== 'inactive' && !pruned, install_path: '/mock/managed' }
+                ]
+              }),
+              stderr: ''
+            }
+          if (args[0] === 'which')
+            return {
+              stdout:
+                failure === 'shim'
+                  ? ''
+                  : failure === 'ownership'
+                    ? `/other/bin/${name}\n`
+                    : `/mock/managed/bin/${name}\n`,
+              stderr: ''
+            }
+          return { stdout: '', stderr: '' }
+        })
+        mockCreateRequire.mockReturnValue({
+          resolve: (request: string) => {
+            if (request === '@deepseek-ai/dsh-scope') throw new Error('MODULE_NOT_FOUND')
+            return '/mock/managed/agent-loop.js'
+          }
+        })
+        if (failure === 'dependency') manifestRef.value = [{ name, tool }]
+        const message =
+          failure === 'prune'
+            ? `清理旧版本后工具无法运行：${name}。${reason}`
+            : `工具已安装但无法运行：${name}。${reason}`
+        const request = { name, ...(failure === 'prune' ? { targetVersion: '10.0.0' } : {}) }
+
+        await expect(service.installByName(request)).rejects.toThrow(message)
+
+        expect((await service.getToolSnapshots([name]))[name].operation).toEqual({
+          status: 'failed',
+          action: 'install',
+          error: message,
+          ...(failure === 'prune' ? { targetVersion: '10.0.0' } : {})
+        })
+      }
+    )
 
     it('converges as a no-op when a mid-session system install appears in the refreshed env', async () => {
       const service = makeService()
@@ -2631,25 +2700,32 @@ describe('BinaryManager', () => {
       expect(manifestRef.value).toEqual([])
     })
 
-    it('retains the update target on a failed one-shot update so Retry repeats it', async () => {
+    it('retains the native diagnostic and update target in another app language so Retry repeats it', async () => {
       const service = makeService()
+      const diagnostic = 'network is down\nmise request failed: connection refused'
+      const getPreference = mockPreferenceService.get.getMockImplementation()!
+      mockPreferenceService.get.mockImplementation((key: string) =>
+        key === 'app.language' ? 'zh-CN' : getPreference(key)
+      )
       mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
         // fd is applied at 10.0.0; the requested 11.0.0 update never lands.
         if (args[0] === 'ls')
           return { stdout: JSON.stringify({ fd: [{ version: '10.0.0', active: true }] }), stderr: '' }
         if (args[0] === 'which') return { stdout: '/mock/mise/shims/fd\n', stderr: '' }
-        if (args[0] === 'use') throw new Error('network is down')
+        if (args[0] === 'use') {
+          throw Object.assign(new Error('network is down'), { stderr: 'mise request failed: connection refused' })
+        }
         return { stdout: '', stderr: '' }
       })
 
-      await expect(service.installByName({ name: 'fd', targetVersion: '11.0.0' })).rejects.toThrow('network is down')
+      await expect(service.installByName({ name: 'fd', targetVersion: '11.0.0' })).rejects.toThrow(diagnostic)
 
       // Without the retained target, a name-only Retry would hit the applied
       // no-op and silently clear the failure without re-attempting the update.
       expect((await service.getToolSnapshots(['fd'])).fd.operation).toEqual({
         status: 'failed',
         action: 'install',
-        error: 'network is down',
+        error: diagnostic,
         targetVersion: '11.0.0'
       })
     })
