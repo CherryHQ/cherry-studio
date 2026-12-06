@@ -15,6 +15,7 @@
 
 import path from 'node:path'
 
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
 import {
@@ -196,6 +197,14 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     },
     effect: 'deny',
     reason: 'Agent browser control is disabled in Browser settings.'
+  },
+  {
+    // A subagent works for its parent, which reads only the subagent's final text and never sees a drawn UI.
+    id: 'gen-ui-subagent',
+    bypassBehavior: 'enforce',
+    match: { when: (ctx) => (ctx.fromSubagent && isGenUiToolName(ctx.toolName) ? {} : null) },
+    effect: 'deny',
+    reason: 'Subagents cannot draw inline UI: the agent you work for sees only your final text. Answer in text.'
   },
   {
     id: 'disabled-tool',

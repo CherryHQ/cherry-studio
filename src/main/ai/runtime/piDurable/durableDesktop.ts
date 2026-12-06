@@ -1,6 +1,7 @@
 import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
@@ -141,22 +142,30 @@ export async function prepareDurableDesktop(
       // Per-call PATH overrides the SDK's inherited environment. Merge the complete PATH here.
       shellEnv: mergePiShellExecutionEnv(env)
     })
+    const installedTools = registry
+      .snapshot()
+      .installed()
+      .flatMap((extension) => extension.tools ?? [])
     const agentConfig: AgentChange = {
       ...(namespace && { extensions: registry.snapshot().installed() }),
-      tools: {
-        remove: registry
-          .snapshot()
-          .installed()
-          .flatMap((extension) => extension.tools ?? [])
-          .filter((tool) => isDisabled(tool.name))
-      },
+      tools: { remove: installedTools.filter((tool) => isDisabled(tool.name)) },
       cwd,
       instructions: prompt.instructions
+    }
+    const isGenUiTool = (name: string) => {
+      const tool = mcp.metadata.get(name)
+      return tool !== undefined && isGenUiToolName(tool.name, tool.serverId)
+    }
+    // A child task works for its parent, which reads only the child's final text and never sees a drawn UI.
+    const childAgentConfig: AgentChange = {
+      ...agentConfig,
+      tools: { remove: installedTools.filter((tool) => isDisabled(tool.name) || isGenUiTool(tool.name)) }
     }
     return {
       snapshot,
       registry,
       agentConfig,
+      childAgentConfig,
       mcp,
       environment,
       approval: {

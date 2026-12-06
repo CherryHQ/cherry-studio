@@ -169,7 +169,7 @@ export class DurableBackend {
             owner.nativeRoots.set(thread.id, host.context.id)
             const binding = await host.behavior.configureChild({ thread, modelKey })
             return {
-              ...host.desktop.agentConfig,
+              ...host.desktop.childAgentConfig,
               model: { provider: binding.model.provider, modelId: binding.model.id }
             }
           }
