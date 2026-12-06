@@ -96,6 +96,7 @@ const {
     get startupPanel(): Electron.BrowserWindow | undefined {
       return undefined
     },
+    getExisting: vi.fn<(name: string) => unknown>(() => undefined),
     remainingStartupFeedbackMs: 250,
     dismissStartupPanel: vi.fn(),
     isQuitting: false,
@@ -309,6 +310,12 @@ function getCrashListener(win: MockBrowserWindow): (event: unknown, details: unk
 
 function makeCloseEvent() {
   return { preventDefault: vi.fn() }
+}
+
+function replayWebviewEvent(win: MockBrowserWindow, event: string) {
+  const listeners = win.webContents.on.mock.calls.filter(([name]) => name === event)
+  if (!listeners.length) throw new Error(`${event} listener was not registered`)
+  return (...args: unknown[]) => listeners.forEach(([, listener]) => listener(...args))
 }
 
 describe('MainWindowService', () => {
@@ -762,10 +769,67 @@ describe('MainWindowService', () => {
   })
 
   describe('WebView security profiles', () => {
+    it('installs only the three browser profiles on a sub-window and releases restricted guest policy state', async () => {
+      const host = createMockWindow()
+      svc.attachBrowserWebviewSecurityProfiles(host as unknown as Electron.BrowserWindow)
+      svc.attachBrowserWebviewSecurityProfiles(host as unknown as Electron.BrowserWindow)
+      const attach = replayWebviewEvent(host, 'will-attach-webview')
+      const entries = [
+        [WebviewSecurityProfile.AgentBrowser, 'https://example.com'],
+        [WebviewSecurityProfile.AgentDevPreview, 'http://localhost:3000'],
+        [WebviewSecurityProfile.AgentHtmlArtifact, 'file:///tmp/preview.html']
+      ] as const
+      for (const [profile, src] of entries) {
+        const event = { preventDefault: vi.fn() }
+        const preferences = { preload: '/unsafe.js', nodeIntegration: true }
+        attach(event, preferences, { partition: getWebviewPartition(profile), src })
+        expect(event.preventDefault).not.toHaveBeenCalled()
+        expect(preferences).toEqual({
+          preload: '/mock/feature.webview.preload_file',
+          nodeIntegration: false,
+          nodeIntegrationInSubFrames: false,
+          contextIsolation: true,
+          sandbox: true,
+          webSecurity: true,
+          allowRunningInsecureContent: false,
+          safeDialogs: true,
+          ...(profile === WebviewSecurityProfile.AgentBrowser && { enableBlinkFeatures: 'WebMCP' })
+        })
+      }
+      for (const partition of ['persist:undeclared', getWebviewPartition(WebviewSecurityProfile.MiniApp)]) {
+        const event = { preventDefault: vi.fn() }
+        const preferences = {}
+        attach(event, preferences, { partition, src: 'https://example.com' })
+        expect(preferences).toEqual({})
+        expect(event.preventDefault).not.toHaveBeenCalled()
+      }
+      const blocked = { preventDefault: vi.fn() }
+      attach(
+        blocked,
+        {},
+        { partition: getWebviewPartition(WebviewSecurityProfile.AgentDevPreview), src: 'https://example.com' }
+      )
+      expect(blocked.preventDefault).toHaveBeenCalledOnce()
+
+      ;(svc as any).setupAgentWebviewSessions()
+      const onRequest = agentDevSessionMock.webRequest.onBeforeRequest.mock.calls[0][1]
+      const request = async (url: string) => {
+        const callback = vi.fn()
+        await onRequest({ webContentsId: 42, url, resourceType: 'mainFrame' }, callback)
+        return callback.mock.calls[0][0]
+      }
+      const guest = Object.assign(new EventEmitter(), { session: agentDevSessionMock, id: 42 })
+      replayWebviewEvent(host, 'did-attach-webview')({}, guest)
+      expect(guest.listenerCount('destroyed')).toBe(1)
+      expect(await request('http://localhost:3000/')).toMatchObject({ cancel: false })
+      expect(await request('http://localhost:3001/')).toMatchObject({ cancel: true })
+      guest.emit('destroyed')
+      expect(await request('http://localhost:3001/')).toMatchObject({ cancel: false })
+    })
+
     it('locks interactive previews to an isolated sandbox without a preload', () => {
       ;(svc as any).setupWebviewSecurityProfiles(win)
-      const listener = win.webContents.on.mock.calls.find(([event]) => event === 'will-attach-webview')?.[1]
-      if (!listener) throw new Error('will-attach-webview listener was not registered')
+      const listener = replayWebviewEvent(win, 'will-attach-webview')
       const event = { preventDefault: vi.fn() }
       const webPreferences = {
         allowRunningInsecureContent: true,
@@ -797,8 +861,7 @@ describe('MainWindowService', () => {
 
     it('rejects non-data entry points for the interactive preview partition', () => {
       ;(svc as any).setupWebviewSecurityProfiles(win)
-      const listener = win.webContents.on.mock.calls.find(([event]) => event === 'will-attach-webview')?.[1]
-      if (!listener) throw new Error('will-attach-webview listener was not registered')
+      const listener = replayWebviewEvent(win, 'will-attach-webview')
       const event = { preventDefault: vi.fn() }
 
       listener(event, {}, { partition: HTML_ARTIFACT_PREVIEW_PARTITION, src: 'https://example.com' })
@@ -808,8 +871,7 @@ describe('MainWindowService', () => {
 
     it('rejects WebViews that do not declare a known security profile', () => {
       ;(svc as any).setupWebviewSecurityProfiles(win)
-      const listener = win.webContents.on.mock.calls.find(([event]) => event === 'will-attach-webview')?.[1]
-      if (!listener) throw new Error('will-attach-webview listener was not registered')
+      const listener = replayWebviewEvent(win, 'will-attach-webview')
       const event = { preventDefault: vi.fn() }
 
       listener(event, {}, { partition: 'persist:undeclared', src: 'https://example.com' })
@@ -821,8 +883,7 @@ describe('MainWindowService', () => {
       'keeps the narrow annotation preload for the %s profile',
       (securityProfile) => {
         ;(svc as any).setupWebviewSecurityProfiles(win)
-        const listener = win.webContents.on.mock.calls.find(([event]) => event === 'will-attach-webview')?.[1]
-        if (!listener) throw new Error('will-attach-webview listener was not registered')
+        const listener = replayWebviewEvent(win, 'will-attach-webview')
         const event = { preventDefault: vi.fn() }
         const webPreferences = {
           allowRunningInsecureContent: true,
@@ -856,8 +917,7 @@ describe('MainWindowService', () => {
 
     it('rejects an Agent profile whose declared entry point belongs to another profile', () => {
       ;(svc as any).setupWebviewSecurityProfiles(win)
-      const listener = win.webContents.on.mock.calls.find(([event]) => event === 'will-attach-webview')?.[1]
-      if (!listener) throw new Error('will-attach-webview listener was not registered')
+      const listener = replayWebviewEvent(win, 'will-attach-webview')
       const artifactEvent = { preventDefault: vi.fn() }
       const devEvent = { preventDefault: vi.fn() }
 
@@ -884,8 +944,7 @@ describe('MainWindowService', () => {
 
     it('rejects a remote file authority for the Agent artifact profile', () => {
       ;(svc as any).setupWebviewSecurityProfiles(win)
-      const listener = win.webContents.on.mock.calls.find(([event]) => event === 'will-attach-webview')?.[1]
-      if (!listener) throw new Error('will-attach-webview listener was not registered')
+      const listener = replayWebviewEvent(win, 'will-attach-webview')
       const event = { preventDefault: vi.fn() }
 
       listener(
@@ -902,8 +961,7 @@ describe('MainWindowService', () => {
 
     it('denies guest popups and top-level navigation away from the generated document', () => {
       ;(svc as any).setupWebviewSecurityProfiles(win)
-      const listener = win.webContents.on.mock.calls.find(([event]) => event === 'did-attach-webview')?.[1]
-      if (!listener) throw new Error('did-attach-webview listener was not registered')
+      const listener = replayWebviewEvent(win, 'did-attach-webview')
       const guestWebContents = {
         on: vi.fn(),
         session: previewSessionMock,
@@ -1973,8 +2031,7 @@ describe('MainWindowService', () => {
 
   it('leaves MiniApp site webviews to the WebviewService preload gate', () => {
     ;(svc as any).setupWebviewSecurityProfiles(win)
-    const listener = win.webContents.on.mock.calls.find(([event]) => event === 'will-attach-webview')?.[1]
-    if (!listener) throw new Error('will-attach-webview listener was not registered')
+    const listener = replayWebviewEvent(win, 'will-attach-webview')
     const webPreferences = {}
     const preventDefault = vi.fn()
 
@@ -2109,6 +2166,24 @@ describe('MainWindowService', () => {
         expect(win.webContents.send).not.toHaveBeenCalled()
       }
     )
+
+    it('routes quotes from a pop-out guest back to its live source window', () => {
+      const popout = createMockWindow()
+      const source = createMockWindow()
+      applicationMock.getExisting.mockReturnValueOnce({
+        popout: {
+          isPopoutWindow: (id: string) => id === 'popout',
+          resolveCaptureOrigin: () => ({ windowId: 'source', conversationKey: 'source-topic' })
+        }
+      })
+      windowManagerMock.getWindowIdByWebContents.mockReturnValue('popout')
+      windowManagerMock.getWindow.mockImplementation((id) => (id === 'source' ? source : popout))
+      svc.quoteToMainWindow('Selected text', { hostWebContents: popout.webContents } as unknown as Electron.WebContents)
+
+      expect(windowManagerMock.getWindowIdByWebContents).toHaveBeenCalledWith(popout.webContents)
+      expect(source.webContents.send).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, 'Selected text')
+      expect(popout.webContents.send).not.toHaveBeenCalled()
+    })
 
     it('routes quotes from the main window back to the main window', () => {
       windowManagerMock.getWindowIdByWebContents.mockReturnValue('main-window-1')

@@ -14,10 +14,14 @@ export const browserHandlers: IpcHandlersFor<typeof browserRequestSchemas> = {
     return application.get('BrowserSessionService').pickAndImport(options, window)
   },
   'browser.data.clear': async ({ kind }) => application.get('BrowserSessionService').clearData(kind),
-  'browser.pane.attach': async ({ sessionId, scope, webviewId, pageId }, { senderId }) =>
-    application
-      .get('BrowserSessionService')
-      [scope === 'topic' ? 'topicBrowser' : 'agentBrowser'].attach(sessionId, webviewId, senderId, pageId),
+  'browser.popout.open': async (input, { senderId }) =>
+    application.get('BrowserSessionService').popout.open(input, senderId),
+  'browser.popout.redock': async ({ focusSource }, { senderId }) =>
+    application.get('BrowserSessionService').popout.redock(senderId, focusSource),
+  'browser.popout.share': async (input, { senderId }) =>
+    application.get('BrowserSessionService').popout.share(senderId, input),
+  'browser.pane.attach': async (input, { senderId }) =>
+    application.get('BrowserSessionService').attachPane(input, senderId),
   'browser.cursor.present': async ({ sessionId, scope, tabId, presented }, { senderId }) =>
     application
       .get('BrowserSessionService')

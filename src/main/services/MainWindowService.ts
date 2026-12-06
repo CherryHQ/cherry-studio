@@ -65,6 +65,7 @@ export class MainWindowService extends BaseService {
   // / getWindowsByType().
   private mainWindow: BrowserWindow | null = null
   private lastRendererProcessCrashTime: number = 0
+  private readonly browserWebviewHosts = new WeakSet<BrowserWindow>()
   private readonly agentDevPreviewRequestPolicy = new AgentDevPreviewRequestPolicy()
   private readonly agentHtmlArtifactRequestPolicy = new AgentHtmlArtifactRequestPolicy()
   private initialLaunch?: 'foreground' | 'tray'
@@ -437,72 +438,86 @@ export class MainWindowService extends BaseService {
 
   private setupWebviewSecurityProfiles(mainWindow: BrowserWindow) {
     const previewSession = session.fromPartition(HTML_ARTIFACT_PREVIEW_PARTITION)
-    const agentBrowserSession = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentBrowser))
-    const agentDevSession = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentDevPreview))
-    const agentArtifactSession = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentHtmlArtifact))
 
     mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
-      // MCP App attachments are authorized by McpAppViewService for every host.
+      // MCP App and MiniApp attachments have their own host gates.
       if (params.partition?.startsWith(MCP_APP_PARTITION_PREFIX)) return
       const securityProfile = getWebviewSecurityProfile(params.partition ?? '')
-      // Mini app partitions carry their own gate (installMiniAppWebviewHost) and the
-      // shared `persist:webview` lockdown lives in WebviewService.attachWebviewPreload.
-      if (!securityProfile) {
-        if (!isMiniAppPartition(params.partition)) event.preventDefault()
-        return
-      }
-      if (securityProfile === WebviewSecurityProfile.MiniApp) return
+      if (!securityProfile && !isMiniAppPartition(params.partition)) event.preventDefault()
+      if (securityProfile !== WebviewSecurityProfile.HtmlArtifactPreview) return
 
-      if (
-        (securityProfile === WebviewSecurityProfile.AgentBrowser &&
-          params.src !== 'about:blank' &&
-          !this.isBrowserEntryUrl(params.src)) ||
-        (securityProfile === WebviewSecurityProfile.HtmlArtifactPreview &&
-          !params.src.startsWith(HTML_ARTIFACT_PREVIEW_DATA_URL_PREFIX)) ||
-        (securityProfile === WebviewSecurityProfile.AgentDevPreview && !isAllowedAgentDevPreviewEntryUrl(params.src)) ||
-        (securityProfile === WebviewSecurityProfile.AgentHtmlArtifact &&
-          !isAllowedAgentHtmlArtifactEntryUrl(params.src))
-      ) {
+      if (!params.src.startsWith(HTML_ARTIFACT_PREVIEW_DATA_URL_PREFIX)) {
         event.preventDefault()
         return
       }
 
-      if (securityProfile === WebviewSecurityProfile.HtmlArtifactPreview) {
-        delete webPreferences.preload
-      } else {
-        webPreferences.preload = application.getPath('feature.webview.preload_file')
-      }
-      webPreferences.nodeIntegration = false
-      webPreferences.nodeIntegrationInSubFrames = false
-      webPreferences.contextIsolation = true
-      webPreferences.sandbox = true
-      webPreferences.webSecurity = true
-      webPreferences.allowRunningInsecureContent = false
-      webPreferences.safeDialogs = true
-      if (securityProfile === WebviewSecurityProfile.AgentBrowser) webPreferences.enableBlinkFeatures = 'WebMCP'
+      delete webPreferences.preload
+      this.lockDownWebview(webPreferences)
     })
 
     mainWindow.webContents.on('did-attach-webview', (_, webContents) => {
-      if (
-        webContents.session === agentBrowserSession ||
-        webContents.session === agentDevSession ||
-        webContents.session === agentArtifactSession
-      ) {
-        webContents.on('destroyed', () => {
-          this.agentDevPreviewRequestPolicy.forget(webContents.id)
-          this.agentHtmlArtifactRequestPolicy.forget(webContents.id)
-        })
-        return
-      }
       if (webContents.session !== previewSession) return
 
       webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
       webContents.on('will-navigate', (event, url) => {
-        if (!url.startsWith(HTML_ARTIFACT_PREVIEW_DATA_URL_PREFIX)) {
-          event.preventDefault()
-        }
+        if (!url.startsWith(HTML_ARTIFACT_PREVIEW_DATA_URL_PREFIX)) event.preventDefault()
       })
     })
+
+    this.attachBrowserWebviewSecurityProfiles(mainWindow)
+  }
+
+  public attachBrowserWebviewSecurityProfiles(window: BrowserWindow): void {
+    if (this.browserWebviewHosts.has(window)) return
+    this.browserWebviewHosts.add(window)
+    const agentBrowserSession = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentBrowser))
+    const agentDevSession = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentDevPreview))
+    const agentArtifactSession = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentHtmlArtifact))
+
+    window.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+      const profile = getWebviewSecurityProfile(params.partition ?? '')
+      let allowed: boolean
+      switch (profile) {
+        case WebviewSecurityProfile.AgentBrowser:
+          allowed = params.src === 'about:blank' || this.isBrowserEntryUrl(params.src)
+          break
+        case WebviewSecurityProfile.AgentDevPreview:
+          allowed = isAllowedAgentDevPreviewEntryUrl(params.src)
+          break
+        case WebviewSecurityProfile.AgentHtmlArtifact:
+          allowed = isAllowedAgentHtmlArtifactEntryUrl(params.src)
+          break
+        default:
+          return
+      }
+      if (!allowed) {
+        event.preventDefault()
+        return
+      }
+
+      webPreferences.preload = application.getPath('feature.webview.preload_file')
+      this.lockDownWebview(webPreferences)
+      if (profile === WebviewSecurityProfile.AgentBrowser) webPreferences.enableBlinkFeatures = 'WebMCP'
+    })
+
+    window.webContents.on('did-attach-webview', (_, guest) => {
+      if (![agentBrowserSession, agentDevSession, agentArtifactSession].includes(guest.session)) return
+      const guestId = guest.id
+      guest.once('destroyed', () => {
+        this.agentDevPreviewRequestPolicy.forget(guestId)
+        this.agentHtmlArtifactRequestPolicy.forget(guestId)
+      })
+    })
+  }
+
+  private lockDownWebview(webPreferences: Electron.WebPreferences): void {
+    webPreferences.nodeIntegration = false
+    webPreferences.nodeIntegrationInSubFrames = false
+    webPreferences.contextIsolation = true
+    webPreferences.sandbox = true
+    webPreferences.webSecurity = true
+    webPreferences.allowRunningInsecureContent = false
+    webPreferences.safeDialogs = true
   }
 
   private async showArchitectureWarning(mainWindow: BrowserWindow) {
@@ -1049,6 +1064,16 @@ export class MainWindowService extends BaseService {
     if (!sourceWebContents) return null
     const windowManager = application.get('WindowManager')
     const sourceWindowId = windowManager.getWindowIdByWebContents(sourceWebContents)
+    const popout = application.getExisting('BrowserSessionService')?.popout
+    if (popout) {
+      const host = sourceWebContents.hostWebContents
+      const hostId = host ? windowManager.getWindowIdByWebContents(host) : sourceWindowId
+      if (hostId && popout.isPopoutWindow(hostId)) {
+        const origin = popout.resolveCaptureOrigin(hostId)
+        const source = origin && windowManager.getWindow(origin.windowId)
+        return source && !source.isDestroyed() ? source : null
+      }
+    }
     if (!sourceWindowId) return null
     const sourceWindowType = windowManager.getWindowType(sourceWindowId)
     if (sourceWindowType !== WindowType.SubWindow && sourceWindowType !== WindowType.SelectionAgent) return null

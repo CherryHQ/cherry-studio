@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { SubWindowInitData } from '@shared/types/subWindow'
+import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
 type ShellTab = {
   id: string
@@ -70,9 +71,6 @@ async function renderSubWindowAppShell({
     getDefaultRouteTitle: (url: string) => url,
     isPageTitledRoute: () => false
   }))
-  vi.doMock('@renderer/components/chat/shell/WindowFrameContext', () => ({
-    WindowFrameProvider: ({ children }: { children: ReactNode }) => <>{children}</>
-  }))
   vi.doMock('@renderer/components/layout/SubWindowControls', () => ({
     SubWindowControls: () => <div data-testid="sub-window-controls" />
   }))
@@ -87,9 +85,15 @@ async function renderSubWindowAppShell({
       <header data-testid="sub-window-title-bar" data-fullscreen={String(isFullscreen)} />
     )
   }))
-  vi.doMock('@renderer/components/layout/TabRouter', () => ({
-    TabRouter: () => <section data-testid="tab-router" />
-  }))
+  vi.doMock('@renderer/components/layout/TabRouter', async () => {
+    const { useWindowFrame } = await import('@renderer/hooks/useWindowFrame')
+    return {
+      TabRouter: function TabRouter() {
+        const { browserPopout } = useWindowFrame()
+        return <section data-testid="tab-router" data-profile={browserPopout?.securityProfile} />
+      }
+    }
+  })
   vi.doMock('@renderer/components/MiniApp/MiniAppTabsPool', () => ({
     default: () => <div data-testid="mini-app-pool" />
   }))
@@ -144,5 +148,23 @@ describe('SubWindowAppShell', () => {
     commandHandlers.get('tab.close')?.()
 
     expect(ipcRequest).toHaveBeenCalledWith('window.close')
+  })
+  it('frames the browser route with its pop-out profile and re-docks without focusing the source on close', async () => {
+    await renderSubWindowAppShell({
+      init: {
+        tabId: 'detached-browser',
+        url: '/app/browser?url=http://localhost:3000/',
+        browserPopout: {
+          scope: 'agent',
+          sessionId: 'session-1',
+          pageId: 'preview',
+          securityProfile: WebviewSecurityProfile.AgentDevPreview
+        }
+      }
+    })
+
+    expect(screen.getByTestId('tab-router')).toHaveAttribute('data-profile', 'agent-dev-preview')
+    commandHandlers.get('tab.close')?.()
+    expect(ipcRequest).toHaveBeenCalledExactlyOnceWith('browser.popout.redock', { focusSource: false })
   })
 })

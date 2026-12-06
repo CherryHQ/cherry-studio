@@ -1,11 +1,12 @@
 import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode, PropsWithChildren } from 'react'
+import { Activity, type ReactNode, type PropsWithChildren } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ResourcePaneCountButton } from '@renderer/components/chat/panes/Shell'
 import type * as CommandHooks from '@renderer/hooks/command'
+import { topicBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import type { EventPayload } from '@shared/ipc/types'
 
 import { TopicRightPane } from '../TopicRightPane'
@@ -144,6 +145,37 @@ describe('TopicRightPane', () => {
     })
     MockUsePreferenceUtils.setPreferenceValue('app.developer_mode.enabled', true)
     MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', true)
+  })
+
+  it('reveals a silently redocked browser when its background topic becomes visible', () => {
+    MockUsePreferenceUtils.setPreferenceValue('app.browser.auto_open_panel', false)
+    const originOpened = vi.fn()
+    const otherOpened = vi.fn()
+    const pane = (originVisible: boolean) => (
+      <>
+        <Activity mode={originVisible ? 'visible' : 'hidden'}>
+          <TopicRightPane.Scope topicId="origin-topic" onOpenChange={originOpened}>
+            <TopicRightPane.Viewport />
+          </TopicRightPane.Scope>
+        </Activity>
+        <Activity mode={originVisible ? 'hidden' : 'visible'}>
+          <TopicRightPane.Scope topicId="other-topic" onOpenChange={otherOpened}>
+            <TopicRightPane.Viewport />
+          </TopicRightPane.Scope>
+        </Activity>
+      </>
+    )
+    const view = render(pane(false))
+    act(() => topicBrowserRuntimeService.requestReveal('origin-topic', { userInitiated: false }))
+    expect(originOpened).not.toHaveBeenCalled()
+    expect(otherOpened).not.toHaveBeenCalled()
+
+    view.rerender(pane(true))
+
+    expect(screen.getByText('Session browser')).toBeVisible()
+    expect(originOpened).toHaveBeenCalledExactlyOnceWith(true)
+    expect(otherOpened).not.toHaveBeenCalled()
+    expect(topicBrowserRuntimeService.getPendingReveal('origin-topic')).toBeUndefined()
   })
 
   it('hides the browser entry when conversation or global browser control is disabled', () => {
@@ -414,6 +446,27 @@ describe('TopicRightPane', () => {
 
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
     expect(screen.getByTestId('resource-list')).toBeInTheDocument()
+  })
+
+  it('opens a re-docked browser only when the pane shows its source topic, even with auto-open off', () => {
+    MockUsePreferenceUtils.mockPreferenceReturn('app.browser.auto_open_panel', false)
+    const pane = (topicId: string) => (
+      <TopicRightPane.Scope topicId={topicId}>
+        <TopicRightPane.Viewport />
+      </TopicRightPane.Scope>
+    )
+    const view = render(pane('topic-b'))
+
+    try {
+      act(() => topicBrowserRuntimeService.requestReveal('topic-a', { userInitiated: true }))
+      expect(screen.queryByText('Session browser')).not.toBeInTheDocument()
+
+      view.rerender(pane('topic-a'))
+      expect(screen.getByText('Session browser')).toBeVisible()
+      expect(topicBrowserRuntimeService.getPendingReveal('topic-a')).toBeUndefined()
+    } finally {
+      topicBrowserRuntimeService.close('topic-a')
+    }
   })
 
   it.each([true, false])('respects tool-driven browser opening (auto-open=%s)', (autoOpen) => {

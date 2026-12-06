@@ -115,6 +115,8 @@
   "appMenu.zoomOut": "Σμίκρυνση",
   "backup.restore.failed": "Η αποκατάσταση απέτυχε",
   "backup.restore.retry": "Το αντίγραφο ασφαλείας δεν επαναφέρθηκε. Τα προηγούμενα δεδομένα σας διατηρήθηκαν. Δοκιμάστε ξανά την επαναφορά.",
+  "browser.popout.send_selection": "Αποστολή επιλεγμένου κειμένου στη συνομιλία",
+  "browser.popout.target_unavailable": "Επιστρέψτε στην αρχική συνομιλία για να στείλετε το επιλεγμένο κείμενο",
   "chat.cherryai.sign_in_required": "Συνδεθείτε στο Cherry AI για να χρησιμοποιήσετε αυτό το μοντέλο",
   "chat.conversation.new": "Νέα συνομιλία",
   "code.cli_config.invalid_model_list": "Το {{field}} στη διαμόρφωση του {{tool}} πρέπει να είναι λίστα. Ελέγξτε το αρχείο διαμόρφωσης CLI.",

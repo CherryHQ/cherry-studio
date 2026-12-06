@@ -10,7 +10,7 @@ import type {
   ReactElement,
   ReactNode
 } from 'react'
-import { cloneElement, isValidElement, useEffect, useState, useSyncExternalStore } from 'react'
+import { Activity, cloneElement, isValidElement, useEffect, useState, useSyncExternalStore } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUi from '@cherrystudio/ui'
@@ -26,6 +26,7 @@ import type * as CommandComponents from '@renderer/components/command'
 import { useOptionalFilePreviewNavigation } from '@renderer/components/FilePreview/useFilePreviewNavigation'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import type * as RendererIpc from '@renderer/ipc'
+import { agentBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { FileLocation } from '@renderer/types/fileLocation'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
@@ -988,6 +989,35 @@ describe('AgentRightPane', () => {
     expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-edit-mode', 'preview')
     await user.click(screen.getByRole('button', { name: 'edit' }))
     expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-edit-mode', 'preview')
+  })
+
+  it('reveals only the originating agent pane when a background tab becomes visible', async () => {
+    MockUsePreferenceUtils.mockPreferenceReturn('app.browser.auto_open_panel', false)
+    const pane = (mode: 'hidden' | 'visible', sessionId: string) => (
+      <Activity mode={mode}>
+        <TestAgentRightPane sessionId={sessionId} messages={[]} partsByMessageId={{}} defaultOpen={false}>
+          <AgentRightPane.Viewport />
+        </TestAgentRightPane>
+      </Activity>
+    )
+    const layout = (mode: 'hidden' | 'visible') => (
+      <>
+        {pane(mode, 'session-a')}
+        {pane('visible', 'session-b')}
+      </>
+    )
+    const view = render(layout('hidden'))
+
+    try {
+      act(() => agentBrowserRuntimeService.requestReveal('session-a', { userInitiated: false }))
+      expect(screen.queryByTestId('webview-browser')).not.toBeInTheDocument()
+
+      view.rerender(layout('visible'))
+      expect(await screen.findByTestId('webview-browser')).toHaveAttribute('data-target-id', 'agent-browser:session-a')
+      expect(agentBrowserRuntimeService.getPendingReveal('session-a')).toBeUndefined()
+    } finally {
+      agentBrowserRuntimeService.close('session-a')
+    }
   })
 
   it('explicitly opens the session browser pane even when normal links prefer an external browser', async () => {

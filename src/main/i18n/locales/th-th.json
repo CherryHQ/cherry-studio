@@ -115,6 +115,8 @@
   "appMenu.zoomOut": "ซูมออก",
   "backup.restore.failed": "กู้คืนไม่สำเร็จ",
   "backup.restore.retry": "ยังไม่ได้กู้คืนข้อมูลจากแบ็คอัพนี้ ข้อมูลเดิมของคุณถูกเก็บไว้ตามเดิม โปรดลองกู้คืนอีกครั้ง",
+  "browser.popout.send_selection": "ส่งข้อความที่เลือกไปยังบทสนทนา",
+  "browser.popout.target_unavailable": "กลับไปที่บทสนทนาต้นทางเพื่อส่งข้อความที่เลือก",
   "chat.cherryai.sign_in_required": "ลงชื่อเข้าใช้ Cherry AI เพื่อใช้โมเดลนี้",
   "chat.conversation.new": "แชทใหม่",
   "code.cli_config.invalid_model_list": "{{field}} ในการกำหนดค่า {{tool}} ต้องเป็นรายการ โปรดตรวจสอบไฟล์กำหนดค่า CLI",

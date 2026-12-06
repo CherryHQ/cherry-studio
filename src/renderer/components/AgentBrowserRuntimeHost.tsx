@@ -12,10 +12,11 @@ import {
   topicBrowserRuntimeService,
   type AgentBrowserRuntimeService
 } from '@renderer/services/AgentBrowserRuntimeService'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { getSidebarApp, tabBelongsToApp } from '@renderer/utils/sidebar'
 import { getGuestAuthorizationKey } from '@renderer/utils/webviewGuest'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
-import { getWebviewPartition } from '@shared/utils/webviewSecurity'
+import { getWebviewPartition, WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
 import { BrowserCursorOverlay } from './BrowserCursorOverlay'
 import { WebviewHost } from './WebviewHost'
@@ -41,6 +42,21 @@ function clearMessageSelection(): void {
 
 /** Window composition mounts this outside page Activity; the runtime owns its instances. */
 export function AgentBrowserRuntimeHost() {
+  useIpcOn('browser.popout.redocked', ({ scope, sessionId, url, securityProfile, pageId, previewKey, focusSource }) => {
+    const runtime = scope === 'topic' ? topicBrowserRuntimeService : agentBrowserRuntimeService
+    if (
+      runtime.hasOwner(sessionId) &&
+      runtime.openPage(sessionId, url, securityProfile, { pageId, previewKey, activate: true })
+    ) {
+      runtime.requestReveal(sessionId, { userInitiated: focusSource })
+    } else {
+      openRoute(
+        '/app/browser',
+        { url, ...(securityProfile === WebviewSecurityProfile.AgentDevPreview && { profile: securityProfile }) },
+        { focus: focusSource }
+      )
+    }
+  })
   useIpcOn('browser.guest.ensure_requested', ({ sessionId, url, scope, pageId, action, activate }) => {
     const runtime = scope === 'topic' ? topicBrowserRuntimeService : agentBrowserRuntimeService
     if (action === 'navigate') runtime.navigate(sessionId, pageId, url ?? 'about:blank')

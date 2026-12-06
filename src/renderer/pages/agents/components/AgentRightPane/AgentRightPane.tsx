@@ -13,7 +13,8 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState
+  useState,
+  useSyncExternalStore
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -417,6 +418,14 @@ function AgentRightPaneActionsProvider({
   const { isActive } = useRightPanelState()
   const isAgentToolFlowActive = useCallback((toolCallId: string) => isActive(getFlowTabValue(toolCallId)), [isActive])
   const canOpenBrowser = panelActions.canOpen(BROWSER_PANE_ID)
+  const pendingReveal = useSyncExternalStore(agentBrowserRuntimeService.subscribe, () =>
+    sessionId ? agentBrowserRuntimeService.getPendingReveal(sessionId) : undefined
+  )
+  useEffect(() => {
+    if (!sessionId || !pendingReveal || !canOpenBrowser) return
+    const reveal = agentBrowserRuntimeService.consumePendingReveal(sessionId)
+    if (reveal) panelActions.tryOpen(BROWSER_PANE_ID, reveal)
+  }, [canOpenBrowser, panelActions, pendingReveal, sessionId])
   const openBrowserPanel = useCallback(
     (url: string) => {
       openBrowserUrl(url)

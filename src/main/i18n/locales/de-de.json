@@ -115,6 +115,8 @@
   "appMenu.zoomOut": "Herauszoomen",
   "backup.restore.failed": "Wiederherstellung fehlgeschlagen",
   "backup.restore.retry": "Die Sicherung wurde nicht wiederhergestellt. Ihre bisherigen Daten wurden beibehalten. Bitte versuchen Sie die Wiederherstellung erneut.",
+  "browser.popout.send_selection": "Ausgewählten Text an Unterhaltung senden",
+  "browser.popout.target_unavailable": "Zum Senden des ausgewählten Texts zur ursprünglichen Unterhaltung zurückkehren",
   "chat.cherryai.sign_in_required": "Melde dich bei Cherry AI an, um dieses Modell zu nutzen",
   "chat.conversation.new": "Neuer Chat",
   "code.cli_config.invalid_model_list": "{{field}} in der Konfiguration von {{tool}} muss eine Liste sein. Prüfen Sie die CLI-Konfigurationsdatei.",

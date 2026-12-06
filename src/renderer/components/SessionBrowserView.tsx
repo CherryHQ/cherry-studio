@@ -11,6 +11,7 @@ import { BrowserChrome } from '@renderer/components/BrowserChrome'
 import { BrowserOverlays } from '@renderer/components/BrowserOverlays'
 import type { CommandContextMenuExtraItem } from '@renderer/components/command'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
+import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import { RightPaneTabs } from '@renderer/components/RightPaneTabs'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import { WebviewImportBanner } from '@renderer/components/WebviewImportBanner'
@@ -24,6 +25,7 @@ import {
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import type { BrowserPopoutSecurityProfile } from '@shared/types/subWindow'
 import type { WebviewAnnotationTarget } from '@shared/types/webviewAnnotation'
 import { isHttpUrl } from '@shared/utils/url'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
@@ -34,7 +36,7 @@ export interface SessionBrowserViewProps {
   runtime?: AgentBrowserRuntimeService
   sessionId: string
   initialUrl?: string
-  securityProfile: WebviewSecurityProfile
+  securityProfile: BrowserPopoutSecurityProfile
   target: WebviewAnnotationTarget
   isHostActive: boolean
   reloadKey?: number | string
@@ -54,6 +56,15 @@ export function SessionBrowserView({
   const pages = useSyncExternalStore(browserRuntime.subscribe, () => browserRuntime.getPages(sessionId))
   const active = useSyncExternalStore(browserRuntime.subscribe, () => browserRuntime.get(sessionId))
   const tabPrefix = useId()
+  const isHostActiveRef = useRef(props.isHostActive)
+  const popoutPending = useRef(false)
+  const [openingPopout, setOpeningPopout] = useState(false)
+  useEffect(() => {
+    isHostActiveRef.current = props.isHostActive
+    return () => {
+      isHostActiveRef.current = false
+    }
+  }, [props.isHostActive])
   useEffect(() => {
     if (browserRuntime.hasSession(sessionId)) return
     if (initialUrl === undefined && securityProfile === WebviewSecurityProfile.AgentBrowser)
@@ -65,7 +76,32 @@ export function SessionBrowserView({
   const add = () => browserRuntime.openStartPage(sessionId)
   const closePages = (pageIds: readonly string[]) => {
     browserRuntime.closePages(sessionId, pageIds)
-    if (browserRuntime.getPages(sessionId).length === 0) onEmpty?.()
+    if (browserRuntime.getPages(sessionId).length === 0 && isHostActiveRef.current) onEmpty?.()
+  }
+  const openPopout = async () => {
+    if (!active || popoutPending.current) return
+    const { pageId, guest, ready, url, title, securityProfile, previewKey } = active
+    popoutPending.current = true
+    setOpeningPopout(true)
+    try {
+      const { reused } = await ipcApi.request('browser.popout.open', {
+        scope: browserRuntime.scope,
+        sessionId,
+        pageId,
+        url,
+        title: title.slice(0, 512),
+        securityProfile,
+        previewKey,
+        webviewId: ready ? guest?.getWebContentsId() : undefined
+      })
+      if (!reused && browserRuntime.get(sessionId, pageId)?.guest === guest) closePages([pageId])
+    } catch (error) {
+      logger.error('Failed to open browser pop-out', error as Error)
+      toast.error(t('webview.popout.open_failed'))
+    } finally {
+      popoutPending.current = false
+      setOpeningPopout(false)
+    }
   }
   const close = (pageId: string, focus: boolean) => {
     closePages([pageId])
@@ -218,6 +254,18 @@ export function SessionBrowserView({
             aria-label={t('webview.tabs.new')}
             onClick={add}>
             <Plus className="size-3.5" />
+          </Button>
+        </Tooltip>
+        <Tooltip content={t('webview.popout.open')}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="shrink-0 text-muted-foreground"
+            aria-label={t('webview.popout.open')}
+            disabled={!active || openingPopout}
+            onClick={openPopout}>
+            <OpenInNewWindowIcon aria-hidden className="size-4" />
           </Button>
         </Tooltip>
         {toolbarActions}

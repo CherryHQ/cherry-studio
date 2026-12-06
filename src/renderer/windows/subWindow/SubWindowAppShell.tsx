@@ -1,4 +1,4 @@
-import { Activity, type CSSProperties, useCallback, useEffect, useRef } from 'react'
+import { Activity, type CSSProperties, useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { WindowFrameProvider } from '@renderer/components/chat/shell/WindowFrameContext'
 import { TabRouter } from '@renderer/components/layout/TabRouter'
@@ -17,8 +17,6 @@ import type { SubWindowInitData } from '@shared/types/subWindow'
 
 import { SubWindowTitleBar } from './SubWindowTitleBar'
 
-const WINDOW_FRAME: WindowFrame = { mode: 'window' }
-
 // Mock Webview component (TODO: Replace with actual MinApp/Webview)
 const WebviewContainer = ({ url, isActive }: { url: string; isActive: boolean }) => (
   <Activity mode={isActive ? 'visible' : 'hidden'}>
@@ -34,9 +32,12 @@ export const SubWindowAppShell = () => {
   const initialized = useRef(false)
   const init = useWindowInitData<SubWindowInitData>()
   const isFullscreen = useNativeFullscreen()
+  const browserPopout = init?.browserPopout
+  const frame = useMemo<WindowFrame>(() => ({ mode: 'window', browserPopout }), [browserPopout])
   const handleCloseTab = useCallback(() => {
-    void ipcApi.request('window.close')
-  }, [])
+    if (browserPopout) void ipcApi.request('browser.popout.redock', { focusSource: false })
+    else void ipcApi.request('window.close')
+  }, [browserPopout])
   useCommandHandler('tab.close', handleCloseTab)
 
   // Initialize tab from WindowManager init data (delivered via useWindowInitData).
@@ -77,7 +78,7 @@ export const SubWindowAppShell = () => {
   return (
     // The window frame keeps detached-page behavior scoped to this window. The standalone
     // title bar stays outside every route so hosted pages can keep their normal page chrome.
-    <WindowFrameProvider value={WINDOW_FRAME}>
+    <WindowFrameProvider value={frame}>
       <div
         data-ui="app.detached-window"
         className="relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground"

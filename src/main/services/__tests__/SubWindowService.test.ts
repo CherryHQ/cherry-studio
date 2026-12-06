@@ -437,6 +437,38 @@ describe('SubWindowService', () => {
       expect(senderWindow.setPosition).not.toHaveBeenCalled()
     })
 
+    it('restores before show and uses the warm window content size on the first Windows drag', () => {
+      platformState.isWin = true
+      const win = createMockWindow()
+      const beforeShow = vi.fn(() => {
+        win.getContentBounds.mockReturnValue({ x: 200, y: 120, width: 1024, height: 721 })
+      })
+      const afterShow = vi.fn()
+      windowManagerMock.getWindow.mockReturnValue(win)
+      svc.createWindow({
+        id: 'popout-tab',
+        url: '/app/browser',
+        browserPopout: {
+          scope: 'agent',
+          sessionId: 'session',
+          pageId: 'page',
+          securityProfile: 'agent-dev-preview'
+        },
+        beforeShow,
+        afterShow
+      })
+
+      expect(lastOpenCall().args.initData).toMatchObject({
+        browserPopout: { securityProfile: 'agent-dev-preview', pageId: 'page' }
+      })
+      expect(win.webContents.setZoomFactor).toHaveBeenCalledBefore(beforeShow)
+      expect(beforeShow).toHaveBeenCalledBefore(win.getContentBounds)
+      expect(win.getContentBounds).toHaveBeenCalledBefore(win.show)
+      expect(win.show).toHaveBeenCalledBefore(afterShow)
+      getNativeOnHandler('tab:move-window')({ sender: {} }, { tabId: 'popout-tab', x: 210, y: 130 })
+      expect(win.setContentBounds).toHaveBeenCalledExactlyOnceWith({ x: 210, y: 130, width: 1024, height: 721 })
+    })
+
     it('prefers tabId lookup over event.sender', () => {
       const targetWin = createMockWindow()
       const senderWin = createMockWindow()

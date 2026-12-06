@@ -1,6 +1,7 @@
 import { app, type BrowserWindow, dialog, session, webContents } from 'electron'
 
 import { application } from '@application'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { browserHistoryService } from '@data/services/BrowserHistoryService'
 import { topicService } from '@data/services/TopicService'
@@ -9,12 +10,14 @@ import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase
 import { sanitizeRemoteUrl } from '@main/utils/remoteUrlSafety'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { BrowserImportOptions, BrowserImportResult } from '@shared/ipc/schemas/browserImport'
+import type { InputFor, WindowId } from '@shared/ipc/types'
 import { getWebviewPartition, WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
 import { AgentBrowserRegistry } from './AgentBrowserRegistry'
 import { BrowserControlSession } from './BrowserControlSession'
 import { captureBrowserFavicon, clearBrowserFavicons } from './browserFavicons'
 import { BrowserGuestRegistry, type BrowserGuestTarget } from './BrowserGuestRegistry'
+import { BrowserPopoutManager } from './BrowserPopoutManager'
 import type { SessionOwnership } from './browserUse'
 import { listBrowserProfiles } from './import/browserProfiles'
 import { emptyImportResult, importBrowserData } from './import/importBrowserData'
@@ -40,7 +43,7 @@ interface SessionEntry {
 
 @Injectable('BrowserSessionService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['WindowManager', 'ConversationNavigationService'])
+@DependsOn(['WindowManager', 'ConversationNavigationService', 'ScreenshotChatService', 'SubWindowService'])
 export class BrowserSessionService extends BaseService {
   private readonly guestCleanup = new Map<number, Promise<void>>()
   private shutdown = new AbortController()
@@ -54,12 +57,39 @@ export class BrowserSessionService extends BaseService {
     'topic',
     this.guestClaims
   )
+  readonly popout = new BrowserPopoutManager(({ scope, sessionId, pageId }, windowId, guest) => {
+    try {
+      const ownerId =
+        (scope === 'agent'
+          ? agentSessionService.getById(sessionId).agentId
+          : topicService.getById(sessionId).assistantId) ?? ''
+      if (scope === 'agent' && !ownerId) throw new BrowserSessionError('not_allowed')
+      const registry = scope === 'agent' ? this.agentBrowser : this.topicBrowser
+      const targets = registry.list({ sessionId, ownerId })
+      if (targets.some((target) => target.windowId !== windowId)) throw new BrowserSessionError('not_allowed')
+      const target = targets.find((target) => target.pageId === pageId)
+      const claim = guest && this.guestClaims.get(guest)
+      if ((guest && target && target.guest !== guest) || (claim && claim !== target)) {
+        throw new BrowserSessionError('not_allowed')
+      }
+    } catch (error) {
+      if (isDataApiNotFoundError(error)) throw new BrowserSessionError('not_allowed')
+      throw error
+    }
+  })
   private readonly agentServers = new Set<BrowserControlSession>()
   private readonly servers = new Set<BrowserServer | BrowserControlSession>()
   private readonly sessions = new Map<number, SessionEntry>()
 
   protected onInit(): void {
     this.shutdown = new AbortController()
+    this.registerDisposable(this.popout.init())
+    this.registerDisposable(() => this.popout.dispose())
+    this.registerDisposable(
+      application
+        .get('ScreenshotChatService')
+        .registerCaptureOriginResolver((id) => this.popout.resolveCaptureOrigin(id))
+    )
     const guests = new Map<Electron.WebContents, () => void>()
     const ordinary = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentBrowser))
     const profiles = [
@@ -127,6 +157,12 @@ export class BrowserSessionService extends BaseService {
             void server.close().catch((error) => logger.warn('Failed to release browser control', { error }))
       })
     )
+  }
+
+  attachPane({ sessionId, scope, webviewId, pageId }: InputFor<'browser.pane.attach'>, senderId: WindowId | null) {
+    if (senderId && this.popout.isPopoutWindow(senderId)) throw new BrowserSessionError('not_allowed')
+    const registry = scope === 'topic' ? this.topicBrowser : this.agentBrowser
+    return registry.attach(sessionId, webviewId, senderId, pageId)
   }
 
   async createMcpEndpoint() {
