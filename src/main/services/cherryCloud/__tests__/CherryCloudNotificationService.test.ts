@@ -123,15 +123,11 @@ afterEach(() => {
 })
 
 describe('CherryCloudNotificationService', () => {
-  it('starts notifications when a GLOBAL account signs in again in CN', async () => {
+  it('starts notifications for a global account too', async () => {
     edition.current = 'global'
     reply('/api/v1/notifications/stream', eventStream().response)
     await start()
-    expect(requestedPaths()).toEqual([])
 
-    edition.current = 'cn'
-    status = signedIn('account-2')
-    statusListener?.(status)
     await vi.waitFor(() => expect(requestedPaths()).toEqual(['/api/v1/notifications/stream']))
   })
 
