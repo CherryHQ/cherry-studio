@@ -582,7 +582,9 @@ function RenameField<T extends ResourceListItemBase>({
           event.preventDefault()
           event.stopPropagation()
           didCommitRef.current = true
+          const row = event.currentTarget.closest<HTMLElement>('[role="option"]')
           actions.cancelRename()
+          row?.focus({ preventScroll: true })
         }
       }}
       {...props}
