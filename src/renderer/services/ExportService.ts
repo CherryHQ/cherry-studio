@@ -44,7 +44,8 @@ import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 import type { ContentHash } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
-import { createFilePathHandle } from '@shared/utils/file'
+import { createFilePathHandle, FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
   collectExportableImages,
@@ -486,6 +487,13 @@ export const topicToPlainText = async (topic: Topic): Promise<string> => {
   return topicName
 }
 
+function getMarkdownExportFilename(title: string, timestamp?: string): string {
+  const suffix = timestamp ? ` ${timestamp}.md` : '.md'
+  const stem = removeSpecialCharactersForFileName(title)
+  const end = clampSurrogateBoundary(stem, FILE_NAME_MAX_LENGTH - suffix.length)
+  return stem.slice(0, end) + suffix
+}
+
 export const exportMarkdownContentAsFile = async (title: string, markdown: string): Promise<void> => {
   if (getExportState()) {
     toast.warning(i18n.t('message.warn.export.exporting'))
@@ -497,7 +505,7 @@ export const exportMarkdownContentAsFile = async (title: string, markdown: strin
   const markdownExportPath = await preferenceService.get('data.export.markdown.path')
   if (!markdownExportPath) {
     try {
-      const fileName = removeSpecialCharactersForFileName(title) + '.md'
+      const fileName = getMarkdownExportFilename(title)
       const result = await window.api.file.save(fileName, markdown)
       if (result) {
         toast.success(i18n.t('message.success.markdown.export.specified'))
@@ -511,7 +519,7 @@ export const exportMarkdownContentAsFile = async (title: string, markdown: strin
   } else {
     try {
       const timestamp = dayjs().format('YYYY-MM-DD-HH-mm-ss')
-      const fileName = removeSpecialCharactersForFileName(title) + ` ${timestamp}.md`
+      const fileName = getMarkdownExportFilename(title, timestamp)
       await window.api.file.write(markdownExportPath + '/' + fileName, markdown)
       toast.success(i18n.t('message.success.markdown.export.preconf'))
     } catch (error: any) {
@@ -671,7 +679,7 @@ export const exportTopicAsMarkdown = async (
   const markdownExportPath = await preferenceService.get('data.export.markdown.path')
   if (!markdownExportPath) {
     try {
-      const fileName = removeSpecialCharactersForFileName(topic.name) + '.md'
+      const fileName = getMarkdownExportFilename(topic.name)
       const messages = await getTopicMessages(topic.id)
       const built = await buildMarkdownWithImages(
         messages ?? [],
@@ -693,7 +701,7 @@ export const exportTopicAsMarkdown = async (
   } else {
     try {
       const timestamp = dayjs().format('YYYY-MM-DD-HH-mm-ss')
-      const fileName = removeSpecialCharactersForFileName(topic.name) + ` ${timestamp}.md`
+      const fileName = getMarkdownExportFilename(topic.name, timestamp)
       const messages = await getTopicMessages(topic.id)
       const built = await buildMarkdownWithImages(
         messages ?? [],
@@ -741,8 +749,8 @@ export const exportMessagesAsMarkdown = async (
   try {
     markdownExportPath = await preferenceService.get('data.export.markdown.path')
     const fileTitle = title?.trim() || (await getMessageTitle(messages[0]))
-    const timestamp = markdownExportPath ? ` ${dayjs().format('YYYY-MM-DD-HH-mm-ss')}` : ''
-    const fileName = removeSpecialCharactersForFileName(fileTitle) + timestamp + '.md'
+    const timestamp = markdownExportPath ? dayjs().format('YYYY-MM-DD-HH-mm-ss') : undefined
+    const fileName = getMarkdownExportFilename(fileTitle, timestamp)
     const built = await buildMarkdownWithImages(
       messages,
       (overrides) => messagesToMarkdown(messages, exportReasoning, excludeCitations, overrides),
@@ -1564,7 +1572,7 @@ export const exportTopicToNotes = async (topic: Topic, folderPath: string): Prom
 // scope for breaking the MessagesService <-> utils/export cycle.
 const exportNoteAsMarkdown = async (noteName: string, content: string): Promise<void> => {
   const markdown = `# ${noteName}\n\n${content}`
-  const fileName = removeSpecialCharactersForFileName(noteName) + '.md'
+  const fileName = getMarkdownExportFilename(noteName)
   const result = await window.api.file.save(fileName, markdown)
   if (result) {
     toast.success(i18n.t('message.success.markdown.export.specified'))

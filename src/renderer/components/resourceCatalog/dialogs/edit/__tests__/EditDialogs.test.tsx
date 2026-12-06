@@ -424,7 +424,6 @@ vi.mock('react-i18next', async (importOriginal) => {
           'library.config.basic.context_compress_enabled': 'Compress the context when it fills up',
           'library.config.basic.context_compress_threshold': 'Compression trigger threshold',
           'library.config.basic.context_count_unlimited': 'Unlimited',
-          'library.config.basic.custom_params': 'Custom parameters',
           'library.config.basic.custom_params_add': 'Add parameter',
           'library.config.basic.custom_params_name': 'Parameter name',
           'library.config.basic.custom_params_value': 'Parameter value',
@@ -578,8 +577,7 @@ const ASSISTANT: Assistant = {
     maxToolCalls: 20,
     enableMaxToolCalls: true,
     enableWebSearch: false,
-    enableGenerateImage: false,
-    customParameters: []
+    enableGenerateImage: false
   },
   modelId: 'provider::old-model',
   orderKey: 'a0',
@@ -615,7 +613,7 @@ const AGENT: AgentDetail = {
 const PI_AGENT: AgentDetail = {
   ...AGENT,
   id: 'pi-agent-1',
-  type: 'pi',
+  type: 'pi-durable',
   name: 'Pi Agent'
 }
 
@@ -944,54 +942,6 @@ describe('edit dialogs', () => {
       }
     }
   )
-
-  it('persists reverted assistant custom parameters before leaving a pending save', async () => {
-    const user = userEvent.setup()
-    const firstSave = createDeferred<Assistant>()
-    const revertSave = createDeferred<Assistant>()
-    const resource = {
-      ...ASSISTANT,
-      settings: { ...ASSISTANT.settings, customParameters: [{ name: 'stop', type: 'string' as const, value: 'END' }] }
-    }
-    updateAssistantMock.mockImplementationOnce(() => firstSave.promise).mockImplementationOnce(() => revertSave.promise)
-    function Host() {
-      const [open, setOpen] = useState(true)
-      return <AssistantEditDialog open={open} resource={resource} onOpenChange={setOpen} />
-    }
-    render(<Host />)
-    const editParameter = async (value: string) => {
-      await openSubPage(user, 'Custom parameters')
-      await user.clear(screen.getByRole('textbox', { name: 'Parameter value: stop' }))
-      await user.type(screen.getByRole('textbox', { name: 'Parameter value: stop' }), value)
-      await back(user)
-    }
-    await editParameter('TEMP')
-    await user.click(settingsLink())
-    await waitFor(() => expect(updateAssistantMock).toHaveBeenCalled())
-    await editParameter('END')
-    const frames = mockDeferredAnimationFrames()
-    try {
-      await user.click(settingsLink())
-      frames.flushAllFrames()
-      expect(screen.getByRole('dialog')).toBeVisible()
-      expect(settingsNavigateMock).not.toHaveBeenCalled()
-      await act(async () => firstSave.resolve(resource))
-      await waitFor(() =>
-        expect(updateAssistantMock).toHaveBeenLastCalledWith({
-          body: { settings: { customParameters: resource.settings.customParameters } }
-        })
-      )
-      frames.flushAllFrames()
-      expect(screen.getByRole('dialog')).toBeVisible()
-      expect(settingsNavigateMock).not.toHaveBeenCalled()
-      await act(async () => revertSave.resolve(resource))
-      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-      frames.flushAllFrames()
-      expect(settingsNavigateMock).toHaveBeenCalled()
-    } finally {
-      frames.restore()
-    }
-  })
 
   it.each([
     ['agent', ''],
@@ -1429,7 +1379,7 @@ describe('edit dialogs', () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
   })
 
-  it.each(['pi', 'pi-durable', 'claude-code'] as const)('opens the same prompt editor on %s', (type) => {
+  it.each(['pi-durable', 'claude-code'] as const)('opens the same prompt editor on %s', (type) => {
     render(<AgentEditDialog open resource={{ ...AGENT, type }} onOpenChange={vi.fn()} initialTab="prompt" />)
 
     fireEvent.click(screen.getByRole('button', { name: 'library.config.agent.prompt.block.instructions' }))
@@ -1829,59 +1779,6 @@ describe('edit dialogs', () => {
     })
   })
 
-  it('names custom parameter value inputs for screen-reader users', async () => {
-    render(
-      <AssistantEditDialog
-        open
-        resource={{
-          ...ASSISTANT,
-          settings: {
-            ...ASSISTANT.settings,
-            customParameters: [
-              { name: 'stop', type: 'string', value: 'END' },
-              { name: '', type: 'number', value: 0 }
-            ]
-          }
-        }}
-        onOpenChange={vi.fn()}
-      />
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: /^Custom parameters:/ }))
-
-    expect(await screen.findByRole('textbox', { name: 'Parameter value: stop' })).toHaveValue('END')
-    expect(screen.getByRole('spinbutton', { name: 'Parameter value' })).toHaveValue('0')
-  })
-
-  // `-` and `1e` are viable prefixes the field holds without reporting them, so the
-  // last thing the live callback saw was the clear that preceded them. Abandoning
-  // such an edit has to settle back to what it started from, not keep that clear.
-  it('restores a custom numeric parameter abandoned mid-keystroke', async () => {
-    const user = userEvent.setup()
-    render(
-      <AssistantEditDialog
-        open
-        resource={{
-          ...ASSISTANT,
-          settings: {
-            ...ASSISTANT.settings,
-            customParameters: [{ name: 'temperature', type: 'number', value: 5 }]
-          }
-        }}
-        onOpenChange={vi.fn()}
-      />
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: /^Custom parameters:/ }))
-
-    const input = await screen.findByRole('spinbutton', { name: 'Parameter value: temperature' })
-    await user.clear(input)
-    await user.type(input, '-')
-    await user.tab()
-
-    expect(input).toHaveValue('5')
-  })
-
   it('names the context override for what it does and states what is inherited while off', async () => {
     render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
 
@@ -2129,7 +2026,7 @@ describe('edit dialogs', () => {
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Permission mode' }))
     // Name matches loosely: each option renders its title and its description.
-    fireEvent.click(await screen.findByRole('option', { name: /Plan Only/ }))
+    fireEvent.click(await screen.findByRole('option', { name: /Plan Mode/ }))
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Environment variables' }), { target: { value: 'FOO=bar' } })
 

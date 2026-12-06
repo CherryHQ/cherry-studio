@@ -4,7 +4,7 @@
 
 上下文长度与最大输出以 K / M 缩写并四舍五入（1K 约为 1,000～1,024 tokens，1M 约为 100 万 tokens），例如 131,072 与 128,000 均写作 128K。悬停可查看完整数值，精确限制请以模型服务商为准。
 
-> **数据更新时间**: 2026-11-27 17:59:10 UTC / 2026-11-28 01:59:10 CST (北京时间)
+> **数据更新时间**: 2026-12-04 16:45:40 UTC / 2026-12-05 00:45:40 CST (北京时间)
 
 <div data-models-table="num:2,3;sort:1;search:0,1;cap:4:函数调用,推理,识图,语音识别,视频理解,结构化输出,文件输入;in:5:图片输入=图片,音频输入=音频,视频输入=视频;out:6:文本输出=文本">
 
@@ -109,6 +109,7 @@
 | MicrosoftAI: MAI-Image-2.6 Flash<br><code>mai-image-2-6-flash</code> | microsoft | - | - | 识图、图片生成 | 文本、图片 | 图片 |
 | image-01<br><code>image-01</code> | minimax | - | - | 图片生成 | 文本、图片 | 图片 |
 | image-01-live<br><code>image-01-live</code> | minimax | - | - | 图片生成 | 文本、图片 | 图片 |
+| MiniMax-H3-Image<br><code>minimax-h3-image</code> | minimax | - | - | 图片生成 | 文本、图片 | 图片 |
 | chatgpt-image-latest<br><code>chatgpt-image-latest</code> | openai | - | - | 识图、图片生成、文件输入 | 文本、图片 | 文本、图片 |
 | Dall E 2<br><code>dall-e-2</code> | openai | - | - | 图片生成 | 文本、图片 | 图片 |
 | DALL-E-3<br><code>dall-e-3</code> | openai | - | - | 函数调用、图片生成、文件输入 | 文本 | 图片 |

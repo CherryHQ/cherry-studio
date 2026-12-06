@@ -39,14 +39,25 @@ vi.mock('@renderer/components/resourceCatalog/WorkspaceSelector', () => ({
 }))
 
 vi.mock('@renderer/components/SettingsPrimitives', () => ({
-  SettingDivider: (props: React.HTMLAttributes<HTMLHRElement>) => <hr {...props} />,
   SettingGroup: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
     <section {...props}>{children}</section>
   ),
-  SettingsContentBody: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-    <div {...props}>{children}</div>
-  ),
-  SettingTitle: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => <div {...props}>{children}</div>
+  SettingsContentColumn: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SettingsPageHeader: ({
+    title,
+    description,
+    action
+  }: {
+    title: React.ReactNode
+    description?: React.ReactNode
+    action?: React.ReactNode
+  }) => (
+    <div>
+      <h1>{title}</h1>
+      {description && <p>{description}</p>}
+      {action}
+    </div>
+  )
 }))
 
 vi.mock('@renderer/data/hooks/useDataApi', async () => ({
@@ -521,7 +532,7 @@ describe('ChannelDetail', () => {
 
   // Pi has no Plan mode; a saved Plan override made every inbound turn on the channel fail.
   it('offers only the permission modes the bound Agent runtime can run', async () => {
-    agentMocks.agents = [{ id: 'agent-1', name: 'Agent One', type: 'pi', configuration: {} }]
+    agentMocks.agents = [{ id: 'agent-1', name: 'Agent One', type: 'pi-durable', configuration: {} }]
     channelMocks.channels = [{ ...channelMocks.channels[0], permissionMode: 'default' }]
     render(<ChannelDetail channelDef={channelDef} />)
 

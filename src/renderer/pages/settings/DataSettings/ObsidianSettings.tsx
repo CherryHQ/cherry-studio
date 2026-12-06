@@ -14,14 +14,9 @@ import {
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import {
-  SettingDivider,
-  SettingGroup,
-  SettingRow,
-  SettingRowTitle,
-  SettingTitle
-} from '@renderer/components/SettingsPrimitives'
+import { SettingGroup, SettingRow, SettingRowTitle, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { ipcApi } from '@renderer/ipc'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import {
   findPreferredObsidianVault,
   getObsidianVaultOptions,
@@ -74,33 +69,34 @@ const ObsidianSettings: FC = () => {
   }
 
   return (
-    <SettingGroup>
-      <SettingTitle>{t('settings.data.obsidian.title')}</SettingTitle>
-      <SettingDivider />
-      <SettingRow id="setting-data-obsidian-default-vault" className="scroll-mt-6">
-        <SettingRowTitle>{t('settings.data.obsidian.default_vault')}</SettingRowTitle>
-        <RowFlex className="gap-1.25">
-          {loading ? (
-            <Spinner text={t('common.loading')} />
-          ) : vaults.length > 0 ? (
-            <Select value={findPreferredObsidianVault(vaults, defaultObsidianVault)?.id} onValueChange={handleChange}>
-              <SelectTrigger className="w-75 max-w-full">
-                <SelectValue placeholder={t('settings.data.obsidian.default_vault_placeholder')} />
-              </SelectTrigger>
-              <SelectContent>
-                {vaults.map((vault) => (
-                  <SelectItem key={vault.id} value={vault.id}>
-                    {vault.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <EmptyState compact description={error || t('settings.data.obsidian.default_vault_no_vaults')} />
-          )}
-        </RowFlex>
-      </SettingRow>
-    </SettingGroup>
+    <>
+      <SettingsPageHeader title={t('settings.data.obsidian.title')} />
+      <SettingGroup>
+        <SettingRow id="setting-data-obsidian-default-vault" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.data.obsidian.default_vault')}</SettingRowTitle>
+          <RowFlex className="gap-1.25">
+            {loading ? (
+              <Spinner text={t('common.loading')} />
+            ) : vaults.length > 0 ? (
+              <Select value={findPreferredObsidianVault(vaults, defaultObsidianVault)?.id} onValueChange={handleChange}>
+                <SelectTrigger variant="ghost" size="sm" className={settingsControlClasses.select}>
+                  <SelectValue placeholder={t('settings.data.obsidian.default_vault_placeholder')} />
+                </SelectTrigger>
+                <SelectContent>
+                  {vaults.map((vault) => (
+                    <SelectItem key={vault.id} value={vault.id}>
+                      {vault.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : (
+              <EmptyState compact description={error || t('settings.data.obsidian.default_vault_no_vaults')} />
+            )}
+          </RowFlex>
+        </SettingRow>
+      </SettingGroup>
+    </>
   )
 }
 

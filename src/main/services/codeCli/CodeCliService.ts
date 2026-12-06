@@ -16,6 +16,7 @@ import { isMac, isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { toAsarUnpackedPath } from '@main/utils/asar'
 import { appendBundledGitPathTail, mergeBinaryExecutionEnv } from '@main/utils/binaryEnv'
+import { findAllCommandsInEnv } from '@main/utils/commandResolver'
 import { removeEnvProxy } from '@main/utils/processRunner'
 import { getRawShellEnv, getShellEnv } from '@main/utils/shellEnv'
 import {
@@ -1019,23 +1020,9 @@ export class CodeCliService extends BaseService {
 
         let foundTerminal: string | undefined
         for (const [terminal] of linuxTerminalCandidates) {
-          try {
-            // Check if terminal exists
-            const checkResult = spawn('which', [terminal], { stdio: 'pipe' })
-            await new Promise((resolve) => {
-              // A failed `which` spawn emits 'error'; without a listener that is
-              // an uncaught exception in the main process. Treat it as not found.
-              checkResult.on('error', () => resolve(-1))
-              checkResult.on('close', (code) => {
-                if (code === 0) {
-                  foundTerminal = terminal
-                }
-                resolve(code)
-              })
-            })
-            if (foundTerminal === terminal) break
-          } catch (error) {
-            // Continue trying next terminal
+          if ((await findAllCommandsInEnv(terminal, process.env)).length > 0) {
+            foundTerminal = terminal
+            break
           }
         }
 

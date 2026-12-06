@@ -9,6 +9,7 @@ import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import {
   settingsSubmenuDividerClassName,
+  settingsSubmenuHeaderClassName,
   settingsSubmenuItemClassName,
   settingsSubmenuItemLabelClassName,
   settingsSubmenuListClassName,
@@ -87,7 +88,9 @@ const DataSettings: FC = () => {
   return (
     <RowFlex className="flex-1">
       <div className={`flex flex-col ${settingsSubmenuScrollClassName}`}>
-        <PageHeader title={t('settings.data.title')} />
+        <div className={settingsSubmenuHeaderClassName}>
+          <PageHeader title={t('settings.data.title')} className="my-0 w-full" />
+        </div>
         <ScrollArea className="min-h-0 flex-1">
           <MenuList className={settingsSubmenuListClassName}>
             {menuItems.map((item, index) =>
