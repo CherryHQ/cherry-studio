@@ -573,8 +573,8 @@ export function PersistentRightPaneHost({
               onResize: setPaneWidth,
               invert: true
             })}
-            className="group/right-pane-resize-handle absolute inset-y-0 right-full z-30 w-2 cursor-col-resize focus-visible:bg-border-strong focus-visible:outline-none">
-            <div className="absolute top-0 right-0 h-full w-0.5 bg-border opacity-0 transition-opacity group-hover/right-pane-resize-handle:opacity-100 group-data-[resizing=true]/right-pane-resize-handle:bg-border-strong group-data-[resizing=true]/right-pane-resize-handle:opacity-100" />
+            className="group/right-pane-resize-handle absolute inset-y-0 right-full z-30 w-2 cursor-col-resize focus-visible:outline-none">
+            <div className="absolute top-0 right-0 h-full w-0.5 bg-border opacity-0 transition-opacity group-hover/right-pane-resize-handle:opacity-100 group-focus-visible/right-pane-resize-handle:border-r-2 group-focus-visible/right-pane-resize-handle:border-ring group-focus-visible/right-pane-resize-handle:opacity-100 group-data-[resizing=true]/right-pane-resize-handle:bg-border-strong group-data-[resizing=true]/right-pane-resize-handle:opacity-100" />
           </div>
         )}
       </motion.div>

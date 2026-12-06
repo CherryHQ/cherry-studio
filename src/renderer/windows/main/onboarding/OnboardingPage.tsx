@@ -600,7 +600,7 @@ export default function OnboardingPage({
                   <span>{t('onboarding.privacy.notice')}</span>
                   <button
                     type="button"
-                    className="ml-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-link hover:underline"
+                    className="ml-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-link hover:underline focus-visible:underline focus-visible:outline-hidden"
                     onClick={() => setShowPrivacyPolicy(true)}>
                     {t('onboarding.privacy.policy')}
                   </button>

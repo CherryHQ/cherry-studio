@@ -11,10 +11,9 @@ import { Tooltip } from './tooltip'
 const switchRootVariants = cva(
   [
     'cs-switch cs-switch-root',
-    'group peer relative inline-flex shrink-0 cursor-pointer items-center rounded-full shadow-xs transition-[background-color,box-shadow] duration-150 ease-out outline-none',
+    'group peer relative inline-flex shrink-0 cursor-pointer items-center rounded-full shadow-xs transition-[background-color,box-shadow] duration-150 ease-out',
     'data-[state=checked]:bg-primary data-[state=unchecked]:bg-gray-500/20',
-    'disabled:cursor-not-allowed disabled:opacity-40',
-    'focus-visible:inset-ring-2 focus-visible:inset-ring-foreground/70 data-[state=checked]:focus-visible:inset-ring-white/90'
+    'disabled:cursor-not-allowed disabled:opacity-40'
   ],
   {
     variants: {

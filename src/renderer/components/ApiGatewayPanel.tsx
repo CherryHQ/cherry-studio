@@ -180,13 +180,15 @@ function GatewayModels({ theme }: { theme?: ThemeMode }) {
   const models =
     data?.filter(({ id, name, owned_by }) => `${name} ${id} ${owned_by}`.toLowerCase().includes(query)) ?? []
 
+  // The card clips the focusable model list, so it draws the list's focus border and halo.
   return (
-    <SettingGroup theme={theme} aria-label={t('common.models')} className="overflow-hidden p-0">
+    <SettingGroup
+      theme={theme}
+      aria-label={t('common.models')}
+      className="overflow-hidden p-0 has-[[data-slot=scroll-area-viewport]:focus-visible]:border-ring has-[[data-slot=scroll-area-viewport]:focus-visible]:outline-3">
       <SettingTitle className="flex-wrap gap-2">
         <span>{t('common.models')}</span>
-        <InputGroup
-          size="sm"
-          className="w-52 max-w-full bg-background-subtle font-normal select-text has-[[data-slot=input-group-control]:focus-visible]:border-border-strong">
+        <InputGroup size="sm" className="w-52 max-w-full bg-background-subtle font-normal select-text">
           <InputGroupAddon>
             <Search className="size-3.5" aria-hidden="true" />
           </InputGroupAddon>
@@ -212,6 +214,7 @@ function GatewayModels({ theme }: { theme?: ThemeMode }) {
             ref={listRef}
             list={models}
             role="list"
+            className="focus-visible:outline-none"
             autoHideScrollbar
             estimateSize={() => MODEL_ROW_HEIGHT}
             itemContainerStyle={{ height: MODEL_ROW_HEIGHT }}

@@ -497,7 +497,7 @@ export function LocalAgentDirectory({
                           variant="ghost"
                           size="icon-sm"
                           data-dragging={dragging ? 'true' : undefined}
-                          className="absolute top-0 left-[3px] h-8 w-2.5 cursor-grab rounded-none p-0 opacity-0 transition-opacity duration-150 group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-transparent focus-visible:bg-muted focus-visible:opacity-100 focus-visible:ring-0 data-[dragging=true]:opacity-100"
+                          className="absolute top-0 left-[3px] h-8 w-2.5 cursor-grab p-0 opacity-0 transition-opacity duration-150 group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-transparent focus-visible:bg-muted focus-visible:opacity-100 focus-visible:ring-0 data-[dragging=true]:opacity-100"
                           aria-label={t('local_agents.drag.handle', { name: e.name })}>
                           <GripVertical className="lucide-custom size-4 w-2.5 text-muted-foreground" />
                         </Button>
@@ -1388,7 +1388,7 @@ export function LocalAgentDetails({
                 href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 font-normal text-link underline-offset-2 hover:underline focus-visible:underline">
+                className="inline-flex shrink-0 items-center gap-1 font-normal text-link underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-hidden">
                 {t('local_agents.beta_banner_link')}
                 <ExternalLink className="lucide-custom size-3" aria-hidden />
               </a>

@@ -228,7 +228,7 @@ const KnowledgeItemRow = ({
         className={cn(
           KNOWLEDGE_ITEM_ROW_GRID,
           'group/row rounded-md px-2.5 py-1.5 transition-[color]',
-          canActivate && 'cursor-pointer focus-visible:bg-muted focus-visible:outline-none',
+          canActivate && 'cursor-pointer focus-visible:bg-muted',
           // Match the navigator base rows: hover highlight for any row, solid selected background
           // for the checked one.
           selected ? 'bg-muted' : 'hover:bg-muted'

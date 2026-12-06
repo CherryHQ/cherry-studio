@@ -158,7 +158,13 @@ export const SettingHelpText = ({ className, ...props }: React.ComponentPropsWit
 )
 
 export const SettingHelpLink = ({ className, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
-  <a className={cn('cursor-pointer text-[11px] text-link hover:underline', className)} {...props} />
+  <a
+    className={cn(
+      'cursor-pointer text-[11px] text-link hover:underline focus-visible:underline focus-visible:outline-hidden',
+      className
+    )}
+    {...props}
+  />
 )
 
 export const SettingTitleExternalLink = ({
