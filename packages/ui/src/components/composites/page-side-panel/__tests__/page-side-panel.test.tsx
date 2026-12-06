@@ -47,6 +47,48 @@ afterEach(() => {
 })
 
 describe('PageSidePanel', () => {
+  describe('body scrolling', () => {
+    // Regression for #25777: a fixed-height content box ended the scroll
+    // extent at the last child's bottom edge, so the bottom padding vanished
+    // once the body overflowed. The content box must be allowed to grow past
+    // the viewport height (min-h-full, not h-full).
+    it('lets the body content box grow past the viewport so bottom padding survives overflow', () => {
+      render(
+        <PageSidePanel open title="Settings" onClose={vi.fn()}>
+          <div>tall content</div>
+        </PageSidePanel>
+      )
+      const viewport = document.querySelector('[data-slot="page-side-panel-body"]')!
+      const content = viewport.firstElementChild!
+      expect(content).toHaveClass('min-h-full')
+      expect(content).not.toHaveClass('h-full')
+      expect(content).toHaveClass('py-4')
+    })
+
+    it('lets bounded-layout consumers keep a fixed-height body so inner lists scroll on their own', () => {
+      render(
+        <PageSidePanel open title="History" onClose={vi.fn()} bodyClassName="flex h-full min-h-0 flex-col">
+          <div>virtual list</div>
+        </PageSidePanel>
+      )
+      const content = document.querySelector('[data-slot="page-side-panel-body"]')!.firstElementChild!
+      expect(content).toHaveClass('h-full', 'min-h-0')
+      expect(content).not.toHaveClass('min-h-full')
+    })
+
+    it('keeps the consumer bodyClassName override', () => {
+      render(
+        <PageSidePanel open title="Settings" onClose={vi.fn()} bodyClassName="pb-6">
+          <div>tall content</div>
+        </PageSidePanel>
+      )
+      const viewport = document.querySelector('[data-slot="page-side-panel-body"]')!
+      const content = viewport.firstElementChild!
+      expect(content).toHaveClass('min-h-full')
+      expect(content).toHaveClass('pb-6')
+    })
+  })
+
   describe('open / close', () => {
     it('renders nothing when closed', () => {
       render(<PageSidePanel open={false} onClose={vi.fn()} />)
