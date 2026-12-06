@@ -27,14 +27,18 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
+import { mcpServerService } from '@data/services/McpServerService'
+import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { t } from '@main/i18n'
 import { rtkRewrite } from '@main/utils/rtk'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import type { McpTool } from '@shared/types/mcp'
 
 import type { AgentRuntimeConnectInput } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
-import { readPiApprovalFacts } from './piApprovalFacts'
+import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL, readPiApprovalFacts } from './piApprovalFacts'
+import { buildPiMcpToolName } from './piMcpExtension'
 
 vi.mock('@main/utils/shellEnv', () => ({
   getShellEnv: vi.fn(async (): Promise<Record<string, string>> => ({})),
@@ -48,6 +52,7 @@ const MODEL = 'wire::default-model'
 describe('Pi Durable desktop tools of a user Agent', () => {
   const dbh = setupTestDatabase()
   let root: string
+  let catalogTools: McpTool[]
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-durable-desktop-'))
@@ -58,7 +63,17 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       if (key === 'feature.provider_registry.data') return path.resolve('packages/provider-registry/data', file ?? '')
       return getPath(key, file)
     })
-    MockApplicationUtils.setService('McpCatalogService', { listTools: () => [] })
+    catalogTools = []
+    MockApplicationUtils.setService('McpCatalogService', {
+      listTools: (serverId: string) => catalogTools.filter((tool) => tool.serverId === serverId),
+      warmToolsCache: async () => {},
+      onToolsCacheUpdated: () => ({ dispose() {} })
+    })
+    MockApplicationUtils.setService('McpRuntimeService', {
+      getConnectedServerInstructions: () => undefined,
+      onCatalogChanged: () => ({ dispose() {} }),
+      onResourceUpdated: () => ({ dispose() {} })
+    })
     MockApplicationUtils.setService('ApiGatewayService', { getInternalGatewayOrigin: () => undefined })
     MockApplicationUtils.setService('AgentSessionRuntimeService', {
       getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
@@ -305,6 +320,70 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       })
       expect(facts).not.toHaveProperty('rewrittenArgs')
     })
+  })
+
+  it('reads updated MCP Auto Approve rules without rebuilding the desktop', async () => {
+    const server = mcpServerService.create({ name: 'Custom Docs', isActive: true })
+    const safeRead = 'safe_read'
+    const dangerousWrite = `dangerous_write_${'documents_'.repeat(7)}`
+    catalogTools = [safeRead, dangerousWrite].map((name) => ({
+      id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: name }),
+      name,
+      serverId: server.id,
+      serverName: server.name,
+      type: 'mcp',
+      inputSchema: { type: 'object', properties: {} }
+    }))
+    mcpServerService.update(server.id, { disabledAutoApproveTools: [catalogTools[1].id] })
+    const agent = agentService.createAgentWithId('mcp-approval-agent', {
+      type: 'pi-durable',
+      name: 'MCP approval agent',
+      model: MODEL,
+      mcps: [server.id],
+      configuration: { permission_mode: 'auto' }
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    try {
+      const dangerousPiName = buildPiMcpToolName(server.id, dangerousWrite)
+      const safePiName = buildPiMcpToolName(server.id, safeRead)
+      const facts = (name: string) => readPiApprovalFacts(desktop.approval, name, {})
+      expect(dangerousPiName).toHaveLength(64)
+      expect(desktop.mcp.metadata.get(dangerousPiName)).toMatchObject({ serverName: server.id, name: dangerousWrite })
+      expect(desktop.mcp.metadata.get(safePiName)).toMatchObject({ serverName: server.id, name: safeRead })
+
+      const restrictedFacts = {
+        approvalRequired: true,
+        nonBypassable: false,
+        unattendedReason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
+      }
+      expect(await facts(dangerousPiName)).toMatchObject(restrictedFacts)
+      const initialSafe = await facts(safePiName)
+      expect(initialSafe).toMatchObject({ approvalRequired: false })
+      expect(initialSafe).not.toHaveProperty('unattendedReason')
+
+      mcpServerService.update(server.id, { disabledAutoApproveTools: [] })
+      const newlyAllowed = await facts(dangerousPiName)
+      expect(newlyAllowed).toMatchObject({ approvalRequired: false })
+      expect(newlyAllowed).not.toHaveProperty('unattendedReason')
+
+      mcpServerService.update(server.id, { disabledAutoApproveTools: [safeRead] })
+      expect(await facts(safePiName)).toMatchObject(restrictedFacts)
+      expect(await facts('mcp__cherry_tools__web_search')).toMatchObject({
+        autoApproved: true,
+        approvalRequired: false
+      })
+      const knowledgeManage = await facts('mcp__cherry_tools__kb_manage')
+      expect(knowledgeManage).toMatchObject({ approvalRequired: true })
+      expect(knowledgeManage).not.toHaveProperty('unattendedReason')
+    } finally {
+      await desktop.close()
+    }
   })
 
   it('removes knowledge reads at startup and retains their restriction during active work', async () => {
