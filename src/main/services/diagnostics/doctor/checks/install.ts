@@ -110,6 +110,16 @@ export const installUpdateAvailable = defineDoctorCheck({
   fixes: {}
 })
 
+function nativeLoaderCause(error: unknown): string | undefined {
+  const messages: string[] = []
+  // napi-rs chains the failures from each attempted native binding.
+  for (let cause = error instanceof Error ? error.cause : undefined; cause && messages.length < 8;) {
+    messages.push((cause instanceof Error ? cause.message : String(cause)).slice(0, 1_024))
+    cause = cause instanceof Error ? cause.cause : undefined
+  }
+  return messages.length ? messages.join('\n') : undefined
+}
+
 export const installNativeModules = defineDoctorCheck({
   id: 'install-native-modules',
   async run() {
@@ -117,6 +127,7 @@ export const installNativeModules = defineDoctorCheck({
       loadNativeCaptureBackend()
       return { status: 'pass' }
     } catch (error) {
+      const cause = nativeLoaderCause(error)
       return {
         status: 'fail',
         attribution: 'app-bug',
@@ -130,15 +141,7 @@ export const installNativeModules = defineDoctorCheck({
             value: error instanceof Error ? error.message : String(error),
             dataClass: 'consent_required'
           },
-          ...(error instanceof Error && error.cause
-            ? [
-                {
-                  key: 'cause',
-                  value: error.cause instanceof Error ? error.cause.message : String(error.cause),
-                  dataClass: 'consent_required' as const
-                }
-              ]
-            : [])
+          ...(cause === undefined ? [] : [{ key: 'cause', value: cause, dataClass: 'consent_required' as const }])
         ]
       }
     }

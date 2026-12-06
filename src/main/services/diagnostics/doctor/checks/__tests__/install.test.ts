@@ -179,6 +179,30 @@ describe('install-native-modules', () => {
       ]
     })
   })
+  it('keeps the native loader failure behind the generic binding message as opt-in evidence', async () => {
+    services.loadNativeCaptureBackend.mockImplementation(() => {
+      const missingLibrary = new Error('libxcb.so.1: cannot open shared object file')
+      const missingFallback = new Error("Cannot find module './node-screenshots.linux-arm64-gnu.node'", {
+        cause: missingLibrary
+      })
+      const loaderError = new Error('Cannot find native binding', { cause: missingFallback })
+      throw new ScreenCaptureError('Screen capture backend is unavailable', { cause: loaderError })
+    })
+
+    await expect(installNativeModules.run(ctx)).resolves.toMatchObject({
+      evidence: expect.arrayContaining([
+        {
+          key: 'cause',
+          value: [
+            'Cannot find native binding',
+            "Cannot find module './node-screenshots.linux-arm64-gnu.node'",
+            'libxcb.so.1: cannot open shared object file'
+          ].join('\n'),
+          dataClass: 'consent_required'
+        }
+      ])
+    })
+  })
 })
 
 describe('install-provider-registry-readable', () => {
