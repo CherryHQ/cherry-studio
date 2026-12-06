@@ -90,6 +90,27 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **模型管理：** 添加您在 vLLM 中加载的模型名称。 在上面运行 `python -m vllm.entrypoints.openai.api_server --model gpt2` 的例子中, 应该在此处填入 `gpt2`
 5. **开始对话：** 现在，您可以在 Cherry Studio 中选择 vLLM 服务商和 `gpt2` 模型，开始与 vLLM 驱动的 LLM 进行对话了！
 
+## 使用 FreeAITokens 作为自定义 AI 服务商
+
+[FreeAITokens](https://github.com/timchosen/freeaitokens) 是一个开源（MIT）的本地网关，通过一个地址提供多家 AI 服务商的免费额度，使用您自己的密钥以及部分无需密钥的服务商。它会为每个请求选择一个免费模型，额度用完后自动切换到其他模型。
+
+1. **启动 FreeAITokens：** 添加免费服务商的密钥（部分服务商无需密钥），然后启动网关，并在使用 Cherry Studio 期间保持运行。启动信息中会显示本地令牌。
+
+    ```sh
+    npx freeaitokens add
+    npx freeaitokens
+    ```
+2. **在 Cherry Studio 中添加 FreeAITokens 服务商：**
+   * 按照前面描述的步骤，添加一个新的自定义 AI 服务商。
+   * **提供商名称：** `FreeAITokens`
+   * **API 密钥：** 启动信息中显示的本地令牌。
+   * **端点设置 → OpenAI：** `http://127.0.0.1:4949/`
+3. **添加模型：** 点击“获取模型列表”或“+”按钮，添加 `free`。使用该模型 ID 时，由网关为每个请求选择模型。
+
+{% hint style="warning" %}
+即使您已添加密钥，无需密钥的服务商仍可能被使用。部分免费服务可能会使用提示词和回答进行训练（例如无需密钥的 Kilo Gateway），发送敏感内容前请先查看相应服务商的条款。
+{% endhint %}
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。
