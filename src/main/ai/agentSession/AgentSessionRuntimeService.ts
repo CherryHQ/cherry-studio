@@ -4604,7 +4604,11 @@ export class AgentSessionRuntimeService extends BaseService {
     const persistedUserRow =
       target && turn.taskIds.includes(turn.userMessage.id)
         ? db
-            .select({ parentId: agentSessionMessageTable.parentId })
+            .select({
+              parentId: agentSessionMessageTable.parentId,
+              contextId: agentSessionMessageTable.contextId,
+              inputContextId: agentSessionMessageTable.inputContextId
+            })
             .from(agentSessionMessageTable)
             .where(
               and(
@@ -4617,6 +4621,12 @@ export class AgentSessionRuntimeService extends BaseService {
     const preTurnHead = persistedUserRow
       ? (persistedUserRow.parentId ?? getAgentSessionHead(db, entry.sessionId))
       : undefined
+    const boundContextId = persistedUserRow?.contextId ?? persistedUserRow?.inputContextId ?? undefined
+    const boundContext = boundContextId ? childContexts.context(boundContextId) : undefined
+    const usesNativeBoundContext =
+      boundContext !== undefined &&
+      boundContext.handoffStatus === 'none' &&
+      !boundContext.projectionState?.referenceHistory
 
     if (target && currentAgent && preTurnHead) {
       const { plan, latestContext, lastCommittedAgent } = planSessionTransitionTx(
@@ -4625,7 +4635,11 @@ export class AgentSessionRuntimeService extends BaseService {
         target,
         preTurnHead
       )
-      if (plan.kind === 'resume_with_delta') {
+      if (usesNativeBoundContext) {
+        if (lastCommittedAgent?.id && lastCommittedAgent.id !== currentAgent.id) {
+          pendingHandoff = buildContextHandoffData('native_reuse', lastCommittedAgent, latestContext, currentAgent)
+        }
+      } else if (plan.kind === 'resume_with_delta') {
         const connectionMatchesPlan = !connection.contextId || connection.contextId === plan.context.id
         historyOptions = connectionMatchesPlan
           ? { afterMessageId: plan.lastSeenMessageId, maxTokens: 16_000 }
@@ -4673,7 +4687,11 @@ export class AgentSessionRuntimeService extends BaseService {
       systemReminder: turn.systemReminder === true,
       ...(context && { context })
     })
-    if (pendingHandoff && turn.taskIds.includes(turn.userMessage.id)) {
+    if (
+      pendingHandoff &&
+      turn.taskIds.includes(turn.userMessage.id) &&
+      (pendingHandoff.mode === 'native_reuse' || Boolean(context))
+    ) {
       try {
         agentSessionMessageService.attachContextHandoffPart?.(entry.sessionId, turn.userMessage.id, pendingHandoff)
       } catch (error) {

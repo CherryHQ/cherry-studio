@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
@@ -19,7 +21,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { providerService } from '@data/services/ProviderService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
-import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
+import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeCommand, AgentRuntimeConnectInput, AgentRuntimeEvent } from '@main/ai/runtime/types'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
@@ -1811,4 +1813,231 @@ it('uses captured login-shell CLAUDE_CONFIG_DIR on Linux so preview matches Clau
     fromAgent: { id: 'ag-cc-1', name: 'Claude One', type: 'claude-code', emoji: '🧠' },
     toAgent: { id: 'ag-cc-2', name: 'Claude Two', type: 'claude-code', emoji: '🚀' }
   })
+})
+
+it('does not persist a full handoff divider when editing and resending a later turn on the same Pi Durable Agent with a native fork', async () => {
+  dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'test::model',
+      providerId: 'test',
+      modelId: 'model',
+      name: 'Model',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values({
+      id: 'ag-pi-edit',
+      type: 'pi-durable',
+      name: 'Pi Edit',
+      instructions: '',
+      model: 'test::model',
+      configuration: { avatar: '🤖' },
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-pi-edit', name: 'Workspace', path: '/test-pi-edit', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({
+      id: 'pi-edit-fork-session',
+      agentId: 'ag-pi-edit',
+      workspaceId: 'ws-pi-edit',
+      name: 'Pi Edit Fork',
+      orderKey: 'a0'
+    })
+    .run()
+
+  const sentInputs: Array<{
+    contextId: string
+    input: Extract<AgentRuntimeCommand, { message: unknown }>
+  }> = []
+  runtimeDriverRegistry.register({
+    type: 'pi-durable',
+    validateSession: () => {},
+    connect: async (req: AgentRuntimeConnectInput) => {
+      const ctx = prepareDurableBranch(req.sessionId, req.branchHead)
+      const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
+      const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
+      return {
+        contextId: ctx.id,
+        events: {
+          async *[Symbol.asyncIterator]() {
+            for await (const next of queue) {
+              try {
+                yield next.event
+              } finally {
+                next.consumed()
+              }
+            }
+          }
+        },
+        send: async (input) => {
+          if (!('message' in input)) return
+          sentInputs.push({ contextId: ctx.id, input })
+          if (contexts.context(ctx.id).status !== 'active') {
+            contexts.activateContext(ctx.id, ctx.nativeThreadId ?? `native-${ctx.id}`, { supersedeSession: false })
+          }
+          void (async () => {
+            await emit({
+              type: 'message-projection',
+              projection: {
+                contextId: ctx.id,
+                messages: [
+                  {
+                    id: `reply-${input.message.id}`,
+                    role: 'assistant',
+                    parts: [{ type: 'text', text: `Reply to ${input.message.id}`, state: 'done' }]
+                  }
+                ],
+                live: [`reply-${input.message.id}`],
+                removed: [],
+                replaces: {}
+              }
+            })
+            await emit({ type: 'turn-complete' })
+          })()
+        },
+        close: async () => queue.close(),
+        reconcile: async () => 'current',
+        retainWhileIdle: true
+      }
+    }
+  })
+
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+  vi.spyOn(agentSessionService, 'notifyReadModelChange').mockImplementation(() => {})
+  onTestFinished(async () => {
+    await service.closeSession('pi-edit-fork-session')
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+  })
+
+  const snap: MessageSnapshot = { id: 'ag-pi-edit', name: 'Pi Edit', emoji: '🤖' }
+  const h1 = prepareDurableBranch('pi-edit-fork-session')
+  contexts.activateContext(h1.id, '1', { supersedeSession: false })
+
+  const u1 = messages.saveMessage({
+    sessionId: 'pi-edit-fork-session',
+    contextId: h1.id,
+    message: {
+      role: 'user',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Turn 1' }] }
+    }
+  })
+  const a1 = messages.saveMessage({
+    sessionId: 'pi-edit-fork-session',
+    parentId: u1.id,
+    contextId: h1.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Answer 1', state: 'done' }] }
+    }
+  })
+  const u2 = messages.saveMessage({
+    sessionId: 'pi-edit-fork-session',
+    parentId: a1.id,
+    contextId: h1.id,
+    message: {
+      role: 'user',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Turn 2' }] }
+    }
+  })
+  messages.saveMessage({
+    sessionId: 'pi-edit-fork-session',
+    parentId: u2.id,
+    contextId: h1.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Answer 2', state: 'done' }] }
+    }
+  })
+
+  // Edit Turn 2 using a valid native fork context (`h2`), mirroring AgentChatContextProvider edit persistence.
+  const forkCtxId = randomUUID()
+  const editPlan = messages.readEditSnapshotTx(dbh.db, 'pi-edit-fork-session', u2.id).plan
+  const { editedUser, editedReply, h2 } = dbh.db.transaction((tx) => {
+    messages.replaceEditBranchTx(tx, 'pi-edit-fork-session', editPlan)
+    const userRow = messages.saveMessage(
+      {
+        sessionId: 'pi-edit-fork-session',
+        parentId: a1.id,
+        message: {
+          role: 'user',
+          status: 'success',
+          messageSnapshot: snap,
+          data: { parts: [{ type: 'text', text: 'Edited Turn 2' }] }
+        }
+      },
+      { db: tx }
+    )
+    const replyRow = messages.saveMessage(
+      {
+        sessionId: 'pi-edit-fork-session',
+        parentId: userRow.id,
+        message: { role: 'assistant', status: 'pending', messageSnapshot: snap, data: { parts: [] } }
+      },
+      { db: tx }
+    )
+    const reserved = reserveDurableBranchTx(tx, 'pi-edit-fork-session', userRow.id, '2', forkCtxId)
+    messages.stampMessageContextTx(tx, 'pi-edit-fork-session', [userRow.id, replyRow.id], reserved.id)
+    contexts.activateContextTx(tx, reserved.id, '2', { supersedeSession: false })
+    return { editedUser: userRow, editedReply: replyRow, h2: reserved }
+  })
+
+  expect(contexts.context(h1.id).projectionState?.nativePrefixDiverged).toBe(true)
+
+  const turn = service.beginTurn({
+    sessionId: 'pi-edit-fork-session',
+    topicId: 'agent-session:pi-edit-fork-session',
+    agentId: 'ag-pi-edit',
+    agentType: 'pi-durable',
+    modelId: 'test::model',
+    assistantMessageId: editedReply.id,
+    userMessage: editedUser,
+    messageSnapshot: snap
+  })
+  const source = service.openTurnStream({
+    sessionId: 'pi-edit-fork-session',
+    turnId: turn.turnId,
+    signal: turn.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const streamResult = await pipeMessageStream(
+    source,
+    turn.abortController.signal,
+    { id: editedReply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  expect(streamResult.threw).toBeUndefined()
+  for (const listener of turn.listeners) {
+    await listener.onDone({ status: 'success', finalMessage: streamResult.finalMessage })
+  }
+
+  expect(sentInputs).toHaveLength(1)
+  expect(sentInputs[0].contextId).toBe(h2.id)
+  expect(sentInputs[0].input.context).toBeUndefined()
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('pi-edit-fork-session', editedUser.id).data.parts ?? [])
+  ).toBeUndefined()
 })
