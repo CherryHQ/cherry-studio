@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 
 import type { SDKControlGetContextUsageResponse, SDKPartialAssistantMessage } from '@anthropic-ai/claude-agent-sdk'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { normalizeContextUsage } from '../src/contextUsage'
+import { ClaudeOwner } from '../src/owner'
 import { observe } from './nativeFixture'
 import { wireFixture } from './wireFixture'
 
@@ -26,6 +27,76 @@ const native: SDKControlGetContextUsageResponse = {
   mcpTools: [{ name: 'search', serverName: 'docs', tokens: 50000, isLoaded: false }],
   apiUsage: null
 }
+
+it('updates and clears the declared context window only after a confirmed model change', async () => {
+  const original = native.model
+  const next = 'gateway-model-b'
+  const last = 'gateway-model-c'
+  let model = original
+  let unblock!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    unblock = resolve
+  })
+  let block = false
+  let entered = false
+  const test = await wireFixture({
+    model: original,
+    contextWindow: { model: original, tokens: 1_000_000 },
+    async contextUsage() {
+      const reading = { ...native, model }
+      if (block) {
+        entered = true
+        await blocked
+      }
+      return reading
+    }
+  })
+  try {
+    expect(await test.root.contextUsage()).toMatchObject({
+      status: 'confirmed',
+      value: { model: original, contextWindow: 1_000_000 }
+    })
+    using control = vi.spyOn(ClaudeOwner.prototype, 'control').mockResolvedValueOnce({
+      status: 'unknown',
+      error: { operation: 'setModel', code: 'native-error', message: 'Model control was rejected' }
+    })
+    await expect(test.root.claude.setModel(next, { model: next, tokens: 500_000 })).resolves.toMatchObject({
+      status: 'unknown',
+      error: { code: 'native-error' }
+    })
+    expect(await test.root.contextUsage()).toMatchObject({
+      status: 'confirmed',
+      value: { model: original, contextWindow: 1_000_000 }
+    })
+    control.mockRestore()
+
+    block = true
+    const pending = test.root.contextUsage()
+    await expect.poll(() => entered).toBe(true)
+    expect(await test.root.claude.setModel(next, { model: next, tokens: 500_000 })).toMatchObject({
+      status: 'confirmed'
+    })
+    model = next
+    block = false
+    unblock()
+    expect(await pending).toMatchObject({ status: 'unknown', error: { code: 'context-changed' } })
+    expect(await test.root.contextUsage()).toMatchObject({
+      status: 'confirmed',
+      value: { model: next, contextWindow: 500_000 }
+    })
+    expect(await test.root.claude.setModel(last, undefined)).toMatchObject({ status: 'confirmed' })
+    const cleared = await test.root.contextUsage()
+    expect(cleared).toMatchObject({ status: 'confirmed', value: { model: next } })
+    if (cleared.status === 'confirmed') expect(cleared.value).not.toHaveProperty('contextWindow')
+    model = last
+    const result = await test.root.contextUsage()
+    expect(result).toMatchObject({ status: 'confirmed', value: { model: last } })
+    if (result.status === 'confirmed') expect(result.value).not.toHaveProperty('contextWindow')
+  } finally {
+    unblock()
+    await test.close()
+  }
+})
 
 it('keeps the full gateway window separate from the native compaction threshold and unknown free capacity', () => {
   const usage = normalizeContextUsage(native, 1000000)

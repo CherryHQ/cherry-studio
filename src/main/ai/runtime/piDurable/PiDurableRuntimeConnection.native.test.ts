@@ -108,6 +108,7 @@ import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
 import { prepareDurableDesktop } from './durableDesktop'
+import { readDurableRequest } from './durableRequest'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
 import type * as GatewayBinding from './gatewayModelBinding'
 import { listPiSkillCommands } from './piCommandCatalog'
@@ -282,7 +283,8 @@ describe('desktop Pi Durable connection', () => {
       mcpServerSnapshots: new Map(),
       linkedChannel: null,
       effectiveLanguage: null,
-      signature: 'frozen'
+      rebuildSignature: 'frozen',
+      modelFactsSignature: 'initial-model'
     }
     mocks.capture.mockImplementation(async () => snapshot)
     mocks.mcpServers.mockReset().mockReturnValue({})
@@ -1699,6 +1701,184 @@ describe('desktop Pi Durable connection', () => {
       await provider.shutdown()
     }
   })
+
+  it.each([
+    { change: 'model', next: { modelId: 'test::next-model' } },
+    { change: 'effort', next: { reasoningEffort: 'high' } },
+    { change: 'tier', next: { serviceTier: 'flex' } },
+    { change: 'fast', next: { fastMode: true } }
+  ] as const)(
+    'reconfigures $change in one native root while a child keeps its binding',
+    async ({ next }) => {
+      sharedHosts()
+      const updatedModelId = 'test::next-model'
+      const modelB = { ...snapshot.model, id: updatedModelId, name: 'Model B' } as typeof snapshot.model
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: updatedModelId,
+          providerId: 'test',
+          modelId: 'next-model',
+          name: 'Model B',
+          capabilities: ['function-call'],
+          supportsStreaming: true,
+          isEnabled: true,
+          orderKey: 'a1'
+        })
+        .run()
+      const original = { ...input, reasoningEffort: 'low', serviceTier: 'standard', fastMode: false } as const
+      input = original
+      const target = { ...original, ...next }
+      mocks.capture.mockImplementation(async (_sessionId, _agentId, requested) =>
+        requested === updatedModelId ? { ...snapshot, model: modelB, modelFactsSignature: 'model-b' } : snapshot
+      )
+      const gateway = await vi.importActual<typeof GatewayBinding>('./gatewayModelBinding')
+      mocks.binding.mockImplementation(gateway.createPiGatewayModelBinding)
+      const childGate = gate()
+      const rootArrived = Promise.withResolvers<void>()
+      const requestFacts = (
+        request: Pick<AgentRuntimeConnectInput, 'reasoningEffort' | 'serviceTier' | 'fastMode'>
+      ) => ({
+        reasoningEffort: request.reasoningEffort,
+        serviceTier: request.serviceTier,
+        fastMode: request.fastMode
+      })
+      const calls: { lane: 'old' | 'child' | 'new'; model: string; facts: ReturnType<typeof requestFacts> }[] = []
+      let childCalls = 0
+      const transport = application.get('ApiGatewayService')
+      const originalTransports = transport.createAgentObjectTransports
+      const unexpected = async (): Promise<never> => {
+        throw new Error('Expected Chat Completions')
+      }
+      transport.createAgentObjectTransports = (request) => ({
+        'openai-responses': unexpected,
+        'anthropic-messages': unexpected,
+        'google-generative-ai': unexpected,
+        'openai-completions': async (body) => {
+          const user = body.messages.filter((item) => item.role === 'user')
+          const child = user.some((item) => JSON.stringify(item.content).includes('hot-child-input'))
+          const newRoot = user.some((item) => JSON.stringify(item.content).includes('hot-new-root'))
+          const lane = child ? 'child' : newRoot ? 'new' : 'old'
+          calls.push({ lane, model: body.model, facts: requestFacts(request) })
+          let tool: { id: string; name: string; arguments: string } | undefined
+          if (child && ++childCalls === 1) {
+            await childGate.wait(undefined)
+            tool = {
+              id: 'hot-child-tool',
+              name: 'read',
+              arguments: JSON.stringify({ path: join(directory, 'hot.txt') })
+            }
+          } else if (lane === 'old' && !body.messages.some((item) => item.role === 'tool')) {
+            tool = {
+              id: 'hot-spawn',
+              name: 'subagent',
+              arguments: JSON.stringify({
+                description: 'hot child',
+                prompt: 'hot-child-input',
+                background: true,
+                fork: false
+              })
+            }
+          }
+          if (newRoot) rootArrived.resolve()
+          const answer = child ? 'Old child completed' : newRoot ? 'New root answered' : 'Old root answered'
+          return {
+            status: 200,
+            headers: new Headers(),
+            events: (async function* () {
+              yield {
+                id: uuid(),
+                object: 'chat.completion.chunk',
+                created: 1,
+                model: body.model,
+                choices: [
+                  {
+                    index: 0,
+                    delta: {
+                      role: 'assistant',
+                      ...(tool
+                        ? {
+                            tool_calls: [
+                              {
+                                index: 0,
+                                id: tool.id,
+                                type: 'function',
+                                function: { name: tool.name, arguments: tool.arguments }
+                              }
+                            ]
+                          }
+                        : { content: answer })
+                    },
+                    finish_reason: tool ? 'tool_calls' : 'stop'
+                  }
+                ]
+              }
+            })()
+          }
+        }
+      })
+      writeFileSync(join(directory, 'hot.txt'), 'Follow-up tool evidence')
+      try {
+        const { connection, handle, events } = await connect()
+        const { owner, root: oldRoot } = connection['access']!
+        const closeOld = vi.spyOn(oldRoot.desktop, 'close')
+        await connection.send({ message: message('hot-start') })
+        await childGate.reached
+        await done(events)
+        expect(events.filter((event) => event.type === 'error')).toEqual([])
+        expect(await connection.reconcile(target)).toBe('patched')
+        const nextRoot = connection['access']!.root
+        expect(nextRoot).not.toBe(oldRoot)
+        expect(connection['handle']).toBe(handle)
+        expect(owner['roots'].get(oldRoot.context.id)).toBe(nextRoot)
+        expect(oldRoot.input).toBe(original)
+        expect(closeOld).not.toHaveBeenCalled()
+        expect(owner['retired'].has(oldRoot)).toBe(true)
+        const childRecord = [...owner['childModels'].get(oldRoot.context.id)!.values()][0]
+        expect(childRecord).toMatchObject({ modelKey: 'test/test:test-model' })
+        expect(nextRoot.agent.model?.provider).not.toBe(childRecord.binding.model.provider)
+
+        await connection.send({ message: message('hot-new-root') })
+        await rootArrived.promise
+        expect(calls.find((call) => call.lane === 'new')).toEqual({
+          lane: 'new',
+          model: target.modelId.replace('::', ':'),
+          facts: requestFacts(target)
+        })
+        expect(calls.filter((call) => call.lane === 'child')).toHaveLength(1)
+        expect(closeOld).not.toHaveBeenCalled()
+        childGate.open()
+        await expect
+          .poll(() => calls.filter((call) => call.lane === 'child'))
+          .toEqual([
+            { lane: 'child', model: 'test:test-model', facts: requestFacts(original) },
+            { lane: 'child', model: 'test:test-model', facts: requestFacts(original) }
+          ])
+        await expect.poll(() => closeOld.mock.calls.length).toBe(1)
+        expect(owner['retired'].size).toBe(0)
+        expect(events.filter((event) => event.type === 'error')).toEqual([])
+        const storage = await openDurableStorage(contexts.durableStore(oldRoot.context.durableStoreId!), 'ro')
+        try {
+          await expect(readDurableRequest(storage, handle.thread.id)).resolves.toMatchObject({
+            modelId: target.modelId,
+            ...requestFacts(target)
+          })
+        } finally {
+          await storage.close(BACKGROUND_CONTEXT)
+        }
+        mocks.capture.mockResolvedValue({
+          ...nextRoot.desktop.snapshot,
+          modelFactsSignature: 'changed-keys-or-metadata'
+        })
+        expect(await connection.reconcile(target)).toBe('rebuild')
+        expect(connection['access']!.root).toBe(nextRoot)
+      } finally {
+        childGate.open()
+        transport.createAgentObjectTransports = originalTransports
+      }
+    },
+    20000
+  )
 
   it('restores concurrent roots using the provider names committed in their native checkpoints', async () => {
     sharedHosts()

@@ -12,6 +12,7 @@ import { modelService } from '@data/services/ModelService'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
+import { loadBuiltinAgentDefinition } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import {
   CHERRY_FAST_MODE_HEADER,
   CHERRY_REASONING_EFFORT_HEADER,
@@ -53,6 +54,7 @@ import { taskCompactionPercent } from '../taskCompaction'
 import type { AgentRuntimeConnectInput, AgentSessionUsageCapture } from '../types'
 import type { WarmQueryRequest } from './ClaudeCodeWarmQueryManager'
 import { isAnthropicOfficialHost, with1mSuffix } from './contextWindowSuffix'
+import { resolveAutoCompactWindow, resolveRequestedOutputTokens } from './environment'
 import { createClaudeCodeQueryOptions } from './queryOptions'
 import {
   buildClaudeCodeSessionSettings,
@@ -128,8 +130,9 @@ interface ConnectionMaterializationFacts {
   skills: string[]
   notificationContext: AgentNotificationContext
   compactionPercent?: number
-  contextWindow: number | null
-  maxOutputTokens: number | null
+  model: Model
+  baseEnv: Options['env']
+  thinkingOptions: Pick<Options, 'effort' | 'thinking'>
   fastMode: boolean
   proxyEnvironmentFingerprint: string
   effectiveLanguage?: string | null
@@ -150,7 +153,7 @@ type CustomHeaderSource = string | Readonly<Record<string, string>> | undefined
  * `ANTHROPIC_CUSTOM_HEADERS`. Later sources win case-insensitively, so provider
  * settings override Cherry's app attribution and inherited agent/shell headers.
  */
-function mergeAnthropicCustomHeaders(...sources: CustomHeaderSource[]): string | undefined {
+export function mergeAnthropicCustomHeaders(...sources: CustomHeaderSource[]): string | undefined {
   const headers = new Map<string, { name: string; value: string }>()
   const setHeader = (rawName: string, rawValue: string) => {
     const name = rawName.trim()
@@ -232,19 +235,83 @@ function buildUsageModels(
   }))
 }
 
-function buildRebuildRouteFacts(routeFacts: ClaudeCodeRouteFacts) {
+function liveUsageModels(usageModels: ClaudeCodeRouteFacts['usageModels']) {
+  return usageModels.map((usageModel) => ({
+    ...usageModel,
+    pricingSnapshot: usageModel.pricingSnapshot ? { ...usageModel.pricingSnapshot, capturedAt: undefined } : null
+  }))
+}
+
+function liveModelFacts(uniqueModelId: UniqueModelId, model: Model, route: ClaudeCodeRouteFacts, env: Options['env']) {
+  const { contextWindow, maxOutputTokens } = model
+  const requestedOutputTokens = resolveRequestedOutputTokens(
+    contextWindow,
+    maxOutputTokens,
+    env?.CLAUDE_CODE_MAX_OUTPUT_TOKENS
+  )
+  const autoCompactWindow = resolveAutoCompactWindow(contextWindow, requestedOutputTokens)
+  const hasPinnedMaxOutputTokens = env?.CLAUDE_CODE_MAX_OUTPUT_TOKENS !== undefined
+  const hasPinnedMaxContextTokens = env?.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined
   return {
-    ...routeFacts,
-    usageModels: routeFacts.usageModels.map((usageModel) => ({
-      ...usageModel,
-      pricingSnapshot: usageModel.pricingSnapshot
-        ? {
-            ...usageModel.pricingSnapshot,
-            // This records when usage attribution was materialized, not a spawn-time routing fact.
-            capturedAt: undefined
-          }
-        : null
-    }))
+    uniqueModelId,
+    sdkModelId: route.modelIds.primary,
+    modelIds: route.modelIds,
+    contextWindow,
+    maxOutputTokens,
+    requestedOutputTokens,
+    autoCompactWindow,
+    hasPinnedSubagentModel: Boolean(env?.CLAUDE_CODE_SUBAGENT_MODEL?.trim()),
+    hasPinnedWorkflowSubagentModel: Boolean(env?.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL?.trim()),
+    hasPinnedMaxOutputTokens,
+    hasPinnedMaxContextTokens,
+    usageModels: liveUsageModels(route.usageModels)
+  }
+}
+
+function nativeEffort(effort: ReasoningEffortOption): Options['effort'] {
+  switch (effort) {
+    case 'low':
+    case 'medium':
+    case 'high':
+    case 'xhigh':
+    case 'max':
+      return effort
+  }
+  return undefined
+}
+
+function gatewayRequestHeaders(
+  reasoningEffort: ReasoningEffortOption,
+  serviceTier: AgentRuntimeConnectInput['serviceTier'],
+  fastMode: boolean
+) {
+  return {
+    [CHERRY_REASONING_EFFORT_HEADER]: reasoningEffort,
+    [CHERRY_SERVICE_TIER_HEADER]: serviceTier ?? 'standard',
+    [CHERRY_FAST_MODE_HEADER]: String(fastMode)
+  }
+}
+
+export function buildLiveFlagEnv(
+  model: ConnectionConfig['live']['model'],
+  reasoning: ConnectionConfig['live']['reasoning'],
+  ...headers: CustomHeaderSource[]
+): Record<string, string> {
+  const { primary, opus, sonnet, haiku } = model.modelIds
+  const gateway = reasoning.routeBranch === 'gateway'
+  const customHeaders = mergeAnthropicCustomHeaders(...headers, reasoning.anthropicCustomHeaders)
+  return {
+    ANTHROPIC_MODEL: primary,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: opus,
+    ANTHROPIC_DEFAULT_SONNET_MODEL: sonnet,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: haiku,
+    ...(gateway && !model.hasPinnedSubagentModel && { CLAUDE_CODE_SUBAGENT_MODEL: primary }),
+    ...(gateway && !model.hasPinnedWorkflowSubagentModel && { CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL: primary }),
+    ...(model.autoCompactWindow !== undefined && {
+      ...(!model.hasPinnedMaxOutputTokens && { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(model.requestedOutputTokens) }),
+      ...(!model.hasPinnedMaxContextTokens && { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(model.contextWindow) })
+    }),
+    ...(customHeaders && { ANTHROPIC_CUSTOM_HEADERS: customHeaders })
   }
 }
 
@@ -287,6 +354,13 @@ export interface ConnectionConfig {
   rebuildFactFingerprints: Readonly<Record<string, string>>
   live: {
     toolPolicy: ToolPolicyFacts
+    model: ReturnType<typeof liveModelFacts>
+    reasoning: {
+      reasoningEffort: ReasoningEffortOption
+      effortLevel: Options['effort'] | null
+      routeBranch: ClaudeCodeRouteFacts['branch']
+      anthropicCustomHeaders?: ReturnType<typeof gatewayRequestHeaders>
+    }
   }
 }
 
@@ -366,19 +440,15 @@ export async function deriveConnectionConfig(
   }
 }
 
-async function deriveAgentProxyEnvironmentFingerprint(
-  agent: AgentEntity,
-  route: ClaudeCodeRouteFacts
-): Promise<string> {
+async function effectiveBaseEnvironment(agent: AgentEntity): Promise<Record<string, string | undefined>> {
   const proxyEnvironment = getProxyEnvironment(process.env)
-  return createAgentProxyEnvironmentFingerprint(
-    {
-      ...(await getClaudeCodeLoginShellEnvironment(proxyEnvironment)),
-      ...proxyEnvironment,
-      ...agent.configuration?.env_vars
-    },
-    { additionalBypassRule: gatewayBypassRule(route) }
-  )
+  const userEnv = Object.entries(agent.configuration?.env_vars ?? {}).filter(([, value]) => typeof value === 'string')
+  // Only proxy values and the unblocked budget/subagent pins are read from this environment.
+  return {
+    ...(await getClaudeCodeLoginShellEnvironment(proxyEnvironment)),
+    ...proxyEnvironment,
+    ...Object.fromEntries(userEnv)
+  }
 }
 
 async function deriveConnectionConfigFromSnapshot(
@@ -395,16 +465,13 @@ async function deriveConnectionConfigFromSnapshot(
 ): Promise<ConnectionConfig> {
   const cwd = session.workspace?.path
   if (!cwd) throw new Error(`Agent session ${session.id} has no workspace path`)
-  let contextWindow = materialized?.contextWindow ?? null
-  let maxOutputTokens = materialized?.maxOutputTokens ?? null
+  let model = materialized?.model
   let effectiveFastMode = materialized?.fastMode ?? fastMode
   let routeFacts = materialized?.route
-  if (!routeFacts) {
+  if (!routeFacts || !model) {
     const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
     const provider = providerService.getByProviderId(providerId)
-    const model = modelService.getByKey(providerId, modelId)
-    contextWindow = model.contextWindow ?? null
-    maxOutputTokens = model.maxOutputTokens ?? null
+    model = modelService.getByKey(providerId, modelId)
     const { baseUrl } = resolveEffectiveEndpoint(provider, model)
     // A stale primary capture must not inherit newer sub-model settings.
     // Compare against the dispatch mode's effective model so ordinary overrides keep their aliases.
@@ -425,17 +492,40 @@ async function deriveConnectionConfigFromSnapshot(
   }
   const skills = materialized?.skills ?? (await buildSkillWhitelist(agent, cwd))
   const notificationContext = materialized?.notificationContext ?? resolveAgentNotificationContext(session.id, agent.id)
+  const baseEnv = materialized?.baseEnv ?? (await effectiveBaseEnvironment(agent))
   const proxyEnvironmentFingerprint =
-    materialized?.proxyEnvironmentFingerprint ?? (await deriveAgentProxyEnvironmentFingerprint(agent, routeFacts))
+    materialized?.proxyEnvironmentFingerprint ??
+    createAgentProxyEnvironmentFingerprint(baseEnv, { additionalBypassRule: gatewayBypassRule(routeFacts) })
+  const liveModel = liveModelFacts(uniqueModelId, model, routeFacts, baseEnv)
+  const gateway = routeFacts.branch === 'gateway'
+  const nativeThinking =
+    materialized?.thinkingOptions ??
+    (gateway ? { effort: nativeEffort(reasoningEffort) } : resolveClaudeCodeThinkingOptions(model, reasoningEffort))
+  const builtinRole = agent.configuration?.builtin_role
+  const instructions =
+    builtinRole && !agent.instructions?.trim()
+      ? loadBuiltinAgentDefinition(builtinRole)?.instructions
+      : agent.instructions
   const rebuildFacts = {
     promptSuggestions: !headless && application.get('PreferenceService').get('agent.input.suggestions.enabled'),
-    modelId: uniqueModelId,
-    contextWindow,
-    maxOutputTokens,
-    reasoningEffort,
-    serviceTier: routeFacts.branch === 'gateway' ? serviceTier : undefined,
+    supportsImages: Array.isArray(model.capabilities) && isVisionModel(model),
+    serviceTier: gateway ? serviceTier : undefined,
     fastMode: effectiveFastMode,
-    route: buildRebuildRouteFacts(routeFacts),
+    route: {
+      branch: routeFacts.branch,
+      baseUrl: routeFacts.baseUrl,
+      credentialsFingerprint: routeFacts.credentialsFingerprint,
+      toolSearchCompatible: routeFacts.toolSearchCompatible
+    },
+    thinkingConfig: nativeThinking.thinking,
+    // CLI 2.1.311 keeps the startup auto-compact setting when the flag layer changes.
+    autoCompactWindow: liveModel.autoCompactWindow,
+    pinnedEnv: {
+      subagent: baseEnv.CLAUDE_CODE_SUBAGENT_MODEL?.trim() || undefined,
+      workflowSubagent: baseEnv.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL?.trim() || undefined,
+      maxOutput: baseEnv.CLAUDE_CODE_MAX_OUTPUT_TOKENS,
+      maxContext: baseEnv.CLAUDE_CODE_MAX_CONTEXT_TOKENS
+    },
     cwd,
     // Rebuild fact: language change invalidates the warm connection so the new
     // language instruction is baked into the next prompt and prompt cache. This
@@ -452,10 +542,11 @@ async function deriveConnectionConfigFromSnapshot(
     // connection snapshots instead of invalidating this signature every turn.
     compactionPercent: materialized ? materialized.compactionPercent : taskCompactionPercent(session),
     promptUserName: application.get('PreferenceService').get('app.user.name') || 'Unknown Username',
-    promptModelName:
-      materialized?.promptModelName !== undefined
+    promptModelName: instructions?.includes('{{model_name}}')
+      ? materialized?.promptModelName !== undefined
         ? materialized.promptModelName
-        : resolvePromptModelName(uniqueModelId, agent),
+        : resolvePromptModelName(uniqueModelId, agent)
+      : null,
     browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
     computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
     builtinRole: agent.configuration?.builtin_role ?? null,
@@ -484,6 +575,13 @@ async function deriveConnectionConfigFromSnapshot(
     rebuildSignature: createHash('sha256').update(JSON.stringify(rebuildFacts)).digest('hex'),
     rebuildFactFingerprints,
     live: {
+      model: liveModel,
+      reasoning: {
+        reasoningEffort,
+        effortLevel: nativeThinking.effort ?? null,
+        routeBranch: routeFacts.branch,
+        anthropicCustomHeaders: gateway ? gatewayRequestHeaders(reasoningEffort, serviceTier, fastMode) : undefined
+      },
       toolPolicy: {
         permissionMode: agent.configuration?.permission_mode ?? null,
         disabledTools: [...(agent.disabledTools ?? [])].sort(),
@@ -556,7 +654,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
 
   const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
   const provider = providerService.getByProviderId(providerId)
-  const model = modelService.getByKey(providerId, modelId)
+  const model = { ...modelService.getByKey(providerId, modelId) }
   // Freeze the model metadata that configures this subprocess. Re-reading it after async route,
   // settings, and skill materialization can otherwise make the baseline describe a different
   // compaction window from the one actually passed to Claude Code.
@@ -596,32 +694,37 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       : effectiveResume) ?? undefined
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const promptModelName = resolvePromptModelName(uniqueModelId, agent)
-  const settings = mergeRuntimeSettings(
-    await buildClaudeCodeSessionSettings(
-      session,
-      provider,
-      {
-        contextWindow,
-        compactionPercent,
-        maxOutputTokens,
-        lastAgentSessionId: resumeSessionId,
-        mcpServerSnapshots,
-        linkedChannelSnapshot,
-        notificationContext,
-        knowledgeBaseIds: selectedKnowledgeBaseIds,
-        supportsImages: Array.isArray(model.capabilities) && isVisionModel(model),
-        thinkingOptions:
-          route.branch === 'external-cli' ? resolveClaudeCodeThinkingOptions(model, reasoningEffort) : undefined,
-        fastMode: nativeFastMode,
-        effectiveLanguage,
-        promptModelName,
-        effectiveModelId: uniqueModelId
-      },
-      agent
-    ),
-    route,
-    { reasoningEffort, serviceTier, fastMode }
+  const thinkingOptions =
+    route.branch === 'external-cli'
+      ? resolveClaudeCodeThinkingOptions(model, reasoningEffort)
+      : { effort: nativeEffort(reasoningEffort) }
+  const baseSettings = await buildClaudeCodeSessionSettings(
+    session,
+    provider,
+    {
+      contextWindow,
+      compactionPercent,
+      maxOutputTokens,
+      lastAgentSessionId: resumeSessionId,
+      mcpServerSnapshots,
+      linkedChannelSnapshot,
+      notificationContext,
+      knowledgeBaseIds: selectedKnowledgeBaseIds,
+      supportsImages: Array.isArray(model.capabilities) && isVisionModel(model),
+      thinkingOptions,
+      fastMode: nativeFastMode,
+      effectiveLanguage,
+      promptModelName,
+      effectiveModelId: uniqueModelId
+    },
+    agent
   )
+  const baseEnv = await effectiveBaseEnvironment(agent)
+  const settingsEnv = baseSettings.env
+  if (settingsEnv?.CLAUDE_CODE_SUBAGENT_MODEL !== undefined)
+    baseEnv.CLAUDE_CODE_SUBAGENT_MODEL = settingsEnv.CLAUDE_CODE_SUBAGENT_MODEL
+  if (settingsEnv?.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL !== undefined)
+    baseEnv.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL = settingsEnv.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL
   // Capture the baseline from the exact route, MCP rows, agent snapshot, and skill list that
   // materialized this request. This runs after route materialization so a first-use gateway key is
   // already persisted and the connect-time fingerprint matches later pure reconciles.
@@ -635,13 +738,14 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     {
       route: toConnectionRouteFacts(route),
       mcp: deriveMcpDefinitionFacts(agent.mcps, mcpServerSnapshots),
-      skills: settings.skills ?? [],
+      skills: baseSettings.skills ?? [],
       notificationContext,
       compactionPercent,
-      contextWindow: contextWindow ?? null,
-      maxOutputTokens: maxOutputTokens ?? null,
+      model,
+      baseEnv,
+      thinkingOptions,
       fastMode: route.branch === 'gateway' ? fastMode : nativeFastMode,
-      proxyEnvironmentFingerprint: createAgentProxyEnvironmentFingerprint(settings.env ?? {}, {
+      proxyEnvironmentFingerprint: createAgentProxyEnvironmentFingerprint(baseSettings.env ?? {}, {
         additionalBypassRule: gatewayBypassRule(route)
       }),
       effectiveLanguage,
@@ -651,6 +755,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     connectionModelId,
     headless
   )
+  const settings = mergeRuntimeSettings(baseSettings, route, connectionConfig.live)
   const sdkModelId = route.modelIds.primary
   const options = createClaudeCodeQueryOptions({
     modelId: sdkModelId,
@@ -701,11 +806,23 @@ function resolveClaudeCodeThinkingOptions(
     maxTokens: model.maxOutputTokens
   })
   const encoded = encodeReasoningInvocation(invocation)
-
-  return {
-    effort: encoded.effort as Options['effort'] | undefined,
-    thinking: encoded.thinking as Options['thinking'] | undefined
+  const native = encoded.thinking as
+    | { type: string; budgetTokens?: number; display?: 'summarized' | 'omitted' }
+    | undefined
+  let thinking: Options['thinking']
+  switch (native?.type) {
+    case 'disabled':
+      thinking = { type: 'disabled' }
+      break
+    case 'adaptive':
+      thinking = { type: 'adaptive', display: native.display }
+      break
+    case 'enabled':
+      thinking = { type: 'enabled', budgetTokens: native.budgetTokens, display: native.display }
+      break
   }
+
+  return { effort: nativeEffort(encoded.effort as ReasoningEffortOption), thinking }
 }
 
 /**
@@ -912,21 +1029,8 @@ function resolveAnthropicBaseUrl(provider: Provider, baseUrl: string) {
 function mergeRuntimeSettings(
   settings: ClaudeCodeSettings,
   route: ClaudeCodeRuntimeRoute,
-  requestOptions: Pick<AgentRuntimeConnectInput, 'reasoningEffort' | 'serviceTier' | 'fastMode'> = {}
+  live: ConnectionConfig['live']
 ): ClaudeCodeSettings {
-  const requestHeaders =
-    route.branch === 'gateway'
-      ? {
-          [CHERRY_REASONING_EFFORT_HEADER]: requestOptions.reasoningEffort ?? 'default',
-          [CHERRY_SERVICE_TIER_HEADER]: requestOptions.serviceTier ?? 'standard',
-          [CHERRY_FAST_MODE_HEADER]: String(requestOptions.fastMode === true)
-        }
-      : undefined
-  const customHeaders = mergeAnthropicCustomHeaders(
-    settings.env?.ANTHROPIC_CUSTOM_HEADERS,
-    route.customHeaders,
-    requestHeaders
-  )
   const env = mergeAgentLoopbackProxyBypass(
     {
       ...settings.env,
@@ -942,24 +1046,12 @@ function mergeRuntimeSettings(
       // (else the main model) and no longer consults ANTHROPIC_DEFAULT_HAIKU_MODEL, which only serves
       // background titles/summaries. CLAUDE_CODE_AUTO_MODE_MODEL and
       // CLAUDE_INTERNAL_FC_OVERRIDES.tengu_auto_mode_config are currently unread — re-measure on SDK upgrades.
-      ANTHROPIC_MODEL: route.modelIds.primary,
-      ANTHROPIC_DEFAULT_OPUS_MODEL: route.modelIds.opus,
-      ANTHROPIC_DEFAULT_SONNET_MODEL: route.modelIds.sonnet,
-      ANTHROPIC_DEFAULT_HAIKU_MODEL: route.modelIds.haiku,
       ...(route.apiKey ? { ANTHROPIC_API_KEY: route.apiKey, ANTHROPIC_AUTH_TOKEN: route.apiKey } : {}),
       ...(route.baseUrl ? { ANTHROPIC_BASE_URL: route.baseUrl } : {}),
-      ...(customHeaders ? { ANTHROPIC_CUSTOM_HEADERS: customHeaders } : {})
+      ...buildLiveFlagEnv(live.model, live.reasoning, settings.env?.ANTHROPIC_CUSTOM_HEADERS, route.customHeaders)
     },
     { additionalBypassRule: gatewayBypassRule(route) }
   )
-  if (route.branch === 'gateway' && !env.CLAUDE_CODE_SUBAGENT_MODEL?.trim()) {
-    env.CLAUDE_CODE_SUBAGENT_MODEL = route.modelIds.primary
-  }
-  // Since CLI 2.1.311, the separate workflow sub-agent slot overrides script `model` in workflow runs; bare IDs cause `400 Invalid model format` at the gateway.
-  // Default only missing/blank values on gateway routes to preserve explicit pins.
-  if (route.branch === 'gateway' && !env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL?.trim()) {
-    env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL = route.modelIds.primary
-  }
   // `buildEnvironment` force-enables the SDK's ToolSearch via `ENABLE_TOOL_SEARCH=auto` before the
   // per-turn model is known, and the var is in the blocked list so agents cannot override it. When
   // the effective connection model rejects dynamically-loaded tool declarations (e.g. Kimi models

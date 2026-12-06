@@ -101,21 +101,22 @@ describe('capturePiConnectionSnapshot', () => {
     })
     const connected = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     expect(connected.mcpInstructions).toContain('Read before writing.')
-    expect(connected.signature).not.toBe(cold.signature)
+    expect(connected.rebuildSignature).not.toBe(cold.rebuildSignature)
     mocks.getInstructions.mockReturnValue(undefined)
     const disconnected = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     expect(disconnected.mcpInstructions).toBeUndefined()
-    expect(disconnected.signature).not.toBe(connected.signature)
+    expect(disconnected.rebuildSignature).not.toBe(connected.rebuildSignature)
   })
 
-  it('ignores the live permission mode but covers every reconcilable external input', async () => {
-    const baseline = (await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')).signature
+  it('ignores the live permission mode and reasoning effort but covers every reconcilable external input', async () => {
+    const baseline = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     mocks.getAgent.mockReturnValueOnce({
       ...agent,
-      configuration: { ...agent.configuration, permission_mode: 'bypassPermissions' }
+      configuration: { ...agent.configuration, permission_mode: 'bypassPermissions', reasoning_effort: 'high' }
     })
-    const withPermissionChange = (await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')).signature
-    expect(withPermissionChange).toBe(baseline)
+    const withLiveChanges = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(withLiveChanges.rebuildSignature).toBe(baseline.rebuildSignature)
+    expect(withLiveChanges.modelFactsSignature).toBe(baseline.modelFactsSignature)
 
     const mutations = [
       () => mocks.getAgent.mockReturnValueOnce({ ...agent, disabledTools: ['bash'] }),
@@ -126,9 +127,6 @@ describe('capturePiConnectionSnapshot', () => {
           workspaceId: 'workspace-2',
           workspace: { id: 'workspace-2', path: '/other', type: 'user' }
         }),
-      () => mocks.getProvider.mockReturnValueOnce({ id: 'provider', updatedAt: 2 }),
-      () => mocks.getModel.mockReturnValueOnce({ id: 'provider::model', updatedAt: 2 }),
-      () => mocks.getApiKeys.mockReturnValueOnce([{ id: 'key-2', key: 'rotated', enabled: true }]),
       () => mocks.listSkills.mockResolvedValueOnce([{ id: 'skill-2', isEnabled: true, updatedAt: 1 }]),
       () => mocks.listLocalSkillPaths.mockResolvedValueOnce(['/workspace/.agents/skills/review']),
       () => mocks.findMcp.mockReturnValueOnce({ id: 'mcp-1', name: 'server', updatedAt: 2 }),
@@ -148,10 +146,22 @@ describe('capturePiConnectionSnapshot', () => {
 
     for (const mutate of mutations) {
       mutate()
-      await expect(capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')).resolves.not.toMatchObject({
-        signature: baseline
-      })
+      const changed = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+      expect(changed.rebuildSignature).not.toBe(baseline.rebuildSignature)
+      expect(changed.modelFactsSignature).toBe(baseline.modelFactsSignature)
     }
+  })
+
+  it.each([
+    () => mocks.getProvider.mockReturnValueOnce({ id: 'provider', updatedAt: 2 }),
+    () => mocks.getModel.mockReturnValueOnce({ id: 'provider::model', updatedAt: 2 }),
+    () => mocks.getApiKeys.mockReturnValueOnce([{ id: 'key-2', key: 'rotated', enabled: true }])
+  ])('captures changes to same-model transport facts separately', async (mutate) => {
+    const baseline = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    mutate()
+    const changed = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(changed.rebuildSignature).toBe(baseline.rebuildSignature)
+    expect(changed.modelFactsSignature).not.toBe(baseline.modelFactsSignature)
   })
 
   it('rebuilds a warm connection when only Responses summary permission changes', async () => {
@@ -168,7 +178,8 @@ describe('capturePiConnectionSnapshot', () => {
     })
     const after = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
 
-    expect(after.signature).not.toBe(before.signature)
+    expect(after.rebuildSignature).toBe(before.rebuildSignature)
+    expect(after.modelFactsSignature).not.toBe(before.modelFactsSignature)
   })
 
   it('returns the exact provider, model, skills, MCP, and channel facts signed by the snapshot', async () => {
@@ -230,8 +241,8 @@ describe('capturePiConnectionSnapshot', () => {
     mocks.getTurnTrustedNotifyChannels.mockReturnValue([{ id: 'channel-3', type: 'telegram' }])
     const changed = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
 
-    expect(reordered.signature).toBe(first.signature)
-    expect(changed.signature).not.toBe(first.signature)
+    expect(reordered.rebuildSignature).toBe(first.rebuildSignature)
+    expect(changed.rebuildSignature).not.toBe(first.rebuildSignature)
   })
 
   it('does not rebuild when unrelated source-channel fields change', async () => {
@@ -253,7 +264,7 @@ describe('capturePiConnectionSnapshot', () => {
 
     const changed = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
 
-    expect(changed.signature).toBe(first.signature)
+    expect(changed.rebuildSignature).toBe(first.rebuildSignature)
   })
 
   it('does not attach a session link owned by another agent', async () => {
@@ -269,10 +280,10 @@ describe('capturePiConnectionSnapshot', () => {
     const disabled = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     MockMainPreferenceServiceUtils.setPreferenceValue('app.browser.agent_control.enabled', true)
     const enabled = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
-    expect(enabled.signature).not.toBe(disabled.signature)
+    expect(enabled.rebuildSignature).not.toBe(disabled.rebuildSignature)
     MockMainPreferenceServiceUtils.setPreferenceValue('app.browser.agent_control.enabled', false)
-    expect((await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')).signature).toBe(
-      disabled.signature
+    expect((await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')).rebuildSignature).toBe(
+      disabled.rebuildSignature
     )
   })
 
@@ -294,6 +305,6 @@ describe('capturePiConnectionSnapshot', () => {
     const before = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     mocks.gatewayOrigin = 'http://127.0.0.1:9001'
     const after = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
-    expect(after.signature).toBe(before.signature)
+    expect(after.rebuildSignature).toBe(before.rebuildSignature)
   })
 })

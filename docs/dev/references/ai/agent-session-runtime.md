@@ -1020,15 +1020,21 @@ write `ai_usage_record`, and SDK assistant usage never manufactures a tool
 span. The message performance view joins both read models only in the
 renderer.
 
-`reconcile()` carries live agent edits onto the warm connection: a
-`permission-mode` change awaits the SDK `setPermissionMode` before mutating
-the snapshot (short-circuiting an unchanged mode). It applies during an active
-turn too: the SDK keeps the turn running and governs its next tool call by the
-new mode. A `tool-policy`
-change refreshes the snapshot's disabled set in place. Concurrent push/pull
-reconciles are serialized per connection. A rejected update is failed closed
-by the host (the connection is torn down) rather than left running under the
-old policy.
+`reconcile()` serializes push and pull updates to a warm Claude Code connection.
+A permission-mode change awaits SDK confirmation before updating the policy used
+at the next tool call. A tool-policy change refreshes the snapshot's disabled set
+in place. A failed policy update closes the connection.
+
+For compatible model and reasoning changes, the same Query confirms the model
+through `setModel()` and applies effort, model-slot environment values and
+gateway headers through flag settings. Background children keep their model.
+They read the updated process-wide effort and headers on later requests.
+A route, credential, tool capability, compiled model name, native thinking mode,
+service tier, Fast mode or startup compaction-window change can require a rebuild.
+Reconcile also requests a rebuild when it cannot clear an injected budget or a
+live control fails. A required rebuild waits while background work owns the
+connection. After a compatible model update, Main refreshes model-specific usage
+state and retains frozen prices for late usage from the prior model.
 
 ## pi driver resource boundary
 
@@ -1135,23 +1141,18 @@ Before constructing the prompt or SDK session, Pi startup prepares the captured
 session workspace: it creates an app-owned system directory or validates that a
 user directory exists, preventing missing system directories from aborting startup.
 
-Connection startup uses an optimistic materialization snapshot. Cherry warms
-the MCP catalog, captures every reconcilable database/catalog fact, constructs
-the runtime from that captured provider, model, skill paths,
-MCP rows, and linked channel, then captures those facts again before publishing
-the connection.
-If the signatures differ, startup fails closed before publishing the connection.
-The internal gateway resolves upstream credentials for each native Pi request through Cherry's provider path. Prompt-file content is deliberately
-outside this signature because it follows the connection-lifetime cache
-contract above.
+Pi captures the workspace, skills, MCP, prompt and other build inputs separately
+from model, provider and API-key facts. Prompt-file content follows the
+connection-lifetime cache above. The internal gateway resolves upstream
+credentials for each native request.
 
-Warm Pi reconciles serialize push and pull calls per connection so a slower
-older snapshot cannot overwrite a newer policy result. `permission_mode` is
-live policy and applies at once, including to the active turn's next tool call. `disabledTools` has two jobs:
-the live gate applies newly disabled tools immediately, while the spawn-time
-`excludeTools` list controls which tools the model can see. It therefore remains
-a rebuild-signature fact; adding or removing a disabled tool returns `rebuild`
-after any applicable live tightening has landed.
+Warm Pi reconciles serialize push and pull calls per connection. Permission mode
+applies at the next tool call. Adding or removing a disabled tool requires a
+rebuild of the native tool list after any live tightening has landed. Compatible
+model, effort, service tier and Fast changes configure the existing native root
+and persist its new request selection. Running children retain their original
+binding and request options. The old desktop retires when its subtree settles.
+Same-model transport metadata or credential changes still require a rebuild.
 
 ### Pi conversation compaction
 

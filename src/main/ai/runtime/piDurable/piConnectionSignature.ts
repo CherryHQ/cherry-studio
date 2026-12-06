@@ -35,6 +35,12 @@ function stableValue(value: unknown): unknown {
   )
 }
 
+function signature(value: unknown): string {
+  return createHash('sha256')
+    .update(JSON.stringify(stableValue(value)))
+    .digest('hex')
+}
+
 export interface PiConnectionSnapshot {
   agent: AgentEntity
   session: AgentSessionEntity
@@ -46,7 +52,8 @@ export interface PiConnectionSnapshot {
   effectiveLanguage: string | null
   mcpInstructions?: string
   compactionPercent?: number
-  signature: string
+  rebuildSignature: string
+  modelFactsSignature: string
 }
 
 export class PiInvalidConnectionSnapshotError extends Error {}
@@ -98,36 +105,26 @@ export async function capturePiConnectionSnapshot(
   )
   const notificationContext = resolveAgentNotificationContext(sessionId, agent.id, linkedChannel)
   const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })
-  const configuration = { ...agent.configuration, permission_mode: undefined }
+  const configuration = { ...agent.configuration, permission_mode: undefined, reasoning_effort: undefined }
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const compactionPercent = taskCompactionPercent(session)
-  const signature = createHash('sha256')
-    .update(
-      JSON.stringify(
-        stableValue({
-          agent: { ...agent, updatedAt: undefined, configuration },
-          session: { workspaceId: session.workspaceId, workspace: session.workspace },
-          compactionPercent,
-          modelId,
-          provider,
-          model,
-          apiKeys,
-          enabledSkills,
-          workspaceSkillPaths,
-          mcpServers,
-          mcpTools,
-          mcpInstructions,
-          linkedChannel,
-          notificationContext,
-          browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-          computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
-          knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
-          effectiveLanguage,
-          modelTransport: 'gateway-objects'
-        })
-      )
-    )
-    .digest('hex')
+  const rebuildSignature = signature({
+    agent: { ...agent, updatedAt: undefined, model: undefined, modelName: undefined, configuration },
+    session: { workspaceId: session.workspaceId, workspace: session.workspace },
+    compactionPercent,
+    enabledSkills,
+    workspaceSkillPaths,
+    mcpServers,
+    mcpTools,
+    mcpInstructions,
+    linkedChannel,
+    notificationContext,
+    browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
+    computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
+    knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
+    effectiveLanguage,
+    modelTransport: 'gateway-objects'
+  })
 
   return {
     agent,
@@ -143,6 +140,7 @@ export async function capturePiConnectionSnapshot(
     ],
     mcpServerSnapshots,
     linkedChannel,
-    signature
+    rebuildSignature,
+    modelFactsSignature: signature({ modelId, provider, model, apiKeys })
   }
 }

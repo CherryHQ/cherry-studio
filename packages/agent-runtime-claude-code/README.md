@@ -80,6 +80,13 @@ Root `compact()` verifies the built-in command on the live Query. It confirms
 completion from the command's native lifecycle, manual boundary and matching result.
 The command creates no product input.
 
+Root `claude.setModel(model, contextWindow)` awaits the native Query's model
+confirmation before replacing the declared context window. Passing an omitted
+window clears the declaration. A change to the model or declaration supersedes
+in-flight context reads. Subsequent native events identify the model that ran.
+`claude.applyFlagSettings(settings)` forwards settings to the same live Query
+and reports its control receipt.
+
 The `/commands` export declares live discovery and fallback metadata. `claude.executeCommand(invocation)`
 uses native input and returns its submission receipt. Correlated local completion adds `locally-handled`;
 uncorrelated command output is not assigned to the oldest pending input. On reset,

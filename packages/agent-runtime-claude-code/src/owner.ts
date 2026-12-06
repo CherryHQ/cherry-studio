@@ -85,6 +85,7 @@ export class ClaudeOwner {
   private compaction?: Compaction
   private wake?: () => void
   private readonly contextWindows = new Map<string, number>()
+  private declaredContextWindow?: ClaudeCodeRuntimeOptions['contextWindow']
   private contextEpoch = 0
   private contextRead = 0
   private contextModel?: string
@@ -116,6 +117,7 @@ export class ClaudeOwner {
     private readonly bind: (sessionId: string) => void
   ) {
     this.activeSession = sessionId
+    this.declaredContextWindow = runtime.contextWindow
     this.projection(sessionId)
   }
 
@@ -191,7 +193,8 @@ export class ClaudeOwner {
   async control<T>(
     projection: ClaudeProjection,
     operation: string,
-    invoke: (query: Query) => Promise<T>
+    invoke: (query: Query) => Promise<T>,
+    includeNativeMessage = false
   ): Promise<OperationResult<T>> {
     const started = this.connect(projection)
     if (started.status !== 'confirmed') return rejected(operation, 'closed')
@@ -199,14 +202,38 @@ export class ClaudeOwner {
       return { status: 'confirmed', value: await invoke(this.sdk!) }
     } catch (error) {
       this.report(error)
-      return { status: 'unknown', error: runtimeError(operation, 'native-error') }
+      const failure = runtimeError(operation, 'native-error')
+      return {
+        status: 'unknown',
+        error: includeNativeMessage && error instanceof Error ? { ...failure, message: error.message } : failure
+      }
     }
+  }
+
+  async setModel(
+    projection: ClaudeProjection,
+    model?: string,
+    contextWindow?: ClaudeCodeRuntimeOptions['contextWindow']
+  ): Promise<OperationResult<void>> {
+    const previousModel = this.contextModel ?? this.config.model
+    const result = await this.control(projection, 'setModel', (query) => query.setModel(model), true)
+    if (result.status === 'confirmed') {
+      const previousWindow = this.declaredContextWindow
+      this.declaredContextWindow = contextWindow
+      if (
+        model !== previousModel ||
+        previousWindow?.model !== contextWindow?.model ||
+        previousWindow?.tokens !== contextWindow?.tokens
+      )
+        this.contextEpoch++
+    }
+    return result
   }
 
   private contextWindow(model: string): number | undefined {
     const native = this.contextWindows.get(model)
     if (native !== undefined) return native
-    const declared = this.runtime.contextWindow
+    const declared = this.declaredContextWindow
     const normalize = (id: string) => id.replace(/\[1m\]$/i, '')
     return declared && normalize(declared.model) === normalize(model) ? declared.tokens : undefined
   }

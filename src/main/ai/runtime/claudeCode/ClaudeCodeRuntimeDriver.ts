@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { validate as isUuid } from 'uuid'
 
@@ -21,6 +23,7 @@ import type {
 import { type UnavailableNativeContext, unavailableNativeContext } from '../types'
 import {
   buildClaudeCodeQueryRequestForAgentSession,
+  buildLiveFlagEnv,
   type ConnectionConfig,
   deriveConnectionConfig,
   toolPolicyFactsEqual
@@ -58,6 +61,8 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
   private connectionConfig?: ConnectionConfig
   /** Serializes reconciles per connection so push/pull can't interleave SDK and snapshot writes. */
   private reconcileChain: Promise<unknown> = Promise.resolve()
+  private liveFlagEnv: Record<string, string> = {}
+  private liveReconfigureDirty = false
 
   constructor(input: AgentRuntimeConnectInput) {
     if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
@@ -83,6 +88,11 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       throw new Error(`Unable to build Claude Code query options for agent session ${this.input.sessionId}`)
     }
     this.connectionConfig = request.connectionConfig
+    this.liveFlagEnv = buildLiveFlagEnv(
+      request.connectionConfig.live.model,
+      request.connectionConfig.live.reasoning,
+      request.settings.env?.ANTHROPIC_CUSTOM_HEADERS
+    )
     this.approvalEmitter = request.settings.approvalEmitter
     this.assistantFileToolsEnabled = Boolean(request.settings.mcpServers?.['assistant-files'])
     this.context = this.prepareContext(
@@ -167,7 +177,8 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
   private async reconcileOnce(
     input: Parameters<AgentRuntimeConnection['reconcile']>[0]
   ): Promise<AgentRuntimeReconcileResult> {
-    if (!this.handle) return 'rebuild'
+    const handle = this.handle
+    if (!handle) return 'rebuild'
     if (!isUniqueModelId(input.modelId)) return 'invalid'
     const derived = await deriveConnectionConfig(
       this.input.sessionId,
@@ -180,7 +191,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       input.permissionModeOverride
     )
     if (!derived.ok) return 'invalid'
-    const baseline = this.connectionConfig
+    let baseline = this.connectionConfig
     // A connection without its materialized baseline cannot prove what the subprocess serves.
     if (!baseline) return 'rebuild'
 
@@ -194,7 +205,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
         if (!agent) return 'invalid'
         const permissionMode = fresh.live.toolPolicy.permissionMode ?? 'default'
         if (baseline.live.toolPolicy.permissionMode !== fresh.live.toolPolicy.permissionMode) {
-          const changed = await this.handle.claude.setPermissionMode(permissionMode)
+          const changed = await handle.claude.setPermissionMode(permissionMode)
           if (changed.status !== 'confirmed') throw new Error(changed.error.message)
           // Approval must use the confirmed mode while the tool catalog is refreshing.
           this.toolPolicySnapshot?.setPermissionMode(fresh.live.toolPolicy.permissionMode ?? undefined)
@@ -204,20 +215,102 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
         logger.warn('Live tool-policy apply failed during reconcile', { sessionId: this.input.sessionId, error })
         return 'failed'
       }
-      this.connectionConfig = { ...baseline, live: fresh.live }
+      baseline = { ...baseline, live: { ...baseline.live, toolPolicy: fresh.live.toolPolicy } }
+      this.connectionConfig = baseline
       patched = true
     }
 
-    if (baseline.rebuildSignature !== fresh.rebuildSignature) {
+    const previous = baseline.live.model
+    const next = fresh.live.model
+    if (this.liveReconfigureDirty || baseline.rebuildSignature !== fresh.rebuildSignature) {
       logger.info('Connection configuration requires rebuild', {
         sessionId: this.input.sessionId,
         changedFacts: getChangedRebuildFacts(baseline, fresh),
+        liveReconfigureDirty: this.liveReconfigureDirty,
         baselineSignature: baseline.rebuildSignature.slice(0, 12),
         freshSignature: fresh.rebuildSignature.slice(0, 12)
       })
       return 'rebuild'
     }
+    const usageCapture = this._usageCapture
+    if (
+      usageCapture?.owner === 'agent-sdk' &&
+      next.usageModels.some(({ modelId, pricingSnapshot }) => {
+        const frozen = usageCapture.frozenModels.find((snapshot) => snapshot.modelId === modelId)
+        if (!frozen) return false
+        const previousPrice = frozen.pricingSnapshot
+        return !isDeepStrictEqual(
+          previousPrice && { ...previousPrice, capturedAt: undefined },
+          pricingSnapshot && { ...pricingSnapshot, capturedAt: undefined }
+        )
+      })
+    )
+      return 'rebuild'
+
+    const { reasoning } = fresh.live
+    const gateway = reasoning.routeBranch === 'gateway'
+    const declaredWindow = gateway ? next.contextWindow : undefined
+    const modelChanged =
+      next.sdkModelId !== previous.sdkModelId || declaredWindow !== (gateway ? previous.contextWindow : undefined)
+    if (modelChanged) {
+      const changed = await handle.claude.setModel(
+        next.sdkModelId,
+        declaredWindow ? { model: next.sdkModelId, tokens: declaredWindow } : undefined
+      )
+      if (changed.status !== 'confirmed') {
+        logger.warn('Live Claude model change failed', { sessionId: this.input.sessionId, error: changed.error })
+        return 'rebuild'
+      }
+      this.input.modelId = input.modelId
+      this.sdkModelId = next.sdkModelId
+      this.mergeUsageModels(next)
+      this.connectionConfig = { ...baseline, live: { ...baseline.live, model: next } }
+      patched = true
+    }
+
+    const env = {
+      ...this.liveFlagEnv,
+      ...buildLiveFlagEnv(next, reasoning, this.liveFlagEnv.ANTHROPIC_CUSTOM_HEADERS)
+    }
+    const effortChanged = reasoning.effortLevel !== baseline.live.reasoning.effortLevel
+    const envChanged = JSON.stringify(env) !== JSON.stringify(this.liveFlagEnv)
+    if (effortChanged || envChanged) {
+      const changed = await handle.claude.applyFlagSettings({
+        ...(effortChanged && { effortLevel: reasoning.effortLevel }),
+        ...(envChanged && { env })
+      })
+      if (changed.status !== 'confirmed') {
+        this.liveReconfigureDirty = true
+        logger.warn('Live Claude flag settings failed', { sessionId: this.input.sessionId, error: changed.error })
+        return 'rebuild'
+      }
+      this.liveFlagEnv = env
+      patched = true
+    }
+    if (!modelChanged && JSON.stringify(previous) !== JSON.stringify(next)) {
+      this.input.modelId = input.modelId
+      this.mergeUsageModels(next)
+      patched = true
+    }
+    this.connectionConfig = fresh
     return patched ? 'patched' : 'current'
+  }
+
+  private mergeUsageModels(model: ConnectionConfig['live']['model']) {
+    if (this._usageCapture?.owner !== 'agent-sdk' || model.usageModels.length === 0) return
+    const frozenModels = new Map(this._usageCapture.frozenModels.map((snapshot) => [snapshot.modelId, snapshot]))
+    const capturedAt = new Date().toISOString()
+    for (const snapshot of model.usageModels) {
+      const previous = frozenModels.get(snapshot.modelId)
+      frozenModels.set(snapshot.modelId, {
+        ...(previous ?? {
+          ...snapshot,
+          pricingSnapshot: snapshot.pricingSnapshot ? { ...snapshot.pricingSnapshot, capturedAt } : null
+        }),
+        aliases: [...new Set([...(previous?.aliases ?? []), ...snapshot.aliases])]
+      })
+    }
+    this._usageCapture = { ...this._usageCapture, frozenModels: [...frozenModels.values()] }
   }
 
   protected disposeSettings() {

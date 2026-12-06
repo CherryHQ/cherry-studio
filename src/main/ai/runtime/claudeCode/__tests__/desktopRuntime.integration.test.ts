@@ -45,6 +45,7 @@ import { fixture, spawnChild } from '../../../../../../packages/agent-runtime-cl
 import { assistantMessage, wireProcess } from '../../../../../../packages/agent-runtime-claude-code/tests/wireFixture'
 import type { AgentRuntimeConnection, AgentRuntimeEvent, AgentRuntimeConnectInput } from '../../types'
 import type * as AgentSessionWarmup from '../agentSessionWarmup'
+import { buildLiveFlagEnv } from '../agentSessionWarmup'
 import { ClaudeCodeRuntimeDriver } from '../ClaudeCodeRuntimeDriver'
 import type { ClaudeCodeProcessDiagnostics } from '../processExitDiagnostics'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
@@ -80,6 +81,32 @@ afterEach(async () => {
   vi.clearAllMocks()
 })
 
+function fixtureConnectionConfig(): AgentSessionWarmup.ConnectionConfig {
+  const model = 'claude-sonnet-4-6'
+  return {
+    rebuildSignature: 'native-test',
+    rebuildFactFingerprints: {},
+    live: {
+      toolPolicy: { permissionMode: null, disabledTools: [], mcps: [] },
+      model: {
+        uniqueModelId: 'native-test::claude-sonnet-4-6',
+        sdkModelId: model,
+        modelIds: { primary: model, opus: model, sonnet: model, haiku: model },
+        contextWindow: undefined,
+        maxOutputTokens: undefined,
+        requestedOutputTokens: 32000,
+        autoCompactWindow: undefined,
+        hasPinnedSubagentModel: false,
+        hasPinnedWorkflowSubagentModel: false,
+        hasPinnedMaxOutputTokens: false,
+        hasPinnedMaxContextTokens: false,
+        usageModels: []
+      },
+      reasoning: { reasoningEffort: 'default', effortLevel: null, routeBranch: 'external-cli' }
+    }
+  }
+}
+
 async function desktop(options: Parameters<typeof fixture>[0] = {}) {
   MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { consume: ports.consume })
   MockApplicationUtils.setService('ClaudeCodeProcessManager', { spawn: ports.spawn })
@@ -105,10 +132,7 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
     },
     settings: {},
     sdkModelId: 'claude-sonnet-4-6',
-    connectionConfig: {
-      rebuildSignature: 'native-test',
-      live: { toolPolicy: { permissionMode: null, disabledTools: [], mcps: [] } }
-    },
+    connectionConfig: fixtureConnectionConfig(),
     usageCapture: {
       owner: 'agent-sdk',
       providerId: 'native-test',
@@ -175,6 +199,316 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
   }
   return { ...test, sessionId, input, connect, events, wait, nativeInputs }
 }
+
+it('switches the foreground model and reasoning before a blocked native child continues', async () => {
+  const a = 'claude-sonnet-4-6'
+  const b = 'claude-opus-4-6'
+  const rejected = 'claude-sonnet-4-5'
+  const modelId = 'native-test::claude-sonnet-4-6'
+  const nextModelId = 'native-test::claude-opus-4-6'
+  const rejectedModelId = 'native-test::claude-sonnet-4-5'
+  let release!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let childAtTool = false
+  const test = await desktop({
+    effort: 'low',
+    tools: ['Agent', 'Read'],
+    allowedTools: ['Agent', 'Read'],
+    agents: {
+      probe: {
+        description: 'Adapter child',
+        prompt: 'Return the requested content.',
+        tools: ['Read'],
+        model: 'inherit'
+      }
+    },
+    hooks: {
+      PreToolUse: [
+        {
+          matcher: 'Read',
+          hooks: [
+            async () => {
+              childAtTool = true
+              await blocked
+              return {}
+            }
+          ]
+        }
+      ]
+    }
+  })
+  const agentId = randomUUID()
+  const file = path.join(test.options.cwd, 'probe.txt')
+  await writeFile(file, 'Child tool input')
+  MockApplicationUtils.setService('ApiGatewayService', {
+    getInternalGatewayOrigin: () => test.options.env!.ANTHROPIC_BASE_URL
+  })
+  MockApplicationUtils.setService('AgentSessionRuntimeService', { getTurnTrustedNotifyChannels: () => undefined })
+  dbh.db
+    .insert(userProviderTable)
+    .values({
+      providerId: 'native-test',
+      name: 'Test',
+      orderKey: 'a0',
+      endpointConfigs: { 'anthropic-messages': { baseUrl: 'https://fixture.example' } },
+      defaultChatEndpoint: 'anthropic-messages'
+    })
+    .run()
+  for (const [id, model] of [
+    [modelId, a],
+    [nextModelId, b],
+    [rejectedModelId, rejected]
+  ]) {
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id,
+        providerId: 'native-test',
+        modelId: model,
+        name: model,
+        capabilities: [],
+        contextWindow: 200000,
+        maxOutputTokens: 32000,
+        supportsStreaming: true,
+        orderKey: model
+      })
+      .run()
+  }
+  dbh.db
+    .insert(agentTable)
+    .values({
+      id: agentId,
+      type: 'claude-code',
+      name: 'Agent',
+      instructions: '',
+      model: modelId,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db.update(agentSessionTable).set({ agentId }).where(eq(agentSessionTable.id, test.sessionId)).run()
+  const derived = await ports.derive(test.sessionId, modelId, 'low')
+  if (!derived.ok)
+    throw mockMainLoggerService.warn.mock.lastCall?.[1]?.error ?? new Error('Cannot derive fixture route')
+  const start = await ports.build()
+  const env = buildLiveFlagEnv(derived.config.live.model, derived.config.live.reasoning, { 'X-Probe': 'preserved' })
+  const sdkModelId = derived.config.live.model.sdkModelId
+  ports.build.mockResolvedValue({
+    ...start,
+    sdkModelId,
+    connectionConfig: derived.config,
+    contextWindow: { model: sdkModelId, tokens: 200000 },
+    settings: { ...start.settings, env },
+    options: {
+      ...start.options,
+      model: sdkModelId,
+      env: { ...start.options.env, ...env },
+      settings: { autoCompactWindow: derived.config.live.model.autoCompactWindow }
+    }
+  })
+  try {
+    const connection = await test.connect(undefined, undefined, true, {
+      sessionId: test.sessionId,
+      agentId,
+      modelId,
+      reasoningEffort: 'low'
+    })
+    await connection.send(test.input('Start verification child'))
+    const first = await test.request()
+    expect(first.body).toMatchObject({ model: `native-test:${a}`, output_config: { effort: 'low' } })
+    first.reply.block(spawnChild('toolu_hot_child', true))
+    first.reply.finish('tool_use')
+    const requests = [await test.request(), await test.request()]
+    const child = requests.find((request) => JSON.stringify(request.body.messages).includes('Child toolu_hot_child'))!
+    const parent = requests.find((request) => request !== child)!
+    expect(child.body.model).toBe(`native-test:${a}`)
+    child.reply.block({ type: 'tool_use', id: 'toolu_hot_read', name: 'Read', input: { file_path: file } })
+    child.reply.finish('tool_use')
+    parent.reply.block({ type: 'text', text: 'Parent done' })
+    parent.reply.finish()
+    await test.wait('turn-complete')
+    await expect.poll(() => childAtTool).toBe(true)
+    const pid = test.children[0].pid
+    expect(await connection.reconcile({ modelId: nextModelId, reasoningEffort: 'high' })).toBe('patched')
+    expect(test.requests.find(({ body }) => body.max_tokens === 1)?.body.model).toBe(`native-test:${b}`)
+    await connection.send(test.input('Reply on the new model'))
+    const foreground = await test.request()
+    expect(test.children.map((process) => process.pid)).toEqual([pid])
+    expect(foreground.body).toMatchObject({ model: `native-test:${b}`, output_config: { effort: 'high' } })
+    expect(foreground.headers).toMatchObject({ 'x-cherry-reasoning-effort': 'high', 'x-probe': 'preserved' })
+    foreground.reply.block({ type: 'text', text: 'Foreground B' })
+    foreground.reply.finish()
+    await expect.poll(() => test.events.filter((event) => event.type === 'turn-complete').length).toBe(2)
+
+    release()
+    const continued = await test.request()
+    expect(continued.body).toMatchObject({ model: `native-test:${a}`, output_config: { effort: 'high' } })
+    expect(JSON.stringify(continued.body.messages)).toContain('toolu_hot_read')
+    expect(continued.body.thinking).toMatchObject({ type: 'adaptive' })
+    expect(continued.headers).toMatchObject({ 'x-cherry-reasoning-effort': 'high', 'x-probe': 'preserved' })
+    continued.reply.block({ type: 'text', text: 'Child A completed' })
+    continued.reply.finish()
+    const notification = await test.request()
+    notification.reply.block({ type: 'text', text: 'Completion received' })
+    notification.reply.finish()
+    await expect.poll(() => JSON.stringify(test.events)).toContain('Child A completed')
+    expect(test.children.map((process) => process.pid)).toEqual([pid])
+    test.refuseModelProbe(400, {
+      type: 'error',
+      error: { type: 'invalid_request_error', message: 'max_output_tokens must be at least 16' }
+    })
+    expect(await connection.reconcile({ modelId: rejectedModelId, reasoningEffort: 'high' })).toBe('rebuild')
+    expect(
+      test.requests.map(({ body }) => ({ model: body.model, max_tokens: body.max_tokens })),
+      JSON.stringify(mockMainLoggerService.info.mock.calls)
+    ).toContainEqual({ model: `native-test:${rejected}`, max_tokens: 1 })
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Live Claude model change failed',
+      expect.objectContaining({
+        error: expect.objectContaining({ message: expect.stringContaining('max_output_tokens must be at least 16') })
+      })
+    )
+  } finally {
+    release()
+  }
+}, 30000)
+
+it('applies effort-only control and clears explicit effort with the native default sentinel', async () => {
+  const wire = wireProcess()
+  const test = await desktop({ spawnClaudeCodeProcess: () => wire.process })
+  const connection = await test.connect()
+  const handle = connection['handle'] as ClaudeThreadHandle
+  const model = vi.spyOn(handle.claude, 'setModel')
+  const flags = vi.spyOn(handle.claude, 'applyFlagSettings')
+  const baseline = fixtureConnectionConfig()
+  const high = fixtureConnectionConfig()
+  high.live.reasoning = { reasoningEffort: 'high', effortLevel: 'high', routeBranch: 'external-cli' }
+  ports.derive.mockResolvedValueOnce({ ok: true, config: high })
+  expect(await connection.reconcile({ modelId: baseline.live.model.uniqueModelId, reasoningEffort: 'high' })).toBe(
+    'patched'
+  )
+  ports.derive.mockResolvedValueOnce({ ok: true, config: baseline })
+  expect(await connection.reconcile({ modelId: baseline.live.model.uniqueModelId })).toBe('patched')
+  expect(flags.mock.calls).toEqual([[{ effortLevel: 'high' }], [{ effortLevel: null }]])
+  expect(model).not.toHaveBeenCalled()
+})
+
+it.each(['route', 'thinkingConfig', 'supportsImages', 'promptModelName', 'autoCompactWindow'])(
+  'rebuilds before sending native model controls when %s changes',
+  async (fact) => {
+    const wire = wireProcess()
+    const test = await desktop({ spawnClaudeCodeProcess: () => wire.process })
+    const connection = await test.connect()
+    const handle = connection['handle'] as ClaudeThreadHandle
+    const model = vi.spyOn(handle.claude, 'setModel')
+    const flags = vi.spyOn(handle.claude, 'applyFlagSettings')
+    const config = fixtureConnectionConfig()
+    config.rebuildSignature = fact
+    config.rebuildFactFingerprints = { [fact]: 'changed' }
+    config.live.model.sdkModelId = 'claude-opus-4-6'
+    ports.derive.mockResolvedValueOnce({ ok: true, config })
+    expect(await connection.reconcile({ modelId: 'native-test::claude-opus-4-6' })).toBe('rebuild')
+    expect(model).not.toHaveBeenCalled()
+    expect(flags).not.toHaveBeenCalled()
+  }
+)
+
+it.each(['same model', 'previous model in another slot'] as const)(
+  'rebuilds before changing frozen Claude CLI pricing for the %s',
+  async (scenario) => {
+    const wire = wireProcess()
+    const test = await desktop({ spawnClaudeCodeProcess: () => wire.process })
+    const start = await ports.build()
+    const config = fixtureConnectionConfig()
+    const { uniqueModelId, sdkModelId } = config.live.model
+    const pricingSnapshot = {
+      currency: 'USD',
+      inputPerMillionTokens: 3,
+      outputPerMillionTokens: 15,
+      capturedAt: '2026-12-01T00:00:00.000Z'
+    } as const
+    const frozen = {
+      modelId: uniqueModelId,
+      apiModelId: sdkModelId,
+      modelName: sdkModelId,
+      aliases: [sdkModelId],
+      pricingSnapshot
+    }
+    const liveModel = { ...frozen, pricingSnapshot: { ...pricingSnapshot, capturedAt: undefined } }
+    config.live.model.usageModels = [liveModel]
+    ports.build.mockResolvedValueOnce({
+      ...start,
+      connectionConfig: config,
+      usageCapture: { ...start.usageCapture, frozenModels: [frozen] }
+    })
+    const connection = await test.connect()
+    const handle = connection['handle'] as ClaudeThreadHandle
+    const model = vi.spyOn(handle.claude, 'setModel')
+    const flags = vi.spyOn(handle.claude, 'applyFlagSettings')
+    const next = fixtureConnectionConfig()
+    if (scenario === 'previous model in another slot') {
+      const primary = 'claude-opus-4-6'
+      next.live.model.uniqueModelId = 'native-test::claude-opus-4-6'
+      next.live.model.sdkModelId = primary
+      next.live.model.modelIds.primary = primary
+    }
+    next.live.model.usageModels = [
+      { ...liveModel, pricingSnapshot: { ...liveModel.pricingSnapshot, inputPerMillionTokens: 4 } }
+    ]
+    ports.derive.mockResolvedValueOnce({ ok: true, config: next })
+    expect(await connection.reconcile({ modelId: next.live.model.uniqueModelId })).toBe('rebuild')
+    expect(model).not.toHaveBeenCalled()
+    expect(flags).not.toHaveBeenCalled()
+    expect(connection.usageCapture).toMatchObject({
+      owner: 'agent-sdk',
+      frozenModels: [{ modelId: uniqueModelId, pricingSnapshot }]
+    })
+
+    const aliases = [sdkModelId, 'new-alias']
+    next.live.model.usageModels = [{ ...liveModel, aliases }]
+    ports.derive.mockResolvedValueOnce({ ok: true, config: next })
+    expect(await connection.reconcile({ modelId: next.live.model.uniqueModelId })).toBe('patched')
+    expect(connection.usageCapture).toMatchObject({
+      owner: 'agent-sdk',
+      frozenModels: [{ modelId: uniqueModelId, pricingSnapshot, aliases }]
+    })
+  }
+)
+
+it.each(['model', 'flags'] as const)('returns rebuild if the live %s control fails', async (step) => {
+  const wire = wireProcess()
+  const test = await desktop({ spawnClaudeCodeProcess: () => wire.process })
+  const connection = await test.connect()
+  const handle = connection['handle'] as ClaudeThreadHandle
+  const model = vi.spyOn(handle.claude, 'setModel')
+  const flags = vi.spyOn(handle.claude, 'applyFlagSettings')
+  const failure = {
+    status: 'unknown',
+    error: { operation: step, code: 'native-error', message: 'Native control was rejected' }
+  } as const
+  if (step === 'model') model.mockResolvedValueOnce(failure)
+  else flags.mockResolvedValueOnce(failure)
+  const next = fixtureConnectionConfig()
+  const b = 'claude-opus-4-6'
+  next.live.model = {
+    ...next.live.model,
+    uniqueModelId: 'native-test::claude-opus-4-6',
+    sdkModelId: b,
+    modelIds: { primary: b, opus: b, sonnet: b, haiku: b }
+  }
+  ports.derive.mockResolvedValueOnce({ ok: true, config: next })
+  expect(await connection.reconcile({ modelId: next.live.model.uniqueModelId })).toBe('rebuild')
+  expect(model).toHaveBeenCalledWith(b, undefined)
+  if (step === 'model') expect(flags).not.toHaveBeenCalled()
+  else {
+    expect(flags).toHaveBeenCalledOnce()
+    const original = fixtureConnectionConfig()
+    ports.derive.mockResolvedValueOnce({ ok: true, config: original })
+    expect(await connection.reconcile({ modelId: original.live.model.uniqueModelId })).toBe('rebuild')
+    expect(model).toHaveBeenCalledOnce()
+  }
+})
 
 function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>) {
   const agentId = randomUUID()
