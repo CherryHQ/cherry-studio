@@ -2,7 +2,9 @@ import { EventEmitter } from 'events'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { windowManagerMock, mainWindowServiceMock, createFakeWindow } = vi.hoisted(() => {
+const { platformState, windowManagerMock, mainWindowServiceMock, createFakeWindow, plantWindow } = vi.hoisted(() => {
+  const platformState = { isMac: false, isWin: false, isLinux: true }
+
   const createFakeWindow = () => {
     let destroyed = false
     const window = Object.assign(new EventEmitter(), {
@@ -17,7 +19,11 @@ const { windowManagerMock, mainWindowServiceMock, createFakeWindow } = vi.hoiste
     return window
   }
 
-  const windows = new Map<string, ReturnType<typeof createFakeWindow>>()
+  const windows = new Map<string, unknown>()
+  const plantWindow = (id: string, window: unknown) => {
+    windows.set(id, window)
+  }
+
   let createdListener: ((managed: { id: string; window: unknown }) => void) | undefined
   let nextId = 1
   const windowManagerMock = {
@@ -33,7 +39,7 @@ const { windowManagerMock, mainWindowServiceMock, createFakeWindow } = vi.hoiste
       return id
     }),
     close: vi.fn((id: string) => {
-      windows.get(id)?.destroy()
+      ;(windows.get(id) as ReturnType<typeof createFakeWindow> | undefined)?.destroy?.()
       windows.delete(id)
     }),
     getWindow: vi.fn((id: string) => windows.get(id))
@@ -48,7 +54,7 @@ const { windowManagerMock, mainWindowServiceMock, createFakeWindow } = vi.hoiste
     fireMainWindowCreated: (window: unknown) => mainCreatedListener?.(window)
   }
 
-  return { windowManagerMock, mainWindowServiceMock, createFakeWindow }
+  return { platformState, windowManagerMock, mainWindowServiceMock, createFakeWindow, plantWindow }
 })
 
 vi.mock('@application', async () => {
@@ -56,12 +62,29 @@ vi.mock('@application', async () => {
   return mockApplicationFactory({ WindowManager: windowManagerMock, MainWindowService: mainWindowServiceMock })
 })
 
-vi.mock('@main/core/platform', () => ({ isMac: false, isWin: false, isLinux: true }))
+vi.mock('@main/core/platform', () => ({
+  get isMac() {
+    return platformState.isMac
+  },
+  get isWin() {
+    return platformState.isWin
+  },
+  get isLinux() {
+    return platformState.isLinux
+  }
+}))
+
+const { appHideMock } = vi.hoisted(() => ({
+  appHideMock: vi.fn()
+}))
 
 vi.mock('electron', () => ({
-  app: { hide: vi.fn() },
+  app: { hide: appHideMock },
   BrowserWindow: { getFocusedWindow: vi.fn(() => null) },
-  screen: {}
+  screen: {
+    getCursorScreenPoint: vi.fn(() => ({ x: 0, y: 0 })),
+    getDisplayNearestPoint: vi.fn(() => ({ id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }))
+  }
 }))
 
 import { BaseService } from '@main/core/lifecycle'
@@ -74,6 +97,11 @@ const trackedDisposableCount = (service: QuickAssistantService) =>
 describe('QuickAssistantService disposable tracking', () => {
   beforeEach(() => {
     BaseService.resetInstances()
+    // Keep platform at the upstream default; the Windows suite below mutates
+    // platformState and must not leak into these tests if order ever changes.
+    platformState.isMac = false
+    platformState.isWin = false
+    platformState.isLinux = true
   })
 
   it('does not accumulate disposables across quick window recreation', async () => {
@@ -101,5 +129,145 @@ describe('QuickAssistantService disposable tracking', () => {
     }
 
     expect(trackedDisposableCount(service)).toBe(baseline)
+  })
+})
+
+function createMockWindow(overrides: Record<string, unknown> = {}) {
+  return {
+    isDestroyed: vi.fn(() => false),
+    isVisible: vi.fn(() => true),
+    isMinimized: vi.fn(() => false),
+    isFocused: vi.fn(() => true),
+    setOpacity: vi.fn(),
+    minimize: vi.fn(),
+    restore: vi.fn(),
+    hide: vi.fn(),
+    show: vi.fn(),
+    blur: vi.fn(),
+    focus: vi.fn(),
+    getBounds: vi.fn(() => ({ x: 0, y: 0, width: 550, height: 400 })),
+    setPosition: vi.fn(),
+    setBounds: vi.fn(),
+    on: vi.fn(),
+    removeListener: vi.fn(),
+    ...overrides
+  }
+}
+
+describe('QuickAssistantService Windows hide/toggle (#23292)', () => {
+  let svc: QuickAssistantService
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    BaseService.resetInstances()
+    platformState.isMac = false
+    platformState.isWin = true
+    platformState.isLinux = false
+    svc = new QuickAssistantService()
+    // showQuickAssistant is gated on activation; tests drive hide/toggle directly.
+    ;(svc as any)._activated = true
+    ;(svc as any).windowId = 'quick-id'
+  })
+
+  function driveWith(win: ReturnType<typeof createMockWindow>) {
+    plantWindow('quick-id', win)
+    return win
+  }
+
+  it('hides with blur()+hide() on Windows so focus returns to the previous app', () => {
+    const win = driveWith(createMockWindow())
+
+    svc.hideQuickAssistant()
+
+    expect(win.setOpacity).toHaveBeenCalledWith(0)
+    expect(win.blur).toHaveBeenCalledTimes(1)
+    expect(win.hide).toHaveBeenCalledTimes(1)
+    expect(win.minimize).not.toHaveBeenCalled()
+  })
+
+  it('skips blur() when the window is already blurred (blur auto-hide path)', () => {
+    const win = driveWith(createMockWindow({ isFocused: vi.fn(() => false) }))
+
+    svc.hideQuickAssistant()
+
+    expect(win.blur).not.toHaveBeenCalled()
+    expect(win.hide).toHaveBeenCalledTimes(1)
+    expect(win.minimize).not.toHaveBeenCalled()
+  })
+
+  it('toggle hides a visible, non-minimized window', () => {
+    const win = driveWith(createMockWindow())
+
+    svc.toggleQuickAssistant()
+
+    expect(win.hide).toHaveBeenCalledTimes(1)
+  })
+
+  it('toggle re-shows a minimized window instead of hiding again (isVisible stays true while minimized)', () => {
+    const win = driveWith(
+      createMockWindow({
+        isVisible: vi.fn(() => true),
+        isMinimized: vi.fn(() => true)
+      })
+    )
+
+    svc.toggleQuickAssistant()
+
+    // Must go through show path (which recovers opacity/position), not hide again.
+    expect(win.hide).not.toHaveBeenCalled()
+    expect(win.minimize).not.toHaveBeenCalled()
+    expect(win.show).toHaveBeenCalled()
+    expect(win.setOpacity).toHaveBeenCalledWith(1)
+  })
+
+  it('show recovers a legacy minimized window without restore() (multi-display scale bug)', () => {
+    const win = driveWith(createMockWindow({ isMinimized: vi.fn(() => true) }))
+    ;(svc as any).mainWindowRef = null
+
+    svc.showQuickAssistant()
+
+    expect(win.setOpacity).toHaveBeenCalledWith(0)
+    expect(win.show).toHaveBeenCalled()
+    expect(win.restore).not.toHaveBeenCalled()
+    expect(win.setOpacity).toHaveBeenCalledWith(1)
+  })
+
+  it('hide is a no-op when the window is already hidden (collapses re-entrant blur hide)', () => {
+    const win = driveWith(createMockWindow({ isVisible: vi.fn(() => false), isFocused: vi.fn(() => false) }))
+
+    svc.hideQuickAssistant()
+
+    expect(win.setOpacity).not.toHaveBeenCalled()
+    expect(win.blur).not.toHaveBeenCalled()
+    expect(win.hide).not.toHaveBeenCalled()
+  })
+
+  it('close delegates to the Windows hide path so focus is handed back', () => {
+    const win = driveWith(createMockWindow())
+
+    svc.closeQuickAssistant()
+
+    expect(win.setOpacity).toHaveBeenCalledWith(0)
+    expect(win.blur).toHaveBeenCalledTimes(1)
+    expect(win.hide).toHaveBeenCalledTimes(1)
+    expect(win.minimize).not.toHaveBeenCalled()
+  })
+
+  it('close on macOS uses plain hide without app.hide() (stale show-time focus must not hide settings)', () => {
+    platformState.isWin = false
+    platformState.isMac = true
+    ;(process as any).getSystemVersion = vi.fn(() => '14.0.0')
+    try {
+      const win = driveWith(createMockWindow())
+      // Stale show-time flag that would trigger app.hide() via hideQuickAssistant().
+      ;(svc as any).wasMainWindowFocused = false
+
+      svc.closeQuickAssistant()
+
+      expect(win.hide).toHaveBeenCalledTimes(1)
+      expect(appHideMock).not.toHaveBeenCalled()
+    } finally {
+      delete (process as any).getSystemVersion
+    }
   })
 })
