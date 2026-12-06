@@ -215,17 +215,10 @@ export class ClaudeOwner {
     model?: string,
     contextWindow?: ClaudeCodeRuntimeOptions['contextWindow']
   ): Promise<OperationResult<void>> {
-    const previousModel = this.contextModel ?? this.config.model
     const result = await this.control(projection, 'setModel', (query) => query.setModel(model), true)
     if (result.status === 'confirmed') {
-      const previousWindow = this.declaredContextWindow
       this.declaredContextWindow = contextWindow
-      if (
-        model !== previousModel ||
-        previousWindow?.model !== contextWindow?.model ||
-        previousWindow?.tokens !== contextWindow?.tokens
-      )
-        this.contextEpoch++
+      this.contextEpoch++
     }
     return result
   }

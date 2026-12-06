@@ -82,8 +82,8 @@ The command creates no product input.
 
 Root `claude.setModel(model, contextWindow)` awaits the native Query's model
 confirmation before replacing the declared context window. Passing an omitted
-window clears the declaration. A change to the model or declaration supersedes
-in-flight context reads. Subsequent native events identify the model that ran.
+window clears the declaration. A confirmed `setModel` supersedes in-flight
+context reads. Subsequent native events identify the model that ran.
 `claude.applyFlagSettings(settings)` forwards settings to the same live Query
 and reports its control receipt.
 

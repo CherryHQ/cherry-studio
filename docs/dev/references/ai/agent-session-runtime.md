@@ -1025,16 +1025,26 @@ A permission-mode change awaits SDK confirmation before updating the policy used
 at the next tool call. A tool-policy change refreshes the snapshot's disabled set
 in place. A failed policy update closes the connection.
 
-For compatible model and reasoning changes, the same Query confirms the model
-through `setModel()` and applies effort, model-slot environment values and
-gateway headers through flag settings. Background children keep their model.
-They read the updated process-wide effort and headers on later requests.
-A route, credential, tool capability, compiled model name, native thinking mode,
-service tier, Fast mode or startup compaction-window change can require a rebuild.
-Reconcile also requests a rebuild when it cannot clear an injected budget or a
-live control fails. A required rebuild waits while background work owns the
-connection. After a compatible model update, Main refreshes model-specific usage
-state and retains frozen prices for late usage from the prior model.
+A compatible model switch uses the existing Query's `setModel()` and refreshes
+model-slot environment values. On the gateway route, reasoning effort, service
+tier, and Fast mode apply live through `ANTHROPIC_CUSTOM_HEADERS` via
+`applyFlagSettings({ env })`. `ClaudeCodeSessionStateService` captures each
+subagent run's launch options at `SubagentStart`, refreshing them on resume and
+tracking pending runs by `agent_id`. A confirmed `task_notification` releases
+that run's pin. Subagents without their own SDK task ID, such as workflow
+workers, keep their pin until connection teardown (`disposeToolPolicySnapshot`)
+or service stop. The gateway selects those options by
+`x-claude-code-agent-id`, so a running child keeps its launch model, reasoning
+effort, service tier, and Fast mode.
+
+On the subscription (`external-cli`) route, a change to requested effort, native
+thinking mode, or native Fast mode requires a rebuild. Compatible model switches
+at the same effort still apply live through `setModel()`. Route, credential, tool
+capability, compiled model name, and startup compaction-window changes can also
+require a rebuild. Reconcile requests a rebuild when it cannot clear an injected
+budget or a live control fails. A required rebuild waits while background work
+owns the connection. After a compatible model update, Main refreshes model-specific
+usage state and retains frozen prices for late usage from the prior model.
 
 ## pi driver resource boundary
 

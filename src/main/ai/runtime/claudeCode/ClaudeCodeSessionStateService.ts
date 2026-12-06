@@ -20,6 +20,8 @@ import { loggerService } from '@logger'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import type { ServiceTierSelection } from '@shared/data/types/model'
+import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import {
   BASH_HISTORY_LIMIT,
@@ -36,6 +38,17 @@ const logger = loggerService.withContext('ClaudeCodeSessionStateService')
 
 export type ToolPolicySnapshot = Awaited<ReturnType<typeof createClaudeAgentToolPolicySnapshot>>
 
+export interface ClaudeGatewayTurnOptions {
+  readonly reasoningEffort: ReasoningEffortOption
+  readonly serviceTier: ServiceTierSelection
+  readonly fastMode: boolean
+}
+
+interface SubagentGatewayTurnPin {
+  readonly options: ClaudeGatewayTurnOptions
+  pendingRuns: number
+}
+
 interface McpSessionCatalogState {
   agentId: string
   serverIds: Set<string>
@@ -50,6 +63,9 @@ export class ClaudeCodeSessionStateService extends BaseService {
   private readonly toolApprovalEmitters = new Map<string, ToolApprovalEmitterHolder>()
   private readonly toolPolicySnapshots = new Map<string, ToolPolicySnapshot>()
   private readonly mcpSessionCatalogStates = new Map<string, McpSessionCatalogState>()
+  private readonly gatewayTurnOptions = new Map<string, ClaudeGatewayTurnOptions>()
+  private readonly subagentGatewayTurnOptions = new Map<string, SubagentGatewayTurnPin>()
+  private readonly retiredSubagentRunIds = new Map<string, string>()
   private readonly bashOutcomes = new Map<string, BashOutcome[]>()
   private readonly bashRewriteOrigins = new Map<string, Map<string, string>>()
 
@@ -105,17 +121,52 @@ export class ClaudeCodeSessionStateService extends BaseService {
   }
 
   /**
-   * Bash outcome history is scoped per agent within the session: subagent (Task) hook events carry
-   * `agent_id`, and a child's repeated calls must not poison the parent's run detection.
+   * Scope child state to its session because subagent hook events identify the child by `agent_id`.
    */
-  private bashScopeKey(sessionId: string, agentId?: string): string {
+  private agentScopeKey(sessionId: string, agentId?: string): string {
     return agentId ? `${sessionId} ${agentId}` : sessionId
+  }
+
+  setGatewayTurnOptions(sessionId: string, options: ClaudeGatewayTurnOptions | undefined): void {
+    if (options) this.gatewayTurnOptions.set(sessionId, { ...options })
+    else this.gatewayTurnOptions.delete(sessionId)
+  }
+
+  captureSubagentGatewayTurnOptions(sessionId: string, agentId: string): void {
+    if (!agentId) return
+    const current = this.gatewayTurnOptions.get(sessionId)
+    if (!current) return
+    const key = this.agentScopeKey(sessionId, agentId)
+    const existing = this.subagentGatewayTurnOptions.get(key)
+    // A resumed child reuses agent_id. Count pending runs so a queued completion cannot drop its new pin.
+    this.subagentGatewayTurnOptions.set(key, {
+      options: { ...current },
+      pendingRuns: (existing?.pendingRuns ?? 0) + 1
+    })
+  }
+
+  getSubagentGatewayTurnOptions(sessionId: string, agentId: string): ClaudeGatewayTurnOptions | undefined {
+    return this.subagentGatewayTurnOptions.get(this.agentScopeKey(sessionId, agentId))?.options
+  }
+
+  disposeSubagentGatewayTurnOptions(sessionId: string, agentId: string, runId?: string): void {
+    if (!agentId) return
+    const key = this.agentScopeKey(sessionId, agentId)
+    const existing = this.subagentGatewayTurnOptions.get(key)
+    if (!existing) return
+    if (runId) {
+      const lastRetired = this.retiredSubagentRunIds.get(key)
+      if (lastRetired && runId <= lastRetired) return
+      this.retiredSubagentRunIds.set(key, runId)
+    }
+    existing.pendingRuns -= 1
+    if (existing.pendingRuns === 0) this.subagentGatewayTurnOptions.delete(key)
   }
 
   recordBashOutcome(sessionId: string, command: string, output: unknown, failed: boolean, agentId?: string): void {
     const normalized = normalizeBashCommand(command)
     if (!normalized) return
-    const key = this.bashScopeKey(sessionId, agentId)
+    const key = this.agentScopeKey(sessionId, agentId)
     const history = this.bashOutcomes.get(key) ?? []
     history.push({ command: normalized, fingerprint: fingerprintBashOutput(output, failed) })
     if (history.length > BASH_HISTORY_LIMIT) history.shift()
@@ -123,7 +174,7 @@ export class ClaudeCodeSessionStateService extends BaseService {
   }
 
   getBashNoProgressRun(sessionId: string, command: string, agentId?: string): number | undefined {
-    const history = this.bashOutcomes.get(this.bashScopeKey(sessionId, agentId))
+    const history = this.bashOutcomes.get(this.agentScopeKey(sessionId, agentId))
     return history ? bashNoProgressRunLength(history, command) : undefined
   }
 
@@ -134,7 +185,7 @@ export class ClaudeCodeSessionStateService extends BaseService {
    * never touch Bash should not grow this map.
    */
   recordBashRunBreak(sessionId: string, agentId?: string): void {
-    const history = this.bashOutcomes.get(this.bashScopeKey(sessionId, agentId))
+    const history = this.bashOutcomes.get(this.agentScopeKey(sessionId, agentId))
     if (!history?.length) return
     history.push({ command: BASH_RUN_BREAK_MARKER, fingerprint: '' })
     if (history.length > BASH_HISTORY_LIMIT) history.shift()
@@ -142,7 +193,7 @@ export class ClaudeCodeSessionStateService extends BaseService {
 
   /** Drops a subagent's Bash history when the subagent stops; the parent scope is untouched. */
   disposeBashScope(sessionId: string, agentId: string): void {
-    this.bashOutcomes.delete(this.bashScopeKey(sessionId, agentId))
+    this.bashOutcomes.delete(this.agentScopeKey(sessionId, agentId))
   }
 
   /**
@@ -175,6 +226,13 @@ export class ClaudeCodeSessionStateService extends BaseService {
       if (key === sessionId || key.startsWith(`${sessionId} `)) this.bashOutcomes.delete(key)
     }
     this.bashRewriteOrigins.delete(sessionId)
+    this.gatewayTurnOptions.delete(sessionId)
+    for (const key of this.subagentGatewayTurnOptions.keys()) {
+      if (key.startsWith(`${sessionId} `)) this.subagentGatewayTurnOptions.delete(key)
+    }
+    for (const key of this.retiredSubagentRunIds.keys()) {
+      if (key.startsWith(`${sessionId} `)) this.retiredSubagentRunIds.delete(key)
+    }
     this.mcpSessionCatalogStates.get(sessionId)?.subscription?.dispose()
     this.mcpSessionCatalogStates.delete(sessionId)
   }
@@ -248,6 +306,9 @@ export class ClaudeCodeSessionStateService extends BaseService {
     for (const holder of [...this.toolApprovalEmitters.values()]) holder.dispose?.()
     this.toolApprovalEmitters.clear()
     this.toolPolicySnapshots.clear()
+    this.gatewayTurnOptions.clear()
+    this.subagentGatewayTurnOptions.clear()
+    this.retiredSubagentRunIds.clear()
     this.bashOutcomes.clear()
     this.bashRewriteOrigins.clear()
     for (const state of [...this.mcpSessionCatalogStates.values()]) state.subscription?.dispose()

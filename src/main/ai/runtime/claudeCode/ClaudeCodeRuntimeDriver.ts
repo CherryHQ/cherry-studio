@@ -4,6 +4,7 @@ import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { validate as isUuid } from 'uuid'
 
 import { application } from '@application'
+import type { ClaudeObservation } from '@cherrystudio/agent-runtime-claude-code'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
@@ -93,6 +94,9 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       request.connectionConfig.live.reasoning,
       request.settings.env?.ANTHROPIC_CUSTOM_HEADERS
     )
+    application
+      .get('ClaudeCodeSessionStateService')
+      .setGatewayTurnOptions(this.input.sessionId, request.connectionConfig.live.reasoning.gatewayTurnOptions)
     this.approvalEmitter = request.settings.approvalEmitter
     this.assistantFileToolsEnabled = Boolean(request.settings.mcpServers?.['assistant-files'])
     this.context = this.prepareContext(
@@ -272,19 +276,17 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       ...this.liveFlagEnv,
       ...buildLiveFlagEnv(next, reasoning, this.liveFlagEnv.ANTHROPIC_CUSTOM_HEADERS)
     }
-    const effortChanged = reasoning.effortLevel !== baseline.live.reasoning.effortLevel
-    const envChanged = JSON.stringify(env) !== JSON.stringify(this.liveFlagEnv)
-    if (effortChanged || envChanged) {
-      const changed = await handle.claude.applyFlagSettings({
-        ...(effortChanged && { effortLevel: reasoning.effortLevel }),
-        ...(envChanged && { env })
-      })
+    if (JSON.stringify(env) !== JSON.stringify(this.liveFlagEnv)) {
+      const changed = await handle.claude.applyFlagSettings({ env })
       if (changed.status !== 'confirmed') {
         this.liveReconfigureDirty = true
         logger.warn('Live Claude flag settings failed', { sessionId: this.input.sessionId, error: changed.error })
         return 'rebuild'
       }
       this.liveFlagEnv = env
+      application
+        .get('ClaudeCodeSessionStateService')
+        .setGatewayTurnOptions(this.input.sessionId, reasoning.gatewayTurnOptions)
       patched = true
     }
     if (!modelChanged && JSON.stringify(previous) !== JSON.stringify(next)) {
@@ -311,6 +313,19 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       })
     }
     this._usageCapture = { ...this._usageCapture, frozenModels: [...frozenModels.values()] }
+  }
+
+  protected override acceptNative(batch: ClaudeObservation): void {
+    for (const control of batch.controls ?? []) {
+      if (control.type !== 'background-task-event' || control.data.message.subtype !== 'task_notification') continue
+      application
+        .get('ClaudeCodeSessionStateService')
+        .disposeSubagentGatewayTurnOptions(
+          this.input.sessionId,
+          control.data.message.task_id,
+          control.data.message.run_id
+        )
+    }
   }
 
   protected disposeSettings() {

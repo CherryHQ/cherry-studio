@@ -52,6 +52,7 @@ import { resolveEffectiveEndpoint } from '../../provider/endpoint'
 import { gatewayCredentialsFingerprint, resolveApiGatewayRuntime } from '../agentApiGateway'
 import { taskCompactionPercent } from '../taskCompaction'
 import type { AgentRuntimeConnectInput, AgentSessionUsageCapture } from '../types'
+import type { ClaudeGatewayTurnOptions } from './ClaudeCodeSessionStateService'
 import type { WarmQueryRequest } from './ClaudeCodeWarmQueryManager'
 import { isAnthropicOfficialHost, with1mSuffix } from './contextWindowSuffix'
 import { resolveAutoCompactWindow, resolveRequestedOutputTokens } from './environment'
@@ -132,7 +133,7 @@ interface ConnectionMaterializationFacts {
   compactionPercent?: number
   model: Model
   baseEnv: Options['env']
-  thinkingOptions: Pick<Options, 'effort' | 'thinking'>
+  thinkingOptions?: Pick<Options, 'effort' | 'thinking'>
   fastMode: boolean
   proxyEnvironmentFingerprint: string
   effectiveLanguage?: string | null
@@ -280,14 +281,10 @@ function nativeEffort(effort: ReasoningEffortOption): Options['effort'] {
   return undefined
 }
 
-function gatewayRequestHeaders(
-  reasoningEffort: ReasoningEffortOption,
-  serviceTier: AgentRuntimeConnectInput['serviceTier'],
-  fastMode: boolean
-) {
+function gatewayRequestHeaders({ reasoningEffort, serviceTier, fastMode }: ClaudeGatewayTurnOptions) {
   return {
     [CHERRY_REASONING_EFFORT_HEADER]: reasoningEffort,
-    [CHERRY_SERVICE_TIER_HEADER]: serviceTier ?? 'standard',
+    [CHERRY_SERVICE_TIER_HEADER]: serviceTier,
     [CHERRY_FAST_MODE_HEADER]: String(fastMode)
   }
 }
@@ -357,8 +354,8 @@ export interface ConnectionConfig {
     model: ReturnType<typeof liveModelFacts>
     reasoning: {
       reasoningEffort: ReasoningEffortOption
-      effortLevel: Options['effort'] | null
       routeBranch: ClaudeCodeRouteFacts['branch']
+      gatewayTurnOptions?: ClaudeGatewayTurnOptions
       anthropicCustomHeaders?: ReturnType<typeof gatewayRequestHeaders>
     }
   }
@@ -466,7 +463,7 @@ async function deriveConnectionConfigFromSnapshot(
   const cwd = session.workspace?.path
   if (!cwd) throw new Error(`Agent session ${session.id} has no workspace path`)
   let model = materialized?.model
-  let effectiveFastMode = materialized?.fastMode ?? fastMode
+  let effectiveFastMode = materialized?.fastMode ?? false
   let routeFacts = materialized?.route
   if (!routeFacts || !model) {
     const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
@@ -498,9 +495,12 @@ async function deriveConnectionConfigFromSnapshot(
     createAgentProxyEnvironmentFingerprint(baseEnv, { additionalBypassRule: gatewayBypassRule(routeFacts) })
   const liveModel = liveModelFacts(uniqueModelId, model, routeFacts, baseEnv)
   const gateway = routeFacts.branch === 'gateway'
-  const nativeThinking =
-    materialized?.thinkingOptions ??
-    (gateway ? { effort: nativeEffort(reasoningEffort) } : resolveClaudeCodeThinkingOptions(model, reasoningEffort))
+  const nativeThinking = gateway
+    ? undefined
+    : (materialized?.thinkingOptions ?? resolveClaudeCodeThinkingOptions(model, reasoningEffort))
+  const gatewayTurnOptions: ClaudeGatewayTurnOptions | undefined = gateway
+    ? { reasoningEffort, serviceTier: serviceTier ?? 'standard', fastMode }
+    : undefined
   const builtinRole = agent.configuration?.builtin_role
   const instructions =
     builtinRole && !agent.instructions?.trim()
@@ -509,7 +509,6 @@ async function deriveConnectionConfigFromSnapshot(
   const rebuildFacts = {
     promptSuggestions: !headless && application.get('PreferenceService').get('agent.input.suggestions.enabled'),
     supportsImages: Array.isArray(model.capabilities) && isVisionModel(model),
-    serviceTier: gateway ? serviceTier : undefined,
     fastMode: effectiveFastMode,
     route: {
       branch: routeFacts.branch,
@@ -517,7 +516,7 @@ async function deriveConnectionConfigFromSnapshot(
       credentialsFingerprint: routeFacts.credentialsFingerprint,
       toolSearchCompatible: routeFacts.toolSearchCompatible
     },
-    thinkingConfig: nativeThinking.thinking,
+    thinkingConfig: gateway ? undefined : { reasoningEffort, ...nativeThinking },
     // CLI 2.1.311 keeps the startup auto-compact setting when the flag layer changes.
     autoCompactWindow: liveModel.autoCompactWindow,
     pinnedEnv: {
@@ -578,9 +577,9 @@ async function deriveConnectionConfigFromSnapshot(
       model: liveModel,
       reasoning: {
         reasoningEffort,
-        effortLevel: nativeThinking.effort ?? null,
         routeBranch: routeFacts.branch,
-        anthropicCustomHeaders: gateway ? gatewayRequestHeaders(reasoningEffort, serviceTier, fastMode) : undefined
+        gatewayTurnOptions,
+        anthropicCustomHeaders: gatewayTurnOptions ? gatewayRequestHeaders(gatewayTurnOptions) : undefined
       },
       toolPolicy: {
         permissionMode: agent.configuration?.permission_mode ?? null,
@@ -695,9 +694,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const promptModelName = resolvePromptModelName(uniqueModelId, agent)
   const thinkingOptions =
-    route.branch === 'external-cli'
-      ? resolveClaudeCodeThinkingOptions(model, reasoningEffort)
-      : { effort: nativeEffort(reasoningEffort) }
+    route.branch === 'external-cli' ? resolveClaudeCodeThinkingOptions(model, reasoningEffort) : undefined
   const baseSettings = await buildClaudeCodeSessionSettings(
     session,
     provider,
@@ -744,7 +741,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       model,
       baseEnv,
       thinkingOptions,
-      fastMode: route.branch === 'gateway' ? fastMode : nativeFastMode,
+      fastMode: nativeFastMode,
       proxyEnvironmentFingerprint: createAgentProxyEnvironmentFingerprint(baseSettings.env ?? {}, {
         additionalBypassRule: gatewayBypassRule(route)
       }),

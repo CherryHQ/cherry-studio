@@ -82,3 +82,6 @@ export const CHERRY_FAST_MODE_HEADER = 'X-Cherry-Fast-Mode'
 /** Internal Agent request selections, interpreted only after gateway authentication. */
 export const CHERRY_REASONING_EFFORT_HEADER = 'X-Cherry-Reasoning-Effort'
 export const CHERRY_SERVICE_TIER_HEADER = 'X-Cherry-Service-Tier'
+
+/** Claude Code CLI subagent request header, equal to the native task/agent ID. */
+export const CLAUDE_CODE_AGENT_ID_HEADER = 'x-claude-code-agent-id'

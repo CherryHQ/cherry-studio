@@ -1132,7 +1132,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           nextInput.headless !== this.input.headless
         ) {
           await saveDurableRequest(this.runtime!, this.handle.thread.id, nextInput)
-          this.input = nextInput
+          this.input.permissionModeOverride = nextInput.permissionModeOverride
+          this.input.headless = nextInput.headless
         }
         return next.permissionChanged ? 'patched' : 'current'
       } catch (error) {

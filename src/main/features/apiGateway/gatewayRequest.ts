@@ -1,6 +1,11 @@
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { CHERRY_FAST_MODE_HEADER, CHERRY_REASONING_EFFORT_HEADER, CHERRY_SERVICE_TIER_HEADER } from '@main/ai/constants'
+import {
+  CHERRY_FAST_MODE_HEADER,
+  CHERRY_REASONING_EFFORT_HEADER,
+  CHERRY_SERVICE_TIER_HEADER,
+  CLAUDE_CODE_AGENT_ID_HEADER
+} from '@main/ai/constants'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { InProcessUsageContext } from '@main/ai/types'
@@ -128,6 +133,17 @@ export function readGatewayRequest(config: MessageConfig) {
     config.agentContext?.agentSessionId ??
     (config.requestHeaders ? application.get('ApiGatewayService').getAgentSessionId(config.requestHeaders) : undefined)
   const isInternalAnthropicAgentRequest = inputFormat === 'anthropic' && isInternalRequest
+  const claudeAgentId =
+    isInternalAnthropicAgentRequest && !config.agentContext && agentSessionId
+      ? config.requestHeaders?.get(CLAUDE_CODE_AGENT_ID_HEADER)?.trim()
+      : undefined
+  const pinnedChildOptions =
+    agentSessionId && claudeAgentId
+      ? application.get('ClaudeCodeSessionStateService')?.getSubagentGatewayTurnOptions(agentSessionId, claudeAgentId)
+      : undefined
+  const effectiveReasoning = pinnedChildOptions
+    ? ReasoningEffortOptionSchema.safeParse(pinnedChildOptions.reasoningEffort)
+    : reasoning
   const isStreaming = config.streaming ?? ('stream' in params && (params as { stream?: boolean }).stream === true)
   return {
     inputFormat,
@@ -138,8 +154,8 @@ export function readGatewayRequest(config: MessageConfig) {
     isInternalAnthropicAgentRequest,
     isStreaming,
     agentSessionId,
-    turnOptions,
-    reasoning,
+    turnOptions: pinnedChildOptions ?? turnOptions,
+    reasoning: effectiveReasoning,
     asClientError
   }
 }

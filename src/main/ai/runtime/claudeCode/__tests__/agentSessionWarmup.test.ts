@@ -1389,7 +1389,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
   })
 
-  it('freezes the selected gateway service tier in request headers and connection identity', async () => {
+  it('applies the selected gateway service tier through live headers', async () => {
     mocks.buildSessionSettings.mockResolvedValueOnce({
       env: { ANTHROPIC_CUSTOM_HEADERS: 'x-cherry-service-tier: fast' }
     })
@@ -1407,10 +1407,14 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     const changed = await deriveConnectionConfig('session-1')
     if (!current.ok || !changed.ok) throw new Error('expected routable gateway configuration')
     expect(request?.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
-    expect(current.config.rebuildSignature).not.toBe(changed.config.rebuildSignature)
+    expect(current.config.rebuildSignature).toBe(changed.config.rebuildSignature)
+    expect(current.config.live.reasoning.anthropicCustomHeaders?.['X-Cherry-Service-Tier']).toBe('flex')
+    expect(changed.config.live.reasoning.anthropicCustomHeaders?.['X-Cherry-Service-Tier']).toBe('standard')
+    expect(current.config.live.reasoning.gatewayTurnOptions?.serviceTier).toBe('flex')
+    expect(changed.config.live.reasoning.gatewayTurnOptions?.serviceTier).toBe('standard')
   })
 
-  it.each(['default', 'none', 'auto', 'ultra'] as const)(
+  it.each(['default', 'none', 'auto', 'ultra', 'low', 'high'] as const)(
     'carries the original %s reasoning selection to gateway execution',
     async (reasoningEffort) => {
       const request = await buildClaudeCodeQueryRequestForAgentSession(
@@ -1644,7 +1648,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     }
   })
 
-  it('rebuilds for a changed Gateway Fast selection independently of model support', async () => {
+  it('applies Gateway Fast live independently of model support', async () => {
     mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'claude-sonnet', supportsFastMode: false })
     const request = await buildClaudeCodeQueryRequestForAgentSession(
       'session-1',
@@ -1656,7 +1660,11 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     const current = await deriveConnectionConfig('session-1', undefined, 'default', true)
 
     if (!request || !current.ok) throw new Error('expected request and current config')
-    expect(request.connectionConfig.rebuildSignature).not.toBe(current.config.rebuildSignature)
+    expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
+    expect(request.connectionConfig.live.reasoning.anthropicCustomHeaders?.['X-Cherry-Fast-Mode']).toBe('false')
+    expect(current.config.live.reasoning.anthropicCustomHeaders?.['X-Cherry-Fast-Mode']).toBe('true')
+    expect(request.connectionConfig.live.reasoning.gatewayTurnOptions?.fastMode).toBe(false)
+    expect(current.config.live.reasoning.gatewayTurnOptions?.fastMode).toBe(true)
   })
 
   it('routes Gemini provider models through the local API gateway', async () => {
@@ -2008,7 +2016,11 @@ describe('deriveConnectionConfig', () => {
       sonnet: 'provider-1:model-2-api',
       haiku: 'provider-1:model-2-api'
     })
-    expect(next.config.live.reasoning).toMatchObject({ reasoningEffort: 'high', effortLevel: 'high' })
+    expect(next.config.live.reasoning).toMatchObject({
+      reasoningEffort: 'high',
+      gatewayTurnOptions: { reasoningEffort: 'high', serviceTier: 'standard', fastMode: false },
+      anthropicCustomHeaders: { 'X-Cherry-Reasoning-Effort': 'high' }
+    })
   })
 
   it('honors shell and agent pins and detects removal of the managed budget', async () => {
@@ -2067,7 +2079,7 @@ describe('deriveConnectionConfig', () => {
     expect(incompatible.rebuildSignature).not.toBe(compatible.rebuildSignature)
   })
 
-  it('keeps explicit adaptive efforts together and rebuilds for other CLI thinking modes', async () => {
+  it('rebuilds for changes to explicit adaptive effort and CLI thinking modes', async () => {
     mocks.getProviderByProviderId.mockReturnValue({ id: 'provider-1', authMethods: ['external-cli'] })
     mocks.getModelByKey.mockReturnValue({
       id: 'model-1',
@@ -2083,9 +2095,7 @@ describe('deriveConnectionConfig', () => {
     mocks.resolveReasoningProfile.mockReturnValue({ wire: REASONING_FORMAT_PROFILES.anthropic.wire })
     const low = await config('low')
     const high = await config('high')
-    expect(low.live.reasoning.effortLevel).toBe('low')
-    expect(high.live.reasoning.effortLevel).toBe('high')
-    expect(low.rebuildSignature).toBe(high.rebuildSignature)
+    expect(low.rebuildSignature).not.toBe(high.rebuildSignature)
     expect((await config('default')).rebuildSignature).not.toBe(high.rebuildSignature)
     const disabled = await config('none')
     expect(disabled.rebuildSignature).not.toBe(high.rebuildSignature)
@@ -2093,6 +2103,43 @@ describe('deriveConnectionConfig', () => {
     const budget = await config('high')
     expect(budget.rebuildSignature).not.toBe(disabled.rebuildSignature)
     expect(budget.rebuildSignature).not.toBe(high.rebuildSignature)
+  })
+
+  it('rebuilds for an explicit CLI effort equal to the model default', async () => {
+    mocks.getProviderByProviderId.mockReturnValue({ id: 'provider-1', authMethods: ['external-cli'] })
+    mocks.resolveReasoningProfile.mockReturnValue({ wire: REASONING_FORMAT_PROFILES.anthropic.wire })
+    mocks.getModelByKey.mockReturnValue({
+      id: 'model-1',
+      apiModelId: 'claude-sonnet-4-6',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: { selectableEfforts: ['low', 'high'] },
+      userDefaultReasoningEffort: 'high'
+    })
+
+    const baseline = await deriveConnectionConfig('session-1', undefined, 'default')
+    const explicit = await deriveConnectionConfig('session-1', undefined, 'high')
+    if (!baseline.ok || !explicit.ok) throw new Error('expected CLI routing')
+    expect(baseline.config.rebuildSignature).not.toBe(explicit.config.rebuildSignature)
+    expect(baseline.config.rebuildFactFingerprints.thinkingConfig).not.toBe(
+      explicit.config.rebuildFactFingerprints.thinkingConfig
+    )
+  })
+
+  it('keeps compatible adaptive CLI models live at the same requested effort', async () => {
+    mocks.getProviderByProviderId.mockReturnValue({ id: 'provider-1', authMethods: ['external-cli'] })
+    mocks.resolveReasoningProfile.mockReturnValue({ wire: REASONING_FORMAT_PROFILES.anthropic.wire })
+    mocks.getModelByKey.mockImplementation((_providerId: string, modelId: string) => ({
+      id: modelId,
+      apiModelId: modelId,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: { selectableEfforts: ['low', 'high'] }
+    }))
+    const sonnet = await deriveConnectionConfig('session-1', 'provider-1::claude-sonnet-4-6', 'high')
+    const opus = await deriveConnectionConfig('session-1', 'provider-1::claude-opus-4-6', 'high')
+    if (!sonnet.ok || !opus.ok) throw new Error('expected CLI routing')
+    expect(sonnet.config.rebuildSignature).toBe(opus.config.rebuildSignature)
+    expect(sonnet.config.live.model.sdkModelId).toBe('claude-sonnet-4-6')
+    expect(opus.config.live.model.sdkModelId).toBe('claude-opus-4-6')
   })
 
   it('requires rebuild when switching authentication branch or restarting the gateway', async () => {

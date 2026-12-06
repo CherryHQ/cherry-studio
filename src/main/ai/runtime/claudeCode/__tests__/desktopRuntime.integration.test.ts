@@ -11,10 +11,10 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { eq } from 'drizzle-orm'
 import sharp from 'sharp'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 
 import { runtimeId, type InputState } from '@cherrystudio/agent-runtime'
-import type { ClaudeThreadHandle } from '@cherrystudio/agent-runtime-claude-code'
+import type { ClaudeObservation, ClaudeThreadHandle } from '@cherrystudio/agent-runtime-claude-code'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
@@ -25,6 +25,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { providerService } from '@data/services/ProviderService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { savedChildView } from '@main/ai/agentSession/childArchive'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
@@ -37,6 +38,8 @@ import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { gatewayPromptOptions, prepareGatewayMessage } from '@main/features/apiGateway/prepareGatewayMessage'
+import { MODEL_CAPABILITY } from '@shared/data/types/model'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { ClaudeFeed } from '../../../../../../packages/agent-runtime-claude-code/src/observation'
@@ -47,6 +50,9 @@ import type { AgentRuntimeConnection, AgentRuntimeEvent, AgentRuntimeConnectInpu
 import type * as AgentSessionWarmup from '../agentSessionWarmup'
 import { buildLiveFlagEnv } from '../agentSessionWarmup'
 import { ClaudeCodeRuntimeDriver } from '../ClaudeCodeRuntimeDriver'
+import { ClaudeCodeSessionStateService } from '../ClaudeCodeSessionStateService'
+import type { ClaudeSdkConnection } from '../ClaudeSdkConnection'
+import { buildClaudeCodeHooks } from '../hooks'
 import type { ClaudeCodeProcessDiagnostics } from '../processExitDiagnostics'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SettingsBuilder from '../settingsBuilder'
@@ -75,9 +81,12 @@ const dbh = setupTestDatabase()
 const sessionContexts = (sessionId: string) =>
   dbh.db.select().from(agentSessionContextTable).where(eq(agentSessionContextTable.sessionId, sessionId)).all()
 const cleanups: (() => Promise<void>)[] = []
+let fixtureSessionState: ClaudeCodeSessionStateService | undefined
 afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close()
   MockApplicationUtils.resetServices()
+  fixtureSessionState = undefined
+  BaseService.resetInstances()
   vi.clearAllMocks()
 })
 
@@ -102,7 +111,7 @@ function fixtureConnectionConfig(): AgentSessionWarmup.ConnectionConfig {
         hasPinnedMaxContextTokens: false,
         usageModels: []
       },
-      reasoning: { reasoningEffort: 'default', effortLevel: null, routeBranch: 'external-cli' }
+      reasoning: { reasoningEffort: 'default', routeBranch: 'external-cli' }
     }
   }
 }
@@ -110,7 +119,8 @@ function fixtureConnectionConfig(): AgentSessionWarmup.ConnectionConfig {
 async function desktop(options: Parameters<typeof fixture>[0] = {}) {
   MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { consume: ports.consume })
   MockApplicationUtils.setService('ClaudeCodeProcessManager', { spawn: ports.spawn })
-  MockApplicationUtils.setService('ClaudeCodeSessionStateService', { disposeToolPolicySnapshot: vi.fn() })
+  const sessionState = (fixtureSessionState ??= new ClaudeCodeSessionStateService())
+  MockApplicationUtils.setService('ClaudeCodeSessionStateService', sessionState)
   const test = await fixture(options)
   cleanups.push(() => test.close())
   const workspaceId = randomUUID()
@@ -197,78 +207,32 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
     expect(events.filter((event) => event.type === 'error')).toEqual([])
     return find()!
   }
-  return { ...test, sessionId, input, connect, events, wait, nativeInputs }
+  return { ...test, sessionId, sessionState, input, connect, events, wait, nativeInputs }
 }
 
-it('switches the foreground model and reasoning before a blocked native child continues', async () => {
-  const a = 'claude-sonnet-4-6'
-  const b = 'claude-opus-4-6'
-  const rejected = 'claude-sonnet-4-5'
-  const modelId = 'native-test::claude-sonnet-4-6'
-  const nextModelId = 'native-test::claude-opus-4-6'
-  const rejectedModelId = 'native-test::claude-sonnet-4-5'
-  let release!: () => void
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  let childAtTool = false
-  const test = await desktop({
-    effort: 'low',
-    tools: ['Agent', 'Read'],
-    allowedTools: ['Agent', 'Read'],
-    agents: {
-      probe: {
-        description: 'Adapter child',
-        prompt: 'Return the requested content.',
-        tools: ['Read'],
-        model: 'inherit'
-      }
-    },
-    hooks: {
-      PreToolUse: [
-        {
-          matcher: 'Read',
-          hooks: [
-            async () => {
-              childAtTool = true
-              await blocked
-              return {}
-            }
-          ]
-        }
-      ]
-    }
-  })
+function seedNativeRouting(sessionId: string, primary: string, ...otherModels: string[]) {
   const agentId = randomUUID()
-  const file = path.join(test.options.cwd, 'probe.txt')
-  await writeFile(file, 'Child tool input')
-  MockApplicationUtils.setService('ApiGatewayService', {
-    getInternalGatewayOrigin: () => test.options.env!.ANTHROPIC_BASE_URL
-  })
-  MockApplicationUtils.setService('AgentSessionRuntimeService', { getTurnTrustedNotifyChannels: () => undefined })
   dbh.db
     .insert(userProviderTable)
     .values({
       providerId: 'native-test',
       name: 'Test',
       orderKey: 'a0',
+      isEnabled: true,
       endpointConfigs: { 'anthropic-messages': { baseUrl: 'https://fixture.example' } },
       defaultChatEndpoint: 'anthropic-messages'
     })
     .run()
-  for (const [id, model] of [
-    [modelId, a],
-    [nextModelId, b],
-    [rejectedModelId, rejected]
-  ]) {
+  for (const model of [primary, ...otherModels]) {
     dbh.db
       .insert(userModelTable)
       .values({
-        id,
+        id: `native-test::${model}`,
         providerId: 'native-test',
         modelId: model,
         name: model,
-        capabilities: [],
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        isEnabled: true,
         contextWindow: 200000,
         maxOutputTokens: 32000,
         supportsStreaming: true,
@@ -283,11 +247,138 @@ it('switches the foreground model and reasoning before a blocked native child co
       type: 'claude-code',
       name: 'Agent',
       instructions: '',
-      model: modelId,
+      model: `native-test::${primary}`,
       orderKey: 'a0'
     })
     .run()
-  dbh.db.update(agentSessionTable).set({ agentId }).where(eq(agentSessionTable.id, test.sessionId)).run()
+  dbh.db.update(agentSessionTable).set({ agentId }).where(eq(agentSessionTable.id, sessionId)).run()
+  return agentId
+}
+
+function isToolResultRequest(body: { messages: unknown[] }) {
+  const last = body.messages.at(-1) as { content?: unknown } | undefined
+  return (
+    Array.isArray(last?.content) &&
+    last.content.some(
+      (block) => typeof block === 'object' && block !== null && (block as { type?: string }).type === 'tool_result'
+    )
+  )
+}
+
+async function resolveGatewayOptions({
+  body,
+  headers
+}: Awaited<ReturnType<Awaited<ReturnType<typeof desktop>>['request']>>) {
+  const requestHeaders = new Headers()
+  for (const [key, value] of Object.entries(headers)) {
+    if (value !== undefined) requestHeaders.set(key, Array.isArray(value) ? value.join(', ') : value)
+  }
+  return gatewayPromptOptions(
+    await prepareGatewayMessage({
+      params: body,
+      inputFormat: 'anthropic',
+      outputFormat: 'anthropic',
+      fastMode: requestHeaders.get('x-cherry-fast-mode') === 'true',
+      requestHeaders
+    }),
+    undefined
+  )
+}
+
+it('switches the foreground model and reasoning before a blocked native child continues', async () => {
+  const a = 'claude-sonnet-4-6'
+  const b = 'claude-opus-4-6'
+  const rejected = 'claude-sonnet-4-5'
+  const modelId = 'native-test::claude-sonnet-4-6'
+  const nextModelId = 'native-test::claude-opus-4-6'
+  const rejectedModelId = 'native-test::claude-sonnet-4-5'
+  let release!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let childAtTool = false
+  const startedAgentIds: string[] = []
+  const stoppedAgentIds: string[] = []
+  let builtHooks: ReturnType<typeof buildClaudeCodeHooks> | undefined
+  const sessionHooks = () =>
+    (builtHooks ??= buildClaudeCodeHooks({
+      sessionId: test.sessionId,
+      cwd: test.options.cwd,
+      agentDataPath: test.configDir,
+      builtinRole: undefined,
+      mountedServers: new Set(),
+      pluginDirectories: new Map(),
+      supportsImages: false
+    }))
+  let blockedFirstChildStop = false
+  const test = await desktop({
+    tools: ['Agent', 'Read'],
+    allowedTools: ['Agent', 'Read'],
+    agents: {
+      probe: {
+        description: 'Adapter child',
+        prompt: 'Return the requested content.',
+        tools: ['Read'],
+        model: 'inherit'
+      }
+    },
+    hooks: {
+      SubagentStart: [
+        {
+          hooks: [
+            async (input, toolUseId, options) => {
+              if (input.hook_event_name === 'SubagentStart') startedAgentIds.push(input.agent_id)
+              return sessionHooks()!.SubagentStart![0].hooks[0](input, toolUseId, options)
+            }
+          ]
+        }
+      ],
+      SubagentStop: [
+        {
+          hooks: [
+            async (input, toolUseId, options) => {
+              if (input.hook_event_name === 'SubagentStop') stoppedAgentIds.push(input.agent_id)
+              return sessionHooks()!.SubagentStop![0].hooks[0](input, toolUseId, options)
+            },
+            async (input) => {
+              if (input.hook_event_name === 'SubagentStop' && input.agent_id === startedAgentIds[0]) {
+                if (!blockedFirstChildStop) {
+                  expect(input.stop_hook_active).toBe(false)
+                  blockedFirstChildStop = true
+                  return { decision: 'block', reason: 'Continue child after blocked stop' }
+                }
+                expect(input.stop_hook_active).toBe(true)
+              }
+              return {}
+            }
+          ]
+        }
+      ],
+      PreToolUse: [
+        {
+          matcher: 'Read',
+          hooks: [
+            async () => {
+              childAtTool = true
+              await blocked
+              return {}
+            }
+          ]
+        }
+      ]
+    }
+  })
+  const file = path.join(test.options.cwd, 'probe.txt')
+  await writeFile(file, 'Child tool input')
+  MockApplicationUtils.setService('ApiGatewayService', {
+    getInternalGatewayOrigin: () => test.options.env!.ANTHROPIC_BASE_URL,
+    isInternalRequest: () => true,
+    getAgentSessionId: () => test.sessionId
+  })
+  MockApplicationUtils.setService('AgentSessionRuntimeService', { getTurnTrustedNotifyChannels: () => undefined })
+  const agentId = seedNativeRouting(test.sessionId, a, b, rejected)
+  const launchOptions = { uniqueModelId: modelId, reasoningEffort: 'low', serviceTier: 'standard', fastMode: false }
+  const nextOptions = { uniqueModelId: nextModelId, reasoningEffort: 'high', serviceTier: 'flex', fastMode: true }
   const derived = await ports.derive(test.sessionId, modelId, 'low')
   if (!derived.ok)
     throw mockMainLoggerService.warn.mock.lastCall?.[1]?.error ?? new Error('Cannot derive fixture route')
@@ -316,13 +407,21 @@ it('switches the foreground model and reasoning before a blocked native child co
     })
     await connection.send(test.input('Start verification child'))
     const first = await test.request()
-    expect(first.body).toMatchObject({ model: `native-test:${a}`, output_config: { effort: 'low' } })
+    expect(first.body.model).toBe(`native-test:${a}`)
+    expect(first.headers['x-claude-code-agent-id']).toBeUndefined()
+    expect(await resolveGatewayOptions(first)).toMatchObject(launchOptions)
     first.reply.block(spawnChild('toolu_hot_child', true))
     first.reply.finish('tool_use')
     const requests = [await test.request(), await test.request()]
-    const child = requests.find((request) => JSON.stringify(request.body.messages).includes('Child toolu_hot_child'))!
-    const parent = requests.find((request) => request !== child)!
+    const parent = requests.find(({ body }) => isToolResultRequest(body))!
+    const child = requests.find(({ body }) => !isToolResultRequest(body))!
+    expect(parent).toBeDefined()
+    expect(child).toBeDefined()
+    expect(parent.headers['x-claude-code-agent-id']).toBeUndefined()
+    expect(startedAgentIds).toHaveLength(1)
+    expect(child.headers['x-claude-code-agent-id']).toBe(startedAgentIds[0])
     expect(child.body.model).toBe(`native-test:${a}`)
+    expect(await resolveGatewayOptions(child)).toMatchObject(launchOptions)
     child.reply.block({ type: 'tool_use', id: 'toolu_hot_read', name: 'Read', input: { file_path: file } })
     child.reply.finish('tool_use')
     parent.reply.block({ type: 'text', text: 'Parent done' })
@@ -330,35 +429,82 @@ it('switches the foreground model and reasoning before a blocked native child co
     await test.wait('turn-complete')
     await expect.poll(() => childAtTool).toBe(true)
     const pid = test.children[0].pid
-    expect(await connection.reconcile({ modelId: nextModelId, reasoningEffort: 'high' })).toBe('patched')
+    const handle = connection['handle'] as ClaudeThreadHandle
+    const flags = vi.spyOn(handle.claude, 'applyFlagSettings')
+    const settings = { reasoningEffort: 'high', serviceTier: 'flex', fastMode: true } as const
+    expect(await connection.reconcile({ modelId: nextModelId, ...settings })).toBe('patched')
+    expect(flags.mock.calls).toEqual([[{ env: expect.any(Object) }]])
     expect(test.requests.find(({ body }) => body.max_tokens === 1)?.body.model).toBe(`native-test:${b}`)
     await connection.send(test.input('Reply on the new model'))
     const foreground = await test.request()
     expect(test.children.map((process) => process.pid)).toEqual([pid])
-    expect(foreground.body).toMatchObject({ model: `native-test:${b}`, output_config: { effort: 'high' } })
-    expect(foreground.headers).toMatchObject({ 'x-cherry-reasoning-effort': 'high', 'x-probe': 'preserved' })
-    foreground.reply.block({ type: 'text', text: 'Foreground B' })
-    foreground.reply.finish()
+    expect(foreground.body.model).toBe(`native-test:${b}`)
+    expect(foreground.headers['x-claude-code-agent-id']).toBeUndefined()
+    expect(foreground.headers['x-probe']).toBe('preserved')
+    expect(await resolveGatewayOptions(foreground)).toMatchObject(nextOptions)
+    foreground.reply.block(spawnChild('toolu_hot_new_child', true))
+    foreground.reply.finish('tool_use')
+    const nextRequests = [await test.request(), await test.request()]
+    const nextParent = nextRequests.find(({ body }) => isToolResultRequest(body))!
+    const newChild = nextRequests.find(({ body }) => !isToolResultRequest(body))!
+    expect(startedAgentIds).toHaveLength(2)
+    expect(newChild.headers['x-claude-code-agent-id']).toBe(startedAgentIds[1])
+    expect(await resolveGatewayOptions(newChild)).toMatchObject(nextOptions)
+    nextParent.reply.block({ type: 'text', text: 'Foreground B' })
+    nextParent.reply.finish()
     await expect.poll(() => test.events.filter((event) => event.type === 'turn-complete').length).toBe(2)
 
     release()
     const continued = await test.request()
-    expect(continued.body).toMatchObject({ model: `native-test:${a}`, output_config: { effort: 'high' } })
+    expect(continued.body.model).toBe(`native-test:${a}`)
+    expect(continued.headers['x-claude-code-agent-id']).toBe(startedAgentIds[0])
     expect(JSON.stringify(continued.body.messages)).toContain('toolu_hot_read')
-    expect(continued.body.thinking).toMatchObject({ type: 'adaptive' })
-    expect(continued.headers).toMatchObject({ 'x-cherry-reasoning-effort': 'high', 'x-probe': 'preserved' })
-    continued.reply.block({ type: 'text', text: 'Child A completed' })
+    expect(continued.headers['x-probe']).toBe('preserved')
+    expect(await resolveGatewayOptions(continued)).toMatchObject(launchOptions)
+    continued.reply.block({ type: 'text', text: 'Child A first stop attempt' })
     continued.reply.finish()
+    const afterBlockedStop = await test.request()
+    expect(blockedFirstChildStop).toBe(true)
+    expect(afterBlockedStop.body.model).toBe(`native-test:${a}`)
+    expect(afterBlockedStop.headers['x-claude-code-agent-id']).toBe(startedAgentIds[0])
+    expect(JSON.stringify(afterBlockedStop.body.messages)).toContain('Continue child after blocked stop')
+    expect(await resolveGatewayOptions(afterBlockedStop)).toMatchObject(launchOptions)
+    afterBlockedStop.reply.block({ type: 'text', text: 'Child A completed' })
+    afterBlockedStop.reply.finish()
     const notification = await test.request()
     notification.reply.block({ type: 'text', text: 'Completion received' })
     notification.reply.finish()
-    await expect.poll(() => JSON.stringify(test.events)).toContain('Child A completed')
+    await expect.poll(() => JSON.stringify(test.events)).toContain('Completion received')
+    await expect.poll(() => stoppedAgentIds).toContain(startedAgentIds[0])
+    await expect
+      .poll(() => test.sessionState.getSubagentGatewayTurnOptions(test.sessionId, startedAgentIds[0]))
+      .toBeUndefined()
+
+    expect(test.sessionState.getSubagentGatewayTurnOptions(test.sessionId, startedAgentIds[1])).toEqual(settings)
+    const thirdSettings = { reasoningEffort: 'medium', serviceTier: 'standard', fastMode: false } as const
+    expect(await connection.reconcile({ modelId: nextModelId, ...thirdSettings })).toBe('patched')
+    newChild.reply.block({ type: 'tool_use', id: 'toolu_hot_read_b', name: 'Read', input: { file_path: file } })
+    newChild.reply.finish('tool_use')
+    const newChildContinuation = await test.request()
+    expect(newChildContinuation.body.model).toBe(`native-test:${b}`)
+    expect(newChildContinuation.headers['x-claude-code-agent-id']).toBe(startedAgentIds[1])
+    expect(newChildContinuation.headers['x-cherry-reasoning-effort']).toBe('medium')
+    expect(await resolveGatewayOptions(newChildContinuation)).toMatchObject(nextOptions)
+    newChildContinuation.reply.block({ type: 'text', text: 'Child B completed' })
+    newChildContinuation.reply.finish()
+    const newNotification = await test.request()
+    newNotification.reply.block({ type: 'text', text: 'New child completion received' })
+    newNotification.reply.finish()
+    await expect.poll(() => stoppedAgentIds).toContain(startedAgentIds[1])
+    await expect
+      .poll(() => test.sessionState.getSubagentGatewayTurnOptions(test.sessionId, startedAgentIds[1]))
+      .toBeUndefined()
     expect(test.children.map((process) => process.pid)).toEqual([pid])
     test.refuseModelProbe(400, {
       type: 'error',
       error: { type: 'invalid_request_error', message: 'max_output_tokens must be at least 16' }
     })
-    expect(await connection.reconcile({ modelId: rejectedModelId, reasoningEffort: 'high' })).toBe('rebuild')
+    expect(await connection.reconcile({ modelId: rejectedModelId, ...thirdSettings })).toBe('rebuild')
     expect(
       test.requests.map(({ body }) => ({ model: body.model, max_tokens: body.max_tokens })),
       JSON.stringify(mockMainLoggerService.info.mock.calls)
@@ -374,23 +520,286 @@ it('switches the foreground model and reasoning before a blocked native child co
   }
 }, 30000)
 
-it('applies effort-only control and clears explicit effort with the native default sentinel', async () => {
+it('keeps a SendMessage-resumed child pinned when the prior run terminal delivery is held', async () => {
+  const startedAgentIds: string[] = []
+  let builtHooks: ReturnType<typeof buildClaudeCodeHooks> | undefined
+  const sessionHooks = () =>
+    (builtHooks ??= buildClaudeCodeHooks({
+      sessionId: test.sessionId,
+      cwd: test.options.cwd,
+      agentDataPath: test.configDir,
+      builtinRole: undefined,
+      mountedServers: new Set(),
+      pluginDirectories: new Map(),
+      supportsImages: false
+    }))
+  const test = await desktop({
+    tools: ['Agent', 'SendMessage', 'Read'],
+    allowedTools: ['Agent', 'SendMessage', 'Read'],
+    agents: {
+      probe: {
+        description: 'Adapter child',
+        prompt: 'Return the requested content.',
+        tools: ['Read'],
+        model: 'inherit'
+      }
+    },
+    hooks: {
+      SubagentStart: [
+        {
+          hooks: [
+            (input, toolUseId, options) => {
+              if (input.hook_event_name === 'SubagentStart') startedAgentIds.push(input.agent_id)
+              return sessionHooks()!.SubagentStart![0].hooks[0](input, toolUseId, options)
+            }
+          ]
+        }
+      ],
+      SubagentStop: [
+        {
+          hooks: [(input, toolUseId, options) => sessionHooks()!.SubagentStop![0].hooks[0](input, toolUseId, options)]
+        }
+      ]
+    }
+  })
+  const file = path.join(test.options.cwd, 'probe.txt')
+  await writeFile(file, 'Child tool input')
+  const model = 'claude-sonnet-4-6'
+  const modelId = `native-test::${model}`
+  const ownerAgentId = seedNativeRouting(test.sessionId, model)
+  MockApplicationUtils.setService('ApiGatewayService', {
+    getInternalGatewayOrigin: () => test.options.env!.ANTHROPIC_BASE_URL,
+    isInternalRequest: () => true,
+    getAgentSessionId: () => test.sessionId
+  })
+  MockApplicationUtils.setService('AgentSessionRuntimeService', { getTurnTrustedNotifyChannels: () => undefined })
+  const launchSettings = { reasoningEffort: 'low', serviceTier: 'standard', fastMode: false } as const
+  const launchOptions = { uniqueModelId: modelId, ...launchSettings }
+  const nextSettings = { reasoningEffort: 'high', serviceTier: 'flex', fastMode: true } as const
+  const nextOptions = { uniqueModelId: modelId, ...nextSettings }
+  const thirdSettings = { reasoningEffort: 'medium', serviceTier: 'standard', fastMode: false } as const
+  const derived = await ports.derive(test.sessionId, modelId, launchSettings.reasoningEffort)
+  if (!derived.ok)
+    throw mockMainLoggerService.warn.mock.lastCall?.[1]?.error ?? new Error('Cannot derive fixture route')
+  const start = await ports.build()
+  const env = buildLiveFlagEnv(derived.config.live.model, derived.config.live.reasoning, {})
+  const { sdkModelId, autoCompactWindow } = derived.config.live.model
+  ports.build.mockResolvedValue({
+    ...start,
+    sdkModelId,
+    connectionConfig: derived.config,
+    contextWindow: { model: sdkModelId, tokens: 200000 },
+    settings: { ...start.settings, env },
+    options: {
+      ...start.options,
+      model: sdkModelId,
+      env: { ...start.options.env, ...env },
+      settings: { autoCompactWindow }
+    }
+  })
+  const connection = await test.connect(undefined, undefined, true, {
+    sessionId: test.sessionId,
+    agentId: ownerAgentId,
+    modelId,
+    ...launchSettings
+  })
+  const observerHeld = Promise.withResolvers<void>()
+  const releaseObserver = Promise.withResolvers<void>()
+  const run1NotificationDelivered = Promise.withResolvers<void>()
+  const rootObserver = connection as AgentRuntimeConnection & { handleControl: ClaudeSdkConnection['handleControl'] }
+  const handleControl = rootObserver.handleControl.bind(rootObserver)
+  let held = false
+  const observer = vi.spyOn(rootObserver, 'handleControl').mockImplementation(async (control, contextId) => {
+    if (control.type !== 'background-task-event') return handleControl(control, contextId)
+    const { message } = control.data
+    if (message.subtype === 'task_started' && !held) {
+      held = true
+      observerHeld.resolve()
+      await releaseObserver.promise
+    }
+    const result = await handleControl(control, contextId)
+    if (message.subtype === 'task_notification' && message.task_id === startedAgentIds[0]) {
+      run1NotificationDelivered.resolve()
+    }
+    return result
+  })
+  try {
+    await connection.send(test.input('Start child to resume'))
+    const first = await test.request()
+    expect(await resolveGatewayOptions(first)).toMatchObject(launchOptions)
+    first.reply.block(spawnChild('toolu_resume_child', false))
+    first.reply.finish('tool_use')
+
+    const run1 = await test.request()
+    const [agentId] = startedAgentIds
+    expect(agentId).toBeDefined()
+    expect(run1.headers['x-claude-code-agent-id']).toBe(agentId)
+    expect(await resolveGatewayOptions(run1)).toMatchObject(launchOptions)
+    await observerHeld.promise
+    run1.reply.block({ type: 'text', text: 'Run 1 done' })
+    run1.reply.finish()
+
+    const afterRun1 = await test.request()
+    expect(isToolResultRequest(afterRun1.body)).toBe(true)
+    expect(test.sessionState.getSubagentGatewayTurnOptions(test.sessionId, agentId)).toEqual(launchSettings)
+    expect(await connection.reconcile({ modelId, ...nextSettings })).toBe('patched')
+    afterRun1.reply.block({
+      type: 'tool_use',
+      id: 'toolu_resume_send',
+      name: 'SendMessage',
+      input: { to: agentId, message: 'Continue in run 2', summary: 'Resume child' }
+    })
+    afterRun1.reply.finish('tool_use')
+
+    const resumedRequests = [await test.request(), await test.request()]
+    const resumeParent = resumedRequests.find(({ body }) => isToolResultRequest(body))!
+    const run2 = resumedRequests.find(({ body }) => !isToolResultRequest(body))!
+    expect(startedAgentIds).toEqual([agentId, agentId])
+    expect(run2.headers['x-claude-code-agent-id']).toBe(agentId)
+    expect(test.sessionState.getSubagentGatewayTurnOptions(test.sessionId, agentId)).toEqual(nextSettings)
+    expect.soft(await resolveGatewayOptions(run2)).toMatchObject(nextOptions)
+    resumeParent.reply.block({ type: 'text', text: 'Parent resumed child' })
+    resumeParent.reply.finish()
+
+    releaseObserver.resolve()
+    await run1NotificationDelivered.promise
+    await test.wait('turn-complete')
+    expect(await connection.reconcile({ modelId, ...thirdSettings })).toBe('patched')
+    run2.reply.block({ type: 'tool_use', id: 'toolu_run2_read', name: 'Read', input: { file_path: file } })
+    run2.reply.finish('tool_use')
+
+    const run2Continued = await test.request()
+    expect(run2Continued.headers['x-claude-code-agent-id']).toBe(agentId)
+    expect(run2Continued.headers['x-cherry-reasoning-effort']).toBe('medium')
+    expect.soft(await resolveGatewayOptions(run2Continued)).toMatchObject(nextOptions)
+    run2Continued.reply.block({ type: 'text', text: 'Run 2 done' })
+    run2Continued.reply.finish()
+    const run2Notification = await test.request()
+    run2Notification.reply.block({ type: 'text', text: 'Run 2 notification received' })
+    run2Notification.reply.finish()
+    await expect.poll(() => test.sessionState.getSubagentGatewayTurnOptions(test.sessionId, agentId)).toBeUndefined()
+  } finally {
+    releaseObserver.resolve()
+    observer.mockRestore()
+  }
+}, 30000)
+
+it('keeps a child pinned across recovery replay until a live task notification arrives', async () => {
   const wire = wireProcess()
   const test = await desktop({ spawnClaudeCodeProcess: () => wire.process })
-  const connection = await test.connect()
+  const modelId = 'native-test::claude-sonnet-4-6'
+  const agentId = seedNativeRouting(test.sessionId, 'claude-sonnet-4-6')
+  MockApplicationUtils.setService('ApiGatewayService', {
+    getInternalGatewayOrigin: () => test.options.env!.ANTHROPIC_BASE_URL
+  })
+  MockApplicationUtils.setService('AgentSessionRuntimeService', { getTurnTrustedNotifyChannels: () => undefined })
+  const derived = await ports.derive(test.sessionId, modelId, 'low')
+  if (!derived.ok) throw new Error('Cannot derive fixture route')
+  expect(derived.config.live.reasoning.routeBranch).toBe('gateway')
+  ports.build.mockResolvedValue({ ...(await ports.build()), connectionConfig: derived.config })
+  const connection = await test.connect(undefined, undefined, true, {
+    sessionId: test.sessionId,
+    agentId,
+    modelId,
+    reasoningEffort: 'low',
+    serviceTier: 'standard',
+    fastMode: false
+  })
+
+  test.sessionState.captureSubagentGatewayTurnOptions(test.sessionId, 'child-replay')
+  const notification = {
+    type: 'system' as const,
+    subtype: 'task_notification' as const,
+    task_id: 'child-replay',
+    status: 'completed' as const,
+    output_file: '',
+    summary: 'Done',
+    uuid: randomUUID(),
+    session_id: test.sessionId
+  }
+  const observer = connection as unknown as { acceptNative(batch: ClaudeObservation): void }
+  observer.acceptNative({
+    events: [],
+    controls: [],
+    native: [{ source: 'live', message: notification }],
+    retracted: []
+  })
+  expect(test.sessionState.getSubagentGatewayTurnOptions(test.sessionId, 'child-replay')).toEqual({
+    reasoningEffort: 'low',
+    serviceTier: 'standard',
+    fastMode: false
+  })
+
+  observer.acceptNative({
+    events: [],
+    controls: [{ type: 'background-task-event', data: { message: notification, status: 'completed' } }],
+    native: [{ source: 'live', message: notification }],
+    retracted: []
+  })
+  expect(test.sessionState.getSubagentGatewayTurnOptions(test.sessionId, 'child-replay')).toBeUndefined()
+})
+
+it.each(['gateway', 'external-cli'] as const)('reconciles effort changes on the %s route', async (branch) => {
+  const wire = wireProcess()
+  const test = await desktop({ spawnClaudeCodeProcess: () => wire.process })
+  const modelId = 'native-test::claude-sonnet-4-6'
+  const agentId = seedNativeRouting(test.sessionId, 'claude-sonnet-4-6')
+  MockApplicationUtils.setService('ApiGatewayService', {
+    getInternalGatewayOrigin: () => test.options.env!.ANTHROPIC_BASE_URL
+  })
+  MockApplicationUtils.setService('AgentSessionRuntimeService', { getTurnTrustedNotifyChannels: () => undefined })
+  const getProvider = providerService.getByProviderId.bind(providerService)
+  if (branch === 'external-cli') {
+    const provider = vi.spyOn(providerService, 'getByProviderId').mockImplementation((id) => ({
+      ...getProvider(id),
+      authMethods: ['external-cli']
+    }))
+    onTestFinished(() => provider.mockRestore())
+  }
+  const derived = await ports.derive(test.sessionId, modelId, 'low')
+  if (!derived.ok) throw new Error('Cannot derive fixture route')
+  expect(derived.config.live.reasoning.routeBranch).toBe(branch)
+  ports.build.mockResolvedValue({ ...(await ports.build()), connectionConfig: derived.config })
+  const connection = await test.connect(undefined, undefined, true, {
+    sessionId: test.sessionId,
+    agentId,
+    modelId,
+    reasoningEffort: 'low'
+  })
   const handle = connection['handle'] as ClaudeThreadHandle
   const model = vi.spyOn(handle.claude, 'setModel')
+  const applyFlags = handle.claude.applyFlagSettings.bind(handle.claude)
   const flags = vi.spyOn(handle.claude, 'applyFlagSettings')
-  const baseline = fixtureConnectionConfig()
-  const high = fixtureConnectionConfig()
-  high.live.reasoning = { reasoningEffort: 'high', effortLevel: 'high', routeBranch: 'external-cli' }
-  ports.derive.mockResolvedValueOnce({ ok: true, config: high })
-  expect(await connection.reconcile({ modelId: baseline.live.model.uniqueModelId, reasoningEffort: 'high' })).toBe(
-    'patched'
-  )
-  ports.derive.mockResolvedValueOnce({ ok: true, config: baseline })
-  expect(await connection.reconcile({ modelId: baseline.live.model.uniqueModelId })).toBe('patched')
-  expect(flags.mock.calls).toEqual([[{ effortLevel: 'high' }], [{ effortLevel: null }]])
+  if (branch === 'external-cli') {
+    expect(await connection.reconcile({ modelId, reasoningEffort: 'high' })).toBe('rebuild')
+    expect(flags).not.toHaveBeenCalled()
+  } else {
+    flags.mockImplementationOnce(async (settings) => {
+      test.sessionState.captureSubagentGatewayTurnOptions(test.sessionId, 'before-confirmation')
+      expect(test.sessionState.getSubagentGatewayTurnOptions(test.sessionId, 'before-confirmation')).toEqual({
+        reasoningEffort: 'low',
+        serviceTier: 'standard',
+        fastMode: false
+      })
+      return applyFlags(settings)
+    })
+    const settings = { reasoningEffort: 'high', serviceTier: 'flex', fastMode: true } as const
+    expect(await connection.reconcile({ modelId, ...settings })).toBe('patched')
+    expect(flags.mock.calls).toEqual([[{ env: expect.any(Object) }]])
+    test.sessionState.captureSubagentGatewayTurnOptions(test.sessionId, 'after-confirmation')
+    expect(test.sessionState.getSubagentGatewayTurnOptions(test.sessionId, 'after-confirmation')).toEqual(settings)
+    flags.mockResolvedValueOnce({
+      status: 'unknown',
+      error: { operation: 'applyFlagSettings', code: 'native-error', message: 'Native flag control failed' }
+    })
+    expect(
+      await connection.reconcile({ modelId, reasoningEffort: 'low', serviceTier: 'standard', fastMode: false })
+    ).toBe('rebuild')
+    test.sessionState.captureSubagentGatewayTurnOptions(test.sessionId, 'after-failed-confirmation')
+    expect(test.sessionState.getSubagentGatewayTurnOptions(test.sessionId, 'after-failed-confirmation')).toEqual(
+      settings
+    )
+  }
   expect(model).not.toHaveBeenCalled()
 })
 

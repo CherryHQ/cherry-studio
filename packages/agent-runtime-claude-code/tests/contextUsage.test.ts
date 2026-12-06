@@ -98,6 +98,35 @@ it('updates and clears the declared context window only after a confirmed model 
   }
 })
 
+it('discards an in-flight context read after switching back to the startup model', async () => {
+  let release!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let readingStarted = false
+  const test = await wireFixture({
+    model: 'model-a',
+    async contextUsage() {
+      readingStarted = true
+      await blocked
+      return { ...native, model: 'model-b' }
+    }
+  })
+  try {
+    await expect(test.root.claude.setModel('model-b')).resolves.toMatchObject({ status: 'confirmed' })
+    const reading = test.root.contextUsage()
+    await expect.poll(() => readingStarted).toBe(true)
+    await expect(test.root.claude.setModel('model-a')).resolves.toMatchObject({ status: 'confirmed' })
+    release()
+    await expect(reading).resolves.toMatchObject({ status: 'unknown', error: { code: 'context-changed' } })
+    await test.view.subscription.drain()
+    expect(test.view.snapshot.contextUsage).not.toMatchObject({ value: { model: 'model-b' } })
+  } finally {
+    release()
+    await test.close()
+  }
+})
+
 it('keeps the full gateway window separate from the native compaction threshold and unknown free capacity', () => {
   const usage = normalizeContextUsage(native, 1000000)
   expect(usage).toMatchObject({

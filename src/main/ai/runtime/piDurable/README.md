@@ -38,8 +38,10 @@ running child's binding by thread, including when the root keeps the same model
 key and changes effort. The old desktop stays available until native work in its
 subtree settles. Changes to transport metadata or API keys for the same model
 require a rebuild because provider registration can replace a running child's
-handler. If persistence or reclamation fails after the native commit, the active
-root stays installed and reconcile returns `rebuild`.
+handler. If request persistence or the native reclamation commit fails after the
+native configure commit, the active root stays installed and reconcile returns
+`rebuild`. A retired desktop's `close()` failure logs a warning and retains that
+desktop in `retired` for retry.
 
 ## Telemetry
 

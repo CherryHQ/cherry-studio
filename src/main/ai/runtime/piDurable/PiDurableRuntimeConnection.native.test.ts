@@ -1702,6 +1702,57 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
+  it('uses the refreshed trace after a headless permission change', async () => {
+    const captured: SpanEntity[] = []
+    const provider = new BasicTracerProvider()
+    const tracer = vi.spyOn(trace, 'getTracer').mockImplementation((name) => provider.getTracer(name))
+    const preferences = application.get('PreferenceService')
+    const previous = preferences.get('app.developer_mode.enabled')
+    await preferences.set('app.developer_mode.enabled', true)
+    observabilitySinks.register({
+      id: 'durable-native-trace-refresh',
+      writeSpanEntity: (span) => {
+        captured.push(span)
+      }
+    })
+    const first = {
+      topicId: `agent-session:${input.sessionId}`,
+      sessionId: input.sessionId,
+      turnId: 'headless-turn',
+      traceId: '11111111111111111111111111111111',
+      rootSpanId: '2222222222222222'
+    }
+    const second = {
+      ...first,
+      turnId: 'interactive-turn',
+      traceId: '33333333333333333333333333333333',
+      rootSpanId: '4444444444444444'
+    }
+    input.trace = first
+    input.headless = true
+    input.permissionModeOverride = 'default'
+    setScript([assistantReply('finished')])
+    try {
+      const { connection, events } = await connect()
+      expect(
+        await connection.reconcile({ modelId: input.modelId, headless: false, permissionModeOverride: undefined })
+      ).toBe('patched')
+      connection.refreshTraceContext(second)
+      await connection.send({ message: message('continue interactively') })
+      await done(events)
+      await connection.close()
+      expect(text(events)).toContain('finished')
+      expect(captured.find((span) => span.name === 'pi.durable.submit')).toMatchObject({
+        traceId: second.traceId,
+        parentId: second.rootSpanId
+      })
+    } finally {
+      tracer.mockRestore()
+      await preferences.set('app.developer_mode.enabled', previous)
+      await provider.shutdown()
+    }
+  })
+
   it.each([
     { change: 'model', next: { modelId: 'test::next-model' } },
     { change: 'effort', next: { reasoningEffort: 'high' } },
