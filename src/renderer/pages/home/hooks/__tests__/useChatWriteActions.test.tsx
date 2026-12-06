@@ -617,6 +617,30 @@ describe('useChatWriteActions — regenerate', () => {
     })
   })
 
+  it('retries a legacy reasoning-only success row in place without forking (#25868)', async () => {
+    const legacyAssistant = uiMsg('a1', 'assistant', 'u1', false, 'success')
+    legacyAssistant.metadata.modelId = 'provider::model-a'
+    legacyAssistant.parts = [
+      { type: 'reasoning', text: 'deep thought' },
+      { type: 'step-start' },
+      { type: 'text', text: '   ' }
+    ]
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    const { result, rerender, regenerate } = renderActions([uiMsg('u1', 'user', 'vroot'), legacyAssistant])
+    rerender({ composerModelId: 'provider::model-a' })
+
+    await result.current.actions.regenerate('a1')
+
+    expect(regenerate).not.toHaveBeenCalled()
+    expect(streamOpen).toHaveBeenCalledWith({
+      trigger: 'regenerate-message',
+      topicId: 't1',
+      parentAnchorId: 'u1',
+      retryMessageId: 'a1',
+      mentionedModelIds: ['provider::model-a']
+    })
+  })
+
   it.each(['success', 'pending'])('regenerates a non-text %s reply with the appropriate model', async (status) => {
     if (status === 'success') streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
     const nonTextAssistant = uiMsg('a1', 'assistant', 'u1', false, status)

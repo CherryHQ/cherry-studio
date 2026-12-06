@@ -1768,6 +1768,8 @@
   "error.diagnostics.result": "Resultado do diagnóstico",
   "error.diagnostics.result_summary": "<fixed>Corrigido: {{fixed}}; </fixed><attention>requer atenção: {{attention}}</attention>.",
   "error.durable_storage_failed": "Não foi possível aceder aos dados locais do agente. Verifique o espaço em disco e as permissões da pasta e tente novamente. Consulte o caminho nos detalhes do erro.",
+  "error.empty_response": "O modelo devolveu uma resposta vazia. Volte a gerar a resposta ou tente novamente o pedido.",
+  "error.empty_response_after_reasoning": "O modelo terminou o raciocínio mas não devolveu uma resposta final. Volte a gerar a resposta ou tente novamente o pedido.",
   "error.errors": "erro",
   "error.finishReason": "Motivo de término",
   "error.functionality": "funcionalidade",

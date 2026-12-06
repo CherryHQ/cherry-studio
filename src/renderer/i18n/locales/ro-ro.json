@@ -1770,6 +1770,8 @@
   "error.diagnostics.result": "Rezultatul diagnosticului",
   "error.diagnostics.result_summary": "<fixed>Remediat: {{fixed}}; </fixed><attention>necesită atenție: {{attention}}</attention>.",
   "error.durable_storage_failed": "Nu s-au putut accesa datele locale ale agentului. Verificați spațiul pe disc și permisiunile folderului, apoi încercați din nou. Consultați detaliile erorii pentru cale.",
+  "error.empty_response": "Modelul a returnat un răspuns gol. Regenerează răspunsul sau reîncearcă solicitarea.",
+  "error.empty_response_after_reasoning": "Modelul a terminat raționamentul, dar nu a returnat un răspuns final. Regenerează răspunsul sau reîncearcă solicitarea.",
   "error.errors": "Erori",
   "error.finishReason": "Motiv finalizare",
   "error.functionality": "Funcționalitate",

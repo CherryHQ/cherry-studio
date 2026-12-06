@@ -1768,6 +1768,8 @@
   "error.diagnostics.result": "Kết quả chẩn đoán",
   "error.diagnostics.result_summary": "<fixed>Đã sửa: {{fixed}}; </fixed><attention>cần chú ý: {{attention}}</attention>.",
   "error.durable_storage_failed": "Không thể truy cập dữ liệu tác nhân cục bộ. Hãy kiểm tra dung lượng đĩa và quyền thư mục rồi thử lại. Xem đường dẫn trong chi tiết lỗi.",
+  "error.empty_response": "Mô hình đã trả về một phản hồi trống. Hãy tạo lại câu trả lời hoặc thử lại yêu cầu.",
+  "error.empty_response_after_reasoning": "Mô hình đã hoàn tất suy luận nhưng không trả về câu trả lời cuối cùng. Hãy tạo lại câu trả lời hoặc thử lại yêu cầu.",
   "error.errors": "Lỗi",
   "error.finishReason": "Lý do kết thúc",
   "error.functionality": "Chức năng",

@@ -328,6 +328,11 @@ describe('classifyErrorCategory transport failures', () => {
     expect(classifyErrorCategory({ text: 'net::ERR_SSL_PROTOCOL_ERROR' })).toBe('proxy')
   })
 
+  it('maps local certificate-database changes to proxy (#19314)', () => {
+    expect(classifyErrorCategory({ text: 'net::ERR_CERT_DATABASE_CHANGED' })).toBe('proxy')
+    expect(classifyErrorCategory({ text: 'Cannot connect to API: net::ERR_CERT_DATABASE_CHANGED' })).toBe('proxy')
+  })
+
   it('maps Node OpenSSL certificate failures to proxy', () => {
     expect(classifyErrorCategory({ text: 'SELF_SIGNED_CERT_IN_CHAIN' })).toBe('proxy')
     expect(classifyErrorCategory({ text: 'unable to verify the first certificate' })).toBe('proxy')
