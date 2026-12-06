@@ -4534,6 +4534,43 @@ describe('BinaryManager', () => {
       expect(mockFsp.readdir).not.toHaveBeenCalled()
     })
 
+    it('aborts an in-flight provider target check instead of reporting it as failed (#26505)', async () => {
+      manifestRef.value = [{ name: 'npm', tool: 'npm' }]
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      const nodeInstall = '/mock/mise/installs/node/22.23.5'
+      let started!: () => void
+      const ready = new Promise<void>((resolve) => {
+        started = resolve
+      })
+      mockExecFileAsync.mockImplementation((_file: string, args: string[], options?: { signal?: AbortSignal }) => {
+        if (args[0] === 'ls') {
+          return Promise.resolve({
+            stdout: JSON.stringify({ node: [{ version: '22.23.5', active: true, install_path: nodeInstall }] }),
+            stderr: ''
+          })
+        }
+        if (args[0] === 'which') {
+          return new Promise((_resolve, reject) => {
+            started()
+            options?.signal?.addEventListener('abort', () => reject(options.signal!.reason), { once: true })
+          })
+        }
+        return Promise.resolve({ stdout: '', stderr: '' })
+      })
+      ;(mockFsp.readdir as any).mockImplementation(async () => [
+        { name: 'npm', isFile: () => true, isSymbolicLink: () => false },
+        { name: 'node', isFile: () => true, isSymbolicLink: () => false }
+      ])
+      const controller = new AbortController()
+      const pending = service.getToolInventory(controller.signal)
+      await ready
+      const rejected = expect(pending).rejects.toThrow()
+      controller.abort()
+      await rejected
+    })
+
     it.each([undefined, new AbortController().signal])(
       'reports query failure as unknown regardless of cancellation support (%s)',
       async (signal) => {
