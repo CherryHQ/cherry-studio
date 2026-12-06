@@ -308,8 +308,40 @@ describe('portable provider contracts', () => {
     expect(requests[0].url).toBe('https://search.example/base/config')
   })
 
+  it.each([
+    [403, 'Target URL returned error 403: Forbidden'],
+    [503, 'This is a cached snapshot.\nTarget URL returned error 503: Service Unavailable']
+  ])('rejects target HTTP %i inside a successful Jina Reader response', async (status, warning) => {
+    const url = 'https://example.com/article'
+    const { client } = setup(
+      jina,
+      JSON.stringify({
+        code: 200,
+        data: {
+          title: 'Human verification',
+          content: 'Verify that you are human to continue.',
+          url,
+          warning
+        }
+      })
+    )
+
+    await expect(
+      client.execute({ providerId: 'jina', capability: 'fetchUrls', input: url, config: {} })
+    ).rejects.toMatchObject({ code: 'target_http_error', status })
+  })
+
   it('uses raw Jina Reader URLs without requiring a key or selecting mirrors', async () => {
-    const { client, requests } = setup(jina, JSON.stringify({ data: { title: 'Page', content: 'Readable page' } }))
+    const { client, requests } = setup(
+      jina,
+      JSON.stringify({
+        data: {
+          title: 'Page',
+          content: 'Readable page',
+          warning: 'This page maybe requiring CAPTCHA, please make sure you are authorized to access this page.'
+        }
+      })
+    )
     const url = 'https://example.com/page?a=1&b=2'
     const result = await client.execute({ providerId: 'jina', capability: 'fetchUrls', input: url, config: {} })
     expect(requests[0].url).toBe(`https://r.jina.ai/${url}`)
