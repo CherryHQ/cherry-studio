@@ -242,6 +242,15 @@ The Markdown `withMermaid()` preset uses the same renderer for Streamdown.
 `--chart-*` theme variables and following theme changes. It is a separate entry so that the main
 component entry never loads ECharts; consumers usually load it lazily.
 
+### Generative UI
+
+`@cherrystudio/ui/gen-ui` renders a `render_ui` tool input as Cherry Studio components through
+json-render. `@cherrystudio/gen-ui-protocol` owns the catalog and reads the input leniently, so this
+entry only maps protocol elements to components and holds form values. Callers supply whether
+controls accept input, where a Button's message goes, an optional draft, and translated labels
+such as icon names. The Gen UI section of Storybook documents each catalog component, with controls
+generated from the protocol schema.
+
 ### Icon Generation
 
 Provider and Model logos are full-canvas tiles. Source SVGs own each brand's artwork scale and negative space;

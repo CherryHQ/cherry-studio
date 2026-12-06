@@ -117,6 +117,16 @@
         "types": "./dist/chart.d.cts",
         "default": "./dist/chart.cjs"
       }
+    },
+    "./gen-ui": {
+      "import": {
+        "types": "./dist/gen-ui.d.mts",
+        "default": "./dist/gen-ui.mjs"
+      },
+      "require": {
+        "types": "./dist/gen-ui.d.cts",
+        "default": "./dist/gen-ui.cjs"
+      }
     }
   },
   "scripts": {
@@ -135,6 +145,7 @@
     "type:check": "pnpm --workspace-root exec tsrs --noEmit -p packages/ui/tsconfig.json --composite false"
   },
   "dependencies": {
+    "@cherrystudio/gen-ui-protocol": "workspace:*",
     "@codemirror/commands": "6.10.2",
     "@codemirror/lang-json": "6.0.2",
     "@codemirror/language": "6.12.2",
@@ -146,6 +157,8 @@
     "@dnd-kit/dom": "0.5.1",
     "@dnd-kit/helpers": "0.5.1",
     "@dnd-kit/react": "0.5.1",
+    "@json-render/core": "0.23.2",
+    "@json-render/react": "0.23.2",
     "@lezer/common": "1.5.1",
     "@lezer/highlight": "1.2.3",
     "@mermanjs/web-render": "0.11.0",
@@ -200,7 +213,8 @@
     "tailwind-merge": "^3.4.0",
     "unified": "^11.0.5",
     "unist-util-visit": "5.0.0",
-    "vaul": "^1.1.2"
+    "vaul": "^1.1.2",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@neplex/vectorizer": "^0.0.5",
