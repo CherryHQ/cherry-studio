@@ -652,7 +652,13 @@
 
 /* Same as Tailwind's outline-hidden: forced colors mode paints the transparent outline. */
 @media (forced-colors: active) {
-  .markdown :is(a, .link):focus-visible:not(sup[data-citation] *, [data-footnote-ref], [data-footnote-backref]) {
+  .markdown
+    :is(a, .link):focus-visible:not(
+      :has(> sup[data-citation]),
+      sup[data-citation] *,
+      [data-footnote-ref],
+      [data-footnote-backref]
+    ) {
     outline: 2px solid transparent;
     outline-offset: 2px;
   }
@@ -662,6 +668,15 @@
 .markdown a:focus-visible img:not(.markdown-link-favicon img) {
   outline-style: solid;
   outline-width: 3px;
+}
+
+/* A web citation's link box is taller than its raised badge, so the badge draws the halo, edged in the ring color
+   against its blue fill. It rises above the next badge, which sits closer than the halo is wide. */
+.markdown a:focus-visible > sup[data-citation] {
+  z-index: 1;
+  outline-style: solid;
+  outline-width: 3px;
+  box-shadow: inset 0 0 0 1px var(--ring);
 }
 
 /* Streamdown renders bold as `<span data-streamdown="strong">` (not a `<strong>`
