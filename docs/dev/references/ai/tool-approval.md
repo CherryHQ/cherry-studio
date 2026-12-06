@@ -71,6 +71,14 @@ through ordinary tool approval. Unconfigured entries ask each time; Full Access 
 prompts, and explicit disablement remains effective. Reading a skill adds no session
 activation or additional approval rules for later tools; see [MCP Skills Client](./mcp-skills-client.md).
 
+For open Claude Code Agents, each enabled, user-installed skill contributes its installed
+folder to the SDK and to Cherry's workspace-boundary check for file tools. The runtime
+points the model to that folder for file operations and script commands. A linked mirror
+resolves to the installed folder for Cherry's check; a detached discovery copy stays outside
+these working roots because reconciliation replaces it. Enabled built-in skills remain
+discoverable without adding working roots. Sealed Agents add no managed skill directories.
+The normal permission mode and hard tool denials still apply.
+
 The composer identifies the requesting Agent or subagent. Child requests carry the
 spawning tool-call ID in provider metadata; the card uses that identity to show the
 matching task name and background status, with a link to the task in Agent sessions.

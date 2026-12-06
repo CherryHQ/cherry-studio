@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   getLastRuntimeResumeToken: vi.fn(),
   resolveEffectiveEndpoint: vi.fn(),
   buildSessionSettings: vi.fn(),
-  buildSkillWhitelist: vi.fn(),
+  buildClaudeSkillScope: vi.fn(),
   findChannelBySessionId: vi.fn(),
   findMcpServerByIdOrName: vi.fn(),
   getMcpInstructions: vi.fn(),
@@ -111,7 +111,7 @@ vi.mock('../../../provider/endpoint', () => ({
 
 vi.mock('../settingsBuilder', () => ({
   buildClaudeCodeSessionSettings: mocks.buildSessionSettings,
-  buildSkillWhitelist: mocks.buildSkillWhitelist,
+  buildClaudeSkillScope: mocks.buildClaudeSkillScope,
   getClaudeCodeLoginShellEnvironment: mocks.getClaudeCodeLoginShellEnvironment
 }))
 
@@ -163,7 +163,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       apiKeySelection: { attribution: 'explicit', id: 'key-a', masked: 'api-****-key' }
     })
     mocks.getApiKeys.mockReturnValue([{ key: 'api-key', isEnabled: true }])
-    mocks.buildSkillWhitelist.mockResolvedValue([])
+    mocks.buildClaudeSkillScope.mockResolvedValue({ skills: [], skillRoots: [] })
     mocks.findChannelBySessionId.mockReturnValue(null)
     mocks.findMcpServerByIdOrName.mockReturnValue(undefined)
     mocks.preferenceGet.mockReturnValue(undefined)
@@ -1681,7 +1681,7 @@ describe('deriveConnectionConfig', () => {
     }))
     mocks.resolveEffectiveEndpoint.mockImplementation(resolveTestEffectiveEndpoint)
     mocks.getApiKeys.mockReturnValue([{ key: 'api-key', isEnabled: true }])
-    mocks.buildSkillWhitelist.mockResolvedValue([])
+    mocks.buildClaudeSkillScope.mockResolvedValue({ skills: [], skillRoots: [] })
     mocks.findChannelBySessionId.mockReturnValue(null)
     mocks.findMcpServerByIdOrName.mockReturnValue(undefined)
     mocks.preferenceGet.mockReturnValue(undefined)
@@ -2120,10 +2120,13 @@ describe('deriveConnectionConfig', () => {
     expect(workspaceChanged.rebuildSignature).not.toBe(base.rebuildSignature)
     mocks.getSessionById.mockReturnValue(sessionWithWorkspace)
 
-    mocks.buildSkillWhitelist.mockResolvedValue(['new-skill'])
+    mocks.buildClaudeSkillScope.mockResolvedValue({ skills: ['new-skill'], skillRoots: [] })
     const skillsChanged = await deriveSignature()
     expect(skillsChanged.rebuildSignature).not.toBe(base.rebuildSignature)
-    mocks.buildSkillWhitelist.mockResolvedValue([])
+    mocks.buildClaudeSkillScope.mockResolvedValue({ skills: ['new-skill'], skillRoots: ['/skills/new-skill'] })
+    const skillRootsChanged = await deriveSignature()
+    expect(skillRootsChanged.rebuildSignature).not.toBe(skillsChanged.rebuildSignature)
+    mocks.buildClaudeSkillScope.mockResolvedValue({ skills: [], skillRoots: [] })
 
     mocks.getAgent.mockReturnValue({
       id: 'agent-1',

@@ -36,6 +36,8 @@ export interface ToolGuardContext {
   readonly pluginDirectories: ReadonlyMap<string, string>
   readonly cwd: string
   readonly agentDataPath: string
+  /** Canonical roots for the enabled managed Skills in this connection. */
+  readonly skillRoots?: readonly string[]
   readonly signal?: AbortSignal
   /** Whether the connection model accepts native image input. Undefined preserves legacy behavior. */
   readonly supportsImages?: boolean
