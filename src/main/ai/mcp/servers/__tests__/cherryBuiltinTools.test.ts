@@ -2,6 +2,7 @@ import type { Client } from '@modelcontextprotocol/client'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as WebSearchModule from '@main/services/webSearch'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
 
 const { getImageGenerationSupport, getModelByKey, loggerWarn } = vi.hoisted(() => ({
@@ -39,10 +40,17 @@ vi.mock('@logger', () => ({
   }
 }))
 
+vi.mock('@main/services/webSearch', async (importOriginal) => {
+  const actual = await importOriginal<typeof WebSearchModule>()
+  return {
+    ...actual,
+    webSearchService: { searchKeywords, fetchUrls }
+  }
+})
+
 vi.mock('@application', () => ({
   application: {
     get: (name: string) => {
-      if (name === 'WebSearchService') return { searchKeywords, fetchUrls }
       if (name === 'KnowledgeService') {
         return {
           search: kbSearch,
