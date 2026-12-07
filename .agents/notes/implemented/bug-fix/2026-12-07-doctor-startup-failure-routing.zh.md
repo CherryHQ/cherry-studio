@@ -18,7 +18,7 @@ Doctor 原先只有两个入口：bootstrap 之后的兜底 `startApp().catch`�
 
 - 把模块作用域的 preboot 代码块整体移入 `startApp()` 顶部、`runDataReset()` 之前，顺序不变。异步函数体在第一个 `await` 之前同步执行，所以单实例获取、路径注册表冻结和特权 scheme 注册的时序保持不变，而同步异常会改为让 `startApp()` reject 并进入 `showStartupFailureDialog`。
 - 渲染进程连续崩溃时显示带 Doctor 的对话框，等它结束后再退出；应用已在退出流程中时直接退出，不弹框。
-- 恢复日志为 `failed` / `expired` 且 Doctor 可用时提供“继续”和“运行 Doctor”；选择 Doctor 会先清理终态恢复产物，再以日志状态作为 reason 启动并退出。Doctor 不可用时保持原有错误框。
+- 恢复日志为 `failed` / `expired` 且 Doctor 可用时提供“继续”和“启动修复工具”；选择 Doctor 会先清理终态恢复产物，再以日志状态作为 reason 启动并退出。Doctor 不可用时保持原有错误框。
 - 可用性判断改为检查可执行文件（普通文件 + POSIX 可执行位），`launchDoctor` 只在 `spawn` 事件后 resolve，对话框拿到的就是真实结果。
 - 把启动异常信息、服务错误和渲染进程崩溃原因通过 `--reason` 传给 Doctor。
 
@@ -36,5 +36,5 @@ preboot 失败现在会显示启动对话框，reason 行会指出失败步骤�
 
 ## Verification
 
-- Regression — 对 `doctorLauncher.test.ts`、`MainWindowService.test.ts`、`backupRestoreGate.test.ts` 运行 `vitest run --project main`：可用性检查忽略不可执行 fixture；`launchDoctor` 在 spawn 后 resolve true、spawn 失败时 resolve false；两个对话框都会转发 `--reason`；连续崩溃会弹出对话框并仍然退出；退出流程中跳过弹框；恢复失败同时提供“继续”和“运行 Doctor”。
-- Regression — 隔离数据手动启动：正常启动与退出；注入 preboot 异常后启动对话框带 reason 出现；连续两次强制渲染进程崩溃后出现崩溃对话框；预置 failed 日志后出现含两个按钮的恢复对话框，选择“运行 Doctor”会以 `--reason Restore failed: failed` 启动二进制、清理日志并退出应用。
+- Regression — 对 `doctorLauncher.test.ts`、`MainWindowService.test.ts`、`backupRestoreGate.test.ts` 运行 `vitest run --project main`：可用性检查忽略不可执行 fixture；`launchDoctor` 在 spawn 后 resolve true、spawn 失败时 resolve false；两个对话框都会转发 `--reason`；连续崩溃会弹出对话框并仍然退出；退出流程中跳过弹框；恢复失败同时提供“继续”和“启动修复工具”。
+- Regression — 隔离数据手动启动：正常启动与退出；注入 preboot 异常后启动对话框带 reason 出现；连续两次强制渲染进程崩溃后出现崩溃对话框；预置 failed 日志后出现含两个按钮的恢复对话框，选择“启动修复工具”会以 `--reason Restore failed: failed` 启动二进制、清理日志并退出应用。
