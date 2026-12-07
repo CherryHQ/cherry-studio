@@ -1,7 +1,7 @@
 import { loggerService } from '@logger'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
-import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
+import { getEffectiveAgentLanguage, getToolPurposeLanguage } from '@main/ai/utils/agentLanguage'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import { CONFIG_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -55,6 +55,8 @@ export interface BuildAgentPromptOptions {
   customBaseContext?: string
   /** Materialized effective language; when omitted the preference is read live. */
   effectiveLanguage?: string | null
+  /** Language for tool-call `description` arguments; when omitted the UI language is read live. */
+  toolPurposeLanguage?: string
   nativeBaseEnabled?: boolean
   /** Effective turn model display name for `{{model_name}}`; defaults to `agent.modelName`. */
   modelName?: string | null
@@ -76,6 +78,7 @@ export async function buildAgentPrompt({
   includeKnowledgeCitations = false,
   customBaseContext,
   effectiveLanguage,
+  toolPurposeLanguage = getToolPurposeLanguage(),
   nativeBaseEnabled = true,
   modelName,
   instructionsSlot,
@@ -140,7 +143,8 @@ export async function buildAgentPrompt({
       ['memories', 'guidance', parts.memories],
       ['cwd', 'live', base.kind === 'custom' ? customBaseContext : undefined],
       ['citations', 'guidance', referenceTool && buildCitationInstructions(referenceTool, includeKnowledgeCitations)],
-      ['language', 'setting', getLanguageInstruction(agent, effectiveLanguage)]
+      ['language', 'setting', getLanguageInstruction(agent, effectiveLanguage)],
+      ['tool_purpose_language', 'setting', buildToolPurposeLanguageInstruction(toolPurposeLanguage)]
     ] satisfies [string, AgentPromptBlockKind, string | undefined][]
   ).flatMap(([key, kind, text]) => (text ? [{ key, kind, text }] : []))
   const append = blocks
@@ -168,4 +172,11 @@ function getLanguageInstruction(agent: Pick<AgentEntity, 'configuration'>, effec
   const language = effectiveLanguage !== undefined ? effectiveLanguage : getEffectiveAgentLanguage(agent)
   if (!language) return ''
   return `By default, respond in ${language}. If the Agent System Prompt, Workspace Instructions, or Agent Persona (SOUL.md) specifies a different language, follow that instruction instead.`
+}
+
+/** The approval prompt shows a call's `description` argument as its purpose, so it follows the UI language. */
+function buildToolPurposeLanguageInstruction(language: string): string {
+  return `## Tool Call Descriptions
+
+When a tool call takes a \`description\` argument (a short summary of what the call does, shown to the user when it asks for permission), write that summary in ${language}, even when you respond in another language. Keep commands, paths, code, and all other arguments as they are.`
 }

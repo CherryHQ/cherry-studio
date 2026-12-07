@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -188,5 +189,64 @@ describe('Agent prompt onboarding', () => {
     expect(reporting?.text).toContain('<cherry-tools/report_artifacts>')
     expect(reporting?.text).toContain('Run the reporting tool from codemode.')
     expect(blocks.some(({ key }) => key === 'config_tools')).toBe(false)
+  })
+
+  describe('tool call descriptions follow the UI language', () => {
+    const agent = {
+      name: 'Reviewer',
+      instructions: 'Review changes.',
+      configuration: { bootstrap_completed: true },
+      modelName: null
+    }
+    const toolPurposeBlock = async (options: { effectiveLanguage?: string | null } = {}) => {
+      const { blocks } = await buildAgentPrompt({ workspacePath, agentDataPath: workspacePath, agent, ...options })
+      return blocks.find(({ key }) => key === 'tool_purpose_language')
+    }
+
+    afterEach(() => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', null)
+    })
+
+    it('asks for `description` arguments in the current UI language', async () => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+
+      const block = await toolPurposeBlock()
+
+      expect(block?.kind).toBe('setting')
+      expect(block?.text).toContain('`description` argument')
+      expect(block?.text).toContain('write that summary in Chinese (Simplified)')
+    })
+
+    it('uses the new UI language for prompts built after a language switch', async () => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+      expect((await toolPurposeBlock())?.text).toContain('in Chinese (Simplified)')
+
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'ja-JP')
+      const block = await toolPurposeBlock()
+      expect(block?.text).toContain('in Japanese')
+      expect(block?.text).not.toContain('Chinese')
+    })
+
+    it('follows the system locale when no UI language is chosen', async () => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', null)
+
+      expect((await toolPurposeBlock())?.text).toContain('write that summary in English')
+    })
+
+    it('keeps the reply language separate from the tool description language', async () => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-TW')
+
+      const { blocks } = await buildAgentPrompt({
+        workspacePath,
+        agentDataPath: workspacePath,
+        agent,
+        effectiveLanguage: 'English'
+      })
+
+      expect(blocks.find(({ key }) => key === 'language')?.text).toContain('respond in English')
+      expect(blocks.find(({ key }) => key === 'tool_purpose_language')?.text).toContain(
+        'write that summary in Chinese (Traditional)'
+      )
+    })
   })
 })
