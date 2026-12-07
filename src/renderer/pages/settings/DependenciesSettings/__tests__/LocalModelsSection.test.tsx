@@ -640,6 +640,69 @@ describe('LocalModelsSection', () => {
     ).toBeDisabled()
   })
 
+  it('groups chat models by the vendor they are tuned for, marks this machine and explains an empty vendor', async () => {
+    const user = userEvent.setup()
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? {
+            host: { ...HOST, gpuVendor: 'amd' },
+            models: [
+              { id: 'qwen3.5-4b-q4_k_m', capability: 'llm', memory: { fit: 'recommended' } },
+              { id: 'qwen3.5-4b-q4_0', capability: 'llm', tunedFor: 'amd', memory: { fit: 'recommended' } }
+            ]
+          }
+        : undefined
+    )
+    render(<LocalModelsSection />)
+    const quants = () => screen.queryAllByRole('listitem').map((card) => within(card).queryByText(/^Q4_/)?.textContent)
+
+    await screen.findAllByRole('listitem')
+    expect(quants()).toEqual(['Q4_K_M'])
+
+    const openFilter = () => user.click(screen.getByRole('button', { name: /vendor\.|AMD|NVIDIA/ }))
+    await openFilter()
+    const amd = screen.getByRole('menuitemradio', { name: /AMD/ })
+    expect(within(amd).getByText('settings.dependencies.localModels.vendor.thisMachine')).toBeInTheDocument()
+    expect(screen.getByRole('menuitemradio', { name: /NVIDIA/ })).not.toHaveTextContent('thisMachine')
+    await user.click(amd)
+    expect(quants()).toEqual(['Q4_0'])
+    // A model tuned for another vendor still offers its download here.
+    expect(within(screen.getByRole('listitem')).getByRole('button', { name: /download/ })).toBeEnabled()
+
+    await openFilter()
+    await user.click(screen.getByRole('menuitemradio', { name: /NVIDIA/ }))
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+    expect(screen.getByText(/settings\.dependencies\.localModels\.vendor\.empty/)).toBeInTheDocument()
+
+    await user.type(screen.getByRole('searchbox', { name: 'models.search.placeholder' }), 'qwen')
+    expect(quants().sort()).toEqual(['Q4_0', 'Q4_K_M'])
+
+    await user.clear(screen.getByRole('searchbox', { name: 'models.search.placeholder' }))
+    await user.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.vendor.showRecommended' }))
+    expect(quants()).toEqual(['Q4_K_M'])
+  })
+
+  it('lists a detected NPU as not enabled and leaves the row out when none was found', async () => {
+    const user = userEvent.setup()
+    const listWith = (host: typeof HOST & { npu?: string }) =>
+      mockRequest.mockImplementation(async (route) =>
+        route === 'local_model.list' ? { host, models: LISTED_MODELS.models } : undefined
+      )
+
+    listWith({ ...HOST, npu: 'NPU Compute Accelerator Device' })
+    const { unmount } = render(<LocalModelsSection />)
+    await openMachinePopover(user)
+    expect(await screen.findByText('NPU Compute Accelerator Device')).toBeInTheDocument()
+    expect(screen.getByText('settings.dependencies.localModels.machine.npuNotEnabled')).toBeInTheDocument()
+    unmount()
+
+    listWith(HOST)
+    render(<LocalModelsSection />)
+    await openMachinePopover(user)
+    await screen.findByText('settings.dependencies.localModels.machine.memory')
+    expect(screen.queryByText('settings.dependencies.localModels.machine.npu')).not.toBeInTheDocument()
+  })
+
   it('narrows to downloaded models, which is where a full disk sends the user to free space', async () => {
     const user = userEvent.setup()
     publishLocalModelStatus(EMBEDDING, { status: 'ready', percent: 100 })
@@ -660,7 +723,9 @@ describe('LocalModelsSection', () => {
       within(screen.getByRole('listitem')).getByText('settings.dependencies.localModels.embedding.name')
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'settings.dependencies.localModels.filter.downloaded' })
+      screen.getByRole('button', {
+        name: 'settings.dependencies.localModels.vendor.recommended · settings.dependencies.localModels.filter.downloaded'
+      })
     ).toBeInTheDocument()
   })
 

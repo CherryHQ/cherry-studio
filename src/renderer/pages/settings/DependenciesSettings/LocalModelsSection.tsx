@@ -68,10 +68,12 @@ import { getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
+  LOCAL_MODEL_HARDWARE_VENDORS,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalChatModelFit,
   type LocalModelBundleId,
-  type LocalModelCapability
+  type LocalModelCapability,
+  type LocalModelHardwareVendor
 } from '@shared/data/presets/localModel'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
@@ -162,6 +164,9 @@ const ENGINE_STATUS_KEYS = {
 
 const BACKEND_LABELS = { metal: 'Metal', cuda: 'CUDA', vulkan: 'Vulkan', cpu: 'CPU' } as const
 
+/** Brand names stay untranslated. */
+const VENDOR_LABELS = { amd: 'AMD', nvidia: 'NVIDIA', intel: 'Intel', apple: 'Apple' } as const
+
 /** Display metadata belongs to the installed model, not its capability. */
 const MODEL_CARDS = {
   'qwen3-asr-1.7b-8bit': {
@@ -250,6 +255,30 @@ const MODEL_CARDS = {
     quant: 'Q4_K_M',
     summaryKey: 'settings.dependencies.localModels.summary.qwen3.5-9b-q4_k_m',
     sources: ['unsloth/Qwen3.5-9B-GGUF']
+  },
+  'qwen3.5-4b-q4_0': {
+    icon: <MessageSquareText className="size-5" />,
+    name: 'Qwen3.5 4B',
+    vendor: 'Qwen',
+    quant: 'Q4_0',
+    summaryKey: 'settings.dependencies.localModels.summary.qwen3.5-4b-q4_0',
+    sources: ['unsloth/Qwen3.5-4B-GGUF']
+  },
+  'qwen3.5-9b-q4_0': {
+    icon: <MessageSquareText className="size-5" />,
+    name: 'Qwen3.5 9B',
+    vendor: 'Qwen',
+    quant: 'Q4_0',
+    summaryKey: 'settings.dependencies.localModels.summary.qwen3.5-9b-q4_0',
+    sources: ['unsloth/Qwen3.5-9B-GGUF']
+  },
+  'qwen3.6-35b-a3b-iq4_xs': {
+    icon: <MessageSquareText className="size-5" />,
+    name: 'Qwen3.6 35B A3B',
+    vendor: 'Qwen',
+    quant: 'IQ4_XS',
+    summaryKey: 'settings.dependencies.localModels.summary.qwen3.6-35b-a3b-iq4_xs',
+    sources: ['unsloth/Qwen3.6-35B-A3B-GGUF']
   }
 } as const satisfies Record<
   LocalModelBundleId,
@@ -271,6 +300,8 @@ type ListedModel = ListedModels['models'][number]
 type Host = ListedModels['host']
 type CategoryTab = 'all' | Category
 type StatusFilter = 'all' | 'downloaded' | 'notDownloaded'
+/** Chat models tuned for no vendor are the recommended set. */
+type VendorFilter = 'recommended' | LocalModelHardwareVendor
 
 /**
  * Settings-specific notice state layered over the shared local-model lifecycle.
@@ -649,6 +680,16 @@ const MachineButton: FC<{ host: Host; accelerationSupported: boolean }> = ({ hos
               available: formatFileSize(host.availableBytes)
             })
           )}
+          {host.npu &&
+            row(
+              'settings.dependencies.localModels.machine.npu',
+              <>
+                {host.npu}
+                <span className="block text-foreground-tertiary">
+                  {t('settings.dependencies.localModels.machine.npuNotEnabled')}
+                </span>
+              </>
+            )}
           {host.diskFreeBytes !== undefined &&
             row('settings.dependencies.localModels.machine.disk', formatFileSize(host.diskFreeBytes))}
         </dl>
@@ -735,6 +776,7 @@ const LocalModelsSection: FC = () => {
   const [host, setHost] = useState<Host>()
   const [tab, setTab] = useState<CategoryTab>('all')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [vendor, setVendor] = useState<VendorFilter>('recommended')
   const [query, setQuery] = useState('')
   const [showIncompatible, setShowIncompatible] = useState(false)
   const snapshots = useSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)
@@ -776,13 +818,26 @@ const LocalModelsSection: FC = () => {
     available.some((model) => categoryOf(model.capability) === category)
   )
   const activeTab = tab === 'all' || categories.includes(tab) ? tab : 'all'
-  const inTab = available.filter((model) => activeTab === 'all' || categoryOf(model.capability) === activeTab)
+  const normalizedQuery = query.trim().toLowerCase()
+  // The vendor groups only chat models, and a search looks across every vendor.
+  const scoped = normalizedQuery
+    ? available
+    : available.filter(
+        (model) =>
+          model.capability !== 'llm' || (vendor === 'recommended' ? !model.tunedFor : model.tunedFor === vendor)
+      )
+  const inTab = scoped.filter((model) => activeTab === 'all' || categoryOf(model.capability) === activeTab)
+  const emptyVendor =
+    vendor !== 'recommended' &&
+    (activeTab === 'all' || activeTab === 'llm') &&
+    !scoped.some((model) => model.capability === 'llm')
+      ? vendor
+      : undefined
   const isDownloaded = (model: ListedModel) => statusOf(model.id) === 'ready'
   const incompatible = (model: ListedModel) =>
     model.capability === 'llm' &&
     !isDownloaded(model) &&
     (statusOf(model.id) === 'unsupported' || model.memory?.fit === 'not_recommended')
-  const normalizedQuery = query.trim().toLowerCase()
   const matchesQuery = (model: ListedModel) => {
     if (!normalizedQuery) return true
     const card = MODEL_CARDS[model.id]
@@ -815,6 +870,23 @@ const LocalModelsSection: FC = () => {
       count: inTab.filter((model) => !isDownloaded(model)).length
     }
   ] as const
+
+  const statusLabel = statusOptions.find((option) => option.value === statusFilter)?.label
+  const vendorLabel = (option: VendorFilter) =>
+    option === 'recommended' ? t('settings.dependencies.localModels.vendor.recommended') : VENDOR_LABELS[option]
+
+  const vendorEmptyNote = emptyVendor && (
+    <div className="rounded-xl border border-border border-dashed px-4 py-5 text-center text-muted-foreground text-xs leading-5">
+      {t('settings.dependencies.localModels.vendor.empty', { vendor: VENDOR_LABELS[emptyVendor] })}{' '}
+      <Button
+        variant="link"
+        size="sm"
+        className="h-auto p-0 text-link text-xs"
+        onClick={() => setVendor('recommended')}>
+        {t('settings.dependencies.localModels.vendor.showRecommended')}
+      </Button>
+    </div>
+  )
 
   const renderCards = (list: ListedModel[]) =>
     list.map((model) => (
@@ -909,7 +981,7 @@ const LocalModelsSection: FC = () => {
                   label: (
                     <>
                       {t('common.all')}
-                      <span className="ml-1 text-foreground-tertiary tabular-nums">{available.length}</span>
+                      <span className="ml-1 text-foreground-tertiary tabular-nums">{scoped.length}</span>
                     </>
                   )
                 },
@@ -919,7 +991,7 @@ const LocalModelsSection: FC = () => {
                     <>
                       {t(CATEGORY_LABEL_KEYS[category])}
                       <span className="ml-1 text-foreground-tertiary tabular-nums">
-                        {available.filter((model) => categoryOf(model.capability) === category).length}
+                        {scoped.filter((model) => categoryOf(model.capability) === category).length}
                       </span>
                     </>
                   )
@@ -930,11 +1002,30 @@ const LocalModelsSection: FC = () => {
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="sm" className="gap-1.5 font-normal">
-                  {statusOptions.find((option) => option.value === statusFilter)?.label}
+                  {[vendorLabel(vendor), statusFilter !== 'all' && statusLabel].filter(Boolean).join(' · ')}
                   <ChevronDown className="size-3.5 text-muted-foreground" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-44">
+              <DropdownMenuContent align="end" className="min-w-48">
+                <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
+                  {t('settings.dependencies.localModels.filter.hardware')}
+                </DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={vendor} onValueChange={(value) => setVendor(value as VendorFilter)}>
+                  {(['recommended', ...LOCAL_MODEL_HARDWARE_VENDORS] as const).map((option) => (
+                    <DropdownMenuRadioItem key={option} value={option}>
+                      <span className="flex-1">{vendorLabel(option)}</span>
+                      {option === host?.gpuVendor && (
+                        <span className="text-info-subtle-foreground text-xs">
+                          {t('settings.dependencies.localModels.vendor.thisMachine')}
+                        </span>
+                      )}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
+                  {t('settings.dependencies.localModels.filter.downloadState')}
+                </DropdownMenuLabel>
                 <DropdownMenuRadioGroup
                   value={statusFilter}
                   onValueChange={(value) => setStatusFilter(value as StatusFilter)}>
@@ -945,10 +1036,16 @@ const LocalModelsSection: FC = () => {
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>
-                {statusFilter !== 'all' && (
+                {(statusFilter !== 'all' || vendor !== 'recommended') && (
                   <>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => setStatusFilter('all')}>{t('common.all')}</DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setStatusFilter('all')
+                        setVendor('recommended')
+                      }}>
+                      {t('settings.dependencies.localModels.filter.reset')}
+                    </DropdownMenuItem>
                   </>
                 )}
               </DropdownMenuContent>
@@ -966,7 +1063,7 @@ const LocalModelsSection: FC = () => {
               />
             </InputGroup>
           </div>
-          {visible.length === 0 && hiddenCount === 0 ? (
+          {visible.length === 0 && hiddenCount === 0 && !vendorEmptyNote ? (
             <p className="py-12 text-center text-muted-foreground text-sm">
               {t('settings.dependencies.localModels.noMatches')}
             </p>
@@ -974,7 +1071,7 @@ const LocalModelsSection: FC = () => {
             <div className="space-y-5">
               {sections.map(
                 (section) =>
-                  (section.models.length > 0 || (section.key === 'llm' && revealRow)) && (
+                  (section.models.length > 0 || (section.key === 'llm' && (revealRow || vendorEmptyNote))) && (
                     <section key={section.key} className="min-w-0">
                       {section.title && (
                         <h3 className="mb-2 font-semibold text-foreground text-xs leading-5">{section.title}</h3>
@@ -984,6 +1081,7 @@ const LocalModelsSection: FC = () => {
                           {renderCards(section.models)}
                         </div>
                       )}
+                      {section.key === 'llm' && vendorEmptyNote}
                       {section.key === 'llm' && revealRow}
                     </section>
                   )
