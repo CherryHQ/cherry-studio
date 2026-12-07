@@ -110,9 +110,16 @@ export async function openLocalAgentTerminal(config: InputFor<'ai.local_agents.o
   } else if (config.login?.kind === 'default' && preset.providerLogin) {
     throw new Error('Pi login requires a provider')
   }
-  const launch = await resolveLocalAgentCli(config, undefined, !config.login)
+  const [policy, launch] = await Promise.all([
+    resolveLocalRuntimeCliPolicy(config),
+    resolveLocalAgentCli(config, undefined, !config.login)
+  ])
   const binding = launch.modelBinding
-  const envKeys = new Set(['PATH', ...Object.keys(mergeEnvironment(preset.env, config.env, binding?.env))])
+  const envKeys = new Set([
+    'PATH',
+    ...Object.keys(mergeEnvironment(preset.env, config.env, binding?.env)),
+    ...(policy?.hostBinary?.envKey ? [policy.hostBinary.envKey] : [])
+  ])
   const env = Object.fromEntries(
     Object.entries(launch.env).filter(
       ([key]) => envKeys.has(key) || key.toUpperCase() === 'PATH' || key.startsWith('MISE_')

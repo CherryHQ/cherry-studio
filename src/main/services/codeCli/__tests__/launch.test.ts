@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import fs, { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -803,62 +803,78 @@ agent_servers:
 
   it('requires ZCode host (zcode CLI, desktop bundle, or ZCODE_BIN) when launching zcode-acp', async () => {
     installSystemCommands('zcode-acp')
-    await expect(resolveLocalAgentLaunch({ ...config, presetId: 'zcode' })).rejects.toMatchObject({
-      code: 'LOCAL_AGENT_HOST_REQUIRED'
+    const realStat = fs.stat.bind(fs)
+    const hiddenHostPaths = new Set([
+      '/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs',
+      '/opt/ZCode/resources/glm/zcode.cjs',
+      '/usr/share/zcode/resources/glm/zcode.cjs'
+    ])
+    const statSpy = vi.spyOn(fs, 'stat').mockImplementation(async (targetPath, ...rest) => {
+      if (typeof targetPath === 'string' && hiddenHostPaths.has(targetPath)) {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      }
+      return realStat(targetPath, ...rest)
     })
+    try {
+      await expect(resolveLocalAgentLaunch({ ...config, presetId: 'zcode' })).rejects.toMatchObject({
+        code: 'LOCAL_AGENT_HOST_REQUIRED'
+      })
 
-    // ZCODE_BIN pointing to a real file unblocks launch even without PATH zcode
-    const customBin = path.join(directory, 'custom-zcode.cjs')
-    await writeFile(customBin, '#!/usr/bin/env node\n')
-    const viaEnv = await resolveLocalAgentLaunch({
-      ...config,
-      presetId: 'zcode',
-      env: { ZCODE_BIN: customBin }
-    })
-    expect(viaEnv.env.ZCODE_BIN).toBe(customBin)
-
-    // Non-existent ZCODE_BIN still fails instead of letting zcode-acp crash later
-    await expect(
-      resolveLocalAgentLaunch({
+      // ZCODE_BIN pointing to a real file unblocks launch even without PATH zcode
+      const customBin = path.join(directory, 'custom-zcode.cjs')
+      await writeFile(customBin, '#!/usr/bin/env node\n')
+      const viaEnv = await resolveLocalAgentLaunch({
         ...config,
         presetId: 'zcode',
-        env: { ZCODE_BIN: path.join(directory, 'missing-zcode.cjs') }
+        env: { ZCODE_BIN: customBin }
       })
-    ).rejects.toMatchObject({
-      code: 'LOCAL_AGENT_HOST_REQUIRED'
-    })
+      expect(viaEnv.env.ZCODE_BIN).toBe(customBin)
 
-    if (process.platform !== 'win32') {
-      // POSIX bundled desktop zcode.cjs under ~/Applications/ZCode.app
-      inventory.isWin = false
-      const macBundle = path.join(
-        directory,
-        'sys.home',
-        'Applications',
-        'ZCode.app',
-        'Contents',
-        'Resources',
-        'glm',
-        'zcode.cjs'
-      )
-      await mkdir(path.dirname(macBundle), { recursive: true })
-      await writeFile(macBundle, '// zcode\n')
-      const viaMacBundle = await resolveLocalAgentLaunch({ ...config, presetId: 'zcode' })
-      expect(viaMacBundle.executable).toBe('/user/bin/zcode-acp')
-      expect(viaMacBundle.env.ZCODE_BIN).toBe(macBundle)
+      // Non-existent ZCODE_BIN still fails instead of letting zcode-acp crash later
+      await expect(
+        resolveLocalAgentLaunch({
+          ...config,
+          presetId: 'zcode',
+          env: { ZCODE_BIN: path.join(directory, 'missing-zcode.cjs') }
+        })
+      ).rejects.toMatchObject({
+        code: 'LOCAL_AGENT_HOST_REQUIRED'
+      })
+
+      if (process.platform !== 'win32') {
+        // POSIX bundled desktop zcode.cjs under ~/Applications/ZCode.app
+        inventory.isWin = false
+        const macBundle = path.join(
+          directory,
+          'sys.home',
+          'Applications',
+          'ZCode.app',
+          'Contents',
+          'Resources',
+          'glm',
+          'zcode.cjs'
+        )
+        await mkdir(path.dirname(macBundle), { recursive: true })
+        await writeFile(macBundle, '// zcode\n')
+        const viaMacBundle = await resolveLocalAgentLaunch({ ...config, presetId: 'zcode' })
+        expect(viaMacBundle.executable).toBe('/user/bin/zcode-acp')
+        expect(viaMacBundle.env.ZCODE_BIN).toBe(macBundle)
+      }
+
+      // Windows bundled desktop zcode.cjs under LOCALAPPDATA/Programs/ZCode
+      inventory.isWin = true
+      const winBundle = path.join(directory, 'localappdata', 'Programs', 'ZCode', 'resources', 'glm', 'zcode.cjs')
+      await mkdir(path.dirname(winBundle), { recursive: true })
+      await writeFile(winBundle, '// zcode\n')
+      const viaWinBundle = await resolveLocalAgentLaunch({
+        ...config,
+        presetId: 'zcode',
+        env: { LOCALAPPDATA: path.join(directory, 'localappdata') }
+      })
+      expect(viaWinBundle.executable).toBe('/user/bin/zcode-acp')
+    } finally {
+      statSpy.mockRestore()
     }
-
-    // Windows bundled desktop zcode.cjs under LOCALAPPDATA/Programs/ZCode
-    inventory.isWin = true
-    const winBundle = path.join(directory, 'localappdata', 'Programs', 'ZCode', 'resources', 'glm', 'zcode.cjs')
-    await mkdir(path.dirname(winBundle), { recursive: true })
-    await writeFile(winBundle, '// zcode\n')
-    const viaWinBundle = await resolveLocalAgentLaunch({
-      ...config,
-      presetId: 'zcode',
-      env: { LOCALAPPDATA: path.join(directory, 'localappdata') }
-    })
-    expect(viaWinBundle.executable).toBe('/user/bin/zcode-acp')
   })
 
   it('opens Amp login with only the native CLI installed', async () => {
@@ -990,5 +1006,62 @@ agent_servers:
         login: { kind: 'cli-option', optionId: 'non-existent' }
       })
     ).rejects.toThrow('does not support the requested terminal login option')
+  })
+
+  it('launches ZCode terminal setup options and preserves auto-resolved ZCODE_BIN', async () => {
+    installSystemCommands('zcode-acp')
+    const bundlePath = inventory.isWin
+      ? path.join(directory, 'localappdata', 'Programs', 'ZCode', 'resources', 'glm', 'zcode.cjs')
+      : path.join(directory, 'sys.home', 'Applications', 'ZCode.app', 'Contents', 'Resources', 'glm', 'zcode.cjs')
+    await mkdir(path.dirname(bundlePath), { recursive: true })
+    await writeFile(bundlePath, '// zcode\n')
+    const realStat = fs.stat.bind(fs)
+    const hiddenHostPaths = new Set([
+      '/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs',
+      '/opt/ZCode/resources/glm/zcode.cjs',
+      '/usr/share/zcode/resources/glm/zcode.cjs'
+    ])
+    const statSpy = vi.spyOn(fs, 'stat').mockImplementation(async (targetPath, ...rest) => {
+      if (typeof targetPath === 'string' && hiddenHostPaths.has(targetPath)) {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      }
+      return realStat(targetPath, ...rest)
+    })
+    try {
+      const zcodeEnv: Record<string, string> = inventory.isWin
+        ? { LOCALAPPDATA: path.join(directory, 'localappdata') }
+        : {}
+      inventory.openTerminal.mockResolvedValue({ success: true })
+
+      await openLocalAgentTerminal({
+        ...config,
+        presetId: 'zcode',
+        env: zcodeEnv,
+        login: { kind: 'cli-option', optionId: 'zcode-bigmodel-setup' }
+      })
+      expect(inventory.openTerminal).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          executable: '/user/bin/zcode-acp',
+          args: ['setup', '--provider', 'bigmodel'],
+          env: expect.objectContaining({ ZCODE_BIN: bundlePath })
+        })
+      )
+
+      await openLocalAgentTerminal({
+        ...config,
+        presetId: 'zcode',
+        env: zcodeEnv,
+        login: { kind: 'cli-option', optionId: 'zcode-zai-setup' }
+      })
+      expect(inventory.openTerminal).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          executable: '/user/bin/zcode-acp',
+          args: ['setup', '--provider', 'zai'],
+          env: expect.objectContaining({ ZCODE_BIN: bundlePath })
+        })
+      )
+    } finally {
+      statSpy.mockRestore()
+    }
   })
 })
