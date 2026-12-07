@@ -329,6 +329,8 @@ type AgentSessionRun = {
   trustedNotifyChannels?: readonly NotifyChannel[]
   /** A background run continued this reply after its input ended; Stop then ends that run, not the input. */
   continuedInBackground?: boolean
+  /** A headless background run writes into the existing row that launched its work. */
+  continuesRow?: boolean
 }
 
 type QueuedAgentSessionInput = {
@@ -2136,6 +2138,17 @@ export class AgentSessionRuntimeService extends BaseService {
     return entry.closing === true || !!entry.slashCommandRequestId || isAgentSessionRuntimeBusy(entry.runtimeState)
   }
 
+  /**
+   * Headless admission also waits for background work an interactive turn launched. Its result
+   * would otherwise wake the main agent inside the headless reply, whose output leaves the app.
+   */
+  isSessionBusyForHeadless(sessionId: string): boolean {
+    if (this.isSessionBusy(sessionId)) return true
+    const entry = this.entries.get(sessionId)
+    const background = entry && getAgentSessionRuntimeOccupancy(entry.runtimeState)?.background
+    return background?.responder === 'interactive' && background.awaitsReply
+  }
+
   isSlashCommandPending(sessionId: string): boolean {
     return !!this.entries.get(sessionId)?.slashCommandRequestId
   }
@@ -3468,7 +3481,7 @@ export class AgentSessionRuntimeService extends BaseService {
         break
       case 'background-work-state':
         if (event.active) this.getMcpInteractionHost(entry.sessionId)
-        this.handleBackgroundWorkState(entry, event.active, connection)
+        this.handleBackgroundWorkState(entry, event.active, connection, event.awaitingReply)
         break
       case 'background-results':
         this.handleBackgroundResults(entry, event.result, connection)
@@ -3511,11 +3524,7 @@ export class AgentSessionRuntimeService extends BaseService {
                 source?.runId)
               : source.runId
             : undefined)
-        if (background) {
-          if (!assistantMessageId) {
-            logger.warn('Background generation has no existing reply', { sessionId: entry.sessionId })
-            break
-          }
+        if (background && assistantMessageId) {
           const current = getAgentSessionRuntimeNativeTurn(entry.runtimeState)
           const reply = current && getAgentSessionRuntimeReply(entry.runtimeState, current)
           if (
@@ -3538,32 +3547,43 @@ export class AgentSessionRuntimeService extends BaseService {
           event.origin.kind === 'goal-round' &&
           entry.interactionWindowId &&
           application.get('WindowManager').getWindow(entry.interactionWindowId)
+        // A background result answers whoever launched the work, even after its occupancy drained.
         const headless =
           !!entry.secondaryContextId ||
           (recoveredInput
             ? entry.recoveryHeadless !== false
-            : !event.interactive &&
-              !interactiveGoal &&
-              this.getInteractionState(entry.sessionId).userResponse === 'unavailable')
+            : background && source
+              ? source.headless === true
+              : !event.interactive &&
+                !interactiveGoal &&
+                this.getInteractionState(entry.sessionId).userResponse === 'unavailable')
+        // A person watches an interactive session, so its result opens a row at the branch end.
+        // A headless reply keeps continuing the row that launched the work.
+        const continuesRow = background && (headless || recoveredReply !== undefined)
+        if (continuesRow && !assistantMessageId) {
+          logger.warn('Background generation has no existing reply', { sessionId: entry.sessionId })
+          break
+        }
+        const continuedRowId = continuesRow ? assistantMessageId : undefined
         const saved =
-          assistantMessageId && assistantMessageId !== source?.runId
-            ? agentSessionMessageService.getSessionMessage(entry.sessionId, assistantMessageId)
+          continuedRowId && continuedRowId !== source?.runId
+            ? agentSessionMessageService.getSessionMessage(entry.sessionId, continuedRowId)
             : undefined
         const modelId = saved?.modelId ? UniqueModelIdSchema.parse(saved.modelId) : (source?.modelId ?? entry.modelId)
         const turn = createSessionRun({
           ...this.connectionTarget(entry),
-          modelId: background ? modelId : entry.modelId,
+          modelId: continuedRowId ? modelId : entry.modelId,
           taskIds: recoveredInput ? [recoveredInput] : [],
           userMessage: recoveredInput
             ? agentSessionMessageService.getSessionMessage(entry.sessionId, recoveredInput)
             : createSyntheticUserMessage(entry.sessionId),
-          parentId: entry.branchHead,
-          messageSnapshot: background
+          parentId: this.liveBranchHead(entry),
+          messageSnapshot: continuedRowId
             ? (saved?.messageSnapshot ?? source?.messageSnapshot ?? entry.messageSnapshot)
             : entry.messageSnapshot,
           headless,
           origin: event.origin,
-          ...(background ? { runId: assistantMessageId } : {})
+          ...(continuedRowId ? { runId: continuedRowId, continuesRow: true } : {})
         })
         if (background) turn.projection = projection
         this.clearIdleTimer(entry)
@@ -4271,7 +4291,8 @@ export class AgentSessionRuntimeService extends BaseService {
   private handleBackgroundWorkState(
     entry: AgentSessionRuntimeEntry,
     active: boolean,
-    connection = this.currentConnection(entry)
+    connection = this.currentConnection(entry),
+    awaitsReply = active
   ): void {
     if (!this.isCurrentEntry(entry) || (connection && this.currentConnection(entry) !== connection)) return
     const turn = this.currentTurn(entry)
@@ -4280,13 +4301,18 @@ export class AgentSessionRuntimeService extends BaseService {
       occupancy: 'background',
       active,
       ...(active
-        ? { responder: turn && turn.headless !== true ? ('interactive' as const) : ('headless' as const) }
+        ? {
+            responder: turn && turn.headless !== true ? ('interactive' as const) : ('headless' as const),
+            awaitsReply
+          }
         : {})
     })
     if (active) {
       this.clearIdleTimer(entry)
-    } else {
-      if (!this.isSessionBusy(entry.sessionId)) this.refreshIdleTimer(entry)
+    } else if (!this.isSessionBusy(entry.sessionId)) {
+      this.refreshIdleTimer(entry)
+      // Headless admission waits for interactive background work, so its drain must retry it.
+      this._onRuntimeIdle.fire({ sessionId: entry.sessionId })
     }
   }
 
@@ -4596,6 +4622,14 @@ export class AgentSessionRuntimeService extends BaseService {
       systemReminder: turn.systemReminder === true,
       ...(context && { context })
     })
+  }
+
+  /** A person may delete the runtime's head row, such as a launcher whose task still runs. */
+  private liveBranchHead(entry: AgentSessionRuntimeEntry): string | undefined {
+    const head = entry.branchHead
+    if (!head || agentSessionMessageService.hasSessionMessage(entry.sessionId, head)) return head
+    entry.branchHead = agentSessionMessageService.captureHead(entry.sessionId)
+    return entry.branchHead
   }
 
   private publishRootMessage(
@@ -4976,8 +5010,7 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private saveReply(entry: AgentSessionRuntimeEntry, turn: AgentSessionRun): void {
-    const background = turn.origin?.kind === 'background-work'
-    if (background) entry.persistedMessageIds?.delete(turn.runId)
+    if (turn.continuesRow) entry.persistedMessageIds?.delete(turn.runId)
     const partBody = turn.projection?.partBody(turn.runId) ?? MessagePartBody.fromFreshParts([])
     agentSessionMessageService.saveMessage(
       {
@@ -5004,7 +5037,7 @@ export class AgentSessionRuntimeService extends BaseService {
     )
     agentSessionMessageService.linkReply(entry.sessionId, turn.taskIds, turn.runId)
     this.attachPendingRunCheckpoints(entry, turn)
-    if (!background) entry.branchHead = turn.runId
+    if (!turn.continuesRow) entry.branchHead = turn.runId
     if (turn.origin)
       application
         .get('CacheService')
