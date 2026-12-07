@@ -156,6 +156,31 @@ describe('remote interaction projection', () => {
       { actionId: 'native-persist', tone: 'info', text: expect.any(String) }
     ])
     expect(acpForm?.blocks).toEqual([{ kind: 'json', value: acp.localAcpTool }])
+
+    const external = {
+      externalTool: { title: 'Archive', rawInput: { targets: ['tmp'] } },
+      localPermissionOptions: options
+    }
+    const externalForm = projectInteractionForm('run_command', external)
+    expect(externalForm?.title).toBe('ACP: Archive')
+    expect(externalForm?.blocks).toEqual([{ kind: 'json', value: external.externalTool }])
+
+    const hostWriteForm = projectInteractionForm('Write', {
+      path: '/tmp/out.txt',
+      content: 'hello',
+      externalTool: { title: 'Write', name: 'Write', kind: 'edit', locations: [{ path: '/tmp/out.txt' }] },
+      localPermissionOptions: options
+    })
+    expect(hostWriteForm?.title).toBe('ACP: Write')
+    expect(hostWriteForm?.blocks).toEqual([
+      {
+        kind: 'kv',
+        entries: [
+          { label: 'path', value: '/tmp/out.txt' },
+          { label: 'content', value: 'hello' }
+        ]
+      }
+    ])
     const claude = {
       localPermissionOptions: [
         { optionId: 'allow', decision: 'accept', name: 'Allow' },

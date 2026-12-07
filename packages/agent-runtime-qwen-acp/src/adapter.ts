@@ -1,11 +1,7 @@
 import { acpConfigRecord, type AcpJsonModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
 import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
-import { qwenCli } from './cli'
-
-function qwenModelId(model: string) {
-  return model + '(openai)'
-}
+import { qwenCli, qwenModelId } from './cli'
 
 const qwenProfile = {
   format: 'json',
@@ -102,6 +98,8 @@ class QwenPromptSuggestion {
   }
 }
 
+const messageCommands = new Set(['btw', 'init', 'insight', 'learn', 'summary'])
+
 export function createQwenAcpAdapter(): AcpHarnessAdapter {
   const sessions = new Map<string, QwenPromptSuggestion>()
   const getSession = (sessionId: string) => {
@@ -133,13 +131,19 @@ export function createQwenAcpAdapter(): AcpHarnessAdapter {
     bind({ sessionId }) {
       const latch = getSession(sessionId)
       return {
-        describeCommand({ _meta }) {
+        describeCommand({ name, _meta }) {
           const source = _meta?.source
           const aliases = Array.isArray(_meta?.altNames)
             ? _meta.altNames.filter((alias): alias is string => typeof alias === 'string' && /^[^/\s]+$/.test(alias))
             : []
+          const isSkill = source === 'skill-dir-command' || source === 'bundled-skill'
+          const isMessage =
+            !isSkill && (messageCommands.has(name) || (typeof source === 'string' && source !== 'builtin-command'))
+          const argsAsMessage = !isSkill && !isMessage && name === 'compress'
           return {
-            ...(source === 'skill-dir-command' || source === 'bundled-skill' ? { skill: true } : {}),
+            ...(isSkill ? { skill: true } : {}),
+            ...(isMessage ? { submitAsMessage: true } : {}),
+            ...(argsAsMessage ? { argsAsMessage: true } : {}),
             ...(aliases.length > 0 && { aliases })
           }
         },

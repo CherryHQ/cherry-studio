@@ -26,9 +26,11 @@ import {
   elicitationChoices,
   elicitationValidator
 } from '@shared/ai/elicitation'
-import { getLocalAcpToolDisplayName, isLocalAllowDecision, LocalPermissionOptionsSchema } from '@shared/ai/localAgent'
+import { isLocalAllowDecision, LocalPermissionOptionsSchema } from '@shared/ai/localAgent'
 import { InterviewActionSchema, type NativeQuestionReply } from '@shared/ai/nativeInteraction'
 import { getPermissionRiskEffects } from '@shared/ai/permissionRisk'
+
+import { formatRemoteExternalToolName } from './agentQueries'
 
 type InteractionStatus = AgentInteractionSummary['status']
 type Submit = Extract<AgentInteractionResponse, { kind: 'submit' }>
@@ -86,6 +88,7 @@ const internalArgs = new Set([
   'availableDecisions',
   'commandPolicy',
   'cherryApprovalExecution',
+  'externalTool',
   'localAcpTool',
   'risk'
 ])
@@ -124,7 +127,7 @@ export function describeInteraction(
     ...identity,
     kind: interactionKind(toolName),
     ...(resolvedToolName !== undefined && { toolName: resolvedToolName }),
-    summary: (toolName ? getLocalAcpToolDisplayName(toolName, input) : t('remote.interaction.tool'))
+    summary: (toolName ? formatRemoteExternalToolName(toolName, input) : t('remote.interaction.tool'))
       .slice(0, 2048)
       .toWellFormed(),
     hasForm: Boolean(form),
@@ -160,7 +163,9 @@ function permissionOptions(input: unknown) {
 }
 
 function approvalBlocks(input: Record<string, unknown>): InteractionBlock[] {
-  const display = { ...recordOf(input.localAcpTool), ...input }
+  const external = recordOf(input.externalTool ?? input.localAcpTool)
+  const hasDirectArgs = Object.keys(input).some((key) => !internalArgs.has(key) && input[key] !== undefined)
+  const display = hasDirectArgs ? input : { ...external, ...input }
   const blocks: InteractionBlock[] = []
   const entries: [string, unknown][] = []
   for (const [key, value] of Object.entries(display)) {
@@ -376,7 +381,7 @@ export function projectInteractionForm(
   return {
     version: 1,
     formType: configPreview?.ok ? 'config-change' : options.length ? 'local-permission' : 'tool-approval',
-    title: getLocalAcpToolDisplayName(toolName, rawInput),
+    title: formatRemoteExternalToolName(toolName, rawInput),
     blocks: configPreview?.ok ? configPreviewBlocks(configPreview) : approvalBlocks(input),
     ...(notices.length > 0 && { notices }),
     fields: [

@@ -149,7 +149,7 @@ describe('local agent settings navigation', () => {
     await waitFor(() =>
       expect(ipcApi.request).toHaveBeenCalledWith(
         'ai.local_agents.open_terminal',
-        expect.objectContaining({ presetId: 'trae', login: true })
+        expect.objectContaining({ presetId: 'trae', login: { kind: 'default' } })
       )
     )
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -230,7 +230,7 @@ describe('local agent settings navigation', () => {
 
     expect(ipcApi.request).toHaveBeenCalledWith(
       'ai.local_agents.open_terminal',
-      expect.objectContaining({ presetId: 'opencode', login: true })
+      expect.objectContaining({ presetId: 'opencode', login: { kind: 'default' } })
     )
     expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.authenticate', expect.anything())
 
@@ -243,7 +243,7 @@ describe('local agent settings navigation', () => {
     expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.open_terminal', expect.anything())
   })
 
-  it('launches standard ACP AuthMethodTerminal via acpMethodId for opencode and custom non-preset ACP agents', async () => {
+  it('launches standard AuthMethodTerminal via terminal-method for opencode and custom non-preset ACP agents', async () => {
     navigation.search = { id: 'opencode' }
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [{ presetId: 'opencode', path: '/test/opencode' }] as never
@@ -269,7 +269,7 @@ describe('local agent settings navigation', () => {
     )
     expect(ipcApi.request).toHaveBeenCalledWith(
       'ai.local_agents.open_terminal',
-      expect.objectContaining({ presetId: 'opencode', login: { acpMethodId: 'opencode-login' } })
+      expect.objectContaining({ presetId: 'opencode', login: { kind: 'terminal-method', methodId: 'opencode-login' } })
     )
     unmount()
 
@@ -301,7 +301,7 @@ describe('local agent settings navigation', () => {
         agentId: customAgent.id,
         executableOverride: '/custom/acp',
         args: ['--acp'],
-        login: { acpMethodId: 'custom-term' }
+        login: { kind: 'terminal-method', methodId: 'custom-term' }
       })
     )
   })

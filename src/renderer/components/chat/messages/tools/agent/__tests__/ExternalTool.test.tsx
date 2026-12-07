@@ -1,10 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { LocalAcpToolSchema, type LocalAcpTool } from '@shared/ai/localAgent'
+import { type ExternalToolPresentation, ExternalToolPresentationSchema } from '@shared/ai/externalTool'
 
-import { getAcpToolDisclosure } from '../AcpTool'
 import { AgentToolCallCard } from '../AgentToolCallCard'
+import { getExternalToolDisclosure } from '../ExternalTool'
 
 const mockMessageListActions = vi.hoisted(() => vi.fn())
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -14,8 +14,8 @@ vi.mock('../../../MessageListProvider', async (importOriginal) => ({
   useOptionalMessageListActions: () => mockMessageListActions()
 }))
 
-function Tool({ tool }: { tool: LocalAcpTool }) {
-  const item = getAcpToolDisclosure({ tool })
+function Tool({ tool }: { tool: ExternalToolPresentation }) {
+  const item = getExternalToolDisclosure({ tool })
   return (
     <>
       {item.label}
@@ -24,7 +24,7 @@ function Tool({ tool }: { tool: LocalAcpTool }) {
   )
 }
 
-describe('ACP tool details', () => {
+describe('External tool details', () => {
   it.each(['command', 'CommandLine', 'cmd'])(
     'shows the command from %s and working directory before approval',
     (key) => {
@@ -42,20 +42,29 @@ describe('ACP tool details', () => {
     }
   )
 
-  it('keeps the tool card usable when an incremental update supplies its native operation details', () => {
+  it('keeps the tool card usable when an incremental update supplies externalTool or legacy localAcpTool details', () => {
     const { rerender } = render(<AgentToolCallCard toolCallId="call-1" toolName="Tool" />)
     rerender(
       <AgentToolCallCard
         toolCallId="call-1"
-        toolName="ACP: Read report"
-        input={{ localAcpTool: { title: 'Read report', kind: 'read' } }}
+        toolName="read_file"
+        input={{ externalTool: { title: 'Read report', kind: 'read' } }}
       />
     )
     expect(screen.getByText('Read report')).toBeInTheDocument()
+
+    rerender(
+      <AgentToolCallCard
+        toolCallId="call-2"
+        toolName="ACP: Read legacy report"
+        input={{ localAcpTool: { title: 'Read legacy report', kind: 'read' } }}
+      />
+    )
+    expect(screen.getByText('Read legacy report')).toBeInTheDocument()
   })
 
   it('reads saved native names and nullable locations while showing the readable title', () => {
-    const tool = LocalAcpToolSchema.parse(
+    const tool = ExternalToolPresentationSchema.parse(
       JSON.parse(
         JSON.stringify({
           name: 'read_file',
@@ -141,7 +150,7 @@ describe('ACP tool details', () => {
   it('opens the subagent tool flow when clicking a linked session button', () => {
     const openAgentToolFlow = vi.fn()
     mockMessageListActions.mockReturnValue({ openAgentToolFlow })
-    const item = getAcpToolDisclosure({
+    const item = getExternalToolDisclosure({
       toolCallId: 'delegate-1',
       tool: {
         title: 'Delegate research',

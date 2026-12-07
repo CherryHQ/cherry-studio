@@ -542,6 +542,36 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         sessionUpdate: 'available_commands_update',
         availableCommands: [
           { name: 'review', description: 'Review changes', ...entries[preset] },
+          ...(preset === 'grok-build'
+            ? [
+                {
+                  name: 'ship',
+                  description: 'Run ship workflow',
+                  _meta: {
+                    bareName: 'ship',
+                    qualifiedName: 'project:ship',
+                    path: '/fixture/ship.md',
+                    workflowSource: 'project'
+                  }
+                },
+                {
+                  name: 'deep-research',
+                  description: 'Built-in Grok research workflow',
+                  _meta: {
+                    workflowSource: 'builtin',
+                    workflowPath: null
+                  }
+                },
+                {
+                  name: 'feature-dev',
+                  description: 'Plugin command',
+                  _meta: {
+                    scope: 'plugin',
+                    path: '/fixture/plugins/feature-dev/commands/feature-dev.md'
+                  }
+                }
+              ]
+            : []),
           { name: 'compact', description: 'Compact conversation history' },
           { name: 'plan', description: 'Plan the task' }
         ]
@@ -646,10 +676,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             }
           }
         : {}),
-      ...(scenario === 'legacy-models' || scenario === 'both-models'
+      ...(scenario === 'legacy-models' || scenario === 'both-models' || scenario === 'legacy-models-no-active'
         ? {
             models: {
-              currentModelId: 'legacy-default',
+              currentModelId: scenario === 'legacy-models-no-active' ? '' : 'legacy-default',
               availableModels: [
                 {
                   modelId: 'legacy-model',
@@ -705,6 +735,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
                   : scenario === 'mode-legacy-empty' ||
                       scenario === 'no-models' ||
                       scenario === 'legacy-models' ||
+                      scenario === 'legacy-models-no-active' ||
                       scenario === 'initial-updates'
                     ? []
                     : [

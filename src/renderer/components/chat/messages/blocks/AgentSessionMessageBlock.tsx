@@ -1,45 +1,19 @@
 import { ArrowRight, MessageSquare } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { LocalAcpSessionMessageSchema } from '@shared/ai/localAgent'
+import { AgentSessionMessagePartDataSchema, coalesceExternalContentBlocks } from '@shared/ai/externalPart'
 
-import { AcpContentBlock } from './AcpContentBlock'
+import { ExternalContentBlock } from './ExternalContentBlock'
 
-function coalesceSessionMessageContent(blocks: readonly unknown[]): unknown[] {
-  const merged: unknown[] = []
-  for (const block of blocks) {
-    const previous = merged.at(-1)
-    if (
-      previous &&
-      typeof previous === 'object' &&
-      'type' in previous &&
-      previous.type === 'text' &&
-      'text' in previous &&
-      typeof previous.text === 'string' &&
-      block &&
-      typeof block === 'object' &&
-      'type' in block &&
-      block.type === 'text' &&
-      'text' in block &&
-      typeof block.text === 'string'
-    ) {
-      merged[merged.length - 1] = { ...previous, text: previous.text + block.text }
-      continue
-    }
-    merged.push(block)
-  }
-  return merged
-}
-
-export function AcpSessionMessageBlock({ data }: { data: unknown }) {
+export function AgentSessionMessageBlock({ data }: { data: unknown }) {
   const { t } = useTranslation()
-  const parsed = LocalAcpSessionMessageSchema.safeParse(data)
+  const parsed = AgentSessionMessagePartDataSchema.safeParse(data)
   if (!parsed.success || parsed.data.content.length === 0) return null
 
   const { senderTitle, senderSessionId, recipientTitle, recipientSessionId, content } = parsed.data
   const senderLabel = senderTitle?.trim() || senderSessionId?.trim()
   const recipientLabel = recipientTitle?.trim() || recipientSessionId?.trim()
-  const blocks = coalesceSessionMessageContent(content)
+  const blocks = coalesceExternalContentBlocks(content)
 
   return (
     <section
@@ -60,7 +34,7 @@ export function AcpSessionMessageBlock({ data }: { data: unknown }) {
       </div>
       <div className="space-y-1.5">
         {blocks.map((block, index) => (
-          <AcpContentBlock key={index} content={block} />
+          <ExternalContentBlock key={index} content={block} />
         ))}
       </div>
     </section>

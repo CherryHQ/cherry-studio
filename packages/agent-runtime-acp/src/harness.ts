@@ -52,7 +52,9 @@ export type AcpNativeTurn =
 export interface AcpHarnessSession {
   describeCommand?(
     command: AvailableCommand
-  ): Partial<Pick<RuntimeCommand, 'skill' | 'aliases' | 'description' | 'argsAsMessage'>> | undefined
+  ):
+    | Partial<Pick<RuntimeCommand, 'skill' | 'aliases' | 'description' | 'argsAsMessage' | 'submitAsMessage'>>
+    | undefined
   readonly steer?: ThreadInput<AcpInputDraft>['steer']
   readonly compact?: CompactThread
   observeUpdate?(update: SessionUpdate): void

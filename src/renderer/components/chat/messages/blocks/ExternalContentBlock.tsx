@@ -12,7 +12,7 @@ import { ToolArgsTable } from '../tools/shared/ArgsTable'
 import { ClickableFilePath } from '../tools/shared/ClickableFilePath'
 import MessageImageBlock from './MessageImageBlock'
 
-function AcpAudio({ data, mimeType }: { data: string; mimeType: string }) {
+function ExternalAudio({ data, mimeType }: { data: string; mimeType: string }) {
   const ref = useRef<HTMLAudioElement>(null)
   useEffect(() => {
     const url = URL.createObjectURL(dataUrlToBlob(`data:${mimeType};base64,${data}`))
@@ -22,7 +22,7 @@ function AcpAudio({ data, mimeType }: { data: string; mimeType: string }) {
   return <audio ref={ref} controls preload="none" className="max-w-full" />
 }
 
-export function AcpContentBlock({ content }: { content: unknown }) {
+export function ExternalContentBlock({ content }: { content: unknown }) {
   const { t } = useTranslation()
   const markdownId = useId()
   const parsed = ContentBlockSchema.safeParse(content)
@@ -32,7 +32,7 @@ export function AcpContentBlock({ content }: { content: unknown }) {
     return <ChatMarkdown block={{ id: markdownId, content: block.text, status: 'success' }} linkifyFilePaths />
   if (block.type === 'image')
     return <MessageImageBlock sources={[{ url: `data:${block.mimeType};base64,${block.data}` }]} isSingle />
-  if (block.type === 'audio') return <AcpAudio data={block.data} mimeType={block.mimeType} />
+  if (block.type === 'audio') return <ExternalAudio data={block.data} mimeType={block.mimeType} />
   if (block.type === 'resource_link' || block.type === 'resource') {
     const resource = block.type === 'resource' ? block.resource : block
     const name = block.type === 'resource_link' ? (block.title ?? block.name) : resource.uri

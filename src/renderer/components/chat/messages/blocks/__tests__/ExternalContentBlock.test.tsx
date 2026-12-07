@@ -6,11 +6,11 @@ import type * as CherryStudioUi from '@cherrystudio/ui'
 
 import { MessageListProvider } from '../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListProviderValue } from '../../types'
-import { AcpContentBlock } from '../AcpContentBlock'
+import { ExternalContentBlock } from '../ExternalContentBlock'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
-describe('ACP output content', () => {
+describe('External output content', () => {
   afterEach(() => vi.restoreAllMocks())
 
   it('renders file links and local paths inside text blocks as clickable links', async () => {
@@ -34,7 +34,7 @@ describe('ACP output content', () => {
 
     render(
       <MessageListProvider value={value}>
-        <AcpContentBlock
+        <ExternalContentBlock
           content={{
             type: 'text',
             text: 'Created [pelican-bicycle.html](file:///tmp/pelican-bicycle.html), `src/app.ts`, and /tmp/dist/out.js'
@@ -56,7 +56,7 @@ describe('ACP output content', () => {
   })
   it('displays embedded text verbatim and keeps unsafe resource URIs inert', () => {
     render(
-      <AcpContentBlock
+      <ExternalContentBlock
         content={{ type: 'resource', resource: { uri: 'javascript:alert(1)', text: '<script>example</script>' } }}
       />
     )
@@ -67,7 +67,7 @@ describe('ACP output content', () => {
 
   it('keeps binary payloads downloadable without rendering them as executable documents', () => {
     render(
-      <AcpContentBlock
+      <ExternalContentBlock
         content={{
           type: 'resource',
           resource: { uri: 'file:///tmp/report.html', mimeType: 'text/html', blob: 'aGVsbG8=' }
@@ -82,7 +82,9 @@ describe('ACP output content', () => {
   it('provides playable blob audio without autoplay and releases it on unmount', () => {
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:audio')
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const { unmount } = render(<AcpContentBlock content={{ type: 'audio', mimeType: 'audio/wav', data: 'YXVkaW8=' }} />)
+    const { unmount } = render(
+      <ExternalContentBlock content={{ type: 'audio', mimeType: 'audio/wav', data: 'YXVkaW8=' }} />
+    )
     const audio = document.querySelector('audio')
     expect(audio).toHaveAttribute('src', 'blob:audio')
     expect(create.mock.calls[0][0]).toMatchObject({ type: 'audio/wav', size: 5 })

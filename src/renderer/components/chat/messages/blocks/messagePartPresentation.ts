@@ -1,4 +1,9 @@
-import type { LocalAcpSessionMessage, LocalAgentPlan } from '@shared/ai/localAgent'
+import {
+  type AgentSessionMessagePartData,
+  isAgentSessionMessagePartType,
+  readAgentSessionMessagePart
+} from '@shared/ai/externalPart'
+import type { LocalAgentPlan } from '@shared/ai/localAgent'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 const HIDDEN_PART_TYPES = new Set([
@@ -16,7 +21,7 @@ export function isVisibleAgentPlan(plan: LocalAgentPlan | undefined): boolean {
   return Boolean(plan.entries?.length || plan.markdown?.content.trim())
 }
 
-export function isVisibleSessionMessage(message: LocalAcpSessionMessage | undefined): boolean {
+export function isVisibleSessionMessage(message: AgentSessionMessagePartData | undefined): boolean {
   return Boolean(message?.content?.length)
 }
 
@@ -26,6 +31,6 @@ export function isTimelineMarkerPart(part: CherryMessagePart): boolean {
 
 export function isHiddenPart(part: CherryMessagePart): boolean {
   if (part.type === 'data-agent-plan') return !isVisibleAgentPlan(part.data)
-  if (part.type === 'data-acp-session-message') return !isVisibleSessionMessage(part.data)
+  if (isAgentSessionMessagePartType(part.type)) return !isVisibleSessionMessage(readAgentSessionMessagePart(part))
   return HIDDEN_PART_TYPES.has(part.type)
 }

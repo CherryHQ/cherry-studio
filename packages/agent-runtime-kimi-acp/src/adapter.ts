@@ -8,8 +8,14 @@ export const readKimiAccount: AcpAccountReader = async (agent, response, { env }
 
 export const kimiModelProfile = tomlModelField('kimi-config', 'default_model')
 
+const kimiControlCommands = new Set(['clear', 'help', 'mcp', 'new', 'plan', 'status', 'tasks', 'usage'])
+
 export const kimiAcpAdapter: AcpHarnessAdapter = {
   bind: () => ({
-    describeCommand: ({ name }) => (/^skill:\S+$/.test(name) ? { skill: true } : undefined)
+    describeCommand: ({ name }) => {
+      if (/^skill:\S+$/.test(name)) return { skill: true }
+      if (name === 'compact') return { argsAsMessage: true }
+      return kimiControlCommands.has(name) ? undefined : { submitAsMessage: true }
+    }
   })
 }
