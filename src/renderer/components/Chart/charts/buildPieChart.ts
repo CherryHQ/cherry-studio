@@ -9,6 +9,16 @@ import { toOptionObject } from './buildCartesianOption'
 
 registerEchartsModules([EchartsPieChart, LegendComponent, TimelineComponent, TooltipComponent])
 
+const MIN_PIE_SECTOR_ANGLE = 2
+
+function toPieSeriesData(data: PieChartDatum[]) {
+  return data.map((item) =>
+    Number.isFinite(item.value) && item.value > 0
+      ? { id: `value:${item.name}`, name: item.name, value: item.value }
+      : { id: `empty:${item.name}`, name: item.name }
+  )
+}
+
 function buildSeries(data: PieChartDatum[], hasLegend: boolean, hasTimeline: boolean, theme: ChartTheme) {
   return {
     id: 'distribution',
@@ -16,6 +26,7 @@ function buildSeries(data: PieChartDatum[], hasLegend: boolean, hasTimeline: boo
     radius: hasLegend ? (hasTimeline ? ['32%', '56%'] : ['38%', '64%']) : ['48%', '72%'],
     center: hasTimeline ? ['50%', '37%'] : hasLegend ? ['50%', '43%'] : ['50%', '50%'],
     stillShowZeroSum: false,
+    minAngle: MIN_PIE_SECTOR_ANGLE,
     avoidLabelOverlap: true,
     label: { show: false },
     emphasis: { scale: true, scaleSize: 6 },
@@ -24,7 +35,7 @@ function buildSeries(data: PieChartDatum[], hasLegend: boolean, hasTimeline: boo
       borderRadius: 2,
       borderWidth: 1
     },
-    data
+    data: toPieSeriesData(data)
   }
 }
 
@@ -118,7 +129,7 @@ export function buildPieChart(
   return {
     baseOption,
     options: frames.map((frame) => ({
-      series: [{ id: 'distribution', type: 'pie', data: frame.data }]
+      series: [{ id: 'distribution', type: 'pie', data: toPieSeriesData(frame.data) }]
     }))
   }
 }
