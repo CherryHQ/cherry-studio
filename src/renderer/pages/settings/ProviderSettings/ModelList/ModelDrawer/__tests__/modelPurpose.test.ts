@@ -15,6 +15,7 @@ import {
   getModelDrawerMode,
   getProviderChatEndpointTypes,
   inferModelPurpose,
+  supportsPreferredEndpointSelection,
   type ModelPurposeFields
 } from '../modelPurpose'
 
@@ -38,6 +39,7 @@ describe('getProviderChatEndpointTypes', () => {
   it('returns a single configured text endpoint', () => {
     expect(
       getProviderChatEndpointTypes({
+        id: 'anthropic',
         defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
         endpointConfigs: {
           [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://example.com' }
@@ -49,6 +51,7 @@ describe('getProviderChatEndpointTypes', () => {
   it('puts the default endpoint first and preserves the remaining configuration order', () => {
     expect(
       getProviderChatEndpointTypes({
+        id: 'openrouter',
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
         endpointConfigs: {
           [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {},
@@ -68,6 +71,7 @@ describe('getProviderChatEndpointTypes', () => {
   it('excludes image endpoints', () => {
     expect(
       getProviderChatEndpointTypes({
+        id: 'openai',
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
         endpointConfigs: {
           [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: {},
@@ -76,6 +80,37 @@ describe('getProviderChatEndpointTypes', () => {
         }
       })
     ).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+  })
+})
+
+describe('supportsPreferredEndpointSelection', () => {
+  it('returns true for multi-endpoint built-in providers without model-ID gateway routers', () => {
+    expect(
+      supportsPreferredEndpointSelection({
+        id: 'openrouter',
+        presetProviderId: 'openrouter',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {},
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: {}
+        }
+      })
+    ).toBe(true)
+  })
+
+  it.each(['aihubmix', 'dmxapi'] as const)('returns false for model-ID-routed gateway provider %s', (gatewayId) => {
+    expect(
+      supportsPreferredEndpointSelection({
+        id: gatewayId,
+        presetProviderId: gatewayId,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {},
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: {},
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {}
+        }
+      })
+    ).toBe(false)
   })
 })
 

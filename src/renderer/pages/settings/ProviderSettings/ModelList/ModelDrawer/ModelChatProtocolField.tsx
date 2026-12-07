@@ -15,11 +15,13 @@ export const CHAT_ENDPOINT_LABEL_KEYS: Record<ModelChatEndpointType, string> = {
   [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: 'settings.provider.more_endpoints.gemini'
 }
 
+export const DEFAULT_CHAT_ENDPOINT_VALUE = '__default__'
+
 interface ModelChatProtocolFieldProps {
-  value: ModelChatEndpointType
+  value: ModelChatEndpointType | undefined
   options: ModelChatEndpointType[]
   layout?: 'vertical' | 'horizontal'
-  onChange: (endpointType: ModelChatEndpointType) => void
+  onChange: (endpointType: ModelChatEndpointType | undefined) => void
 }
 
 export function ModelChatProtocolField({ value, options, layout = 'vertical', onChange }: ModelChatProtocolFieldProps) {
@@ -39,11 +41,16 @@ export function ModelChatProtocolField({ value, options, layout = 'vertical', on
       layout={layout}
       className={drawerClasses.field}>
       <div data-testid="provider-settings-model-chat-protocol-field">
-        <Select value={value} onValueChange={(next) => onChange(next as ModelChatEndpointType)}>
+        <Select
+          value={value ?? DEFAULT_CHAT_ENDPOINT_VALUE}
+          onValueChange={(next) =>
+            onChange(next === DEFAULT_CHAT_ENDPOINT_VALUE ? undefined : (next as ModelChatEndpointType))
+          }>
           <SelectTrigger id={triggerId} aria-labelledby={labelId} className="min-h-10 w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
+            <SelectItem value={DEFAULT_CHAT_ENDPOINT_VALUE}>{t('common.default')}</SelectItem>
             {options.map((endpointType) => (
               <SelectItem key={endpointType} value={endpointType}>
                 {t(CHAT_ENDPOINT_LABEL_KEYS[endpointType])}

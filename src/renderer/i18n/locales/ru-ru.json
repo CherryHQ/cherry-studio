@@ -5956,7 +5956,7 @@
   "settings.models.add.model_type.label": "Тип модели",
   "settings.models.add.purpose.chat.description": "Используйте текстовый API провайдера",
   "settings.models.add.purpose.chat.label": "Чат",
-  "settings.models.add.purpose.chat_protocol": "Протокол чата",
+  "settings.models.add.purpose.chat_protocol": "Предпочтительный тип конечной точки",
   "settings.models.add.purpose.description": "Выберите, как используется эта модель",
   "settings.models.add.purpose.image_edit.description": "Принять входное изображение и вернуть отредактированное изображение",
   "settings.models.add.purpose.image_edit.label": "Редактирование изображений",

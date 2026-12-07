@@ -5884,7 +5884,7 @@
   "settings.models.add.model_type.label": "模型類型",
   "settings.models.add.purpose.chat.description": "使用供應商的文字 API",
   "settings.models.add.purpose.chat.label": "聊天",
-  "settings.models.add.purpose.chat_protocol": "聊天通訊協定",
+  "settings.models.add.purpose.chat_protocol": "首選端點類型",
   "settings.models.add.purpose.description": "選擇此模型的使用方式",
   "settings.models.add.purpose.image_edit.description": "接受輸入影像並返回編輯後的影像",
   "settings.models.add.purpose.image_edit.label": "圖片編輯",

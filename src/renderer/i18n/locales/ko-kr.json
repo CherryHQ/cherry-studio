@@ -5884,7 +5884,7 @@
   "settings.models.add.model_type.label": "모델 유형",
   "settings.models.add.purpose.chat.description": "제공자의 텍스트 API 사용",
   "settings.models.add.purpose.chat.label": "채팅",
-  "settings.models.add.purpose.chat_protocol": "채팅 프로토콜",
+  "settings.models.add.purpose.chat_protocol": "기본 엔드포인트 유형",
   "settings.models.add.purpose.description": "이 모델의 사용 방식 선택",
   "settings.models.add.purpose.image_edit.description": "입력 이미지를 받아 편집된 이미지 반환",
   "settings.models.add.purpose.image_edit.label": "이미지 편집",

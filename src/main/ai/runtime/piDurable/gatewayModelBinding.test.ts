@@ -44,6 +44,7 @@ function registerGatewayModels(provider: Provider, models: Model[], authConfig?:
         name: model.name,
         capabilities: model.capabilities,
         endpointTypes: model.endpointTypes,
+        preferredEndpointType: model.preferredEndpointType,
         supportsStreaming: model.supportsStreaming,
         isEnabled: true,
         orderKey: `a${index}`
@@ -922,4 +923,47 @@ it('switches a plain-reasoning DeepSeek tool continuation to Anthropic while pin
   await thirdBinding.modelRuntime.completeSimple(thirdBinding.model, multiStepContext)
   expect(gateway.requests).toHaveLength(1)
   expect(gateway.requests[0].body).toMatchObject({ model: 'switch-fixture:deepseek-flash' })
+})
+
+it('still selects anthropic-messages for a discovered multi-endpoint model after preferredEndpointType is set to chat completions', async () => {
+  const omlxProvider = ProviderSchema.parse({
+    id: 'omlx',
+    name: 'oMLX',
+    isEnabled: true,
+    authType: 'api-key',
+    apiKeys: [],
+    reportsActualCost: false,
+    settings: {},
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'http://localhost:8000/v1' },
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://localhost:8000/v1' },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'http://localhost:8000' }
+    }
+  })
+  const omlxModel = ModelSchema.parse({
+    id: 'omlx::qwen3',
+    providerId: 'omlx',
+    apiModelId: 'qwen3',
+    name: 'Qwen 3',
+    capabilities: [],
+    endpointTypes: [
+      ENDPOINT_TYPE.OPENAI_RESPONSES,
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    ],
+    preferredEndpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    supportsStreaming: true,
+    isEnabled: true,
+    isHidden: false
+  })
+
+  registerGatewayModels(omlxProvider, [omlxModel])
+
+  // In-app chat resolves the user's preferredEndpointType
+  expect(resolveEffectiveEndpoint(omlxProvider, omlxModel).endpointType).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+
+  // Pi still sees anthropic-messages in endpointTypes and binds to anthropic-messages
+  const binding = await createPiGatewayModelBinding({ sessionId: 'omlx-session' }, omlxProvider, omlxModel)
+  expect(binding.model.api).toBe('anthropic-messages')
 })

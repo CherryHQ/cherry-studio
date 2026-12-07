@@ -38,10 +38,10 @@ icon: cloud-check
 
 模型名称下方会显示服务商返回的 **实际 API 模型 ID**。日期版、供应商前缀版等名称相近的模型不会再被合并；添加或选择模型前，先核对这行 ID，避免选到同名的另一版本。
 
-对于支持多种聊天 API 的服务商（如 OpenAI、OpenRouter 等），在单个模型的编辑抽屉中可以看到 **聊天协议** 选项（如 `OpenAI Chat Completions`、`OpenAI Responses`、`Anthropic Messages` 等）。
+对于支持多种聊天 API 的服务商（如 OpenAI、OpenRouter 等），在单个模型的编辑抽屉中可以看到 **首选端点类型** 选项（`默认`、`OpenAI Chat Completions`、`OpenAI Responses`、`Anthropic Messages` 等）。保持 **默认** 即可使用自动路由；仅在需要时指定特定协议，切回 **默认** 可清除覆盖。
 
 {% hint style="warning" %}
-**聊天协议** 属于高级选项，仅在明确知道某个模型或预设需要特定协议时再修改（例如使用了仅支持 Responses API 工具的 OpenRouter 预设）。随意更改可能导致部分服务商专属能力不可用或请求报错。
+**首选端点类型** 属于高级选项，仅在明确知道某个模型或预设需要特定协议时再修改（例如使用了仅支持 Responses API 工具的 OpenRouter 预设）。随意更改可能导致部分服务商专属能力不可用或请求报错。
 {% endhint %}
 
 ### 连通性检查

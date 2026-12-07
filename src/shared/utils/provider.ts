@@ -253,8 +253,13 @@ function resolveServerToolEndpoint(
   provider: Pick<Provider, 'defaultChatEndpoint' | 'endpointConfigs'>,
   endpointType: EndpointType | undefined
 ): EndpointType | undefined {
+  const modelPreferred =
+    model.preferredEndpointType && provider.endpointConfigs?.[model.preferredEndpointType]?.baseUrl
+      ? model.preferredEndpointType
+      : undefined
   return (
     endpointType ??
+    modelPreferred ??
     resolveSupportedDefaultEndpointType(model, provider) ??
     model.endpointTypes?.[0] ??
     provider.defaultChatEndpoint

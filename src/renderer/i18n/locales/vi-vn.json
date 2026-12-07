@@ -5884,7 +5884,7 @@
   "settings.models.add.model_type.label": "Loại mô hình",
   "settings.models.add.purpose.chat.description": "Sử dụng API văn bản của nhà cung cấp",
   "settings.models.add.purpose.chat.label": "Trò chuyện",
-  "settings.models.add.purpose.chat_protocol": "Giao thức trò chuyện",
+  "settings.models.add.purpose.chat_protocol": "Loại điểm cuối ưu tiên",
   "settings.models.add.purpose.description": "Chọn cách sử dụng mô hình này",
   "settings.models.add.purpose.image_edit.description": "Nhận một hình ảnh đầu vào và trả về một hình ảnh đã chỉnh sửa",
   "settings.models.add.purpose.image_edit.label": "Chỉnh sửa hình ảnh",

@@ -73,6 +73,9 @@ export const userModelTable = sqliteTable(
     /** Endpoint types (optional, override Provider default) */
     endpointTypes: text({ mode: 'json' }).$type<EndpointType[]>(),
 
+    /** User-selected preferred chat endpoint type (preserves discovered endpointTypes) */
+    preferredEndpointType: text().$type<EndpointType>(),
+
     /** Context window size */
     contextWindow: integer(),
 

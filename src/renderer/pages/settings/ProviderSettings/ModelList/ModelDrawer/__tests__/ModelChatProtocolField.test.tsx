@@ -44,13 +44,13 @@ afterAll(() => {
 })
 
 describe('ModelChatProtocolField', () => {
-  it('exposes the Chat protocol combobox by its visible label and updates on selection', async () => {
+  it('defaults to Default when unset, exposes the combobox by its visible label, and supports selecting or clearing a preferred endpoint', async () => {
     const user = userEvent.setup()
     const onChange = vi.fn()
 
-    render(
+    const { rerender } = render(
       <ModelChatProtocolField
-        value={ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS}
+        value={undefined}
         options={[
           ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
           ENDPOINT_TYPE.OPENAI_RESPONSES,
@@ -60,12 +60,28 @@ describe('ModelChatProtocolField', () => {
       />
     )
 
-    const combobox = screen.getByRole('combobox', { name: 'Chat protocol' })
-    expect(combobox).toHaveTextContent('OpenAI Chat Completions')
+    const combobox = screen.getByRole('combobox', { name: 'Preferred Endpoint Type' })
+    expect(combobox).toHaveTextContent('Default')
 
     await user.click(combobox)
     await user.click(screen.getByRole('option', { name: 'OpenAI Responses' }))
-
     expect(onChange).toHaveBeenCalledWith(ENDPOINT_TYPE.OPENAI_RESPONSES)
+
+    rerender(
+      <ModelChatProtocolField
+        value={ENDPOINT_TYPE.OPENAI_RESPONSES}
+        options={[
+          ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          ENDPOINT_TYPE.OPENAI_RESPONSES,
+          ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        ]}
+        onChange={onChange}
+      />
+    )
+    expect(combobox).toHaveTextContent('OpenAI Responses')
+
+    await user.click(combobox)
+    await user.click(screen.getByRole('option', { name: 'Default' }))
+    expect(onChange).toHaveBeenCalledWith(undefined)
   })
 })

@@ -476,6 +476,38 @@ describe('resolveEffectiveEndpoint', () => {
         ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
       )
     })
+
+    it('honors model.preferredEndpointType for in-app chat while still letting caller preferredEndpointType select discovered endpoints', () => {
+      const omlx = makeProvider({
+        id: 'omlx',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'http://localhost:8000/v1' },
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://localhost:8000/v1' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'http://localhost:8000' }
+        }
+      })
+      const model = {
+        id: 'omlx::qwen3',
+        preferredEndpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointTypes: [
+          ENDPOINT_TYPE.OPENAI_RESPONSES,
+          ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        ]
+      } as never
+
+      // In-app chat follows the user's preferredEndpointType
+      expect(resolveEffectiveEndpoint(omlx, model)).toMatchObject({
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'http://localhost:8000/v1'
+      })
+      // Single-dialect callers (Pi / Claude Code) still resolve Anthropic Messages from preserved endpointTypes
+      expect(resolveEffectiveEndpoint(omlx, model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toMatchObject({
+        endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        baseUrl: 'http://localhost:8000'
+      })
+    })
   })
 
   describe('multi-backend gateway per-model routing (AiHubMix)', () => {

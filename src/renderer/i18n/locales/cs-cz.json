@@ -5888,7 +5888,7 @@
   "settings.models.add.model_type.label": "Typ modelu",
   "settings.models.add.purpose.chat.description": "Použít textové API poskytovatele",
   "settings.models.add.purpose.chat.label": "Chat",
-  "settings.models.add.purpose.chat_protocol": "Protokol chatu",
+  "settings.models.add.purpose.chat_protocol": "Preferovaný typ koncového bodu",
   "settings.models.add.purpose.description": "Vyberte, k čemu se tento model používá",
   "settings.models.add.purpose.image_edit.description": "Přijme vstupní obrázek a vrátí upravený obrázek",
   "settings.models.add.purpose.image_edit.label": "Úprava obrázků",

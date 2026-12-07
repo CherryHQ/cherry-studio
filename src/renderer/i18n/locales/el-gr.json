@@ -5884,7 +5884,7 @@
   "settings.models.add.model_type.label": "Τύπος Μοντέλου",
   "settings.models.add.purpose.chat.description": "Χρησιμοποιήστε το API κειμένου του παρόχου",
   "settings.models.add.purpose.chat.label": "Συνομιλία",
-  "settings.models.add.purpose.chat_protocol": "Πρωτόκολλο συνομιλίας",
+  "settings.models.add.purpose.chat_protocol": "Προτιμώμενος τύπος τελικού σημείου",
   "settings.models.add.purpose.description": "Επιλέξτε πώς χρησιμοποιείται αυτό το μοντέλο",
   "settings.models.add.purpose.image_edit.description": "Δεχτείτε μια εικόνα εισόδου και επιστρέψτε μια επεξεργασμένη εικόνα",
   "settings.models.add.purpose.image_edit.label": "Επεξεργασία εικόνας",

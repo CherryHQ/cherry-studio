@@ -39,19 +39,24 @@ export function resolveWireModelId(model: Model, endpointType: EndpointType | un
 }
 
 /**
- * Priority: `preferredEndpointType` → supported `provider.defaultChatEndpoint` →
- * `model.endpointTypes[0]` → gateway per-model route → `provider.defaultChatEndpoint` → `undefined`.
+ * Priority: caller `preferredEndpointType` → `model.preferredEndpointType` →
+ * supported `provider.defaultChatEndpoint` → `model.endpointTypes[0]` →
+ * gateway per-model route → `provider.defaultChatEndpoint` → `undefined`.
  * The gateway step resolves the wire endpoint from the model id for multi-backend gateways (AiHubMix,
  * …) whose models carry no explicit `endpointTypes` (see `gatewayRouting`). `getBaseUrl` applies its
  * own fallback among `endpointConfigs`.
  *
- * `preferredEndpointType` serves callers that speak exactly one dialect — the Claude Agent SDK speaks
- * Anthropic Messages and nothing else, so it asks for that rather than the in-app-chat default
- * `endpointTypes[0]` expresses. It wins only when the model declares that endpoint AND the provider
- * configures a base URL for it; otherwise the normal order applies and the caller sees the declined
- * preference in the returned `endpointType`. The base-URL condition is not redundant: `getBaseUrl`
- * cascades across `endpointConfigs`, so an unconfigured preference would resolve to another
- * endpoint's host instead of failing.
+ * Caller `preferredEndpointType` serves callers that speak exactly one dialect — the Claude Agent SDK
+ * speaks Anthropic Messages and nothing else, so it asks for that rather than the in-app-chat default.
+ * It wins only when the model declares that endpoint AND the provider configures a base URL for it;
+ * otherwise the normal order applies and the caller sees the declined preference in the returned
+ * `endpointType`. The base-URL condition is not redundant: `getBaseUrl` cascades across
+ * `endpointConfigs`, so an unconfigured preference would resolve to another endpoint's host instead
+ * of failing.
+ *
+ * `model.preferredEndpointType` is the user's per-model chat protocol preference. It preserves
+ * discovered multi-endpoint `model.endpointTypes` for single-dialect callers (like Pi or Claude Code)
+ * while letting in-app chat use the user's chosen provider-configured endpoint.
  */
 export function resolveEffectiveEndpoint(
   provider: Provider,
@@ -65,9 +70,14 @@ export function resolveEffectiveEndpoint(
     provider.endpointConfigs?.[preferredEndpointType]?.baseUrl
       ? preferredEndpointType
       : undefined
+  const modelPreferred =
+    !gatewayRoute && model.preferredEndpointType && provider.endpointConfigs?.[model.preferredEndpointType]?.baseUrl
+      ? model.preferredEndpointType
+      : undefined
   const supportedDefault = resolveSupportedDefaultEndpointType(model, provider)
   const endpointType =
     preferred ??
+    modelPreferred ??
     supportedDefault ??
     model.endpointTypes?.[0] ??
     gatewayRoute?.endpointType ??

@@ -5884,7 +5884,7 @@
   "settings.models.add.model_type.label": "Model Türü",
   "settings.models.add.purpose.chat.description": "Sağlayıcının metin API'sini kullanır",
   "settings.models.add.purpose.chat.label": "Sohbet",
-  "settings.models.add.purpose.chat_protocol": "Sohbet protokolü",
+  "settings.models.add.purpose.chat_protocol": "Tercih edilen uç nokta türü",
   "settings.models.add.purpose.description": "Bu modelin nasıl kullanılacağını seçin",
   "settings.models.add.purpose.image_edit.description": "Bir girdi görüntüsünü kabul eder ve düzenlenmiş bir görüntü döndürür",
   "settings.models.add.purpose.image_edit.label": "Görüntü düzenleme",

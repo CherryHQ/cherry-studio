@@ -5884,7 +5884,7 @@
   "settings.models.add.model_type.label": "模型类型",
   "settings.models.add.purpose.chat.description": "使用 Provider 的文本 API",
   "settings.models.add.purpose.chat.label": "对话",
-  "settings.models.add.purpose.chat_protocol": "对话协议",
+  "settings.models.add.purpose.chat_protocol": "首选端点类型",
   "settings.models.add.purpose.description": "选择这个模型的用途",
   "settings.models.add.purpose.image_edit.description": "接收输入图片并返回编辑后的图片",
   "settings.models.add.purpose.image_edit.label": "图像编辑",

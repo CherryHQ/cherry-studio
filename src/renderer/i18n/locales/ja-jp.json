@@ -5884,7 +5884,7 @@
   "settings.models.add.model_type.label": "モデルタイプ",
   "settings.models.add.purpose.chat.description": "プロバイダーのテキストAPIを使用する",
   "settings.models.add.purpose.chat.label": "チャット",
-  "settings.models.add.purpose.chat_protocol": "チャットプロトコル",
+  "settings.models.add.purpose.chat_protocol": "優先エンドポイントタイプ",
   "settings.models.add.purpose.description": "このモデルの使用方法を選択してください",
   "settings.models.add.purpose.image_edit.description": "入力画像を受け取り、編集済み画像を返す",
   "settings.models.add.purpose.image_edit.label": "画像編集",

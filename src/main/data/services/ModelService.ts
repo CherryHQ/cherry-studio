@@ -86,6 +86,7 @@ const PRESET_DELTA_FIELDS = [
   'inputModalities',
   'outputModalities',
   'endpointTypes',
+  'preferredEndpointType',
   'contextWindow',
   'maxInputTokens',
   'maxOutputTokens',
@@ -177,6 +178,7 @@ export interface UserModelOverlay {
   inputModalities?: Modality[] | null
   outputModalities?: Modality[] | null
   endpointTypes?: EndpointType[] | null
+  preferredEndpointType?: EndpointType | null
   contextWindow?: number | null
   maxInputTokens?: number | null
   maxOutputTokens?: number | null
@@ -204,6 +206,9 @@ export function applyUserOverlay(baseline: Model, overlay: UserModelOverlay): Mo
   }
   if (overlay.endpointTypes != null) {
     result.endpointTypes = [...overlay.endpointTypes]
+  }
+  if (overlay.preferredEndpointType != null) {
+    result.preferredEndpointType = overlay.preferredEndpointType
   }
   if (overlay.inputModalities != null) {
     result.inputModalities = [...overlay.inputModalities]
@@ -297,6 +302,7 @@ export const UPDATE_MODEL_FIELD_MAP: Array<keyof UpdateModelDto | [keyof UpdateM
   'inputModalities',
   'outputModalities',
   'endpointTypes',
+  'preferredEndpointType',
   ['parameterSupport', 'parameters'],
   'reasoning',
   'supportsStreaming',
@@ -337,6 +343,7 @@ function dtoToNewUserModel(dto: CreateModelDto): NewUserModelInput {
     inputModalitiesExplicit: dto.inputModalities !== undefined,
     outputModalities: dto.outputModalities ?? null,
     endpointTypes: dto.endpointTypes ?? null,
+    preferredEndpointType: dto.preferredEndpointType ?? null,
     contextWindow: dto.contextWindow ?? null,
     maxInputTokens: dto.maxInputTokens ?? null,
     maxOutputTokens: dto.maxOutputTokens ?? null,
@@ -403,6 +410,7 @@ function presetDeltaToNewUserModel(
     inputModalitiesExplicit: fields.has('inputModalities'),
     outputModalities: fields.has('outputModalities') ? (dto.outputModalities ?? null) : null,
     endpointTypes: fields.has('endpointTypes') ? (dto.endpointTypes ?? null) : null,
+    preferredEndpointType: fields.has('preferredEndpointType') ? (dto.preferredEndpointType ?? null) : null,
     contextWindow: fields.has('contextWindow') ? (dto.contextWindow ?? null) : null,
     maxInputTokens: fields.has('maxInputTokens') ? (dto.maxInputTokens ?? null) : null,
     maxOutputTokens: fields.has('maxOutputTokens') ? (dto.maxOutputTokens ?? null) : null,
@@ -425,6 +433,7 @@ function applyStoredPresetDeltas(baseline: Model, row: UserModelRow): Model {
     inputModalities: row.inputModalities,
     outputModalities: row.outputModalities,
     endpointTypes: row.endpointTypes,
+    preferredEndpointType: row.preferredEndpointType,
     contextWindow: row.contextWindow,
     maxInputTokens: row.maxInputTokens,
     maxOutputTokens: row.maxOutputTokens,
@@ -467,6 +476,7 @@ function customRowToRuntimeModel(row: UserModelRow): Model {
     maxInputTokens: row.maxInputTokens ?? undefined,
     maxOutputTokens: row.maxOutputTokens ?? undefined,
     endpointTypes: row.endpointTypes ?? undefined,
+    preferredEndpointType: row.preferredEndpointType ?? undefined,
     supportsStreaming: row.supportsStreaming,
     // Strip legacy fields (notably `type`) and materialize the runtime-only
     // selection list until registry enrichment projects the active profile.

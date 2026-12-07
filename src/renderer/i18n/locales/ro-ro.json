@@ -5888,7 +5888,7 @@
   "settings.models.add.model_type.label": "Tip model",
   "settings.models.add.purpose.chat.description": "Folosește API-ul de text al furnizorului",
   "settings.models.add.purpose.chat.label": "Chat",
-  "settings.models.add.purpose.chat_protocol": "Protocol de chat",
+  "settings.models.add.purpose.chat_protocol": "Tip de endpoint preferat",
   "settings.models.add.purpose.description": "Alege modul de utilizare a acestui model",
   "settings.models.add.purpose.image_edit.description": "Acceptă o imagine de intrare și returnează o imagine editată",
   "settings.models.add.purpose.image_edit.label": "Editare de imagine",

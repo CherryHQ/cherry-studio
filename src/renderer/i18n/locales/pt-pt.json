@@ -5884,7 +5884,7 @@
   "settings.models.add.model_type.label": "Tipo de Modelo",
   "settings.models.add.purpose.chat.description": "Use a API de texto do fornecedor",
   "settings.models.add.purpose.chat.label": "Chat",
-  "settings.models.add.purpose.chat_protocol": "Protocolo de chat",
+  "settings.models.add.purpose.chat_protocol": "Tipo de endpoint preferido",
   "settings.models.add.purpose.description": "Escolha como este modelo é utilizado",
   "settings.models.add.purpose.image_edit.description": "Aceite uma imagem de entrada e retorne uma imagem editada",
   "settings.models.add.purpose.image_edit.label": "Edição de imagem",

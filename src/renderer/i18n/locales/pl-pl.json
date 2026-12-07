@@ -5956,7 +5956,7 @@
   "settings.models.add.model_type.label": "Typ modelu",
   "settings.models.add.purpose.chat.description": "Używaj interfejsu API tekstu dostawcy",
   "settings.models.add.purpose.chat.label": "Czat",
-  "settings.models.add.purpose.chat_protocol": "Protokół czatu",
+  "settings.models.add.purpose.chat_protocol": "Preferowany typ punktu końcowego",
   "settings.models.add.purpose.description": "Wybierz sposób używania tego modelu",
   "settings.models.add.purpose.image_edit.description": "Przyjmij obraz wejściowy i zwróć edytowany obraz",
   "settings.models.add.purpose.image_edit.label": "Edycja obrazu",

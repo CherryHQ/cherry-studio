@@ -153,6 +153,7 @@ describe('UPDATE_MODEL_FIELD_MAP completeness', () => {
       'inputModalities',
       'outputModalities',
       'endpointTypes',
+      'preferredEndpointType',
       'parameterSupport',
       'reasoning',
       'supportsStreaming',

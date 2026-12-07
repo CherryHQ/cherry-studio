@@ -712,7 +712,7 @@ describe('EditModelDrawer', () => {
     })
   })
 
-  it('allows overriding chat protocol on built-in providers with multiple declared chat endpoints', async () => {
+  it('saves preferredEndpointType without mutating discovered endpointTypes on built-in multi-endpoint providers', async () => {
     const user = userEvent.setup()
     useProviderMock.mockReturnValue({
       provider: {
@@ -732,6 +732,11 @@ describe('EditModelDrawer', () => {
       providerId: 'openrouter',
       name: '@preset/default',
       group: 'OpenRouter',
+      endpointTypes: [
+        ENDPOINT_TYPE.OPENAI_RESPONSES,
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      ],
       capabilities: [],
       supportsStreaming: true
     } as unknown as Model
@@ -746,10 +751,51 @@ describe('EditModelDrawer', () => {
         'openrouter',
         '@preset/default',
         expect.objectContaining({
-          endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+          preferredEndpointType: ENDPOINT_TYPE.OPENAI_RESPONSES
         })
       )
     })
+    expect(updateModelMock.mock.calls[0][2]).not.toHaveProperty('endpointTypes')
+
+    await user.click(screen.getByRole('button', { name: 'currency-__default__' }))
+
+    await waitFor(() => {
+      expect(updateModelMock).toHaveBeenLastCalledWith(
+        'openrouter',
+        '@preset/default',
+        expect.objectContaining({
+          preferredEndpointType: null
+        })
+      )
+    })
+  })
+
+  it('hides preferred endpoint selector on model-ID-routed gateways like AiHubMix and DMXAPI', () => {
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'aihubmix',
+        presetProviderId: 'aihubmix',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://aihubmix.com/v1', adapterFamily: 'aihubmix' },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://aihubmix.com/v1', adapterFamily: 'aihubmix' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://aihubmix.com', adapterFamily: 'aihubmix' }
+        }
+      }
+    })
+
+    const claudeModel: Model = {
+      id: 'aihubmix::claude-sonnet-4',
+      providerId: 'aihubmix',
+      name: 'claude-sonnet-4',
+      group: 'Claude',
+      capabilities: [],
+      supportsStreaming: true
+    } as unknown as Model
+
+    render(<EditModelDrawer providerId="aihubmix" open onClose={vi.fn()} model={claudeModel} />)
+
+    expect(screen.queryByTestId('provider-settings-model-chat-protocol-field')).not.toBeInTheDocument()
   })
 
   it('hides chat protocol selector on built-in providers with only one chat endpoint', () => {
