@@ -125,6 +125,13 @@ const PaintingPage: FC = () => {
     setIterateSignal((current) => (current && current.paintingId !== currentPainting.id ? null : current))
   }, [currentPainting.id])
 
+  // Acknowledge a delivered (or clear-invalidated) signal so a dock remount
+  // cannot replay it. Without this a model-switch clear followed by a
+  // collapse + reopen would restore the cleared chip from the retained signal.
+  const handleIterateSignalConsumed = useCallback((nonce: number) => {
+    setIterateSignal((current) => (current && current.nonce === nonce ? null : current))
+  }, [])
+
   const history = usePaintingHistory()
 
   usePaintingInitialDraft({
@@ -332,6 +339,7 @@ const PaintingPage: FC = () => {
                           iterateSignal={
                             iterateSignal && iterateSignal.paintingId === currentPainting.id ? iterateSignal : null
                           }
+                          onIterateSignalConsumed={handleIterateSignalConsumed}
                           onGenerateRandomSeed={(key) =>
                             patchPainting({
                               params: {

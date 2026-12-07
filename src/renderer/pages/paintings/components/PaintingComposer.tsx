@@ -175,6 +175,12 @@ export interface PaintingComposerProps {
    * for other paintings are ignored.
    */
   iterateSignal?: { entry: FileEntry; nonce: number; paintingId: string } | null
+  /**
+   * Acknowledges a delivered (or clear-invalidated) iterate signal so the
+   * parent drops it. Prevents a dock remount from replaying a retained
+   * signal after a model-switch clear.
+   */
+  onIterateSignalConsumed?: (nonce: number) => void
 }
 
 /** Bottom-toolbar popover hosting the image-generation parameter list. */
@@ -253,6 +259,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   onConfigChange,
   onGenerateRandomSeed,
   iterateSignal,
+  onIterateSignalConsumed,
   model,
   couldAddImageFile
 }) => {
@@ -398,7 +405,8 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
     setFiles,
     inputCapability,
     providerId: painting.providerId,
-    appendSignal: iterateSignal ?? null
+    appendSignal: iterateSignal ?? null,
+    onAppendSignalConsumed: onIterateSignalConsumed
   })
 
   // Edit-image models: images live in the top reference-image tray (reads `files` from

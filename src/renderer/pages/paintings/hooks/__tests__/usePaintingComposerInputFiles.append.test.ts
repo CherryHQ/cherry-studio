@@ -134,4 +134,92 @@ describe('usePaintingComposerInputFiles appendSignal (iterate #25593)', () => {
     })
     expect(result.current.files).toHaveLength(0)
   })
+
+  it('acknowledges an iterate signal after delivery so a remount cannot replay it', async () => {
+    const onAppendSignalConsumed = vi.fn()
+    const { result, rerender } = renderHook(
+      (props: { appendSignal: { entry: FileEntry; nonce: number; paintingId: string } | null }) => {
+        const [files, setFiles] = useState<ComposerAttachment[]>([])
+        const { materializeInputs } = usePaintingComposerInputFiles({
+          paintingId: 'p1',
+          inputFiles: [],
+          files,
+          setFiles,
+          inputCapability: 'accept',
+          providerId: 'openai',
+          appendSignal: props.appendSignal,
+          onAppendSignalConsumed
+        })
+        return { files, materializeInputs }
+      },
+      { initialProps: { appendSignal: null as { entry: FileEntry; nonce: number; paintingId: string } | null } }
+    )
+    await act(async () => {})
+    rerender({ appendSignal: { entry: makeEntry('fe-ack'), nonce: 7, paintingId: 'p1' } })
+    await waitFor(() => expect(result.current.files).toHaveLength(1))
+    await waitFor(() => expect(onAppendSignalConsumed).toHaveBeenCalledWith(7))
+  })
+
+  it('invalidates a retained signal on model-switch clear and stays empty after a dock remount', async () => {
+    const onAppendSignalConsumed = vi.fn()
+    const entry = makeEntry('fe-iterate')
+    const { result, rerender } = renderHook(
+      (props: {
+        appendSignal: { entry: FileEntry; nonce: number; paintingId: string } | null
+        inputCapability: 'accept' | 'reject'
+      }) => {
+        const [files, setFiles] = useState<ComposerAttachment[]>([])
+        const { materializeInputs } = usePaintingComposerInputFiles({
+          paintingId: 'p1',
+          inputFiles: [],
+          files,
+          setFiles,
+          inputCapability: props.inputCapability,
+          providerId: 'openai',
+          appendSignal: props.appendSignal,
+          onAppendSignalConsumed
+        })
+        return { files, materializeInputs }
+      },
+      { initialProps: { appendSignal: null as never, inputCapability: 'accept' as const } }
+    )
+    await act(async () => {})
+    rerender({ appendSignal: { entry, nonce: 11, paintingId: 'p1' }, inputCapability: 'accept' })
+    await waitFor(() => expect(result.current.files).toHaveLength(1))
+    expect(onAppendSignalConsumed).toHaveBeenCalledWith(11)
+    onAppendSignalConsumed.mockClear()
+
+    // Switch to a generate-only model: the draft clears and the retained
+    // signal is invalidated so it cannot restore the chip later.
+    rerender({ appendSignal: { entry, nonce: 11, paintingId: 'p1' }, inputCapability: 'reject' })
+    await waitFor(() => expect(result.current.files).toEqual([]))
+    await waitFor(() => expect(onAppendSignalConsumed).toHaveBeenCalledWith(11))
+
+    // Parent drops the signal after acknowledgement; a dock collapse + reopen
+    // mounts fresh with no signal and cleared inputFiles: nothing replays.
+    const remount = renderHook(() => {
+      const [files, setFiles] = useState<ComposerAttachment[]>([])
+      const { materializeInputs } = usePaintingComposerInputFiles({
+        paintingId: 'p1',
+        inputFiles: [],
+        files,
+        setFiles,
+        inputCapability: 'reject',
+        providerId: 'openai',
+        appendSignal: null,
+        onAppendSignalConsumed: vi.fn()
+      })
+      return { files, materializeInputs }
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(remount.result.current.files).toEqual([])
+    let out = { entries: [] as FileEntry[], complete: false }
+    await act(async () => {
+      out = await remount.result.current.materializeInputs()
+    })
+    expect(out.entries).toEqual([])
+    expect(out.complete).toBe(true)
+  })
 })
