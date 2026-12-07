@@ -7,7 +7,7 @@ const path = require('node:path')
 
 // Binaries are published by https://github.com/CherryHQ/cherry-studio-doctor.
 const RELEASE_REPO = 'CherryHQ/cherry-studio-doctor'
-const DEFAULT_VERSION = 'v0.1.8'
+const DEFAULT_VERSION = 'v0.1.9'
 
 const GOOS = { darwin: 'darwin', win32: 'windows', linux: 'linux', linuxmusl: 'linux' }
 const GOARCH = { x64: 'amd64', arm64: 'arm64' }
