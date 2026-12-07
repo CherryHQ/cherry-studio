@@ -1,3 +1,4 @@
+import { isEqual } from 'es-toolkit/compat'
 import type { TFunction } from 'i18next'
 import { Plus, Trash2 } from 'lucide-react'
 import { useCallback, useState } from 'react'
@@ -50,7 +51,6 @@ interface TierPriceFieldProps {
   value: string
   currencySymbol: ModelPricingCurrencySymbol
   error?: string
-  optional?: boolean
   onChange: (field: ModelPricingDraftField, value: string) => void
   onCommit: (field: ModelPricingDraftField, value: string) => void
 }
@@ -63,7 +63,6 @@ function TierPriceField({
   value,
   currencySymbol,
   error,
-  optional = false,
   onChange,
   onCommit
 }: TierPriceFieldProps) {
@@ -85,12 +84,13 @@ function TierPriceField({
       <div className={drawerClasses.responsiveValueRow}>
         <InputNumber
           min={0}
-          required={!optional}
           aria-label={ariaLabel}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? errorId : undefined}
           value={value === '' ? null : Number(value)}
-          placeholder={optional ? t('models.price.use_input_price') : '0.00'}
+          placeholder={t(
+            field === 'inputPrice' || field === 'outputPrice' ? 'common.unknown' : 'models.price.use_input_price'
+          )}
           className={drawerClasses.input}
           onValueChange={(next) => onChange(field, next === null ? '' : String(next))}
           onBlur={(next) => onCommit(field, next === null ? '' : String(next))}
@@ -223,7 +223,6 @@ function ModelPricingTierFields({
         value={tier.cacheReadPrice}
         currencySymbol={currencySymbol}
         error={errors.cacheReadPrice}
-        optional
         onChange={(field, value) => onChange(tierIndex, field, value)}
         onCommit={(field, value) => onCommit(tierIndex, field, value)}
       />
@@ -235,7 +234,6 @@ function ModelPricingTierFields({
         value={tier.cacheWritePrice}
         currencySymbol={currencySymbol}
         error={errors.cacheWritePrice}
-        optional
         onChange={(field, value) => onChange(tierIndex, field, value)}
         onCommit={(field, value) => onCommit(tierIndex, field, value)}
       />
@@ -288,7 +286,11 @@ export function ModelPricingFields({ pricing, onCommit }: ModelPricingFieldsProp
     (nextDraft: ModelPricingDraft, nextCurrencySymbol: ModelPricingCurrencySymbol = currencySymbol) => {
       const result = buildModelPricingFromDraft(pricing, nextDraft, nextCurrencySymbol)
       setErrors(result.errors)
-      if (result.pricing) {
+      if (
+        result.pricing &&
+        (nextCurrencySymbol !== getModelPricingCurrencySymbol(pricing) ||
+          !isEqual(nextDraft, createModelPricingDraft(pricing)))
+      ) {
         onCommit(result.pricing)
       }
     },
