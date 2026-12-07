@@ -29,6 +29,11 @@ describe('structured shell syntax', () => {
     )
   })
 
+  it('decodes quoted assignment values', async () => {
+    const result = await parseCommand(`DB="/a b/x.db" KEY='v' RAW=$HOME/x git status`, 'bash')
+    expect(result.commands[0].assignments?.map(({ value }) => value)).toEqual(['DB=/a b/x.db', 'KEY=v', undefined])
+  })
+
   it('records heredoc data independently from its consumer', async () => {
     const result = await parseCommand("cat <<'EOF'\nrm -rf build\nEOF", 'bash')
     expect(result.commands.map(({ words }) => words[0].value)).toEqual(['cat'])

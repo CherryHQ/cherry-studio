@@ -567,4 +567,56 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       await desktop.close()
     }
   })
+
+  it('builds an isolated childAgentConfig with only workspace context and cwd', async () => {
+    const workspaceDir = path.join(root, 'workspace')
+    fs.mkdirSync(workspaceDir, { recursive: true })
+    fs.writeFileSync(path.join(workspaceDir, 'AGENTS.md'), 'Workspace guidance marker.')
+    const agent = agentService.createAgentWithId('prompt-split-agent', {
+      type: 'pi-durable',
+      name: 'Prompt split agent',
+      instructions: 'Introduce yourself to the user and clarify requirements.',
+      model: MODEL
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(workspaceDir)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const desktop = await prepareDurableDesktop(
+      { sessionId: session.id, agentId: agent.id, modelId: MODEL },
+      () => {},
+      { contextId: 'ctx-1', namespace: 'ns-1' }
+    )
+    try {
+      const rootExtensions = desktop.agentConfig.extensions as Array<{
+        name: string
+        sections?: Array<{ key: string }>
+      }>
+      const childExtensions = desktop.childAgentConfig.extensions as Array<{
+        name: string
+        sections?: Array<{ key: string }>
+      }>
+      const rootDesktop = rootExtensions.find((extension) => extension.name === 'ns-1/cherry.desktop')
+      const childDesktop = childExtensions.find((extension) => extension.name === 'ns-1/cherry.desktop-child')
+
+      expect(rootDesktop?.sections?.map((section) => section.key)).toEqual([
+        'agent_identity',
+        'project_context',
+        'skills',
+        'mcp_instructions',
+        'cwd'
+      ])
+      expect(rootExtensions.map((extension) => extension.name)).not.toContain('ns-1/cherry.desktop-child')
+      expect(desktop.agentConfig.instructions).toContain('Introduce yourself to the user')
+
+      expect(childDesktop?.sections?.map((section) => section.key)).toEqual(['project_context', 'cwd'])
+      expect(childExtensions.map((extension) => extension.name)).not.toContain('ns-1/cherry.desktop')
+      expect(desktop.childAgentConfig.instructions).toBeNull()
+      expect(desktop.childAgentConfig.cwd).toBe(workspaceDir)
+    } finally {
+      await desktop.close()
+    }
+  })
 })

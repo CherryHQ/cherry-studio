@@ -157,6 +157,9 @@ dependency-install guard (`dependencyGuard.ts`) also use
 the barrel's `resolveInvocationCommands`, which returns every command and redirection an invocation
 runs (wrapped, substituted and nested-shell commands included) and whether any part stayed
 unresolved; it makes no policy decision of its own. The Claude Code `shell-plan` guard uses
+user-data SQLite guard also use the barrel's `resolveInvocationCommands`, which returns every
+command, redirection and heredoc an invocation runs (wrapped, substituted and nested-shell
+commands included) and whether any part stayed unresolved; it makes no policy decision of its own. The Claude Code `shell-plan` guard uses
 `isReadOnlyCommand` from the same barrel to allow only provably read-only `Bash` and
 `PowerShell` invocations in `plan` mode. The parser, semantic adapters, JSON document and the
 built-in role's destructive-operation detector are private to the directory; lint rejects

@@ -39,7 +39,7 @@ test('numbered display math leaves a readable gap from the equation', async ({ m
     (id) => window.api.ipcApi.request('navigation.open_route_in_main', { path: `/app/chat?topicId=${id}` }),
     topicId
   )
-  await page.getByRole('button', { name: topicName, exact: false }).first().click()
+  await page.getByTestId('topic-list-row').filter({ hasText: topicName }).first().click()
 
   const equation = page.locator('[data-ui~="chat.view"]:visible .katex-display:visible').first()
   const number = equation.locator('.katex-html > .tag')

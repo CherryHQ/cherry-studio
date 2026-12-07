@@ -101,7 +101,6 @@ describe('Cursor sign-in', () => {
 describe('ACP sign-in', () => {
   it.each([
     ['glm-acp-agent', ['z-ai-api-key', 'z_ai_api_key']],
-    ['qwen', ['openai']],
     ['deepseek-harness', []]
   ] as const)('hides sign-in when %s only uses externally configured credentials', (presetId, ids) => {
     render(
@@ -119,10 +118,10 @@ describe('ACP sign-in', () => {
     render(
       <LocalAgentLogin
         {...props}
-        config={{ ...config, presetId: 'qwen' }}
+        config={{ ...config, presetId: 'glm-acp-agent' }}
         authMethods={[
-          { id: 'openai', name: 'Use OpenAI API key', type: 'agent' },
-          { id: 'qwen-oauth', name: 'Qwen OAuth', type: 'agent' }
+          { id: 'z-ai-api-key', name: 'Use API key', type: 'agent' },
+          { id: 'glm-oauth', name: 'GLM OAuth', type: 'agent' }
         ]}
       />
     )
@@ -130,7 +129,7 @@ describe('ACP sign-in', () => {
     await waitFor(() =>
       expect(ipcApi.request).toHaveBeenCalledWith(
         'ai.local_agents.authenticate',
-        expect.objectContaining({ methodId: 'qwen-oauth' })
+        expect.objectContaining({ methodId: 'glm-oauth' })
       )
     )
   })
@@ -895,5 +894,33 @@ describe('external authentication', () => {
     expect(request).toHaveBeenCalledTimes(1)
     await userEvent.click(signInButton)
     expect(onTerminalMethodLogin).toHaveBeenCalledWith('terminal-login')
+  })
+
+  it('shows Qwen signed-in reauthenticate dropdown, auth-type terminal choices, and API key configuration', async () => {
+    statusRequest.mockResolvedValue({ status: 'signed-in', account: { displayName: 'OpenAI (example)' } })
+    const onTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    const onConfigureCredentials = vi.fn()
+
+    render(
+      <LocalAgentLogin
+        {...props}
+        config={{ ...config, presetId: 'qwen' }}
+        authMethods={[{ id: 'openai', name: 'Use OpenAI API key', type: 'terminal' }]}
+        onTerminalMethodLogin={vi.fn()}
+        onTerminalLogin={onTerminalLogin}
+        onConfigureCredentials={onConfigureCredentials}
+      />
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: '已登录' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: '重新登录' }))
+
+    expect(await screen.findByRole('button', { name: /Qwen OAuth/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /Qwen 订阅/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /OpenAI 兼容（终端）/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'API 密钥' })).toBeVisible()
+
+    await userEvent.click(screen.getByRole('button', { name: /Qwen OAuth/ }))
+    expect(onTerminalLogin).toHaveBeenCalledWith({ optionId: 'qwen-oauth' })
   })
 })
