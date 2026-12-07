@@ -17,7 +17,7 @@ Status: implemented
 
 ## Decision
 
-ACP 协议细节已完整封装回 Main 的 ACP 运行时与适配器边界（`src/main/ai/runtime/acp/` 与 `packages/agent-runtime-acp`）及 preset 声明内，同时保持**零 SQLite 数据迁移**与**现有移动端 remote-access 线协议完全兼容**。Spec PR `#26669` 规划的全部 4 条轨道已随基于 `#26669` 的单一实现 PR 一并交付：
+ACP 协议细节已完整封装回 Main 的 ACP 运行时与适配器边界（`src/main/ai/runtime/acp/` 与 `packages/agent-runtime-acp`）及 preset 声明内，同时保持**零 SQLite 数据迁移**与**现有移动端 remote-access 线协议完全兼容**。本 Spec 规划的全部 4 条轨道已随 `#26669` 一并落地：
 
 ### 分层架构与依赖约束
 

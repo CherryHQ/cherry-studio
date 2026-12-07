@@ -17,7 +17,7 @@ Without a clear runtime boundary, every new local protocol or capability risked 
 
 ## Decision
 
-ACP protocol details are encapsulated inside Main's ACP driver/runtime (`src/main/ai/runtime/acp/` and `packages/agent-runtime-acp`) and preset descriptors, with **zero SQLite migration** and **full wire compatibility for existing mobile remote-access clients**. All four tracks from Spec PR `#26669` ship together in a single implementation PR stacked on `#26669`:
+ACP protocol details are encapsulated inside Main's ACP driver/runtime (`src/main/ai/runtime/acp/` and `packages/agent-runtime-acp`) and preset descriptors, with **zero SQLite migration** and **full wire compatibility for existing mobile remote-access clients**. All four tracks from this Spec ship together directly in PR `#26669`:
 
 ### Layer Architecture and Dependency Rules
 
