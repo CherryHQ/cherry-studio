@@ -268,9 +268,10 @@ test(...caseDefinition('MP-105'), async ({ app, mainWindow }, testInfo) => {
       style: await window.api.preference.get('ui.window_style')
     }))
   const original = await readAppearance()
-  // #26278 replaced the primary-color presets; pick two distinct swatches from the current palette.
-  const color = original.color.toUpperCase() === '#3B66B8' ? '#525CC4' : '#3B66B8'
-  const rgb = color === '#3B66B8' ? 'rgb(59, 102, 184)' : 'rgb(82, 92, 196)'
+  // #26278 换过一次主色预设，写死色值会再次过期：打开设置页后从当前色板里挑一个与现值不同的色块，
+  // 期望的 rgb 由选中的色值算出来，断言强度不变（仍然校验偏好值、aria-pressed 和边框颜色）。
+  let color = ''
+  let rgb = ''
   const finalTransparent = original.style !== 'transparent'
   const themeButton = (name: string) =>
     page.locator('#setting-appearance-theme-mode').getByRole('button', { name, exact: true })
@@ -381,6 +382,16 @@ test(...caseDefinition('MP-105'), async ({ app, mainWindow }, testInfo) => {
       })
     }
     await test.step('Primary color updates controls and selection highlights', async () => {
+      const names = await page
+        .locator('#setting-appearance-theme-color-primary button[aria-label]')
+        .evaluateAll((nodes) =>
+          nodes.map((node) => (node.getAttribute('aria-label') || '').trim().toUpperCase()).filter(Boolean)
+        )
+      const currentColor = (original.color || '').trim().toUpperCase()
+      color = names.find((name) => name !== currentColor) ?? ''
+      expect(color, 'the primary-color palette must expose a swatch other than the current value').not.toBe('')
+      const [r, g, b] = [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16))
+      rgb = `rgb(${r}, ${g}, ${b})`
       await page
         .locator('#setting-appearance-theme-color-primary')
         .getByRole('button', { name: color, exact: true })
