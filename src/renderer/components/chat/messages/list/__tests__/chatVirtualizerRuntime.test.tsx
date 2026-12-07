@@ -389,6 +389,45 @@ describe('useChatVirtualizerRuntime', () => {
     expect(runtime?.keepMounted).toEqual([])
   })
 
+  it('pins an enclosing range when the intersectsNode fast path is unavailable', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    const view = render(
+      <SelectionRuntimeProbe
+        items={['message-a', 'message-b', 'message-c']}
+        onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+        testId="message-list"
+      />
+    )
+    void view
+
+    // Fallback path for PR #25866: without intersectsNode an enclosing range
+    // must still pin every group via boundary-point comparison.
+    const intersectsNode = Range.prototype.intersectsNode
+    vi.spyOn(Range.prototype, 'intersectsNode').mockReturnValue(false)
+    try {
+      const selection = document.getSelection()
+      if (!selection) throw new Error('Selection API is unavailable')
+      const range = document.createRange()
+      range.selectNodeContents(document.body)
+      act(() => {
+        selection.removeAllRanges()
+        selection.addRange(range)
+        document.dispatchEvent(new Event('selectionchange'))
+      })
+
+      expect(runtime?.keepMounted).toEqual([0, 1, 2])
+
+      act(() => {
+        selection.removeAllRanges()
+        document.dispatchEvent(new Event('selectionchange'))
+      })
+      expect(runtime?.keepMounted).toEqual([])
+    } finally {
+      vi.restoreAllMocks()
+      if (intersectsNode) Range.prototype.intersectsNode = intersectsNode
+    }
+  })
+
   it('ignores a padding-only selection that merely touches the list', () => {
     let runtime: ChatVirtualizerRuntime<string> | undefined
     const view = render(

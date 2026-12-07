@@ -231,9 +231,13 @@ function rangeIntersectsScroller(range: Range, scroller: HTMLElement): boolean {
   try {
     const scrollerRange = scroller.ownerDocument.createRange()
     scrollerRange.selectNodeContents(scroller)
+    // NOTE: Range constant names read reversed — END_TO_START compares
+    // this range's start against the scroller's end, and START_TO_END
+    // compares this range's end against the scroller's start. Strict
+    // inequalities keep touch-only selections unpinned.
     return (
-      range.compareBoundaryPoints(Range.END_TO_START, scrollerRange) > 0 &&
-      range.compareBoundaryPoints(Range.START_TO_END, scrollerRange) < 0
+      range.compareBoundaryPoints(Range.END_TO_START, scrollerRange) < 0 &&
+      range.compareBoundaryPoints(Range.START_TO_END, scrollerRange) > 0
     )
   } catch {
     // jsdom or detached nodes: fail closed so unrelated selections pin nothing.
