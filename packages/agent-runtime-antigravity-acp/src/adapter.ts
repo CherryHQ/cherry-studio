@@ -78,6 +78,14 @@ export type AntigravityCheckpointReader = (
   after?: number
 ) => { index: number; summary?: string } | undefined
 
+export function antigravitySteersWithPrompt(agentInfo?: { readonly version?: string | null } | null): boolean {
+  const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/.exec(agentInfo?.version?.trim() ?? '')
+  if (!match) return false
+  const major = Number(match[1])
+  const minor = Number(match[2])
+  return major > 1 || (major === 1 && minor >= 5)
+}
+
 export interface AntigravityAdapterOptions {
   readCheckpoint?: AntigravityCheckpointReader
   watchTranscript?: AntigravityTranscriptWatcher
@@ -91,7 +99,7 @@ export function createAntigravityAdapter(
   return {
     ...antigravityPermissions,
     hostMutations: 'disabled',
-    bind({ agent, sessionId, emitUpdate }) {
+    bind({ agent, agentInfo, sessionId, emitUpdate }) {
       const subagents = new AntigravitySubagentBridge(sessionId, emitUpdate, watchTranscript)
       let advertisesCompact = false
       const seenIds = new Set<string>()
@@ -142,6 +150,7 @@ export function createAntigravityAdapter(
           return builtinCommands.has(name) ? undefined : { skill: true }
         },
         compact,
+        steersWithPrompt: antigravitySteersWithPrompt(agentInfo),
         observeUpdate(update) {
           subagents.observeUpdate(update)
           if (update.sessionUpdate === 'available_commands_update') {

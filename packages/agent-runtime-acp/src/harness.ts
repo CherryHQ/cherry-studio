@@ -56,6 +56,8 @@ export interface AcpHarnessSession {
     command: AvailableCommand
   ): Partial<Pick<RuntimeCommand, 'skill' | 'aliases' | 'description' | 'argsAsMessage'>> | undefined
   readonly steer?: ThreadInput<AcpInputDraft>['steer']
+  /** True when a concurrent `session/prompt` steers the active turn and supersedes the prior prompt. */
+  readonly steersWithPrompt?: boolean
   readonly compact?: CompactThread
   observeUpdate?(update: SessionUpdate, sessionId?: string): void
   cancelSubagent?(childSessionId: string): Promise<boolean>
@@ -96,6 +98,7 @@ export interface AcpHarnessAdapter {
   readonly setupUpdate?: 'agent_message_chunk'
   bind?(input: {
     readonly agent: Pick<ClientConnection['agent'], 'request'>
+    readonly agentInfo?: InitializeResponse['agentInfo']
     readonly agentCapabilities: InitializeResponse['agentCapabilities']
     readonly initializeMetadata?: InitializeResponse['_meta']
     readonly sessionId: string

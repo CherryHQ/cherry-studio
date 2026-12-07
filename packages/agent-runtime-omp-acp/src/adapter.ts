@@ -1,4 +1,4 @@
-import type { AcpYamlModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
+import { acpConfigRecord, type AcpYamlModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
 import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 export const ompModelProfile: AcpYamlModelProfile<'omp-settings'> = {
@@ -24,7 +24,50 @@ export const ompModelProfile: AcpYamlModelProfile<'omp-settings'> = {
 }
 
 export const ompAcpAdapter: AcpHarnessAdapter = {
-  bind: () => ({
-    describeCommand: ({ name }) => (/^skill:\S+$/.test(name) ? { skill: true } : undefined)
-  })
+  bind: ({ agent, sessionId, initializeMetadata }) => {
+    const steering = acpConfigRecord(initializeMetadata?.steering)
+    return {
+      describeCommand: ({ name }) => (/^skill:\S+$/.test(name) ? { skill: true } : undefined),
+      ...(steering?.supported === true && {
+        steer: {
+          whenIdle: 'reject',
+          async submit({ inputId, content }) {
+            try {
+              const response = acpConfigRecord(await agent.request('_session/steering', { sessionId, prompt: content }))
+              if (response?.outcome === 'injected') return { status: 'acknowledged', inputId, facts: ['accepted'] }
+              if (response?.outcome === 'promptRequired')
+                return {
+                  status: 'rejected',
+                  inputId,
+                  error: { operation: 'steer', code: 'no-active-turn', message: 'OMP requires a new prompt' }
+                }
+              if (response?.outcome === 'failed')
+                return {
+                  status: 'rejected',
+                  inputId,
+                  error: {
+                    operation: 'steer',
+                    code: 'refused',
+                    message:
+                      typeof response.reason === 'string' && response.reason ? response.reason : 'OMP refused steer'
+                  }
+                }
+            } catch (error) {
+              if (error instanceof Error && 'code' in error && (error.code === -32601 || error.code === -32602))
+                return {
+                  status: 'rejected',
+                  inputId,
+                  error: { operation: 'steer', code: 'refused', message: error.message }
+                }
+            }
+            return {
+              status: 'unknown',
+              inputId,
+              error: { operation: 'steer', code: 'missing-receipt', message: 'OMP did not confirm steer admission' }
+            }
+          }
+        }
+      })
+    }
+  }
 }

@@ -36,10 +36,12 @@ import type {
 } from './types'
 
 interface Prompt {
-  readonly input: InputState
+  input: InputState
+  sequence: number
   readonly permissions: AbortController
   readonly done: Promise<OperationResult<void>>
   settle(result: OperationResult<void>): void
+  readonly completed: PromiseWithResolvers<AcpPromptOutcome>
 }
 type Frame = SessionNotification | AcpNativeTurn
 interface Setup {
@@ -163,6 +165,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
         input: { ...owner.active.input, error: failure('prompt', code, code) }
       })
       owner.active.settle(unavailable('prompt', code))
+      owner.active.completed.reject(new Error('ACP connection closed'))
     }
     owner.projection?.publish({ type: 'gap', reason: 'disconnected' })
     owner.projection?.publish({ type: 'activity.changed', activity: { state: 'unknown' } })
@@ -371,6 +374,66 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     }
   }
 
+  function attachPrompt(owner: Owner, prompt: Prompt, seq: number, draft: AcpInputDraft): void {
+    const { session, projection } = owner
+    if (!session) return
+    const harness = owner.desktop?.harness
+    const complete = (outcome: OperationResult<void>) => {
+      owner.desktop?.finish()
+      prompt.permissions.abort()
+      owner.active = undefined
+      prompt.settle(outcome)
+    }
+    void session.prompt([...draft.content], harness?.promptMeta).then(
+      async ({ response, usage }) => {
+        await enqueue(owner, async () => {
+          if (owner.lost) {
+            prompt.completed.reject(new Error('ACP connection closed'))
+            return
+          }
+          if (owner.active !== prompt || prompt.sequence !== seq) {
+            projection?.rememberPrompt(draft.inputId, response)
+            return
+          }
+          if (typeof response.stopReason !== 'string' || !Object.hasOwn(stopOutcomes, response.stopReason)) {
+            const invalid = new Error('Invalid ACP stop reason')
+            prompt.completed.reject(invalid)
+            throw invalid
+          }
+          projection?.rememberPrompt(draft.inputId, response)
+          await projection?.finish('complete')
+          const outcome = stopOutcomes[response.stopReason]
+          projection?.publish({ type: 'input.changed', input: { ...prompt.input, outcome } })
+          projection?.publish({ type: 'activity.changed', activity: { state: 'idle' } })
+          complete({ status: 'confirmed', value: undefined })
+          prompt.completed.resolve({
+            stopReason: response.stopReason,
+            usage,
+            context: harness?.contextAfterPrompt?.(response, draft.inputId)
+          })
+        })
+      },
+      async (error: unknown) => {
+        await enqueue(owner, async () => {
+          if (owner.lost || connection?.signal.aborted || !(error instanceof RequestError)) {
+            if (owner.active === prompt && prompt.sequence === seq) prompt.completed.reject(error)
+            lose(owner, 'source-lost')
+            return
+          }
+          if (owner.active !== prompt || prompt.sequence !== seq) return
+          await projection?.finish('unknown')
+          projection?.publish({
+            type: 'input.changed',
+            input: { ...prompt.input, outcome: 'failed', error: failure('prompt', 'remote-error', error) }
+          })
+          projection?.publish({ type: 'activity.changed', activity: { state: 'unknown' } })
+          complete({ status: 'rejected', error: failure('prompt', 'remote-error', error) })
+          prompt.completed.reject(error)
+        })
+      }
+    )
+  }
+
   function dispatch(
     owner: Owner,
     input: AcpInputDraft
@@ -397,62 +460,57 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       return reject('unsupported-prompt-content', 'unsupported')
 
     const result = Promise.withResolvers<OperationResult<void>>()
+    const completed = Promise.withResolvers<AcpPromptOutcome>()
     const prompt: Prompt = {
       input: { inputId: input.inputId, facts: ['dispatch-started'] },
+      sequence: 0,
       permissions: new AbortController(),
       done: result.promise,
-      settle: result.resolve
+      settle: result.resolve,
+      completed
     }
     owner.active = prompt
     owner.inputs?.add(input.inputId)
     projection?.boundary()
     projection?.publish({ type: 'input.changed', input: prompt.input })
     projection?.publish({ type: 'activity.changed', activity: { state: 'active' } })
-    function complete(outcome: OperationResult<void>) {
-      owner.desktop?.finish()
-      prompt.permissions.abort()
-      owner.active = undefined
-      prompt.settle(outcome)
+    attachPrompt(owner, prompt, 0, input)
+    return {
+      receipt: { status: 'acknowledged', inputId: input.inputId, facts: ['dispatch-started'] },
+      completed: completed.promise
     }
-    const harness = owner.desktop?.harness
-    const completed = session.prompt([...input.content], harness?.promptMeta).then(
-      async ({ response, usage }) => {
-        await enqueue(owner, async () => {
-          if (owner.lost) return
-          if (typeof response.stopReason !== 'string' || !Object.hasOwn(stopOutcomes, response.stopReason))
-            throw new Error('Invalid ACP stop reason')
-          projection?.rememberPrompt(input.inputId, response)
-          await projection?.finish('complete')
-          const outcome = stopOutcomes[response.stopReason]
-          projection?.publish({ type: 'input.changed', input: { ...prompt.input, outcome } })
-          projection?.publish({ type: 'activity.changed', activity: { state: 'idle' } })
-          complete({ status: 'confirmed', value: undefined })
-        })
-        if (owner.lost) throw new Error('ACP connection closed')
-        return {
-          stopReason: response.stopReason,
-          usage,
-          context: harness?.contextAfterPrompt?.(response, input.inputId)
-        }
-      },
-      async (error: unknown) => {
-        await enqueue(owner, async () => {
-          if (owner.lost || connection?.signal.aborted || !(error instanceof RequestError)) {
-            lose(owner, 'source-lost')
-            return
-          }
-          await projection?.finish('unknown')
-          projection?.publish({
-            type: 'input.changed',
-            input: { ...prompt.input, outcome: 'failed', error: failure('prompt', 'remote-error', error) }
-          })
-          projection?.publish({ type: 'activity.changed', activity: { state: 'unknown' } })
-          complete({ status: 'rejected', error: failure('prompt', 'remote-error', error) })
-        })
-        throw error
-      }
-    )
-    return { receipt: { status: 'acknowledged', inputId: input.inputId, facts: ['dispatch-started'] }, completed }
+  }
+
+  function steerWithPrompt(owner: Owner, draft: AcpInputDraft): SubmitResult {
+    const reject = (code: string, message: string, status: 'rejected' | 'unsupported' = 'rejected'): SubmitResult => ({
+      status,
+      inputId: draft.inputId,
+      error: failure('steer', code, message)
+    })
+    if (state !== 'running' || !owner.session || !connection || owner.lost || connection.signal.aborted) {
+      return reject('source-unavailable', 'ACP session is unavailable')
+    }
+    const prompt = owner.active
+    if (!prompt) return reject('no-active-turn', 'ACP turn is not active')
+    if (owner.inputs?.has(draft.inputId)) return reject('duplicate-input', 'Duplicate steer input ID')
+    const promptCapabilities = capabilities?.promptCapabilities
+    if (
+      draft.content.some(
+        (part) =>
+          (part.type === 'image' && !promptCapabilities?.image) ||
+          (part.type === 'audio' && !promptCapabilities?.audio) ||
+          (part.type === 'resource' && !promptCapabilities?.embeddedContext)
+      )
+    ) {
+      return reject('unsupported-prompt-content', 'Unsupported prompt content', 'unsupported')
+    }
+
+    const seq = ++prompt.sequence
+    owner.inputs?.add(draft.inputId)
+    prompt.input = { inputId: draft.inputId, facts: ['accepted', 'dispatch-started'] }
+    owner.projection?.publish({ type: 'input.changed', input: prompt.input })
+    attachPrompt(owner, prompt, seq, draft)
+    return { status: 'acknowledged', inputId: draft.inputId, facts: ['accepted'] }
   }
 
   async function interrupt(owner: Owner): Promise<OperationResult<void>> {
@@ -627,7 +685,21 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
         setConfigOption: acp.setConfigOption,
         legacyEffort: updates.harness?.legacyEffort,
         predictPrompt: updates.harness?.predictPrompt,
-        steer: updates.harness?.steer,
+        steer:
+          updates.harness?.steer ??
+          (updates.harness?.steersWithPrompt
+            ? {
+                whenIdle: 'reject',
+                submit: async (draft) =>
+                  available()
+                    ? steerWithPrompt(owner, draft)
+                    : {
+                        status: 'rejected',
+                        inputId: draft.inputId,
+                        error: failure('steer', 'access-closed', 'Access is closed')
+                      }
+              }
+            : undefined),
         get awaitingNativeTurn() {
           return updates.awaitingNativeTurn
         },

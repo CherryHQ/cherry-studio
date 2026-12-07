@@ -94,8 +94,58 @@ export const codeBuddyPreset = {
   id: codeBuddyCli.id,
   profile,
   protocol: {
-    bind: () => ({
-      describeCommand: ({ _meta }) => (_meta?.type === 'skill' ? { skill: true } : undefined)
+    bind: ({ agent, sessionId }) => ({
+      describeCommand: ({ _meta }) => (_meta?.type === 'skill' ? { skill: true } : undefined),
+      steer: {
+        whenIdle: 'reject',
+        async submit({ inputId, content }) {
+          try {
+            const response = acpConfigRecord(
+              await agent.request('session/steer', {
+                sessionId,
+                contentBlocks: content,
+                clientUserMessageId: inputId
+              })
+            )
+            if (response?.steered === true) {
+              return { status: 'acknowledged', inputId, facts: ['accepted', 'queued'] }
+            }
+            if (response?.steered === false) {
+              if (response.reason === 'idle') {
+                return {
+                  status: 'rejected',
+                  inputId,
+                  error: { operation: 'steer', code: 'no-active-turn', message: 'CodeBuddy turn is idle' }
+                }
+              }
+              return {
+                status: 'rejected',
+                inputId,
+                error: {
+                  operation: 'steer',
+                  code: 'refused',
+                  message:
+                    typeof response.reason === 'string' && response.reason
+                      ? `CodeBuddy refused steer (${response.reason})`
+                      : 'CodeBuddy refused steer'
+                }
+              }
+            }
+          } catch (error) {
+            if (error instanceof Error && 'code' in error && (error.code === -32601 || error.code === -32602))
+              return {
+                status: 'rejected',
+                inputId,
+                error: { operation: 'steer', code: 'refused', message: error.message }
+              }
+          }
+          return {
+            status: 'unknown',
+            inputId,
+            error: { operation: 'steer', code: 'missing-receipt', message: 'CodeBuddy did not confirm steer admission' }
+          }
+        }
+      }
     })
   } satisfies AcpHarnessAdapter,
   automationName(name: string, input: unknown) {

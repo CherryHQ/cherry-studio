@@ -253,6 +253,7 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
           bindHarness: (currentModel: () => string | undefined) =>
             harness?.bind?.({
               agent,
+              agentInfo: response.agentInfo,
               agentCapabilities: capabilities,
               initializeMetadata: response._meta,
               sessionId: id,

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { acpConfigRecord, type AcpJsonModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
-import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
+import type { AcpHarnessAdapter, AcpHarnessSession } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { qwenCli, qwenModelId } from './cli'
 import { QwenSubagentBridge, type QwenSubagentWatcher } from './subagent'
@@ -112,8 +112,29 @@ class QwenPromptSuggestion {
   }
 }
 
+type QwenSteerHandler = NonNullable<AcpHarnessSession['steer']>
+type QwenSteerParams = Parameters<QwenSteerHandler['submit']>[0]
+type QwenSteerResult = Awaited<ReturnType<QwenSteerHandler['submit']>>
+
+interface QwenPendingSteer {
+  readonly inputId: QwenSteerParams['inputId']
+  readonly content: QwenSteerParams['content']
+  readonly resolve: (result: QwenSteerResult) => void
+}
+
+const drainQueueRequest = {
+  parse(value: unknown): { sessionId: string } {
+    const record = acpConfigRecord(value)
+    const sessionId = record && nonEmptyString(record.sessionId)
+    if (!sessionId) throw new Error('Invalid Qwen craft/drainMidTurnQueue params: missing sessionId')
+    return { sessionId }
+  }
+}
+
 export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWatcher }): AcpHarnessAdapter {
   const sessions = new Map<string, QwenPromptSuggestion>()
+  const activePrompts = new Map<string, number>()
+  const pendingSteers = new Map<string, QwenPendingSteer[]>()
   const getSession = (sessionId: string) => {
     let latch = sessions.get(sessionId)
     if (!latch) {
@@ -122,25 +143,66 @@ export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWa
     }
     return latch
   }
+  const rejectPendingSteers = (sessionId: string, message: string) => {
+    const queue = pendingSteers.get(sessionId)
+    if (!queue || queue.length === 0) return
+    pendingSteers.delete(sessionId)
+    for (const entry of queue) {
+      entry.resolve({
+        status: 'rejected',
+        inputId: entry.inputId,
+        error: { operation: 'steer', code: 'no-active-turn', message }
+      })
+    }
+  }
 
   return {
+    registerRequests(onRequest) {
+      onRequest('craft/drainMidTurnQueue', drainQueueRequest, async ({ sessionId }) => {
+        const queue = pendingSteers.get(sessionId)
+        if (!queue || queue.length === 0) return { items: [], hasQueuedPrompt: false }
+        pendingSteers.delete(sessionId)
+        const items = queue.map((entry) => ({ content: entry.content }))
+        for (const entry of queue) {
+          entry.resolve({ status: 'acknowledged', inputId: entry.inputId, facts: ['accepted'] })
+        }
+        return { items, hasQueuedPrompt: false }
+      })
+    },
     registerProtocol(host) {
       host.onNotification('qwen/notify/session/prompt-suggestion', qwenSuggestionNotification, (event) => {
         if (event) sessions.get(event.sessionId)?.accept(event.suggestion, event.promptId)
       })
       return (sessionId) => {
         const latch = getSession(sessionId)
+        activePrompts.set(sessionId, (activePrompts.get(sessionId) ?? 0) + 1)
         latch.beginPrompt()
+        let settled = false
+        const finishPrompt = () => {
+          if (settled) return
+          settled = true
+          const remaining = (activePrompts.get(sessionId) ?? 1) - 1
+          if (remaining <= 0) {
+            activePrompts.delete(sessionId)
+            rejectPendingSteers(sessionId, 'Qwen turn ended before draining steer input')
+          } else {
+            activePrompts.set(sessionId, remaining)
+          }
+        }
         return {
           read: (response) => {
+            finishPrompt()
             latch.finishPrompt(response.stopReason)
             return undefined
           },
-          release: () => latch.abortPrompt()
+          release: () => {
+            finishPrompt()
+            latch.abortPrompt()
+          }
         }
       }
     },
-    bind({ sessionId, cwd, emitUpdate }) {
+    bind({ agent, sessionId, cwd, emitUpdate }) {
       const latch = getSession(sessionId)
       const subagents =
         cwd && options?.watchSubagents
@@ -157,10 +219,45 @@ export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWa
             ...(aliases.length > 0 && { aliases })
           }
         },
+        steer: {
+          whenIdle: 'reject',
+          submit({ inputId, content }) {
+            if (!activePrompts.has(sessionId)) {
+              return Promise.resolve({
+                status: 'rejected',
+                inputId,
+                error: { operation: 'steer', code: 'no-active-turn', message: 'Qwen turn is not active' }
+              })
+            }
+            return new Promise<QwenSteerResult>((resolve) => {
+              const entry: QwenPendingSteer = { inputId, content, resolve }
+              const queue = pendingSteers.get(sessionId) ?? []
+              queue.push(entry)
+              pendingSteers.set(sessionId, queue)
+              void agent.request('craft/midTurnSendNow', { sessionId }).catch((error: unknown) => {
+                const current = pendingSteers.get(sessionId)
+                const index = current?.indexOf(entry) ?? -1
+                if (!current || index < 0) return
+                current.splice(index, 1)
+                if (current.length === 0) pendingSteers.delete(sessionId)
+                const message = error instanceof Error ? error.message : 'Qwen refused mid-turn steer'
+                const refused =
+                  error instanceof Error && 'code' in error && (error.code === -32601 || error.code === -32602)
+                resolve({
+                  status: refused ? 'rejected' : 'unknown',
+                  inputId,
+                  error: { operation: 'steer', code: refused ? 'refused' : 'missing-receipt', message }
+                })
+              })
+            })
+          }
+        },
         observeUpdate: subagents ? (update) => subagents.observeUpdate(update) : undefined,
         predictPrompt: (signal) => latch.read(signal),
         close() {
           subagents?.close()
+          activePrompts.delete(sessionId)
+          rejectPendingSteers(sessionId, 'Qwen session closed before draining steer input')
           latch.clear()
           sessions.delete(sessionId)
         }
