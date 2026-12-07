@@ -2,12 +2,15 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { type Span, SpanStatusCode } from '@opentelemetry/api'
 import { isToolUIPart } from 'ai'
+import { and, eq } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
 import { hasProductInputId, runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as childContexts } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
@@ -16,9 +19,11 @@ import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/ag
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions } from '@main/ai/agentSession/fork'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
+import { resolveClaudeLoginConfigDir } from '@main/ai/runtime/claudeCode'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { serializeError } from '@main/ai/utils/serializeError'
@@ -36,7 +41,8 @@ import {
 import { t } from '@main/i18n'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { getFullChromeWindowInfos } from '@main/utils/fullChromeWindows'
-import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
+import { MessagePartBody, asMessagePartId } from '@main/utils/MessagePartBody'
+import { getShellEnv } from '@main/utils/shellEnv'
 import { AGENT_RUNTIME_BUILTIN_COMMANDS } from '@shared/ai/agentRuntimeCapabilities'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY, type AgentSessionApiRetryInfo } from '@shared/ai/agentSessionApiRetry'
 import {
@@ -124,9 +130,18 @@ import {
   type ServiceTierSelection,
   type UniqueModelId
 } from '@shared/data/types/model'
-import { type AgentTaskEventPartData, getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
+import {
+  type AgentTaskEventPartData,
+  type ContextHandoffAgent,
+  type ContextHandoffFromAgent,
+  type ContextHandoffPartData,
+  getKnowledgeBaseIdsFromParts,
+  stripContextHandoffPart
+} from '@shared/data/types/uiParts'
+import type { AgentSessionTransitionPreview } from '@shared/ipc/schemas/ai'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
+import { isExternalCliProvider } from '@shared/utils/provider'
 
 import { prepareAgentConfigApproval } from '../agents/agentConfigTool'
 import { applyTurnInputAttributes, deriveRootSpanId, startAiChildTurnSpan } from '../observability'
@@ -195,7 +210,13 @@ import { bindNativeInput, markLocalInput, nativeOutcomeTerminal } from './native
 import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBackend'
 import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
 import { RootMessageProjection } from './RootMessageProjection'
-import { readSessionHistory } from './sessionHistory'
+import { readSessionHistory, type ReadSessionHistoryOptions } from './sessionHistory'
+import {
+  isLiveRuntimeKind,
+  planSessionTransitionTx,
+  type ResolvedBranchContext,
+  type TargetAgentRuntime
+} from './threadOwnership'
 
 const logger = loggerService.withContext('AgentSessionRuntimeService')
 const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
@@ -1253,6 +1274,123 @@ export class AgentSessionRuntimeService extends BaseService {
     return turn
   }
 
+  async getTransitionPreview(sessionId: string, branchHeadId?: string): Promise<AgentSessionTransitionPreview> {
+    let session: ReturnType<typeof agentSessionService.getById>
+    try {
+      session = agentSessionService.getById(sessionId)
+    } catch {
+      return { kind: 'none' }
+    }
+    if (!session?.agentId || session.deletedAt) return { kind: 'none' }
+    const agent = agentService.getAgent(session.agentId)
+    if (!agent || !isLiveRuntimeKind(agent.type)) return { kind: 'none' }
+
+    const db = application.get('DbService').getDb()
+    const head = branchHeadId ?? getAgentSessionHead(db, sessionId)
+    if (!head) return { kind: 'none' }
+
+    const target = await this.resolveTargetAgentRuntime(sessionId, agent, {
+      sessionModel: session.model ?? null,
+      headless: false
+    })
+    if (!target) return { kind: 'none' }
+
+    const { plan, latestContext, hasVisibleHistory, lastCommittedAgent } = planSessionTransitionTx(
+      db,
+      sessionId,
+      target,
+      head
+    )
+    if (!hasVisibleHistory) return { kind: 'none' }
+    if (plan.kind === 'reuse' && (!lastCommittedAgent?.id || lastCommittedAgent.id === agent.id)) {
+      return { kind: 'none' }
+    }
+
+    const kind: AgentSessionTransitionPreview['kind'] =
+      plan.kind === 'resume_with_delta' ? 'delta' : plan.kind === 'create_fresh' ? 'full' : 'native_reuse'
+    const { fromAgent, toAgent } = buildTransitionAgents(lastCommittedAgent, latestContext, agent)
+    return {
+      kind,
+      fromAgent,
+      toAgent,
+      ...(plan.kind === 'resume_with_delta' ? { deltaMessageCount: plan.deltaMessageCount } : {})
+    }
+  }
+
+  private async resolveClaudeConfigDirForTarget(
+    agent: AgentEntity,
+    sessionModel?: string | null,
+    headless = false,
+    activeContextId?: string
+  ): Promise<string | null> {
+    if (activeContextId) {
+      try {
+        const active = childContexts.context(activeContextId)
+        if (active.runtimeKind === 'claude-code') {
+          return active.runtimeMeta?.configDir ?? null
+        }
+      } catch {
+        // Context row may not exist in synthetic unit tests; fall back to provider/path resolution.
+      }
+    }
+    const uniqueModelId = headless ? agent.model : (sessionModel ?? agent.model)
+    if (uniqueModelId && isUniqueModelId(uniqueModelId)) {
+      try {
+        const { providerId } = parseUniqueModelId(uniqueModelId)
+        const provider = providerService.getByProviderId(providerId)
+        if (provider && isExternalCliProvider(provider)) {
+          const loginShellEnv = await getShellEnv().catch(() => process.env)
+          return resolveClaudeLoginConfigDir(loginShellEnv)
+        }
+      } catch {
+        // Provider lookup can fail in unit tests or for deleted providers; fall back to default Claude root.
+      }
+    }
+    try {
+      return application.getPath('feature.agents.claude.root') || null
+    } catch {
+      return null
+    }
+  }
+
+  private async resolveTargetAgentRuntime(
+    sessionId: string,
+    agent: AgentEntity,
+    options: { headless?: boolean; sessionModel?: string | null; activeContextId?: string } = {}
+  ): Promise<TargetAgentRuntime | undefined> {
+    if (!isLiveRuntimeKind(agent.type)) return undefined
+    if (agent.type === 'pi-durable') {
+      return { kind: 'pi-durable', agentId: agent.id, agentUpdatedAt: agent.updatedAt }
+    }
+    if (agent.type === 'local') {
+      let localProviderId: string | null = agent.localRuntime?.providerId ?? null
+      try {
+        localProviderId = agentProviderService.getProjection(agent.id)?.providerId ?? localProviderId
+      } catch {
+        // Fall back to embedded localRuntime.providerId when provider binding is absent.
+      }
+      return {
+        kind: 'local',
+        agentId: agent.id,
+        agentUpdatedAt: agent.updatedAt,
+        localProviderId
+      }
+    }
+    const sessionModel =
+      options.sessionModel !== undefined ? options.sessionModel : this.readSessionModelOverride(sessionId)
+    return {
+      kind: 'claude-code',
+      agentId: agent.id,
+      agentUpdatedAt: agent.updatedAt,
+      claudeConfigDir: await this.resolveClaudeConfigDirForTarget(
+        agent,
+        sessionModel,
+        options.headless === true,
+        options.activeContextId
+      )
+    }
+  }
+
   private getAgentExecutionId(
     agent: AgentEntity | null | undefined,
     sessionModelOverride?: UniqueModelId | null
@@ -1397,10 +1535,20 @@ export class AgentSessionRuntimeService extends BaseService {
       await this.prepareBranch(sessionId, head)
       if (agentSessionMessageService.captureHead(sessionId) !== head) return []
       const previousEntry = this.entries.get(sessionId)
+      if (previousEntry && (previousEntry.agentId !== agent.id || previousEntry.agentType !== agent.type)) {
+        return cache.getShared(key) ?? this.builtinCommands(agent.type)
+      }
       const previousConnection = previousEntry && this.currentConnection(previousEntry)
       const connection = await this.ensureSessionConnection(sessionId)
       const entry = this.entries.get(sessionId)
-      if (entry && connection && this.currentConnection(entry) === connection && !entry.closing) {
+      if (
+        entry &&
+        entry.agentId === agent.id &&
+        entry.agentType === agent.type &&
+        connection &&
+        this.currentConnection(entry) === connection &&
+        !entry.closing
+      ) {
         const forceReload = capabilities.liveCatalog === 'query' && previousConnection === connection
         const commands = await connection.getSupportedCommands?.(forceReload || undefined)
         if (
@@ -3065,7 +3213,11 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private hydrateResumeToken(entry: AgentSessionRuntimeEntry): void {
-    const runtimeResumeToken = agentSessionMessageService.getLastRuntimeResumeToken(entry.sessionId, entry.branchHead)
+    const runtimeResumeToken = agentSessionMessageService.getLastRuntimeResumeToken(
+      entry.sessionId,
+      entry.branchHead,
+      isLiveRuntimeKind(entry.agentType) ? entry.agentType : undefined
+    )
     if (runtimeResumeToken && !entry.lastResumeToken) entry.lastResumeToken = runtimeResumeToken
   }
 
@@ -3553,6 +3705,21 @@ export class AgentSessionRuntimeService extends BaseService {
 
     await this.prepareBranch(sessionId, branchHead)
     if (agentSessionMessageService.captureHead(sessionId) !== branchHead) return { accepted: false }
+    const existingEntry = this.entries.get(sessionId)
+    if (existingEntry && (existingEntry.agentId !== agent.id || existingEntry.agentType !== agent.type)) {
+      if (expectedConnection || this.isSessionBusy(sessionId)) return { accepted: false }
+      existingEntry.lastResumeToken = undefined
+      existingEntry.usageCapture = undefined
+      const closing = this.closingSessions.get(sessionId)
+      if (closing) closing.resumeToken = undefined
+      await this.closeSession(sessionId)
+      if (
+        agentSessionMessageService.captureHead(sessionId) !== branchHead ||
+        agentSessionService.getById(sessionId).agentId !== agent.id
+      ) {
+        return { accepted: false }
+      }
+    }
     const connection = await this.ensureSessionConnection(sessionId)
     const entry = this.entries.get(sessionId)
     const generation = entry?.connectionGeneration
@@ -4433,7 +4600,86 @@ export class AgentSessionRuntimeService extends BaseService {
     if (entry.stopping || !this.isTurnLive(entry, turn)) return
     const connection = this.currentConnection(entry)
     if (!connection) throw new Error('Agent runtime connection unavailable')
-    const context = await readSessionHistory(entry.sessionId, turn.userMessage.id, connection.contextId)
+
+    let historyOptions: ReadSessionHistoryOptions | undefined
+    let pendingHandoff: ContextHandoffPartData | undefined
+    const db = application.get('DbService').getDb()
+    const currentAgent = agentService.getAgent(entry.agentId)
+    const target = currentAgent
+      ? await this.resolveTargetAgentRuntime(entry.sessionId, currentAgent, {
+          headless: turn.headless === true,
+          activeContextId: connection.contextId
+        })
+      : undefined
+    const persistedUserRow =
+      target && turn.taskIds.includes(turn.userMessage.id)
+        ? db
+            .select({
+              parentId: agentSessionMessageTable.parentId,
+              contextId: agentSessionMessageTable.contextId,
+              inputContextId: agentSessionMessageTable.inputContextId
+            })
+            .from(agentSessionMessageTable)
+            .where(
+              and(
+                eq(agentSessionMessageTable.sessionId, entry.sessionId),
+                eq(agentSessionMessageTable.id, turn.userMessage.id)
+              )
+            )
+            .get()
+        : undefined
+    const preTurnHead = persistedUserRow
+      ? (persistedUserRow.parentId ?? getAgentSessionHead(db, entry.sessionId))
+      : undefined
+    const boundContextId = persistedUserRow?.contextId ?? persistedUserRow?.inputContextId ?? undefined
+    const boundContext = boundContextId ? childContexts.context(boundContextId) : undefined
+    const usesNativeBoundContext =
+      boundContext !== undefined &&
+      boundContext.handoffStatus === 'none' &&
+      !boundContext.projectionState?.referenceHistory
+
+    if (target && currentAgent && preTurnHead) {
+      const { plan, latestContext, lastCommittedAgent } = planSessionTransitionTx(
+        db,
+        entry.sessionId,
+        target,
+        preTurnHead
+      )
+      if (usesNativeBoundContext) {
+        if (lastCommittedAgent?.id && lastCommittedAgent.id !== currentAgent.id) {
+          pendingHandoff = buildContextHandoffData('native_reuse', lastCommittedAgent, latestContext, currentAgent)
+        }
+      } else if (plan.kind === 'resume_with_delta') {
+        const connectionMatchesPlan = !connection.contextId || connection.contextId === plan.context.id
+        historyOptions = connectionMatchesPlan
+          ? { afterMessageId: plan.lastSeenMessageId, maxTokens: 16_000 }
+          : { maxTokens: 16_000 }
+        if (connectionMatchesPlan) {
+          pendingHandoff = buildContextHandoffData(
+            'delta',
+            lastCommittedAgent,
+            latestContext,
+            currentAgent,
+            plan.deltaMessageCount
+          )
+        } else {
+          pendingHandoff = buildContextHandoffData('full', lastCommittedAgent, latestContext, currentAgent)
+        }
+      } else if (plan.kind === 'create_fresh' && plan.handoffCutoffMessageId !== null) {
+        historyOptions = { maxTokens: 16_000 }
+        pendingHandoff = buildContextHandoffData('full', lastCommittedAgent, latestContext, currentAgent)
+      } else if (plan.kind === 'reuse' && lastCommittedAgent?.id && lastCommittedAgent.id !== currentAgent.id) {
+        pendingHandoff = buildContextHandoffData('native_reuse', lastCommittedAgent, latestContext, currentAgent)
+      }
+    }
+
+    const context = await readSessionHistory(
+      entry.sessionId,
+      turn.userMessage.id,
+      connection.contextId,
+      false,
+      historyOptions
+    )
     if (
       !this.isCurrentEntry(entry) ||
       this.currentTurn(entry) !== turn ||
@@ -4441,11 +4687,31 @@ export class AgentSessionRuntimeService extends BaseService {
       this.currentConnection(entry) !== connection
     )
       return
+    const sanitizedParts = stripContextHandoffPart(turn.userMessage.data?.parts ?? [])
+    const outboundMessage =
+      sanitizedParts.length !== (turn.userMessage.data?.parts?.length ?? 0)
+        ? { ...turn.userMessage, data: { ...turn.userMessage.data, parts: sanitizedParts } }
+        : turn.userMessage
     await connection.send({
-      message: turn.userMessage,
+      message: outboundMessage,
       systemReminder: turn.systemReminder === true,
       ...(context && { context })
     })
+    if (
+      pendingHandoff &&
+      turn.taskIds.includes(turn.userMessage.id) &&
+      (pendingHandoff.mode === 'native_reuse' || Boolean(context))
+    ) {
+      try {
+        agentSessionMessageService.attachContextHandoffPart?.(entry.sessionId, turn.userMessage.id, pendingHandoff)
+      } catch (error) {
+        logger.warn('Failed to attach data-handoff part after native admission', {
+          sessionId: entry.sessionId,
+          messageId: turn.userMessage.id,
+          error
+        })
+      }
+    }
   }
 
   private publishRootMessage(
@@ -5550,6 +5816,74 @@ export class AgentSessionRuntimeService extends BaseService {
       clearTimeout(timer)
       settled.resolve()
     }
+  }
+}
+
+function runtimeFallbackName(context?: ResolvedBranchContext): string {
+  switch (context?.row.runtimeKind) {
+    case 'pi-durable':
+      return 'Cherry Agent'
+    case 'claude-code':
+      return 'Claude Code'
+    case 'local':
+      return context.row.localProviderId ?? 'Local Agent'
+    default:
+      return 'Previous Agent'
+  }
+}
+
+function buildTransitionAgents(
+  lastCommittedAgent: MessageSnapshot | null,
+  latestContext: ResolvedBranchContext | undefined,
+  toAgentEntity: AgentEntity
+): { fromAgent: ContextHandoffFromAgent; toAgent: ContextHandoffAgent } {
+  let fromAgentEntity: AgentEntity | null = null
+  if (lastCommittedAgent?.id) {
+    try {
+      fromAgentEntity = agentService.getAgent(lastCommittedAgent.id)
+    } catch {
+      fromAgentEntity = null
+    }
+  }
+  const fromType = fromAgentEntity?.type ?? latestContext?.row.runtimeKind
+  const fromEmoji = lastCommittedAgent?.emoji?.trim() || fromAgentEntity?.configuration?.avatar?.trim() || undefined
+  const fromAvatarFileId = lastCommittedAgent?.avatarFileId ?? fromAgentEntity?.avatarFileId
+  const fromAgent: ContextHandoffFromAgent = lastCommittedAgent
+    ? {
+        id: lastCommittedAgent.id,
+        name: lastCommittedAgent.name,
+        ...(fromType !== undefined ? { type: fromType } : {}),
+        ...(fromEmoji !== undefined ? { emoji: fromEmoji } : {}),
+        ...(fromAvatarFileId !== undefined ? { avatarFileId: fromAvatarFileId } : {})
+      }
+    : {
+        name: runtimeFallbackName(latestContext),
+        ...(latestContext?.row.runtimeKind !== undefined ? { type: latestContext.row.runtimeKind } : {})
+      }
+  const toEmoji = toAgentEntity.configuration?.avatar?.trim() || undefined
+  const toAgent: ContextHandoffAgent = {
+    id: toAgentEntity.id,
+    name: toAgentEntity.name,
+    type: toAgentEntity.type,
+    ...(toEmoji !== undefined ? { emoji: toEmoji } : {}),
+    ...(toAgentEntity.avatarFileId !== undefined ? { avatarFileId: toAgentEntity.avatarFileId } : {})
+  }
+  return { fromAgent, toAgent }
+}
+
+function buildContextHandoffData(
+  mode: ContextHandoffPartData['mode'],
+  lastCommittedAgent: MessageSnapshot | null,
+  latestContext: ResolvedBranchContext | undefined,
+  toAgentEntity: AgentEntity,
+  deltaMessageCount?: number
+): ContextHandoffPartData {
+  const { fromAgent, toAgent } = buildTransitionAgents(lastCommittedAgent, latestContext, toAgentEntity)
+  return {
+    mode,
+    fromAgent,
+    toAgent,
+    ...(deltaMessageCount !== undefined ? { deltaMessageCount } : {})
   }
 }
 

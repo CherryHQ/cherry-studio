@@ -139,8 +139,8 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     providerSessionId(): Promise<string | undefined>
     behaviorToolCallId(call: CallRef): Promise<string | undefined>
     configure(change: AgentChange): Promise<void>
-    /** Admit reference text once without starting a run or displaying a product message. */
-    initializeContext(text: string): Promise<void>
+    /** Admit reference text once per requestId without starting a run or displaying a product message. */
+    initializeContext(text: string, requestId?: string): Promise<void>
     compact(instructions?: string): Promise<OperationResult<{ compacted: boolean; summary?: string }>>
     executeCommand(command: RuntimeCommandInvocation): Promise<GoalNotice>
     permissionModeChanged(): Promise<OperationResult<void>>
@@ -1108,12 +1108,12 @@ export async function createPiDurableRuntime(
           if (unavailable()) throw new Error('Durable access is closed')
           await native.commit((tx) => configure(tx, entry.conversation.id, withBehavior(change)), context)
         },
-        async initializeContext(text) {
+        async initializeContext(text, requestId = 'cherry.reference-context') {
           if (unavailable()) throw new Error('Durable access is closed')
           await entry.conversation.submit(
             {
               type: 'write',
-              requestId: 'cherry.reference-context',
+              requestId,
               entry: {
                 kind: 'cherry.reference-context',
                 model: [{ role: 'user', content: text, timestamp: Date.now() }]

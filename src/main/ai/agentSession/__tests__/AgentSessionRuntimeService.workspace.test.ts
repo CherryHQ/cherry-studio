@@ -1010,8 +1010,20 @@ it('supersedes a prior Claude root only after a real post-/clear local prompt is
     })
   }
 
-  expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-local')).toBe(true)
   expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
+
+  const replacementClaude = agentSessionContextService.activateContext(
+    prepareClaudeBranch('session', directory, 'cc-after-clear', clearMsg.id).id,
+    'cc-after-clear'
+  )
+  // Retained pre-/clear messages keep hClaude active until explicitly retired for GC.
+  expect(replacementClaude.superseded).toEqual([])
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  application.get('DbService').withWriteTx((tx) => agentSessionContextService.markReclaimableTx(tx, hClaude.id))
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-local')).toBe(false)
 })
 
 it('keeps a prior Claude transcript claimed through post-/clear Codex /review until a prompt is admitted', async () => {
@@ -1127,7 +1139,17 @@ it('keeps a prior Claude transcript claimed through post-/clear Codex /review un
     })
   }
 
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-review')).toBe(true)
+  expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
+
+  agentSessionContextService.activateContext(
+    prepareClaudeBranch('session', '', 'cc-after-review', clearMsg.id).id,
+    'cc-after-review'
+  )
+  // Retained pre-/clear messages keep hClaude active until explicitly retired for GC.
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  application.get('DbService').withWriteTx((tx) => agentSessionContextService.markReclaimableTx(tx, hClaude.id))
   expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
   expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-review')).toBe(false)
-  expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
 })

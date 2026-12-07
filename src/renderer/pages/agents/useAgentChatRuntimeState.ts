@@ -62,6 +62,7 @@ import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared
 import type { AgentType } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { stripContextHandoffPart } from '@shared/data/types/uiParts'
 import { aiErrorCodes, agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -551,7 +552,9 @@ export function useAgentChatRuntimeState({
       setEditPending(true)
       try {
         const draft = await ipcApi.request('ai.agent.session.edit_target', { sessionId, messageId })
-        if (currentSessionRef.current === sessionId) setEditDraft({ ...draft, sessionId })
+        if (currentSessionRef.current === sessionId) {
+          setEditDraft({ ...draft, parts: stripContextHandoffPart(draft.parts), sessionId })
+        }
       } catch (error) {
         if (currentSessionRef.current === sessionId) reportEditError(error, messageId)
       } finally {

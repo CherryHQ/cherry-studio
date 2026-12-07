@@ -624,4 +624,27 @@ describe('ClaudeCodeWarmQueryManager', () => {
 
     expect(withInstance('cherry')).not.toBe(withInstance('assistant'))
   })
+
+  it('isolates warm queries between two Claude Code agents sharing the same configDir', async () => {
+    const resume = 'e659f18e-cfec-4a88-b4eb-f78a73103922'
+    const sharedEnv = { CLAUDE_CONFIG_DIR: '/test/claude' }
+    const context = prepareClaudeBranch('session-1', '/test/claude', resume)
+    contexts.activateContext(context.id, resume, { supersedeSession: false })
+    const manager = new ClaudeCodeWarmQueryManager()
+    const warm = warmQuery()
+    buildWarmRequestMock.mockResolvedValueOnce({
+      key: 'session-1',
+      options: { model: 'sonnet', resume, systemPrompt: 'Agent A prompt', env: sharedEnv }
+    })
+    startupMock.mockResolvedValueOnce(warm)
+
+    await manager.prewarmAgentSession('session-1')
+
+    const mismatch = await manager.consume({
+      key: 'session-1',
+      options: { model: 'sonnet', resume, systemPrompt: 'Agent B prompt', env: sharedEnv }
+    })
+    expect(mismatch).toBeUndefined()
+    expect(warm.close).toHaveBeenCalled()
+  })
 })
