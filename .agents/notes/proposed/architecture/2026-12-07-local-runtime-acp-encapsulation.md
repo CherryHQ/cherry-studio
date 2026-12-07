@@ -50,31 +50,44 @@ flowchart TB
 | `src/main/services/remoteAccess/` | Projects both `ExternalToolPresentation` and legacy `localAcpTool` to mobile-compatible wire format | Never drops compatibility fields required by paired mobile clients |
 | `src/renderer/` | Consumes `LocalRuntimeCapabilities`, `readExternalTool`, `readExternalContentPart`, `readAgentSessionMessagePart` | Never imports `@cherrystudio/agent-runtime-*-acp*`, checks `protocol === 'acp'`, or reads `ACP_*` constants |
 
+### Type Derivation and Algebraic Closure Rules
+
+All primary runtime capability, permission view, auth, external tool, and persisted part contracts introduced or refactored by this Spec must satisfy two structural invariants:
+
+- **Schema/value-first derivation (no parallel interfaces)**: Define canonical shared contracts as Zod schemas (`LocalRuntimeCapabilitiesSchema`, `ExternalToolPresentationSchema`, `ExternalContentPartDataSchema`, `AgentSessionMessagePartDataSchema`) or single-source `as const` descriptors, and derive TypeScript types via `z.infer<typeof ...>`, `.pick(...)` / `.extend(...)`, `Pick<...>` / `Extract<...>`, `ReturnType<...>`, and `satisfies`. Never hand-write a parallel `interface` or duplicate union alongside its schema.
+- **Closed protocol registries (`Record<LocalAgentProtocol, ...>`)**: Model per-protocol runtime capabilities (`PROTOCOL_CAPABILITIES satisfies Record<LocalAgentProtocol, LocalRuntimeCapabilities>`) and runtime adapters (`localRuntimeAdapters: Record<LocalAgentProtocol, ...>`) as total maps over `LocalAgentProtocol` instead of `if (protocol === 'acp')` / `switch` chains, ensuring any new protocol triggers compile-time exhaustiveness checks at the single registry site.
+- **Closed discriminated unions with exhaustive narrowing**: Model IPC terminal auth inputs, capability branches, `LocalAgentLogin` flow dispatch (`'agent' | 'terminal' | 'cli'`), and persisted `CherryDataPartTypes` normalizers as closed discriminated unions paired with `satisfies never` exhaustiveness checks at read/dispatch boundaries.
+- **Derived compatibility aliases**: Export historical shims (`type LocalAcpTool = ExternalToolPresentation`, `'acp-content'` / `'acp-session-message'` part aliases) strictly as direct aliases of their canonical schemas/types rather than maintaining divergent legacy type hierarchies.
+
 ### Track 1: Capabilities Facade and Renderer Harness Decoupling
 
-Define a declarative `LocalRuntimeCapabilities` contract in [localAgent](../../../../src/shared/ai/localAgent.ts) resolved via `getLocalRuntimeCapabilities(presetId)` and treat [localAgents](../../../../src/shared/data/presets/localAgents.ts) plus [localAgentModel](../../../../src/shared/ai/localAgentModel.ts) as the sole browser-safe facade for `@cherrystudio/agent-runtime-*-acp/cli` descriptors:
+Derive declarative `LocalRuntimeCapabilities` in [localAgent](../../../../src/shared/ai/localAgent.ts) via Zod + a total `Record<LocalAgentProtocol, ...>` registry (`getLocalRuntimeCapabilities(presetId)`), and treat [localAgents](../../../../src/shared/data/presets/localAgents.ts) plus [localAgentModel](../../../../src/shared/ai/localAgentModel.ts) as the sole browser-safe facade for `@cherrystudio/agent-runtime-*-acp/cli` descriptors (including derived gateway model formatting helpers):
 
 ```ts
-export interface LocalRuntimeCapabilities {
-  requiresActiveSessionLease: boolean
-  supportsSessionRestoreCheck: boolean
-  supportsAudioInput: boolean
-  defersModelCatalogToSession: boolean
-  supportsProtocolAuth: boolean
-  supportsLogout: boolean
-  modelPicker?: {
-    hideWhenCurrentOnly?: boolean
-    ignoreLiveModelsInCatalogPicker?: boolean
-    formatGatewayAlias?: (providerId: string, modelId: string) => string
-  }
-}
+export const LocalRuntimeCapabilitiesSchema = z.strictObject({
+  requiresActiveSessionLease: z.boolean(),
+  supportsSessionRestoreCheck: z.boolean(),
+  supportsAudioInput: z.boolean(),
+  defersModelCatalogToSession: z.boolean(),
+  supportsProtocolAuth: z.boolean(),
+  supportsLogout: z.boolean(),
+  modelPicker: z
+    .strictObject({
+      hideWhenCurrentOnly: z.boolean().optional(),
+      ignoreLiveModelsInCatalogPicker: z.boolean().optional()
+    })
+    .optional()
+})
+export type LocalRuntimeCapabilities = z.infer<typeof LocalRuntimeCapabilitiesSchema>
+
+export const PROTOCOL_CAPABILITIES = { ... } satisfies Record<LocalAgentProtocol, LocalRuntimeCapabilities>
 ```
 
 | Current Leak Site | Existing Coupling | Target Capability / Facade Replacement |
 | --- | --- | --- |
 | [AgentChat](../../../../src/renderer/pages/agents/AgentChat.tsx) | `protocol === 'acp'` (`usesAcpLease`, `checkLocalRestore`) | `capabilities.requiresActiveSessionLease`, `capabilities.supportsSessionRestoreCheck` |
 | [AgentComposer](../../../../src/renderer/components/composer/variants/AgentComposer.tsx) | `localProtocol === 'acp' \|\| localProtocol === 'cursor'` | `capabilities.supportsAudioInput` |
-| [LocalAgentModelControl](../../../../src/renderer/components/composer/variants/agent/LocalAgentModelControl.tsx) | Direct `qwenPreset` import and `isAcp` branching | `capabilities.defersModelCatalogToSession` and `capabilities.modelPicker` |
+| [LocalAgentModelControl](../../../../src/renderer/components/composer/variants/agent/LocalAgentModelControl.tsx) | Direct `qwenPreset` import and `isAcp` branching | `capabilities.defersModelCatalogToSession`, `capabilities.modelPicker`, and facade helper in [localAgentModel](../../../../src/shared/ai/localAgentModel.ts) |
 | [useLocalAgentModelSelection](../../../../src/renderer/hooks/agent/useLocalAgentModelSelection.ts) | Direct `dshModelAddress` import from `@cherrystudio/agent-runtime-deepseek-harness-acp/cli` | Facade helper in [localAgentModel](../../../../src/shared/ai/localAgentModel.ts) |
 | [modelSupport](../../../../src/renderer/services/codeCliConfig/modelSupport.ts) | Direct `antigravityCli`, `codeBuddyCli`, `gooseCli`, `poolsideCli` imports | Endpoint lookup from [codeCliTools](../../../../src/shared/data/presets/codeCliTools.ts) |
 | [slashCommandsTool](../../../../src/renderer/components/composer/tools/definitions/slashCommandsTool.tsx) | Hardcoded `presetId === 'antigravity-acp'` check | Preset slash-command presentation metadata on [localAgents](../../../../src/shared/data/presets/localAgents.ts) |
@@ -86,14 +99,14 @@ Extend [LocalRuntimeDriver](../../../../src/main/ai/runtime/LocalRuntimeDriver.t
 
 - **Permission policy ownership**: Move `ACP_HOST_PERMISSION_MODE_ID`, `ACP_NATIVE_PLAN_VALUE`, `ACP_LAUNCH_PERMISSION_ID`, `ACP_LAUNCH_BYPASS_VALUE`, `getAcpHostPermissionModeSelection`, `getAcpLaunchBypassArgs`, `getAcpLaunchPermission`, and `getAcpNativePlanModes` from [localAgent](../../../../src/shared/ai/localAgent.ts) into [acpPermissionPolicy](../../../../src/main/ai/runtime/acp/acpPermissionPolicy.ts).
 - **Protocol-neutral selection metadata**: Add `hostManaged?: true` on `LocalAgentSelection` and `usesCanonicalLabel?: true` / `requiresReconnect?: true` on selection choices so [permissionModeTool](../../../../src/renderer/components/composer/tools/definitions/permissionModeTool.tsx) and [localAgentLabels](../../../../src/renderer/utils/agent/localAgentLabels.ts) never match ACP sentinel strings.
-- **Permission adapter hooks**: Add `buildIdleSessionView?(config, context)` to `LocalRuntimeAdapter` and `applyPermissionMode?(mode)` to `AgentRuntimeConnection`; [AgentSessionRuntimeService](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts) delegates idle selection synthesis and live mode switching (including ACP's private two-control native-plan + host-permission switch) to the driver/connection.
-- **Unified Auth IPC and service dispatch**: Replace `login: { acpMethodId }` in [ai IPC schema](../../../../src/shared/ipc/schemas/ai.ts) and [localAgentCli](../../../../src/main/services/codeCli/localAgentCli.ts) with `login: { terminalMethodId }`, add `logout` and `resolveTerminalAuth` to `LocalRuntimeAdapter`, remove `getLocalAgentProtocol(...) !== 'acp'` and direct `acpDriver` imports from [LocalAgentAuthService](../../../../src/main/services/LocalAgentAuthService.ts) and `localAgentCli`, and unify `onAcpTerminalLogin` / `activeFlowKind: 'acp' | 'cli'` inside [LocalAgentLogin](../../../../src/renderer/pages/code/components/LocalAgentLogin.tsx).
+- **Permission adapter hooks (derived idle view)**: Add `buildIdleSessionView?(config, context)` returning `Pick<Extract<LocalAgentSessionView, { info: null }>, 'permissionUnavailable' | 'idleMode' | 'idleHostPermission' | 'idleLaunchPermission'>` to `LocalRuntimeAdapter`, and `applyPermissionMode?(mode)` to `AgentRuntimeConnection`; [AgentSessionRuntimeService](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts) delegates idle selection synthesis and live mode switching (including ACP's private two-control native-plan + host-permission switch) to the driver/connection without inventing parallel view interfaces.
+- **Unified Auth IPC and closed union dispatch**: Replace `login: { acpMethodId }` in [ai IPC schema](../../../../src/shared/ipc/schemas/ai.ts) and [localAgentCli](../../../../src/main/services/codeCli/localAgentCli.ts) with a closed discriminated union (`z.discriminatedUnion('kind', ...)` / derived `terminalMethodId` branch), add `logout` and `resolveTerminalAuth(config, methodId)` (reusing `LocalAgentConfiguration`, `LocalAgentAuthMethod`, and `LocalAgentLaunchSettings`) to `LocalRuntimeAdapter`, remove `getLocalAgentProtocol(...) !== 'acp'` and direct `acpDriver` imports from [LocalAgentAuthService](../../../../src/main/services/LocalAgentAuthService.ts) and `localAgentCli`, and dispatch [LocalAgentLogin](../../../../src/renderer/pages/code/components/LocalAgentLogin.tsx) over the closed flow union `'agent' | 'terminal' | 'cli'` with `satisfies never`.
 
 ### Track 3: Protocol-Neutral External Tool Presentation and Compatibility Boundary
 
-Create a single shared contract module `src/shared/ai/externalTool.ts` (replacing the ACP-named tool helpers in [localAgent](../../../../src/shared/ai/localAgent.ts)) so tool consumers only speak a protocol-neutral schema:
+Create a single shared contract module `src/shared/ai/externalTool.ts` (replacing the ACP-named tool helpers in [localAgent](../../../../src/shared/ai/localAgent.ts)) so tool consumers only speak a single schema-derived, protocol-neutral model:
 
-- **`ExternalToolPresentationSchema` (`input.externalTool`)**: Carries protocol-neutral display and execution metadata (`turnEnded`, `title`, `name`, `kind`, `status`, `locations`, `content`, `rawInput`, `rawOutput`, `resultField`, `diffPaths`, `terminals`, `terminalDetails`).
+- **Schema-derived `ExternalToolPresentation` (`input.externalTool`)**: Define `ExternalToolPresentationSchema` as the authoritative source (`ExternalToolPresentation = z.infer<typeof ExternalToolPresentationSchema>`), derive sub-field schemas via `.shape` / `.pick`, and export `type LocalAcpTool = ExternalToolPresentation` solely as a derived alias covering `turnEnded`, `title`, `name`, `kind`, `status`, `locations`, `content`, `rawInput`, `rawOutput`, `resultField`, `diffPaths`, `terminals`, and `terminalDetails`.
 - **ACP ingress emission**: [AcpConnection](../../../../src/main/ai/runtime/acp/AcpConnection.ts) continues normalizing known semantic tools (`AskUserQuestion`, etc.) at ingress, and emits clean unprefixed tool names (without `'ACP: '`) plus `input: { externalTool }` for generic ACP tools and host-delegated tools (`Write`, `Terminal`, `Open URL`).
 - **Single read-boundary adapter**: `readExternalTool(toolName, input)` transparently normalizes new `input.externalTool` payloads, historical persisted `input.localAcpTool` payloads, and legacy `'ACP: Terminal'` / `'ACP: Write'` parts with zero SQLite migration. `patchExternalToolTerminalDelta(part, delta)` handles live terminal updates in [messageProjection](../../../../src/shared/ai/messageProjection.ts) for whichever storage key (`externalTool` or `localAcpTool`) the part holds.
 - **Renderer and Remote Access consumers**: Generalize `AcpTool.tsx` to `ExternalTool.tsx` (`getExternalToolDisclosure`) and update `chooseTool.tsx`, `toolResponse.ts`, `ToolBlockGroup.tsx`, `AgentToolCallCard.tsx`, `PermissionRequestComposer.tsx`, `ReportArtifacts.tsx`, and `agentRightPaneProjection.ts` to consume `readExternalTool`. Update [interactionProjection](../../../../src/main/services/remoteAccess/interactionProjection.ts), [agentQueries](../../../../src/main/services/remoteAccess/agentQueries.ts), and `agentJournal.ts` to read `readExternalTool` while preserving the mobile paired-device wire contract from [ACP remote tool titles](../../implemented/bug-fix/2026-12-04-acp-remote-tool-titles.md).
@@ -102,8 +115,8 @@ Create a single shared contract module `src/shared/ai/externalTool.ts` (replacin
 
 Introduce `src/shared/ai/externalPart.ts` alongside [uiParts](../../../../src/shared/data/types/uiParts.ts) so non-text rich blocks and inter-session messages stop encoding `"acp"` into persistent part names:
 
-- **Canonical persisted part types**: Add `'external-content'` and `'agent-session-message'` to `CherryDataPartTypes` in [uiParts](../../../../src/shared/data/types/uiParts.ts) and switch [AcpConnection](../../../../src/main/ai/runtime/acp/AcpConnection.ts) writes to those types.
-- **Read-only legacy compatibility**: Keep `'acp-content'` and `'acp-session-message'` in `CherryDataPartTypes` solely as read-only legacy aliases normalized via `readExternalContentPart(part)` and `readAgentSessionMessagePart(part)` at the shared layout/metadata/right-pane boundary; rename `AcpContentBlock.tsx` / `AcpSessionMessageBlock.tsx` to `ExternalContentBlock.tsx` / `AgentSessionMessageBlock.tsx`.
+- **Canonical derived part schemas**: Define `ExternalContentPartDataSchema` and `AgentSessionMessagePartDataSchema` in `src/shared/ai/externalPart.ts`, derive `ExternalContentPartData` and `AgentSessionMessagePartData` via `z.infer`, wire them into `CherryDataPartTypes` (`'external-content'` and `'agent-session-message'`) in [uiParts](../../../../src/shared/data/types/uiParts.ts), and switch [AcpConnection](../../../../src/main/ai/runtime/acp/AcpConnection.ts) writes to those canonical types.
+- **Closed legacy compatibility aliases**: Keep `'acp-content'` and `'acp-session-message'` in `CherryDataPartTypes` solely as derived type aliases of their canonical schemas, normalized through exhaustive (`satisfies never`) helpers `readExternalContentPart(part)` and `readAgentSessionMessagePart(part)` at the shared layout/metadata/right-pane boundary; rename `AcpContentBlock.tsx` / `AcpSessionMessageBlock.tsx` to `ExternalContentBlock.tsx` / `AgentSessionMessageBlock.tsx`.
 
 | Flow / Artifact | Historical Persisted Shape | New Persisted Shape | Shared Normalizer & Boundary | Mobile Remote-Access Wire |
 | --- | --- | --- | --- | --- |
@@ -116,11 +129,11 @@ Introduce `src/shared/ai/externalPart.ts` alongside [uiParts](../../../../src/sh
 
 | Layer | Branch & PR | Scope & AC Coverage | Verification Gate |
 | --- | --- | --- | --- |
-| Layer 0 (Spec) | `acp-encapsulation/spec` (this Spec PR) | Architecture design, module ownership, contracts (`AC1–AC8`, `proposed`) | `pnpm docs:check`, `pnpm docs:check-notes`, `pnpm docs:check-pairing` |
-| Layer 1 | `acp-encapsulation/capabilities` | Track 1 (`AC1`): `LocalRuntimeCapabilities` + Renderer harness decoupling | Filtered unit/renderer tests, `typecheck`, `oxlint`, static import guard |
-| Layer 2 | `acp-encapsulation/permission-auth` | Track 2 (`AC2`, `AC3`): Driver-owned permission/auth contracts | Main & renderer auth/permission tests, `typecheck`, `oxlint` |
-| Layer 3 | `acp-encapsulation/tool-presentation` | Track 3 (`AC4–AC6`): `ExternalToolPresentation` + remote-access compatibility | Projection/remote/renderer tool tests + historical replay cases |
-| Layer 4 (Final) | `acp-encapsulation/message-parts` | Track 4 (`AC7`, `AC8`) + lifecycle transition `proposed → implemented` | Full unit/renderer/Electron E2E (`AC8`), `pnpm agent-notes:check-transition` |
+| Layer 0 (Spec) | `acp-encapsulation/spec` (this Spec PR) | Architecture design, module ownership, contracts (`AC1–AC9`, `proposed`) | `pnpm docs:check`, `pnpm docs:check-notes`, `pnpm docs:check-pairing` |
+| Layer 1 | `acp-encapsulation/capabilities` | Track 1 (`AC1`, `AC9`): `LocalRuntimeCapabilities` + Renderer harness decoupling | Filtered unit/renderer tests, `typecheck`, `oxlint`, static import guard |
+| Layer 2 | `acp-encapsulation/permission-auth` | Track 2 (`AC2`, `AC3`, `AC9`): Driver-owned permission/auth contracts | Main & renderer auth/permission tests, `typecheck`, `oxlint` |
+| Layer 3 | `acp-encapsulation/tool-presentation` | Track 3 (`AC4–AC6`, `AC9`): `ExternalToolPresentation` + remote-access compatibility | Projection/remote/renderer tool tests + historical replay cases |
+| Layer 4 (Final) | `acp-encapsulation/message-parts` | Track 4 (`AC7–AC9`) + lifecycle transition `proposed → implemented` | Full unit/renderer/Electron E2E (`AC8`), `pnpm agent-notes:check-transition` |
 
 ## Alternatives considered
 
@@ -138,6 +151,7 @@ Introduce `src/shared/ai/externalPart.ts` alongside [uiParts](../../../../src/sh
 - AC6 — Remote access history, live journal, and interaction projections preserve existing mobile paired-device wire compatibility for both new ExternalToolPresentation parts and legacy localAcpTool records. (verification: unit)
 - AC7 — New ACP non-text content and inter-session subagent messages persist as data-external-content and data-agent-session-message, while historical data-acp-content and data-acp-session-message records continue to render identically in chat and subagent flows without SQLite migration. (verification: renderer)
 - AC8 — Desktop Electron verification confirms live ACP permission switching, terminal login/logout, tool rendering (including historical saved messages), and subagent session messages show no behavioral or visual regression. (verification: Electron)
+- AC9 — Primary runtime capability, permission view, auth, external tool, and persisted part types are derived from authoritative Zod schemas, Pick/Extract/ReturnType compositions, or closed Record<LocalAgentProtocol, ...> / discriminated-union definitions with exhaustive checks instead of hand-written parallel interfaces. (verification: unit)
 
 ## Risks
 
