@@ -8,7 +8,7 @@ import { getAcpLaunchBypassArgs, getLocalAgentPreset, type LocalAgentConfigurati
 
 import { resolveCliProgram } from '../cli/cliProgram'
 import { resolveGatewayModel } from '../cli/launchBinding'
-import { acpPreset } from './acpPresets'
+import { acpPreset, type AcpChatGateway } from './acpPresets'
 
 const logger = loggerService.withContext('acpLaunch')
 
@@ -30,17 +30,21 @@ export async function prepareAcpChatLaunch(
   sessionId: string,
   signal: AbortSignal,
   bypass = false,
-  permissionMode?: AgentPermissionMode
+  permissionMode?: AgentPermissionMode,
+  sessionModelOverride?: boolean
 ) {
   const preset = acpPreset(config.presetId)
   const bypassArgs = bypass && getAcpLaunchBypassArgs(config)
   const endpoint = getLocalAgentPreset(config.presetId)?.gatewayModelEndpoint
   const agentEndpoint = config.sourceModelViaGateway && config.sourceModelId && endpoint
+  const presetManagedGateway = Boolean(
+    config.sourceModelViaGateway && config.sourceModelId && preset?.supportsManagedGateway
+  )
   const { modelBinding, ...launch } = await resolveAcpLaunch(
     bypassArgs ? { ...config, args: [...bypassArgs] } : config,
     signal,
     'session',
-    { sessionId, bindModel: !agentEndpoint }
+    { sessionId, bindModel: !agentEndpoint && !presetManagedGateway }
   )
   if (agentEndpoint && config.sourceModelId) {
     if (!preset?.applyGatewayModel || config.executableOverride) throw new Error(t('code_cli.model.unsupported'))
@@ -57,36 +61,37 @@ export async function prepareAcpChatLaunch(
         apiKey: lease.apiKey,
         model: address
       })
-      return {
-        launch,
-        gateway: {
-          async dispose() {
-            lease.dispose()
-            await configured
-              ?.dispose()
-              .catch((error: unknown) => logger.warn('Failed to remove ACP gateway configuration', { error }))
-          }
-        },
-        contextWindow: model.contextWindow
+      const gateway: AcpChatGateway = {
+        async dispose() {
+          lease.dispose()
+          await configured
+            ?.dispose()
+            .catch((error: unknown) => logger.warn('Failed to remove ACP gateway configuration', { error }))
+        }
       }
+      return { launch, gateway, contextWindow: model.contextWindow }
     } catch (error) {
       lease.dispose()
       throw error
     }
   }
-  const prepared = await Promise.resolve(preset?.prepareChat?.(config, launch, sessionId, permissionMode)).catch(
-    async (error) => {
-      await modelBinding?.dispose()
-      throw error
-    }
-  )
+  const prepared = await Promise.resolve(
+    preset?.prepareChat?.(config, launch, sessionId, permissionMode, sessionModelOverride)
+  ).catch(async (error) => {
+    await modelBinding?.dispose()
+    throw error
+  })
   const leases = [prepared?.gateway, modelBinding].filter((lease) => lease !== undefined)
+  const gateway: AcpChatGateway | undefined = leases.length
+    ? {
+        dispose: async () => void (await Promise.all(leases.map((lease) => lease.dispose()))),
+        modelSwitch: prepared?.gateway?.modelSwitch
+      }
+    : undefined
   return {
     launch,
-    gateway: leases.length
-      ? { dispose: async () => void (await Promise.all(leases.map((lease) => lease.dispose()))) }
-      : undefined,
-    contextWindow: modelBinding?.contextWindow,
+    gateway,
+    contextWindow: prepared?.gateway?.contextWindow ?? modelBinding?.contextWindow,
     mode: prepared?.mode
   }
 }

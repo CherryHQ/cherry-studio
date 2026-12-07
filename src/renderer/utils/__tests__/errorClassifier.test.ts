@@ -99,6 +99,25 @@ describe('classifyError', () => {
     })
   })
 
+  it.each([
+    [
+      'stream-banner wrapper',
+      '响应传输中断，请检查网络稳定性或重试 (Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "后期跃")'
+    ],
+    [
+      'retry wrapper',
+      'Failed after 2 attempts. Last error: Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "后期跃")'
+    ]
+  ])('reports a %s truncated AskUserQuestion diagnostic as parse, not stream', (_kind, message) => {
+    const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
+
+    expect(classifyError(error)).toEqual({
+      category: 'parse',
+      i18nKey: 'error.diagnosis.parse',
+      navTarget: null
+    })
+  })
+
   it.each(['[SQLITE_BUSY] database is locked', 'Local initialization failed — operation timed out'])(
     'keeps local diagnostics out of provider and stream guidance (%s)',
     (message) => {
@@ -1125,4 +1144,16 @@ describe('isUnattributedClaudeCodeExit', () => {
   it('does not attribute an absent error', () => {
     expect(isUnattributedClaudeCodeExit()).toBe(false)
   })
+})
+
+it('does not classify local agent session message part invariant errors as stream interruptions', () => {
+  const result = classifyError(
+    makeError({
+      message: 'Agent session message part IDs must be unique in session "sess-1", message "msg-1", part "part-1"',
+      errorSource: 'local',
+      streamStage: 'response-stream'
+    })
+  )
+  expect(result.category).toBe('unknown')
+  expect(result.i18nKey).toBe('error.diagnosis.unknown')
 })

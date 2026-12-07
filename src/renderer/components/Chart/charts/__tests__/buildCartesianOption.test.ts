@@ -1,8 +1,13 @@
-import type { EChartsCoreOption } from 'echarts/core'
+// @vitest-environment node
+import { type EChartsCoreOption, init, use as registerEchartsModules } from 'echarts/core'
+import { SVGRenderer } from 'echarts/renderers'
 import { describe, expect, it } from 'vitest'
 
 import type { ChartTheme } from '../../useChartTheme'
+import { buildCartesianChart } from '../buildCartesianChart'
 import { buildCartesianOption } from '../buildCartesianOption'
+
+registerEchartsModules([SVGRenderer])
 
 const THEME: ChartTheme = {
   background: '#background',
@@ -100,23 +105,35 @@ describe('buildCartesianOption', () => {
     })
   })
 
-  it('delegates long-range navigation to echarts while reserving legend space', () => {
-    const option = buildCartesianOption({
-      animation: false,
-      categories: Array.from({ length: 40 }, (_, index) => index),
-      categoryBoundaryGap: true,
-      horizontal: false,
-      option: { legend: {} },
-      series: SERIES,
-      theme: THEME,
-      visibleCategoryCount: 10
-    })
+  it('opens a 90-day usage chart on exactly the most recent 30 days', () => {
+    const categories = Array.from({ length: 90 }, (_, index) => `Day ${index + 1}`)
+    const option = buildCartesianChart(
+      {
+        type: 'bar',
+        categories,
+        series: [{ name: 'Usage', values: categories.map(() => 1) }],
+        visibleCategoryCount: 30
+      },
+      false,
+      THEME
+    )
+    const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 800, height: 400 })
 
-    expect(option).toMatchObject({
-      dataZoom: [
-        { type: 'inside', xAxisIndex: [0], start: 75, end: 100 },
-        { type: 'slider', xAxisIndex: [0], start: 75, end: 100 }
-      ]
-    })
+    try {
+      chart.setOption(option)
+      expect(chart.getOption()).toMatchObject({
+        dataZoom: [
+          { type: 'inside', startValue: 60, endValue: 89 },
+          { type: 'slider', startValue: 60, endValue: 89 }
+        ]
+      })
+
+      chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 1, start: 0, end: 25 })
+      expect(chart.getOption()).toMatchObject({
+        dataZoom: [{ startValue: 0 }, { startValue: 0 }]
+      })
+    } finally {
+      chart.dispose()
+    }
   })
 })

@@ -92,6 +92,7 @@ export const LocalAgentRuntimeSchema = LocalAgentConfigurationSchema.extend({
   args: LocalAgentConfigurationSchema.shape.args.removeDefault(),
   env: LocalAgentConfigurationSchema.shape.env.removeDefault(),
   providerId: z.string(),
+  providerCatalogFingerprint: z.string().optional(),
   account: LocalAgentAccountSchema.optional()
 })
 export type LocalAgentRuntime = z.infer<typeof LocalAgentRuntimeSchema>
@@ -147,12 +148,17 @@ export interface LocalAgentDetection {
 export const LocalAgentAuthMethodSchema = z.object({
   id: z.string(),
   name: z.string(),
-  type: z.enum(['agent', 'terminal']).default('agent')
+  type: z.enum(['agent', 'terminal']).default('agent'),
+  legacy: z.literal(true).optional(),
+  description: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional()
 })
 export type LocalAgentAuthMethod = z.infer<typeof LocalAgentAuthMethodSchema>
 
 export const LocalAgentModelCatalogSchema = z.object({
   subscriptionUsage: z.literal(true).optional(),
+  logout: z.literal(true).optional(),
   authMethods: z.array(LocalAgentAuthMethodSchema).optional(),
   models: z.array(
     z.object({
@@ -441,16 +447,34 @@ export const LocalAgentUninstallResultSchema = z.discriminatedUnion('ok', [
 ])
 export type LocalAgentUninstallResult = z.infer<typeof LocalAgentUninstallResultSchema>
 
+export const LocalAgentPlanEntrySchema = z.object({
+  content: z.string(),
+  priority: z.enum(['high', 'medium', 'low']),
+  status: z.enum(['pending', 'in_progress', 'completed'])
+})
+
 export const LocalAgentPlanSchema = z.object({
-  entries: z.array(
-    z.object({
+  entries: z.array(LocalAgentPlanEntrySchema).optional(),
+  markdown: z
+    .object({
       content: z.string(),
-      priority: z.enum(['high', 'medium', 'low']),
-      status: z.enum(['pending', 'in_progress', 'completed'])
+      path: z.string().optional()
     })
-  )
+    .optional(),
+  removed: z.literal(true).optional()
 })
 export type LocalAgentPlan = z.infer<typeof LocalAgentPlanSchema>
+
+export const LocalAcpSessionMessageSchema = z.object({
+  messageId: z.string(),
+  senderSessionId: z.string().optional(),
+  senderTitle: z.string().optional(),
+  recipientSessionId: z.string().optional(),
+  recipientTitle: z.string().optional(),
+  content: z.array(z.unknown()),
+  parentToolCallId: z.string().optional()
+})
+export type LocalAcpSessionMessage = z.infer<typeof LocalAcpSessionMessageSchema>
 
 export const LocalAcpToolSchema = z.object({
   turnEnded: z.boolean().optional(),
@@ -473,6 +497,14 @@ export const LocalAcpToolSchema = z.object({
     .optional()
 })
 export type LocalAcpTool = z.infer<typeof LocalAcpToolSchema>
+
+const localAcpToolTitleInput = z.object({ localAcpTool: LocalAcpToolSchema.pick({ title: true }) })
+
+export function getLocalAcpToolDisplayName(toolName: string, input: unknown): string {
+  if (!toolName.startsWith('ACP: ')) return toolName
+  const title = localAcpToolTitleInput.safeParse(input).data?.localAcpTool.title
+  return title?.trim() ? `ACP: ${title}` : toolName
+}
 
 const LOCAL_ACP_RAW_INPUT_PATH_KEYS = ['path', 'Path', 'file_path', 'filePath', 'TargetFile', 'target_file'] as const
 const LOCAL_ACP_RAW_INPUT_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as const
@@ -501,4 +533,238 @@ export function extractLocalAcpRawInputPaths(rawInput: unknown): string[] {
     paths.push(trimmed)
   }
   return paths
+}
+
+export interface LocalAcpAskUserQuestionOption {
+  id?: string
+  label: string
+  description?: string
+  preview?: string
+}
+
+export interface LocalAcpAskUserQuestionItem {
+  id?: string
+  question: string
+  header: string
+  options: LocalAcpAskUserQuestionOption[]
+  multiSelect: boolean
+}
+
+export interface LocalAcpAskUserQuestionInput {
+  questions: LocalAcpAskUserQuestionItem[]
+  answers?: Record<string, string>
+}
+
+const LOCAL_ACP_ASK_USER_NAMES = new Set(['askuserquestion', 'askuser', 'askquestion', 'question'])
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed || undefined
+}
+
+export function isLocalAcpAskUserQuestionToolName(name: string | undefined): boolean {
+  if (!name) return false
+  const stripped = name
+    .trim()
+    .replace(/^acp:\s*/i, '')
+    .replace(/^builtin_/, '')
+    .replace(/^mcp__[^_]+__/, '')
+  const normalized = stripped.replace(/[\s_-]+/g, '').toLowerCase()
+  return LOCAL_ACP_ASK_USER_NAMES.has(normalized)
+}
+
+function normalizeAskUserOption(raw: unknown): LocalAcpAskUserQuestionOption | undefined {
+  if (typeof raw === 'string') {
+    const label = raw.trim()
+    return label ? { label } : undefined
+  }
+  if (!isPlainRecord(raw)) return undefined
+  const label = nonEmptyString(raw.label) ?? nonEmptyString(raw.name) ?? nonEmptyString(raw.title)
+  if (!label) return undefined
+  const id = nonEmptyString(raw.id)
+  const description = nonEmptyString(raw.description)
+  const preview = nonEmptyString(raw.preview)
+  return {
+    ...(id ? { id } : {}),
+    label,
+    ...(description ? { description } : {}),
+    ...(preview ? { preview } : {})
+  }
+}
+
+function normalizeAskUserQuestion(
+  raw: unknown
+): { item: LocalAcpAskUserQuestionItem; hasOptionsArray: boolean } | undefined {
+  if (!isPlainRecord(raw)) return undefined
+  const question = nonEmptyString(raw.question)
+  if (!question) return undefined
+  const id = nonEmptyString(raw.id)
+  const header = nonEmptyString(raw.header) ?? nonEmptyString(raw.title) ?? question
+  const hasOptionsArray = Array.isArray(raw.options)
+  const options = Array.isArray(raw.options)
+    ? raw.options.flatMap((entry) => {
+        const option = normalizeAskUserOption(entry)
+        return option ? [option] : []
+      })
+    : []
+  const multiSelect = raw.multiSelect === true || raw.multi_select === true || raw.multiple === true
+  return {
+    item: {
+      ...(id ? { id } : {}),
+      question,
+      header,
+      options,
+      multiSelect
+    },
+    hasOptionsArray
+  }
+}
+
+function answerKeyForQuestion(rawKey: string, questions: readonly LocalAcpAskUserQuestionItem[]): string {
+  const trimmed = rawKey.trim()
+  const matched = questions.find((q) => q.id === trimmed || q.question === trimmed || q.header === trimmed)
+  return matched ? (matched.id ?? matched.question) : rawKey
+}
+
+function normalizeAnswerRecord(
+  raw: Record<string, unknown>,
+  questions: readonly LocalAcpAskUserQuestionItem[]
+): Record<string, string> | undefined {
+  const normalized: Record<string, string> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    let text: string | undefined
+    if (typeof value === 'string') {
+      text = value.trim()
+    } else if (Array.isArray(value)) {
+      const items = value
+        .filter((entry): entry is string => typeof entry === 'string')
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+      if (items.length > 0) text = items.join(', ')
+    }
+    if (!text) continue
+    normalized[answerKeyForQuestion(key, questions)] = text
+  }
+  return Object.keys(normalized).length > 0 ? normalized : undefined
+}
+
+function extractQuotedAnswerPairs(
+  text: string,
+  questions: readonly LocalAcpAskUserQuestionItem[]
+): Record<string, string> | undefined {
+  const answers: Record<string, string> = {}
+  const pairRegex = /"((?:[^"\\]|\\.)+)"\s*=\s*"((?:[^"\\]|\\.)*)"/g
+  for (const match of text.matchAll(pairRegex)) {
+    const rawKey = match[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+    const rawValue = match[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\').trim()
+    if (!rawValue) continue
+    const trimmedKey = rawKey.trim()
+    const matched = questions.find((q) => q.question === trimmedKey || q.id === trimmedKey)
+    if (matched) answers[matched.id ?? matched.question] = rawValue
+  }
+  return Object.keys(answers).length > 0 ? answers : undefined
+}
+
+function collectAnswersFromValue(
+  value: unknown,
+  questions: readonly LocalAcpAskUserQuestionItem[],
+  allowPlainSingleText: boolean
+): Record<string, string> | undefined {
+  if (value == null) return undefined
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return undefined
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed)
+        if (isPlainRecord(parsed)) {
+          const fromJson = collectAnswersFromValue(parsed, questions, allowPlainSingleText)
+          if (fromJson) return fromJson
+        }
+      } catch {
+        // Not valid JSON; continue checking text formats below.
+      }
+    }
+    const quoted = extractQuotedAnswerPairs(trimmed, questions)
+    if (quoted) return quoted
+    if (allowPlainSingleText && questions.length === 1 && !trimmed.startsWith('{')) {
+      return { [questions[0].id ?? questions[0].question]: trimmed }
+    }
+    return undefined
+  }
+  if (Array.isArray(value)) {
+    const merged: Record<string, string> = {}
+    for (const item of value) {
+      const found = collectAnswersFromValue(item, questions, allowPlainSingleText)
+      if (found) Object.assign(merged, found)
+    }
+    return Object.keys(merged).length > 0 ? merged : undefined
+  }
+  if (!isPlainRecord(value)) return undefined
+  if (isPlainRecord(value.answers)) {
+    const fromMap = normalizeAnswerRecord(value.answers, questions)
+    if (fromMap) return fromMap
+  }
+  if (questions.length === 1 && typeof value.answer === 'string' && value.answer.trim()) {
+    return { [questions[0].id ?? questions[0].question]: value.answer.trim() }
+  }
+  if (value.type === 'content' && 'content' in value) {
+    return collectAnswersFromValue(value.content, questions, allowPlainSingleText)
+  }
+  if (typeof value.text === 'string') {
+    return collectAnswersFromValue(value.text, questions, allowPlainSingleText)
+  }
+  if (Array.isArray(value.content)) {
+    return collectAnswersFromValue(value.content, questions, allowPlainSingleText)
+  }
+  return undefined
+}
+
+export function extractLocalAcpAskUserQuestion(
+  tool: Pick<LocalAcpTool, 'name' | 'title' | 'rawInput' | 'rawOutput' | 'content' | 'status'>,
+  output?: unknown
+): { input: LocalAcpAskUserQuestionInput; output?: LocalAcpAskUserQuestionInput } | undefined {
+  if (
+    !isPlainRecord(tool.rawInput) ||
+    !Array.isArray(tool.rawInput.questions) ||
+    tool.rawInput.questions.length === 0
+  ) {
+    return undefined
+  }
+  const hasName = isLocalAcpAskUserQuestionToolName(tool.name) || isLocalAcpAskUserQuestionToolName(tool.title)
+  const questions: LocalAcpAskUserQuestionItem[] = []
+  let anyOptionsArray = false
+  for (const rawItem of tool.rawInput.questions) {
+    const normalized = normalizeAskUserQuestion(rawItem)
+    if (!normalized) return undefined
+    questions.push(normalized.item)
+    if (normalized.hasOptionsArray) anyOptionsArray = true
+  }
+  if (!hasName && !anyOptionsArray) return undefined
+
+  const inputAnswers = isPlainRecord(tool.rawInput.answers)
+    ? normalizeAnswerRecord(tool.rawInput.answers, questions)
+    : undefined
+  const input: LocalAcpAskUserQuestionInput = {
+    questions,
+    ...(inputAnswers ? { answers: inputAnswers } : {})
+  }
+
+  if (tool.status === 'failed') {
+    return { input }
+  }
+
+  const allowPlainSingleText = tool.status === 'completed'
+  const mergedAnswers: Record<string, string> = { ...inputAnswers }
+  for (const candidate of [tool.content, tool.rawOutput, output]) {
+    const found = collectAnswersFromValue(candidate, questions, allowPlainSingleText)
+    if (found) Object.assign(mergedAnswers, found)
+  }
+
+  return Object.keys(mergedAnswers).length > 0 ? { input, output: { ...input, answers: mergedAnswers } } : { input }
 }

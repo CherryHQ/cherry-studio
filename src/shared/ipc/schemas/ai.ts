@@ -8,6 +8,7 @@ import { AgentConfigChangePreviewSchema } from '@shared/ai/agentConfigToolOutput
 import { agentImportSnapshotSchema, type AgentImportSnapshot } from '@shared/ai/agentImport'
 import type { AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
 import type { ClaudeCodeBinaryStatus } from '@shared/ai/claudeCodeBinary'
+import type { ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
 import {
   LocalAgentAccountSchema,
   LocalAgentConfigurationSchema,
@@ -68,7 +69,7 @@ import {
 } from '@shared/data/types/model'
 import { TopicSchema } from '@shared/data/types/topic'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
-import { AbsoluteFilePathSchema, FileVersionSchema } from '@shared/types/file'
+import { AbsoluteFilePathSchema, FileTypeSchema, FileVersionSchema } from '@shared/types/file'
 import {
   LOCAL_AGENT_WEB_UI_IDS,
   type ManagedToolStatusState,
@@ -76,6 +77,7 @@ import {
 } from '@shared/types/managedTool'
 
 import { defineRoute } from '../define'
+import { uint8ArraySchema } from './common'
 import { ImageBytesSchema } from './entityImage'
 
 /**
@@ -254,6 +256,65 @@ const predictionRequest = z.strictObject({
   sessionId: z.string().min(1),
   replyId: z.string().min(1),
   requestId: z.uuid()
+})
+
+const composerFollowupItemInput = z.strictObject({
+  topicId: z.string().min(1),
+  id: z.uuid()
+})
+const composerFollowupDraftSchema = z.strictObject({
+  text: z.string(),
+  tokens: z.array(
+    z.strictObject({
+      id: z.string(),
+      kind: z.string(),
+      label: z.string(),
+      icon: z.string().optional(),
+      description: z.string().optional(),
+      sourceMessageId: z.string().optional(),
+      promptText: z.string().optional(),
+      payload: z.unknown().optional(),
+      index: z.number(),
+      textOffset: z.number()
+    })
+  )
+})
+const composerQueuedAttachmentSchema = z.strictObject({
+  fileTokenSourceId: z.string().min(1),
+  path: AbsoluteFilePathSchema.optional(),
+  data: uint8ArraySchema.optional(),
+  previewUrl: z.string().optional(),
+  name: z.string(),
+  origin_name: z.string(),
+  ext: z.string(),
+  size: z.number().nonnegative(),
+  type: FileTypeSchema,
+  composerFileKind: z.literal('pasted-text').optional()
+})
+const composerMessagePartSchema = z.custom<CherryMessagePart>(
+  (value) => typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string',
+  { message: 'Expected a message part object' }
+)
+
+const composerFollowupPayloadSchema = z.strictObject({
+  text: z.string(),
+  userMessageParts: z.array(composerMessagePartSchema),
+  attachments: z.array(composerQueuedAttachmentSchema).optional(),
+  mentionedModels: mentionedModelIdsSchema,
+  reasoningEffort: ReasoningEffortOptionSchema.optional(),
+  serviceTier: ServiceTierSelectionSchema.optional(),
+  fastMode: z.boolean().optional(),
+  chatTarget: z
+    .strictObject({
+      parentAnchorId: z.string().nullable(),
+      mode: z.enum(['active-path', 'reserved-branch'])
+    })
+    .optional()
+})
+const composerFollowupEditOutgoingSchema = z.strictObject({
+  id: z.uuid(),
+  draft: composerFollowupDraftSchema,
+  payload: composerFollowupPayloadSchema
 })
 
 export const aiRequestSchemas = {
@@ -443,6 +504,40 @@ export const aiRequestSchemas = {
     output: z.void()
   }),
 
+  // ── Composer follow-up queue (main-process memory) ──
+  'ai.followups.enqueue': defineRoute({
+    input: z.strictObject({
+      topicId: z.string().min(1),
+      statusTopicId: z.string().min(1).optional(),
+      draft: composerFollowupDraftSchema,
+      payload: composerFollowupPayloadSchema,
+      consumeEditId: z.uuid().optional()
+    }),
+    output: z.custom<ComposerFollowupQueueItem>()
+  }),
+  'ai.followups.remove': defineRoute({ input: composerFollowupItemInput, output: z.boolean() }),
+  'ai.followups.reorder': defineRoute({
+    input: z.strictObject({
+      topicId: z.string().min(1),
+      before: z.array(z.uuid()),
+      after: z.array(z.uuid())
+    }),
+    output: z.boolean()
+  }),
+  'ai.followups.set_paused': defineRoute({
+    input: z.strictObject({ topicId: z.string().min(1), paused: z.boolean() }),
+    output: z.boolean()
+  }),
+  'ai.followups.send': defineRoute({ input: composerFollowupItemInput, output: z.boolean() }),
+  'ai.followups.begin_edit': defineRoute({
+    input: composerFollowupItemInput.extend({ outgoing: composerFollowupEditOutgoingSchema.optional() }),
+    output: z.custom<ComposerFollowupQueueItem>().nullable()
+  }),
+  'ai.followups.release_edit': defineRoute({
+    input: composerFollowupItemInput.extend({ consume: z.boolean().optional() }),
+    output: z.boolean()
+  }),
+
   // ── Tool calls: deferred results + approval decisions. Spans two owners
   // (AiStreamManager holds the live output, AiService applies the decision) —
   // the subtree groups by domain, not by service.
@@ -517,6 +612,10 @@ export const aiRequestSchemas = {
   'ai.local_agents.web_stop': defineRoute({
     input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
     output: z.void()
+  }),
+  'ai.local_agents.web_open': defineRoute({
+    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
+    output: z.string()
   }),
   'ai.codebuddy_web.status': defineRoute({ input: z.void(), output: z.custom<CodeBuddyWebUiStatus>() }),
   'ai.codebuddy_web.start': defineRoute({
@@ -616,6 +715,10 @@ export const aiRequestSchemas = {
     input: z.strictObject({ requestId: z.uuid(), promptId: z.uuid(), decision: z.enum(['accept', 'decline']) }),
     output: z.void()
   }),
+  'ai.local_agents.logout': defineRoute({
+    input: localAgentRequestConfigSchema,
+    output: z.void()
+  }),
   'ai.local_agents.select_model': defineRoute({
     input: z.strictObject({
       agentId: z.string().min(1),
@@ -629,7 +732,11 @@ export const aiRequestSchemas = {
   'ai.local_agents.open_terminal': defineRoute({
     input: localAgentRequestConfigSchema.extend({
       login: z
-        .union([z.boolean(), z.strictObject({ provider: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) })])
+        .union([
+          z.boolean(),
+          z.strictObject({ provider: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) }),
+          z.strictObject({ acpMethodId: z.string().min(1) })
+        ])
         .optional(),
       directory: AbsoluteFilePathSchema.optional(),
       terminal: z.string().optional()
@@ -730,10 +837,6 @@ export const aiRequestSchemas = {
     }),
     output: z.boolean()
   }),
-  'ai.agent.session.set_pending_input_count': defineRoute({
-    input: z.strictObject({ sessionId: z.uuid(), count: z.number().int().nonnegative() }),
-    output: z.void()
-  }),
   'ai.agent.session.edit_resend': defineRoute({
     input: z.strictObject({
       sessionId: z.uuid(),
@@ -792,6 +895,7 @@ export const aiRequestSchemas = {
     output: z.strictObject({
       accepted: z.boolean(),
       unrecognized: z.literal(true).optional(),
+      submitAsMessage: z.literal(true).optional(),
       commandName: z.string().optional(),
       generation: z.string().optional(),
       notice: z

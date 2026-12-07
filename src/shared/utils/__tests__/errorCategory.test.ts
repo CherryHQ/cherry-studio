@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { classifyErrorCategory, isProxyErrorMessage, isQuotaErrorMessage } from '../errorCategory'
+import {
+  classifyErrorCategory,
+  isProxyErrorMessage,
+  isQuotaErrorMessage,
+  parseInsufficientCreditMaxTokens
+} from '../errorCategory'
 
 describe('classifyErrorCategory unusable API responses', () => {
   const text =
@@ -576,6 +581,16 @@ describe('credit-balance rejection classification', () => {
     expect(classifyErrorCategory({ text, status: 429 })).toBe('rate_limit')
     expect(isQuotaErrorMessage(text)).toBe(false)
   })
+
+  it('classifies an OpenRouter max_tokens reservation as quota and parses the budgets (#25536)', () => {
+    const text =
+      'This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 64571.'
+    expect(classifyErrorCategory({ text, status: 402 })).toBe('quota')
+    expect(classifyErrorCategory({ text })).toBe('quota')
+    expect(isQuotaErrorMessage(text)).toBe(true)
+    expect(parseInsufficientCreditMaxTokens(text)).toEqual({ requested: 65536, affordable: 64571 })
+    expect(parseInsufficientCreditMaxTokens('Payment Required')).toBeUndefined()
+  })
 })
 
 describe('request payload size rejection', () => {
@@ -609,6 +624,45 @@ describe('request body buffer limit', () => {
     'Failed to buffer the request body: connection closed'
   ])('does not infer a request size rejection from %s', (text) => {
     expect(classifyErrorCategory({ text })).not.toBe('payload')
+  })
+})
+
+describe('malformed tool argument JSON (#25401)', () => {
+  const truncatedAskUserQuestion =
+    'Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "宋汐承接行业打压，沈时晞承接职场施压；两人都要有地位跃升。不再加人。", "label": "就用宋汐+沈时晞（推荐）"}, {"description": "新增一位起点最低的女主，后期跃'
+
+  it.each([
+    ['write', '{"path":"draft.md","content":"unfinished markdown'],
+    ['AskUserQuestion', '{"questions":[{"label":"connection reset']
+  ])('identifies truncated %s arguments as parse, not transport', (toolName, input) => {
+    const text = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it('identifies the truncated AskUserQuestion payload from the report as parse', () => {
+    expect(classifyErrorCategory({ text: truncatedAskUserQuestion })).toBe('parse')
+  })
+
+  it('identifies a stream-banner-wrapped diagnostic as parse, not stream/network', () => {
+    const text = `响应传输中断，请检查网络稳定性或重试 (${truncatedAskUserQuestion})`
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it('identifies a retry-wrapped diagnostic as parse', () => {
+    const text = `Failed after 2 attempts. Last error: ${truncatedAskUserQuestion}`
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it.each(['fetch failed', 'connection reset', 'ETIMEDOUT', 'insufficient_balance'])(
+    'keeps tool input containing "%s" as parse',
+    (keyword) => {
+      const text = `Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions":[{"label":"${keyword} truncated`
+      expect(classifyErrorCategory({ text })).toBe('parse')
+    }
+  )
+
+  it('keeps a structured 5xx ahead of the tool diagnostic', () => {
+    expect(classifyErrorCategory({ status: 503, text: truncatedAskUserQuestion })).toBe('server')
   })
 })
 

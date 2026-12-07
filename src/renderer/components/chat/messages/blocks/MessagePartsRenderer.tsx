@@ -11,7 +11,7 @@
  * - Consecutive tool-* / dynamic-tool parts → nested ToolBlockGroup row
  * - data-video parts with same filePath → video block row
  */
-import { getToolName, isDataUIPart, isFileUIPart, isToolUIPart } from 'ai'
+import { isDataUIPart, isFileUIPart, isToolUIPart } from 'ai'
 import { maxBy } from 'es-toolkit'
 import { Check, ChevronDown } from 'lucide-react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
@@ -77,10 +77,16 @@ import MessageTools, { canRenderMessageTool } from '../tools/MessageTools'
 import { SessionResultCards } from '../tools/SessionResultCards'
 import { AgentToolsType, isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
 import { hasPartParentToolCallId } from '../tools/toolParentMetadata'
-import { buildToolResponseFromPart, type ToolRenderItem, type ToolResponseLike } from '../tools/toolResponse'
+import {
+  buildToolResponseFromPart,
+  getCanonicalToolName,
+  type ToolRenderItem,
+  type ToolResponseLike
+} from '../tools/toolResponse'
 import type { MessageListItem } from '../types'
 import { getMessageListPartId } from '../utils/messageListItem'
 import { AcpContentBlock } from './AcpContentBlock'
+import { AcpSessionMessageBlock } from './AcpSessionMessageBlock'
 import {
   EMPTY_LAYOUT,
   isUnsettledProcessPart,
@@ -427,7 +433,7 @@ function groupPartEntries(entries: readonly PartEntry[]): GroupedEntry[] {
         acc.push([entry])
       }
     } else if (isToolUIPart(part)) {
-      if (isAskUserQuestionToolName(getToolName(part))) {
+      if (isAskUserQuestionToolName(getCanonicalToolName(part))) {
         acc.push(entry)
         return acc
       }
@@ -868,6 +874,8 @@ function renderPart(
       return <AgentPlanBlock key={partId} data={part.data} />
     case 'data-acp-content':
       return <AcpContentBlock key={partId} content={part.data.content} />
+    case 'data-acp-session-message':
+      return <AcpSessionMessageBlock key={partId} data={part.data} />
 
     case 'data-compaction-anchor':
       return <CompactionAnchorBlock key={partId} data={(part as { data?: CompactionAnchorData }).data} />
@@ -1275,7 +1283,7 @@ function groupNestedHistoryEntries(entries: readonly PartEntry[]): NestedHistory
   for (const entry of entries) {
     if (isHiddenPart(entry.part)) continue
 
-    if (isToolUIPart(entry.part) && isAskUserQuestionToolName(getToolName(entry.part))) {
+    if (isToolUIPart(entry.part) && isAskUserQuestionToolName(getCanonicalToolName(entry.part))) {
       flushProcess()
       flushContent()
       result.push({ kind: 'content', key: entry.partId ?? entry.index, entry })

@@ -70,6 +70,33 @@ it('orders running, failed and pending tasks first and keeps finished tasks behi
   expect(screen.getByRole('button', { name: /Completed review/ })).toBeInTheDocument()
 })
 
+it('shows distinct subagent summaries without duplicating primary titles', () => {
+  render(
+    <AgentSessionDetailsSections
+      status={status([
+        {
+          id: 's1',
+          title: 'Researcher',
+          summary: 'Found 3 protocol gaps',
+          status: 'completed',
+          taskType: 'subagent'
+        },
+        {
+          id: 's2',
+          title: 'Same text',
+          summary: 'Same text',
+          status: 'in_progress',
+          taskType: 'subagent'
+        }
+      ])}
+    />
+  )
+  fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
+  expect(screen.getAllByText('Same text')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
+  expect(screen.getByText('Found 3 protocol gaps')).toBeInTheDocument()
+})
+
 describe('runtime-owned task settlement', () => {
   // Catches a Stop click claiming completion before the runtime settles, or allowing duplicate clicks.
   it('keeps the running state and disables Stop until a terminal event replaces it', async () => {
@@ -86,6 +113,28 @@ describe('runtime-owned task settlement', () => {
     fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
     expect(screen.getByText('Review')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'message.tools.cancelled' })).toBeInTheDocument()
+  })
+
+  it('hides Stop for running subagents that declare canStop: false', () => {
+    const unstoppable: AgentRunTask = {
+      id: 'u',
+      title: 'Read-only child',
+      status: 'in_progress',
+      taskType: 'subagent',
+      canStop: false
+    }
+    const stoppable: AgentRunTask = {
+      id: 's',
+      title: 'Cancellable child',
+      status: 'in_progress',
+      taskType: 'subagent',
+      canStop: true
+    }
+    render(<AgentSessionDetailsSections sessionId="session" status={status([unstoppable, stoppable])} />)
+    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
+    expect(screen.getByText('Read-only child')).toBeInTheDocument()
+    expect(screen.getByText('Cancellable child')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'agent.right_pane.status.stop_run_task' })).toHaveLength(1)
   })
 })
 

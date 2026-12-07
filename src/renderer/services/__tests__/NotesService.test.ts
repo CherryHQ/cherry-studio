@@ -20,10 +20,62 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 vi.mock('@renderer/utils/file', () => ({
-  getFileDirectory: vi.fn()
+  getFileDirectory: vi.fn(() => '/notes')
 }))
 
 let resolveNotesPath: (parentPath: string) => Promise<ResolvedNotesPath>
+
+describe('renameNode', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['file', 'folder'] as const)(
+    'keeps a %s at its current path when the new name would hide it',
+    async (type) => {
+      const { HiddenNoteNameError, renameNode } = await import('../NotesService')
+      const rename = vi.fn()
+      vi.stubGlobal('api', {
+        file: { checkFileName: async () => ({ safeName: '.NET', exists: false }), rename, renameDir: rename }
+      })
+      const externalPath = type === 'file' ? '/notes/Guide.md' : '/notes/Guide'
+      const node = {
+        type,
+        externalPath,
+        id: externalPath,
+        name: 'Guide',
+        treePath: '/Guide',
+        createdAt: '',
+        updatedAt: ''
+      }
+
+      await expect(renameNode(node, '.NET')).rejects.toBeInstanceOf(HiddenNoteNameError)
+      expect(rename).not.toHaveBeenCalled()
+    }
+  )
+})
+
+describe('addNote', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('saves a dot-prefixed title under a visible name without overwriting an existing note', async () => {
+    const { addNote } = await import('../NotesService')
+    mocks.request.mockResolvedValue({ notesPath: '/notes' })
+    const saved = new Map([['/notes/_.NET.md', 'Original']])
+    vi.stubGlobal('api', {
+      file: {
+        checkFileName: async (dir: string, name: string) => ({
+          safeName: saved.has(`${dir}/${name}.md`) ? `${name}1` : name
+        }),
+        write: (path: string, content: string) => saved.set(path, content)
+      }
+    })
+
+    const note = await addNote('.NET', 'New selection', '/notes')
+
+    expect(note.path).toBe('/notes/_.NET1.md')
+    expect(saved.get(note.path)).toBe('New selection')
+    expect(saved.get('/notes/_.NET.md')).toBe('Original')
+  })
+})
 
 describe('uploadNotes', () => {
   afterEach(() => vi.unstubAllGlobals())
