@@ -115,6 +115,45 @@ describe('structural checks', () => {
     ])
   })
 
+  // A default outside the options shows nothing selected, yet a Button would send it.
+  it('reports defaults that are not among the options', () => {
+    expect(
+      issues([
+        { id: 'form', type: 'Card', props: {}, children: ['city', 'mode', 'regions'] },
+        {
+          id: 'city',
+          type: 'Select',
+          props: { name: 'city', options: ['Paris', 'Rome'], defaultValue: 'paris' }
+        },
+        {
+          id: 'mode',
+          type: 'RadioGroup',
+          props: { name: 'mode', options: ['Train', 'Car'], defaultValue: 'Car' }
+        },
+        {
+          id: 'regions',
+          type: 'CheckboxGroup',
+          props: { name: 'regions', options: ['Europe', 'Asia'], defaultValue: ['Asia', 'Antarctica', 'Moon'] }
+        }
+      ])
+    ).toEqual([
+      'Field "city" default "paris" is not one of its options: "Paris", "Rome". Use one of them or leave the default out.',
+      'Field "regions" defaults "Antarctica", "Moon" are not among its options: "Europe", "Asia". Use one of them or leave the default out.'
+    ])
+  })
+
+  // ECharts leaves out a negative slice, so the pie would show only the positive categories.
+  it('reports a negative value in a pie but not in a bar Chart', () => {
+    const chart = (id: string, type: string) => ({
+      id,
+      type: 'Chart',
+      props: { type, categories: ['Revenue', 'Refunds'], series: [{ name: 'Margin', values: [60, -20] }] }
+    })
+    expect(issues([chart('share', 'pie'), chart('trend', 'bar')])).toEqual([
+      'Chart "share" is a pie with a negative value in series "Margin" (-20 for "Refunds"). A pie shows parts of a positive total; use a bar chart for values below zero.'
+    ])
+  })
+
   it('reports an element listed twice and a cycle once', () => {
     expect(
       issues([
