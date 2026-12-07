@@ -3,7 +3,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { startup } from '@anthropic-ai/claude-agent-sdk'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
 
@@ -29,6 +29,7 @@ it('claims one prewarmed native process for commands, input and confirmed shutdo
       env: { ...test.options.env, CLAUDE_CONFIG_DIR: test.configDir }
     }
   })
+  const claim = vi.spyOn(warm, 'query')
   try {
     const child = test.children[0]
     const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
@@ -37,7 +38,9 @@ it('claims one prewarmed native process for commands, input and confirmed shutdo
     const view = await observe(root)
     confirmed(root.claude.start({ query: warm, exited }))
     const commands = confirmed(await root.claude.supportedCommands())
+    expect(commands.find((command) => command.name === 'clear')).toMatchObject({ builtin: true, requiresIdle: true })
     expect(commands.find((command) => command.name === 'compact')).toMatchObject({ builtin: true })
+    expect(commands.find((command) => command.name === 'compact')?.requiresIdle).toBeUndefined()
     expect(commands.find((command) => command.name === 'compact')?.skill).toBeUndefined()
     expect(commands.find((command) => command.name === 'fixture-review')).toMatchObject({ skill: true })
     const lateSkill = path.join(test.options.cwd, '.claude', 'skills', 'fixture-late')
@@ -48,6 +51,23 @@ it('claims one prewarmed native process for commands, input and confirmed shutdo
     )
     const refreshed = confirmed(await root.claude.supportedCommands(true))
     expect(refreshed.find((command) => command.name === 'fixture-late')).toMatchObject({ skill: true })
+    const query = claim.mock.results[0].value
+    const skillCommand = vi
+      .spyOn(query, 'supportedCommands')
+      .mockResolvedValueOnce([
+        { name: 'clear', description: 'A project skill named clear', argumentHint: '', builtin: false }
+      ])
+    const clearSkill = vi.spyOn(query, 'reloadSkills').mockResolvedValueOnce({
+      skills: [{ name: 'clear', description: 'A project skill named clear', argumentHint: '' }]
+    })
+    try {
+      const [clear] = confirmed(await root.claude.supportedCommands(true))
+      expect(clear).toMatchObject({ name: 'clear', builtin: false, skill: true })
+      expect(clear?.requiresIdle).toBeUndefined()
+    } finally {
+      skillCommand.mockRestore()
+      clearSkill.mockRestore()
+    }
     expect(root.thread.id).toBe(sessionId)
     const id = inputId()
     await root.input!.steer!.submit({ inputId: id, text: 'Use the warm process' })
@@ -60,6 +80,7 @@ it('claims one prewarmed native process for commands, input and confirmed shutdo
     confirmed(await runtime.shutdown())
     expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
   } finally {
+    claim.mockRestore()
     warm.close()
     await test.close()
   }

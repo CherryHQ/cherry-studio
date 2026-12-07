@@ -781,6 +781,7 @@ export class CodexSession {
       name: 'clear',
       aliases: ['new'],
       description: 'Start a new conversation with empty context',
+      requiresIdle: true,
       async run(session, turn) {
         await session.client.request('thread/start', session.thread.params, ({ thread }) =>
           session.switchThread(turn, thread.id, 'Started a new conversation with empty context.')
@@ -970,13 +971,14 @@ export class CodexSession {
   static listBuiltinCommands(session?: CodexSession): CodexCommand[] {
     return CodexSession.registry
       .filter((cmd) => !cmd.available || (session && cmd.available(session)))
-      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus }) => ({
+      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus, requiresIdle }) => ({
         name,
         description,
         argumentHint: argumentHint ?? '',
         ...(aliases && { aliases: [...aliases] }),
         ...(subcommands && { subcommands: [...subcommands] }),
         ...(goalStatus && { goalStatus }),
+        ...(requiresIdle && { requiresIdle }),
         builtin: true
       }))
   }
