@@ -1,3 +1,7 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+
+import { createOpenAI, type OpenAIProviderSettings } from '@ai-sdk/openai'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
@@ -1962,6 +1966,75 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
       const config = await providerToAiSdkConfig(provider, model)
       expect(config.providerId).toBe('openai-compatible')
+    })
+
+    it('replays DashScope Responses calls and outputs within the upstream call ID limit', async () => {
+      const prefix = 'x'.repeat(64)
+      const longId = `${prefix}a`
+      const existingId = createHash('sha256').update(longId).digest('hex')
+      const ids = [existingId, longId, `${prefix}b`, '']
+      const seen: Array<{ type: string; call_id: string }> = []
+      vi.mocked(net.fetch).mockImplementation(async (_input, init) => {
+        const { input } = JSON.parse(String(init?.body)) as { input: typeof seen }
+        seen.push(...input.filter((item) => item.type === 'function_call' || item.type === 'function_call_output'))
+        if (seen.some(({ call_id }) => typeof call_id !== 'string' || call_id.length < 1 || call_id.length > 64)) {
+          return Response.json(
+            { error: { message: "Invalid 'call_id': call_id must be a string with length between 1 and 64." } },
+            { status: 400 }
+          )
+        }
+        return Response.json({
+          id: 'resp_done',
+          created_at: 0,
+          model: 'qwen3.8-max',
+          status: 'completed',
+          output: [],
+          usage: { input_tokens: 1, output_tokens: 1 }
+        })
+      })
+      const provider = makeProvider({
+        id: 'dashscope',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+            baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/',
+            adapterFamily: 'openai'
+          }
+        }
+      })
+      const model = makeModel({
+        providerId: 'dashscope',
+        apiModelId: 'qwen3.8-max',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+      })
+      const config = await providerToAiSdkConfig(provider, model)
+      assert(config.providerId === 'openai')
+      await createOpenAI(config.providerSettings as OpenAIProviderSettings)
+        .responses('qwen3.8-max')
+        .doGenerate({
+          prompt: [
+            {
+              role: 'assistant',
+              content: ids.map((toolCallId) => ({ type: 'tool-call', toolCallId, toolName: 'lookup', input: {} }))
+            },
+            {
+              role: 'tool',
+              content: ids.map((toolCallId) => ({
+                type: 'tool-result',
+                toolCallId,
+                toolName: 'lookup',
+                output: { type: 'text', value: 'result' }
+              }))
+            }
+          ],
+          providerOptions: { openai: { store: false } }
+        })
+
+      const calls = seen.filter(({ type }) => type === 'function_call').map(({ call_id }) => call_id)
+      const outputs = seen.filter(({ type }) => type === 'function_call_output').map(({ call_id }) => call_id)
+      expect(calls[0]).toBe(ids[0])
+      expect(new Set(calls).size).toBe(ids.length)
+      expect(outputs).toEqual(calls)
     })
 
     it('keeps the DashScope web_extractor fetch appender on the Responses route', async () => {
