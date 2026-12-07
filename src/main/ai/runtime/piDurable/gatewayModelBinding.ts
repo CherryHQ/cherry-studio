@@ -171,7 +171,7 @@ export async function createPiGatewayModelBinding(
           // Pi requires an internal model budget even when the endpoint can choose its own.
           if (
             model.api === 'openai-completions' &&
-            endpoint.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+            (endpoint.endpointType === undefined || endpoint.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
             maxOutputTokens == null &&
             options?.maxTokens === undefined
           ) {

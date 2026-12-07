@@ -132,6 +132,9 @@ it.each([
   ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { expected: undefined }],
   ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { model: 32768, expected: 32768 }],
   ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { call: 4096, expected: 4096 }],
+  [undefined, 'openai-compatible', '/v1/chat/completions', { expected: undefined }],
+  [undefined, 'openai-compatible', '/v1/chat/completions', { model: 32768, expected: 32768 }],
+  [undefined, 'openai-compatible', '/v1/chat/completions', { call: 4096, expected: 4096 }],
   ['openai-responses', 'openai', '/v1/responses'],
   ['google-generate-content', 'google', '/v1beta/'],
   ['openai-chat-completions', 'azure', '/v1/chat/completions'],
@@ -150,7 +153,9 @@ it.each([
     name: 'Route fixture',
     reportsActualCost: false,
     defaultChatEndpoint: endpointType,
-    endpointConfigs: { [endpointType]: { adapterFamily, baseUrl: 'https://upstream.invalid' } }
+    endpointConfigs: {
+      [endpointType ?? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily, baseUrl: 'https://upstream.invalid' }
+    }
   })
   const model = ModelSchema.parse({
     isEnabled: true,
