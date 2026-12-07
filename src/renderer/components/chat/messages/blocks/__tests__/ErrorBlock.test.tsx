@@ -1119,6 +1119,74 @@ required service tier.`
     }
   )
 
+  it.each([
+    "Invalid value for 'safety_settings[0].category': safety_settings are not supported for this model version.",
+    'Invalid JSON payload received. Unknown name "safetySettings" at \'generation_config\': Cannot find field.',
+    'Invalid JSON payload received. Invalid value at \'safety_settings[4].category\' (type.googleapis.com/google.ai.generativelanguage.v1beta.HarmCategory), "HARM_CATEGORY_CIVIC_INTEGRITY"'
+  ])('shows parameter guidance and settings for a rejected safety_settings field: %s', async (providerMessage) => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+    mocks.translations.set('error.diagnosis.parse', enUS['error.diagnosis.parse'])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: providerMessage } })
+      })
+    )
+
+    expect(error).toMatchObject({ providerErrorCategory: 'bad_request' })
+    expect(error.providerErrorCategory).not.toBe('parse')
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.parse'])).not.toBeInTheDocument()
+    const description = screen.getByText(providerMessage, { exact: false })
+    expect(description).toBeVisible()
+    expect(description).toHaveTextContent(enUS['error.http.400'])
+    const settingsButton = screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })
+    expect(settingsButton).toBeVisible()
+    await user.click(settingsButton)
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+  })
+
+  it('keeps a code-only content rejection after provider payload redaction', () => {
+    const providerMessage = 'Request declined.'
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations.set('error.diagnosis.content', enUS['error.diagnosis.content'])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        data: { error: { code: 'content_filter', message: providerMessage } }
+      })
+    )
+
+    expect(error).toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'content',
+      message: providerMessage,
+      responseBody: null,
+      data: null
+    })
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.content'])).toBeVisible()
+    expect(screen.getByText(providerMessage)).toBeVisible()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
   it('shows a Claude SDK request failure with its original error and provider settings', async () => {
     const user = userEvent.setup()
     const navigateErrorTarget = vi.fn()

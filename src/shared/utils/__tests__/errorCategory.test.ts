@@ -189,6 +189,8 @@ describe('classifyErrorCategory oMLX prefill memory rejection', () => {
 
 describe('classifyErrorCategory content-filter rejection wording', () => {
   const report = 'This request was blocked by our content filtering policy. Please revise your message.'
+  const safetySettingsRejection =
+    "Invalid value for 'safety_settings[0].category': safety_settings are not supported for this model version."
 
   it.each([
     report,
@@ -225,19 +227,38 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
     'This request was blocked by our content filterable rule.',
     'This request was blocked by a content filter.',
     'This request was blocked due to content filtering.',
-    'This request was blocked\nby our content filtering policy.'
+    'This request was blocked\nby our content filtering policy.',
+    safetySettingsRejection,
+    'Unknown field "safetySettings" in request',
+    'Unknown field "safety_setting"',
+    'Unknown field "safetySetting"',
+    'Invalid JSON payload received. Unknown name "safetySettings" at \'generation_config\': Cannot find field.',
+    'Invalid JSON payload received. Invalid value at \'safety_settings[4].category\' (type.googleapis.com/google.ai.generativelanguage.v1beta.HarmCategory), "HARM_CATEGORY_CIVIC_INTEGRITY"'
   ])('does not infer content rejection from %s', (text) => {
     expect(classifyErrorCategory({ text })).toBe('unknown')
     expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
   })
 
-  it.each(['content_filter triggered', 'safety', 'blocked by safety'])(
-    'preserves the existing content signal %s',
-    (text) => {
-      expect(classifyErrorCategory({ text })).toBe('content')
-      expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
-    }
-  )
+  it.each([
+    'content_filter triggered',
+    'safety',
+    'blocked by safety',
+    'Your request was rejected as a result of our safety system',
+    'Candidate was blocked due to SAFETY',
+    'Response was blocked due to safety settings',
+    'safety_filter',
+    'content_safety',
+    'safety_settings[0]: candidate blocked due to SAFETY'
+  ])('preserves the existing content signal %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it('preserves a SAFETY finish reason when the diagnostic names safety_settings', () => {
+    expect(classifyErrorCategory({ text: safetySettingsRejection, status: 400, finishReason: 'SAFETY' })).toBe(
+      'content'
+    )
+  })
 
   it.each(['content-filter', 'content_filter', 'SAFETY', 'RECITATION'])(
     'preserves structured finish reason %s even over HTTP 503',
@@ -403,6 +424,10 @@ describe('classifyErrorCategory provider response protocol', () => {
   it.each(phrases)('classifies %s as parse case-insensitively', (text) => {
     expect(classifyErrorCategory({ text })).toBe('parse')
     expect(classifyErrorCategory({ text: `Provider: ${text.toUpperCase()} Details` })).toBe('parse')
+  })
+
+  it('keeps an invalid JSON response in the parse diagnosis with HTTP 400', () => {
+    expect(classifyErrorCategory({ status: 400, text: 'Invalid JSON response' })).toBe('parse')
   })
 
   // "failed to parse" stays a response-side signal; only when the wording names the REQUEST
