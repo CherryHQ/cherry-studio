@@ -14,7 +14,7 @@ export function resolveWindowsBlacklist(rawList: readonly string[]) {
       continue
     }
 
-    const entry = path.win32.basename(candidate).trim().toLowerCase()
+    const entry = path.win32.parse(candidate).base.trim().toLowerCase()
     if (entry) normalized.add(entry)
   }
 

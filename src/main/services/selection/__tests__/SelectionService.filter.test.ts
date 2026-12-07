@@ -61,6 +61,14 @@ describe('resolveWindowsBlacklist', () => {
     })
   })
 
+  it('resolves a UNC executable path but not its share root', () => {
+    expect(resolveWindowsBlacklist(['\\\\server\\share\\tool.exe'])).toEqual({
+      entries: ['tool.exe'],
+      nativeEntries: ['tool.exe'],
+      exactAliases: []
+    })
+  })
+
   it.each([
     ['chrome.exe', 'chrome.exe'],
     ['CherryStudio.exe', 'cherrystudio.exe'],
@@ -76,7 +84,7 @@ describe('resolveWindowsBlacklist', () => {
     expect(resolveWindowsBlacklist([raw])).toEqual({ entries: [entry], nativeEntries: [entry], exactAliases: [] })
   })
 
-  it.each(['D:\\WPS\\', 'D:/WPS/', 'C:\\', '\\\\server\\share\\', 'D:', '', '   ', '""'])(
+  it.each(['D:\\WPS\\', 'D:/WPS/', 'C:\\', '\\\\server\\share\\', '\\\\server\\chrome', 'D:', '', '   ', '""'])(
     'discards empty or directory entry %j',
     (raw) => {
       expect(resolveWindowsBlacklist([raw])).toEqual({ entries: [], nativeEntries: [], exactAliases: [] })
