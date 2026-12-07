@@ -1,6 +1,7 @@
 import { createHash, createHmac } from 'node:crypto'
 
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Model } from '@shared/data/types/model'
@@ -397,6 +398,333 @@ describe('CherryCloudService', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs()
+  })
+
+  describe('account session diagnosis', () => {
+    const accountPath = '/api/v1/account'
+    const refreshPath = '/api/v1/product-sessions/refresh'
+
+    function paths() {
+      return mocks.netFetch.mock.calls.map(([url]) => requestPath(url))
+    }
+
+    function lastRequestId() {
+      return new Headers(mocks.netFetch.mock.calls.at(-1)?.[1].headers).get('Cherry-Request-ID')
+    }
+
+    it.each([true, false])('checks signed account entitlements (active paid: %s)', async (paid) => {
+      const service = await createSignedInService()
+      const entitlements = paid
+        ? accountSnapshot.entitlements
+        : accountSnapshot.entitlements.filter((item) => item.is_free || item.status !== 'active')
+      mockCloudRoute(accountPath, jsonResponse({ ...accountSnapshot, entitlements }))
+      mockMainLoggerService.warn.mockClear()
+
+      expect(await service.diagnoseSession()).toEqual({
+        scope: 'account',
+        host: service.getApiOrigin(),
+        status: 'ok',
+        layer: 'ok',
+        httpStatus: 200,
+        refreshed: false,
+        hasActivePaidSubscription: paid
+      })
+      expect(paths()).toEqual([accountPath])
+      const headers = new Headers(mocks.netFetch.mock.calls[0][1].headers)
+      expect(headers.get('Authorization')).toBe(`Bearer ${token('F')}`)
+      expect(headers.get('Cherry-Signature-Version')).toBe('2')
+      expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+    })
+
+    it.each(['signed-out', 'authorizing'] as const)('does not probe the account while %s', async (phase) => {
+      const service = await createService()
+      if (phase === 'authorizing') {
+        mockAuthorizationFlow()
+        await startAuthorization(service)
+        mocks.netFetch.mockClear()
+      }
+      expect(await service.diagnoseSession()).toEqual({
+        scope: 'account',
+        host: service.getApiOrigin(),
+        status: 'error',
+        layer: 'auth',
+        authPhase: phase,
+        signedOut: phase === 'signed-out'
+      })
+      expect(paths()).toEqual([])
+    })
+
+    it.each([
+      ['proactive_refresh', 401],
+      ['proactive_refresh', 503],
+      ['reactive_refresh', 401],
+      ['reactive_refresh', 503]
+    ] as const)('attributes %s HTTP %s to the refresh request', async (stage, httpStatus) => {
+      const service = await createSignedInService()
+      const proactive = stage === 'proactive_refresh'
+      if (!proactive) mockCloudRoute(accountPath, cloudErrorResponse(401, 'AUTH_REQUIRED'))
+      const errorCode = httpStatus === 401 ? 'AUTH_REQUIRED' : 'SERVICE_UNAVAILABLE'
+      mockCloudRoute(refreshPath, cloudErrorResponse(httpStatus, errorCode))
+      const clock = vi.spyOn(Date, 'now')
+      if (proactive) clock.mockReturnValue(Date.now() + 570_000)
+      try {
+        const result = await service.diagnoseSession()
+        expect(paths()).toEqual(proactive ? [refreshPath] : [accountPath, refreshPath])
+        expect(result).toMatchObject({
+          scope: 'account',
+          status: 'error',
+          layer: 'session_refresh',
+          stage,
+          httpStatus,
+          errorCode,
+          requestId: lastRequestId(),
+          signedOut: httpStatus === 401
+        })
+        expect((await service.getStatus()).phase).toBe(httpStatus === 401 ? 'signed-out' : 'signed-in')
+      } finally {
+        clock.mockRestore()
+      }
+    })
+
+    const failures = [
+      { kind: 'offline', code: 'ERR_INTERNET_DISCONNECTED', error: new TypeError('net::ERR_INTERNET_DISCONNECTED') },
+      { kind: 'timeout', code: 'TimeoutError', error: new DOMException('deadline elapsed', 'TimeoutError') }
+    ]
+    it.each(failures)('distinguishes account $kind from refresh $kind', async ({ kind, code, error }) => {
+      const service = await createSignedInService()
+      const fail = () => {
+        throw error
+      }
+      mockCloudRoute(accountPath, fail, cloudErrorResponse(401, 'AUTH_REQUIRED'))
+      mockCloudRoute(refreshPath, fail)
+
+      expect(await service.diagnoseSession()).toMatchObject({
+        status: 'unreachable',
+        layer: 'network',
+        stage: 'initial',
+        kind,
+        code,
+        signedOut: false,
+        requestId: lastRequestId()
+      })
+      expect(await service.diagnoseSession()).toMatchObject({
+        status: 'unreachable',
+        layer: 'session_refresh',
+        stage: 'reactive_refresh',
+        kind,
+        code,
+        signedOut: false,
+        requestId: lastRequestId()
+      })
+      expect(paths()).toEqual([accountPath, accountPath, refreshPath])
+      expect((await service.getStatus()).phase).toBe('signed-in')
+    })
+
+    it.each(['schema', 'persist'])('distinguishes refresh %s errors from transport failures', async (failure) => {
+      const service = await createSignedInService()
+      mockCloudRoute(accountPath, cloudErrorResponse(401, 'AUTH_REQUIRED'))
+      mockCloudRoute(refreshPath, jsonResponse(failure === 'schema' ? {} : refreshedTokenSet()))
+      if (failure === 'persist')
+        mocks.sessionReplace.mockImplementationOnce(() => {
+          throw new Error('write failed')
+        })
+      expect(await service.diagnoseSession()).toMatchObject({
+        status: 'error',
+        layer: 'session_refresh',
+        stage: 'reactive_refresh',
+        requestId: lastRequestId(),
+        signedOut: failure === 'persist'
+      })
+      expect(paths()).toEqual([accountPath, refreshPath])
+    })
+
+    it('propagates caller cancellation during the account request', async () => {
+      const service = await createSignedInService()
+      const controller = new AbortController()
+      const canceled = new DOMException('cancel the probe', 'AbortError')
+      mockCloudRoute(accountPath, (init) => {
+        controller.abort(canceled)
+        return Promise.reject(init.signal?.reason)
+      })
+
+      await expect(service.diagnoseSession(controller.signal)).rejects.toBe(canceled)
+      expect(paths()).toEqual([accountPath])
+      expect((await service.getStatus()).phase).toBe('signed-in')
+    })
+
+    it.each(['SESSION_EXPIRED', 'REAUTH_REQUIRED', 'ACCOUNT_DISABLED'])(
+      'reports explicit %s as sign-out',
+      async (errorCode) => {
+        const service = await createSignedInService()
+        mockCloudRoute(accountPath, cloudErrorResponse(401, errorCode))
+        expect(await service.diagnoseSession()).toMatchObject({
+          status: 'error',
+          layer: 'auth',
+          stage: 'initial',
+          httpStatus: 401,
+          errorCode,
+          requestId: lastRequestId(),
+          signedOut: true
+        })
+        expect(paths()).toEqual([accountPath])
+        expect((await service.getStatus()).phase).toBe('signed-out')
+      }
+    )
+
+    it.each([true, false])('reports an account 401 without clearing the session (retried: %s)', async (retried) => {
+      const service = await createSignedInService()
+      const refusal = retried
+        ? cloudErrorResponse(401, 'AUTH_REQUIRED')
+        : jsonResponse({ error: { code: 'REAUTH_REQUIRED' } }, 401)
+      if (retried) {
+        mockCloudRoute(accountPath, cloudErrorResponse(401, 'AUTH_REQUIRED'))
+        mockCloudRoute(refreshPath, jsonResponse(refreshedTokenSet()))
+      }
+      mockCloudRoute(accountPath, refusal)
+      expect(await service.diagnoseSession()).toMatchObject({
+        status: 'error',
+        layer: 'server',
+        stage: retried ? 'retry' : 'initial',
+        httpStatus: 401,
+        errorCode: retried ? 'AUTH_REQUIRED' : null,
+        requestId: lastRequestId(),
+        refreshed: retried,
+        signedOut: false
+      })
+      expect(paths()).toEqual(retried ? [accountPath, refreshPath, accountPath] : [accountPath])
+      expect((await service.getStatus()).phase).toBe('signed-in')
+    })
+
+    it.each([jsonResponse({ account: {} }), new Response('not JSON')])(
+      'reports invalid HTTP 200 payloads at the server layer',
+      async (reply) => {
+        const service = await createSignedInService()
+        mockCloudRoute(accountPath, reply)
+        expect(await service.diagnoseSession()).toMatchObject({
+          status: 'error',
+          layer: 'server',
+          stage: 'initial',
+          httpStatus: 200,
+          requestId: lastRequestId(),
+          invalidResponse: true,
+          refreshed: false,
+          signedOut: false
+        })
+        expect(paths()).toEqual([accountPath])
+      }
+    )
+
+    it('logs only fixed request facts and the ID from the signed attempt', async () => {
+      const service = await createSignedInService()
+      const path = '/v1/messages?private-query=secret'
+      const failure = cloudErrorResponse(401, 'SESSION_EXPIRED')
+      failure.headers.set('Cherry-Request-ID', 'unexpected-echo')
+      mockCloudRoute(path, failure)
+      mockMainLoggerService.warn.mockClear()
+
+      expect(await service.authenticatedFetch(path, { method: 'POST', body: 'private body' })).toBe(failure)
+
+      const calls = mockMainLoggerService.warn.mock.calls.filter(
+        ([message]) => message === 'Cherry Cloud authenticated request failed'
+      )
+      expect(calls).toEqual([
+        [
+          'Cherry Cloud authenticated request failed',
+          {
+            endpoint: '/v1/messages',
+            stage: 'initial',
+            httpStatus: 401,
+            errorCode: 'SESSION_EXPIRED',
+            requestId: lastRequestId(),
+            refreshed: false,
+            signedOut: true
+          }
+        ]
+      ])
+      const headers = new Headers(mocks.netFetch.mock.calls[0][1].headers)
+      expect(lastRequestId()).toMatch(/^[a-f0-9-]{36}$/)
+      const serialized = JSON.stringify(calls)
+      for (const secret of [
+        'accessToken',
+        'refreshToken',
+        'Authorization',
+        'Cherry-Signature',
+        'Cherry-Machine-Code',
+        'Cherry-Device-ID',
+        'accountId',
+        'displayName',
+        'private-query',
+        'private body',
+        'unexpected-echo',
+        accountId,
+        deviceId,
+        token('F'),
+        token('G'),
+        mocks.savedDevice!.privateKey,
+        headers.get('Cherry-Signature')!
+      ]) {
+        expect(serialized).not.toContain(secret)
+      }
+    })
+
+    it.each([
+      { pathname: '/v1/messages', code: 'TIMESTAMP_SKEW', endpoint: '/v1/messages', errorCode: 'TIMESTAMP_SKEW' },
+      {
+        pathname: `/api/v1/partner/${accountId}`,
+        code: `Bearer ${token('F')}`,
+        endpoint: '/[redacted]',
+        errorCode: null
+      }
+    ])(
+      'logs refusal code $errorCode and endpoint $endpoint without the request query',
+      async ({ pathname, code, endpoint, errorCode }) => {
+        const service = await createSignedInService()
+        const path = `${pathname}?private-query=secret`
+        const failure = cloudErrorResponse(401, code)
+        mockCloudRoute(path, failure)
+
+        expect(await service.authenticatedFetch(path)).toBe(failure)
+        expect(mockMainLoggerService.warn).toHaveBeenCalledWith('Cherry Cloud authenticated request failed', {
+          endpoint,
+          stage: 'initial',
+          httpStatus: 401,
+          errorCode,
+          requestId: lastRequestId(),
+          refreshed: false,
+          signedOut: false
+        })
+      }
+    )
+
+    it('keeps a shared refresh refusal readable by a concurrent signed request', async () => {
+      const service = await createSignedInService()
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 570_000)
+      try {
+        const refresh = deferred<Response>()
+        mockCloudRoute(refreshPath, refresh.promise)
+        const diagnosis = service.diagnoseSession()
+        await vi.waitFor(() => expect(paths()).toEqual([refreshPath]))
+        const chat = service.authenticatedFetch('/v1/messages', { method: 'POST', body: '{}' })
+        refresh.resolve(cloudErrorResponse(503, 'SERVICE_UNAVAILABLE'))
+
+        expect(await diagnosis).toMatchObject({ layer: 'session_refresh', httpStatus: 503 })
+        expect(await (await chat).json()).toHaveProperty('error.code', 'SERVICE_UNAVAILABLE')
+        expect(paths()).toEqual([refreshPath])
+      } finally {
+        clock.mockRestore()
+      }
+    })
+
+    it('preserves the structured HTTP status on model preflight without signing out', async () => {
+      const service = await createSignedInService()
+      mockCloudRoute(accountPath, jsonResponse({ error: { code: 'REAUTH_REQUIRED' } }, 401))
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(cloudModelCatalog))
+      await expect(service['syncEntitledModels']()).rejects.toMatchObject({
+        message: 'Cherry Cloud request failed (401)',
+        statusCode: 401
+      })
+      expect((await service.getStatus()).phase).toBe('signed-in')
+    })
   })
 
   it('authenticates both login requests with the cloud secret and their transmitted bodies', async () => {
@@ -2409,6 +2737,39 @@ describe('CherryCloudService', () => {
 
     expect(requestSignals.every((signal) => signal?.aborted)).toBe(true)
     await syncFailure
+  })
+
+  it('reports the 401 when model sync joins another request’s pending refresh', async () => {
+    const service = await createSignedInService()
+    const refreshPath = '/api/v1/product-sessions/refresh'
+    const accountPath = '/api/v1/account'
+    const pendingRefresh = deferred<Response>()
+    mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
+    mockCloudRoute(refreshPath, pendingRefresh.promise)
+    mockCloudRoute(accountPath, cloudErrorResponse(401, 'AUTH_REQUIRED'))
+    mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(cloudModelCatalog))
+
+    const other = service.authenticatedFetch('/v1/messages', { method: 'POST' })
+    await vi.waitFor(() => expect(requestCalls(refreshPath)).toHaveLength(1))
+    const sync = service['syncEntitledModels']()
+    await vi.waitFor(() => expect(requestCalls(accountPath)).toHaveLength(1))
+    const syncFailure = expect(sync).rejects.toMatchObject({ statusCode: 401 })
+    pendingRefresh.resolve(cloudErrorResponse(401, 'AUTH_REQUIRED'))
+
+    await syncFailure
+    await expect(other).resolves.toHaveProperty('status', 401)
+    expect(requestCalls(refreshPath)).toHaveLength(1)
+    expect((await service.getStatus()).phase).toBe('signed-out')
+  })
+
+  it('reports the 401 when the model sync account request requires login', async () => {
+    const service = await createSignedInService()
+    mockCloudRoute('/api/v1/account', cloudErrorResponse(401, 'SESSION_EXPIRED'))
+    mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(cloudModelCatalog))
+
+    await expect(service['syncEntitledModels']()).rejects.toMatchObject({ statusCode: 401 })
+    expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(0)
+    expect((await service.getStatus()).phase).toBe('signed-out')
   })
 
   it('does not apply a model sync that finishes after the Session is cleared', async () => {

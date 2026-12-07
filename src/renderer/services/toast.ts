@@ -9,6 +9,7 @@ import {
   errorToastPresentations,
   serializeToastError
 } from '@renderer/utils/errorToast'
+import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import type { Provider } from '@shared/data/types/provider'
 
 import { openSettingsTab } from './mainWindowNavigation'
@@ -51,28 +52,40 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const classification = classifyError(serialized, context.provider?.id)
   const category = context.category ?? classification.category
   const provider = context.provider
+  const isManagedCherryAuth =
+    category === 'auth' &&
+    (classification.navTarget === '/settings/profile' ||
+      (context.category === 'auth' &&
+        classification.category !== 'auth' &&
+        !!provider &&
+        isManagedCherryProviderId(provider.id)))
   const cloudPresentation = getCherryCloudErrorPresentation(serialized, provider?.id, category)
   const planQuota = cloudPresentation.quota
   const presentation: ErrorToastPresentation = planQuota ? { type: 'warning' } : errorToastPresentations[category]
   const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
-  const configure = provider
+  const providerSettingsAction = provider
     ? () => openSettingsTab(`/settings/provider?id=${encodeURIComponent(provider.id)}`)
     : undefined
+  const configure = isManagedCherryAuth ? () => openSettingsTab('/settings/profile') : providerSettingsAction
   const billing = provider?.websites?.billing
   const actions = {
     configure,
-    billing: billing ? () => openExternalWebsite(billing) : configure,
+    billing: billing ? () => openExternalWebsite(billing) : providerSettingsAction,
     mcp: context.mcpServer
       ? () => openSettingsTab(`/settings/mcp/settings/${encodeURIComponent(context.mcpServer!.id)}`)
       : undefined,
     ...context.actions
   }
   const actionKind = presentation.action
-  const diagnosisKey =
-    context.category && context.category !== classification.category
+  const diagnosisKey = isManagedCherryAuth
+    ? 'error.diagnosis.cherry_cloud_auth'
+    : context.category && context.category !== classification.category
       ? `error.diagnosis.${context.category}`
       : classification.i18nKey
-  const actionLabelKey = `toast.error.${actionKind}`
+  const actionLabelKey =
+    actionKind === 'configure' && isManagedCherryAuth && !context.actions?.configure
+      ? 'error.diagnosis.go_to_account'
+      : `toast.error.${actionKind}`
   const run = actionKind ? actions[actionKind] : undefined
   let running = false
   const key = notifications[presentation.type]({

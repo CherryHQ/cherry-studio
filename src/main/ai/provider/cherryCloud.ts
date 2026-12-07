@@ -1,6 +1,7 @@
 import { application } from '@application'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, type EndpointType, type UniqueModelId } from '@shared/data/types/model'
+import type { ErrorCategory } from '@shared/utils/errorCategory'
 
 import type { ProviderConfig } from '../types'
 
@@ -28,9 +29,17 @@ const UNSAFE_FORWARD_HEADERS = new Set([
 ])
 
 export class ModelUnavailableError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
+  declare readonly statusCode?: number
+  declare readonly providerErrorCategory?: ErrorCategory
+
+  constructor(
+    message: string,
+    options?: ErrorOptions & { statusCode?: number; providerErrorCategory?: ErrorCategory }
+  ) {
     super(message, options)
     this.name = 'ModelUnavailableError'
+    if (options?.statusCode !== undefined) this.statusCode = options.statusCode
+    if (options?.providerErrorCategory !== undefined) this.providerErrorCategory = options.providerErrorCategory
   }
 }
 
@@ -73,7 +82,12 @@ export function buildCherryCloudProviderConfig(
       try {
         availability = await service.syncEntitledModelsIfStale()
       } catch (error) {
-        throw new ModelUnavailableError('Cherry Cloud model availability could not be refreshed', { cause: error })
+        const unauthorized =
+          typeof error === 'object' && error !== null && 'statusCode' in error && error.statusCode === 401
+        throw new ModelUnavailableError('Cherry Cloud model availability could not be refreshed', {
+          cause: error,
+          ...(unauthorized && { statusCode: 401, providerErrorCategory: 'auth' })
+        })
       }
       // Quota is left to the server: its refusal carries the plan's wording and recovery time.
       if (!availability.entitledModelIds.includes(uniqueModelId)) {

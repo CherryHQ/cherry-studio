@@ -246,6 +246,56 @@ describe('ErrorBlock', () => {
     }
   )
 
+  it.each([
+    ['cherryai-subscription', false],
+    ['cherryai-subscription', true],
+    ['cherryai', false],
+    ['cherryai', true]
+  ])('opens Account settings for %s HTTP 401 (preflight: %s)', async (provider, preflight) => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations.set('error.diagnosis.cherry_cloud_auth', enUS['error.diagnosis.cherry_cloud_auth'])
+    mocks.translations.set('error.diagnosis.go_to_account', enUS['error.diagnosis.go_to_account'])
+    mocks.translations.set('HTTP 401', enUS['error.http.401'])
+    const detail = preflight ? 'Cherry Cloud model availability could not be refreshed' : 'Request was rejected.'
+    const error = serializeError(
+      Object.assign(new Error(detail), {
+        statusCode: 401,
+        ...(preflight && { name: 'ModelUnavailableError', providerErrorCategory: 'auth' })
+      })
+    )
+
+    render(
+      <ErrorBlock partId="error-1" error={error} message={{ ...message, model: { ...message.model!, provider } }} />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.cherry_cloud_auth'])).toBeVisible()
+    expect(screen.getByText(detail)).toBeVisible()
+    expect(screen.queryByText(enUS['error.http.401'], { exact: false })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Open Account Settings' }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/profile')
+  })
+
+  it.each(['cherryin', 'deepseek', 'openai'])('keeps provider settings recovery for %s HTTP 401', async (provider) => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations.set('error.diagnosis.auth', enUS['error.diagnosis.auth'])
+    mocks.translations.set('error.diagnosis.go_to_settings', GO_TO_SETTINGS_LABEL)
+    mocks.translations.set('HTTP 401', enUS['error.http.401'])
+    const error = { ...unknownError, statusCode: 401, message: 'Request was rejected.' }
+
+    render(
+      <ErrorBlock partId="error-1" error={error} message={{ ...message, model: { ...message.model!, provider } }} />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.auth'])).toBeVisible()
+    expect(screen.getByText(`${enUS['error.http.401']} ${error.message}`)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith(`/settings/provider?id=${provider}`)
+  })
+
   it('renders Groq entitlement copy and opens its provider settings', async () => {
     const user = userEvent.setup()
     const navigateErrorTarget = vi.fn()

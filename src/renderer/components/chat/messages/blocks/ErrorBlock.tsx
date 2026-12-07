@@ -21,6 +21,7 @@ import {
   getProviderAuthenticationFailure,
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
+import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
 import { useMessageListActions } from '../MessageListProvider'
@@ -55,7 +56,8 @@ const ErrorMessage: React.FC<{
   error: Props['error']
   category: ErrorCategory
   headingUsesAppOwnedKey?: boolean
-}> = ({ error, category, headingUsesAppOwnedKey }) => {
+  resolvedProviderId?: string
+}> = ({ error, category, headingUsesAppOwnedKey, resolvedProviderId }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
 
@@ -133,7 +135,8 @@ const ErrorMessage: React.FC<{
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
-    !(errorStatus === 429 && category === 'quota')
+    !(errorStatus === 429 && category === 'quota') &&
+    !(errorStatus === 401 && resolvedProviderId !== undefined && isManagedCherryProviderId(resolvedProviderId))
   ) {
     return (
       <span>
@@ -360,6 +363,7 @@ const MessageErrorInfo: React.FC<{
             <ErrorMessage
               error={error}
               category={classification.category}
+              resolvedProviderId={providerId}
               headingUsesAppOwnedKey={useAppOwnedHeading}
             />
           )}
@@ -387,7 +391,11 @@ const MessageErrorInfo: React.FC<{
             variant="outline"
             className="rounded-[5px] text-muted-foreground hover:border-border-strong hover:bg-accent hover:text-foreground"
             onClick={onNavigate}>
-            {t('error.diagnosis.go_to_settings')}
+            {t(
+              classification.navTarget === '/settings/profile'
+                ? 'error.diagnosis.go_to_account'
+                : 'error.diagnosis.go_to_settings'
+            )}
           </Button>
         )}
         {canOpenDetail && (

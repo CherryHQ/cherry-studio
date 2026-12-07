@@ -1,6 +1,7 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
 
@@ -221,9 +222,16 @@ function isLocalAgentAuthenticationMessage(error: SerializedError): boolean {
   return /^(?:(?:IpcError|Error):\s*)*(?:Authentication required|No authentication method selected)\b/i.test(message)
 }
 
+const cherryCloudAuthClassification = {
+  category: 'auth',
+  i18nKey: 'error.diagnosis.cherry_cloud_auth',
+  navTarget: '/settings/profile'
+} as const
+
 export function classifyError(error?: SerializedError, providerId?: string): ErrorClassification {
   const authentication = getProviderAuthenticationFailure(error)
   if (authentication) {
+    if (isManagedCherryProviderId(authentication.providerId)) return cherryCloudAuthClassification
     return {
       category: 'auth',
       i18nKey: 'error.chat.provider_sign_in_required',
@@ -231,11 +239,16 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
   }
   const providerSuffix = providerId ? `?id=${encodeURIComponent(providerId)}` : ''
-  const classify = (category: ErrorCategory): ErrorClassification => ({
-    category,
-    i18nKey: `error.diagnosis.${category}`,
-    navTarget: navTargetFor(category, providerSuffix)
-  })
+  const classify = (category: ErrorCategory): ErrorClassification => {
+    if (category === 'auth' && providerId !== undefined && isManagedCherryProviderId(providerId)) {
+      return cherryCloudAuthClassification
+    }
+    return {
+      category,
+      i18nKey: `error.diagnosis.${category}`,
+      navTarget: navTargetFor(category, providerSuffix)
+    }
+  }
 
   if (!error || error.errorSource === 'local') return classify('unknown')
 

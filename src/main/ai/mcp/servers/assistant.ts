@@ -24,9 +24,15 @@ import {
   UpdateAgentToolInputSchema
 } from '@main/ai/agents/agentConfigToolSchemas'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
+import type { CherryCloudService } from '@main/services/cherryCloud/CherryCloudService'
 import { providerChatBaseUrl } from '@main/utils/providerEndpoint'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
+import {
+  isManagedCherryAiProviderId,
+  isManagedCherryCloudModel,
+  isManagedCherryProviderId
+} from '@shared/data/presets/cherryai'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorRunTier } from '@shared/types/doctor'
 import {
@@ -284,7 +290,7 @@ const DiagnoseInputSchema = z
     action: z
       .enum(['info', 'providers', 'health', 'doctor', 'logs', 'errors', 'mcp_status', 'read_source', 'config'])
       .describe(
-        'info: app version/paths/system. providers: list configured providers. health: layered reachability of a provider endpoint (DNS/TLS/proxy/HTTP, cached 30s). doctor: run the System Doctor checks and return the report (quick = local checks, live = quick + network probes). logs: read recent log entries. errors: extract only ERROR/WARN entries from logs. mcp_status: check MCP server states. read_source: read a source file (read-only). config: read user settings (theme, language, proxy, default model, etc).'
+        'info: app version/paths/system. providers: list configured providers. health: layered provider endpoint reachability (DNS/TLS/proxy/HTTP, cached 30s), or live account/endpoint status for managed Cherry providers (uncached). doctor: run the System Doctor checks and return the report (quick = local checks, live = quick + network probes). logs: read recent log entries. errors: extract only ERROR/WARN entries from logs. mcp_status: check MCP server states. read_source: read a source file (read-only). config: read user settings (theme, language, proxy, default model, etc).'
       ),
     provider_id: z.string().optional().describe('Provider ID for the health action'),
     tier: z.enum(['quick', 'live']).optional().describe('Doctor tier for the doctor action (default quick)'),
@@ -378,8 +384,9 @@ function diagnoseProviders(): CallToolResult {
 }
 
 async function diagnoseHealth(providerId: string, signal: AbortSignal): Promise<CallToolResult> {
-  const cacheService = application.get('CacheService')
-  const cached = cacheService.get<CallToolResult>(healthCacheKey(providerId))
+  const managed = isManagedCherryProviderId(providerId)
+  const cacheService = managed ? undefined : application.get('CacheService')
+  const cached = cacheService?.get<CallToolResult>(healthCacheKey(providerId))
   if (cached) return cached
 
   try {
@@ -392,13 +399,48 @@ async function diagnoseHealth(providerId: string, signal: AbortSignal): Promise<
 
     if (!provider) return textResult(`Provider not found: ${providerId}`, true)
 
+    if (managed && isManagedCherryCloudModel(provider.id)) {
+      const probeSignal = AbortSignal.any([signal, AbortSignal.timeout(HEALTH_TIMEOUT_MS)])
+      const diagnosis = await application.get('CherryCloudService').diagnoseSession(probeSignal)
+      signal.throwIfAborted()
+      if (diagnosis.layer === 'ok') {
+        return jsonResult({
+          providerId,
+          ...diagnosis,
+          note: 'Verified Cherry Cloud account session only; model inference was not tested.'
+        })
+      }
+      return jsonResult({ providerId, ...diagnosis, error: cherryCloudHealthError(diagnosis) })
+    }
+
     const apiHost = providerChatBaseUrl(provider) ?? ''
     const host = redactUrlToOrigin(apiHost)
 
+    const managedCherryAi = managed && isManagedCherryAiProviderId(provider.id)
+    if (managedCherryAi) {
+      signal.throwIfAborted()
+      const { phase } = await application.get('CherryCloudService').getStatus()
+      signal.throwIfAborted()
+      if (phase !== 'signed-in') {
+        return jsonResult({
+          providerId,
+          scope: 'chat_sign_in_gate',
+          status: 'error',
+          layer: 'auth',
+          authPhase: phase,
+          host,
+          error:
+            phase === 'authorizing'
+              ? 'Complete Cherry account sign-in to use CherryAI chat. Utility tasks are unaffected.'
+              : 'Sign in to your Cherry account to use CherryAI chat. Utility tasks are unaffected.'
+        })
+      }
+    }
+
     // External-CLI providers (e.g. Claude Code) authenticate through the CLI's own login, not an app key.
-    if (provider.apiKeys.length === 0 && !isExternalCliProvider(provider)) {
+    if (!managed && provider.apiKeys.length === 0 && !isExternalCliProvider(provider)) {
       const result = jsonResult({ providerId, status: 'error', error: 'No API key configured', host })
-      cacheService.set(healthCacheKey(providerId), result, HEALTH_CACHE_TTL)
+      cacheService?.set(healthCacheKey(providerId), result, HEALTH_CACHE_TTL)
       return result
     }
 
@@ -409,6 +451,7 @@ async function diagnoseHealth(providerId: string, signal: AbortSignal): Promise<
         { id: `provider:${providerId}`, url: apiHost },
         AbortSignal.any([signal, AbortSignal.timeout(HEALTH_TIMEOUT_MS)])
       )
+    if (managed) signal.throwIfAborted()
     const layer = (result: { status: string; kind?: string; code?: string; durationMs: number }) => ({
       status: result.status,
       ...(result.kind ? { kind: result.kind } : {}),
@@ -428,12 +471,46 @@ async function diagnoseHealth(providerId: string, signal: AbortSignal): Promise<
       http: {
         ...layer(diagnosis.http),
         ...(diagnosis.http.status === 'ok' ? { httpStatus: diagnosis.http.data.status } : {})
-      }
+      },
+      ...(managedCherryAi && {
+        scope: 'endpoint_reachability',
+        authVerified: false,
+        note: 'Verified endpoint reachability only; chat authorization was not tested.'
+      })
     })
-    cacheService.set(healthCacheKey(providerId), result, HEALTH_CACHE_TTL)
+    cacheService?.set(healthCacheKey(providerId), result, HEALTH_CACHE_TTL)
     return result
   } catch (error) {
+    if (managed && signal.aborted) throw error
     return textResult(`Health check failed: ${errorMessage(error)}`, true)
+  }
+}
+
+function cherryCloudHealthError(
+  diagnosis: Exclude<Awaited<ReturnType<CherryCloudService['diagnoseSession']>>, { layer: 'ok' }>
+): string {
+  switch (diagnosis.layer) {
+    case 'auth':
+      if ('authPhase' in diagnosis && diagnosis.authPhase === 'authorizing') {
+        return 'Complete Cherry account sign-in to check your Cherry Cloud account.'
+      }
+      if ('authPhase' in diagnosis && diagnosis.authPhase === 'signed-out') {
+        return 'Sign in to your Cherry account to check your Cherry Cloud account.'
+      }
+      return 'errorCode' in diagnosis && diagnosis.errorCode === 'ACCOUNT_DISABLED'
+        ? 'The Cherry Cloud account is disabled.'
+        : 'The Cherry Cloud session is no longer valid. Open Account settings to sign in again.'
+    case 'session_refresh':
+      if (diagnosis.status === 'unreachable') return 'Network failure while refreshing the Cherry Cloud session.'
+      return diagnosis.signedOut
+        ? 'The Cherry Cloud session could not be refreshed. Open Account settings to sign in again.'
+        : 'The Cherry Cloud session could not be refreshed.'
+    case 'network':
+      return 'Network failure while requesting the Cherry Cloud account.'
+    case 'server':
+      return 'invalidResponse' in diagnosis
+        ? 'The Cherry Cloud account endpoint returned an invalid response.'
+        : 'The Cherry Cloud account endpoint rejected the request.'
   }
 }
 

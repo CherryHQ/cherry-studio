@@ -1,6 +1,8 @@
+import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import dayjs from 'dayjs'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { getProviderLabelKey } from '@renderer/i18n/label'
 import { appLanguageOptions, isAppLanguage } from '@renderer/i18n/languages'
 import i18n, { initI18n, setDayjsLocale } from '@renderer/i18n/resolver'
 import { DOCTOR_CHECK_CATALOG, DOCTOR_CHECK_IDS } from '@shared/types/doctor'
@@ -52,6 +54,29 @@ describe('renderer i18n lazy init', () => {
     await i18n.changeLanguage('ko-KR')
 
     expect(i18n.t('common.copy')).toBe('복사')
+  })
+
+  it('uses the existing CherryAI provider label without logging a missing key', () => {
+    const errorLog = vi.spyOn(mockRendererLoggerService, 'error')
+    try {
+      expect(getProviderLabelKey('cherryai-subscription')).toBe('provider.cherryai')
+      expect(errorLog).not.toHaveBeenCalled()
+    } finally {
+      errorLog.mockRestore()
+    }
+  })
+
+  it.each([
+    ['en-US', 'Open Account Settings'],
+    ['zh-CN', '前往账户设置'],
+    ['ru-RU', 'Настройки аккаунта']
+  ])('loads the account recovery copy from the %s catalog', async (locale, action) => {
+    await i18n.changeLanguage(locale)
+    expect(i18n.getResource(locale, 'translation', 'error.diagnosis.cherry_cloud_auth')).toEqual(
+      expect.stringContaining('Cherry Cloud')
+    )
+    expect(i18n.getResource(locale, 'translation', 'error.diagnosis.go_to_account')).toBe(action)
+    expect(i18n.t('error.diagnosis.go_to_account')).not.toBe(i18n.t('settings.profile.title'))
   })
 
   it('formats dates in Korean after switching the date locale', () => {
