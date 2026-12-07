@@ -54,6 +54,13 @@ export interface ClaudeCodeRuntimeOptions {
   readonly onError?: (error: unknown) => void
 }
 
+declare module '@anthropic-ai/claude-agent-sdk' {
+  interface Query {
+    /** Withdraws a still-queued input (`cancel_async_message`); the pinned declaration omits this method. */
+    cancelAsyncMessage(messageUuid: string): Promise<boolean>
+  }
+}
+
 /** Native SDK stream event omitted from the pinned SDKMessage declaration. */
 export interface ClaudeCommandLifecycle {
   readonly type: 'command_lifecycle'
