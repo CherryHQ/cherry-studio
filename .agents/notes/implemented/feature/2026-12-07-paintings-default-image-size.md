@@ -31,6 +31,8 @@ New Paintings tasks show Auto when the model offers it and no supported preset i
 
 Painting receipts still omit request parameters. When a persisted painting is reopened, the requested-size label uses the current default, which may differ from the original request and the delivered pixel dimensions. The label already fell back to a default before this change.
 
+Because such a painting also has no stored `size`, regenerating it takes the same "missing size" path as a fresh draft: with a compatible preference saved, the rerun request carries that size instead of omitting it. Persisting request parameters on receipts is out of scope here.
+
 ## Verification
 
 - AC1 — `imageGenerationToFields.test.ts` checks the Auto default for chips and selects. `PaintingSettings.test.tsx` checks the active Auto chip, and `PaintingComposer.test.tsx` checks the toolbar summary on an untouched draft.
