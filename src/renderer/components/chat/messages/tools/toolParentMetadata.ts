@@ -29,6 +29,14 @@ function getParentMetadata(part: CherryMessagePart): Record<string, unknown> | u
 export function getPartParentToolCallId(part: CherryMessagePart): string | undefined {
   const direct = (part as unknown as { parentToolUseId?: unknown }).parentToolUseId
   if (typeof direct === 'string' && direct) return direct
+  if (
+    (part.type === 'data-acp-content' || part.type === 'data-acp-session-message') &&
+    isRecord(part.data) &&
+    typeof part.data.parentToolCallId === 'string' &&
+    part.data.parentToolCallId
+  ) {
+    return part.data.parentToolCallId
+  }
 
   const parent = getParentMetadata(part)
   const parentToolCallId = parent?.parentToolCallId ?? parent?.parentToolUseId
@@ -56,8 +64,18 @@ export function stripPartParentToolMetadata(part: CherryMessagePart): CherryMess
   const source = part as unknown as Record<string, unknown>
   let next: Record<string, unknown> | undefined
 
+  if (
+    (part.type === 'data-acp-content' || part.type === 'data-acp-session-message') &&
+    isRecord(part.data) &&
+    'parentToolCallId' in part.data
+  ) {
+    const nextData = { ...part.data }
+    delete nextData.parentToolCallId
+    next = { ...source, data: nextData }
+  }
+
   if ('parentToolUseId' in source) {
-    next = { ...source }
+    next ??= { ...source }
     delete next.parentToolUseId
   }
 

@@ -2898,6 +2898,7 @@
   "local_agents.open_terminal": "Apri CLI nel terminale",
   "local_agents.plan": "Piano dell’agente",
   "local_agents.reauthenticate": "Accedi di nuovo",
+  "local_agents.session_message": "Messaggio del sottoagente",
   "local_agents.session_model.connect": "Puoi cambiare modello quando la sessione è connessa.",
   "local_agents.session_model.current_only": "Questa sessione offre solo il modello corrente.",
   "local_agents.session_model.unsupported": "Questa sessione non supporta il cambio di modello.",

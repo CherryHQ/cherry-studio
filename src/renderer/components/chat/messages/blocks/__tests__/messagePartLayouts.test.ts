@@ -688,3 +688,46 @@ it('preserves imported reasoning and tool chronology outside the answer lane', (
   expect(indexes(historyEntries(layout.items))).toEqual([0, 1, 2, 3])
   expect(indexes(inlineEntries(layout.items))).toEqual([4, 5])
 })
+
+it('groups markdown-only agent plans in process history and hides removed plans', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      { type: 'data-agent-plan', data: { markdown: { content: '- Step 1', path: '/tmp/plan.md' } } },
+      { type: 'data-agent-plan', data: { removed: true } },
+      { type: 'text', text: 'Final answer' }
+    ])
+  )
+  expect(indexes(historyEntries(layout.items))).toEqual([0])
+  expect(indexes(inlineEntries(layout.items))).toEqual([2])
+
+  const removedOnly = projectLiveMessageParts(entries([{ type: 'data-agent-plan', data: { removed: true } }]))
+  expect(removedOnly).toEqual([])
+})
+
+it('renders non-empty session messages inline and hides empty ones', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      {
+        type: 'data-acp-session-message',
+        data: {
+          messageId: 'm1',
+          senderSessionId: 'root',
+          recipientSessionId: 'child',
+          content: [{ type: 'text', text: 'Go' }]
+        }
+      },
+      {
+        type: 'data-acp-session-message',
+        data: { messageId: 'm2', senderSessionId: 'child', recipientSessionId: 'root', content: [] }
+      },
+      { type: 'text', text: 'Done' }
+    ])
+  )
+  expect(indexes(historyEntries(layout.items))).toEqual([])
+  expect(indexes(inlineEntries(layout.items))).toEqual([0, 2])
+
+  const emptyOnly = projectLiveMessageParts(
+    entries([{ type: 'data-acp-session-message', data: { messageId: 'm2', content: [] } }])
+  )
+  expect(emptyOnly).toEqual([])
+})

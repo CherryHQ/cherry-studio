@@ -81,6 +81,7 @@ import { buildToolResponseFromPart, type ToolRenderItem, type ToolResponseLike }
 import type { MessageListItem } from '../types'
 import { getMessageListPartId } from '../utils/messageListItem'
 import { AcpContentBlock } from './AcpContentBlock'
+import { AcpSessionMessageBlock } from './AcpSessionMessageBlock'
 import {
   EMPTY_LAYOUT,
   isUnsettledProcessPart,
@@ -868,6 +869,8 @@ function renderPart(
       return <AgentPlanBlock key={partId} data={part.data} />
     case 'data-acp-content':
       return <AcpContentBlock key={partId} content={part.data.content} />
+    case 'data-acp-session-message':
+      return <AcpSessionMessageBlock key={partId} data={part.data} />
 
     case 'data-compaction-anchor':
       return <CompactionAnchorBlock key={partId} data={(part as { data?: CompactionAnchorData }).data} />

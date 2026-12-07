@@ -80,6 +80,7 @@ export interface AgentRunTask {
   summary?: string
   lastToolName?: string
   outputFile?: string
+  canStop?: boolean
   usage?: AgentTaskEventPartData['usage']
 }
 
@@ -547,12 +548,17 @@ export function buildAgentToolFlowProjection(
       isRecord(details) &&
       typeof details.sessionId === 'string' &&
       typeof details.background === 'boolean'
-    const hasChildText = assistantParts.some((part) => part.type === 'text' && part.text.trim())
+    const hasChildContent = assistantParts.some(
+      (part) => (part.type === 'text' && part.text.trim()) || part.type === 'data-acp-session-message'
+    )
+    const selectedInput = selectedToolPart ? getToolPartInput(selectedToolPart) : undefined
+    const isAcpToolPart = isRecord(selectedInput) && 'localAcpTool' in selectedInput
     // A detached Agent result is only a control receipt and may expose internal ids or paths. Its
     // actual conversation already arrives through the child flow parts collected above.
     const outputText =
       isBackgroundAgentLaunchReceipt(selectedOutput, selectedOutputText) ||
-      (isPiSubagentReceipt && (details.background || hasChildText))
+      (isPiSubagentReceipt && (details.background || hasChildContent)) ||
+      (isAcpToolPart && hasChildContent)
         ? undefined
         : selectedOutputText
     if (outputText) assistantParts.push({ type: 'text', text: outputText })
@@ -773,6 +779,7 @@ function applyAgentTaskEvent(
     summary: data.summary ?? existing?.summary,
     lastToolName: data.lastToolName ?? existing?.lastToolName,
     outputFile: data.outputFile ?? existing?.outputFile,
+    canStop: data.canStop ?? existing?.canStop,
     usage: data.usage ?? existing?.usage
   })
   if (originMessageId && !originMessageIds?.has(data.taskId)) {

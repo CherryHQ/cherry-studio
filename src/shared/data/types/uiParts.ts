@@ -26,7 +26,7 @@
 import * as z from 'zod'
 
 import type { CompactionAnchorData } from '@shared/ai/compaction'
-import type { LocalAgentPlan } from '@shared/ai/localAgent'
+import type { LocalAcpSessionMessage, LocalAgentPlan } from '@shared/ai/localAgent'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, type FileType, FileTypeSchema } from '@shared/types/file'
 
 import type { SerializedError } from '../../types/error'
@@ -86,6 +86,7 @@ export interface AgentTaskEventPartData {
   error?: string
   /** Per-task edge authority for whether this task has detached from its spawning turn. */
   isBackgrounded?: boolean
+  canStop?: boolean
   skipTranscript?: boolean
   usage?: {
     totalTokens?: number
@@ -139,7 +140,8 @@ export type RetryPartData = z.infer<typeof RetryPartDataSchema>
  * Used with `useChat({ dataPartSchemas })` to enable type-safe custom parts.
  */
 export type CherryDataPartTypes = {
-  'acp-content': { content: unknown; reasoning: boolean; messageId?: string }
+  'acp-content': { content: unknown; reasoning: boolean; messageId?: string; parentToolCallId?: string }
+  'acp-session-message': LocalAcpSessionMessage
   'agent-plan': LocalAgentPlan
   'imported-status': { status: string }
   error: ErrorPartData

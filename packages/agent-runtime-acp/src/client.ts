@@ -49,6 +49,8 @@ export interface AcpClientOptions {
   clientInfo: NonNullable<InitializeRequest['clientInfo']>
   authCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['auth']
   sessionCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['session']
+  planCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['plan']
+  subagentCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['subagents']
   /** Reject unsolicited host writes and terminal creation when the host advertises read-only access. */
   denyMutation?(sessionId: string): Error
   callbacks: AcpClientCallbacks
@@ -199,7 +201,9 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
                 ...((callbacks.urlElicitation || confirmLoginInBrowser) && { url: {} })
               }
             }),
-            ...(options.sessionCapabilities && { session: options.sessionCapabilities })
+            ...(options.sessionCapabilities && { session: options.sessionCapabilities }),
+            ...(options.planCapabilities && { plan: options.planCapabilities }),
+            ...(options.subagentCapabilities && { subagents: options.subagentCapabilities })
           }
         },
         requestOptions(signal)
@@ -219,6 +223,8 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
           prompt: (prompt: PromptRequest['prompt'], metadata?: PromptRequest['_meta'], signal?: AbortSignal) =>
             sendPrompt(id, prompt, metadata, signal),
           cancel: () => agent.notify(methods.agent.session.cancel, { sessionId: id }),
+          cancelSession: (targetSessionId: string) =>
+            agent.notify(methods.agent.session.cancel, { sessionId: targetSessionId }),
           close: capabilities?.sessionCapabilities?.close
             ? (signal?: AbortSignal) =>
                 agent.request(methods.agent.session.close, { sessionId: id }, requestOptions(signal))

@@ -2898,6 +2898,7 @@
   "local_agents.open_terminal": "CLI im Terminal öffnen",
   "local_agents.plan": "Agentenplan",
   "local_agents.reauthenticate": "Erneut anmelden",
+  "local_agents.session_message": "Unteragent-Nachricht",
   "local_agents.session_model.connect": "Sobald die Sitzung verbunden ist, kannst du das Modell wechseln.",
   "local_agents.session_model.current_only": "Diese Sitzung bietet nur das aktuelle Modell an.",
   "local_agents.session_model.unsupported": "Diese Sitzung unterstützt keinen Modellwechsel.",
