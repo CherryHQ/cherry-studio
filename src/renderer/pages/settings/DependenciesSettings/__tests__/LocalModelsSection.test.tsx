@@ -49,7 +49,16 @@ vi.mock('react-i18next', () => ({
 const EMBEDDING = 'qwen3-embedding-0.6b'
 const OCR = 'pp-ocrv6-medium'
 
-const HOST = { cpu: 'Apple M5', totalBytes: 24 * 1024 ** 3, availableBytes: 17 * 1024 ** 3, backend: 'metal' }
+const HOST = {
+  cpu: 'Apple M5',
+  gpu: 'Apple M5 GPU',
+  totalBytes: 24 * 1024 ** 3,
+  availableBytes: 17 * 1024 ** 3,
+  diskFreeBytes: 200 * 1024 ** 3,
+  backend: 'metal',
+  engines: [{ backend: 'metal', status: 'active' }],
+  fellBackToCpu: false
+}
 
 /** What the registry reports as installable; the cards are rendered from it. */
 const LISTED_MODELS = {
@@ -269,7 +278,7 @@ describe('LocalModelsSection', () => {
     await waitFor(() =>
       expect(within(embeddingCard()).getByText('settings.dependencies.localModels.download')).toBeInTheDocument()
     )
-    expect(screen.queryByText('settings.dependencies.localModels.notice.downloadFailed')).not.toBeInTheDocument()
+    expect(screen.queryByText('settings.dependencies.localModels.notice.short.downloadFailed')).not.toBeInTheDocument()
   })
 
   it('surfaces a failure notice when the download genuinely fails', async () => {
@@ -288,7 +297,7 @@ describe('LocalModelsSection', () => {
     // No cancel in play → the failure is real and must be shown.
     await waitFor(() =>
       expect(
-        within(embeddingCard()).getByText('settings.dependencies.localModels.notice.downloadFailed')
+        within(embeddingCard()).getByText('settings.dependencies.localModels.notice.short.downloadFailed')
       ).toBeInTheDocument()
     )
   })
@@ -308,8 +317,10 @@ describe('LocalModelsSection', () => {
       return within(item).queryByText('settings.dependencies.localModels.ocr.name') !== null
     })
     expect(modelCard).toBeDefined()
-    expect(within(modelCard!).getByText('settings.dependencies.localModels.notice.missingRuntime')).toBeInTheDocument()
-    expect(within(modelCard!).getByText('settings.dependencies.localModels.download')).toBeInTheDocument()
+    expect(
+      within(modelCard!).getByText('settings.dependencies.localModels.notice.short.missingRuntime')
+    ).toBeInTheDocument()
+    expect(within(modelCard!).getByText('settings.dependencies.localModels.complete')).toBeInTheDocument()
   })
 
   it('shows a shared failure as retryable when reopening settings', async () => {
@@ -324,7 +335,7 @@ describe('LocalModelsSection', () => {
 
     await waitFor(() =>
       expect(
-        within(embeddingCard()).getByText('settings.dependencies.localModels.notice.downloadFailed')
+        within(embeddingCard()).getByText('settings.dependencies.localModels.notice.short.downloadFailed')
       ).toBeInTheDocument()
     )
     await user.click(within(embeddingCard()).getByText('common.retry'))
@@ -344,21 +355,21 @@ describe('LocalModelsSection', () => {
     render(<LocalModelsSection />)
     await waitFor(() =>
       expect(
-        within(embeddingCard()).getByText('settings.dependencies.localModels.notice.incompleteCache')
+        within(embeddingCard()).getByText('settings.dependencies.localModels.notice.short.incompleteCache')
       ).toBeInTheDocument()
     )
 
-    await user.click(within(embeddingCard()).getByText('common.retry'))
+    await user.click(within(embeddingCard()).getByText('settings.dependencies.localModels.repair'))
 
     // The failed retry is a download/transport failure — the repair wording must not
     // survive it via an errorCode left behind by the earlier status probe.
     await waitFor(() =>
       expect(
-        within(embeddingCard()).getByText('settings.dependencies.localModels.notice.downloadFailed')
+        within(embeddingCard()).getByText('settings.dependencies.localModels.notice.short.downloadFailed')
       ).toBeInTheDocument()
     )
     expect(
-      within(embeddingCard()).queryByText('settings.dependencies.localModels.notice.incompleteCache')
+      within(embeddingCard()).queryByText('settings.dependencies.localModels.notice.short.incompleteCache')
     ).not.toBeInTheDocument()
   })
 
@@ -370,12 +381,15 @@ describe('LocalModelsSection', () => {
 
     await waitFor(() =>
       expect(
-        within(embeddingCard()).getByText('settings.dependencies.localModels.notice.incompleteCache')
+        within(embeddingCard()).getByText('settings.dependencies.localModels.notice.short.incompleteCache')
       ).toBeInTheDocument()
     )
     // The generic connection wording would be wrong on both counts here.
-    expect(screen.queryByText('settings.dependencies.localModels.notice.downloadFailed')).not.toBeInTheDocument()
-    expect(within(embeddingCard()).getByText('common.retry')).toBeInTheDocument()
+    expect(screen.queryByText('settings.dependencies.localModels.notice.short.downloadFailed')).not.toBeInTheDocument()
+    expect(
+      within(embeddingCard()).getByTitle('settings.dependencies.localModels.notice.incompleteCache')
+    ).toBeInTheDocument()
+    expect(within(embeddingCard()).getByText('settings.dependencies.localModels.repair')).toBeInTheDocument()
   })
 
   it('shows an explicit unsupported state once both cards report unsupported (e.g. Intel Mac)', async () => {
@@ -452,6 +466,27 @@ describe('LocalModelsSection', () => {
     )
     expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + chat)
     expect(mockRequest.mock.calls.filter(([route]) => route === 'local_model.download')).toHaveLength(installed ? 0 : 1)
+  })
+
+  it('re-enables a disabled local provider in place and then opens the wizard', async () => {
+    const chat = 'qwen3.5-4b-q4_k_m'
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [{ id: chat, capability: 'llm' }] }
+      return { status: 'ready' }
+    })
+    getModelOrProvider.mockResolvedValueOnce({ isEnabled: true }).mockResolvedValueOnce({ isEnabled: false })
+    publishLocalModelStatus(chat, { status: 'ready', percent: 100 })
+    render(<LocalModelsSection />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'settings.dependencies.localModels.use' }))
+    expect(
+      await screen.findByText('settings.dependencies.localModels.notice.short.modelUnavailable')
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    getModelOrProvider.mockResolvedValue({ isEnabled: true })
+    await userEvent.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.enable' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + chat)
   })
 
   it('offers deployment for an unrated model and sorts by total weights even when a larger model is cached', async () => {
@@ -558,6 +593,22 @@ describe('LocalModelsSection', () => {
     ).toBeInTheDocument()
   })
 
+  it('holds a loading placeholder instead of an empty result until the model list arrives', async () => {
+    let resolveList: ((value: typeof LISTED_MODELS) => void) | undefined
+    mockRequest.mockImplementation((route: string) =>
+      route === 'local_model.list'
+        ? new Promise((resolve) => (resolveList = resolve))
+        : Promise.resolve({ supported: false })
+    )
+    const { container } = render(<LocalModelsSection />)
+
+    expect(container.querySelector('[aria-busy="true"]')).toBeInTheDocument()
+    expect(screen.queryByText('settings.dependencies.localModels.noMatches')).not.toBeInTheDocument()
+    await act(async () => resolveList?.(LISTED_MODELS))
+    expect(await screen.findAllByRole('listitem')).toHaveLength(2)
+    expect(container.querySelector('[aria-busy="true"]')).not.toBeInTheDocument()
+  })
+
   it('shows the machine the fit ratings were computed for', async () => {
     mockRoutes(() => ({ supported: false }))
     render(<LocalModelsSection />)
@@ -565,7 +616,8 @@ describe('LocalModelsSection', () => {
 
     const popover = within(await screen.findByRole('dialog'))
     expect(popover.getByText('Apple M5')).toBeInTheDocument()
-    expect(popover.getByText('Metal')).toBeInTheDocument()
+    expect(popover.getByText('Apple M5 GPU')).toBeInTheDocument()
+    expect(popover.getByText('settings.dependencies.localModels.machine.backendAuto')).toBeInTheDocument()
     expect(popover.getByText('settings.dependencies.localModels.machine.memoryValue')).toBeInTheDocument()
   })
 

@@ -6,6 +6,7 @@ import {
   ChevronDown,
   CircleAlert,
   CircleHelp,
+  ChevronRight,
   Cpu,
   Download,
   Ellipsis,
@@ -45,22 +46,28 @@ import {
   PopoverTrigger,
   Progress,
   SegmentedControl,
+  Skeleton,
   Switch
 } from '@cherrystudio/ui'
+import { type IconRef, modelIconRef, providerIconRef, useIcon } from '@cherrystudio/ui/icons'
 import { dataApiService } from '@data/DataApiService'
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
 import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
+import { useModelMutations } from '@renderer/hooks/useModel'
+import { useProviderMutations } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import { LocalModelSettingsDrawer } from '@renderer/pages/settings/ProviderSettings'
+import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
+import { getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
+  DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY,
   LOCAL_MODEL_CAPABILITIES,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalChatModelFit,
@@ -95,15 +102,42 @@ const FIT_BADGES = {
   { Icon: LucideIcon; labelKey: string; variant: 'info' | 'warning' | 'secondary' | 'error' }
 >
 
-const CARD_NOTICE_KEYS = {
-  modelUnavailable: 'settings.dependencies.localModels.notice.modelUnavailable',
-  downloadFailed: 'settings.dependencies.localModels.notice.downloadFailed',
-  insufficientDisk: 'backup.error.disk_full',
-  incompleteCache: 'settings.dependencies.localModels.notice.incompleteCache',
-  missingRuntime: 'settings.dependencies.localModels.notice.missingRuntime'
+/** A short label on the card, the full explanation on hover, and the one action that resolves it. */
+const CARD_NOTICES = {
+  modelUnavailable: {
+    shortKey: 'settings.dependencies.localModels.notice.short.modelUnavailable',
+    fullKey: 'settings.dependencies.localModels.notice.modelUnavailable',
+    actionKey: 'settings.dependencies.localModels.enable'
+  },
+  downloadFailed: {
+    shortKey: 'settings.dependencies.localModels.notice.short.downloadFailed',
+    fullKey: 'settings.dependencies.localModels.notice.downloadFailed',
+    actionKey: 'common.retry'
+  },
+  insufficientDisk: {
+    shortKey: 'settings.dependencies.localModels.notice.short.insufficientDisk',
+    fullKey: 'backup.error.disk_full',
+    actionKey: 'settings.dependencies.localModels.freeSpace'
+  },
+  incompleteCache: {
+    shortKey: 'settings.dependencies.localModels.notice.short.incompleteCache',
+    fullKey: 'settings.dependencies.localModels.notice.incompleteCache',
+    actionKey: 'settings.dependencies.localModels.repair'
+  },
+  missingRuntime: {
+    shortKey: 'settings.dependencies.localModels.notice.short.missingRuntime',
+    fullKey: 'settings.dependencies.localModels.notice.missingRuntime',
+    actionKey: 'settings.dependencies.localModels.complete'
+  }
 } as const
 
-type CardNotice = keyof typeof CARD_NOTICE_KEYS
+type CardNotice = keyof typeof CARD_NOTICES
+
+const ENGINE_STATUS_KEYS = {
+  active: 'settings.dependencies.localModels.engine.active',
+  available: 'settings.dependencies.localModels.engine.available',
+  notApplicable: 'settings.dependencies.localModels.engine.notApplicable'
+} as const
 
 const BACKEND_LABELS = { metal: 'Metal', cuda: 'CUDA', vulkan: 'Vulkan', cpu: 'CPU' } as const
 
@@ -112,12 +146,14 @@ const MODEL_CARDS = {
   'qwen3-asr-1.7b-8bit': {
     icon: <Mic className="size-5" />,
     nameKey: 'settings.voice.model.qwen3_asr',
+    summaryKey: 'settings.dependencies.localModels.summary.qwen3-asr-1.7b-8bit',
     sources: ['Qwen/Qwen3-ASR-1.7B-hf']
   },
   'lfm2.5-1.2b-q4_k_m': {
     icon: <MessageSquareText className="size-5" />,
     name: 'LFM2.5-1.2B-Instruct',
     vendor: 'Liquid AI',
+    logo: modelIconRef('liquid'),
     quant: 'Q4_K_M',
     summaryKey: 'settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m',
     sources: ['LiquidAI/LFM2.5-1.2B-Instruct-GGUF']
@@ -149,26 +185,33 @@ const MODEL_CARDS = {
   'kokoro-multi-lang-v1.1': {
     icon: <Volume2 className="size-5" />,
     nameKey: 'settings.voice.model.kokoro_tts',
+    summaryKey: 'settings.dependencies.localModels.summary.kokoro-multi-lang-v1.1',
     sources: ['csukuangfj/kokoro-multi-lang-v1_1']
   },
   'qwen3-tts-0.6b-customvoice-8bit': {
     icon: <Volume2 className="size-5" />,
     nameKey: 'settings.voice.model.qwen3_tts',
+    summaryKey: 'settings.dependencies.localModels.summary.qwen3-tts-0.6b-customvoice-8bit',
     sources: ['Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice']
   },
   'funasr-nano-int8': {
     icon: <Mic className="size-5" />,
     nameKey: 'settings.voice.model.funasr',
+    logo: providerIconRef('modelscope'),
+    summaryKey: 'settings.dependencies.localModels.summary.funasr-nano-int8',
     sources: ['csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30']
   },
   'qwen3-embedding-0.6b': {
     icon: <Boxes className="size-5" />,
     nameKey: 'settings.dependencies.localModels.embedding.name',
+    summaryKey: 'settings.dependencies.localModels.summary.qwen3-embedding-0.6b',
     sources: ['onnx-community/Qwen3-Embedding-0.6B-ONNX']
   },
   'pp-ocrv6-medium': {
     icon: <ScanText className="size-5" />,
     nameKey: 'settings.dependencies.localModels.ocr.name',
+    logo: providerIconRef('paddleocr'),
+    summaryKey: 'settings.dependencies.localModels.summary.pp-ocrv6-medium',
     sources: ['PaddlePaddle/PP-OCRv6_medium_det_onnx', 'PaddlePaddle/PP-OCRv6_medium_rec_onnx']
   },
   'qwen3.5-4b-q4_k_m': {
@@ -191,6 +234,8 @@ const MODEL_CARDS = {
   LocalModelBundleId,
   {
     icon: ReactNode
+    /** Only when the model's id does not resolve to its vendor's logo. */
+    logo?: IconRef
     nameKey?: string
     name?: string
     vendor?: string
@@ -209,8 +254,11 @@ type StatusFilter = 'all' | 'downloaded' | 'notDownloaded'
 /**
  * Settings-specific notice state layered over the shared local-model lifecycle.
  */
-function useLocalModelCard(id: LocalModelBundleId, onCreateAgent?: (modelId: UniqueModelId) => void) {
+function useLocalModelCard(id: LocalModelBundleId, name: string, onCreateAgent?: (modelId: UniqueModelId) => void) {
+  const { t } = useTranslation()
   const localModel = useLocalModel(id)
+  const { enableProvider } = useProviderMutations(LOCAL_LLM_PROVIDER_ID)
+  const { updateModel } = useModelMutations()
   const [notice, setNotice] = useState<CardNotice | null>(null)
   const deploying = useRef<AbortController | null>(null)
 
@@ -233,7 +281,11 @@ function useLocalModelCard(id: LocalModelBundleId, onCreateAgent?: (modelId: Uni
         localModel.status === 'ready' &&
         (await ipcApi.request('local_model.get_status', { id })).status === 'ready'
       if (!installed && !(await localModel.download())) return
-      if (!onCreateAgent || intent.signal.aborted) return
+      if (!onCreateAgent) {
+        toast.success(t('settings.dependencies.localModels.toast.ready', { name }))
+        return
+      }
+      if (intent.signal.aborted) return
       checkingModel = true
       const modelId = localLlmUniqueModelId(id)
       const [model, provider] = await Promise.all([
@@ -250,8 +302,22 @@ function useLocalModelCard(id: LocalModelBundleId, onCreateAgent?: (modelId: Uni
     }
   }
 
+  /** Re-enables the local provider and this model, then resumes where "use" left off. */
+  const enable = async () => {
+    try {
+      await enableProvider()
+      await updateModel(LOCAL_LLM_PROVIDER_ID, id, { isEnabled: true })
+    } catch (error) {
+      logger.warn('Failed to enable the local chat model', error as Error)
+      return
+    }
+    setNotice(null)
+    await download()
+  }
+
   return {
     ...localModel,
+    enable,
     cancel: () => {
       deploying.current?.abort()
       return localModel.cancel()
@@ -277,6 +343,17 @@ function useDisplayName() {
     const card = MODEL_CARDS[id]
     return 'name' in card ? card.name : t(card.nameKey)
   }
+}
+
+const CardLogo: FC<{ id: LocalModelBundleId; name: string }> = ({ id, name }) => {
+  const card = MODEL_CARDS[id]
+  const Icon = useIcon(('logo' in card ? card.logo : undefined) ?? getModelLogoRef({ id, name }))
+  if (Icon) return <Icon.Avatar size={36} className="rounded-[9px]" />
+  return (
+    <div className="flex size-9 items-center justify-center rounded-[9px] bg-muted text-muted-foreground">
+      {card.icon}
+    </div>
+  )
 }
 
 const FitBadge: FC<{ fit: LocalChatModelFit }> = ({ fit }) => {
@@ -309,12 +386,13 @@ const ModelCard: FC<ModelCardProps> = ({
 }) => {
   const { t } = useTranslation()
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const { status, percent, remainingDownloadBytes, notice, download, cancel } = useLocalModelCard(
-    id,
-    capability === 'llm' ? onCreateAgent : undefined
-  )
   const card = MODEL_CARDS[id]
   const name = useDisplayName()(id)
+  const { status, percent, remainingDownloadBytes, notice, download, cancel, enable } = useLocalModelCard(
+    id,
+    name,
+    capability === 'llm' ? onCreateAgent : undefined
+  )
   const isChat = capability === 'llm'
   const ready = status === 'ready'
   const downloading = status === 'downloading'
@@ -322,12 +400,14 @@ const ModelCard: FC<ModelCardProps> = ({
   const fit = isChat ? (status === 'unsupported' ? 'not_recommended' : (memory?.fit ?? 'unverified')) : null
   const subtitle = 'vendor' in card ? card.vendor : showCapability ? t(GROUP_TITLE_KEYS[capability]) : null
 
+  // Before the first status scan reports what is missing, the catalog size is the best estimate.
+  const pendingBytes = remainingDownloadBytes ?? weightBytes
   const sizeText = ready
     ? weightBytes !== undefined &&
       t('settings.dependencies.localModels.occupied', { size: formatFileSize(weightBytes) })
-    : remainingDownloadBytes !== undefined &&
-      remainingDownloadBytes > 0 &&
-      t('settings.dependencies.localModels.remainingDownload', { size: formatFileSize(remainingDownloadBytes) })
+    : pendingBytes !== undefined &&
+      pendingBytes > 0 &&
+      t('settings.dependencies.localModels.remainingDownload', { size: formatFileSize(pendingBytes) })
   const memoryText =
     isChat &&
     !ready &&
@@ -343,9 +423,12 @@ const ModelCard: FC<ModelCardProps> = ({
           'flex min-w-0 items-center gap-1.5',
           notice === 'missingRuntime' ? 'text-info-subtle-foreground' : 'text-destructive'
         )}
-        title={t(CARD_NOTICE_KEYS[notice])}>
+        title={t(CARD_NOTICES[notice].fullKey)}>
         <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-        <span className="line-clamp-2">{t(CARD_NOTICE_KEYS[notice])}</span>
+        <span className="truncate">{t(CARD_NOTICES[notice].shortKey)}</span>
+        {notice === 'missingRuntime' && remainingDownloadBytes !== undefined && remainingDownloadBytes > 0 && (
+          <span className="shrink-0">· {formatFileSize(remainingDownloadBytes)}</span>
+        )}
       </span>
     )
   } else if (ready) {
@@ -361,17 +444,30 @@ const ModelCard: FC<ModelCardProps> = ({
     footerStatus = facts.length > 0 && <span className="truncate text-foreground-tertiary">{facts.join(' · ')}</span>
   }
 
+  // The catalog's default chat model is the one first-time users should start with.
+  const featured =
+    id === DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY.llm &&
+    !ready &&
+    !notice &&
+    (fit === 'recommended' || fit === 'runnable')
+
   let action: ReactNode = null
-  if (notice === 'insufficientDisk') {
+  if (notice) {
+    const resolve = () => {
+      if (notice === 'insufficientDisk') onFreeSpace()
+      else void (notice === 'modelUnavailable' ? enable() : download())
+    }
     action = (
-      <Button variant="outline" size="sm" onClick={onFreeSpace}>
-        {t('settings.dependencies.localModels.freeSpace')}
+      <Button variant="outline" size="sm" onClick={resolve}>
+        {(notice === 'downloadFailed' || notice === 'incompleteCache') && <RefreshCw className="size-3.5" />}
+        {notice === 'missingRuntime' && <Download className="size-3.5" />}
+        {t(CARD_NOTICES[notice].actionKey)}
       </Button>
     )
   } else if (!ready || isChat) {
     action = (
       <Button
-        variant="outline"
+        variant={featured ? 'default' : 'outline'}
         size="sm"
         disabled={status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')}
         onClick={() => void download()}>
@@ -382,13 +478,7 @@ const ModelCard: FC<ModelCardProps> = ({
         ) : (
           <Download className="size-3.5" />
         )}
-        {t(
-          ready
-            ? 'settings.dependencies.localModels.use'
-            : retrying && !isChat
-              ? 'common.retry'
-              : 'settings.dependencies.localModels.download'
-        )}
+        {t(ready ? 'settings.dependencies.localModels.use' : 'settings.dependencies.localModels.download')}
       </Button>
     )
   }
@@ -404,16 +494,7 @@ const ModelCard: FC<ModelCardProps> = ({
       style={{ backgroundColor: 'var(--settings-group-background, var(--card))' }}>
       <div className="flex items-start gap-2.5" data-dim>
         <div className="relative shrink-0">
-          <ModelAvatar
-            model={{ id, name }}
-            size={36}
-            className="rounded-[9px]"
-            fallback={
-              <div className="flex size-9 items-center justify-center rounded-[9px] bg-muted text-muted-foreground">
-                {card.icon}
-              </div>
-            }
-          />
+          <CardLogo id={id} name={name} />
           {ready && (
             <span className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-success text-white ring-2 ring-card">
               <Check className="size-2.5" strokeWidth={3.5} aria-hidden="true" />
@@ -469,7 +550,12 @@ const ModelCard: FC<ModelCardProps> = ({
       </div>
 
       {'summaryKey' in card && (
-        <p className="mt-2.5 line-clamp-2 text-[12.5px] text-muted-foreground leading-[1.55]" data-dim>
+        <p
+          className={cn(
+            'mt-2.5 text-[12.5px] text-muted-foreground leading-[1.55]',
+            isChat ? 'line-clamp-2' : 'line-clamp-1'
+          )}
+          data-dim>
           {t(card.summaryKey)}
         </p>
       )}
@@ -512,7 +598,14 @@ const MachineButton: FC<{ host: Host; accelerationSupported: boolean }> = ({ hos
   const [hardwareAccelerationEnabled, setHardwareAccelerationEnabled] = usePreference(
     'feature.local_model.hardware_acceleration.enabled'
   )
+  const [showEngines, setShowEngines] = useState(false)
   const total = formatFileSize(host.totalBytes)
+  const row = (labelKey: string, value: ReactNode) => (
+    <>
+      <dt className="text-foreground-tertiary">{t(labelKey)}</dt>
+      <dd className="m-0 text-right text-foreground">{value}</dd>
+    </>
+  )
 
   return (
     <Popover>
@@ -526,22 +619,63 @@ const MachineButton: FC<{ host: Host; accelerationSupported: boolean }> = ({ hos
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 space-y-3 text-xs">
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
-          {host.cpu && (
-            <>
-              <dt className="text-foreground-tertiary">{t('settings.dependencies.localModels.machine.cpu')}</dt>
-              <dd className="m-0 text-right text-foreground">{host.cpu}</dd>
-            </>
-          )}
-          <dt className="text-foreground-tertiary">{t('settings.dependencies.localModels.machine.memory')}</dt>
-          <dd className="m-0 text-right text-foreground">
-            {t('settings.dependencies.localModels.machine.memoryValue', {
+          {host.cpu && row('settings.dependencies.localModels.machine.cpu', host.cpu)}
+          {/* An integrated GPU often reports the same name as the SoC. */}
+          {host.gpu && host.gpu !== host.cpu && row('settings.dependencies.localModels.machine.gpu', host.gpu)}
+          {row(
+            'settings.dependencies.localModels.machine.memory',
+            t('settings.dependencies.localModels.machine.memoryValue', {
               total,
               available: formatFileSize(host.availableBytes)
-            })}
-          </dd>
-          <dt className="text-foreground-tertiary">{t('settings.dependencies.localModels.machine.backend')}</dt>
-          <dd className="m-0 text-right text-foreground">{BACKEND_LABELS[host.backend]}</dd>
+            })
+          )}
+          {host.diskFreeBytes !== undefined &&
+            row('settings.dependencies.localModels.machine.disk', formatFileSize(host.diskFreeBytes))}
         </dl>
+        <div className="space-y-2 border-border-subtle border-t pt-3">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-foreground-tertiary">{t('settings.dependencies.localModels.machine.backend')}</span>
+            <span className="font-medium text-foreground">
+              {t('settings.dependencies.localModels.machine.backendAuto', { name: BACKEND_LABELS[host.backend] })}
+            </span>
+          </div>
+          {host.fellBackToCpu && (
+            <p className="flex items-start gap-1.5 rounded-md bg-warning-subtle px-2 py-1.5 text-warning-subtle-foreground">
+              <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+              {t('settings.dependencies.localModels.engine.fallback')}
+            </p>
+          )}
+          {host.engines.length > 1 &&
+            (showEngines ? (
+              <ul className="m-0 list-none space-y-1 p-0">
+                {host.engines.map((engine) => (
+                  <li
+                    key={engine.backend}
+                    className={cn(
+                      'flex items-center justify-between',
+                      engine.status === 'notApplicable' ? 'text-foreground-tertiary' : 'text-foreground'
+                    )}>
+                    <span>{BACKEND_LABELS[engine.backend]}</span>
+                    <span
+                      className={
+                        engine.status === 'active' ? 'text-success-subtle-foreground' : 'text-foreground-tertiary'
+                      }>
+                      {t(ENGINE_STATUS_KEYS[engine.status])}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <Button
+                variant="link"
+                size="sm"
+                className="h-auto gap-0.5 p-0 text-link text-xs"
+                onClick={() => setShowEngines(true)}>
+                {t('settings.dependencies.localModels.machine.showEngines')}
+                <ChevronRight className="size-3" />
+              </Button>
+            ))}
+        </div>
         {accelerationSupported && (
           <div className="flex items-center justify-between gap-3 border-border-subtle border-t pt-3">
             <div className="min-w-0">
@@ -574,6 +708,8 @@ const LocalModelsSection: FC = () => {
   const navigate = useNavigate()
   const displayName = useDisplayName()
   const [agentModel, setAgentModel] = useState<UniqueModelId | null>(null)
+  const agentCreated = useRef(false)
+  const [loading, setLoading] = useState(true)
   const [accelerationSupported, setAccelerationSupported] = useState(false)
   const [models, setModels] = useState<ListedModel[]>([])
   const [host, setHost] = useState<Host>()
@@ -602,6 +738,9 @@ const LocalModelsSection: FC = () => {
         for (const { id } of result.models) void ipcApi.request('local_model.get_status', { id }).catch(() => {})
       })
       .catch((error) => logger.warn('Failed to list local models', error as Error))
+      .finally(() => {
+        if (mounted) setLoading(false)
+      })
     return () => {
       mounted = false
     }
@@ -663,7 +802,15 @@ const LocalModelsSection: FC = () => {
         key={model.id}
         {...model}
         showCapability={activeTab === 'all'}
-        onCreateAgent={setAgentModel}
+        onCreateAgent={(modelId) => {
+          // One wizard at a time: a download finishing meanwhile only reports that it is ready.
+          if (agentModel) {
+            toast.success(t('settings.dependencies.localModels.toast.readyToUse', { name: displayName(model.id) }))
+            return
+          }
+          agentCreated.current = false
+          setAgentModel(modelId)
+        }}
         onFreeSpace={() => {
           setTab('all')
           setStatusFilter('downloaded')
@@ -711,7 +858,16 @@ const LocalModelsSection: FC = () => {
           host && !unsupported ? <MachineButton host={host} accelerationSupported={accelerationSupported} /> : null
         }
       />
-      {unsupported ? (
+      {loading ? (
+        <div aria-busy="true" className="space-y-4">
+          <Skeleton className="h-8 w-96" />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {Array.from({ length: 6 }, (_, index) => (
+              <Skeleton key={index} className="h-40 rounded-xl" />
+            ))}
+          </div>
+        </div>
+      ) : unsupported ? (
         <div
           role="status"
           className="rounded-xl border border-border border-dashed px-4 py-6 text-center text-muted-foreground text-xs leading-5"
@@ -820,8 +976,18 @@ const LocalModelsSection: FC = () => {
         <AgentCreateDialog
           open
           initialModelId={agentModel}
+          onCreated={() => {
+            agentCreated.current = true
+          }}
           onOpenChange={(open) => {
-            if (!open) setAgentModel(null)
+            if (open) return
+            if (!agentCreated.current) {
+              const bundle = models.find((model) => localLlmUniqueModelId(model.id) === agentModel)
+              if (bundle) {
+                toast.info(t('settings.dependencies.localModels.toast.notCreated', { name: displayName(bundle.id) }))
+              }
+            }
+            setAgentModel(null)
           }}
           onStartConversation={async (agentId) => {
             await navigate({ to: '/app/agents', search: { agentId } })
