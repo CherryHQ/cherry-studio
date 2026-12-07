@@ -17,22 +17,31 @@ type AgentCreateDialogProps = {
   onOpenChange: (open: boolean) => void
   /** The result page's "Start conversation"; the Agent already exists when it runs. */
   onStartConversation: (agentId: string) => void | Promise<void>
+  /** Runs once the Agent has been saved, so callers can tell creating from cancelling. */
+  onCreated?: (agentId: string) => void
 }
 
-export function AgentCreateDialog({ open, onOpenChange, onStartConversation, initialModelId }: AgentCreateDialogProps) {
+export function AgentCreateDialog({
+  open,
+  onOpenChange,
+  onStartConversation,
+  onCreated,
+  initialModelId
+}: AgentCreateDialogProps) {
   const { createAgent, isCreatingAgent } = useAgentMutations()
 
   const handleSubmitCreate = useCallback(
     async (values: ResourceCreateWizardValues) => {
       try {
         const created = await createAgent(buildCreateAgentCommand(values))
+        onCreated?.(created.id)
         return created.id
       } catch (error) {
         logger.error('Failed to create agent', error as Error)
         throw error
       }
     },
-    [createAgent]
+    [createAgent, onCreated]
   )
 
   return (
