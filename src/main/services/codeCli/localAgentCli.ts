@@ -71,6 +71,7 @@ export async function resolveLocalAgentCli(config: LocalAgentConfiguration, sign
 }
 
 export async function openLocalAgentTerminal(config: InputFor<'ai.local_agents.open_terminal'>) {
+  let cliOptionArgs: readonly string[] | undefined
   if (config.login) {
     switch (config.login.kind) {
       case 'terminal-method': {
@@ -80,6 +81,14 @@ export async function openLocalAgentTerminal(config: InputFor<'ai.local_agents.o
           directory: config.directory,
           terminal: config.terminal
         })
+      }
+      case 'cli-option': {
+        const preset = config.presetId ? localCliPresetById.get(config.presetId) : undefined
+        const { optionId } = config.login
+        const option = preset?.cliLogin?.find((entry) => entry.kind === 'terminal' && entry.id === optionId)
+        if (!option) throw new Error('This agent does not support the requested terminal login option')
+        cliOptionArgs = option.args
+        break
       }
       case 'provider':
       case 'default':
@@ -93,7 +102,7 @@ export async function openLocalAgentTerminal(config: InputFor<'ai.local_agents.o
   const preset = config.presetId ? localCliPresetById.get(config.presetId) : undefined
   if (!preset || (!config.login && !preset.terminalArgs))
     throw new Error('This agent does not have a supported interactive CLI')
-  let args = config.login ? preset.loginArgs : preset.terminalArgs
+  let args = cliOptionArgs ?? (config.login ? preset.loginArgs : preset.terminalArgs)
   if (!args) throw new Error('This agent does not have a supported terminal login command')
   if (config.login?.kind === 'provider') {
     if (!preset.providerLogin) throw new Error('This login method does not accept a provider')

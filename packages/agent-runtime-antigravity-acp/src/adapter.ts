@@ -5,6 +5,9 @@ import { type AcpHarnessAdapter, updateAcpCompactionSummary } from '@cherrystudi
 
 import { antigravityCli } from './cli'
 import { antigravityPermissions } from './permissions'
+import { ANTIGRAVITY_UUID_PATTERN, AntigravitySubagentBridge, type AntigravityTranscriptWatcher } from './subagent'
+
+export { ANTIGRAVITY_UUID_PATTERN, AntigravitySubagentBridge, type AntigravityTranscriptWatcher }
 
 // ACP advertises built-in commands and Skills together without a type discriminator.
 const builtinCommands = new Set([
@@ -70,13 +73,26 @@ const builtinCommands = new Set([
   'voice'
 ])
 
+export type AntigravityCheckpointReader = (
+  sessionId: string,
+  after?: number
+) => { index: number; summary?: string } | undefined
+
+export interface AntigravityAdapterOptions {
+  readCheckpoint?: AntigravityCheckpointReader
+  watchTranscript?: AntigravityTranscriptWatcher
+}
+
 export function createAntigravityAdapter(
-  readCheckpoint?: (sessionId: string, after?: number) => { index: number; summary?: string } | undefined
+  options?: AntigravityCheckpointReader | AntigravityAdapterOptions
 ): AcpHarnessAdapter & typeof antigravityPermissions {
+  const { readCheckpoint, watchTranscript } =
+    typeof options === 'function' ? { readCheckpoint: options } : (options ?? {})
   return {
     ...antigravityPermissions,
     hostMutations: 'disabled',
-    bind({ agent, sessionId }) {
+    bind({ agent, sessionId, emitUpdate }) {
+      const subagents = new AntigravitySubagentBridge(sessionId, emitUpdate, watchTranscript)
       let advertisesCompact = false
       const seenIds = new Set<string>()
       let pending:
@@ -127,6 +143,7 @@ export function createAntigravityAdapter(
         },
         compact,
         observeUpdate(update) {
+          subagents.observeUpdate(update)
           if (update.sessionUpdate === 'available_commands_update') {
             advertisesCompact = update.availableCommands.some(({ name }) => name === 'compact')
           } else if (
@@ -148,6 +165,9 @@ export function createAntigravityAdapter(
               }
             }
           }
+        },
+        close() {
+          subagents.close()
         }
       }
     }

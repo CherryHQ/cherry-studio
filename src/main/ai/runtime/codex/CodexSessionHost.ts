@@ -1,16 +1,25 @@
+import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+
+import type { DynamicToolUIPart } from 'ai'
+
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import {
   CodexRestoreError,
   CodexSession,
   type CodexSessionEvent,
+  type CodexSubagentStatus,
   type CodexThreadRestore
 } from '@cherrystudio/agent-runtime-codex'
 import { selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
+import type { ExternalToolPresentation } from '@shared/ai/externalTool'
 import type { LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
+import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 
 import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../mcp/localAgentBrowserBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
@@ -19,15 +28,116 @@ import { LocalConnection, type LocalSource } from '../LocalConnection'
 import { localContent } from '../localContent'
 import type { AgentRuntimeUserInput, AgentRuntimeInput, AgentRuntimeConnectInput, RuntimeSlashCommand } from '../types'
 import { resolveCodexLaunch } from './codexLaunch'
+import { buildCodexExternalTool } from './codexToolPresentation'
 import { codexProcessHost } from './processHost'
 
 const browserTokenEnv = 'CHERRY_BROWSER_MCP_TOKEN'
+
+type CodexToolState = {
+  name: string
+  rawInput: Record<string, unknown>
+  liveOutput: string
+}
+
+type CodexSubagentEntry = {
+  threadId: string
+  parentToolCallId?: string
+  title?: string
+  prompt?: string
+  model?: string
+  status: CodexSubagentStatus
+  message?: string
+  lastToolName?: string
+  activeText?: string
+  publishedStarted?: boolean
+  handoffSent?: boolean
+  lastAssistantText?: string
+}
+
+type CodexSubagentFlow = {
+  source: LocalSource
+  parentToolCallId: string
+  contentPart?: { type: 'text' | 'reasoning'; part: number; itemId: string }
+  tools: Map<string, { part: number }>
+  seenTextItems: Set<string>
+  seenReasoningItems: Set<string>
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function mapCodexSubagentTaskStatus(status: CodexSubagentStatus): AgentTaskEventPartData['status'] {
+  switch (status) {
+    case 'running':
+      return 'in_progress'
+    case 'completed':
+      return 'completed'
+    case 'failed':
+      return 'error'
+    case 'interrupted':
+      return 'stopped'
+  }
+}
+
+function buildDynamicToolPart(
+  toolCallId: string,
+  externalTool: ExternalToolPresentation,
+  failed: boolean,
+  complete: boolean,
+  parentToolCallId?: string
+): DynamicToolUIPart {
+  const toolName = externalTool.name?.trim() || 'Tool'
+  const callProviderMetadata = parentToolCallId ? { cherry: { parentToolCallId } } : undefined
+  if (complete || externalTool.status === 'completed' || externalTool.status === 'failed') {
+    const output =
+      externalTool.resultField === 'content'
+        ? externalTool.content
+        : (externalTool.rawOutput ?? externalTool.content ?? externalTool.status)
+    const input = { externalTool }
+    return failed || externalTool.status === 'failed'
+      ? {
+          type: 'dynamic-tool',
+          toolCallId,
+          toolName,
+          state: 'output-error',
+          input,
+          errorText: typeof output === 'string' ? output : JSON.stringify(output),
+          ...(callProviderMetadata && { callProviderMetadata })
+        }
+      : {
+          type: 'dynamic-tool',
+          toolCallId,
+          toolName,
+          state: 'output-available',
+          input,
+          output,
+          ...(callProviderMetadata && { callProviderMetadata })
+        }
+  }
+  return {
+    type: 'dynamic-tool',
+    toolCallId,
+    toolName,
+    state: 'input-available',
+    input: { externalTool },
+    ...(callProviderMetadata && { callProviderMetadata })
+  }
+}
 
 export class CodexSessionHost extends LocalConnection {
   private readonly textItems = new Map<
     string,
     { part: number; source: LocalSource; streamed: boolean; phase?: string; kind: 'agentMessage' | 'plan' }
   >()
+  private readonly codexTools = new Map<string, CodexToolState>()
+  private readonly subagents = new Map<string, CodexSubagentEntry>()
+  private readonly subagentFlows = new Map<string, CodexSubagentFlow>()
+  private readonly pendingSubagentEvents = new Map<
+    string,
+    Extract<CodexSessionEvent, { type: 'subagent-item' | 'subagent-text-delta' }>[]
+  >()
+  private publishedBackgroundTasks: AgentSessionBackgroundTask[] = []
   private callbacks?: Pick<AgentRuntimeConnectInput, 'onSteerInjected'>
   private branchHead?: string
   private commandHead?: string
@@ -202,12 +312,61 @@ export class CodexSessionHost extends LocalConnection {
         return
       case 'text':
         return this.content(event.text)
-      case 'tool':
+      case 'tool': {
+        const rawInput = isPlainRecord(event.input) ? event.input : {}
+        this.codexTools.set(event.itemId, { name: event.name, rawInput, liveOutput: '' })
+        const externalTool = buildCodexExternalTool(event.name, event.input)
+        if (externalTool) {
+          this.tool(event.itemId, externalTool.name?.trim() || event.name, { externalTool })
+          return
+        }
         return this.tool(event.itemId, event.name, event.input)
-      case 'tool-result':
+      }
+      case 'tool-output-delta': {
+        const toolState = this.codexTools.get(event.itemId)
+        if (!toolState) return
+        toolState.liveOutput += event.delta
+        const externalTool = buildCodexExternalTool(toolState.name, toolState.rawInput, {
+          liveOutput: toolState.liveOutput
+        })
+        if (externalTool) {
+          this.tool(event.itemId, externalTool.name?.trim() || toolState.name, { externalTool }, true)
+        }
+        return
+      }
+      case 'tool-result': {
+        const toolState = this.codexTools.get(event.itemId)
+        this.codexTools.delete(event.itemId)
+        const rawItem = isPlainRecord(event.output) ? event.output : toolState?.rawInput
+        const externalTool =
+          toolState &&
+          buildCodexExternalTool(toolState.name, rawItem ?? toolState.rawInput, {
+            output: event.output,
+            failed: event.failed,
+            complete: true,
+            liveOutput: toolState.liveOutput
+          })
+        if (externalTool) {
+          const normalizedName = externalTool.name?.trim() || toolState.name
+          this.tool(event.itemId, normalizedName, { externalTool }, true)
+          const output =
+            externalTool.resultField === 'content'
+              ? externalTool.content
+              : (externalTool.rawOutput ?? externalTool.status)
+          return this.result(event.itemId, output, event.failed)
+        }
         return this.result(event.itemId, event.output, event.failed)
+      }
+      case 'subagent-update':
+        return this.handleSubagentUpdate(event)
+      case 'subagent-item':
+        return this.handleSubagentItem(event)
+      case 'subagent-text-delta':
+        return this.handleSubagentTextDelta(event)
       case 'finished':
         this.planPart = undefined
+        this.codexTools.clear()
+        this.closeAllSubagentFlows()
         for (const [itemId, slot] of this.textItems)
           this.editPart(
             {
@@ -256,6 +415,302 @@ export class CodexSessionHost extends LocalConnection {
         return
       default:
         event satisfies never
+    }
+  }
+
+  private publishSubagentTasks() {
+    const tasks: AgentSessionBackgroundTask[] = []
+    for (const subagent of this.subagents.values()) {
+      if (subagent.status !== 'running') continue
+      tasks.push({
+        id: subagent.threadId,
+        type: 'subagent',
+        description: subagent.title ?? subagent.prompt ?? subagent.threadId,
+        ...(subagent.parentToolCallId && { toolCallId: subagent.parentToolCallId })
+      })
+    }
+    if (isDeepStrictEqual(tasks, this.publishedBackgroundTasks)) return
+    this.publishedBackgroundTasks = tasks
+    this.events.push({ type: 'background-tasks', tasks })
+  }
+
+  private publishSubagentEvent(entry: CodexSubagentEntry, eventKind?: AgentTaskEventPartData['event']) {
+    const status = mapCodexSubagentTaskStatus(entry.status)
+    const event =
+      eventKind ?? (!entry.publishedStarted ? 'started' : status === 'in_progress' ? 'updated' : 'notification')
+    entry.publishedStarted = true
+    this.events.push({
+      type: 'background-task-event',
+      data: {
+        event,
+        taskId: entry.threadId,
+        taskType: 'subagent',
+        ...(entry.parentToolCallId && { toolUseId: entry.parentToolCallId }),
+        ...(entry.title && { title: entry.title }),
+        ...(entry.model && { description: entry.model }),
+        ...(entry.activeText && { activeText: entry.activeText }),
+        ...(entry.message && { summary: entry.message }),
+        ...(entry.prompt && { prompt: entry.prompt }),
+        ...(entry.lastToolName && { lastToolName: entry.lastToolName }),
+        status,
+        isBackgrounded: true,
+        canStop: false
+      }
+    })
+  }
+
+  private getOrOpenSubagentFlow(threadId: string, parentToolCallId: string): CodexSubagentFlow | undefined {
+    const existing = this.subagentFlows.get(threadId)
+    if (existing) return existing
+    if (!this.contextId) return undefined
+    const source = this.openSource({ toolCallId: parentToolCallId, detached: true })
+    const flow: CodexSubagentFlow = {
+      source,
+      parentToolCallId,
+      tools: new Map(),
+      seenTextItems: new Set(),
+      seenReasoningItems: new Set()
+    }
+    this.subagentFlows.set(threadId, flow)
+    return flow
+  }
+
+  private closeSubagentFlowContent(flow: CodexSubagentFlow) {
+    if (!flow.contentPart) return
+    this.editPart({ type: 'finish', part: flow.contentPart.part }, flow.source)
+    flow.contentPart = undefined
+  }
+
+  private closeAllSubagentFlows() {
+    for (const flow of this.subagentFlows.values()) this.closeSubagentFlowContent(flow)
+  }
+
+  private clearSubagentState() {
+    this.closeAllSubagentFlows()
+    this.subagents.clear()
+    this.subagentFlows.clear()
+    this.pendingSubagentEvents.clear()
+    if (this.publishedBackgroundTasks.length > 0) {
+      this.publishedBackgroundTasks = []
+      this.events.push({ type: 'background-tasks', tasks: [] })
+    }
+  }
+
+  private emitSubagentSessionMessage(
+    flow: CodexSubagentFlow,
+    messageId: string,
+    senderSessionId: string,
+    recipientSessionId: string,
+    text: string
+  ) {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    this.closeSubagentFlowContent(flow)
+    this.putData(
+      {
+        type: 'data-agent-session-message',
+        id: randomUUID(),
+        data: {
+          messageId,
+          senderSessionId,
+          recipientSessionId,
+          content: [{ type: 'text', text: trimmed }],
+          parentToolCallId: flow.parentToolCallId
+        }
+      },
+      flow.source.nextPart++,
+      flow.source
+    )
+  }
+
+  private handleSubagentUpdate(event: Extract<CodexSessionEvent, { type: 'subagent-update' }>) {
+    const existing = this.subagents.get(event.threadId)
+    const entry: CodexSubagentEntry = existing ?? { threadId: event.threadId, status: event.status }
+    if (event.parentToolCallId && !entry.parentToolCallId) entry.parentToolCallId = event.parentToolCallId
+    if (event.title) entry.title = event.title
+    if (event.prompt) entry.prompt = event.prompt
+    if (event.model) entry.model = event.model
+    entry.status = event.status
+    if (event.message) entry.message = event.message
+    this.subagents.set(event.threadId, entry)
+
+    this.publishSubagentTasks()
+    this.publishSubagentEvent(entry)
+
+    if (!entry.parentToolCallId) return
+    const flow = this.getOrOpenSubagentFlow(entry.threadId, entry.parentToolCallId)
+    if (!flow) return
+
+    const rootThreadId = this.session?.id ?? 'main'
+    if (entry.prompt && !entry.handoffSent) {
+      entry.handoffSent = true
+      this.emitSubagentSessionMessage(flow, `${entry.threadId}:handoff`, rootThreadId, entry.threadId, entry.prompt)
+    }
+
+    const pending = this.pendingSubagentEvents.get(entry.threadId)
+    if (pending) {
+      this.pendingSubagentEvents.delete(entry.threadId)
+      for (const itemEvent of pending) {
+        if (itemEvent.type === 'subagent-item') this.handleSubagentItem(itemEvent)
+        else this.handleSubagentTextDelta(itemEvent)
+      }
+    }
+
+    if (entry.status !== 'running') {
+      this.closeSubagentFlowContent(flow)
+      if (entry.message && entry.message.trim() !== entry.lastAssistantText?.trim()) {
+        entry.lastAssistantText = entry.message
+        this.emitSubagentSessionMessage(flow, `${entry.threadId}:result`, entry.threadId, rootThreadId, entry.message)
+      }
+    }
+  }
+
+  private handleSubagentTextDelta(event: Extract<CodexSessionEvent, { type: 'subagent-text-delta' }>) {
+    const entry = this.subagents.get(event.threadId)
+    const flow = entry?.parentToolCallId
+      ? this.getOrOpenSubagentFlow(event.threadId, entry.parentToolCallId)
+      : undefined
+    if (!flow) {
+      const queue = this.pendingSubagentEvents.get(event.threadId) ?? []
+      queue.push(event)
+      this.pendingSubagentEvents.set(event.threadId, queue)
+      return
+    }
+    const kind = event.kind === 'reasoning' ? 'reasoning' : 'text'
+    if (kind === 'reasoning') flow.seenReasoningItems.add(event.itemId)
+    else flow.seenTextItems.add(event.itemId)
+    if (flow.contentPart && (flow.contentPart.itemId !== event.itemId || flow.contentPart.type !== kind)) {
+      this.closeSubagentFlowContent(flow)
+    }
+    if (!flow.contentPart) {
+      const part = flow.source.nextPart++
+      flow.contentPart = { type: kind, part, itemId: event.itemId }
+      this.editPart(
+        { type: 'open', kind, part, providerMetadata: { cherry: { parentToolCallId: flow.parentToolCallId } } },
+        flow.source
+      )
+    }
+    this.editPart({ type: 'append', part: flow.contentPart.part, text: event.delta }, flow.source)
+  }
+
+  private handleSubagentItem(event: Extract<CodexSessionEvent, { type: 'subagent-item' }>) {
+    const entry = this.subagents.get(event.threadId)
+    const flow = entry?.parentToolCallId
+      ? this.getOrOpenSubagentFlow(event.threadId, entry.parentToolCallId)
+      : undefined
+    if (!entry || !flow) {
+      const queue = this.pendingSubagentEvents.get(event.threadId) ?? []
+      queue.push(event)
+      this.pendingSubagentEvents.set(event.threadId, queue)
+      return
+    }
+    const { item, complete } = event
+    const type = typeof item.type === 'string' ? item.type : ''
+    const itemId = typeof item.id === 'string' ? item.id : randomUUID()
+    const rootThreadId = this.session?.id ?? 'main'
+
+    if (type === 'userMessage') {
+      const rawContent = Array.isArray(item.content) ? item.content : []
+      const text = rawContent
+        .map((part) => (isPlainRecord(part) && typeof part.text === 'string' ? part.text : ''))
+        .filter(Boolean)
+        .join('\n')
+      if (text && !entry.handoffSent) {
+        entry.handoffSent = true
+        entry.prompt ??= text
+        this.emitSubagentSessionMessage(flow, itemId, rootThreadId, entry.threadId, text)
+      }
+      return
+    }
+
+    if (type === 'reasoning') {
+      const summary = Array.isArray(item.summary)
+        ? item.summary.filter((line): line is string => typeof line === 'string' && line.length > 0)
+        : []
+      const body = Array.isArray(item.content)
+        ? item.content.filter((line): line is string => typeof line === 'string' && line.length > 0)
+        : []
+      const text = [...summary, ...body].join('\n').trim()
+      if (flow.contentPart?.itemId === itemId) {
+        if (complete) this.closeSubagentFlowContent(flow)
+        return
+      }
+      if (!flow.seenReasoningItems.has(itemId) && text) {
+        this.closeSubagentFlowContent(flow)
+        flow.seenReasoningItems.add(itemId)
+        const part = flow.source.nextPart++
+        flow.contentPart = { type: 'reasoning', part, itemId }
+        this.editPart(
+          {
+            type: 'open',
+            kind: 'reasoning',
+            part,
+            providerMetadata: { cherry: { parentToolCallId: flow.parentToolCallId } }
+          },
+          flow.source
+        )
+        this.editPart({ type: 'append', part, text }, flow.source)
+        if (complete) this.closeSubagentFlowContent(flow)
+      }
+      return
+    }
+
+    if (type === 'agentMessage') {
+      const text = typeof item.text === 'string' ? item.text : ''
+      if (text) entry.lastAssistantText = text
+      if (flow.contentPart?.itemId === itemId) {
+        if (complete) this.closeSubagentFlowContent(flow)
+        return
+      }
+      if (!flow.seenTextItems.has(itemId) && text.trim()) {
+        this.closeSubagentFlowContent(flow)
+        flow.seenTextItems.add(itemId)
+        const part = flow.source.nextPart++
+        flow.contentPart = { type: 'text', part, itemId }
+        this.editPart(
+          {
+            type: 'open',
+            kind: 'text',
+            part,
+            providerMetadata: { cherry: { parentToolCallId: flow.parentToolCallId } }
+          },
+          flow.source
+        )
+        this.editPart({ type: 'append', part, text }, flow.source)
+        if (complete) this.closeSubagentFlowContent(flow)
+      }
+      return
+    }
+
+    const failed = item.status === 'failed' || item.status === 'declined' || item.success === false
+    const externalTool = buildCodexExternalTool(type, item, {
+      output: complete ? item : undefined,
+      failed,
+      complete
+    })
+    if (!externalTool) return
+    this.closeSubagentFlowContent(flow)
+    const slot = flow.tools.get(itemId)
+    const part = slot?.part ?? flow.source.nextPart++
+    if (!slot) flow.tools.set(itemId, { part })
+    this.editPart(
+      {
+        type: 'put',
+        part,
+        value: buildDynamicToolPart(
+          `${event.threadId}:${itemId}`,
+          externalTool,
+          failed,
+          complete,
+          flow.parentToolCallId
+        )
+      },
+      flow.source
+    )
+    if (externalTool.title) {
+      entry.lastToolName = externalTool.title
+      entry.activeText = externalTool.title
+      this.publishSubagentEvent(entry, 'progress')
     }
   }
 
@@ -331,6 +786,8 @@ export class CodexSessionHost extends LocalConnection {
   async send(input: AgentRuntimeUserInput) {
     const session = this.connected
     const content = await localContent(input, session.info.images)
+    this.clearSubagentState()
+    this.codexTools.clear()
     this.begin(input)
     this.branchHead = input.message.id
     try {
@@ -364,6 +821,8 @@ export class CodexSessionHost extends LocalConnection {
     await this.session?.close()
   }
   protected override dispose() {
+    this.clearSubagentState()
+    this.codexTools.clear()
     void this.browser?.dispose().catch(() => {})
     this.browser = undefined
     void this.modelBinding?.dispose().catch(() => {})

@@ -1,3 +1,7 @@
+import { readFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
 import { acpConfigRecord, type AcpJsonModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
 import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
@@ -146,6 +150,120 @@ export function createQwenAcpAdapter(): AcpHarnessAdapter {
         }
       }
     }
+  }
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed || undefined
+}
+
+async function readJsonFile(filePath: string, signal: AbortSignal): Promise<Record<string, unknown> | undefined> {
+  try {
+    const raw = await readFile(filePath, { encoding: 'utf8', signal })
+    return acpConfigRecord(JSON.parse(raw))
+  } catch (error) {
+    if (signal.aborted) throw error
+    return undefined
+  }
+}
+
+function hasValidToken(record: Record<string, unknown> | undefined): boolean {
+  if (!record) return false
+  const refresh = nonEmptyString(record.refresh_token) ?? nonEmptyString(record.refreshToken)
+  if (refresh) return true
+  const access =
+    nonEmptyString(record.access_token) ?? nonEmptyString(record.accessToken) ?? nonEmptyString(record.token)
+  if (!access) return false
+  const rawExpiry = record.expiry_date ?? record.expiresAt ?? record.expires_at
+  if (typeof rawExpiry === 'number' && Number.isFinite(rawExpiry)) {
+    const expiryMs = rawExpiry < 1e12 ? rawExpiry * 1000 : rawExpiry
+    return expiryMs > Date.now()
+  }
+  return true
+}
+
+function formatEndpointHost(rawUrl: string | undefined): string | undefined {
+  if (!rawUrl) return undefined
+  try {
+    return new URL(rawUrl).hostname || undefined
+  } catch {
+    return undefined
+  }
+}
+
+export async function readQwenAccount(
+  launch: { readonly env: Readonly<Record<string, string>> },
+  _spawn: unknown,
+  signal: AbortSignal
+): Promise<{ status: 'signed-in'; account: { displayName: string } } | { status: 'signed-out' }> {
+  signal.throwIfAborted()
+  const home = nonEmptyString(launch.env.HOME) ?? nonEmptyString(launch.env.USERPROFILE) ?? os.homedir()
+  const qwenDir = nonEmptyString(launch.env.QWEN_HOME) ?? path.join(home, '.qwen')
+  const settings = await readJsonFile(path.join(qwenDir, 'settings.json'), signal)
+  const settingsEnv = acpConfigRecord(settings?.env)
+  const security = acpConfigRecord(settings?.security)
+  const auth = acpConfigRecord(security?.auth)
+  const selectedType = nonEmptyString(auth?.selectedType)
+
+  const hasEnvValue = (...keys: (string | undefined)[]) =>
+    keys.some((key) => Boolean(key && (nonEmptyString(launch.env[key]) || nonEmptyString(settingsEnv?.[key]))))
+
+  const activeProviderConfig = (providerKey: string) => {
+    const modelRecord = acpConfigRecord(settings?.model)
+    const modelName = nonEmptyString(modelRecord?.name)
+    const modelBaseUrl = nonEmptyString(modelRecord?.baseUrl)
+    const providersRecord = acpConfigRecord(settings?.modelProviders)
+    const rawList = providersRecord?.[providerKey]
+    const list = Array.isArray(rawList)
+      ? rawList.map((entry) => acpConfigRecord(entry)).filter((entry): entry is Record<string, unknown> => !!entry)
+      : []
+    const matched = (modelName && list.find((entry) => nonEmptyString(entry.id) === modelName)) || list[0]
+    return {
+      envKey: matched ? nonEmptyString(matched.envKey) : undefined,
+      baseUrl: (matched ? nonEmptyString(matched.baseUrl) : undefined) ?? modelBaseUrl
+    }
+  }
+
+  switch (selectedType) {
+    case 'qwen-oauth': {
+      const creds = await readJsonFile(path.join(qwenDir, 'oauth_creds.json'), signal)
+      return hasValidToken(creds)
+        ? { status: 'signed-in', account: { displayName: 'Qwen OAuth' } }
+        : { status: 'signed-out' }
+    }
+    case 'qwen-subscription': {
+      const creds = await readJsonFile(path.join(qwenDir, 'subscription_credentials.json'), signal)
+      return hasValidToken(creds)
+        ? { status: 'signed-in', account: { displayName: 'Qwen Subscription' } }
+        : { status: 'signed-out' }
+    }
+    case 'openai':
+    case 'openai-responses': {
+      const { envKey, baseUrl } = activeProviderConfig(selectedType)
+      if (!hasEnvValue(envKey, 'OPENAI_API_KEY', 'DASHSCOPE_API_KEY')) return { status: 'signed-out' }
+      const host = formatEndpointHost(nonEmptyString(launch.env.OPENAI_BASE_URL) ?? baseUrl)
+      return {
+        status: 'signed-in',
+        account: { displayName: host ? `OpenAI (${host})` : 'OpenAI API Key' }
+      }
+    }
+    case 'anthropic': {
+      const { envKey } = activeProviderConfig(selectedType)
+      return hasEnvValue(envKey, 'ANTHROPIC_API_KEY')
+        ? { status: 'signed-in', account: { displayName: 'Anthropic' } }
+        : { status: 'signed-out' }
+    }
+    case 'gemini':
+    case 'vertex-ai':
+      return hasEnvValue('GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_CLOUD_PROJECT')
+        ? { status: 'signed-in', account: { displayName: selectedType === 'vertex-ai' ? 'Vertex AI' : 'Gemini' } }
+        : { status: 'signed-out' }
+    default:
+      return hasEnvValue('OPENAI_API_KEY', 'DASHSCOPE_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY')
+        ? { status: 'signed-in', account: { displayName: 'API Key' } }
+        : { status: 'signed-out' }
   }
 }
 

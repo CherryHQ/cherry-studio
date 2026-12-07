@@ -256,6 +256,7 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
               sessionId: id,
               newSessionMetadata,
               legacyModelState: configuration.configOptions?.length ? undefined : legacyModelState,
+              emitUpdate: (notification) => options.update(notification),
               currentModel
             })
         }

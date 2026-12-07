@@ -5,6 +5,7 @@ import type {
   NewSessionResponse,
   PromptRequest,
   PromptResponse,
+  SessionNotification,
   SessionUpdate
 } from '@agentclientprotocol/sdk'
 
@@ -97,6 +98,7 @@ export interface AcpHarnessAdapter {
     readonly sessionId: string
     readonly newSessionMetadata?: NewSessionResponse['_meta']
     readonly legacyModelState?: unknown
+    readonly emitUpdate?: (notification: SessionNotification) => void
     currentModel(): string | undefined
   }): AcpHarnessSession
 }

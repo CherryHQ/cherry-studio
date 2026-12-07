@@ -969,4 +969,26 @@ agent_servers:
     ).rejects.toThrow('This agent does not support terminal login')
     expect(inventory.openTerminal).not.toHaveBeenCalled()
   })
+
+  it('launches Qwen cli-option terminal auth with the selected --auth-type flag and rejects unknown options', async () => {
+    installSystemCommands('qwen')
+    inventory.openTerminal.mockResolvedValueOnce({ success: true })
+
+    await openLocalAgentTerminal({
+      ...config,
+      presetId: 'qwen',
+      login: { kind: 'cli-option', optionId: 'qwen-oauth' }
+    })
+    expect(inventory.openTerminal).toHaveBeenCalledWith(
+      expect.objectContaining({ executable: '/user/bin/qwen', args: ['--auth-type=qwen-oauth'] })
+    )
+
+    await expect(
+      openLocalAgentTerminal({
+        ...config,
+        presetId: 'qwen',
+        login: { kind: 'cli-option', optionId: 'non-existent' }
+      })
+    ).rejects.toThrow('does not support the requested terminal login option')
+  })
 })

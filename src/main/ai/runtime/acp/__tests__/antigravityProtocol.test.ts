@@ -1,11 +1,15 @@
+import { mkdtemp, mkdir, rm, appendFile, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { mapAcpPermissionOptions } from '@cherrystudio/agent-runtime-acp/v1'
-import { antigravityPreset } from '@cherrystudio/agent-runtime-antigravity-acp'
+import { mapAcpPermissionOptions, type AcpSessionNotification } from '@cherrystudio/agent-runtime-acp/v1'
+import { antigravityPreset, createAntigravityAdapter } from '@cherrystudio/agent-runtime-antigravity-acp'
 
 import { readAntigravityCheckpoint } from '../antigravityCheckpoint'
+import { createAntigravityTranscriptWatcher } from '../antigravitySubagent'
 
 const { describePermissionOption, permissionQuestion } = antigravityPreset.protocol
 
@@ -174,5 +178,242 @@ describe('antigravityProtocol', () => {
       { optionId: 'rej-cancel', label: 'cancel' },
       { optionId: 'rej-always', label: 'deny_always' }
     ])
+  })
+
+  it('streams parallel invoke_subagent transcripts into ACP v1.35 subagent updates and cleans up on close', async () => {
+    const brainDir = await mkdtemp(path.join(os.tmpdir(), 'agy-subagent-test-'))
+    const rootId = '11111111-1111-4111-8111-111111111111'
+    const childOne = '22222222-2222-4222-8222-222222222222'
+    const childTwo = '33333333-3333-4333-8333-333333333333'
+    const logPath = (id: string) => path.join(brainDir, id, '.system_generated', 'logs', 'transcript.jsonl')
+
+    try {
+      await mkdir(path.dirname(logPath(rootId)), { recursive: true })
+      await mkdir(path.dirname(logPath(childOne)), { recursive: true })
+      await mkdir(path.dirname(logPath(childTwo)), { recursive: true })
+
+      const notifications: AcpSessionNotification[] = []
+      const adapter = createAntigravityAdapter({
+        watchTranscript: createAntigravityTranscriptWatcher(brainDir, 15)
+      })
+      const session = adapter.bind!({
+        agent: { request: vi.fn() },
+        agentCapabilities: undefined,
+        sessionId: rootId,
+        currentModel: () => undefined,
+        emitUpdate: (note) => notifications.push(note)
+      })
+
+      const invokeOneInput = { Prompt: 'Inspect main architecture', Role: 'Main Researcher', TypeName: 'research' }
+      const invokeTwoInput = { Prompt: 'Inspect renderer UI', Role: 'UI Researcher', TypeName: 'research' }
+      session.observeUpdate!({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-invoke-1',
+        title: 'Run invoke_subagent',
+        name: 'invoke_subagent',
+        rawInput: invokeOneInput
+      })
+      session.observeUpdate!({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-invoke-2',
+        title: 'Run invoke_subagent',
+        name: 'invoke_subagent',
+        rawInput: invokeTwoInput
+      })
+
+      await writeFile(
+        logPath(rootId),
+        [
+          JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            tool_calls: [
+              { name: 'invoke_subagent', args: { Prompt: '"Inspect main architecture"', Role: '"Main Researcher"' } },
+              { name: 'invoke_subagent', args: { Prompt: '"Inspect renderer UI"', Role: '"UI Researcher"' } }
+            ]
+          }),
+          JSON.stringify({
+            type: 'GENERIC',
+            content: `Created the following subagent:\n{"conversationId":"${childOne}"}`
+          }),
+          JSON.stringify({
+            type: 'GENERIC',
+            content: `Created the following subagent:\n{"conversationId":"${childTwo}"}`
+          })
+        ].join('\n') + '\n'
+      )
+
+      await writeFile(
+        logPath(childOne),
+        [
+          JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            thinking: 'Reading architecture doc',
+            input_tokens: 1200,
+            output_tokens: 80,
+            tool_calls: [{ name: 'read_file', args: { Path: '"/repo/README.md"' } }]
+          }),
+          JSON.stringify({ type: 'GENERIC', content: 'README lines 1-20' }),
+          JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            tool_calls: [{ name: 'send_message', args: { Recipient: `"${rootId}"`, Message: '"Main findings"' } }]
+          }),
+          JSON.stringify({ type: 'GENERIC', content: 'Message delivered' }),
+          JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', content: 'All done.' })
+        ].join('\n') + '\n'
+      )
+
+      await writeFile(
+        logPath(childTwo),
+        [
+          JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            tool_calls: [
+              { name: 'run_command', args: { CommandLine: '"ls src/renderer"', toolSummary: '"List renderer"' } }
+            ]
+          }),
+          JSON.stringify({ type: 'GENERIC', content: 'pages/\ncomponents/' })
+        ].join('\n') + '\n'
+      )
+
+      await vi.waitFor(() => {
+        expect(
+          notifications.some(
+            (n) =>
+              n.sessionId === rootId &&
+              n.update.sessionUpdate === 'subagent_update' &&
+              n.update.sessionId === childOne &&
+              n.update.state?.state === 'idle'
+          )
+        ).toBe(true)
+        expect(
+          notifications.some(
+            (n) =>
+              n.sessionId === childTwo &&
+              n.update.sessionUpdate === 'tool_call_update' &&
+              n.update.status === 'completed'
+          )
+        ).toBe(true)
+      })
+
+      expect(notifications).toContainEqual({
+        sessionId: rootId,
+        update: expect.objectContaining({
+          sessionUpdate: 'subagent_update',
+          sessionId: childOne,
+          title: 'Main Researcher',
+          state: { state: 'running' }
+        })
+      })
+      expect(notifications).toContainEqual({
+        sessionId: rootId,
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tc-invoke-1',
+          content: [{ type: 'session', sessionId: childOne }]
+        }
+      })
+      expect(notifications).toContainEqual({
+        sessionId: rootId,
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tc-invoke-2',
+          content: [{ type: 'session', sessionId: childTwo }]
+        }
+      })
+      expect(notifications).toContainEqual({
+        sessionId: rootId,
+        update: expect.objectContaining({
+          sessionUpdate: 'session_message',
+          senderSessionId: childOne,
+          recipientSessionId: rootId,
+          content: [{ type: 'text', text: 'Main findings' }]
+        })
+      })
+      expect(notifications).toContainEqual({
+        sessionId: childOne,
+        update: expect.objectContaining({
+          sessionUpdate: 'tool_call',
+          name: 'read_file',
+          kind: 'read',
+          locations: [{ path: '/repo/README.md' }]
+        })
+      })
+      expect(notifications).toContainEqual({
+        sessionId: childOne,
+        update: { sessionUpdate: 'usage_update', used: 1280, size: 0 }
+      })
+
+      await appendFile(
+        logPath(rootId),
+        JSON.stringify({
+          type: 'SYSTEM_MESSAGE',
+          content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-07T04:00:00Z sender=${childTwo} priority=HIGH content=UI summary\n</SYSTEM_MESSAGE>`
+        }) + '\n'
+      )
+
+      await vi.waitFor(() => {
+        expect(
+          notifications.some(
+            (n) =>
+              n.sessionId === rootId &&
+              n.update.sessionUpdate === 'subagent_update' &&
+              n.update.sessionId === childTwo &&
+              n.update.state?.state === 'idle'
+          )
+        ).toBe(true)
+      })
+
+      session.close!()
+    } finally {
+      await rm(brainDir, { recursive: true, force: true })
+    }
+  })
+
+  it('disables synthetic transcript watching if Antigravity emits native subagent_update and rejects non-UUID paths', () => {
+    const watchMock = vi.fn(() => vi.fn())
+    const adapter = createAntigravityAdapter({ watchTranscript: watchMock })
+    const notifications: AcpSessionNotification[] = []
+
+    const nonUuidSession = adapter.bind!({
+      agent: { request: vi.fn() },
+      agentCapabilities: undefined,
+      sessionId: '../escape',
+      currentModel: () => undefined,
+      emitUpdate: (note) => notifications.push(note)
+    })
+    nonUuidSession.observeUpdate!({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-bad',
+      title: 'Run invoke_subagent',
+      name: 'invoke_subagent',
+      rawInput: { Prompt: 'x' }
+    })
+    expect(watchMock).not.toHaveBeenCalled()
+
+    const stopParent = vi.fn()
+    watchMock.mockReturnValueOnce(stopParent)
+    const uuidSession = adapter.bind!({
+      agent: { request: vi.fn() },
+      agentCapabilities: undefined,
+      sessionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      currentModel: () => undefined,
+      emitUpdate: (note) => notifications.push(note)
+    })
+    uuidSession.observeUpdate!({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-native',
+      title: 'Run invoke_subagent',
+      name: 'invoke_subagent',
+      rawInput: { Prompt: 'Check native' }
+    })
+    expect(watchMock).toHaveBeenCalledTimes(1)
+
+    uuidSession.observeUpdate!({
+      sessionUpdate: 'subagent_update',
+      sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      title: 'Native Subagent',
+      state: { state: 'running' }
+    })
+    expect(stopParent).toHaveBeenCalledTimes(1)
   })
 })

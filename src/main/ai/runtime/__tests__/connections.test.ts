@@ -2694,6 +2694,97 @@ describe('local protocol processes', () => {
     ])
   })
 
+  it('normalizes Codex tool items to ExternalToolPresentation and projects Codex subagents via thread/read', async () => {
+    const { connection, events, closeAndDrain } = create('codex', 'codex-tools-and-subagent')
+    await connection.start(cwd)
+    await connection.send(input)
+    await vi.waitFor(() => expect(events.some((event) => event.type === 'turn-complete')).toBe(true))
+    await vi.waitFor(() => {
+      const detached = events.filter(
+        (event): event is Extract<AgentRuntimeEvent, { type: 'message-projection' }> =>
+          event.type === 'message-projection' && event.toolOwner?.detached === true
+      )
+      expect(detached.length).toBeGreaterThan(0)
+    })
+
+    const edits = events.flatMap((event) => (event.type === 'message.parts' ? [...event.changes] : []))
+    const toolPuts = edits.filter(
+      (edit): edit is Extract<typeof edit, { type: 'put' }> & { value: { type: 'dynamic-tool' } } =>
+        edit.type === 'put' && edit.value.type === 'dynamic-tool'
+    )
+
+    const completedCmd = toolPuts.findLast((edit) => edit.value.toolCallId === 'cmd-1')?.value
+    expect(completedCmd).toMatchObject({
+      state: 'output-available',
+      toolName: 'commandExecution',
+      input: {
+        externalTool: {
+          title: 'ls src',
+          kind: 'execute',
+          status: 'completed',
+          rawOutput: { exitCode: 0, durationMs: 14 },
+          content: [{ type: 'content', content: { type: 'text', text: 'main/\nrenderer/' } }]
+        }
+      }
+    })
+
+    const completedFile = toolPuts.findLast((edit) => edit.value.toolCallId === 'fc-1')?.value
+    expect(completedFile).toMatchObject({
+      state: 'output-available',
+      toolName: 'fileChange',
+      input: {
+        externalTool: {
+          kind: 'edit',
+          diffPaths: ['src/out.ts']
+        }
+      }
+    })
+
+    const spawnTool = toolPuts.findLast((edit) => edit.value.toolCallId === 'collab-1')?.value
+    expect(spawnTool).toMatchObject({
+      state: 'output-available',
+      toolName: 'spawnAgent',
+      input: {
+        externalTool: {
+          content: [{ type: 'session', sessionId: 'child-codex-1' }]
+        }
+      }
+    })
+
+    const taskEvents = events
+      .filter(
+        (event): event is Extract<AgentRuntimeEvent, { type: 'background-task-event' }> =>
+          event.type === 'background-task-event'
+      )
+      .map((event) => event.data)
+    expect(taskEvents.some((item) => item.taskId === 'child-codex-1' && item.toolUseId === 'collab-1')).toBe(true)
+
+    await vi.waitFor(() => {
+      const childPuts = events
+        .flatMap((event) => (event.type === 'message.parts' ? [...event.changes] : []))
+        .filter((edit) => edit.type === 'put')
+      expect(
+        childPuts.some(
+          (edit) =>
+            edit.value.type === 'data-agent-session-message' &&
+            typeof edit.value.data === 'object' &&
+            edit.value.data !== null &&
+            'senderSessionId' in edit.value.data &&
+            edit.value.data.senderSessionId === 'native-session' &&
+            'recipientSessionId' in edit.value.data &&
+            edit.value.data.recipientSessionId === 'child-codex-1'
+        )
+      ).toBe(true)
+      expect(
+        childPuts.some(
+          (edit) => edit.value.type === 'dynamic-tool' && edit.value.toolCallId === 'child-codex-1:child-cmd-1'
+        )
+      ).toBe(true)
+    })
+
+    await closeAndDrain()
+  })
+
   it('reports missing persisted Codex history without switching to a fresh thread', async () => {
     const { connection } = create('codex', 'no-rollout')
     await expect(connection.start(cwd, 'lost')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
