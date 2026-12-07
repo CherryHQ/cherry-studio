@@ -17286,6 +17286,25 @@
       "providerId": "gateway"
     },
     {
+      "apiModelId": "stepfun/step-5",
+      "modelId": "step-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.7
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
       "apiModelId": "arcee-ai/trinity-large-thinking",
       "modelId": "trinity-large",
       "pricing": {
@@ -25061,6 +25080,26 @@
           }
         }
       }
+    },
+    {
+      "apiModelId": "step-5",
+      "endpointTypes": ["openai-chat-completions"],
+      "modelId": "step-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.7
+        }
+      },
+      "providerId": "opencode"
     },
     {
       "apiModelId": "aion-labs/aion-2.0",
@@ -37911,6 +37950,40 @@
       }
     },
     {
+      "apiModelId": "stepfun/step-5",
+      "modelId": "step-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.7
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "max",
+                "kind": "effort",
+                "values": ["max", "xhigh", "high", "medium", "low"]
+              }
+            ],
+            "defaultEffort": "max",
+            "supportedEfforts": ["max", "xhigh", "high", "medium", "low"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "arcee-ai/trinity-large-thinking",
       "modelId": "trinity-large",
       "pricing": {
@@ -44485,6 +44558,11 @@
       "providerId": "sophnet"
     },
     {
+      "apiModelId": "step-5",
+      "modelId": "step-5",
+      "providerId": "stepfun"
+    },
+    {
       "apiModelId": "deepseek-ai/DeepSeek-V4-Pro",
       "modelId": "deepseek-v4-pro",
       "providerId": "together",
@@ -46831,5 +46909,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "2259a4ecbb068ce3"
+  "version": "07922287a6b0008c"
 }

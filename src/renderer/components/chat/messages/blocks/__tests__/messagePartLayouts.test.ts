@@ -36,6 +36,8 @@ function generateImagePart(toolName: string, overrides: Record<string, unknown> 
   }
 }
 
+const generatedImagePart = generateImagePart('generate_image', { output: [{ id: 'file-1', name: 'sunset.png' }] })
+
 function entriesWithSpecialParts(): PartEntry[] {
   return entries([
     { type: 'text', text: 'First update' },
@@ -48,7 +50,7 @@ function entriesWithSpecialParts(): PartEntry[] {
     { type: 'reasoning', text: 'Checking', state: 'done' },
     { type: 'dynamic-tool', toolCallId: 'edit', toolName: 'Edit', state: 'output-available' },
     { type: 'dynamic-tool', toolCallId: 'ask', toolName: 'AskUserQuestion', state: 'output-available' },
-    generateImagePart('generate_image', { output: [{ id: 'file-1', name: 'sunset.png' }] }),
+    generatedImagePart,
     {
       type: 'dynamic-tool',
       toolCallId: 'channel-auth',
@@ -79,6 +81,75 @@ function entriesWithSpecialParts(): PartEntry[] {
 function nonTextIndexes(items: readonly PartEntry[]): number[] {
   return items.filter((entry) => entry.part.type !== 'text').map((entry) => entry.index)
 }
+
+describe('inline result introductions', () => {
+  const options = { keepIntermediateAssistantText: false }
+
+  it('keeps consecutive introductions with the image result between two process groups', () => {
+    const parts = entries([
+      { type: 'reasoning', text: 'Preparing', state: 'done' },
+      { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+      { type: 'text', text: 'I made an image.' },
+      { type: 'step-start' },
+      { type: 'reasoning', text: ' ', state: 'done' },
+      { type: 'text', text: 'Here is the preview:' },
+      { type: 'text', text: '...' },
+      generatedImagePart,
+      { type: 'reasoning', text: 'Checking the result', state: 'done' },
+      { type: 'text', text: 'Done.' }
+    ])
+    parts[2].partId = 'image-intro'
+    const expected: MessagePartLayoutItem[] = [
+      { kind: 'process', key: 0, entries: [parts[0], parts[1]] },
+      { kind: 'part', key: 'image-intro', entry: parts[2] },
+      { kind: 'part', key: 5, entry: parts[5] },
+      { kind: 'part', key: 7, entry: parts[7] },
+      { kind: 'process', key: 8, entries: [parts[8]] },
+      { kind: 'part', key: 9, entry: parts[9] }
+    ]
+
+    expect(projectLiveMessageParts(parts, options)).toEqual(expected)
+    expect(projectCompletedMessageParts(parts, options)).toEqual({ items: expected, reportEntries: [] })
+  })
+
+  it.each([
+    ['reasoning', { type: 'reasoning', text: 'Making another decision', state: 'done' }],
+    [
+      'report_artifacts',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'report',
+        toolName: 'mcp__cherry__report_artifacts',
+        state: 'output-available'
+      }
+    ]
+  ])('keeps prose in process history when %s intervenes before the image', (name, boundary) => {
+    const parts = entries([
+      { type: 'text', text: 'Earlier narration' },
+      boundary,
+      generatedImagePart,
+      { type: 'reasoning', text: 'Checking the result', state: 'done' },
+      { type: 'text', text: 'Done.' }
+    ])
+    const tail: MessagePartLayoutItem[] = [
+      { kind: 'part', key: 2, entry: parts[2] },
+      { kind: 'process', key: 3, entries: [parts[3]] },
+      { kind: 'part', key: 4, entry: parts[4] }
+    ]
+    const hasReport = name === 'report_artifacts'
+    const process = { kind: 'process', key: 0, entries: hasReport ? [parts[0]] : [parts[0], parts[1]] }
+
+    expect(projectLiveMessageParts(parts, options)).toEqual([
+      process,
+      ...(hasReport ? [{ kind: 'part', key: 1, entry: parts[1] }] : []),
+      ...tail
+    ])
+    expect(projectCompletedMessageParts(parts, options)).toEqual({
+      items: [process, ...tail],
+      reportEntries: hasReport ? [parts[1]] : []
+    })
+  })
+})
 
 describe('projectLiveMessageParts', () => {
   it('keeps special parts on their existing side of live process boundaries when enabled', () => {
@@ -616,4 +687,76 @@ it('preserves imported reasoning and tool chronology outside the answer lane', (
   const layout = projectCompletedMessageParts(parts, { keepIntermediateAssistantText: true })
   expect(indexes(historyEntries(layout.items))).toEqual([0, 1, 2, 3])
   expect(indexes(inlineEntries(layout.items))).toEqual([4, 5])
+})
+
+it('groups markdown-only agent plans in process history and hides removed plans', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      { type: 'data-agent-plan', data: { markdown: { content: '- Step 1', path: '/tmp/plan.md' } } },
+      { type: 'data-agent-plan', data: { removed: true } },
+      { type: 'text', text: 'Final answer' }
+    ])
+  )
+  expect(indexes(historyEntries(layout.items))).toEqual([0])
+  expect(indexes(inlineEntries(layout.items))).toEqual([2])
+
+  const removedOnly = projectLiveMessageParts(entries([{ type: 'data-agent-plan', data: { removed: true } }]))
+  expect(removedOnly).toEqual([])
+})
+
+it('renders non-empty session messages inline and hides empty ones', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      {
+        type: 'data-acp-session-message',
+        data: {
+          messageId: 'm1',
+          senderSessionId: 'root',
+          recipientSessionId: 'child',
+          content: [{ type: 'text', text: 'Go' }]
+        }
+      },
+      {
+        type: 'data-acp-session-message',
+        data: { messageId: 'm2', senderSessionId: 'child', recipientSessionId: 'root', content: [] }
+      },
+      { type: 'text', text: 'Done' }
+    ])
+  )
+  expect(indexes(historyEntries(layout.items))).toEqual([])
+  expect(indexes(inlineEntries(layout.items))).toEqual([0, 2])
+
+  const emptyOnly = projectLiveMessageParts(
+    entries([{ type: 'data-acp-session-message', data: { messageId: 'm2', content: [] } }])
+  )
+  expect(emptyOnly).toEqual([])
+})
+
+it('keeps persisted ACP AskUserQuestion parts inline instead of folding into process history', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      { type: 'reasoning', text: 'Thinking', state: 'done' },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'acp-ask-inline',
+        toolName: 'ACP: AskUserQuestion',
+        state: 'output-available',
+        input: {
+          localAcpTool: {
+            title: 'AskUserQuestion',
+            name: 'AskUserQuestion',
+            status: 'completed',
+            rawInput: {
+              questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+            }
+          }
+        },
+        output: { answers: { 'Deploy target?': 'Prod' } }
+      },
+      { type: 'text', text: 'Proceeding with Prod.' }
+    ])
+  )
+
+  expect(indexes(historyEntries(layout.items))).toEqual([0])
+  expect(indexes(inlineEntries(layout.items))).toEqual([1, 2])
 })

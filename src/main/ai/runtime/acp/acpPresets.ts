@@ -74,7 +74,7 @@ import { piAcpAdapter, piModelProfile, preparePiAcpLaunch } from '@cherrystudio/
 import { poolsidePreset } from '@cherrystudio/agent-runtime-poolside-acp'
 import { readQoderSkills, readQoderSubscriptionUsage } from '@cherrystudio/agent-runtime-qoder-acp'
 import { qoderCli, qoderGlobalCli } from '@cherrystudio/agent-runtime-qoder-acp/cli'
-import { qwenPreset } from '@cherrystudio/agent-runtime-qwen-acp'
+import { createQwenAcpAdapter, qwenPreset } from '@cherrystudio/agent-runtime-qwen-acp'
 import { snowPreset } from '@cherrystudio/agent-runtime-snow-acp'
 import { readVibeAccount, vibeAcpAdapter, vibeModelProfile } from '@cherrystudio/agent-runtime-vibe-acp'
 import { zcodePreset } from '@cherrystudio/agent-runtime-zcode-acp'
@@ -83,12 +83,14 @@ import { runUsageCommand, type LaunchSpec, type SpawnStdio } from '@cherrystudio
 import type { CliModelBinding } from '@main/ai/runtime/cli/cliModelProfile'
 import { requireLaunchRuntime, type PrepareCliCommand } from '@main/ai/runtime/cli/cliProgram'
 import type { DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { t } from '@main/i18n'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import {
   getLocalAgentLaunchMode,
   getLocalPermissionChoice,
   type LocalAgentConfiguration,
-  type LocalAgentSelection
+  type LocalAgentSelection,
+  usesPresetAcpLaunch
 } from '@shared/ai/localAgent'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
@@ -106,6 +108,7 @@ export type RequestDecision = <T>(
 ) => Promise<T>
 
 export interface AcpChatGateway {
+  contextWindow?: number
   dispose(): Promise<void>
   modelSwitch?: {
     contextWindow?: number
@@ -145,6 +148,9 @@ type DesktopAcpPreset = {
   prepareCommand?: PrepareCliCommand
   prepareLoginCommand?: (command: AcpLaunch & { executable: string }) => AcpLaunch & { executable: string }
   applyGatewayModel?(launch: AcpLaunch, gateway: AcpGatewayModel): void | Promise<{ dispose(): Promise<void> }>
+  supportsManagedGateway?(
+    config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args' | 'env'>
+  ): boolean
   sessionMcp?: 'unsupported'
   acquireGateway?(
     overrides: Record<string, string>,
@@ -155,12 +161,17 @@ type DesktopAcpPreset = {
     config: LocalAgentConfiguration,
     launch: AcpLaunch,
     sessionId: string,
-    permissionMode?: AgentPermissionMode
+    permissionMode?: AgentPermissionMode,
+    sessionModelOverride?: boolean
   ): Promise<{
     gateway?: AcpChatGateway
     mode: LocalAgentSelection & { application: 'reconnect' }
   }>
-  chatConfigSignature?(config: LocalAgentConfiguration, liveGatewayModel?: boolean): string | undefined
+  chatConfigSignature?(
+    config: LocalAgentConfiguration,
+    liveGatewayModel?: boolean,
+    sessionModelOverride?: boolean
+  ): string | undefined
 } & CliModelBinding
 
 const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAcpPreset>([
@@ -315,19 +326,37 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     dshPreset.id,
     {
       ...dshPreset,
+      supportsManagedGateway: (config) => !config.env.DSH_HOME && usesPresetAcpLaunch(config),
       defaultEnv: () => dshEnvironment(application.getPath('external.deepseek_harness.config')),
-      prepareChat: (config, launch, sessionId, permissionMode) => {
+      prepareChat: (config, launch, sessionId, permissionMode, sessionModelOverride) => {
         const catalog = getLocalAgentLaunchMode(config)
         const choice = permissionMode && getLocalPermissionChoice(catalog, permissionMode)
+        const overrideSelection =
+          config.sourceModelViaGateway && config.sourceModelId
+            ? ({ kind: 'cherry', modelId: config.sourceModelId } as const)
+            : sessionModelOverride && config.nativeModel
+              ? ({ kind: 'native', modelId: config.nativeModel } as const)
+              : undefined
+        if (overrideSelection?.kind === 'cherry' && config.env.DSH_HOME) {
+          throw new Error(t('deepseek_harness.gateway_requires_default_profile'))
+        }
         return prepareDshChat(
           config.env,
           launch,
           catalog && choice ? { configId: catalog.id, value: choice.value } : undefined,
           (defaultProfile) =>
-            application.get('DeepSeekHarnessService').prepareAgent(defaultProfile ? sessionId : undefined)
+            application
+              .get('DeepSeekHarnessService')
+              .prepareAgent(defaultProfile ? sessionId : undefined, overrideSelection)
         )
       },
-      chatConfigSignature: (_config, liveGatewayModel) => {
+      chatConfigSignature: (config, liveGatewayModel, sessionModelOverride) => {
+        if (config.sourceModelViaGateway && config.sourceModelId) {
+          return JSON.stringify({ sessionGatewayModel: config.sourceModelId })
+        }
+        if (sessionModelOverride && config.nativeModel) {
+          return JSON.stringify({ sessionNativeModel: config.nativeModel })
+        }
         const state = application.getExisting?.('PreferenceService')?.get?.('feature.code_cli.configs')?.[
           CodeCli.DEEPSEEK_HARNESS
         ]
@@ -358,7 +387,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       }
     }
   ],
-  [qwenPreset.id, qwenPreset],
+  [qwenPreset.id, { ...qwenPreset, protocol: () => createQwenAcpAdapter() }],
   [hermesPreset.id, hermesPreset],
   [
     kiroCli.id,

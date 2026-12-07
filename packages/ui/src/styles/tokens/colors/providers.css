@@ -142,7 +142,7 @@
   --cs-accent-foreground: oklch(0.985 0 0);
 
   /* Foregrounds used on solid colored fills */
-  --cs-primary-foreground: oklch(0.985 0 0);
+  --cs-primary-foreground: oklch(0.205 0 0);
   --cs-destructive-foreground: var(--cs-white);
 
   /* Input border — see the light-mode note. The old fixed oklch(0.269) was

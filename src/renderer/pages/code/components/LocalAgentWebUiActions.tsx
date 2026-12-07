@@ -75,7 +75,10 @@ function ManagedWebUiActions({ config, agentId, disabled, id }: Props & { id: Lo
       onStart={() => void run(false)}
       onStop={() => void run(true)}
       onOpen={() => {
-        if (status?.url) open(status.url)
+        ipcApi
+          .request('ai.local_agents.web_open', { presetId: id })
+          .then(open)
+          .catch(() => toast.error(t('code.launch.error')))
       }}
     />
   )

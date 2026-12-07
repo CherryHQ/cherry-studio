@@ -180,8 +180,13 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
 
   const msg = (text ?? '').toLowerCase()
 
-  // The SDK includes the tool input after this prefix, where arbitrary text can resemble other errors.
-  if (status === undefined && /^invalid input for tool [^\r\n]+?: json parsing failed:/u.test(msg.trimStart())) {
+  // The SDK includes the tool input after this prefix, where arbitrary text can resemble other errors
+  // (e.g. a truncated AskUserQuestion payload containing "connection reset"). Match the diagnostic
+  // anywhere: diagnostics may wrap it with a localized stream banner ("响应传输中断… (Invalid input…)")
+  // or an AI SDK RetryError prefix ("Failed after N attempts. Last error: Invalid input…").
+  // Keeping this before transport branches distinguishes truncated tool output from a network
+  // interruption (#25401).
+  if (status === undefined && /invalid input for tool [^\r\n]+?: json parsing failed:/u.test(msg)) {
     return 'parse'
   }
 
@@ -287,6 +292,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     status === 413 ||
     /(?<!\bresponse\s+(?:body\s+)?)\bpayload (?:is )?too large/.test(msg) ||
     msg.includes('request entity too large') ||
+    /request decoded media exceeds vllm_max_media_request_decode_bytes[.=]/.test(msg) ||
     msg.includes('failed to buffer the request body: length limit exceeded')
   ) {
     return 'payload'
@@ -305,6 +311,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('"safety"') ||
     msg.includes('recitation') ||
     msg.includes('blocked by safety') ||
+    /\bcontent exists risk\b/.test(msg) ||
     /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(msg)
   ) {
     return 'content'

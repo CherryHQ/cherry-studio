@@ -613,6 +613,10 @@ export const aiRequestSchemas = {
     input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
     output: z.void()
   }),
+  'ai.local_agents.web_open': defineRoute({
+    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
+    output: z.string()
+  }),
   'ai.codebuddy_web.status': defineRoute({ input: z.void(), output: z.custom<CodeBuddyWebUiStatus>() }),
   'ai.codebuddy_web.start': defineRoute({
     input: localAgentRequestConfigSchema,
@@ -711,6 +715,10 @@ export const aiRequestSchemas = {
     input: z.strictObject({ requestId: z.uuid(), promptId: z.uuid(), decision: z.enum(['accept', 'decline']) }),
     output: z.void()
   }),
+  'ai.local_agents.logout': defineRoute({
+    input: localAgentRequestConfigSchema,
+    output: z.void()
+  }),
   'ai.local_agents.select_model': defineRoute({
     input: z.strictObject({
       agentId: z.string().min(1),
@@ -724,7 +732,11 @@ export const aiRequestSchemas = {
   'ai.local_agents.open_terminal': defineRoute({
     input: localAgentRequestConfigSchema.extend({
       login: z
-        .union([z.boolean(), z.strictObject({ provider: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) })])
+        .union([
+          z.boolean(),
+          z.strictObject({ provider: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) }),
+          z.strictObject({ acpMethodId: z.string().min(1) })
+        ])
         .optional(),
       directory: AbsoluteFilePathSchema.optional(),
       terminal: z.string().optional()

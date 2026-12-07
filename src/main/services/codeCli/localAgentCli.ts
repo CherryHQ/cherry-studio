@@ -74,6 +74,41 @@ export async function resolveLocalAgentCli(config: LocalAgentConfiguration, sign
 }
 
 export async function openLocalAgentTerminal(config: InputFor<'ai.local_agents.open_terminal'>) {
+  if (typeof config.login === 'object' && 'acpMethodId' in config.login) {
+    if (getLocalAgentProtocol(config.presetId) !== 'acp') {
+      throw new Error('This agent does not support ACP terminal login')
+    }
+    const [{ resolveAcpTerminalAuth }, { acpPreset }] = await Promise.all([
+      import('../../ai/runtime/acp/acpDriver'),
+      import('../../ai/runtime/acp/acpPresets')
+    ])
+    const { launch, method } = await resolveAcpTerminalAuth(config, config.login.acpMethodId)
+    if (method.env && Object.keys(method.env).some((key) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) {
+      throw new Error('Unsupported terminal environment variable')
+    }
+    const preset = config.presetId ? localCliPresetById.get(config.presetId) : undefined
+    const policy = config.presetId ? acpPreset(config.presetId) : undefined
+    const envKeys = new Set([
+      'PATH',
+      ...Object.keys(mergeEnvironment(preset?.env, config.env, policy?.defaultEnv?.())),
+      ...(policy?.hostBinary?.envKey ? [policy.hostBinary.envKey] : []),
+      ...(preset?.windowsShell?.variable ? [preset.windowsShell.variable] : [])
+    ])
+    const baseEnv = Object.fromEntries(
+      Object.entries(launch.env).filter(
+        ([key]) => envKeys.has(key) || key.toUpperCase() === 'PATH' || key.startsWith('MISE_')
+      )
+    )
+    const env = method.env ? mergeEnvironment(baseEnv, method.env) : baseEnv
+    return application.get('CodeCliService').openTerminal({
+      executable: launch.executable,
+      args: [...launch.args, ...(method.args ?? [])],
+      env,
+      usesCherryExecutionEnv: launch.source !== 'system',
+      directory: config.directory,
+      terminal: config.terminal
+    })
+  }
   const preset = config.presetId ? localCliPresetById.get(config.presetId) : undefined
   if (!preset || (!config.login && !preset.terminalArgs))
     throw new Error('This agent does not have a supported interactive CLI')

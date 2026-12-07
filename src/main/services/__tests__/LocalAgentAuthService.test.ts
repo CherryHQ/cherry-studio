@@ -9,6 +9,7 @@ import { application } from '@application'
 import type { RuntimeLoginHost } from '@cherrystudio/agent-runtime'
 import { cursorLoginMethod } from '@cherrystudio/agent-runtime-cursor/cli'
 import { agentService } from '@data/services/AgentService'
+import type * as AcpDriver from '@main/ai/runtime/acp/acpDriver'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 const mocks = vi.hoisted(() => ({
@@ -16,8 +17,14 @@ const mocks = vi.hoisted(() => ({
   authenticateCursor: vi.fn(),
   readCursorAccount: vi.fn(),
   readCursorQuota: vi.fn(),
+  logoutLocalAcp: vi.fn(),
   openExternal: vi.fn().mockResolvedValue(undefined),
   resolveLocalAgentCli: vi.fn()
+}))
+
+vi.mock('@main/ai/runtime/acp/acpDriver', async (importOriginal) => ({
+  ...(await importOriginal<typeof AcpDriver>()),
+  logoutLocalAcp: mocks.logoutLocalAcp
 }))
 
 vi.mock('@cherrystudio/agent-runtime-cursor', () => ({
@@ -57,6 +64,7 @@ describe('LocalAgentAuthService', () => {
     mocks.readCursorAccount.mockReset().mockResolvedValue({ status: 'unknown' })
     mocks.readCursorQuota.mockReset()
     mocks.openExternal.mockReset().mockResolvedValue(undefined)
+    mocks.logoutLocalAcp.mockReset().mockResolvedValue(undefined)
     mocks.resolveLocalAgentCli.mockReset()
     vi.mocked(application.getPath).mockImplementation(() => tmpDir)
   })
@@ -210,6 +218,29 @@ describe('LocalAgentAuthService', () => {
     await expect(service.readSubscriptionUsage(agent.id)).resolves.toEqual({ status: 'unavailable' })
   })
 
+  it('serves subscription quota again after a lifecycle restart', async () => {
+    const agent = agentService.createAgentWithId('restart-cursor', {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: {
+        presetId: 'cursor',
+        enabled: true,
+        args: [],
+        env: {},
+        account: { methodId: cursorLoginMethod.id, accountId: 'personal' }
+      }
+    })
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'personal' } })
+    mocks.readCursorQuota.mockResolvedValue({ status: 'available', readAt: 1, windows: [] })
+
+    await service._doInit()
+    await service._doStop()
+    await service._doInit()
+
+    await expect(service.readSubscriptionUsage(agent.id)).resolves.toMatchObject({ status: 'available' })
+  })
+
   it('executes CLI auth shims (.cmd on Windows, shell script on POSIX), routes prompts to the requesting window and supports cancellation', async () => {
     const helper = path.join(tmpDir, 'auth-helper.mjs')
     await fs.writeFile(
@@ -280,5 +311,44 @@ describe('LocalAgentAuthService', () => {
     await service.cancel('req-cancel', 'other-window')
     await service.cancel('req-cancel', 'origin')
     await rejection
+  })
+
+  it('logs out ACP agents, clears saved localAccount, rejects non-ACP presets, and redacts secrets on error', async () => {
+    const savedConfig: LocalAgentConfiguration = {
+      presetId: 'antigravity-acp',
+      enabled: true,
+      args: [],
+      env: { PAGER: 'cat' }
+    }
+    const agent = agentService.createAgentWithId('acp-logout-agent', {
+      name: 'Antigravity',
+      type: 'local',
+      model: null,
+      localRuntime: { ...savedConfig, account: { methodId: 'oauth-personal', accountId: 'user@example.test' } }
+    })
+    expect(agentService.getAgent(agent.id)?.localRuntime?.account).toEqual({
+      methodId: 'oauth-personal',
+      accountId: 'user@example.test'
+    })
+
+    await service.logout(savedConfig, agent.id)
+    expect(mocks.logoutLocalAcp).toHaveBeenCalledWith(
+      expect.objectContaining({ presetId: 'antigravity-acp', env: { PAGER: 'cat' } }),
+      expect.any(AbortSignal)
+    )
+    expect(agentService.getAgent(agent.id)?.localRuntime?.account).toBeUndefined()
+
+    const secretConfig: LocalAgentConfiguration = {
+      presetId: 'antigravity-acp',
+      enabled: true,
+      args: [],
+      env: { GEMINI_API_KEY: 'secret-acp-token' }
+    }
+    mocks.logoutLocalAcp.mockRejectedValueOnce(new Error('Failed with secret-acp-token'))
+    await expect(service.logout(secretConfig)).rejects.toThrow('Failed with <redacted>')
+
+    await expect(service.logout({ presetId: 'cursor', enabled: true, args: [], env: {} })).rejects.toThrow(
+      'Sign-out is not supported by this agent'
+    )
   })
 })

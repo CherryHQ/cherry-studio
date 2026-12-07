@@ -2,6 +2,7 @@ import type { RuntimeAccountAccess, RuntimeAccountResult } from '@cherrystudio/a
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { authenticateViaCli, readCliAccount, resolveCliAuthCommand } from '@main/services/codeCli'
+import { replacePromptVariables } from '@main/utils/prompt'
 import {
   getLocalAgentPreset,
   getLocalAgentProtocol,
@@ -67,7 +68,9 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
   async connect(input: AgentRuntimeConnectInput) {
     const session = agentSessionService.getById(input.sessionId)
     this.validateSession(session)
-    const launch = resolveLocalLaunch(input.sessionId, input.agentId, input.branchHead)
+    const launch = resolveLocalLaunch(input.sessionId, input.agentId, input.branchHead, {
+      headless: Boolean(input.headless)
+    })
     const context = launch?.target.kind === 'resume' ? launch.target.context : undefined
     if (
       !launch ||
@@ -83,6 +86,17 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     }
     await prepareAgentSessionWorkspaceDirectory(session)
     const { config, target } = launch
+    const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
+    const promptModelName =
+      config.sourceModelId ??
+      config.nativeModel ??
+      (!input.headless ? session.model : undefined) ??
+      agent?.modelName ??
+      undefined
+    const resolvedInstructions = agent?.instructions?.trim()
+      ? await replacePromptVariables(agent.instructions, promptModelName)
+      : undefined
+    const instructions = resolvedInstructions?.trim() ? resolvedInstructions : undefined
     const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
     const connect = (localTarget: LocalLaunchTarget) => {
       const saved = localTarget.kind === 'resume' ? localTarget.context : undefined
@@ -90,6 +104,7 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
         {
           ...input,
           localTarget,
+          ...(instructions ? { systemPrompt: instructions } : {}),
           resumeToken: saved?.status === 'active' ? (saved.nativeThreadId ?? undefined) : undefined,
           nativeSessionId: saved?.nativeThreadId ?? undefined
         },

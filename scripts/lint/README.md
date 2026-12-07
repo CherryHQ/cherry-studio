@@ -1,5 +1,10 @@
 # Lint rules
 
+`oxlint.config.mts` registers each local plugin directly. Keep a rule's
+implementation and its file scopes and options in its topic module. Configure
+overlapping import restrictions together in `import-boundaries.mjs` because
+later overrides replace the options of earlier matching rules.
+
 ## Native platform tests
 
 `native-platform/explicit-tags` requires `native/macos` and `native/windows`
@@ -92,7 +97,7 @@ Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/ui-composition.test.ts`.
 
-The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on floating menu surfaces (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`) and `Switch`, preventing consumers from overriding shared radius, shadow, border, background, padding, or switch dimensions via `className`. `no-raw-colors` and `no-unknown-classes` remain disabled while existing callers are audited incrementally. The ScrollArea padding and UI composition rules remain errors. Re-enabling shadcn warnings will block CI under `--deny-warnings`. Exact class exceptions retained in `.oxlintrc.json` cover existing global CSS and DOM hooks; they do not allow arbitrary Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks, not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
+The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on floating menu surfaces (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`) and `Switch`, preventing consumers from overriding shared radius, shadow, border, background, padding, or switch dimensions via `className`. `no-raw-colors` and `no-unknown-classes` remain disabled while existing callers are audited incrementally. The ScrollArea padding and UI composition rules remain errors. Re-enabling shadcn warnings will block CI under `--deny-warnings`. Exact class exceptions retained in `oxlint.config.mts` cover existing global CSS and DOM hooks; they do not allow arbitrary Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks, not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
 
 ## Import layout
 

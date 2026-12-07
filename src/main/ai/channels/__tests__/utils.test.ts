@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { splitMessage } from '../utils'
+import { splitMarkdownMessage, splitMessage } from '../utils'
 
 // Matches a lone surrogate: a high surrogate not followed by a low one, or a
 // low surrogate not preceded by a high one.
@@ -41,4 +41,18 @@ describe('splitMessage', () => {
     expect(chunks[0]).toBe('字'.repeat(9))
     expect(chunks.join('')).toContain('😀')
   })
+})
+
+it.each([2000, 4000])('keeps fenced Python indented across %i-character messages', (limit) => {
+  const lines = '    print("hello")\n'.repeat(320)
+  const block = '```python\ndef hello():\n\n' + lines + '```'
+  const chunks = splitMarkdownMessage(block, limit)
+  expect(chunks.length).toBeGreaterThan(1)
+  for (const chunk of chunks) {
+    expect(chunk.length).toBeLessThanOrEqual(limit)
+    expect(chunk).toMatch(/^```(?:python)?\n[\s\S]*\n```$/)
+  }
+  expect(chunks.map((chunk) => chunk.replace(/^```(?:python)?\n/, '').slice(0, -3)).join('')).toBe(
+    'def hello():\n\n' + lines
+  )
 })
