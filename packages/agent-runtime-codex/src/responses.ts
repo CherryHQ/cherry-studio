@@ -69,6 +69,20 @@ export const responses = {
     })
   }),
   'thread/start': thread,
+  'thread/read': z.looseObject({
+    thread: z.looseObject({
+      id: z.string(),
+      turns: z
+        .array(
+          z.looseObject({
+            id: z.string(),
+            status: z.string().optional(),
+            items: z.array(z.looseObject({ id: z.string(), type: z.string() })).default([])
+          })
+        )
+        .default([])
+    })
+  }),
   'thread/resume': thread,
   'thread/fork': thread,
   'thread/name/set': empty,

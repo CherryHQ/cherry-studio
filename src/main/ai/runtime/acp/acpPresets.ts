@@ -52,7 +52,7 @@ import { grokCli } from '@cherrystudio/agent-runtime-grok-acp/cli'
 import { hermesPreset } from '@cherrystudio/agent-runtime-hermes-acp'
 import { applyJunieGatewayModel } from '@cherrystudio/agent-runtime-junie-acp'
 import { junieCli } from '@cherrystudio/agent-runtime-junie-acp/cli'
-import { kimiAcpAdapter, kimiModelProfile, readKimiAccount } from '@cherrystudio/agent-runtime-kimi-acp'
+import { createKimiAcpAdapter, kimiModelProfile, readKimiAccount } from '@cherrystudio/agent-runtime-kimi-acp'
 import { kimiCli } from '@cherrystudio/agent-runtime-kimi-acp/cli'
 import { kiroAcpAdapter, readKiroSubscriptionUsage } from '@cherrystudio/agent-runtime-kiro-acp'
 import { kiroCli } from '@cherrystudio/agent-runtime-kiro-acp/cli'
@@ -76,7 +76,7 @@ import { piAcpAdapter, piModelProfile, preparePiAcpLaunch } from '@cherrystudio/
 import { poolsidePreset } from '@cherrystudio/agent-runtime-poolside-acp'
 import { readQoderSkills, readQoderSubscriptionUsage } from '@cherrystudio/agent-runtime-qoder-acp'
 import { qoderCli, qoderGlobalCli } from '@cherrystudio/agent-runtime-qoder-acp/cli'
-import { createQwenAcpAdapter, qwenPreset } from '@cherrystudio/agent-runtime-qwen-acp'
+import { createQwenAcpAdapter, qwenPreset, readQwenAccount } from '@cherrystudio/agent-runtime-qwen-acp'
 import { snowPreset } from '@cherrystudio/agent-runtime-snow-acp'
 import { readVibeAccount, vibeAcpAdapter, vibeModelProfile } from '@cherrystudio/agent-runtime-vibe-acp'
 import { zcodePreset } from '@cherrystudio/agent-runtime-zcode-acp'
@@ -99,7 +99,10 @@ import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { readAntigravityCheckpoint } from './antigravityCheckpoint'
+import { createAntigravityTranscriptWatcher } from './antigravitySubagent'
+import { createKimiSubagentWatcher, resolveKimiHome } from './kimiSubagent'
 import { readKiroQuotaIdentity } from './kiroQuotaIdentity'
+import { createQwenSubagentWatcher, resolveQwenProjectsDir } from './qwenSubagent'
 
 export type RequestDecision = <T>(
   target: { sessionId: string; toolCallId: string },
@@ -227,7 +230,12 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     kimiCli.id,
     {
-      protocol: kimiAcpAdapter,
+      protocol: (_decide, launch) =>
+        createKimiAcpAdapter({
+          watchSubagents: createKimiSubagentWatcher(() =>
+            resolveKimiHome(launch.env, application.getPath('external.kimi.home'))
+          )
+        }),
       profile: kimiModelProfile,
       account: { transport: 'acp', read: readKimiAccount },
       subscriptionUsage: { transport: 'acp', read: readNegotiatedAcpUsage }
@@ -314,13 +322,16 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
           launch.args.some((arg) => /^--?(?:gemini[-_]dir|app[-_]data[-_]dir|cli[-_]dir[-_]name)(?:=|$)/.test(arg))
         )
           return antigravityPreset.protocol
-        return createAntigravityAdapter((sessionId, after) => {
-          if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(sessionId)) return
-          return readAntigravityCheckpoint(
-            application.getPath('external.antigravity.conversations', `${sessionId}.db`),
-            sessionId,
-            after
-          )
+        return createAntigravityAdapter({
+          readCheckpoint: (sessionId, after) => {
+            if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(sessionId)) return
+            return readAntigravityCheckpoint(
+              application.getPath('external.antigravity.conversations', `${sessionId}.db`),
+              sessionId,
+              after
+            )
+          },
+          watchTranscript: createAntigravityTranscriptWatcher(() => application.getPath('external.antigravity.brain'))
         })
       },
       subscriptionUsage: 'unsupported'
@@ -391,7 +402,19 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       }
     }
   ],
-  [qwenPreset.id, { ...qwenPreset, protocol: () => createQwenAcpAdapter() }],
+  [
+    qwenPreset.id,
+    {
+      ...qwenPreset,
+      account: { transport: 'cli', read: readQwenAccount },
+      protocol: (_decide, launch) =>
+        createQwenAcpAdapter({
+          watchSubagents: createQwenSubagentWatcher(() =>
+            resolveQwenProjectsDir(launch.env, application.getPath('external.qwen.projects'))
+          )
+        })
+    }
+  ],
   [hermesPreset.id, hermesPreset],
   [
     kiroCli.id,
@@ -465,7 +488,8 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
             if (name === 'compact') return { argsAsMessage: true }
             if (name !== 'herdr' && input?.hint === 'arguments') return { submitAsMessage: true }
             return undefined
-          }
+          },
+          postSettleContinuation: true
         })
       }
     }
