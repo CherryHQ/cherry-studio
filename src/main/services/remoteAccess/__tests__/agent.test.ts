@@ -2494,6 +2494,26 @@ describe('remote agent access', () => {
     })
   })
 
+  it('serializes live externalTool inputs under the legacy localAcpTool wire key', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    emit(
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-ext',
+        toolName: 'run_command',
+        input: { externalTool: { name: 'run_command', title: 'Run pwd', rawInput: { command: 'pwd' } } }
+      },
+      'answer'
+    )
+    expect(journal.projection.parts['answer:tool:call-ext:in']).toMatchObject({
+      toolName: 'ACP: Run pwd',
+      content: {
+        text: JSON.stringify({ localAcpTool: { name: 'run_command', title: 'Run pwd', rawInput: { command: 'pwd' } } })
+      }
+    })
+  })
+
   it('flushes reasoning and tool input before changing parts or replacing input', async () => {
     const journal = hub.journal(sessionId)
     await journal.startRun('hi', 'agent-1', () => {})

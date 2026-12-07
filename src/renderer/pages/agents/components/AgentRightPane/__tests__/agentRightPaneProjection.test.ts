@@ -517,6 +517,87 @@ describe('agent right pane projections', () => {
     ])
   })
 
+  it('preserves a repeated parent follow-up turn with the same text as the initial prompt after a child reply', () => {
+    const selected = toolPart(
+      'ext-delegate',
+      'Task',
+      undefined,
+      'output-available',
+      {
+        prompt: 'Canonical inspect',
+        externalTool: {
+          title: 'Delegate research',
+          kind: 'other',
+          resultField: 'content',
+          content: [{ type: 'session', sessionId: 'child-1' }]
+        }
+      },
+      [{ type: 'session', sessionId: 'child-1' }]
+    )
+    const handoff1 = {
+      type: 'data-agent-session-message',
+      id: 'sm-1',
+      data: {
+        messageId: 'm-1',
+        senderSessionId: 'root',
+        recipientSessionId: 'child-1',
+        content: [{ type: 'text', text: 'Canonical inspect' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childToParent1 = {
+      type: 'data-agent-session-message',
+      id: 'sm-2',
+      data: {
+        messageId: 'm-2',
+        senderSessionId: 'child-1',
+        recipientSessionId: 'root',
+        content: [{ type: 'text', text: 'First child reply' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const handoff2 = {
+      type: 'data-agent-session-message',
+      id: 'sm-3',
+      data: {
+        messageId: 'm-3',
+        senderSessionId: 'root',
+        recipientSessionId: 'child-1',
+        content: [{ type: 'text', text: 'Canonical inspect' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childToParent2 = {
+      type: 'data-agent-session-message',
+      id: 'sm-4',
+      data: {
+        messageId: 'm-4',
+        senderSessionId: 'child-1',
+        recipientSessionId: 'root',
+        content: [{ type: 'text', text: 'Second child reply' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+
+    const parts = [selected, handoff1, childToParent1, handoff2, childToParent2]
+    const projection = buildAgentToolFlowProjection([message('m1', parts)], { m1: parts }, 'ext-delegate')
+    expect(projection.messages.map((m) => ({ id: m.id, role: m.role }))).toEqual([
+      { id: 'ext-delegate:agent-flow-prompt', role: 'user' },
+      { id: 'ext-delegate:agent-flow-assistant', role: 'assistant' },
+      { id: 'ext-delegate:agent-flow-user:0', role: 'user' },
+      { id: 'ext-delegate:agent-flow-assistant:1', role: 'assistant' }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-user:0']).toEqual([
+      { type: 'text', text: 'Canonical inspect' }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-assistant']).toEqual([
+      { type: 'text', text: 'First child reply' }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-assistant:1']).toEqual([
+      { type: 'text', text: 'Second child reply' }
+    ])
+  })
+
   it.each([true, false])('renders Pi child content once without its background=%s control receipt', (background) => {
     const selected = toolPart(
       'root',

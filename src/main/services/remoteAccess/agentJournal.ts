@@ -37,6 +37,7 @@ import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/mess
 
 import {
   contentOf,
+  formatRemoteExternalToolInput,
   formatRemoteExternalToolName,
   projectMessagePart,
   type ProjectedPart,
@@ -581,7 +582,7 @@ export class SessionJournal {
           formatRemoteExternalToolName(chunk.toolName, chunk.input),
           chunk.toolCallId,
           'tool-input',
-          JSON.stringify(chunk.input ?? null),
+          JSON.stringify(formatRemoteExternalToolInput(chunk.input)),
           'completed'
         )
         if (chunk.type === 'tool-input-error')

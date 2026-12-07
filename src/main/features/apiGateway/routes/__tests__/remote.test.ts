@@ -567,6 +567,19 @@ describe('remote ws route', () => {
         { kind: 'tool-input', toolName: 'ACP: Run ' + 'x'.repeat(246) },
         { kind: 'tool-output', toolName: 'ACP: Run ' + 'x'.repeat(246) }
       ])
+      const input = parts[0]
+      if (input.kind !== 'tool-input' || !('ref' in input.content)) throw new Error('Expected tool input content')
+      const content = await call('agent.content.read', {
+        sessionId,
+        contentId: input.content.ref.contentId,
+        revision: input.content.ref.revision,
+        offset: '0',
+        maxBytes: 24_576
+      })
+      expect(content.eof).toBe(true)
+      expect(JSON.parse(Buffer.from(content.dataBase64, 'base64').toString())).toEqual({
+        localAcpTool: { name: 'run_command', title, rawInput: { command: 'pwd' } }
+      })
       await survive()
     })
 

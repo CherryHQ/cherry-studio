@@ -594,6 +594,7 @@ export function buildAgentToolFlowProjection(
     let assistantTurnIndex = 0
     let userTurnIndex = 0
     let hasProjectedSessionMessage = false
+    let canDedupeInitialPrompt = Boolean(promptMessage)
     const flushAssistantParts = (isFinal = false) => {
       if (!pendingAssistantParts.length && !(isFinal && isFlowActive)) return
       const id =
@@ -647,13 +648,19 @@ export function buildAgentToolFlowProjection(
             if (!projected.length) continue
             hasProjectedSessionMessage = true
             const initialPrompt =
-              flowMessages.length === 1 && flowMessages[0].role === 'user' ? flowMessages[0] : undefined
+              canDedupeInitialPrompt &&
+              pendingAssistantParts.length === 0 &&
+              flowMessages.length === 1 &&
+              flowMessages[0].role === 'user'
+                ? flowMessages[0]
+                : undefined
             const initialPromptText =
               initialPrompt?.parts.length === 1 && initialPrompt.parts[0].type === 'text'
                 ? initialPrompt.parts[0].text.trim()
                 : undefined
             const projectedText =
               projected.length === 1 && projected[0].type === 'text' ? projected[0].text.trim() : undefined
+            canDedupeInitialPrompt = false
             if (initialPromptText && projectedText === initialPromptText) continue
 
             flushAssistantParts(false)

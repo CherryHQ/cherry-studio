@@ -152,6 +152,15 @@ export function formatRemoteExternalToolName(toolName: string, input: unknown): 
   return title ? `ACP: ${title}` : toolName
 }
 
+/** Mobile clients expect external tool payloads under the legacy `localAcpTool` key. */
+export function formatRemoteExternalToolInput(input: unknown): unknown {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return input ?? null
+  const record = input as Record<string, unknown>
+  if (!('externalTool' in record) || 'localAcpTool' in record) return input
+  const { externalTool, ...rest } = record
+  return { ...rest, localAcpTool: externalTool }
+}
+
 function dataPart(partId: string, revision: string, name: string, value: unknown): ProjectedPart {
   const text = JSON.stringify(value)
   return { part: { partId, revision, kind: 'data', name, content: contentOf(partId, revision, text) }, text }
@@ -195,7 +204,7 @@ export function projectMessagePart(
   } else if (isToolUIPart(part)) {
     // Older clients display toolName as the card heading.
     const toolName = wireToolName(formatRemoteExternalToolName(getToolName(part), part.input))
-    const input = JSON.stringify(part.input ?? null)
+    const input = JSON.stringify(formatRemoteExternalToolInput(part.input))
     projected.push({
       part: {
         partId: `${partId}:in`,
