@@ -4,12 +4,23 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { acpPermissionChoice } from '@cherrystudio/agent-runtime-acp/v1'
+import { kimiCli } from '@cherrystudio/agent-runtime-kimi-acp/cli'
+import { openCodeCli } from '@cherrystudio/agent-runtime-opencode-acp/cli'
+import { qwenCli } from '@cherrystudio/agent-runtime-qwen-acp/cli'
+import { requiresPermissionConfirmation } from '@cherrystudio/agent-runtime/cli'
+import { getLocalAgentPreset } from '@shared/ai/localAgent'
+
 import {
+  ACP_LAUNCH_BYPASS_VALUE,
   classifyAcpToolKind,
   createAcpSessionPermissionGrants,
   evaluateAcpClientTerminal,
   evaluateAcpClientWrite,
   evaluateAcpPermissionRequest,
+  getAcpHostPermissionModeSelection,
+  getAcpLaunchBypassArgs,
+  getAcpLaunchPermission,
   isPathWithinWorkspace,
   recordAcpAlwaysAllowGrant,
   selectAutoAllowPermissionOption
@@ -289,5 +300,85 @@ describe('acpPermissionPolicy', () => {
         grants: autoGrants
       })
     ).toBe('ask')
+  })
+
+  it.each([kimiCli, qwenCli])(
+    'replaces saved Cherry-only approval with the advertised $name permission catalog',
+    ({ permissionMode }) => {
+      const options = Object.keys(permissionMode.values).map((value) =>
+        acpPermissionChoice({ value, name: value }, 'mode', permissionMode)
+      )
+      expect(
+        getAcpHostPermissionModeSelection({ id: 'mode', currentValue: 'default', options }, 'bypassPermissions')
+      ).toBeUndefined()
+      expect(requiresPermissionConfirmation(options.find(({ value }) => value === 'yolo'))).toBe(true)
+    }
+  )
+
+  it('adds bypass only for documented ACP launch commands and leaves explicit arguments alone', () => {
+    expect(getAcpLaunchBypassArgs({ presetId: 'antigravity-acp', args: [] })).toEqual([
+      'acp',
+      '--dangerously-skip-permissions'
+    ])
+    expect(getAcpLaunchBypassArgs({ presetId: 'grok-build', args: ['agent', 'stdio'] })).toEqual([
+      'agent',
+      '--always-approve',
+      'stdio'
+    ])
+    expect(getAcpLaunchBypassArgs({ presetId: 'antigravity-acp', args: ['acp', '--sandbox'] })).toBeUndefined()
+    expect(getAcpLaunchBypassArgs({ presetId: 'cline', args: [] })).toEqual(['--acp', '--auto-approve', 'true'])
+    expect(getAcpLaunchBypassArgs({ presetId: 'omp', args: ['acp'] })).toEqual(['acp', '--yolo'])
+    expect(getAcpLaunchBypassArgs({ presetId: 'kimi', args: [] })).toBeUndefined()
+  })
+
+  it('uses live native bypass where available and replaces a host-only bypass with startup bypass', () => {
+    const mode = {
+      id: 'mode',
+      currentValue: 'default',
+      options: [
+        { value: 'default', name: 'Default', permissionMode: 'default' as const },
+        { value: 'yolo', name: 'YOLO', permissionMode: 'bypassPermissions' as const }
+      ]
+    }
+    expect(getAcpLaunchPermission(mode, false)).toBeUndefined()
+    const host = getAcpHostPermissionModeSelection()
+    expect(host).toMatchObject({ hostManaged: true })
+    expect(getAcpLaunchPermission(host, true)).toMatchObject({ currentValue: ACP_LAUNCH_BYPASS_VALUE })
+    const launch = getAcpLaunchPermission(host, false)
+    expect(launch?.options.map(({ value }) => value)).toEqual(['default', 'acceptEdits', ACP_LAUNCH_BYPASS_VALUE])
+    expect(launch?.options.find(({ value }) => value === ACP_LAUNCH_BYPASS_VALUE)).toMatchObject({
+      usesCanonicalLabel: true,
+      requiresReconnect: true
+    })
+  })
+
+  it('shows OpenCode native Plan in the shared chooser and preserves the host choice when back in Build', () => {
+    const options = ['build', 'plan'].map((value) =>
+      acpPermissionChoice({ value, name: value }, 'mode', openCodeCli.permissionMode)
+    )
+    const mode = { id: 'mode', application: 'session' as const, options }
+    const duringPlan = getAcpHostPermissionModeSelection({ ...mode, currentValue: 'plan' }, 'acceptEdits')
+    const duringBuild = getAcpHostPermissionModeSelection({ ...mode, currentValue: 'build' }, 'acceptEdits')
+    expect(duringPlan?.currentValue).toBe('plan')
+    expect(duringBuild?.currentValue).toBe('acceptEdits')
+  })
+
+  it('maps AtomCode ACP modes to host permissions and gates bypass confirmation', () => {
+    const preset = getLocalAgentPreset('atomcode')
+    expect(preset?.protocol).toBe('acp')
+    if (!preset || preset.protocol !== 'acp') throw new Error('Expected AtomCode ACP preset')
+    const options = ['build', 'accept_edits', 'bypass', 'plan'].map((value) =>
+      acpPermissionChoice({ value, name: value }, 'mode', preset.permissionMode)
+    )
+    expect(options.map((option) => option.permissionMode)).toEqual([
+      'default',
+      'acceptEdits',
+      'bypassPermissions',
+      'plan'
+    ])
+    expect(options.map((option) => requiresPermissionConfirmation(option))).toEqual([false, false, true, false])
+    expect(
+      getAcpHostPermissionModeSelection({ id: 'mode', currentValue: 'build', options }, 'bypassPermissions')
+    ).toBeUndefined()
   })
 })

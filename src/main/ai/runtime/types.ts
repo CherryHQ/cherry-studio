@@ -334,6 +334,7 @@ export interface AgentRuntimeConnection {
   selectModel?(modelId: string): Promise<LocalAgentSessionInfo>
   setConfigOption?(configId: string, value: string | boolean): Promise<LocalAgentSessionInfo>
   setMode?(configId: string, value: string): Promise<LocalAgentSessionInfo>
+  applyPermissionMode?(mode: AgentPermissionMode): Promise<AgentRuntimeReconcileResult>
   setThoughtLevel?(configId: string, value: string): Promise<LocalAgentSessionInfo>
   /** The configured Runtime owner remains resident until explicit retirement. */
   readonly retainWhileIdle?: boolean

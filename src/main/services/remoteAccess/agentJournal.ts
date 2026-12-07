@@ -38,6 +38,8 @@ import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import {
   contentOf,
+  formatRemoteExternalToolInput,
+  formatRemoteExternalToolName,
   projectMessagePart,
   type ProjectedPart,
   getSession,
@@ -719,10 +721,10 @@ export class SessionJournal {
         this.replaceTool(
           messageId,
           `${messageId}:tool:${chunk.toolCallId}:in`,
-          chunk.toolName,
+          formatRemoteExternalToolName(chunk.toolName, chunk.input),
           chunk.toolCallId,
           'tool-input',
-          JSON.stringify(chunk.input ?? null),
+          JSON.stringify(formatRemoteExternalToolInput(chunk.input)),
           'completed'
         )
         if (chunk.type === 'tool-input-available') {
@@ -735,7 +737,7 @@ export class SessionJournal {
           this.replaceTool(
             messageId,
             `${messageId}:tool:${chunk.toolCallId}:out`,
-            chunk.toolName,
+            formatRemoteExternalToolName(chunk.toolName, chunk.input),
             chunk.toolCallId,
             'tool-output',
             JSON.stringify(chunk.errorText),
@@ -758,7 +760,7 @@ export class SessionJournal {
         this.replaceTool(
           messageId,
           `${messageId}:tool:${chunk.toolCallId}:out`,
-          input?.toolName ?? 'tool',
+          input ? formatRemoteExternalToolName(input.toolName, input.input) : 'tool',
           chunk.toolCallId,
           'tool-output',
           text,

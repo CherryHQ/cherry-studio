@@ -16,9 +16,6 @@ import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import type * as ShellEnv from '@main/utils/shellEnv'
 import {
-  ACP_HOST_PERMISSION_MODE_ID,
-  ACP_LAUNCH_BYPASS_VALUE,
-  ACP_NATIVE_PLAN_VALUE,
   type LocalAgentConfiguration,
   LocalAgentModelCatalogSchema,
   LocalPermissionOptionsSchema
@@ -32,10 +29,16 @@ import {
   connect as connectAcp,
   listModels as listAcpModels,
   logoutLocalAcp,
-  resolveAcpTerminalAuth
+  resolveAcpTerminalAuth,
+  resolveTerminalAuth
 } from '../acp/acpDriver'
 import { AcpManagement } from '../acp/AcpManagement'
-import { isInjectedAcpAutomationTool } from '../acp/acpPermissionPolicy'
+import {
+  ACP_HOST_PERMISSION_MODE_ID,
+  ACP_LAUNCH_BYPASS_VALUE,
+  ACP_NATIVE_PLAN_VALUE,
+  isInjectedAcpAutomationTool
+} from '../acp/acpPermissionPolicy'
 import { CodexSessionHost } from '../codex/CodexSessionHost'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
@@ -289,6 +292,9 @@ describe('local protocol processes', () => {
       args: ['auth', '--sso'],
       env: { ACP_ENV: 'prod' }
     })
+    const terminalCommand = await resolveTerminalAuth(richConfig, 'oauth-personal')
+    expect(terminalCommand.args.slice(-2)).toEqual(['auth', '--sso'])
+    expect(terminalCommand.env).toMatchObject({ ACP_ENV: 'prod' })
     expect((await readWire())[0]?.params?.clientCapabilities?.auth?.terminal).toBe(true)
 
     await expect(
@@ -679,9 +685,9 @@ describe('local protocol processes', () => {
     const tools = chunks.filter((chunk) => chunk.type === 'dynamic-tool' && chunk.state === 'input-available')
     expect(tools).toContainEqual(
       expect.objectContaining({
-        toolName: 'ACP: edit_file',
+        toolName: 'edit_file',
         input: expect.objectContaining({
-          localAcpTool: expect.objectContaining({ name: 'edit_file', status: 'in_progress' })
+          externalTool: expect.objectContaining({ name: 'edit_file', status: 'in_progress' })
         })
       })
     )
@@ -689,9 +695,9 @@ describe('local protocol processes', () => {
       chunks.findLast((chunk) => chunk.type === 'dynamic-tool' && chunk.state === 'output-available')
     ).toMatchObject({
       toolCallId: 'edit',
-      toolName: 'ACP: apply_edit',
+      toolName: 'apply_edit',
       input: {
-        localAcpTool: {
+        externalTool: {
           title: 'Edit example',
           name: 'apply_edit',
           kind: 'edit',
@@ -718,7 +724,9 @@ describe('local protocol processes', () => {
     await connection.send(input)
     await closeAndDrain()
     const chunks = observedParts(events)
-    const content = chunks.flatMap((chunk) => (chunk.type === 'data-acp-content' && 'data' in chunk ? [chunk] : []))
+    const content = chunks.flatMap((chunk) =>
+      chunk.type === 'data-external-content' && 'data' in chunk ? [chunk] : []
+    )
     expect(content.map((chunk) => chunk.data)).toEqual([
       { content: { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' }, reasoning: false },
       { content: { type: 'audio', mimeType: 'audio/wav', data: 'YXVkaW8=' }, reasoning: false },
@@ -752,7 +760,7 @@ describe('local protocol processes', () => {
     ).toMatchObject({
       toolCallId: 'output',
       input: {
-        localAcpTool: {
+        externalTool: {
           status: 'failed',
           content: expect.arrayContaining([
             { type: 'content', content: { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' } }
@@ -1600,8 +1608,8 @@ describe('local protocol processes', () => {
       const sending = connection.send(input)
       const first = await waitForApproval(events)
       expect(first.request).toMatchObject({
-        toolName: 'ACP: Tool',
-        input: { localAcpTool: { title: 'Write file' } }
+        toolName: 'Tool',
+        input: { externalTool: { title: 'Write file' } }
       })
       toolApprovalRegistry.dispatch(first.request.approvalId, { approved: true })
       if (scenario !== 'approved-write') {
@@ -1641,7 +1649,7 @@ describe('local protocol processes', () => {
     const inputs = observedParts(events).flatMap((chunk) =>
       chunk.type === 'dynamic-tool' && chunk.state === 'input-available' ? [chunk.input] : []
     )
-    expect(inputs.at(-1)).toMatchObject({ localAcpTool: { status: 'in_progress', turnEnded: true } })
+    expect(inputs.at(-1)).toMatchObject({ externalTool: { status: 'in_progress', turnEnded: true } })
     expect(
       observedParts(events).some((chunk) => chunk.type === 'dynamic-tool' && chunk.state === 'output-available')
     ).toBe(false)
@@ -1713,7 +1721,7 @@ describe('local protocol processes', () => {
         return
       }
       const approval = await waitForApproval(events)
-      expect(approval.request.toolName).toBe('ACP: Open URL')
+      expect(approval.request.toolName).toBe('Open URL')
       if (mode === 'accept' || mode === 'decline') {
         toolApprovalRegistry.dispatch(approval.request.approvalId, {
           approved: mode === 'accept',
@@ -1981,14 +1989,14 @@ describe('local protocol processes', () => {
         : []
     )
     expect(terminalInputs.at(-1)).toMatchObject({
-      localAcpTool: {
+      externalTool: {
         status: 'completed',
         terminalDetails: expect.any(Object)
       }
     })
     expect(JSON.stringify(terminalInputs.at(-1))).toContain('terminal-result')
-    const terminal = terminalInputs.at(-1) as { localAcpTool: { terminalDetails: Record<string, unknown> } }
-    expect(Object.values(terminal.localAcpTool.terminalDetails)).toEqual([{ truncated: false, exitCode: 0 }])
+    const terminal = terminalInputs.at(-1) as { externalTool: { terminalDetails: Record<string, unknown> } }
+    expect(Object.values(terminal.externalTool.terminalDetails)).toEqual([{ truncated: false, exitCode: 0 }])
   })
 
   it.each([
@@ -3226,7 +3234,7 @@ describe('local protocol processes', () => {
       updatedInput: { localPermissionOption: 'once' }
     })
     const terminal = await waitForApproval(events, 1)
-    expect(terminal.request.toolName).toBe('ACP: Terminal')
+    expect(terminal.request.toolName).toBe('Terminal')
     expect(LocalPermissionOptionsSchema.parse(terminal.request.input).localPermissionOptions).toEqual([
       { optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' },
       { optionId: 'allow_session', decision: 'acceptForSession', label: 'allow_session', name: 'Allow for session' },
@@ -3239,7 +3247,7 @@ describe('local protocol processes', () => {
     events.length = 0
     const turn2 = connection.send(input)
     const termApproval = await waitForApproval(events)
-    expect(termApproval.request.toolName).toBe('ACP: Terminal')
+    expect(termApproval.request.toolName).toBe('Terminal')
     toolApprovalRegistry.dispatch(termApproval.request.approvalId, {
       approved: true,
       updatedInput: { localPermissionOption: 'allow_session' }
@@ -3256,7 +3264,7 @@ describe('local protocol processes', () => {
     await vi.waitFor(() => expect(events.filter((event) => event.type === 'tool-approval-request')).toHaveLength(3))
     const outsideWriteApproval = events.filter((event) => event.type === 'tool-approval-request')[2]
     if (outsideWriteApproval.type !== 'tool-approval-request') throw new Error('Missing outside write approval')
-    expect(outsideWriteApproval.request.toolName).toBe('ACP: Write')
+    expect(outsideWriteApproval.request.toolName).toBe('Write')
     expect(LocalPermissionOptionsSchema.parse(outsideWriteApproval.request.input).localPermissionOptions).toEqual([
       { optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' },
       { optionId: 'allow_session', decision: 'acceptForSession', label: 'allow_session', name: 'Allow for session' },
@@ -4117,7 +4125,7 @@ describe('local protocol processes', () => {
         toolCallId: 'edit-1',
         state: 'input-available',
         input: {
-          localAcpTool: expect.objectContaining({
+          externalTool: expect.objectContaining({
             title: 'Edit file',
             rawInput: { path: 'a.txt', line: 3 },
             locations: [{ path: '/tmp/a.txt', line: 3 }],
@@ -4132,7 +4140,7 @@ describe('local protocol processes', () => {
       toolCallId: 'edit-1',
       output: 'saved',
       input: {
-        localAcpTool: {
+        externalTool: {
           title: 'Edit file',
           status: 'completed',
           rawInput: { path: 'a.txt', line: 3 },
@@ -4195,7 +4203,7 @@ describe('local protocol processes', () => {
     await connection.start(cwd)
     const sending = connection.send(input)
     const writeApproval = await waitForApproval(events, 0)
-    expect(writeApproval.request.toolName).toBe('ACP: Write')
+    expect(writeApproval.request.toolName).toBe('Write')
     toolApprovalRegistry.dispatch(writeApproval.request.approvalId, { approved: true })
     const permApproval = await waitForApproval(events, 1)
     toolApprovalRegistry.dispatch(permApproval.request.approvalId, {
@@ -4357,11 +4365,11 @@ describe('local protocol processes', () => {
       value: {
         type: 'dynamic-tool',
         toolCallId: 't-perm',
-        toolName: 'ACP: Tool',
+        toolName: 'Tool',
         state: 'output-available',
         output: 'done',
         input: {
-          localAcpTool: {
+          externalTool: {
             title: 'Edit file',
             rawInput: { path: 'b.txt' },
             diffPaths: ['a.txt']
@@ -4573,7 +4581,7 @@ describe('local protocol processes', () => {
     )
     expect(completedTool).toMatchObject({
       output: [{ type: 'session', sessionId: 'child-session' }],
-      input: { localAcpTool: { resultField: 'content' } }
+      input: { externalTool: { resultField: 'content' } }
     })
 
     const childText = childParts
@@ -4588,7 +4596,7 @@ describe('local protocol processes', () => {
       })
     )
     expect(childParts.at(-1)).toMatchObject({
-      type: 'data-acp-session-message',
+      type: 'data-agent-session-message',
       data: {
         messageId: 'msg-1',
         senderSessionId: 'native-session',
@@ -4742,8 +4750,8 @@ describe('local protocol processes', () => {
     ])
 
     const childSessionMessages = childParts.flatMap((part) =>
-      part.type === 'data-acp-session-message' && 'data' in part
-        ? [part as { type: 'data-acp-session-message'; id?: string; data: Record<string, unknown> }]
+      part.type === 'data-agent-session-message' && 'data' in part
+        ? [part as { type: 'data-agent-session-message'; id?: string; data: Record<string, unknown> }]
         : []
     )
     expect(new Set(childSessionMessages.map((part) => part.id)).size).toBe(1)
@@ -4806,8 +4814,8 @@ describe('local protocol processes', () => {
     await closeAndDrain()
 
     const rootMessages = observedParts(events).flatMap((part) =>
-      part.type === 'data-acp-session-message' && 'data' in part
-        ? [part as { type: 'data-acp-session-message'; id?: string; data: Record<string, unknown> }]
+      part.type === 'data-agent-session-message' && 'data' in part
+        ? [part as { type: 'data-agent-session-message'; id?: string; data: Record<string, unknown> }]
         : []
     )
     expect(rootMessages).toHaveLength(1)

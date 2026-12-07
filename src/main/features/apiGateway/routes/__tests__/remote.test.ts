@@ -536,6 +536,53 @@ describe('remote ws route', () => {
       await survive()
     })
 
+    it('projects new unprefixed externalTool records to mobile-compatible ACP captions', async () => {
+      const agentId = 'local-agent-external'
+      dbh.db.transaction((tx) => {
+        tx.insert(agentTable)
+          .values({ id: agentId, type: 'local', name: 'Local External', instructions: '', orderKey: 'a2' })
+          .run()
+        agentProviderService.setBindingTx(tx, agentId, { presetId: 'antigravity-acp', enabled: true })
+      })
+      sessionId = agentSessionService.create({ agentId, name: 'External chat', workspace: { type: 'system' } }).id
+      const title = `Run ${'x'.repeat(246)}🌍${'x'.repeat(8000)}`
+      save('external-reply', [
+        {
+          type: 'dynamic-tool',
+          toolName: 'run_command',
+          toolCallId: 'external-call',
+          state: 'output-available',
+          input: { externalTool: { name: 'run_command', title, rawInput: { command: 'pwd' } } },
+          output: '/workspace'
+        }
+      ])
+      const { session } = await call('agent.sessions.get', { sessionId })
+      const history = await call('agent.messages.list', {
+        sessionId,
+        historyRevision: session.historyRevision,
+        partsMode: 'paged'
+      })
+      const parts = await readParts(history.items[0])
+      expect(parts).toMatchObject([
+        { kind: 'tool-input', toolName: 'ACP: Run ' + 'x'.repeat(246) },
+        { kind: 'tool-output', toolName: 'ACP: Run ' + 'x'.repeat(246) }
+      ])
+      const input = parts[0]
+      if (input.kind !== 'tool-input' || !('ref' in input.content)) throw new Error('Expected tool input content')
+      const content = await call('agent.content.read', {
+        sessionId,
+        contentId: input.content.ref.contentId,
+        revision: input.content.ref.revision,
+        offset: '0',
+        maxBytes: 24_576
+      })
+      expect(content.eof).toBe(true)
+      expect(JSON.parse(Buffer.from(content.dataBase64, 'base64').toString())).toEqual({
+        localAcpTool: { name: 'run_command', title, rawInput: { command: 'pwd' } }
+      })
+      await survive()
+    })
+
     it.each([6, 25, 41])('traverses %i near-inline parts without losing the connection', async (count) => {
       for (let i = 0; i < 12; i++) save(`small-${i}`, [{ type: 'text', text: 'small' }])
       const parts =

@@ -16,9 +16,9 @@ import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
 import { Button, ScrollArea } from '@cherrystudio/ui'
-import { extractLocalAcpRawInputCommand, type LocalAcpTool, LocalAcpToolSchema } from '@shared/ai/localAgent'
+import { extractExternalToolRawInputCommand, type ExternalToolPresentation } from '@shared/ai/externalTool'
 
-import { AcpContentBlock } from '../../blocks/AcpContentBlock'
+import { ExternalContentBlock } from '../../blocks/ExternalContentBlock'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolArgsTable } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
@@ -44,65 +44,37 @@ const icons = {
   switch_mode: Route
 }
 
-type AcpToolProps = {
-  tool: LocalAcpTool
+type ExternalToolProps = {
+  tool: ExternalToolPresentation
   output?: unknown
   toolCallId?: string
 }
 
-export function readAcpTool(name: string | undefined, input: unknown): LocalAcpTool | undefined {
-  if (!input || typeof input !== 'object') return undefined
-  if ('localAcpTool' in input) {
-    const native = LocalAcpToolSchema.safeParse(input.localAcpTool)
-    if (native.success) return native.data
-  }
-  if (name === 'ACP: Terminal' && 'command' in input && typeof input.command === 'string') {
-    const { command, args, cwd, env } = input as Record<string, unknown>
-    return {
-      title: name.slice(5),
-      kind: 'execute',
-      rawInput: {
-        command,
-        args,
-        cwd,
-        env: Array.isArray(env)
-          ? env.flatMap((entry) => (typeof entry?.name === 'string' ? [entry.name] : []))
-          : undefined
-      }
-    }
-  }
-  if (name === 'ACP: Write' && 'path' in input && typeof input.path === 'string' && 'content' in input) {
-    return {
-      title: name.slice(5),
-      kind: 'edit',
-      locations: [{ path: input.path }],
-      rawInput: { content: input.content }
-    }
-  }
-  return undefined
-}
-
-export function getAcpToolDisclosure({ tool, output = tool.rawOutput, toolCallId }: AcpToolProps): ToolDisclosureItem {
-  const command = extractLocalAcpRawInputCommand(tool.rawInput)
+export function getExternalToolDisclosure({
+  tool,
+  output = tool.rawOutput,
+  toolCallId
+}: ExternalToolProps): ToolDisclosureItem {
+  const command = extractExternalToolRawInputCommand(tool.rawInput)
   const Icon = icons[tool.kind as keyof typeof icons] ?? (command ? Terminal : Wrench)
   return {
-    key: 'acp-tool',
+    key: 'external-tool',
     label: (
       <span className="inline-flex min-w-0 items-center gap-2">
         <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="truncate">{tool.title}</span>
       </span>
     ),
-    children: <AcpToolDetails tool={tool} output={output} command={command} toolCallId={toolCallId} />
+    children: <ExternalToolDetails tool={tool} output={output} command={command} toolCallId={toolCallId} />
   }
 }
 
-function AcpToolDetails({
+function ExternalToolDetails({
   tool,
   output,
   command,
   toolCallId
-}: AcpToolProps & { command?: ReturnType<typeof extractLocalAcpRawInputCommand> }) {
+}: ExternalToolProps & { command?: ReturnType<typeof extractExternalToolRawInputCommand> }) {
   const { t } = useTranslation()
   const actions = useOptionalMessageListActions()
   const content = tool.resultField === 'content' && Array.isArray(output) ? output : tool.content
@@ -151,7 +123,7 @@ function AcpToolDetails({
               />
             </div>
           )
-        if (item.type === 'content') return <AcpContentBlock key={index} content={item.content} />
+        if (item.type === 'content') return <ExternalContentBlock key={index} content={item.content} />
         if (item.type === 'session') {
           if (toolCallId && actions?.openAgentToolFlow) {
             return (

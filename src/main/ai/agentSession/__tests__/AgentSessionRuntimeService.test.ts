@@ -20,6 +20,12 @@ import type * as SessionModule from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import type * as UsageRecordModule from '@data/services/AiUsageRecordService'
 import type { AgentSessionForkResources } from '@main/ai/agentSession/fork/resources'
+import {
+  ACP_HOST_PERMISSION_MODE_ID,
+  getAcpHostPermissionModeSelection,
+  isAcpHostPermissionMode,
+  type AcpHostPermissionMode
+} from '@main/ai/runtime/acp/acpPermissionPolicy'
 import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
 import type { AgentRuntimeConnection, AgentRuntimeEvent, AgentRuntimeInput } from '@main/ai/runtime/types'
 import type { StreamDoneResult, StreamErrorResult, StreamPausedResult } from '@main/ai/streamManager'
@@ -29,13 +35,8 @@ import { BaseService } from '@main/core/lifecycle/BaseService'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY } from '@shared/ai/agentSessionApiRetry'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
-import {
-  ACP_HOST_PERMISSION_MODE_ID,
-  getAcpHostPermissionModeSelection,
-  isAcpHostPermissionMode,
-  type AcpHostPermissionMode,
-  type LocalAgentSelection
-} from '@shared/ai/localAgent'
+import { type LocalAgentSelection } from '@shared/ai/localAgent'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { CodeCli } from '@shared/types/codeCli'
 
 import type { AgentRuntimeConnectInput, AgentRuntimeUserInput } from '../../runtime/types'
@@ -5172,6 +5173,15 @@ describe('AgentSessionRuntimeService', () => {
         if (configId === mode.id) mode.currentValue = value
         else if (configId === ACP_HOST_PERMISSION_MODE_ID && isAcpHostPermissionMode(value)) permission = value
         return this.localSessionInfo
+      },
+      async applyPermissionMode(nextMode: AgentPermissionMode) {
+        if (nextMode === 'plan' || mode.currentValue === 'plan') {
+          await this.setMode(mode.id, nextMode === 'plan' ? 'plan' : 'build')
+        }
+        if (nextMode !== 'plan' && isAcpHostPermissionMode(nextMode)) {
+          await this.setMode(ACP_HOST_PERMISSION_MODE_ID, nextMode)
+        }
+        return 'patched' as const
       }
     }
     runtimeDriverRegistry.register({

@@ -9,17 +9,15 @@ import type {
   RuntimeLoginRequest,
   SubscriptionUsageResult
 } from '@cherrystudio/agent-runtime'
-import { minimaxCli } from '@cherrystudio/agent-runtime-minimax-acp/cli'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveLocalSessionBinding } from '@main/ai/agentSession/localContext'
-import { logoutLocalAcp } from '@main/ai/runtime/acp/acpDriver'
-import { resolveLocalRuntimeAccount } from '@main/ai/runtime/LocalRuntimeDriver'
+import { logoutLocalAgent, resolveLocalRuntimeAccount } from '@main/ai/runtime/LocalRuntimeDriver'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import {
   getLocalAgentPreset,
-  getLocalAgentProtocol,
+  getLocalRuntimeCapabilities,
   type LocalAgentAccount,
   type LocalAgentConfiguration,
   type LocalAgentRuntime
@@ -172,7 +170,6 @@ export class LocalAgentAuthService extends BaseService {
     const saved = resolved && resolveLocalAgentCredentials(resolved)
     if (agentId && (!saved || !agentService.agentExists(agentId))) throw new Error('Local agent is unavailable')
     const config = saved ?? draft
-    if (getLocalAgentProtocol(config.presetId) !== 'acp') throw new Error('Sign-out is not supported by this agent')
     const owner = credentialOwner(config)
     if ([...this.pending.values()].some((attempt) => attempt.owner === owner))
       throw new Error('Authentication is already in progress')
@@ -189,7 +186,7 @@ export class LocalAgentAuthService extends BaseService {
     }
     this.pending.set(key, attempt)
     const work = (async () => {
-      await logoutLocalAcp(config, controller.signal)
+      await logoutLocalAgent(config, controller.signal)
       controller.signal.throwIfAborted()
       if (agentId && resolved) {
         const updated = agentService.updateAgent(
@@ -323,7 +320,8 @@ export class LocalAgentAuthService extends BaseService {
         ? application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId).info?.activeModel?.id
         : undefined
     const activeModel = sessionModel()
-    if (config.presetId === minimaxCli.id && !activeModel) return { status: 'unsupported' }
+    if (getLocalRuntimeCapabilities(config.presetId).requiresActiveModelForSubscriptionUsage && !activeModel)
+      return { status: 'unsupported' }
     const runtime = activeModel ? { ...config, nativeModel: activeModel } : config
     const owner = credentialOwner(runtime)
     if ([...this.pending.values()].some((attempt) => attempt.owner === owner) || this.shutdown.signal.aborted)
@@ -352,7 +350,7 @@ export class LocalAgentAuthService extends BaseService {
           generation !== this.accountGenerations.get(owner) ||
           !current ||
           current.sourceModelViaGateway ||
-          (current.presetId === minimaxCli.id && !currentModel) ||
+          (getLocalRuntimeCapabilities(current.presetId).requiresActiveModelForSubscriptionUsage && !currentModel) ||
           subscriptionRouteKey(current, currentModel) !== routeKey
         )
           return { status: 'unavailable' }

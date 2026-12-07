@@ -28,12 +28,8 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
-import {
-  getLocalAcpToolDisplayName,
-  getLocalAgentPreset,
-  type LocalAgentModelSelection,
-  type LocalAgentRuntime
-} from '@shared/ai/localAgent'
+import { getExternalToolDisplayTitle } from '@shared/ai/externalTool'
+import { getLocalAgentPreset, type LocalAgentModelSelection, type LocalAgentRuntime } from '@shared/ai/localAgent'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -357,6 +353,21 @@ export function wireToolName(name: string): string {
   )
 }
 
+/** Mobile clients still display `ACP: <caption>` as the generic external tool card heading. */
+export function formatRemoteExternalToolName(toolName: string, input: unknown): string {
+  const title = getExternalToolDisplayTitle(toolName, input)
+  return title ? `ACP: ${title}` : toolName
+}
+
+/** Mobile clients expect external tool payloads under the legacy `localAcpTool` key. */
+export function formatRemoteExternalToolInput(input: unknown): unknown {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return input ?? null
+  const record = input as Record<string, unknown>
+  if (!('externalTool' in record) || 'localAcpTool' in record) return input
+  const { externalTool, ...rest } = record
+  return { ...rest, localAcpTool: externalTool }
+}
+
 function dataPart(
   partId: string,
   revision: string,
@@ -435,8 +446,8 @@ export function projectMessagePart(
     })
   } else if (isToolUIPart(part)) {
     // Older clients display toolName as the card heading.
-    const toolName = wireToolName(getLocalAcpToolDisplayName(getToolName(part), part.input))
-    const input = JSON.stringify(part.input ?? null)
+    const toolName = wireToolName(formatRemoteExternalToolName(getToolName(part), part.input))
+    const input = JSON.stringify(formatRemoteExternalToolInput(part.input))
     projected.push({
       part: {
         partId: `${partId}:in`,

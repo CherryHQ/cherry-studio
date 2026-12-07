@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { extractLocalAcpAskUserQuestion, isLocalAcpAskUserQuestionToolName } from '../localAgent'
+import { extractExternalToolAskUserQuestion, isAskUserQuestionExternalToolName } from '../externalTool'
 
-describe('isLocalAcpAskUserQuestionToolName', () => {
+describe('isAskUserQuestionExternalToolName', () => {
   it.each([
     'AskUserQuestion',
     'ACP: AskUserQuestion',
@@ -13,20 +13,20 @@ describe('isLocalAcpAskUserQuestionToolName', () => {
     'ask-question',
     'question'
   ])('matches %s', (name) => {
-    expect(isLocalAcpAskUserQuestionToolName(name)).toBe(true)
+    expect(isAskUserQuestionExternalToolName(name)).toBe(true)
   })
 
   it.each([undefined, '', 'Read file', 'ACP: Edit', 'mcp__tools__search_question', 'bash'])(
     'does not match %s',
     (name) => {
-      expect(isLocalAcpAskUserQuestionToolName(name)).toBe(false)
+      expect(isAskUserQuestionExternalToolName(name)).toBe(false)
     }
   )
 })
 
-describe('extractLocalAcpAskUserQuestion', () => {
+describe('extractExternalToolAskUserQuestion', () => {
   it('normalizes standard and missing-header / snake_case question payloads', () => {
-    const result = extractLocalAcpAskUserQuestion({
+    const result = extractExternalToolAskUserQuestion({
       name: 'ask_user_question',
       title: 'Ask User',
       status: 'in_progress',
@@ -98,7 +98,7 @@ describe('extractLocalAcpAskUserQuestion', () => {
     }
 
     expect(
-      extractLocalAcpAskUserQuestion({
+      extractExternalToolAskUserQuestion({
         ...baseTool,
         rawOutput: { answers: { 'Pick a framework': ['React', 'Router'], 'Any extras?': 'None' } }
       })?.output?.answers
@@ -108,7 +108,7 @@ describe('extractLocalAcpAskUserQuestion', () => {
     })
 
     expect(
-      extractLocalAcpAskUserQuestion({
+      extractExternalToolAskUserQuestion({
         ...baseTool,
         rawOutput: JSON.stringify({ answers: { q1: 'Vue', 'Any extras?': 'Router' } })
       })?.output?.answers
@@ -118,7 +118,7 @@ describe('extractLocalAcpAskUserQuestion', () => {
     })
 
     expect(
-      extractLocalAcpAskUserQuestion({
+      extractExternalToolAskUserQuestion({
         ...baseTool,
         content: [
           {
@@ -143,13 +143,13 @@ describe('extractLocalAcpAskUserQuestion', () => {
       },
       content: [{ type: 'text', text: 'us-east' }]
     }
-    expect(extractLocalAcpAskUserQuestion(singleQuestion)?.output?.answers).toEqual({
+    expect(extractExternalToolAskUserQuestion(singleQuestion)?.output?.answers).toEqual({
       'Target region?': 'us-east'
     })
   })
 
   it('does not invent answers when status is failed', () => {
-    const result = extractLocalAcpAskUserQuestion({
+    const result = extractExternalToolAskUserQuestion({
       name: 'AskUserQuestion',
       title: 'AskUserQuestion',
       status: 'failed',
@@ -175,7 +175,7 @@ describe('extractLocalAcpAskUserQuestion', () => {
 
   it('ignores unrelated tools and non-question payloads without options', () => {
     expect(
-      extractLocalAcpAskUserQuestion({
+      extractExternalToolAskUserQuestion({
         name: 'read_file',
         title: 'Read file',
         rawInput: { path: '/tmp/a.ts' }
@@ -183,7 +183,7 @@ describe('extractLocalAcpAskUserQuestion', () => {
     ).toBeUndefined()
 
     expect(
-      extractLocalAcpAskUserQuestion({
+      extractExternalToolAskUserQuestion({
         name: 'quiz_generator',
         title: 'Generate quiz',
         rawInput: { questions: [{ question: 'What is 2+2?' }] }
