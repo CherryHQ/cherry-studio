@@ -3,6 +3,7 @@ import { type CallToolResult, fromJsonSchema, type JsonSchemaType, McpServer } f
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { DOCTOR_TOOLS, ToolError } from '@main/ai/agents/doctor/doctorTools'
+import { applyMcpToolVisibility, type McpToolVisibilityPredicate } from '@main/ai/mcp/toolVisibility'
 
 const logger = loggerService.withContext('DoctorServer')
 
@@ -12,8 +13,8 @@ function formatToolError(error: unknown): string {
 }
 
 /** In-process MCP server mounted only for the doctor built-in Agent; see `agents/doctor/doctorTools`. */
-export function createDoctorServer(sessionId: string): McpServer {
-  const server = new McpServer({ name: 'doctor', version: '1.0.0' })
+export function createDoctorServer(sessionId: string, isToolEnabled?: McpToolVisibilityPredicate): McpServer {
+  const server = applyMcpToolVisibility(new McpServer({ name: 'doctor', version: '1.0.0' }), isToolEnabled)
   for (const tool of DOCTOR_TOOLS) {
     server.registerTool(
       tool.name,

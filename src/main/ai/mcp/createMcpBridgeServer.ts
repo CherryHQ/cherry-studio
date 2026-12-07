@@ -12,12 +12,14 @@ import type { McpResource, McpTool } from '@shared/types/mcp'
 
 import type { McpInteractionContext, McpResourceObservation } from './connections/McpConnection'
 import { mcpLegacyResult } from './toolResult'
+import type { McpToolVisibilityPredicate } from './toolVisibility'
 
 const logger = loggerService.withContext('McpBridge')
 
 export interface McpBridgeOptions {
   interactionContext?: McpInteractionContext
   audience?: 'model'
+  isToolEnabled?: McpToolVisibilityPredicate
   /**
    * Declare `tools.listChanged` and relay cache updates as `tools/list_changed`.
    *
@@ -84,7 +86,7 @@ function toSdkResourceContents(content: McpResource): ReadResourceResult['conten
 export function createMcpBridgeServer(
   mcpId: string,
   serverSnapshot?: McpServerEntity,
-  { listChanged = true, interactionContext, audience }: McpBridgeOptions = {}
+  { listChanged = true, interactionContext, audience, isToolEnabled }: McpBridgeOptions = {}
 ): Server {
   const serverConfig = serverSnapshot ?? mcpServerService.findByIdOrName(mcpId)
   if (!serverConfig) {
@@ -237,6 +239,7 @@ export function createMcpBridgeServer(
       tools: application
         .get('McpCatalogService')
         .listTools(serverConfig.id, { includeDisabled: false, audience })
+        .filter((tool) => isToolEnabled?.(tool.name) !== false)
         .map(toSdkTool)
     }))
   )

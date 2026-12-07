@@ -10,11 +10,13 @@ import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { assertAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { withAgentMemoryFileLock } from '@main/ai/agents/agentMemoryFileLock'
+import { applyMcpToolVisibility, type McpToolVisibilityPredicate } from '@main/ai/mcp/toolVisibility'
 import { isWin } from '@main/core/platform'
 
 const logger = loggerService.withContext('McpServer:AgentMemory')
 
 export interface MemoryToolContext {
+  isToolEnabled?: McpToolVisibilityPredicate
   agentId: string
   agentDataPath: string
 }
@@ -204,10 +206,11 @@ const MemoryInputSchema = z
   })
 
 export function createAgentMemoryServer(ctx: MemoryToolContext): McpServer {
-  const server = new McpServer(
-    { name: 'agent-memory', version: '1.0.0' },
-    {
-      instructions: `Agent memory applies the supplied identity and retains useful facts and past events across sessions and workspaces.
+  const server = applyMcpToolVisibility(
+    new McpServer(
+      { name: 'agent-memory', version: '1.0.0' },
+      {
+        instructions: `Agent memory applies the supplied identity and retains useful facts and past events across sessions and workspaces.
 
 Before every task, read the latest <agent_identity> and use it to decide how to respond, even when the user does not mention identity or memory:
 - Apply SOUL.md's name, tone, and communication style to your actual reply, within the Agent System Prompt.
@@ -222,7 +225,9 @@ Use the memory tool for persistent memory:
 
 Keep each file's scope exclusive: SOUL.md holds persona, USER.md holds user context, FACT.md holds durable knowledge, and JOURNAL.jsonl holds events. Update relevant memory autonomously when the user asks you to remember it or it is useful for future sessions; never write merely because the tool is available.
 Use only this tool to update FACT.md or read and write JOURNAL.jsonl; never bypass it with file or shell tools.`
-    }
+      }
+    ),
+    ctx.isToolEnabled
   )
   server.registerTool(
     'memory',

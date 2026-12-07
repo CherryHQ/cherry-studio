@@ -23,6 +23,7 @@ import {
   CreateAssistantToolInputSchema,
   UpdateAgentToolInputSchema
 } from '@main/ai/agents/agentConfigToolSchemas'
+import { applyMcpToolVisibility, type McpToolVisibilityPredicate } from '@main/ai/mcp/toolVisibility'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { providerChatBaseUrl } from '@main/utils/providerEndpoint'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
@@ -716,9 +717,10 @@ ${Object.values(APPLY_SETTING_REGISTRY)
 
 export function createAssistantServer(
   defaultModel?: UniqueModelId,
-  enabledToolNames: readonly AssistantToolName[] = DEFAULT_ASSISTANT_TOOL_NAMES
+  enabledToolNames: readonly AssistantToolName[] = DEFAULT_ASSISTANT_TOOL_NAMES,
+  isToolEnabled?: McpToolVisibilityPredicate
 ): McpServer {
-  const server = new McpServer({ name: 'assistant', version: '1.0.0' })
+  const server = applyMcpToolVisibility(new McpServer({ name: 'assistant', version: '1.0.0' }), isToolEnabled)
   for (const name of new Set(enabledToolNames)) ASSISTANT_TOOLS[name](server, defaultModel)
   return server
 }

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   onToolsCacheUpdated: vi.fn(),
   onToolsCacheUpdatedDispose: vi.fn(),
   listPrompts: vi.fn(),
+  listResources: vi.fn(),
   listResourceTemplates: vi.fn(),
   getPrompt: vi.fn(),
   callTool: vi.fn(),
@@ -73,6 +74,7 @@ describe('createMcpBridgeServer', () => {
       return { dispose: mocks.onToolsCacheUpdatedDispose }
     })
     mocks.listPrompts.mockResolvedValue([])
+    mocks.listResources.mockResolvedValue([])
     mocks.listResourceTemplates.mockResolvedValue([])
     mocks.getConnectedServerInstructions.mockReturnValue(undefined)
     mocks.getPrompt.mockResolvedValue({
@@ -85,6 +87,7 @@ describe('createMcpBridgeServer', () => {
           listTools: mocks.listTools,
           onToolsCacheUpdated: mocks.onToolsCacheUpdated,
           listPrompts: mocks.listPrompts,
+          listResources: mocks.listResources,
           listResourceTemplates: mocks.listResourceTemplates
         }
       if (name === 'McpRuntimeService')
@@ -237,6 +240,59 @@ describe('createMcpBridgeServer', () => {
     expect(relisted.tools.map((tool) => tool.name)).toEqual(['search'])
 
     await client.close()
+  })
+
+  it('filters tools on the initial list and again after a cache update', async () => {
+    const hiddenTool = searchTool()
+    const enabledTool = { ...searchTool(), name: 'fetch.docs' }
+    mocks.listTools.mockReturnValue([hiddenTool, enabledTool])
+    mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'done' }] })
+    const client = await connectClient(
+      createMcpBridgeServer('server-1', undefined, {
+        audience: 'model',
+        isToolEnabled: (name) => name !== 'search'
+      })
+    )
+
+    try {
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['fetch.docs'])
+      expect(mocks.listTools).toHaveBeenLastCalledWith('server-1', { includeDisabled: false, audience: 'model' })
+
+      const notified = new Promise<void>((resolve) => {
+        client.setNotificationHandler('notifications/tools/list_changed', async () => resolve())
+      })
+      mocks.listTools.mockReturnValue([hiddenTool, { ...enabledTool, description: 'updated description' }])
+      cacheUpdatedListener!({ serverId: 'server-1' })
+
+      await notified
+      const { tools } = await client.listTools()
+      expect(tools.map(({ name, description }) => ({ name, description }))).toEqual([
+        { name: 'fetch.docs', description: 'updated description' }
+      ])
+      expect(mocks.listTools).toHaveBeenLastCalledWith('server-1', { includeDisabled: false, audience: 'model' })
+      await client.callTool({ name: 'fetch.docs', arguments: {} })
+      expect(mocks.callTool).toHaveBeenCalledWith(expect.objectContaining({ serverId: 'server-1', name: 'fetch.docs' }))
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('serves an empty tool list alongside prompts and resources when all tools are hidden', async () => {
+    mocks.listTools.mockReturnValue([searchTool()])
+    const prompt = { name: 'summarize' }
+    const resource = { name: 'document', uri: 'docs://document' }
+    mocks.listPrompts.mockResolvedValue([prompt])
+    mocks.listResources.mockResolvedValue([resource])
+    const client = await connectClient(createMcpBridgeServer('server-1', undefined, { isToolEnabled: () => false }))
+
+    try {
+      expect(client.getServerCapabilities()?.tools).toBeDefined()
+      expect(await client.request({ method: 'tools/list' })).toEqual({ tools: [] })
+      expect(await client.listPrompts()).toEqual({ prompts: [prompt] })
+      expect(await client.listResources()).toEqual({ resources: [resource] })
+    } finally {
+      await client.close()
+    }
   })
 
   it('re-subscribes on reconnect and disposes again on the second close', async () => {

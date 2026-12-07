@@ -9,6 +9,7 @@ import type { McpSdkServerConfigWithInstance, McpServerConfig } from '@anthropic
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import type { AgentMcpToolVisibilityPredicate } from '@main/ai/mcp/toolVisibility'
 import {
   type AgentNotificationContext,
   buildAgentMcpServers,
@@ -35,7 +36,8 @@ export function buildMcpServers(
   agentDataPath = session.workspace.path,
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext?: AgentNotificationContext,
-  effectiveModelId?: UniqueModelId | null
+  effectiveModelId?: UniqueModelId | null,
+  isToolEnabled?: AgentMcpToolVisibilityPredicate
 ): Record<string, McpServerConfig> | undefined {
   const servers = buildAgentMcpServers(
     session,
@@ -46,7 +48,8 @@ export function buildMcpServers(
     agentDataPath,
     selectedKnowledgeBaseIds,
     notificationContext,
-    effectiveModelId
+    effectiveModelId,
+    isToolEnabled
   )
 
   return Object.fromEntries(

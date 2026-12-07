@@ -88,3 +88,24 @@ export function resolveDisallowedTools(
 
   return [...blocked]
 }
+
+function normalizeClaudeMcpNameSegment(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, '_')
+}
+
+export function buildClaudeMcpRuntimeToolName(serverKey: string, toolName: string): string {
+  return `mcp__${normalizeClaudeMcpNameSegment(serverKey)}__${normalizeClaudeMcpNameSegment(toolName)}`
+}
+
+export function isMcpToolDisallowed(serverKey: string, toolName: string, disallowedTools: readonly string[]): boolean {
+  if (disallowedTools.length === 0) return false
+
+  const serverRule = `mcp__${normalizeClaudeMcpNameSegment(serverKey)}`
+  const exactRule = `${serverRule}__${normalizeClaudeMcpNameSegment(toolName)}`
+  return (
+    disallowedTools.includes(exactRule) ||
+    disallowedTools.includes('mcp__*') ||
+    disallowedTools.includes(serverRule) ||
+    disallowedTools.includes(`${serverRule}__*`)
+  )
+}

@@ -7,9 +7,12 @@ import type { Client } from '@modelcontextprotocol/client'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as AssistantServer from '@main/ai/mcp/servers/assistant'
+import { isMcpToolDisallowed } from '@main/ai/tools/adapters/claudeCode/toolConditions'
 import type * as KnowledgeLookup from '@main/ai/tools/knowledgeLookup'
 import { AGENT_TYPES, type AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import type { McpServer } from '@shared/data/types/mcpServer'
 
 const {
   mockGetAgent,
@@ -19,7 +22,8 @@ const {
   mockGetPath,
   mockPreferenceGet,
   mockListOrOutlineKnowledge,
-  mockEnsureManagedDirectory
+  mockEnsureManagedDirectory,
+  mockCallMcpTool
 } = vi.hoisted(() => ({
   mockGetAgent: vi.fn(),
   mockGetPathStatus: vi.fn(),
@@ -28,7 +32,8 @@ const {
   mockGetPath: vi.fn(() => resolvePath('/tmp/managed-workspaces')),
   mockPreferenceGet: vi.fn(() => undefined),
   mockListOrOutlineKnowledge: vi.fn(),
-  mockEnsureManagedDirectory: vi.fn()
+  mockEnsureManagedDirectory: vi.fn(),
+  mockCallMcpTool: vi.fn()
 }))
 
 vi.mock('@logger', () => ({
@@ -55,6 +60,21 @@ vi.mock('@application', async () => {
   const module = mockApplicationFactory({
     PreferenceService: { get: mockPreferenceGet }
   })
+  const docsTools = ['search.docs', 'fetch'].map((name) => ({ name, inputSchema: { type: 'object' } }))
+  const mcpServices: Record<string, unknown> = {
+    McpCatalogService: {
+      listTools: () => docsTools,
+      listPrompts: async () => [{ name: 'summarize' }],
+      listResources: async () => [{ name: 'document', uri: 'docs://document' }],
+      onToolsCacheUpdated: () => ({ dispose: vi.fn() })
+    },
+    McpRuntimeService: {
+      callTool: mockCallMcpTool,
+      getConnectedServerInstructions: () => undefined,
+      onCatalogChanged: () => ({ dispose: vi.fn() }),
+      onResourceUpdated: () => ({ dispose: vi.fn() })
+    }
+  }
   return {
     ...module,
     application: {
@@ -62,7 +82,7 @@ vi.mock('@application', async () => {
       get: (name: string) =>
         name === 'AgentSessionRuntimeService'
           ? { getTurnTrustedNotifyChannels: () => undefined }
-          : module.application.get(name),
+          : (mcpServices[name] ?? module.application.get(name)),
       getPath: mockGetPath
     }
   }
@@ -275,7 +295,7 @@ describe('buildMcpServers', () => {
     )
     const cfg = result!['assistant'] as McpSdkServerConfigWithInstance
     await cfg.instance.connect({} as never).catch(() => undefined)
-    expect(createMock).toHaveBeenCalledWith('provider::session-model', undefined)
+    expect(createMock).toHaveBeenCalledWith('provider::session-model', undefined, undefined)
 
     // An explicit effectiveModelId (connection override) beats the session override.
     createMock.mockClear()
@@ -292,7 +312,7 @@ describe('buildMcpServers', () => {
     )
     const cfg2 = result2!['assistant'] as McpSdkServerConfigWithInstance
     await cfg2.instance.connect({} as never).catch(() => undefined)
-    expect(createMock).toHaveBeenCalledWith('provider::connection-model', undefined)
+    expect(createMock).toHaveBeenCalledWith('provider::connection-model', undefined, undefined)
   })
 
   // Each call opens a new connection, so the per-connection tool decisions re-read the Agent.
@@ -300,18 +320,106 @@ describe('buildMcpServers', () => {
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
   })
-  async function cherryToolsClient(result: ReturnType<typeof buildMcpServers>): Promise<Client> {
+  async function serverClient(result: ReturnType<typeof buildMcpServers>, serverKey: string): Promise<Client> {
     if (!result) throw new Error('buildMcpServers returned no servers')
-    const { instance } = result['cherry-tools'] as McpSdkServerConfigWithInstance
+    const { instance } = result[serverKey] as McpSdkServerConfigWithInstance
     const client = await connectMcpTestClient(instance)
     clients.push(client)
     return client
   }
 
   async function cherryToolNames(result: ReturnType<typeof buildMcpServers>): Promise<string[]> {
-    const { tools } = await (await cherryToolsClient(result)).listTools()
+    const { tools } = await (await serverClient(result, 'cherry-tools')).listTools()
     return tools.map((tool) => tool.name)
   }
+
+  const docsServer = { id: 'e63d49a7-5d1b-4ab8-8678-1e646ed5220d', name: 'Docs', isActive: true } satisfies McpServer
+  const docsAgent = { ...agent, mcps: ['docs.v2'] }
+  const mcpServerSnapshots = new Map([['docs.v2', docsServer]])
+
+  function buildWithDocs(rule: string) {
+    return buildMcpServers(
+      session,
+      docsAgent,
+      WITHOUT_HOST_TOOLS,
+      mcpServerSnapshots,
+      undefined,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      (serverKey, wireToolName) => !isMcpToolDisallowed(serverKey, wireToolName, [rule])
+    )
+  }
+
+  it('matches a normalized external record key and wire name while forwarding enabled calls', async () => {
+    mockCallMcpTool.mockResolvedValueOnce({ content: [{ type: 'text', text: 'done' }] })
+    const client = await serverClient(buildWithDocs('mcp__docs_v2__search_docs'), 'docs.v2')
+
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['fetch'])
+    expect(await client.callTool({ name: 'fetch', arguments: {} })).toMatchObject({
+      content: [{ type: 'text', text: 'done' }]
+    })
+    expect(mockCallMcpTool).toHaveBeenCalledWith(expect.objectContaining({ serverId: docsServer.id, name: 'fetch' }))
+  })
+
+  it.each(['mcp__Docs__search_docs', 'mcp__Docs__*'])('keeps tools visible for display-name rule %s', async (rule) => {
+    const client = await serverClient(buildWithDocs(rule), 'docs.v2')
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['search.docs', 'fetch'])
+  })
+
+  it.each(['mcp__docs_v2', 'mcp__docs_v2__*'])('hides only external tools under server rule %s', async (rule) => {
+    const servers = buildWithDocs(rule)
+    const client = await serverClient(servers, 'docs.v2')
+
+    expect(client.getServerCapabilities()?.tools).toBeDefined()
+    expect(await client.request({ method: 'tools/list' })).toEqual({ tools: [] })
+    expect(await client.listPrompts()).toEqual({ prompts: [{ name: 'summarize' }] })
+    expect(await client.listResources()).toEqual({ resources: [{ name: 'document', uri: 'docs://document' }] })
+    expect(await cherryToolNames(servers)).toContain('web_search')
+  })
+
+  it('keeps all mounted servers serving an empty tool list under the global wildcard', async () => {
+    const servers = buildWithDocs('mcp__*')
+    const expectedKeys = [...WITHOUT_HOST_TOOLS, 'docs.v2'].sort()
+    expect(Object.keys(servers ?? {}).sort()).toEqual(expectedKeys)
+
+    for (const serverKey of expectedKeys) {
+      const client = await serverClient(servers, serverKey)
+      expect(client.getServerCapabilities()?.tools, serverKey).toBeDefined()
+      expect(await client.request({ method: 'tools/list' }), serverKey).toEqual({ tools: [] })
+    }
+  })
+
+  it('hides only navigate on the assistant server under an exact rule', async () => {
+    const { createAssistantServer } = await import('@main/ai/mcp/servers/assistant')
+    const actual = await vi.importActual<typeof AssistantServer>('@main/ai/mcp/servers/assistant')
+    const createMock = vi.mocked(createAssistantServer)
+    const assistant = { ...agent, type: 'claude-code', configuration: { builtin_role: 'assistant' } } as AgentEntity
+
+    createMock.mockImplementationOnce(actual.createAssistantServer)
+    const unfiltered = await serverClient(buildMcpServers(session, assistant, WITH_HOST_TOOLS), 'assistant')
+    const { tools } = await unfiltered.listTools()
+    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['navigate', 'product_info']))
+
+    createMock.mockImplementationOnce(actual.createAssistantServer)
+    const filtered = await serverClient(
+      buildMcpServers(
+        session,
+        assistant,
+        WITH_HOST_TOOLS,
+        undefined,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        (serverKey, wireToolName) => !isMcpToolDisallowed(serverKey, wireToolName, ['mcp__assistant__navigate'])
+      ),
+      'assistant'
+    )
+    expect((await filtered.listTools()).tools).toEqual(tools.filter((tool) => tool.name !== 'navigate'))
+  })
 
   it('hides the kb_* tools from cherry-tools when the agent has no bound knowledge base', async () => {
     mockGetAgent.mockReturnValue(agent)
@@ -356,7 +464,7 @@ describe('buildMcpServers', () => {
   /** Run kb_list through the server and report the id set the scope closure handed to the core. */
   async function scopePassedToKnowledgeCore(result: ReturnType<typeof buildMcpServers>): Promise<readonly string[]> {
     mockListOrOutlineKnowledge.mockReset().mockResolvedValue({ bases: [] })
-    await (await cherryToolsClient(result)).callTool({ name: 'kb_list', arguments: {} })
+    await (await serverClient(result, 'cherry-tools')).callTool({ name: 'kb_list', arguments: {} })
     expect(mockListOrOutlineKnowledge).toHaveBeenCalledTimes(1)
     return mockListOrOutlineKnowledge.mock.calls[0][1]
   }

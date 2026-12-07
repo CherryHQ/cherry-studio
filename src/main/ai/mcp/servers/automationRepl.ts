@@ -6,6 +6,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities, resolveAutomationAccess } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { applyMcpToolVisibility, type McpToolVisibilityPredicate } from '@main/ai/mcp/toolVisibility'
 import {
   automationReplDescription,
   automationReplInput,
@@ -17,6 +18,7 @@ import type { AutomationRun } from '@main/services/automation'
 const logger = loggerService.withContext('AutomationReplAdapter')
 
 export interface AutomationReplServerOptions {
+  isToolEnabled?: McpToolVisibilityPredicate
   browserOnly?: boolean
   isBrowserAllowed?: () => boolean
   isReadOnly?: () => boolean
@@ -115,7 +117,10 @@ export function createAutomationReplController(
     return cleanup
   }
   const createServer = (): McpServer => {
-    const server = new McpServer({ name: 'automation', version: '1.0.0' })
+    const server = applyMcpToolVisibility(
+      new McpServer({ name: 'automation', version: '1.0.0' }),
+      options?.isToolEnabled
+    )
     server.registerTool('js', { description, inputSchema: automationReplInput }, async ({ code }, context) =>
       toMcpResult(await (await currentRun()).execute(code, context.mcpReq.signal))
     )
