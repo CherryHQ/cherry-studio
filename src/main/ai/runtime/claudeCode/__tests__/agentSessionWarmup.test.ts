@@ -2006,6 +2006,21 @@ describe('deriveConnectionConfig', () => {
     ).toEqual(['genUiEnabled'])
   })
 
+  it('changes only the tool purpose language rebuild fact when the UI language changes', async () => {
+    mocks.getAppLanguage.mockReturnValue('en-US')
+    const english = await deriveSignature()
+
+    mocks.getAppLanguage.mockReturnValue('zh-CN')
+    const chinese = await deriveSignature()
+
+    expect(chinese.rebuildSignature).not.toBe(english.rebuildSignature)
+    expect(
+      Object.keys(english.rebuildFactFingerprints).filter(
+        (name) => english.rebuildFactFingerprints[name] !== chinese.rebuildFactFingerprints[name]
+      )
+    ).toEqual(['toolPurposeLanguage'])
+  })
+
   it('picks up a lower task threshold on the next warm connection reconcile', async () => {
     mocks.getSessionById.mockReturnValue({ ...sessionWithWorkspace, isTaskReuseTarget: true })
     let percent = 80
