@@ -219,17 +219,46 @@ describe('download', () => {
     expect(statusUpdates().at(-1)?.status).toBe('ready')
   })
 
-  it('includes the current progress in a status snapshot while downloading', async () => {
+  it('reports each stage in order: preparing, then the shared runtime, then the model files', async () => {
+    artifactInstalled.mockReturnValue(false)
+    installArtifact.mockImplementation(async () => artifactInstalled.mockReturnValue(true))
+
+    await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('ready')
+
+    const stages = statusUpdates()
+      .map((payload) => (payload as { stage?: string }).stage)
+      .filter((stage, index, all) => stage && stage !== all[index - 1])
+    expect(stages).toEqual(['preparing', 'runtime', 'weights'])
+    expect(statusUpdates().at(-1)).toEqual({ status: 'ready', percent: 100 })
+  })
+
+  it('includes the current progress, stage and mirror in a status snapshot while downloading', async () => {
     downloadBundleFiles.mockImplementation(
-      (_bundle, _files, options: { signal: AbortSignal; onProgress?: (fraction: number) => void }) =>
+      (
+        _bundle,
+        _files,
+        options: {
+          signal: AbortSignal
+          onProgress?: (fraction: number) => void
+          onSource?: (host: string) => void
+        }
+      ) =>
         new Promise<void>((_resolve, reject) => {
+          options.onSource?.('hf-mirror.com')
           options.onProgress?.(0.4)
           options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true })
         })
     )
 
     const download = manager.download(GLOBAL_FIRST)
-    await vi.waitFor(() => expect(manager.getStatusSnapshot()).toEqual({ status: 'downloading', percent: 40 }))
+    await vi.waitFor(() =>
+      expect(manager.getStatusSnapshot()).toEqual({
+        status: 'downloading',
+        percent: 40,
+        stage: 'weights',
+        source: 'hf-mirror.com'
+      })
+    )
 
     const cancellation = manager.cancel()
     await expect(download).resolves.toBe('cancelled')
@@ -279,7 +308,7 @@ describe('download', () => {
     })
 
     const download = manager.download(() => regionDecision)
-    expect(statusUpdates()).toEqual([{ status: 'downloading', percent: 0 }])
+    expect(statusUpdates()).toEqual([{ status: 'downloading', percent: 0, stage: 'preparing' }])
     const cancellation = manager.cancel()
     await expect(download).resolves.toBe('cancelled')
     await expect(cancellation).resolves.toBeUndefined()

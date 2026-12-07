@@ -331,7 +331,10 @@ Commands use one generic IPC surface (`local_model.*`), addressed by bundle id:
 
 Live state is not a second command response or a custom event. `LocalModelService` is the
 only writer of the session-only Shared Cache map `local_model.statuses`; each entry contains
-`status`, `percent` and an optional `errorCode`. `BundleInstaller` publishes lifecycle
+`status`, `percent` and an optional `errorCode`. While downloading it also carries the
+`stage` (`preparing`, `runtime`, `weights`) and the mirror host serving the model files; a chat
+model that is not ready carries the bytes still to fetch and the model bytes already kept on
+disk, which the card offers to resume. `BundleInstaller` publishes lifecycle
 changes through that facade, which merges one bundle without replacing the others.
 
 The renderer observes the map with the read-only `useSharedCacheValue` hook. On mount,

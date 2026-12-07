@@ -96,6 +96,15 @@ describe('downloadBundleFiles', () => {
     expect(streamToFileVerified.mock.calls[1][0]).toContain('modelscope.cn')
   })
 
+  it('names the mirror actually serving the file after a fallback', async () => {
+    streamToFileVerified.mockRejectedValueOnce(new Error('fetch failed'))
+    const hosts: string[] = []
+
+    await downloadBundleFiles(BUNDLE, [WEIGHTS], options({ onSource: (host) => hosts.push(host) }))
+
+    expect(hosts).toEqual(['huggingface.co', 'www.modelscope.cn'])
+  })
+
   it('uses only the pinned sources declared for a file', async () => {
     const pinned: BundleFile = {
       ...WEIGHTS,

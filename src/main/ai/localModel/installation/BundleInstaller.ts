@@ -4,6 +4,7 @@ import path from 'node:path'
 import { loggerService } from '@logger'
 import type {
   LocalModelDownloadResult,
+  LocalModelDownloadStage,
   LocalModelErrorCode,
   LocalModelStatus,
   LocalModelStatusHintCode,
@@ -27,6 +28,8 @@ interface DownloadAttempt {
   controller: AbortController
   phase: 'active' | 'draining'
   percent: number
+  stage: LocalModelDownloadStage
+  source?: string
   promise: Promise<LocalModelDownloadResult>
 }
 
@@ -87,8 +90,11 @@ export class BundleInstaller {
 
   getStatusSnapshot(): LocalModelStatusSnapshot {
     const info = this.getStatusInfo()
-    const percent = info.status === 'ready' ? 100 : (this.attempt?.percent ?? 0)
-    return { ...info, percent }
+    const attempt = this.attempt
+    if (attempt && info.status === 'downloading') {
+      return { ...info, percent: attempt.percent, stage: attempt.stage, source: attempt.source }
+    }
+    return { ...info, percent: info.status === 'ready' ? 100 : 0 }
   }
 
   /** {@link getStatus} plus why an `error` status arose, for the cards' notice text. */
@@ -149,8 +155,8 @@ export class BundleInstaller {
     this.lastDownloadError = undefined
     const controller = new AbortController()
     const promise = Promise.resolve().then(() => this.runDownloadAttempt(controller, resolvePreference))
-    this.attempt = { controller, phase: 'active', percent: 0, promise }
-    this.publishStatus({ status: 'downloading', percent: 0 })
+    this.attempt = { controller, phase: 'active', percent: 0, stage: 'preparing', promise }
+    this.publishStatus({ status: 'downloading', percent: 0, stage: 'preparing' })
     return promise
   }
 
@@ -253,34 +259,44 @@ export class BundleInstaller {
     const totalWeight = artifactWeight + filesWeight || 1
     let doneWeight = 0
 
-    const report = (fraction: number) => {
-      const percent = Math.round((100 * fraction) / totalWeight)
-      if (this.attempt?.controller.signal === signal) this.attempt.percent = percent
-      this.publishStatus({ status: 'downloading', percent })
+    const report = (update: Partial<Pick<DownloadAttempt, 'percent' | 'stage' | 'source'>>) => {
+      const attempt = this.attempt
+      if (attempt?.controller.signal !== signal) return
+      Object.assign(attempt, update)
+      this.publishStatus({
+        status: 'downloading',
+        percent: attempt.percent,
+        stage: attempt.stage,
+        source: attempt.source
+      })
     }
+    const advance = (fraction: number) => report({ percent: Math.round((100 * fraction) / totalWeight) })
 
     for (const id of this.bundle.requires) {
       if (localModelStorageService.isArtifactReady(id)) continue
       signal.throwIfAborted()
+      report({ stage: 'runtime' })
       const base = doneWeight
       await localModelStorageService.ensureArtifact(
         id,
         signal,
-        (fraction) => report(base + SHARED_ARTIFACT_WEIGHT * fraction),
+        (fraction) => advance(base + SHARED_ARTIFACT_WEIGHT * fraction),
         registryOrder
       )
       doneWeight += SHARED_ARTIFACT_WEIGHT
-      report(doneWeight)
+      advance(doneWeight)
     }
 
     if (pending.length > 0) {
       signal.throwIfAborted()
+      report({ stage: 'weights' })
       const base = doneWeight
       await downloadBundleFiles(this.bundle, pending, {
         signal,
         installDir: localModelStorageService.bundleInstallDir(this.bundle),
         sourceOrder,
-        onProgress: (fraction) => report(base + filesWeight * fraction)
+        onProgress: (fraction) => advance(base + filesWeight * fraction),
+        onSource: (source) => report({ source })
       })
     }
   }
