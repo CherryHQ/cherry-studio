@@ -184,14 +184,12 @@ const AgentSessionMessages = ({
   const lastMessage = messages.at(-1)
   const lastMessageId = lastMessage?.id
   const lastMessageStatus = lastMessage?.metadata?.status
+  const previewRevisionKey = `${settledMessageCount}:${handoffPartCount}:${lastMessageId ?? ''}:${lastMessageStatus ?? ''}`
   const { preview: transitionPreview } = useSessionTransitionPreview({
     sessionId,
     agentId: sessionAssistantId,
     branchHeadId: lastMessageId,
-    settledMessageCount,
-    handoffPartCount,
-    lastMessageId,
-    lastMessageStatus,
+    revisionKey: previewRevisionKey,
     enabled: Boolean(sessionId && sessionAssistantId && !session?.deletedAt && (messages.length > 0 || hasOlder))
   })
   const pendingHandoffToAgent = useMemo<ContextHandoffAgent | undefined>(

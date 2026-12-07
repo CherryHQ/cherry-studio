@@ -10,7 +10,7 @@ import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/ag
 import { agentSessionService } from '@data/services/AgentSessionService'
 import {
   planSessionTransition,
-  planSessionTransitionTx,
+  resolveBranchContextAllocationTx,
   resolveBranchOwnershipTx,
   resolvePreTurnBranchHeadTx
 } from '@main/ai/agentSession/threadOwnership'
@@ -22,7 +22,7 @@ export function resolveClaudeResumeToken(
 ): string | undefined {
   const { plan } = planSessionTransition(
     sessionId,
-    { kind: 'claude-code', agentId: '', agentUpdatedAt: '', claudeConfigDir: configDir || null },
+    { kind: 'claude-code', claudeConfigDir: configDir || null },
     branchHead
   )
   return plan.kind === 'reuse' || plan.kind === 'resume_with_delta' ? plan.context.nativeThreadId : undefined
@@ -40,43 +40,21 @@ export function prepareClaudeBranch(
   const reserve = (tx: DbOrTx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
     const anchor = resolvePreTurnBranchHeadTx(tx, sessionId, messageId ?? getAgentSessionHead(tx, sessionId) ?? root)
-    const resolution = resolveBranchOwnershipTx(tx, sessionId, anchor, 'claude-code')
-    const existing = resolution.branchContext?.row
     const normalizedConfigDir = configDir || null
-    if (
-      existing &&
-      existing.status !== 'reclaimable' &&
-      !existing.projectionState?.nativePrefixDiverged &&
-      existing.runtimeKind === 'claude-code' &&
-      (existing.runtimeMeta?.configDir ?? null) === normalizedConfigDir
-    ) {
-      if (opening || !nativeId || existing.nativeThreadId === nativeId) {
-        return existing
-      }
-    }
-    const transition = planSessionTransitionTx(
+    const allocation = resolveBranchContextAllocationTx(
       tx,
       sessionId,
-      {
-        kind: 'claude-code',
-        agentId: '',
-        agentUpdatedAt: '',
-        claudeConfigDir: normalizedConfigDir
-      },
-      anchor
+      { kind: 'claude-code', claudeConfigDir: normalizedConfigDir },
+      anchor,
+      { canReuse: (row) => opening || !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId }
     )
-    if (transition.plan.kind === 'reuse' || transition.plan.kind === 'resume_with_delta') {
-      const matched = contexts.contextTx(tx, transition.plan.context.id)
-      if (opening || !nativeId || matched.nativeThreadId === nativeId) {
-        return matched
-      }
+    if (allocation.kind === 'reuse') {
+      return allocation.context
     }
     const cutoff =
-      transition.plan.kind === 'create_fresh' &&
-      transition.plan.handoffCutoffMessageId &&
-      (Boolean(resolution.branchContext) || !nativeId || opening)
-        ? transition.plan.handoffCutoffMessageId
-        : opening && !nativeId && resolution.hasVisibleHistory
+      allocation.cutoffMessageId && (Boolean(allocation.branchContext) || !nativeId || opening)
+        ? allocation.cutoffMessageId
+        : opening && !nativeId && allocation.hasVisibleHistory
           ? anchor
           : null
     const boundImmediately = Boolean(db && nativeId)

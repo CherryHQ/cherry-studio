@@ -11,7 +11,9 @@ import { isPersistedToolOutput, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS } from '@
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { stripContextHandoffPart } from '@shared/data/types/uiParts'
 
-const DEFAULT_HANDOFF_MAX_TOKENS = 16_000
+import type { HistoryDirective } from './sessionTransition'
+
+export const DEFAULT_HANDOFF_MAX_TOKENS = 16_000
 const CHARS_PER_TOKEN = 4
 const BUDGET_OMITTED_MARKER = '[Earlier turns omitted due to handoff context budget]'
 
@@ -195,4 +197,21 @@ export async function readSessionHistory(
     !isDelta
   )
   return [{ type: 'text', text: lines.join('\n') }, ...files]
+}
+
+/** Read history parts explicitly directed by the turn handover contract. */
+export async function readHistoryForDirective(
+  sessionId: string,
+  beforeMessageId: string,
+  directive: HistoryDirective,
+  contextId?: string
+): Promise<CherryMessagePart[] | undefined> {
+  if (directive.kind === 'none') return undefined
+  if (directive.kind === 'delta') {
+    return readSessionHistory(sessionId, beforeMessageId, contextId, false, {
+      afterMessageId: directive.afterMessageId,
+      maxTokens: directive.maxTokens
+    })
+  }
+  return readSessionHistory(sessionId, beforeMessageId, contextId, false, { maxTokens: directive.maxTokens })
 }

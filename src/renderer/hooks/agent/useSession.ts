@@ -571,7 +571,7 @@ export const useUpdateSession = () => {
         const isResourceLocked =
           (isDataApiError(error) || isSerializedDataApiError(error)) && error.code === ErrorCode.RESOURCE_LOCKED
         toast.error(
-          isResourceLocked
+          isResourceLocked && form.agentId !== undefined
             ? t('agent.session.agent_switch_locked')
             : { title: t('agent.session.update.error.failed'), description: getErrorMessage(error) }
         )
@@ -591,13 +591,7 @@ export const useUpdateSession = () => {
       try {
         return await setWorkspaceTrigger({ params: { sessionId: id }, body: workspace })
       } catch (error) {
-        const isResourceLocked =
-          (isDataApiError(error) || isSerializedDataApiError(error)) && error.code === ErrorCode.RESOURCE_LOCKED
-        toast.error(
-          isResourceLocked
-            ? t('agent.session.agent_switch_locked')
-            : { title: t('agent.session.update.error.failed'), description: getErrorMessage(error) }
-        )
+        toast.error({ title: t('agent.session.update.error.failed'), description: getErrorMessage(error) })
         return undefined
       }
     },

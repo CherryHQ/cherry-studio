@@ -125,6 +125,22 @@ export function resolveClaudeLoginConfigDir(
   return loginShellEnv?.CLAUDE_CONFIG_DIR || path.join(application.getPath('sys.home'), '.claude')
 }
 
+/** Resolve the authoritative `CLAUDE_CONFIG_DIR` for a provider across drivers and transition previews. */
+export function resolveClaudeConfigDirForProvider(
+  provider: Provider | null | undefined,
+  loginShellEnv?: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform
+): string | null {
+  if (provider && isExternalCliProvider(provider)) {
+    return resolveClaudeLoginConfigDir(loginShellEnv, platform)
+  }
+  try {
+    return application.getPath('feature.agents.claude.root') || null
+  } catch {
+    return null
+  }
+}
+
 export async function getClaudeCodeLoginShellEnvironment(
   currentProxyEnvironment: Environment
 ): Promise<Record<string, string | undefined>> {
@@ -241,7 +257,7 @@ export async function buildEnvironment(
     if (isMac) {
       delete env.CLAUDE_CONFIG_DIR
     } else {
-      env.CLAUDE_CONFIG_DIR = resolveClaudeLoginConfigDir(loginShellEnv, process.platform)
+      env.CLAUDE_CONFIG_DIR = resolveClaudeConfigDirForProvider(provider, loginShellEnv, process.platform) ?? undefined
     }
   }
 

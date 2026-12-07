@@ -2041,3 +2041,234 @@ it('does not persist a full handoff divider when editing and resending a later t
     getContextHandoffPart(messages.getSessionMessage('pi-edit-fork-session', editedUser.id).data.parts ?? [])
   ).toBeUndefined()
 })
+
+it('records a full handoff divider when a missing Pi Durable edit fork is rebuilt into a fresh context during connect', async () => {
+  dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'test::model',
+      providerId: 'test',
+      modelId: 'model',
+      name: 'Model',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values({
+      id: 'ag-pi-rebuild',
+      type: 'pi-durable',
+      name: 'Pi Rebuild',
+      instructions: '',
+      model: 'test::model',
+      configuration: { avatar: '🤖' },
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-pi-rebuild', name: 'Workspace', path: '/test-pi-rebuild', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({
+      id: 'pi-edit-rebuild-session',
+      agentId: 'ag-pi-rebuild',
+      workspaceId: 'ws-pi-rebuild',
+      name: 'Pi Edit Rebuild',
+      orderKey: 'a0'
+    })
+    .run()
+
+  const sentInputs: Array<{
+    contextId: string
+    input: Extract<AgentRuntimeCommand, { message: unknown }>
+  }> = []
+  const missingForkId = randomUUID()
+  runtimeDriverRegistry.register({
+    type: 'pi-durable',
+    validateSession: () => {},
+    connect: async (req: AgentRuntimeConnectInput) => {
+      const initial = prepareDurableBranch(req.sessionId, req.branchHead)
+      // Simulate PiDurableRuntimeDriver detecting missing durable store for the edit fork and rebuilding.
+      const ctx =
+        initial.id === missingForkId ? prepareDurableBranch(req.sessionId, req.branchHead, initial.id) : initial
+      const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
+      const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
+      return {
+        contextId: ctx.id,
+        events: {
+          async *[Symbol.asyncIterator]() {
+            for await (const next of queue) {
+              try {
+                yield next.event
+              } finally {
+                next.consumed()
+              }
+            }
+          }
+        },
+        send: async (input) => {
+          if (!('message' in input)) return
+          sentInputs.push({ contextId: ctx.id, input })
+          if (contexts.context(ctx.id).status !== 'active') {
+            contexts.activateContext(ctx.id, ctx.nativeThreadId ?? `native-${ctx.id}`, { supersedeSession: false })
+          }
+          void (async () => {
+            await emit({
+              type: 'message-projection',
+              projection: {
+                contextId: ctx.id,
+                messages: [
+                  {
+                    id: `reply-${input.message.id}`,
+                    role: 'assistant',
+                    parts: [{ type: 'text', text: `Rebuilt reply to ${input.message.id}`, state: 'done' }]
+                  }
+                ],
+                live: [`reply-${input.message.id}`],
+                removed: [],
+                replaces: {}
+              }
+            })
+            await emit({ type: 'turn-complete' })
+          })()
+        },
+        close: async () => queue.close(),
+        reconcile: async () => 'current',
+        retainWhileIdle: true
+      }
+    }
+  })
+
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+  vi.spyOn(agentSessionService, 'notifyReadModelChange').mockImplementation(() => {})
+  onTestFinished(async () => {
+    await service.closeSession('pi-edit-rebuild-session')
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+  })
+
+  const snap: MessageSnapshot = { id: 'ag-pi-rebuild', name: 'Pi Rebuild', emoji: '🤖' }
+  const h1 = prepareDurableBranch('pi-edit-rebuild-session')
+  contexts.activateContext(h1.id, '1', { supersedeSession: false })
+
+  const u1 = messages.saveMessage({
+    sessionId: 'pi-edit-rebuild-session',
+    contextId: h1.id,
+    message: {
+      role: 'user',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Turn 1' }] }
+    }
+  })
+  const a1 = messages.saveMessage({
+    sessionId: 'pi-edit-rebuild-session',
+    parentId: u1.id,
+    contextId: h1.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Answer 1', state: 'done' }] }
+    }
+  })
+  const u2 = messages.saveMessage({
+    sessionId: 'pi-edit-rebuild-session',
+    parentId: a1.id,
+    contextId: h1.id,
+    message: {
+      role: 'user',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Turn 2' }] }
+    }
+  })
+  messages.saveMessage({
+    sessionId: 'pi-edit-rebuild-session',
+    parentId: u2.id,
+    contextId: h1.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Answer 2', state: 'done' }] }
+    }
+  })
+
+  const editPlan = messages.readEditSnapshotTx(dbh.db, 'pi-edit-rebuild-session', u2.id).plan
+  const { editedUser, editedReply, h2 } = dbh.db.transaction((tx) => {
+    messages.replaceEditBranchTx(tx, 'pi-edit-rebuild-session', editPlan)
+    const userRow = messages.saveMessage(
+      {
+        sessionId: 'pi-edit-rebuild-session',
+        parentId: a1.id,
+        message: {
+          role: 'user',
+          status: 'success',
+          messageSnapshot: snap,
+          data: { parts: [{ type: 'text', text: 'Edited Turn 2' }] }
+        }
+      },
+      { db: tx }
+    )
+    const replyRow = messages.saveMessage(
+      {
+        sessionId: 'pi-edit-rebuild-session',
+        parentId: userRow.id,
+        message: { role: 'assistant', status: 'pending', messageSnapshot: snap, data: { parts: [] } }
+      },
+      { db: tx }
+    )
+    const reserved = reserveDurableBranchTx(tx, 'pi-edit-rebuild-session', userRow.id, '2', missingForkId)
+    messages.stampMessageContextTx(tx, 'pi-edit-rebuild-session', [userRow.id, replyRow.id], reserved.id)
+    contexts.activateContextTx(tx, reserved.id, '2', { supersedeSession: false })
+    return { editedUser: userRow, editedReply: replyRow, h2: reserved }
+  })
+
+  const turn = service.beginTurn({
+    sessionId: 'pi-edit-rebuild-session',
+    topicId: 'agent-session:pi-edit-rebuild-session',
+    agentId: 'ag-pi-rebuild',
+    agentType: 'pi-durable',
+    modelId: 'test::model',
+    assistantMessageId: editedReply.id,
+    userMessage: editedUser,
+    messageSnapshot: snap
+  })
+  const source = service.openTurnStream({
+    sessionId: 'pi-edit-rebuild-session',
+    turnId: turn.turnId,
+    signal: turn.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const streamResult = await pipeMessageStream(
+    source,
+    turn.abortController.signal,
+    { id: editedReply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  expect(streamResult.threw).toBeUndefined()
+  for (const listener of turn.listeners) {
+    await listener.onDone({ status: 'success', finalMessage: streamResult.finalMessage })
+  }
+
+  expect(sentInputs).toHaveLength(1)
+  expect(sentInputs[0].contextId).not.toBe(h2.id)
+  expect(JSON.stringify(sentInputs[0].input.context)).toContain('Turn 1')
+  expect(JSON.stringify(sentInputs[0].input.context)).toContain('Answer 1')
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('pi-edit-rebuild-session', editedUser.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'full', fromAgent: { id: 'ag-pi-rebuild' }, toAgent: { id: 'ag-pi-rebuild' } }
+  })
+})

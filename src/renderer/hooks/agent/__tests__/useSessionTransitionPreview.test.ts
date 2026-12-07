@@ -124,7 +124,7 @@ describe('useSessionTransitionPreview', () => {
         initialProps: {
           sessionId: 'session-1',
           agentId: 'agent-b',
-          settledMessageCount: 2,
+          revisionKey: 'rev-1',
           enabled: true
         }
       }
@@ -135,7 +135,7 @@ describe('useSessionTransitionPreview', () => {
     rerender({
       sessionId: 'session-2',
       agentId: 'agent-b',
-      settledMessageCount: 2,
+      revisionKey: 'rev-1',
       enabled: true
     })
     expect(result.current.preview).toBeNull()

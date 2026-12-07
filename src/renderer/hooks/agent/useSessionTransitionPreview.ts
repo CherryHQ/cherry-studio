@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import type { MessageStatus } from '@shared/data/types/message'
 import type { AgentSessionTransitionPreview } from '@shared/ipc/schemas/ai'
 
 const logger = loggerService.withContext('useSessionTransitionPreview')
@@ -11,10 +10,8 @@ export interface UseSessionTransitionPreviewOptions {
   sessionId?: string
   agentId?: string | null
   branchHeadId?: string
-  settledMessageCount?: number
-  handoffPartCount?: number
-  lastMessageId?: string
-  lastMessageStatus?: MessageStatus
+  /** Opaque revision marker updated when settled messages, handoffs, or head state change. */
+  revisionKey?: string
   enabled?: boolean
 }
 
@@ -27,10 +24,7 @@ export function useSessionTransitionPreview({
   sessionId,
   agentId,
   branchHeadId,
-  settledMessageCount,
-  handoffPartCount,
-  lastMessageId,
-  lastMessageStatus,
+  revisionKey,
   enabled = true
 }: UseSessionTransitionPreviewOptions): UseSessionTransitionPreviewResult {
   const [snapshot, setSnapshot] = useState<{
@@ -69,17 +63,7 @@ export function useSessionTransitionPreview({
     return () => {
       cancelled = true
     }
-  }, [
-    agentId,
-    branchHeadId,
-    enabled,
-    handoffPartCount,
-    lastMessageId,
-    lastMessageStatus,
-    refreshSeq,
-    sessionId,
-    settledMessageCount
-  ])
+  }, [agentId, branchHeadId, enabled, refreshSeq, revisionKey, sessionId])
 
   const preview = enabled && sessionId && snapshot?.sessionId === sessionId ? snapshot.preview : null
   return { preview, refresh }
