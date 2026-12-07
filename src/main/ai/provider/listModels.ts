@@ -58,6 +58,7 @@ import { buildCodexFetch } from './config'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { listWorkflows } from './custom/comfyui/comfyuiWorkflowDiscovery'
 import { partitionListableWorkflows } from './custom/comfyui/comfyuiWorkflows'
+import { isRejectedDeepSeekModelId } from './endpoint'
 import {
   createVertexModelListRequest,
   DEFAULT_VERTEX_MODEL_PUBLISHERS,
@@ -1051,12 +1052,14 @@ async function listOpenAICompatibleModels(
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
   return listing(
-    dedup(response.data, (m) => m.id).map((m) =>
-      toModel(m.id, provider, {
-        name: m.name || m.id,
-        ownedBy: m.owned_by
-      })
-    )
+    dedup(response.data, (m) => m.id)
+      .filter((m) => !isRejectedDeepSeekModelId(m.id, baseUrl))
+      .map((m) =>
+        toModel(m.id, provider, {
+          name: m.name || m.id,
+          ownedBy: m.owned_by
+        })
+      )
   )
 }
 
