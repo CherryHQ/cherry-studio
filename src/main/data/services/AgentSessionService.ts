@@ -34,6 +34,7 @@ import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
+import { normalizeAgentWelcomeMessage } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type {
   AgentSessionEntity,
@@ -138,6 +139,7 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     name: clean.name,
     isNameManuallyEdited: clean.isNameManuallyEdited,
     description: clean.description,
+    ...(row.session.welcomeMessage != null ? { welcomeMessage: row.session.welcomeMessage } : {}),
     workspaceId: clean.workspaceId,
     workspace: rowToAgentWorkspace(row.workspace),
     traceId: clean.traceId,
@@ -393,15 +395,27 @@ export class AgentSessionService {
     dto: CreateAgentSessionDto,
     type: AgentSessionType = 'conversation',
     createdAt = Date.now(),
-    taskId: string | null = null
+    taskId: string | null = null,
+    options?: { welcomeMessage?: string | null }
   ): void {
     this.assertAgentExistsTx(tx, dto.agentId)
     if (dto.model !== undefined && dto.model !== null && !isUniqueModelId(dto.model)) {
       throw DataApiErrorFactory.invalidOperation('create session', `unknown model: ${dto.model}`)
     }
-    const [owner] = tx.select({ type: agentsTable.type }).from(agentsTable).where(eq(agentsTable.id, dto.agentId)).all()
+    const [owner] = tx
+      .select({ type: agentsTable.type, configuration: agentsTable.configuration })
+      .from(agentsTable)
+      .where(eq(agentsTable.id, dto.agentId))
+      .all()
     if (owner?.type === 'local' && !agentProviderService.isEnabledTx(tx, dto.agentId))
       throw DataApiErrorFactory.invalidOperation('create session', 'Local agent is disabled')
+
+    const welcomeMessage =
+      options && Object.prototype.hasOwnProperty.call(options, 'welcomeMessage')
+        ? normalizeAgentWelcomeMessage(options.welcomeMessage)
+        : type === 'conversation' && taskId === null
+          ? normalizeAgentWelcomeMessage(owner?.configuration?.welcome_message)
+          : null
 
     let workspaceId: string
     switch (dto.workspace.type) {
@@ -435,6 +449,7 @@ export class AgentSessionService {
       agentId: dto.agentId,
       name: dto.name,
       description: dto.description,
+      welcomeMessage,
       model: dto.model,
       taskId,
       workspaceId,
@@ -787,6 +802,12 @@ export class AgentSessionService {
             )
           })()
 
+          const expectedWelcomeMessage = this.getAgentWelcomeMessageTx(tx, dto.agentId)
+          const welcomeMessageFilter =
+            expectedWelcomeMessage === null
+              ? isNull(sessionsTable.welcomeMessage)
+              : eq(sessionsTable.welcomeMessage, expectedWelcomeMessage)
+
           const reusableRows = tx
             .select({
               session: sessionsTable,
@@ -801,6 +822,7 @@ export class AgentSessionService {
                 eq(sessionsTable.agentId, dto.agentId),
                 isNull(sessionsTable.deletedAt),
                 workspaceFilter,
+                welcomeMessageFilter,
                 dto.excludeSessionId ? notInArray(sessionsTable.id, [dto.excludeSessionId]) : undefined,
                 eq(sessionsTable.isNameManuallyEdited, false),
                 sql`trim(${sessionsTable.name}) = ''`,
@@ -1179,6 +1201,7 @@ export class AgentSessionService {
   ): { row: SessionRow | undefined; clearedTaskScheduleIds: string[]; artifactOwnershipChanged: boolean } {
     const [current] = tx
       .select({
+        type: sessionsTable.type,
         agentId: sessionsTable.agentId,
         taskScheduleId: sessionsTable.taskId,
         model: sessionsTable.model
@@ -1195,9 +1218,10 @@ export class AgentSessionService {
 
     const previousAgentId = current.agentId
     const reassigned = patch.agentId !== undefined && patch.agentId !== previousAgentId
+    let welcomeMessageUpdate: string | null | undefined
     if (reassigned) {
       const owners = tx
-        .select({ id: agentsTable.id, type: agentsTable.type })
+        .select({ id: agentsTable.id, type: agentsTable.type, configuration: agentsTable.configuration })
         .from(agentsTable)
         .where(
           inArray(
@@ -1209,6 +1233,9 @@ export class AgentSessionService {
       const target = owners.find((owner) => owner.id === patch.agentId)
       if (target?.type === 'local' && !agentProviderService.isEnabledTx(tx, target.id)) {
         throw DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled')
+      }
+      if (current.type === 'conversation' && current.taskScheduleId === null && !this.hasSessionMessagesTx(tx, id)) {
+        welcomeMessageUpdate = normalizeAgentWelcomeMessage(target?.configuration?.welcome_message)
       }
       if (patch.model === undefined && current.model != null) {
         // A cross-runtime reassignment may make the override unservable, so clear it atomically;
@@ -1229,9 +1256,11 @@ export class AgentSessionService {
     if (reassigned && current.taskScheduleId) {
       this.clearTaskReuseTx(tx, eq(sessionsTable.id, id))
     }
+    const dbPatch: Partial<typeof sessionsTable.$inferInsert> =
+      welcomeMessageUpdate !== undefined ? { ...patch, welcomeMessage: welcomeMessageUpdate } : patch
     const [row] = tx
       .update(sessionsTable)
-      .set(patch)
+      .set(dbPatch)
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .returning()
       .all()
@@ -1316,14 +1345,28 @@ export class AgentSessionService {
     return row
   }
 
-  private assertSessionHasNoMessagesTx(tx: DbOrTx, sessionId: string): void {
+  private getAgentWelcomeMessageTx(tx: DbOrTx, agentId: string): string | null {
+    const [agent] = tx
+      .select({ configuration: agentsTable.configuration })
+      .from(agentsTable)
+      .where(eq(agentsTable.id, agentId))
+      .limit(1)
+      .all()
+    return normalizeAgentWelcomeMessage(agent?.configuration?.welcome_message)
+  }
+
+  private hasSessionMessagesTx(tx: DbOrTx, sessionId: string): boolean {
     const [message] = tx
       .select({ id: agentSessionMessageTable.id })
       .from(agentSessionMessageTable)
       .where(and(eq(agentSessionMessageTable.sessionId, sessionId), sql`${agentSessionMessageTable.role} != 'root'`))
       .limit(1)
       .all()
-    if (message) {
+    return Boolean(message)
+  }
+
+  private assertSessionHasNoMessagesTx(tx: DbOrTx, sessionId: string): void {
+    if (this.hasSessionMessagesTx(tx, sessionId)) {
       throw DataApiErrorFactory.invalidOperation(
         'update session workspace',
         'workspace cannot be changed after messages are sent'
@@ -1341,6 +1384,7 @@ export class AgentSessionService {
       taskId?: string | null
       name: string
       description?: string
+      welcomeMessage?: string | null
       model?: UniqueModelId | null
       workspaceId: string
       createdAt: number

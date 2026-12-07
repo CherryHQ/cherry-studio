@@ -94,6 +94,7 @@ type AgentEditFormValues = {
   languageMode: AgentLanguageMode
   languageCustom: string
   claudeCodeNativePromptEnabled: boolean
+  welcomeMessage: string
   promptOverrides: AgentPromptOverrides
 }
 
@@ -138,6 +139,7 @@ function defaultValuesForAgent(resource: AgentDetail): AgentEditFormValues {
     languageMode: form.languageMode,
     languageCustom: form.languageCustom,
     claudeCodeNativePromptEnabled: form.claudeCodeNativePromptEnabled,
+    welcomeMessage: form.welcomeMessage,
     promptOverrides: form.promptOverrides
   }
 }
@@ -173,6 +175,7 @@ function buildAgentFormState(baseline: AgentFormState, values: AgentEditFormValu
     languageMode: values.languageMode,
     languageCustom: values.languageCustom,
     claudeCodeNativePromptEnabled: values.claudeCodeNativePromptEnabled,
+    welcomeMessage: values.welcomeMessage,
     promptOverrides: values.promptOverrides
   }
 }
@@ -215,6 +218,7 @@ function advanceAgentFormBaseline(
     }
     if (hasOwn(configuration, 'claude_code_native_prompt_enabled'))
       next.claudeCodeNativePromptEnabled = submitted.claudeCodeNativePromptEnabled
+    if (hasOwn(configuration, 'welcome_message')) next.welcomeMessage = submitted.welcomeMessage
     if (hasOwn(configuration, 'prompt_overrides')) next.promptOverrides = { ...submitted.promptOverrides }
   }
 
@@ -886,6 +890,7 @@ function AgentSettingsCards({
         <SettingsRow label={memoryLabel}>
           <SettingsLinkButton label={memoryLabel} onClick={() => onOpen('memory')} />
         </SettingsRow>
+        <WelcomeMessageRow form={form} />
         <EnvVarsRow form={form} />
       </SettingsSection>
     </div>
@@ -1022,6 +1027,34 @@ function countHeartbeatTasks(content: string): number {
     .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
     .split('\n')
     .filter((line) => line.trim()).length
+}
+
+function WelcomeMessageRow({ form }: { form: UseFormReturn<AgentEditFormValues> }) {
+  const { t } = useTranslation()
+  const label = t('library.config.agent.field.welcome_message.label')
+
+  return (
+    <FormField
+      control={form.control}
+      name="welcomeMessage"
+      render={({ field }) => (
+        <SettingsRow
+          label={label}
+          hint={t('library.config.agent.field.welcome_message.help')}
+          below={
+            <Textarea.Input
+              value={field.value}
+              onValueChange={field.onChange}
+              aria-label={label}
+              placeholder={t('library.config.agent.field.welcome_message.placeholder')}
+              rows={3}
+              className="min-h-20 text-sm"
+            />
+          }
+        />
+      )}
+    />
+  )
 }
 
 function EnvVarsRow({ form }: { form: UseFormReturn<AgentEditFormValues> }) {

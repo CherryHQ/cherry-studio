@@ -426,6 +426,23 @@ describe('MessageList', () => {
     expect(messageListSearchMock.props?.messages.map((message) => message.id)).toEqual(['sent'])
   })
 
+  it('renders beforeMessages inside the scroller above regular messages without altering search messages', () => {
+    render(
+      <MessageListProvider
+        value={createValue([createMessage('first-user', 'user')], {
+          beforeMessages: <div data-testid="welcome-banner">Welcome to Agent</div>
+        })}>
+        <MessageList enableSearch />
+      </MessageListProvider>
+    )
+
+    const virtualList = screen.getByTestId('virtual-list')
+    const banner = within(virtualList).getByTestId('welcome-banner')
+    const firstMessage = within(virtualList).getByTestId('message-node-first-user')
+    expect(banner.compareDocumentPosition(firstMessage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(messageListSearchMock.props?.messages.map((message) => message.id)).toEqual(['first-user'])
+  })
+
   beforeEach(() => {
     scrollToBottom.mockClear()
     scrollToTop.mockClear()

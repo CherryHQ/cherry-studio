@@ -25,6 +25,7 @@ interface AgentChatMainProps {
   agentId?: string
   sessionId: string
   workspacePath?: string
+  welcomeMessage?: string | null
   messages: CherryUIMessage[]
   historyActions?: Readonly<Record<string, AgentSessionHistoryActions | undefined>>
   activeAgent: GetAgentResponse | undefined
@@ -53,6 +54,7 @@ export default function AgentChatMain({
   agentId,
   sessionId,
   workspacePath,
+  welcomeMessage,
   messages,
   historyActions,
   activeAgent,
@@ -92,6 +94,7 @@ export default function AgentChatMain({
           agentId={agentId}
           sessionId={sessionId}
           workspacePath={workspacePath}
+          welcomeMessage={welcomeMessage}
           messages={messages}
           historyActions={historyActions}
           activeAgent={activeAgent}

@@ -357,3 +357,50 @@ it.each(['pi-durable', 'claude-code'] as const)(
     expect(historical.map((row) => row.data.runtimeAnchor)).toEqual([undefined, undefined])
   }
 )
+
+it('includes a session welcome message on the first turn and omits it after clear or native input', async () => {
+  dbh.db
+    .insert(agentSessionTable)
+    .values({
+      id: 'welcome-session',
+      agentId: 'agent',
+      workspaceId: 'work',
+      name: 'Welcome',
+      welcomeMessage: 'Pick an option:\n1. Summarize\n2. Translate',
+      orderKey: 'a1'
+    })
+    .run()
+
+  const first = messages.saveMessage({
+    sessionId: 'welcome-session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: '1' }] } }
+  })
+  const firstHistory = await readSessionHistory('welcome-session', first.id)
+  const firstContent = buildAgentUserContent(first, firstHistory)
+  expect(firstContent).toContain('"role":"assistant"')
+  expect(firstContent).toContain('Pick an option:\\n1. Summarize\\n2. Translate')
+  expect(firstContent.endsWith('1')).toBe(true)
+
+  // Once native input has been submitted on this context, the welcome message is not re-injected.
+  const context = prepareDurableBranch('welcome-session', first.id)
+  prepareNativeSubmission('welcome-session', first.id, context.id, {
+    text: firstContent,
+    parts: first.data.parts
+  })
+  const followUp = messages.saveMessage({
+    sessionId: 'welcome-session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Next' }] } }
+  })
+  expect(await readSessionHistory('welcome-session', followUp.id, context.id)).toBeUndefined()
+
+  // After /clear, the welcome message is no longer prepended to fresh history.
+  messages.saveMessage({
+    sessionId: 'welcome-session',
+    message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+  })
+  const afterClear = messages.saveMessage({
+    sessionId: 'welcome-session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Fresh start' }] } }
+  })
+  expect(await readSessionHistory('welcome-session', afterClear.id)).toBeUndefined()
+})

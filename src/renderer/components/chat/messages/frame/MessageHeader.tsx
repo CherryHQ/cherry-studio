@@ -30,6 +30,7 @@ interface Props {
   isGroupContextMessage?: boolean
   showModelIdentity?: boolean
   showHeader?: boolean
+  selectable?: boolean
   actionsSlot?: ReactNode
   contentSlot?: ReactNode
   footerSlot?: ReactNode
@@ -110,6 +111,7 @@ const MessageHeader: FC<Props> = memo(
     isGroupContextMessage,
     showModelIdentity = false,
     showHeader = true,
+    selectable = true,
     actionsSlot,
     contentSlot,
     footerSlot
@@ -285,7 +287,7 @@ const MessageHeader: FC<Props> = memo(
             </div>
           )}
         </div>
-        {isMultiSelectMode && (
+        {isMultiSelectMode && selectable && (
           <Checkbox
             data-message-select-checkbox
             checked={isSelected}

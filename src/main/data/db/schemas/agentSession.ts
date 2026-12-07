@@ -22,6 +22,8 @@ export const agentSessionTable = sqliteTable(
     // Whether the name was manually edited by user.
     isNameManuallyEdited: integer({ mode: 'boolean' }).notNull().default(false),
     description: text().notNull().default(''),
+    /** Snapshot of the agent's welcome message captured at session creation so edits do not mutate existing sessions. */
+    welcomeMessage: text(),
     workspaceId: text()
       .notNull()
       .references(() => agentWorkspaceTable.id, { onDelete: 'cascade' }),

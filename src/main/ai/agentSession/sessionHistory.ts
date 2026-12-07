@@ -1,13 +1,16 @@
 import { getToolName, isToolUIPart } from 'ai'
+import { eq } from 'drizzle-orm'
 
 import { application } from '@application'
 import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { readAgentSessionPath } from '@data/services/agentSessionMessageTree'
 import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
 import { isPersistedToolOutput, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS } from '@shared/ai/transport'
+import { normalizeAgentWelcomeMessage } from '@shared/data/api/schemas/agents'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 function formatToolExcerpt({ head, tail }: Pick<ReturnType<typeof computeHeadTailExcerpt>, 'head' | 'tail'>) {
@@ -36,7 +39,8 @@ export async function readSessionHistory(
   includeBoundary = false
 ): Promise<CherryMessagePart[] | undefined> {
   if (contextId && messages.hasContextModelInput(sessionId, contextId)) return
-  const path = readAgentSessionPath(application.get('DbService').getDb(), sessionId, beforeMessageId)
+  const db = application.get('DbService').getDb()
+  const path = readAgentSessionPath(db, sessionId, beforeMessageId)
   const before = path.findIndex((row) => row.id === beforeMessageId)
   if (before < 0) return
   const contextRow = contextId ? contexts.context(contextId) : undefined
@@ -60,6 +64,23 @@ export async function readSessionHistory(
     return
   const history: string[] = []
   const files: CherryMessagePart[] = []
+  if (boundary < 0) {
+    const sessionRow = db
+      .select({ welcomeMessage: agentSessionTable.welcomeMessage })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, sessionId))
+      .get()
+    const welcomeMessage = normalizeAgentWelcomeMessage(sessionRow?.welcomeMessage)
+    if (welcomeMessage) {
+      history.push(
+        JSON.stringify({
+          role: 'assistant',
+          status: 'success',
+          parts: [{ type: 'text', text: welcomeMessage }]
+        })
+      )
+    }
+  }
   for (const row of prefix) {
     if (
       row.status === 'pending' ||

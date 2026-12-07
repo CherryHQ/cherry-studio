@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
-import { AgentConfigurationSchema, type AgentEntity } from '@shared/data/api/schemas/agents'
+import {
+  AgentConfigurationSchema,
+  type AgentEntity,
+  normalizeAgentWelcomeMessage
+} from '@shared/data/api/schemas/agents'
 
 import {
   type AgentFormState,
   applyAgentFormPatch,
+  buildAgentSettingsConfiguration,
   buildInitialAgentFormState,
   diffAgentSaveIntent,
   diffAgentUpdate
@@ -381,5 +386,51 @@ describe('agent reply language tri-state', () => {
     const next = { ...baseline, languageCustom: '  English  ' }
 
     expect(diffAgentUpdate(baseline, next)).toBeNull()
+  })
+})
+
+describe('agent welcome message', () => {
+  it('defaults to an empty string and hydrates persisted markdown content', () => {
+    expect(buildInitialAgentFormState(createAgent()).welcomeMessage).toBe('')
+    expect(
+      buildInitialAgentFormState(
+        createAgent({ configuration: { welcome_message: '## Welcome\n\n1. Ask a question\n2. Run a task' } })
+      ).welcomeMessage
+    ).toBe('## Welcome\n\n1. Ask a question\n2. Run a task')
+  })
+
+  it('emits welcome_message patches when edited and cleared', () => {
+    const baseline = buildInitialAgentFormState(createAgent())
+    const edited = { ...baseline, welcomeMessage: 'Hi!\n- Option 1\n- Option 2' }
+    expect(diffAgentUpdate(baseline, edited)?.dto.configuration).toEqual({
+      welcome_message: 'Hi!\n- Option 1\n- Option 2'
+    })
+
+    const cleared = { ...edited, welcomeMessage: '' }
+    expect(diffAgentUpdate(edited, cleared)?.dto.configuration).toEqual({
+      welcome_message: ''
+    })
+  })
+
+  it('includes welcome_message in create configuration when non-empty', () => {
+    const configuration = buildAgentSettingsConfiguration({
+      languageMode: 'inherit',
+      languageCustom: '',
+      heartbeatEnabled: false,
+      heartbeatInterval: 30,
+      heartbeatTimeoutMinutes: 10,
+      envVarsText: '',
+      welcomeMessage: '**Hello!** Pick an option.'
+    })
+
+    expect(configuration.welcome_message).toBe('**Hello!** Pick an option.')
+  })
+
+  it('normalizes empty and whitespace-only welcome messages to null', () => {
+    expect(normalizeAgentWelcomeMessage(undefined)).toBeNull()
+    expect(normalizeAgentWelcomeMessage(null)).toBeNull()
+    expect(normalizeAgentWelcomeMessage('')).toBeNull()
+    expect(normalizeAgentWelcomeMessage('   \n\t  ')).toBeNull()
+    expect(normalizeAgentWelcomeMessage('  # Hello  ')).toBe('  # Hello  ')
   })
 })

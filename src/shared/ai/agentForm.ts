@@ -64,6 +64,8 @@ export interface AgentFormState {
   languageCustom: string
   /** Pi Durable only: the Agent's own text for guidance blocks of its System Prompt. */
   claudeCodeNativePromptEnabled: boolean
+  /** Optional Markdown greeting shown when opening a new session. */
+  welcomeMessage: string
   promptOverrides: AgentPromptOverrides
 }
 
@@ -134,6 +136,7 @@ export function buildInitialAgentFormState(agent?: AgentEntity | null, skillIds:
     heartbeatTimeoutMinutes: normalizeHeartbeatTimeoutMinutes(cfg.heartbeat_timeout_minutes),
     ...initialLanguageFields(cfg.language),
     claudeCodeNativePromptEnabled: cfg.claude_code_native_prompt_enabled !== false,
+    welcomeMessage: asString(cfg.welcome_message),
     promptOverrides: { ...cfg.prompt_overrides }
   }
 }
@@ -268,6 +271,10 @@ export function diffAgentUpdate(baseline: AgentFormState, next: AgentFormState):
     cfgPatch.claude_code_native_prompt_enabled = next.claudeCodeNativePromptEnabled
     cfgDirty = true
   }
+  if (baseline.welcomeMessage !== next.welcomeMessage) {
+    cfgPatch.welcome_message = next.welcomeMessage
+    cfgDirty = true
+  }
 
   const overridesPatch = diffPromptOverrides(baseline.promptOverrides, next.promptOverrides)
   if (overridesPatch) {
@@ -300,7 +307,7 @@ export type AgentCreateSettings = Pick<
   | 'heartbeatTimeoutMinutes'
   | 'envVarsText'
 > &
-  Partial<Pick<AgentFormState, 'claudeCodeNativePromptEnabled'>>
+  Partial<Pick<AgentFormState, 'claudeCodeNativePromptEnabled' | 'welcomeMessage'>>
 
 /**
  * The configuration a new Agent's advanced settings produce: the keys that differ from a blank Agent,

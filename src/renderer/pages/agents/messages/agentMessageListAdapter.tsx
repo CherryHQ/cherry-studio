@@ -171,6 +171,7 @@ interface AgentMessageListParams {
   projectionTarget?: ProjectionTarget
   messageNavigation: string
   workspacePath?: string
+  beforeMessages?: MessageListState['beforeMessages']
   messageTail?: MessageListState['messageTail']
   afterMessages?: MessageListState['afterMessages']
 }
@@ -243,6 +244,7 @@ export function useAgentMessageListProviderValue({
   messageNavigation,
   projectionTarget,
   workspacePath,
+  beforeMessages,
   messageTail,
   afterMessages
 }: AgentMessageListParams): MessageListProviderValue {
@@ -579,6 +581,7 @@ export function useAgentMessageListProviderValue({
                 )?.id ?? messageTail.messageId
             }
           : undefined,
+      beforeMessages,
       afterMessages: normalInteractionsEnabled ? afterMessages : undefined,
       isInitialLoading: isLoading && messageItems.length === 0,
       hasOlder,
@@ -608,6 +611,7 @@ export function useAgentMessageListProviderValue({
       messageItems,
       messageActivityStore,
       messageTail,
+      beforeMessages,
       afterMessages,
       normalInteractionsEnabled,
       timeline.parts,

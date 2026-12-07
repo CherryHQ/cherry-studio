@@ -37,6 +37,8 @@ export const AgentSessionEntitySchema = z.strictObject({
   name: SessionNameEntitySchema,
   isNameManuallyEdited: z.boolean(),
   description: z.string().optional(),
+  /** Snapshot of the agent's welcome message captured when the session was created. */
+  welcomeMessage: z.string().nullable().optional(),
   importMetadata: AgentSessionImportMetadataSchema.nullable().optional(),
   workspaceId: z.string(),
   workspace: AgentWorkspaceEntitySchema,

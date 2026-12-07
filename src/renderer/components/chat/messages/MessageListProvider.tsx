@@ -54,6 +54,7 @@ type MessageListDataValue = Pick<
   MessageListState,
   | 'topic'
   | 'beforeList'
+  | 'beforeMessages'
   | 'afterMessages'
   | 'messageHead'
   | 'messageTail'
@@ -141,6 +142,7 @@ export const MessageListProvider = ({
     () => ({
       topic: state.topic,
       beforeList: state.beforeList,
+      beforeMessages: state.beforeMessages,
       afterMessages: state.afterMessages,
       messageHead: state.messageHead,
       messageTail: state.messageTail,
@@ -159,6 +161,7 @@ export const MessageListProvider = ({
     [
       state.topic,
       state.beforeList,
+      state.beforeMessages,
       state.afterMessages,
       state.messageHead,
       state.messageTail,

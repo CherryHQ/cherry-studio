@@ -817,11 +817,19 @@ export class ChannelMessageHandler {
     }
     const sessionId = randomUUID()
     application.get('DbService').withWriteTx((tx) => {
-      agentSessionService.createTx(tx, sessionId, {
-        agentId,
-        name: 'Channel session',
-        workspace: channelRow.workspace
-      })
+      agentSessionService.createTx(
+        tx,
+        sessionId,
+        {
+          agentId,
+          name: 'Channel session',
+          workspace: channelRow.workspace
+        },
+        'conversation',
+        Date.now(),
+        null,
+        { welcomeMessage: null }
+      )
       channelService.activateSessionTx(tx, {
         channelId,
         conversationId,

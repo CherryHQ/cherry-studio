@@ -4,7 +4,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import AgentSessionMessages from '../AgentSessionMessages'
 
-const useAgentMessageListProviderValueMock = vi.hoisted(() => vi.fn(() => ({ state: {}, actions: {}, meta: {} })))
+const useAgentMessageListProviderValueMock = vi.hoisted(() =>
+  vi.fn<
+    (params?: { beforeMessages?: React.ReactNode; [key: string]: unknown }) => {
+      state: object
+      actions: object
+      meta: object
+    }
+  >(() => ({
+    state: {},
+    actions: {},
+    meta: {}
+  }))
+)
 const ipcRequestMock = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)))
 const ipcListenMock = vi.hoisted(() =>
   vi.fn<
@@ -128,5 +140,50 @@ describe('AgentSessionMessages', () => {
 
     view.unmount()
     expect(ipcRequestMock).not.toHaveBeenCalled()
+  })
+
+  it('passes a pre-placed welcome message beforeMessages when non-empty and at the start of history', () => {
+    render(
+      <AgentSessionMessages
+        agentId="agent-1"
+        sessionId="session-1"
+        welcomeMessage={'## Welcome\n\n1. Ask a question'}
+        activeAgent={{ id: 'agent-1', name: 'Helper', configuration: { welcome_message: 'Live edited value' } } as any}
+        messages={[]}
+        partsByMessageId={{}}
+        isLoading={false}
+      />
+    )
+
+    const call = useAgentMessageListProviderValueMock.mock.calls.at(-1)?.[0]
+    expect(call?.beforeMessages).toBeDefined()
+    expect(ipcRequestMock).not.toHaveBeenCalled()
+  })
+
+  it('omits beforeMessages when welcomeMessage is blank or older history has not finished loading', () => {
+    render(
+      <AgentSessionMessages
+        agentId="agent-1"
+        sessionId="session-1"
+        welcomeMessage="   "
+        messages={[]}
+        partsByMessageId={{}}
+        isLoading={false}
+      />
+    )
+    expect(useAgentMessageListProviderValueMock.mock.calls.at(-1)?.[0]?.beforeMessages).toBeUndefined()
+
+    render(
+      <AgentSessionMessages
+        agentId="agent-1"
+        sessionId="session-1"
+        welcomeMessage="Hello!"
+        hasOlder
+        messages={[]}
+        partsByMessageId={{}}
+        isLoading={false}
+      />
+    )
+    expect(useAgentMessageListProviderValueMock.mock.calls.at(-1)?.[0]?.beforeMessages).toBeUndefined()
   })
 })

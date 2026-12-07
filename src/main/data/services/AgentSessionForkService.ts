@@ -170,7 +170,9 @@ export class AgentSessionForkService {
           source.workspace.type === 'system' ? { type: 'system' } : { type: 'user', workspaceId: source.workspace.id }
       },
       'conversation',
-      input.createdAt
+      input.createdAt,
+      null,
+      { welcomeMessage: source.session.welcomeMessage }
     )
     agentSessionMessageService.insertForkMessagesTx(
       tx,

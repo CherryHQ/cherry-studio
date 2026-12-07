@@ -46,6 +46,7 @@ interface Props {
   index?: number
   total?: number
   hideMenuBar?: boolean
+  selectable?: boolean
   style?: React.CSSProperties
   isGrouped?: boolean
   isStreaming?: boolean
@@ -63,6 +64,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   // assistant,
   index,
   hideMenuBar = false,
+  selectable = true,
   isGrouped,
   onSelectContext,
   isGroupContextMessage,
@@ -182,14 +184,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
 
   const handleMessageSelectClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      if (!isMultiSelectMode) return
+      if (!isMultiSelectMode || !selectable) return
       if ((event.target as HTMLElement | null)?.closest('[role="checkbox"]')) return
 
       event.preventDefault()
       event.stopPropagation()
       actions.selectMessage?.(message.id, !isSelected)
     },
-    [actions, isMultiSelectMode, isSelected, message.id]
+    [actions, isMultiSelectMode, isSelected, message.id, selectable]
   )
 
   // No checkbox is rendered past this point; useMessageSelectionController's selectableIds mirrors this exclusion.
@@ -310,7 +312,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           'message-user': isUserMessage,
           'message-system': message.role === 'system',
           'bg-muted px-3 pb-2 opacity-70 outline-offset-[-1px] [outline:1px_solid_var(--border)]': isEditing,
-          'cursor-pointer': isMultiSelectMode
+          'cursor-pointer': isMultiSelectMode && selectable
         })
       )}
       aria-disabled={isEditing ? true : undefined}
@@ -337,6 +339,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           isGroupContextMessage={isGroupContextMessage}
           showModelIdentity={showModelIdentity}
           showHeader={message.showHeader}
+          selectable={selectable}
           contentSlot={plainMessageContent}
           footerSlot={userFooter ?? assistantFooter}
         />

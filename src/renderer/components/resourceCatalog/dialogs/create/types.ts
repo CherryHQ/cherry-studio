@@ -49,7 +49,8 @@ export type ResourceCreateWizardFormValues = {
   disabledTools: string[]
   // agent channels step
   channels: ChannelDraftItem[]
-  // agent advanced step: reply language, heartbeat, env vars
+  // agent advanced step: welcome message, reply language, heartbeat, env vars
+  welcomeMessage: string
 } & AgentCreateSettings
 
 /**

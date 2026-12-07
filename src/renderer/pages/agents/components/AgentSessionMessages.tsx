@@ -1,9 +1,10 @@
 import { memo, useEffect, useMemo } from 'react'
 
+import MessageItem from '@renderer/components/chat/messages/frame/MessageFrame'
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
 import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent'
-import type { MessageListState } from '@renderer/components/chat/messages/types'
+import type { MessageListItem, MessageListState } from '@renderer/components/chat/messages/types'
 import type {
   MessageListActions,
   MessageListSelectAllPagination,
@@ -22,8 +23,9 @@ import { type Topic, TopicType } from '@renderer/types/topic'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { normalizeAgentWelcomeMessage } from '@shared/data/api/schemas/agents'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
-import type { CherryUIMessage } from '@shared/data/types/message'
+import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 import { type NavigateToForkSource, useAgentMessageListProviderValue } from '../messages/agentMessageListAdapter'
 import { AgentPendingAttachments } from '../messages/AgentPendingAttachments'
@@ -33,6 +35,7 @@ type Props = {
   agentId?: string
   sessionId: string
   workspacePath?: string
+  welcomeMessage?: string | null
   messages: CherryUIMessage[]
   historyActions?: Readonly<Record<string, AgentSessionHistoryActions | undefined>>
   activeAgent?: GetAgentResponse
@@ -68,6 +71,7 @@ const AgentSessionMessages = ({
   agentId,
   sessionId,
   workspacePath,
+  welcomeMessage,
   messages,
   historyActions,
   activeAgent,
@@ -166,6 +170,31 @@ const AgentSessionMessages = ({
   const diagnosticReport = useMemo(() => ({ location: 'agent' }), [])
 
   const messageIds = useStableStringArray(messages.map((message) => message.id))
+  const resolvedWelcomeMessage = normalizeAgentWelcomeMessage(
+    welcomeMessage !== undefined ? welcomeMessage : session?.welcomeMessage
+  )
+  const beforeMessages = useMemo(() => {
+    if (hasOlder || !resolvedWelcomeMessage) return undefined
+    const welcomeId = `welcome:${sessionId}`
+    const welcomePartId = `${welcomeId}:text`
+    const item: MessageListItem = {
+      id: welcomeId,
+      role: 'assistant',
+      partIds: [welcomePartId],
+      assistantId: sessionAssistantId,
+      topicId: sessionTopicId,
+      parentId: null,
+      createdAt: sessionCreatedAt,
+      status: 'success',
+      showHeader: true
+    }
+    const parts: CherryMessagePart[] = [{ type: 'text', text: resolvedWelcomeMessage }]
+    return (
+      <div data-testid="agent-welcome-message">
+        <MessageItem message={item} messageParts={parts} hideMenuBar selectable={false} />
+      </div>
+    )
+  }, [hasOlder, resolvedWelcomeMessage, sessionAssistantId, sessionCreatedAt, sessionId, sessionTopicId])
   const afterMessages = useMemo(
     () => <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />,
     [messageIds, sessionId]
@@ -207,6 +236,7 @@ const AgentSessionMessages = ({
     scrollToBottomOnSend: true,
     messageNavigation,
     workspacePath: workspacePath ?? session?.workspace?.path,
+    beforeMessages,
     messageTail,
     afterMessages
   })

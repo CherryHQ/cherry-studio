@@ -110,6 +110,7 @@ function getDefaultValues(
     heartbeatEnabled: DEFAULT_HEARTBEAT_ENABLED,
     heartbeatInterval: DEFAULT_HEARTBEAT_INTERVAL_MINUTES,
     heartbeatTimeoutMinutes: DEFAULT_HEARTBEAT_TIMEOUT_MINUTES,
+    welcomeMessage: '',
     envVarsText: '',
     ...initialValues
   }
@@ -540,6 +541,7 @@ export function ResourceCreateWizard({
         heartbeatEnabled: values.heartbeatEnabled,
         heartbeatInterval: values.heartbeatInterval,
         heartbeatTimeoutMinutes: values.heartbeatTimeoutMinutes,
+        ...(values.welcomeMessage ? { welcomeMessage: values.welcomeMessage } : {}),
         envVarsText: values.envVarsText
       }
     }

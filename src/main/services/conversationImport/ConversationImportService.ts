@@ -327,7 +327,9 @@ export class ConversationImportService extends BaseService {
                 workspace
               },
               'conversation',
-              range.start
+              range.start,
+              null,
+              { welcomeMessage: null }
             )
             agentSessionService.setImportMetadataTx(
               tx,

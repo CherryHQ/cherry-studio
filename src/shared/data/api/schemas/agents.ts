@@ -88,6 +88,8 @@ export const AgentConfigurationSchema = z
       .optional(),
     language: AgentLanguageSchema.nullable().optional(),
     claude_code_native_prompt_enabled: z.boolean().optional(),
+    /** Optional Markdown greeting pre-placed when starting a new session. */
+    welcome_message: z.string().optional(),
     /** The Agent's own text for editable blocks of its System Prompt. */
     prompt_overrides: AgentPromptOverridesSchema.optional()
   })
@@ -97,6 +99,12 @@ export const AgentConfigurationSchema = z
   .loose()
   .extend({ localRuntime: z.never().optional() })
 export type AgentConfiguration = z.infer<typeof AgentConfigurationSchema>
+
+/** Returns the welcome message if it contains non-whitespace content, otherwise null. */
+export function normalizeAgentWelcomeMessage(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  return raw.trim().length > 0 ? raw : null
+}
 
 /**
  * Read-side sanitizer for stored configuration JSON.

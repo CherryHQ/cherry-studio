@@ -81,6 +81,29 @@ export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
         }}
         heading={<h3 className="-mb-2 font-medium text-foreground text-sm">{t('library.config.prompt.label')}</h3>}
       />
+      <FormField
+        control={form.control}
+        name="welcomeMessage"
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel className="gap-1.5">
+              {t('library.config.agent.field.welcome_message.label')}
+              <span className="font-normal text-muted-foreground text-xs">
+                {t('library.config.agent.field.welcome_message.help')}
+              </span>
+            </FormLabel>
+            <FormControl>
+              <Textarea.Input
+                value={field.value}
+                onValueChange={field.onChange}
+                placeholder={t('library.config.agent.field.welcome_message.placeholder')}
+                rows={3}
+                className="min-h-20 text-sm"
+              />
+            </FormControl>
+          </FormItem>
+        )}
+      />
       {/* Same row as the edit window: name left, compact select right, "Other language…" input below. */}
       <div className="grid min-h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-xl border border-border-subtle px-3 py-2.5 [&>input]:col-span-2 [&>input]:mt-2">
         <span className="text-foreground text-sm">{t('library.config.agent.field.language.label')}</span>

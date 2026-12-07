@@ -399,6 +399,9 @@ vi.mock('react-i18next', async (importOriginal) => {
           'library.config.agent.field.env_vars.help': 'One KEY=VALUE per line',
           'library.config.agent.field.env_vars.label': 'Environment variables',
           'library.config.agent.field.env_vars.placeholder': 'KEY=value\nANOTHER_KEY=another_value',
+          'library.config.agent.field.welcome_message.help': 'Shown when starting a new session. Supports Markdown.',
+          'library.config.agent.field.welcome_message.label': 'Welcome message',
+          'library.config.agent.field.welcome_message.placeholder': 'Hello! How can I help you today?',
           'library.config.agent.field.permission_mode.label': 'Permission mode',
           'library.config.agent.section.permission.desc': 'Permission options.',
           'library.config.agent.section.permission.title': 'Permission',
@@ -2037,6 +2040,39 @@ describe('edit dialogs', () => {
       expect.objectContaining({
         env_vars: { FOO: 'bar' },
         permission_mode: 'plan'
+      })
+    )
+  })
+
+  it('auto-saves and clears the agent welcome message', async () => {
+    render(
+      <AgentEditDialog
+        open
+        resource={{ ...AGENT, configuration: { ...AGENT.configuration, welcome_message: 'Initial hello' } }}
+        onOpenChange={vi.fn()}
+        initialTab="advanced"
+      />
+    )
+
+    const textbox = screen.getByRole('textbox', { name: 'Welcome message' })
+    expect(textbox).toHaveValue('Initial hello')
+
+    fireEvent.change(textbox, { target: { value: '## Hello\n1. Option A' } })
+    await waitFor(() =>
+      expect(updateAgentMock).toHaveBeenCalledWith({
+        body: expect.objectContaining({
+          configuration: expect.objectContaining({ welcome_message: '## Hello\n1. Option A' })
+        })
+      })
+    )
+
+    updateAgentMock.mockClear()
+    fireEvent.change(textbox, { target: { value: '' } })
+    await waitFor(() =>
+      expect(updateAgentMock).toHaveBeenCalledWith({
+        body: expect.objectContaining({
+          configuration: expect.objectContaining({ welcome_message: '' })
+        })
       })
     )
   })

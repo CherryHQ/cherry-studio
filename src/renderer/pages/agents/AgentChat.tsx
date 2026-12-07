@@ -54,6 +54,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { getLocalAgentProtocol } from '@shared/ai/localAgent'
+import { normalizeAgentWelcomeMessage } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
@@ -806,6 +807,7 @@ const AgentChatSessionCenter = ({
       )}
     </div>
   )
+  const hasWelcomeMessage = normalizeAgentWelcomeMessage(session.welcomeMessage) !== null
   const messageList = (
     <AgentChatMain
       placement="docked"
@@ -813,6 +815,7 @@ const AgentChatSessionCenter = ({
       agentId={agentId}
       sessionId={runtime.sessionId}
       workspacePath={session.workspace?.path}
+      welcomeMessage={session.welcomeMessage}
       messages={runtime.uiMessages}
       historyActions={runtime.historyActions}
       activeAgent={activeAgent}
@@ -837,7 +840,7 @@ const AgentChatSessionCenter = ({
   )
   const main = (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      {isEmptyConversation && (
+      {isEmptyConversation && !hasWelcomeMessage && (
         <div className="pointer-events-none absolute inset-0 z-10">
           <ConversationGreeting
             avatarIcon={

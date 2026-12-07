@@ -316,4 +316,12 @@ describe('MessageHeader', () => {
       query: { sessionId: 'session-source' }
     })
   })
+
+  it('hides the multi-select checkbox when selectable is false', () => {
+    providerState.selection = { isMultiSelectMode: true, selectedMessageIds: [] }
+
+    render(<MessageHeader message={createMessage('assistant')} selectable={false} />)
+
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+  })
 })

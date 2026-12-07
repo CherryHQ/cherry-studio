@@ -354,6 +354,8 @@ export interface MessageListState {
   /** When provided, streaming updates stay isolated from historical message subtrees. */
   streamingLayers?: MessageStreamingLayers
   beforeList?: ReactNode
+  /** Static presentation inside the scroller before the first message, excluded from history actions. */
+  beforeMessages?: ReactNode
   /** Transient presentation inside the scroller, excluded from history actions and exports. */
   afterMessages?: ReactNode
   /** Optional adapter-owned content rendered after one message's body. */

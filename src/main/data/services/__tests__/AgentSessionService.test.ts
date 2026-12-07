@@ -742,6 +742,107 @@ describe('AgentSessionService', () => {
       expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(2, [{ endpoint: '/pins', kind: 'membership' }])
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledTimes(2)
     })
+
+    it('snapshots welcome_message on new sessions and isolates existing sessions when edited', async () => {
+      const workspace = await createWorkspace('welcome-message')
+      await dbh.db
+        .update(agentTable)
+        .set({ configuration: { welcome_message: '## Hello\n1. Inspect\n2. Fix' } })
+        .where(eq(agentTable.id, 'agent-session-test'))
+
+      const first = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+        agentId: 'agent-session-test',
+        workspace: { type: 'user', workspaceId: workspace.id }
+      })
+      expect(first.created).toBe(true)
+      expect(first.session.welcomeMessage).toBe('## Hello\n1. Inspect\n2. Fix')
+
+      // Repeated requests reuse the placeholder while the welcome message is unchanged.
+      const reused = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+        agentId: 'agent-session-test',
+        workspace: { type: 'user', workspaceId: workspace.id }
+      })
+      expect(reused.created).toBe(false)
+      expect(reused.session.id).toBe(first.session.id)
+
+      // Workspace changes are still allowed before any real message is sent.
+      const otherWorkspace = await createWorkspace('welcome-message-next')
+      const moved = agentSessionService.setWorkspace(first.session.id, {
+        type: 'user',
+        workspaceId: otherWorkspace.id
+      })
+      expect(moved.workspaceId).toBe(otherWorkspace.id)
+      expect(moved.welcomeMessage).toBe('## Hello\n1. Inspect\n2. Fix')
+
+      // Editing the agent welcome message creates a new session with the new snapshot without mutating the old one.
+      await dbh.db
+        .update(agentTable)
+        .set({ configuration: { welcome_message: 'Updated greeting' } })
+        .where(eq(agentTable.id, 'agent-session-test'))
+
+      const second = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+        agentId: 'agent-session-test',
+        workspace: { type: 'user', workspaceId: otherWorkspace.id }
+      })
+      expect(second.created).toBe(true)
+      expect(second.session.id).not.toBe(first.session.id)
+      expect(second.session.welcomeMessage).toBe('Updated greeting')
+      expect(agentSessionService.getById(first.session.id).welcomeMessage).toBe('## Hello\n1. Inspect\n2. Fix')
+
+      // Clearing to whitespace-only yields no welcome message on subsequent sessions.
+      await dbh.db
+        .update(agentTable)
+        .set({ configuration: { welcome_message: '   \n  ' } })
+        .where(eq(agentTable.id, 'agent-session-test'))
+
+      const third = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+        agentId: 'agent-session-test',
+        workspace: { type: 'user', workspaceId: otherWorkspace.id }
+      })
+      expect(third.created).toBe(true)
+      expect(third.session.welcomeMessage).toBeUndefined()
+      expect(agentSessionService.getById(second.session.id).welcomeMessage).toBe('Updated greeting')
+    })
+
+    it('omits welcome_message for background sessions and updates welcome_message only when reassigning an empty session', async () => {
+      const workspace = await createWorkspace('welcome-reassign')
+      await dbh.db.insert(agentTable).values({
+        id: 'agent-welcome-target',
+        type: 'claude-code',
+        name: 'Welcome Target',
+        instructions: '',
+        configuration: { welcome_message: 'Target greeting' },
+        orderKey: 'z0'
+      })
+      await dbh.db
+        .update(agentTable)
+        .set({ configuration: { welcome_message: 'Source greeting' } })
+        .where(eq(agentTable.id, 'agent-session-test'))
+
+      const background = agentSessionService.create(
+        { agentId: 'agent-session-test', name: 'BG', workspace: { type: 'user', workspaceId: workspace.id } },
+        'background'
+      )
+      expect(background.welcomeMessage).toBeUndefined()
+
+      const emptySession = agentSessionService.create({
+        agentId: 'agent-session-test',
+        name: 'Empty',
+        workspace: { type: 'user', workspaceId: workspace.id }
+      })
+      expect(emptySession.welcomeMessage).toBe('Source greeting')
+      const reassignedEmpty = agentSessionService.update(emptySession.id, { agentId: 'agent-welcome-target' })
+      expect(reassignedEmpty.welcomeMessage).toBe('Target greeting')
+
+      const startedSession = agentSessionService.create({
+        agentId: 'agent-session-test',
+        name: 'Started',
+        workspace: { type: 'user', workspaceId: workspace.id }
+      })
+      await insertSessionMessage(startedSession.id, 'welcome-started-msg')
+      const reassignedStarted = agentSessionService.update(startedSession.id, { agentId: 'agent-welcome-target' })
+      expect(reassignedStarted.welcomeMessage).toBe('Source greeting')
+    })
   })
 
   describe('touchUpdatedAtTx', () => {

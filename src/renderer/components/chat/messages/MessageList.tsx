@@ -69,6 +69,7 @@ const RAIL_GUTTER_MAX_PX = 24
 const RAIL_GUTTER_START_PX = 700
 /** Width range over which the gutter and rail hit strip grow smoothly. */
 const RAIL_GUTTER_FADE_PX = 120
+const BEFORE_MESSAGES = { key: 'before-messages' } as const
 const AFTER_MESSAGES = { key: 'after-messages' } as const
 const EMPTY_LIVE_MESSAGE_IDS: readonly string[] = []
 const EMPTY_PARTS_BY_MESSAGE_ID: Record<string, CherryMessagePart[]> = {}
@@ -211,7 +212,16 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
   // message column; this component both writes it (via the resize observer
   // below) and renders from it.
   const { setForceWideLayout, railGutterPx, setRailGutterPx, sidePaddingPx, messageEndInsetPx } = useChatLayoutMode()
-  const { topic, beforeList, afterMessages, messageHead, messageTail, hasOlder = false, messageNavigation } = data
+  const {
+    topic,
+    beforeList,
+    beforeMessages,
+    afterMessages,
+    messageHead,
+    messageTail,
+    hasOlder = false,
+    messageNavigation
+  } = data
   const historicalProcessCache = useRef(new WeakMap<MessageListItem, MessageListItem>())
   const messages = useMemo(
     () => withHistoricalProcessGroups(data.messages, partsByMessageId, historicalProcessCache.current),
@@ -245,10 +255,13 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
     previousGroups.current = groups
     return groups
   }, [messages])
-  const listItems = useMemo(
-    () => (afterMessages ? [...groupedMessages, AFTER_MESSAGES] : groupedMessages),
-    [afterMessages, groupedMessages]
-  )
+  const listItems = useMemo(() => {
+    const items: Array<typeof BEFORE_MESSAGES | [string, MessageListItem[]] | typeof AFTER_MESSAGES> = []
+    if (beforeMessages) items.push(BEFORE_MESSAGES)
+    items.push(...groupedMessages)
+    if (afterMessages) items.push(AFTER_MESSAGES)
+    return items
+  }, [afterMessages, beforeMessages, groupedMessages])
   const leasedGroupKeys = useMemo(() => {
     if (leasedMessageIds.length === 0) return []
 
@@ -854,6 +867,7 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
             onReachTop={loadMoreMessages}
             renderItem={(item, index) => {
               if (!Array.isArray(item)) {
+                const slotContent = item === BEFORE_MESSAGES ? beforeMessages : afterMessages
                 return (
                   <NarrowLayout
                     narrowMode={messageListNarrowMode}
@@ -862,10 +876,11 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
                       paddingLeft: sidePaddingPx + railGutterPx,
                       paddingRight: sidePaddingPx + messageEndInsetPx + railGutterPx
                     }}>
-                    {afterMessages}
+                    {slotContent}
                   </NarrowLayout>
                 )
               }
+              const groupIndex = beforeMessages ? index - 1 : index
               const [key, groupMessages] = item
               const groupMessageTail =
                 messageTail && groupMessages.some((message) => message.id === messageTail.messageId)
@@ -874,7 +889,7 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
               const groupMessageHead = messageHead?.messageId === groupMessages[0]?.id ? messageHead.content : undefined
               const props: MessageGroupLayerProps = {
                 groupKey: key,
-                isLive: index >= firstLiveGroupIndex,
+                isLive: groupIndex >= firstLiveGroupIndex,
                 narrowMode: messageListNarrowMode,
                 railGutterPx,
                 sidePaddingPx,
@@ -886,7 +901,7 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
                 messageHead: groupMessageHead,
                 messages: groupMessages,
                 partsByMessageId:
-                  index < firstLiveGroupIndex && streamingLayers
+                  groupIndex < firstLiveGroupIndex && streamingLayers
                     ? streamingLayers.historyPartsByMessageId
                     : partsByMessageId,
                 registerMessageElement,
@@ -920,6 +935,11 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
             !topicImageCaptureWidth && 'w-full'
           )}
           style={topicImageCaptureWidth ? { width: `${topicImageCaptureWidth}px` } : undefined}>
+          {beforeMessages && (
+            <NarrowLayout narrowMode={messageListNarrowMode} withSidePadding>
+              {beforeMessages}
+            </NarrowLayout>
+          )}
           {groupedMessages.map(([key, groupMessages]) => (
             <NarrowLayout key={key} narrowMode={messageListNarrowMode} withSidePadding>
               <MessageGroup
