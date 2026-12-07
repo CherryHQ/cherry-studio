@@ -2656,7 +2656,7 @@ importers:
         version: 19.2.3(@types/react@19.2.7)
       docx-preview:
         specifier: 0.3.7
-        version: 0.3.7(patch_hash=2a780ab6775f1223fd4fb6f344769f949bdf72d851058935b3f34e59b25cfabb)
+        version: 0.3.7(patch_hash=a4ddb31889f15efd1fd474526fc3a2dbca5e4c57418e0b19e129e4fc5cc90244)
       echarts:
         specifier: ^6.1.0
         version: 6.1.0
@@ -26620,7 +26620,7 @@ snapshots:
     dependencies:
       esutils: 2.0.3
 
-  docx-preview@0.3.7(patch_hash=2a780ab6775f1223fd4fb6f344769f949bdf72d851058935b3f34e59b25cfabb):
+  docx-preview@0.3.7(patch_hash=a4ddb31889f15efd1fd474526fc3a2dbca5e4c57418e0b19e129e4fc5cc90244):
     dependencies:
       jszip: 3.10.1
 
