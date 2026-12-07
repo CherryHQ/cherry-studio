@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.10.0
+
+### Minor Changes
+
+- [#26633](https://github.com/CherryHQ/cherry-studio/pull/26633) [`b012955`](https://github.com/CherryHQ/cherry-studio/commit/b012955e17052abdf9dc611c670909ea67d2d77a) Thanks [@ZhouYinLong-lab](https://github.com/ZhouYinLong-lab)! - Add StepFun `step-5` GA model with 5-level reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`).
+
 ## 0.9.1
 
 ### Patch Changes
