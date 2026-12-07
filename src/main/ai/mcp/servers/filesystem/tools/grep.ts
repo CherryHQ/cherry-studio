@@ -6,6 +6,7 @@ import * as z from 'zod'
 
 import { isTextByContent } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { MB } from '@shared/utils/constants'
 
 import type { GrepMatch } from '../types'
 import {
@@ -80,6 +81,12 @@ function parseRipgrepMatch(line: string): GrepMatch | null {
   }
 }
 
+const MAX_REPORTED_OVERSIZE_PATHS = 5
+const MAX_READ_FILE_MIB = MAX_READ_FILE_BYTES / MB
+// Matches ripgrep ignore::walk's --max-filesize debug record (verified on 14.1.1 & 15.2.0);
+// `[^|]+?` handles Windows build paths with drive-letter colons and varying source line numbers.
+const OVERSIZE_SKIP_DEBUG_RE = /^rg: DEBUG\|ignore::walk\|[^|]+?:\d+: ignoring (.+): (\d+) bytes$/
+
 // Handler implementation
 export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseDir: string): Promise<CallToolResult> {
   if (!data.pattern) {
@@ -88,8 +95,10 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
 
   const searchPath = data.path || baseDir
   const validPath = await validatePath(searchPath, baseDir)
+  let isDirectory = false
   try {
-    await fs.stat(validPath)
+    const stats = await fs.stat(validPath)
+    isDirectory = stats.isDirectory()
   } catch (error: unknown) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
       throw new Error(`Path not found: ${validPath}`)
@@ -132,12 +141,40 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
     }
   }
 
+  if (isDirectory) {
+    rgArgs.push('--debug')
+  }
+
   // `--` ends ripgrep option parsing so a pattern like `--pre=<cmd>` is treated as a
   // literal search pattern instead of the preprocessor flag (arg-injection → RCE).
   rgArgs.push('--', data.pattern, validPath)
 
   const binaryFileCache = new Map<string, boolean>()
-  const rg = await streamRipgrep(rgArgs, { timeoutMs: RIPGREP_TIMEOUT_MS })
+  let skippedOversizeCount = 0
+  const skippedOversizeCandidates: string[] = []
+  let inDebugRecord = false
+
+  const onStderrLine = isDirectory
+    ? (line: string): boolean => {
+        if (line.startsWith('rg: DEBUG|')) {
+          inDebugRecord = true
+          const match = OVERSIZE_SKIP_DEBUG_RE.exec(line)
+          if (match && Number(match[2]) > MAX_READ_FILE_BYTES) {
+            skippedOversizeCount++
+            if (skippedOversizeCandidates.length < MAX_REPORTED_OVERSIZE_PATHS) {
+              skippedOversizeCandidates.push(match[1])
+            }
+          }
+          return false
+        }
+        if (line.startsWith('rg: ')) {
+          inDebugRecord = false
+        }
+        return !inDebugRecord
+      }
+    : undefined
+
+  const rg = await streamRipgrep(rgArgs, { timeoutMs: RIPGREP_TIMEOUT_MS, onStderrLine })
   let sawOutput = false
   for await (const line of rg.lines) {
     if (!line) continue
@@ -197,6 +234,15 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
     }
   }
 
+  const validatedSkippedPaths: string[] = []
+  for (const candidate of skippedOversizeCandidates) {
+    try {
+      validatedSkippedPaths.push(await validatePath(candidate, baseDir))
+    } catch {
+      logger.debug('Skipping oversized path outside workspace root', { file: candidate })
+    }
+  }
+
   // Format output
   const output: string[] = []
 
@@ -234,6 +280,15 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
   } else if (!truncated && result.exitCode === 2) {
     output.push('')
     output.push('(Some paths could not be searched; results may be incomplete.)')
+  }
+
+  if (skippedOversizeCount > 0) {
+    const noun = skippedOversizeCount === 1 ? 'file' : 'files'
+    const sample = validatedSkippedPaths.length > 0 ? `, including ${validatedSkippedPaths.join(', ')}` : ''
+    output.push('')
+    output.push(
+      `(Skipped ${skippedOversizeCount} ${noun} over ${MAX_READ_FILE_MIB} MiB${sample}; results may be incomplete. Search a skipped text file directly by path.)`
+    )
   }
 
   return {

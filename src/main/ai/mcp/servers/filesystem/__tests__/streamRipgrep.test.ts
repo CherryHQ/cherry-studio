@@ -70,4 +70,41 @@ describe('streamRipgrep', () => {
     expect(await collect(rg.lines)).toEqual([])
     expect(await rg.result).toMatchObject({ started: false, exitCode: null })
   })
+
+  it('observes split CRLF lines and an unterminated final stderr line before the result settles', async () => {
+    const onStderrLine = vi.fn()
+    const rg = await streamRipgrep(
+      ['-e', "process.stderr.write('dé'); setTimeout(() => process.stderr.write('bug\\r\\nerror\\r\\nlast'), 50)"],
+      { timeoutMs: 10_000, onStderrLine }
+    )
+    await collect(rg.lines)
+
+    expect((await rg.result).stderr).toBe('débug\nerror\nlast')
+    expect(onStderrLine.mock.calls).toEqual([['débug'], ['error'], ['last']])
+  })
+
+  it('filters lines before the diagnostic cap and keeps observing after the cap fills', async () => {
+    const onStderrLine = vi.fn((line: string) => line !== 'debug')
+    const rg = await streamRipgrep(
+      ['-e', "process.stderr.write('debug\\n'.repeat(2000) + 'real error\\n' + 'é\\n'.repeat(5000) + 'last\\n')"],
+      { timeoutMs: 10_000, onStderrLine }
+    )
+    await collect(rg.lines)
+
+    const { stderr } = await rg.result
+    expect(stderr).toBe(('real error\n' + 'é\n'.repeat(5000)).slice(0, 8 * 1024))
+    expect(onStderrLine).toHaveBeenLastCalledWith('last')
+  })
+
+  it('drops an unterminated stderr fragment after a timeout', async () => {
+    const onStderrLine = vi.fn()
+    const rg = await streamRipgrep(['-e', "process.stderr.write('complete\\npartial'); setTimeout(() => {}, 60_000)"], {
+      timeoutMs: 500,
+      onStderrLine
+    })
+    await collect(rg.lines)
+
+    expect(await rg.result).toMatchObject({ timedOut: true, stderr: 'complete\n' })
+    expect(onStderrLine.mock.calls).toEqual([['complete']])
+  })
 })
