@@ -98,7 +98,11 @@ describe('antigravityProtocol', () => {
     const question = permissionQuestion(request)
     expect(question).toMatchObject({
       text: 'Which target?',
-      options: [{ label: 'Staging' }, { label: 'Production' }]
+      allowCustomAnswer: false,
+      options: [
+        { id: 'opt-staging', label: 'Staging' },
+        { id: 'opt-prod', label: 'Production' }
+      ]
     })
     expect(question?.optionIdFor('Production')).toBe('opt-prod')
     expect(question?.optionIdFor('opt-prod')).toBe('opt-prod')
@@ -152,7 +156,7 @@ describe('antigravityProtocol', () => {
     })
   })
 
-  it('ignores ordinary tool calls and rejects ambiguous question labels', () => {
+  it('ignores ordinary tool calls, rejects ambiguous/invalid options, and bounds long question text', () => {
     const question = permissionQuestion({
       sessionId: 'session',
       toolCall: { toolCallId: 'interaction_2', title: 'Fallback prompt' },
@@ -164,8 +168,46 @@ describe('antigravityProtocol', () => {
     expect(
       permissionQuestion({ sessionId: 'session', toolCall: { toolCallId: 'call_1' }, options: [] })
     ).toBeUndefined()
+    expect(
+      permissionQuestion({ sessionId: 'session', toolCall: { toolCallId: 'interaction_empty' }, options: [] })
+    ).toBeUndefined()
+    expect(
+      permissionQuestion({
+        sessionId: 'session',
+        toolCall: { toolCallId: 'interaction_blank_id' },
+        options: [{ optionId: '   ', name: 'Ok', kind: 'allow_once' }]
+      })
+    ).toBeUndefined()
+    expect(
+      permissionQuestion({
+        sessionId: 'session',
+        toolCall: { toolCallId: 'interaction_dup_id' },
+        options: [
+          { optionId: 'dup', name: 'One', kind: 'allow_once' },
+          { optionId: 'dup', name: 'Two', kind: 'allow_once' }
+        ]
+      })
+    ).toBeUndefined()
+
     expect(question?.text).toBe('Fallback prompt')
+    expect(question?.allowCustomAnswer).toBe(false)
+    expect(question?.options).toEqual([
+      { id: 'a', label: 'Same' },
+      { id: 'b', label: 'Same' }
+    ])
     expect(question?.optionIdFor('Same')).toBeUndefined()
+    expect(question?.optionIdFor('a')).toBe('a')
+    expect(question?.optionIdFor('b')).toBe('b')
+
+    const bounded = permissionQuestion({
+      sessionId: 'session',
+      toolCall: { toolCallId: 'interaction_long', rawInput: { prompt: 'q'.repeat(8_100) } },
+      options: [{ optionId: 'long-opt', name: 'l'.repeat(600), kind: 'allow_once' }]
+    })
+    expect(bounded?.text).toHaveLength(8_000)
+    expect(bounded?.text.endsWith('...')).toBe(true)
+    expect(bounded?.options[0].label).toHaveLength(512)
+    expect(bounded?.options[0].label.endsWith('...')).toBe(true)
   })
 
   it('assigns structured i18n labels for Yes allow once, Reject once, Cancel, and Never allow ACP options', () => {

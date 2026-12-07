@@ -783,6 +783,7 @@ export class AcpConnection extends LocalConnection {
                 question: question.text,
                 header: 'Question',
                 multiSelect: false,
+                ...(question.allowCustomAnswer === false && { allowCustomAnswer: false }),
                 options: question.options
               }
             ],

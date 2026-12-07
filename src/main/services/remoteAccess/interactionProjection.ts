@@ -37,6 +37,7 @@ type Submit = Extract<AgentInteractionResponse, { kind: 'submit' }>
 
 const question = questionInputSchema.shape.questions.element.extend({
   id: z.string().optional(),
+  allowCustomAnswer: z.boolean().optional(),
   options: z.array(
     questionInputSchema.shape.questions.element.shape.options.element.extend({ id: z.string().optional() })
   )
@@ -324,7 +325,7 @@ export function projectInteractionForm(
         label: option.label,
         ...(option.description !== undefined && { description: option.description })
       })),
-      customText: { mode: 'note' }
+      ...(item.allowCustomAnswer !== false && { customText: { mode: 'note' } })
     }))
     const stepper = fields.length > 1
     const subtitle = !stepper ? input.questions[0]?.header || undefined : undefined

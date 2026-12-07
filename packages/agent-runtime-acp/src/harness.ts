@@ -26,7 +26,8 @@ import type { AcpTurnUsage } from './usage'
 
 interface AcpPermissionQuestion {
   text: string
-  options: { label: string }[]
+  allowCustomAnswer?: boolean
+  options: { id?: string; label: string }[]
   optionIdFor(answer: string): string | undefined
 }
 
