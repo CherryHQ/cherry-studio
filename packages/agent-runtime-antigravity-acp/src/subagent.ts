@@ -262,7 +262,8 @@ export class AntigravitySubagentBridge {
     private readonly watchTranscript: AntigravityTranscriptWatcher | undefined
   ) {}
 
-  observeUpdate(update: AcpSessionUpdate): void {
+  observeUpdate(update: AcpSessionUpdate, sessionId?: string): void {
+    if (sessionId && sessionId !== this.rootSessionId) return
     if (this.syntheticDepth > 0 || this.sawNativeSubagentUpdate) return
     if (update.sessionUpdate === 'subagent_update') {
       this.disableForNative()

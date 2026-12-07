@@ -778,6 +778,22 @@ it('links subAgentActivity-only subagents using started item id, extracts path t
       (event): event is Extract<CodexSessionEvent, { type: 'subagent-update' }> => event.type === 'subagent-update'
     )
     expect(subagentUpdates.some((event) => event.threadId === 'thread')).toBe(false)
+    const ownerToolIndex = events.findIndex(
+      (event) => event.type === 'tool' && event.itemId === 'call_spawn_arch' && event.name === 'subAgentActivity'
+    )
+    const firstSubagentUpdateIndex = events.findIndex(
+      (event) => event.type === 'subagent-update' && event.threadId === 'child-arch-1'
+    )
+    expect(ownerToolIndex).toBeGreaterThanOrEqual(0)
+    expect(ownerToolIndex).toBeLessThan(firstSubagentUpdateIndex)
+    expect(events.filter((event) => event.type === 'tool' && event.itemId === 'call_spawn_arch')).toHaveLength(1)
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool-result',
+        itemId: 'call_spawn_arch',
+        failed: false
+      })
+    )
     expect(subagentUpdates[0]).toEqual({
       type: 'subagent-update',
       threadId: 'child-arch-1',
@@ -792,6 +808,33 @@ it('links subAgentActivity-only subagents using started item id, extracts path t
       title: 'architecture',
       status: 'completed'
     })
+
+    // Collab call after an activity-owned thread must keep the activity owner stable.
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-sub',
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'collab_later_1',
+          tool: 'wait',
+          status: 'completed',
+          receiverThreadIds: ['child-arch-1']
+        }
+      }
+    })
+    await vi.waitFor(() => {
+      expect(events.some((event) => event.type === 'tool' && event.itemId === 'collab_later_1')).toBe(true)
+    })
+    expect(
+      events
+        .filter(
+          (event): event is Extract<CodexSessionEvent, { type: 'subagent-update' }> =>
+            event.type === 'subagent-update' && event.threadId === 'child-arch-1'
+        )
+        .every((event) => event.parentToolCallId === 'call_spawn_arch')
+    ).toBe(true)
 
     complete('turn-sub')
   } finally {

@@ -129,6 +129,8 @@ const SUBAGENT_POLL_INTERVAL_MS = 900
 type ChildThreadState = {
   threadId: string
   parentToolCallId?: string
+  ownedByActivityTool?: boolean
+  activityToolCompleted?: boolean
   title?: string
   prompt?: string
   model?: string
@@ -635,7 +637,10 @@ export class CodexSession {
     for (const threadId of targets) {
       if (threadId === this.id) continue
       const child = this.ensureChildThread(threadId)
-      if (!child.parentToolCallId || child.parentToolCallId.startsWith('subagent:') || tool === 'spawnAgent') {
+      if (
+        !child.parentToolCallId ||
+        (!child.ownedByActivityTool && (child.parentToolCallId.startsWith('subagent:') || tool === 'spawnAgent'))
+      ) {
         child.parentToolCallId = String(item.id)
       }
       if (prompt && !child.prompt) child.prompt = prompt
@@ -677,14 +682,26 @@ export class CodexSession {
         child.status = 'interrupted'
         break
       case 'started':
-        if (itemId) child.parentToolCallId ??= itemId
+        if (itemId && !child.ownedByActivityTool && child.parentToolCallId?.startsWith('subagent:')) {
+          child.parentToolCallId = itemId
+        }
         if (child.status !== 'completed' && child.status !== 'failed') child.status = 'running'
         break
       case 'interacted':
         if (child.status !== 'completed' && child.status !== 'failed') child.status = 'running'
         break
     }
-    child.parentToolCallId ??= itemId ?? `subagent:${threadId}`
+    const ownerId = itemId ?? `subagent:${threadId}`
+    if (!child.parentToolCallId) {
+      child.parentToolCallId = ownerId
+      child.ownedByActivityTool = true
+      this.host.emit({
+        type: 'tool',
+        itemId: ownerId,
+        name: 'subAgentActivity',
+        input: { ...item, id: ownerId }
+      })
+    }
     this.host.emit({
       type: 'subagent-update',
       threadId,
@@ -695,6 +712,25 @@ export class CodexSession {
       status: child.status,
       ...(child.message && { message: child.message })
     })
+    if (
+      child.ownedByActivityTool &&
+      !child.activityToolCompleted &&
+      (item.kind === 'completed' || item.kind === 'interrupted')
+    ) {
+      child.activityToolCompleted = true
+      this.host.emit({
+        type: 'tool-result',
+        itemId: child.parentToolCallId,
+        output: {
+          ...item,
+          id: child.parentToolCallId,
+          ...(child.title && { title: child.title }),
+          ...(child.model && { model: child.model }),
+          status: child.status
+        },
+        failed: item.kind === 'interrupted'
+      })
+    }
     this.startChildThreadPolling(child)
   }
 

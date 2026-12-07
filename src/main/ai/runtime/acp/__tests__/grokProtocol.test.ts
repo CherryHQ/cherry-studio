@@ -498,7 +498,7 @@ describe('GrokSubagentBridge', () => {
       })
     )
 
-    // Progress updates token count on child
+    // Progress updates token count on child without confusing context capacity with consumed tokens
     bridge.handleNotification('parent-1', {
       sessionUpdate: 'subagent_progress',
       subagent_id: 'child-1',
@@ -508,10 +508,20 @@ describe('GrokSubagentBridge', () => {
     })
     expect(emitted).toContainEqual({
       sessionId: 'child-1',
-      update: { sessionUpdate: 'usage_update', used: 1234, size: 1234 }
+      update: { sessionUpdate: 'usage_update', used: 567, size: 1234 }
     })
 
-    // Streamed assistant text prevents duplicate fallback output on finish
+    // Progress carrying only context_window_tokens does not report capacity as consumed tokens
+    const countBeforeCapacityOnly = emitted.length
+    bridge.handleNotification('parent-1', {
+      sessionUpdate: 'subagent_progress',
+      subagent_id: 'child-1',
+      child_session_id: 'child-1',
+      context_window_tokens: 64000
+    })
+    expect(emitted.slice(countBeforeCapacityOnly)).toEqual([])
+
+    // Streamed assistant text prevents duplicate fallback output on finish and preserves known capacity
     bridge.observeUpdate(
       { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Streamed report' } },
       'child-1'
@@ -523,6 +533,10 @@ describe('GrokSubagentBridge', () => {
       status: 'completed',
       tokens_used: 2000,
       output: 'Streamed report'
+    })
+    expect(emitted).toContainEqual({
+      sessionId: 'child-1',
+      update: { sessionUpdate: 'usage_update', used: 2000, size: 64000 }
     })
     expect(
       emitted.filter((n) => n.sessionId === 'child-1' && n.update.sessionUpdate === 'agent_message_chunk')
@@ -538,13 +552,18 @@ describe('GrokSubagentBridge', () => {
       }
     })
 
-    // Child-2 had no streamed assistant text -> emits fallback output + maps error/cancelled
+    // Child-2 had no streamed assistant text -> emits fallback output, maps error/cancelled, and leaves unknown capacity as 0
     bridge.handleNotification('parent-1', {
       sessionUpdate: 'subagent_finished',
       subagent_id: 'child-2',
       child_session_id: 'child-2',
       status: 'failed',
+      tokens_used: 321,
       output: 'Failure summary'
+    })
+    expect(emitted).toContainEqual({
+      sessionId: 'child-2',
+      update: { sessionUpdate: 'usage_update', used: 321, size: 0 }
     })
     expect(emitted).toContainEqual({
       sessionId: 'child-2',

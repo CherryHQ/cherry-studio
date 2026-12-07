@@ -1499,3 +1499,61 @@ it('keeps replayed session/load subagent history out of live state while deliver
     await client.shutdown()
   }
 })
+
+it('routes root updates only to observeUpdate and child updates only to opt-in observeChildUpdate', () => {
+  const rootObserved: unknown[] = []
+  const childObserved: Array<{ sessionId: string; update: unknown }> = []
+  const stubSession = {
+    id: 'root-session',
+    prompt: async () => {
+      throw new Error('unused')
+    },
+    cancel: async () => {},
+    cancelSession: async () => {},
+    close: undefined,
+    setMode: async () => ({}),
+    setConfigOption: async () => ({ configOptions: [] }),
+    legacyModels: undefined,
+    bindHarness: () => ({
+      observeUpdate: (update: unknown) => {
+        rootObserved.push(update)
+      },
+      observeChildUpdate: (update: unknown, sessionId: string) => {
+        childObserved.push({ sessionId, update })
+      }
+    })
+  }
+  const controls = new AcpSessionControls()
+  controls.initialize({}, undefined)
+
+  const updates = bindDesktopUpdates(
+    stubSession,
+    controls,
+    {
+      opened() {},
+      content() {},
+      tool() {},
+      plan() {},
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    },
+    () => true
+  )
+
+  updates.receive({ sessionUpdate: 'tool_call', toolCallId: 'child-tool', title: 'Child' }, 'child-session')
+  expect(rootObserved).toEqual([])
+  expect(childObserved).toEqual([
+    {
+      sessionId: 'child-session',
+      update: { sessionUpdate: 'tool_call', toolCallId: 'child-tool', title: 'Child' }
+    }
+  ])
+
+  updates.receive({ sessionUpdate: 'tool_call', toolCallId: 'root-tool', title: 'Root' }, 'root-session')
+  expect(rootObserved).toEqual([{ sessionUpdate: 'tool_call', toolCallId: 'root-tool', title: 'Root' }])
+  expect(childObserved).toHaveLength(1)
+})

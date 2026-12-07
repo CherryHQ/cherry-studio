@@ -59,7 +59,8 @@ export interface AcpHarnessSession {
   /** True when a concurrent `session/prompt` steers the active turn and supersedes the prior prompt. */
   readonly steersWithPrompt?: boolean
   readonly compact?: CompactThread
-  observeUpdate?(update: SessionUpdate, sessionId?: string): void
+  observeUpdate?(update: SessionUpdate): void
+  observeChildUpdate?(update: SessionUpdate, sessionId: string): void
   cancelSubagent?(childSessionId: string): Promise<boolean>
   readonly promptMeta?: PromptRequest['_meta']
   readonly legacyEffort?: {

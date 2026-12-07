@@ -103,9 +103,52 @@ describe('buildCodexExternalTool', () => {
       kind: 'delete',
       content: [{ type: 'diff', path: 'src/legacy.ts', oldText: 'line 1\nline 2', newText: '' }]
     })
+
+    const literalPrefixDiffTool = buildCodexExternalTool(
+      'fileChange',
+      {
+        id: 'fc-literal-prefixes',
+        type: 'fileChange',
+        changes: [
+          {
+            path: 'notes.sql',
+            kind: 'update',
+            diff: '--- a/notes.sql\n+++ b/notes.sql\n@@ -1,2 +1,2 @@\n--- old note\n+++ new note\n keep'
+          }
+        ],
+        status: 'completed'
+      },
+      { complete: true }
+    )
+    expect(literalPrefixDiffTool).toMatchObject({
+      kind: 'edit',
+      content: [{ type: 'diff', path: 'notes.sql', oldText: '-- old note\nkeep', newText: '++ new note\nkeep' }]
+    })
   })
 
   it('normalizes mcpToolCall, dynamicToolCall, webSearch, imageView, and collabAgentToolCall', () => {
+    expect(
+      buildCodexExternalTool(
+        'subAgentActivity',
+        {
+          id: 'call_spawn_arch',
+          type: 'subAgentActivity',
+          kind: 'started',
+          agentThreadId: 'child-arch-1',
+          agentPath: '/root/architecture',
+          model: 'gpt-6.2-sol'
+        },
+        { complete: true }
+      )
+    ).toMatchObject({
+      title: 'architecture',
+      name: 'subAgentActivity',
+      kind: 'other',
+      status: 'completed',
+      content: [{ type: 'session', sessionId: 'child-arch-1' }],
+      rawOutput: { agentThreadId: 'child-arch-1', agentPath: '/root/architecture', model: 'gpt-6.2-sol' }
+    })
+
     expect(
       buildCodexExternalTool(
         'mcpToolCall',

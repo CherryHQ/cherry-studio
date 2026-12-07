@@ -6,7 +6,11 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 
 import { mapAcpPermissionOptions, type AcpSessionNotification } from '@cherrystudio/agent-runtime-acp/v1'
-import { antigravityPreset, createAntigravityAdapter } from '@cherrystudio/agent-runtime-antigravity-acp'
+import {
+  antigravityPreset,
+  AntigravitySubagentBridge,
+  createAntigravityAdapter
+} from '@cherrystudio/agent-runtime-antigravity-acp'
 
 import { readAntigravityCheckpoint } from '../antigravityCheckpoint'
 import { createAntigravityTranscriptWatcher } from '../antigravitySubagent'
@@ -415,5 +419,47 @@ describe('antigravityProtocol', () => {
       state: { state: 'running' }
     })
     expect(stopParent).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps child session invoke_subagent updates out of the Antigravity root observer', () => {
+    const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const childId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const watchMock = vi.fn(() => vi.fn())
+    const adapter = createAntigravityAdapter({ watchTranscript: watchMock })
+    const session = adapter.bind!({
+      agent: { request: vi.fn() },
+      agentCapabilities: undefined,
+      sessionId: rootId,
+      currentModel: () => undefined,
+      emitUpdate: () => {}
+    })
+    // Antigravity harness only observes root updates (does not opt into observeChildUpdate).
+    expect(session.observeChildUpdate).toBeUndefined()
+
+    const bridge = new AntigravitySubagentBridge(rootId, () => {}, watchMock)
+    bridge.observeUpdate(
+      {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'child-invoke-call',
+        title: 'Run invoke_subagent',
+        name: 'invoke_subagent',
+        rawInput: { Prompt: 'Nested child call' }
+      },
+      childId
+    )
+    expect(watchMock).not.toHaveBeenCalled()
+
+    bridge.observeUpdate(
+      {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'root-invoke-call',
+        title: 'Run invoke_subagent',
+        name: 'invoke_subagent',
+        rawInput: { Prompt: 'Root call' }
+      },
+      rootId
+    )
+    expect(watchMock).toHaveBeenCalledTimes(1)
+    bridge.close()
   })
 })

@@ -116,12 +116,7 @@ function codexFileChangeDiffContent(
     const newLines: string[] = []
     for (let i = start; i < lines.length; i++) {
       const line = lines[i]
-      if (
-        line.startsWith('@@ ') ||
-        line.startsWith('--- ') ||
-        line.startsWith('+++ ') ||
-        line === '\\ No newline at end of file'
-      ) {
+      if (line.startsWith('@@ ') || line === '\\ No newline at end of file') {
         continue
       }
       if (line.startsWith('-')) {
@@ -340,6 +335,47 @@ function formatCollabAgentToolCall(
   }
 }
 
+function formatSubAgentActivity(
+  item: Record<string, unknown>,
+  options: { output?: unknown; failed?: boolean; complete?: boolean }
+): ExternalToolPresentation {
+  const outRecord = isPlainRecord(options.output) ? options.output : item
+  const agentThreadId = nonEmptyString(outRecord.agentThreadId) ?? nonEmptyString(item.agentThreadId)
+  const agentPath = nonEmptyString(outRecord.agentPath) ?? nonEmptyString(item.agentPath)
+  const pathTitle = agentPath ? agentPath.split('/').filter(Boolean).pop() || agentPath : undefined
+  const title = nonEmptyString(outRecord.title) ?? nonEmptyString(item.title) ?? pathTitle ?? 'Subagent'
+  const model = nonEmptyString(outRecord.model) ?? nonEmptyString(item.model)
+  const activityKind = nonEmptyString(outRecord.kind) ?? nonEmptyString(item.kind)
+  const status: ExternalToolPresentation['status'] =
+    options.failed || activityKind === 'interrupted'
+      ? 'failed'
+      : options.complete || activityKind === 'completed'
+        ? 'completed'
+        : 'in_progress'
+
+  return {
+    title,
+    name: 'subAgentActivity',
+    kind: 'other',
+    status,
+    ...(agentThreadId && { content: [{ type: 'session', sessionId: agentThreadId }] }),
+    rawInput: {
+      ...(agentThreadId && { agentThreadId }),
+      ...(agentPath && { agentPath }),
+      ...(model && { model }),
+      ...(activityKind && { kind: activityKind })
+    },
+    ...(options.complete && {
+      rawOutput: {
+        ...(agentThreadId && { agentThreadId }),
+        ...(agentPath && { agentPath }),
+        ...(model && { model }),
+        status: nonEmptyString(outRecord.status) ?? activityKind ?? status
+      }
+    })
+  }
+}
+
 export function buildCodexExternalTool(
   name: string,
   input: unknown,
@@ -362,6 +398,8 @@ export function buildCodexExternalTool(
       return formatImageView(input, options)
     case 'collabAgentToolCall':
       return formatCollabAgentToolCall(input, options)
+    case 'subAgentActivity':
+      return formatSubAgentActivity(input, options)
     default:
       return undefined
   }

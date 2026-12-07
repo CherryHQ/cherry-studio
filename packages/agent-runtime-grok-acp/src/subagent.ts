@@ -18,6 +18,7 @@ interface GrokSubagentRecord {
   parentToolCallId?: string
   title: string
   description?: string
+  contextWindowTokens?: number
   linkedParent: boolean
   promptSent: boolean
   hasAssistantText: boolean
@@ -178,14 +179,19 @@ export class GrokSubagentBridge {
       if (!parsed.success) return
       const childSessionId = nonEmptyString(parsed.data.child_session_id) ?? nonEmptyString(parsed.data.subagent_id)
       if (!childSessionId) return
-      const tokens = nonNegativeInt(parsed.data.context_window_tokens) ?? nonNegativeInt(parsed.data.tokens_used)
-      if (tokens !== undefined) {
+      const record = this.subagents.get(childSessionId)
+      const contextWindowTokens = nonNegativeInt(parsed.data.context_window_tokens)
+      if (record && contextWindowTokens !== undefined && contextWindowTokens > 0) {
+        record.contextWindowTokens = contextWindowTokens
+      }
+      const tokensUsed = nonNegativeInt(parsed.data.tokens_used)
+      if (tokensUsed !== undefined) {
         this.emitUpdate?.({
           sessionId: childSessionId,
           update: {
             sessionUpdate: 'usage_update',
-            used: tokens,
-            size: tokens
+            used: tokensUsed,
+            size: contextWindowTokens ?? record?.contextWindowTokens ?? 0
           }
         })
       }
@@ -216,7 +222,7 @@ export class GrokSubagentBridge {
           update: {
             sessionUpdate: 'usage_update',
             used: tokensUsed,
-            size: tokensUsed
+            size: record.contextWindowTokens ?? 0
           }
         })
       }

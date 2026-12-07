@@ -1,7 +1,14 @@
+import { setupTestDatabase } from '@test-helpers/db'
 import { describe, expect, it, vi } from 'vitest'
 
 import { CodexSession, type CodexSessionEvent } from '@cherrystudio/agent-runtime-codex'
+import { agentProviderTable } from '@data/db/schemas/agentProvider'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 
+import { RootMessageProjection } from '../../../agentSession/RootMessageProjection'
 import { localLaunch } from '../../__tests__/fixtures/localLaunch'
 import type { AgentRuntimeEvent, AgentRuntimeUserInput } from '../../types'
 import { CodexSessionHost } from '../CodexSessionHost'
@@ -191,6 +198,219 @@ describe('CodexSessionHost subagent projection', () => {
             edit.value.state === 'output-available'
         )
       ).toBe(true)
+    } finally {
+      await connection.close()
+      await drained
+      vi.restoreAllMocks()
+    }
+  })
+})
+
+describe('CodexSessionHost subAgentActivity runtime projection', () => {
+  const dbh = setupTestDatabase()
+
+  it('persists subAgentActivity owner and detached child transcript through RootMessageProjection', async () => {
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-1', name: 'Work', type: 'user', path: '/repo', orderKey: 'a0' })
+      .run()
+    dbh.db.insert(agentProviderTable).values({ id: 'provider-1', presetId: 'codex' }).run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'session-1', workspaceId: 'ws-1', name: 'Root', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionContextTable)
+      .values({
+        id: 'local-context',
+        sessionId: 'session-1',
+        runtimeKind: 'local',
+        localProviderId: 'provider-1',
+        status: 'active',
+        nativeThreadId: 'root-thread'
+      })
+      .run()
+
+    const userMsg = messages.saveMessage({
+      sessionId: 'session-1',
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Go' }] } }
+    })
+    const reply = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: userMsg.id,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    const projection = new RootMessageProjection('local-context', { lastPos: 0 })
+
+    let emitSessionEvent: ((event: CodexSessionEvent) => void) | undefined
+    vi.spyOn(CodexSession, 'launch').mockImplementation(async (_launch, _options, host) => {
+      emitSessionEvent = host.emit
+      return {
+        id: 'root-thread',
+        info: {
+          mode: { id: 'codex-mode', name: 'Mode', currentValue: 'workspace', options: [] },
+          models: [],
+          commands: [],
+          supportsImages: false,
+          images: false,
+          supportsEffort: false
+        },
+        send: async () => {},
+        interrupt: async () => {},
+        close: async () => {}
+      } as unknown as CodexSession
+    })
+
+    const launch = localLaunch({
+      presetId: 'codex',
+      enabled: true,
+      executableOverride: 'codex',
+      args: ['app-server'],
+      env: {}
+    })
+    const connection = new CodexSessionHost('session-1', 'agent-1', launch.config, launch.target, false)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+
+    try {
+      await connection.start('/repo')
+      await connection.send({
+        message: { id: userMsg.id, data: { parts: [{ type: 'text', text: 'Inspect project' }] } }
+      } as AgentRuntimeUserInput)
+
+      // Exact multi_agent_v2 sequence emitted by CodexSession.observeSubAgentActivity without collabAgentToolCall.
+      const subActivityItem = {
+        type: 'subAgentActivity',
+        id: 'call_spawn_arch',
+        kind: 'started',
+        agentThreadId: 'child-arch-1',
+        agentPath: '/root/architecture',
+        model: 'gpt-6.2-sol'
+      }
+      emitSessionEvent?.({
+        type: 'tool',
+        itemId: 'call_spawn_arch',
+        name: 'subAgentActivity',
+        input: subActivityItem
+      })
+      emitSessionEvent?.({
+        type: 'subagent-update',
+        threadId: 'child-arch-1',
+        parentToolCallId: 'call_spawn_arch',
+        title: 'architecture',
+        model: 'gpt-6.2-sol',
+        status: 'running'
+      })
+      emitSessionEvent?.({
+        type: 'subagent-item',
+        threadId: 'child-arch-1',
+        complete: true,
+        item: {
+          id: 'child-user-1',
+          type: 'userMessage',
+          content: [{ type: 'text', text: 'Map main/renderer layout' }]
+        }
+      })
+      emitSessionEvent?.({
+        type: 'subagent-item',
+        threadId: 'child-arch-1',
+        complete: true,
+        item: {
+          id: 'child-cmd-1',
+          type: 'commandExecution',
+          command: ['/bin/zsh', '-lc', 'ls src/main'],
+          cwd: '/repo',
+          status: 'completed'
+        }
+      })
+      emitSessionEvent?.({
+        type: 'subagent-item',
+        threadId: 'child-arch-1',
+        complete: true,
+        item: {
+          id: 'child-msg-1',
+          type: 'agentMessage',
+          text: 'Main process lives under src/main.'
+        }
+      })
+      emitSessionEvent?.({
+        type: 'subagent-update',
+        threadId: 'child-arch-1',
+        parentToolCallId: 'call_spawn_arch',
+        title: 'architecture',
+        model: 'gpt-6.2-sol',
+        status: 'completed',
+        message: 'Done mapping.'
+      })
+      emitSessionEvent?.({
+        type: 'tool-result',
+        itemId: 'call_spawn_arch',
+        output: { ...subActivityItem, kind: 'completed', title: 'architecture', status: 'completed' },
+        failed: false
+      })
+      emitSessionEvent?.({ type: 'finished', reason: 'stop' })
+
+      await vi.waitFor(() => {
+        expect(events.some((event) => event.type === 'turn-complete')).toBe(true)
+      })
+
+      // Apply the same AgentSessionRuntimeService projection rules (including detached toolOwner check).
+      for (const event of events) {
+        if (event.type === 'message-projection') {
+          const owner = event.toolOwner && projection.toolCallMessageId(event.toolOwner.toolCallId)
+          if (event.toolOwner?.detached && !owner) continue
+          projection.accept(event.projection, owner ?? reply.id)
+        } else if (
+          event.type === 'message.text-open' ||
+          event.type === 'message.text-append' ||
+          event.type === 'message.text-finish' ||
+          event.type === 'message.parts' ||
+          event.type === 'message.tool-output'
+        ) {
+          projection.changePart(event)
+        }
+      }
+
+      const body = projection.partBody(reply.id)
+      if (!body) throw new Error('Expected projected part body')
+      messages.replaceMessageParts('session-1', reply.id, body, projection.checkpoint())
+
+      const persisted = messages.getSessionMessage('session-1', reply.id).data.parts
+      expect(persisted).toContainEqual(
+        expect.objectContaining({
+          type: 'dynamic-tool',
+          toolCallId: 'call_spawn_arch',
+          toolName: 'subAgentActivity',
+          state: 'output-available'
+        })
+      )
+      expect(persisted).toContainEqual(
+        expect.objectContaining({
+          type: 'data-agent-session-message',
+          data: expect.objectContaining({
+            senderSessionId: 'root-thread',
+            recipientSessionId: 'child-arch-1',
+            parentToolCallId: 'call_spawn_arch'
+          })
+        })
+      )
+      expect(persisted).toContainEqual(
+        expect.objectContaining({
+          type: 'dynamic-tool',
+          toolCallId: 'child-arch-1:child-cmd-1',
+          state: 'output-available',
+          callProviderMetadata: { cherry: { parentToolCallId: 'call_spawn_arch' } }
+        })
+      )
+      expect(persisted).toContainEqual(
+        expect.objectContaining({
+          type: 'text',
+          text: 'Main process lives under src/main.',
+          providerMetadata: { cherry: { parentToolCallId: 'call_spawn_arch' } }
+        })
+      )
     } finally {
       await connection.close()
       await drained

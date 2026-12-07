@@ -350,7 +350,8 @@ export function createGrokAcpAdapter(host: GrokInteractionHost): AcpHarnessAdapt
           _meta.workflowSource === undefined
             ? { skill: true }
             : undefined,
-        observeUpdate: (update, targetSessionId) => subagents.observeUpdate(update, targetSessionId ?? sessionId),
+        observeUpdate: (update) => subagents.observeUpdate(update, sessionId),
+        observeChildUpdate: (update, childSessionId) => subagents.observeUpdate(update, childSessionId),
         cancelSubagent: (childSessionId) => subagents.cancelSubagent(agent, childSessionId),
         close: () => subagents.clearSession(sessionId),
         legacyEffort: bindLegacyEffort(input),

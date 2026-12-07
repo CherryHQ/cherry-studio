@@ -318,7 +318,8 @@ export class QwenSubagentBridge {
     private readonly watchSubagents: QwenSubagentWatcher | undefined
   ) {}
 
-  observeUpdate(update: AcpSessionUpdate): void {
+  observeUpdate(update: AcpSessionUpdate, sessionId?: string): void {
+    if (sessionId && sessionId !== this.rootSessionId) return
     if (this.closed || this.syntheticDepth > 0 || this.sawNativeSubagentUpdate) return
     if (update.sessionUpdate === 'subagent_update') {
       this.disableForNative()
