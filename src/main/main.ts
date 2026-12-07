@@ -17,6 +17,7 @@ import { app, protocol } from 'electron'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { MCP_APP_SCHEME_DECLARATION } from '@main/ai/mcp/mcpAppResource'
+import { showStartupFailureDialog } from '@main/core/application/doctorLauncher'
 import { serviceList } from '@main/core/application/serviceRegistry'
 // Preboot phase — order matters. See core/preboot/README.md.
 import { prepareBackupRestoreSession, runBackupRestoreGate } from '@main/core/preboot/backupRestoreGate'
@@ -37,27 +38,29 @@ import { getApplicationId } from '@main/utils/appEdition'
 import { registerIpc } from './ipc'
 import { versionService } from './services/VersionService'
 
-// should be the first to resolveUserDataLocation()
-resolveUserDataLocation()
-requireSingleInstance()
-configureChromiumFlags()
-configureRemoteDebugging()
-initCrashTelemetry()
-// Freeze the path registry — bootstrap() asserts this completed.
-application.initPathRegistry()
-const isolatedRestoreSession = prepareBackupRestoreSession()
-initSentry()
-// Privileged schemes must be declared before the app is ready, and only ONCE per
-// process — startApp() itself awaits app.whenReady(), so this cannot move in there.
-protocol.registerSchemesAsPrivileged([
-  CHERRY_MEDIA_SCHEME_DECLARATION,
-  MINI_APP_SCHEME_DECLARATION,
-  MCP_APP_SCHEME_DECLARATION
-])
-
 const logger = loggerService.withContext('MainEntry')
 
 const startApp = async () => {
+  // Preboot phase — order matters. It stays inside startApp (before the first
+  // await, so timing is unchanged) so a synchronous preboot failure reaches the
+  // startup safety net below instead of escaping as an uncaught exception.
+  resolveUserDataLocation()
+  requireSingleInstance()
+  configureChromiumFlags()
+  configureRemoteDebugging()
+  initCrashTelemetry()
+  // Freeze the path registry — bootstrap() asserts this completed.
+  application.initPathRegistry()
+  const isolatedRestoreSession = prepareBackupRestoreSession()
+  initSentry()
+  // Privileged schemes must be declared before the app is ready, and only ONCE
+  // per process — so this must stay before the first await in startApp().
+  protocol.registerSchemesAsPrivileged([
+    CHERRY_MEDIA_SCHEME_DECLARATION,
+    MINI_APP_SCHEME_DECLARATION,
+    MCP_APP_SCHEME_DECLARATION
+  ])
+
   // Reset before backup, migration, or services open user data.
   runDataReset()
 
@@ -101,7 +104,8 @@ const startApp = async () => {
 // Top-level safety net: bootstrap() handles known fatal errors internally
 // (ServiceInitError → dialog → exit/relaunch), so this catch only fires
 // for unexpected errors that escape the normal handling path.
-startApp().catch((error) => {
+startApp().catch(async (error) => {
   logger.error('Fatal startup error:', error)
+  await showStartupFailureDialog(error instanceof Error ? error.message : String(error))
   application.forceExit(1)
 })

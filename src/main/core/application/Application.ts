@@ -18,6 +18,7 @@ import { buildPathRegistry, type PathKey, type PathMap, shouldAutoEnsure } from 
 import { isDev, isLinux, isMac, isPortable, isWin } from '@main/core/platform'
 import { bootConfigService } from '@main/data/bootConfig'
 
+import { isDoctorAvailable, launchDoctor, startupFailureStrings } from './doctorLauncher'
 import type { ServiceRegistry } from './serviceRegistry'
 
 const logger = loggerService.withContext('Lifecycle')
@@ -321,19 +322,28 @@ export class Application {
     // Ensure Electron dialog API is available (BeforeReady phase may fail before app is ready)
     await app.whenReady()
 
+    const text = startupFailureStrings()
+    const doctorAvailable = isDoctorAvailable()
+    const buttons = [text.exit, text.restart, ...(doctorAvailable ? [text.runDoctor] : [])]
     const result = await dialog.showMessageBox({
       type: 'error',
-      title: 'Unable to Start',
-      message: `Cherry Studio could not start because ${error.serviceName} failed to initialize.`,
-      detail:
-        'Try restarting the application. If the problem persists, check the application logs for detailed error information.',
-      buttons: ['Exit', 'Restart'],
+      title: text.title,
+      message: text.message(error.serviceName),
+      detail: text.detail,
+      buttons,
       defaultId: 1,
       cancelId: 0
     })
 
     if (result.response === 0) {
       logger.info(`User chose to exit due to ${error.serviceName} initialization failure`)
+      this.forceExit(1)
+      return
+    }
+
+    if (result.response === 2 && doctorAvailable) {
+      logger.info(`User chose to run Doctor after ${error.serviceName} initialization failure`)
+      await launchDoctor(`${error.serviceName}: ${error.cause.message}`)
       this.forceExit(1)
       return
     }

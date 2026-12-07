@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-07-doctor-startup-failure-routing.md
+2026-12-07-doctor-startup-failure-routing.md: 4ddacbc41b70e3c44c7d26ee50ac112ec981a099
+2026-12-07-doctor-startup-failure-routing.zh.md: 06b050a647d93b8c647dd22f904059d09ff0dc7a
