@@ -1,6 +1,7 @@
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
 import { expect, test } from './fixtures/electron.fixture'
+import { uiLocator } from './utils/uiLocator'
 
 test('numbered display math leaves a readable gap from the equation', async ({ mainWindow: page }) => {
   await page.evaluate(async (policyVersion) => {
@@ -14,11 +15,19 @@ test('numbered display math leaves a readable gap from the equation', async ({ m
 
   const topicName = 'Equation numbering regression'
   const topicId = await page.evaluate(async (name) => {
+    const assistantResponse = await window.api.dataApi.request({
+      id: crypto.randomUUID(),
+      method: 'POST',
+      path: '/assistants',
+      body: { name: 'Equation numbering assistant' }
+    })
+    if (assistantResponse.status !== 201) throw new Error(JSON.stringify(assistantResponse))
+    const assistant = assistantResponse.data as { id: string }
     const topic = await window.api.dataApi.request({
       id: crypto.randomUUID(),
       method: 'POST',
       path: '/topics',
-      body: { name }
+      body: { name, assistantId: assistant.id }
     })
     if (topic.status !== 201) throw new Error(JSON.stringify(topic))
     const { id } = topic.data as { id: string }
@@ -35,11 +44,17 @@ test('numbered display math leaves a readable gap from the equation', async ({ m
     if (message.status !== 201) throw new Error(JSON.stringify(message))
     return id
   }, topicName)
+  await page.reload({ waitUntil: 'domcontentloaded' })
   await page.evaluate(
     (id) => window.api.ipcApi.request('navigation.open_route_in_main', { path: `/app/chat?topicId=${id}` }),
     topicId
   )
-  await page.getByTestId('topic-list-row').filter({ hasText: topicName }).first().click()
+  await uiLocator(page, 'chat.topic-list')
+    .filter({ visible: true })
+    .getByTestId('topic-list-row')
+    .filter({ hasText: topicName })
+    .first()
+    .click()
 
   const equation = page.locator('[data-ui~="chat.view"]:visible .katex-display:visible').first()
   const number = equation.locator('.katex-html > .tag')
