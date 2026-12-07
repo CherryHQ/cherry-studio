@@ -265,6 +265,7 @@
   "local_agent.configuration_required": "Configurați un model și o cheie API în terminalul agentului, apoi încercați din nou.",
   "local_agent.host_required": "{{agent}} necesită instalarea {{host}} și disponibilitatea acestuia în PATH.",
   "local_agent.host_required_with_env": "{{agent}} necesită instalarea {{host}} (sau configurarea prin {{envVar}}).",
+  "local_agent.refusal": "Agentul ACP a refuzat să finalizeze răspunsul.",
   "local_agent.runtime_required": "Este necesar {{runtime}} {{version}} sau o versiune ulterioară.",
   "local_agent.scheduled_output_limit": "Agentul ACP a atins limita de ieșire sau de solicitări înainte de a finaliza sarcina programată.",
   "local_agent.scheduled_refusal": "Agentul ACP a refuzat să finalizeze sarcina programată.",

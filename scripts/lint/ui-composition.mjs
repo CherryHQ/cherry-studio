@@ -485,3 +485,15 @@ export default {
     'no-dark-variant-shadowing': noDarkVariantShadowing
   }
 }
+
+export const overrides = [
+  {
+    files: ['src/renderer/**/*.{ts,tsx}', 'packages/ui/src/**/*.{ts,tsx}', 'packages/file-preview/src/**/*.{ts,tsx}'],
+    rules: {
+      'cherry-ui/dropdown-consistent-inset': 'error',
+      'cherry-ui/no-dark-variant-shadowing': 'error',
+      'cherry-ui/no-header-in-setting-group': 'error',
+      'cherry-ui/no-popover-menu': 'error'
+    }
+  }
+]

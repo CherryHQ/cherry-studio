@@ -123,6 +123,8 @@ export interface AgentRuntimeConnectInput {
 
 export interface LocalRuntimeConnectInput extends AgentRuntimeConnectInput {
   localTarget: LocalLaunchTarget
+  systemPrompt?: string | { mode: 'append' | 'override'; text: string }
+  additionalDirectories?: readonly string[]
 }
 
 export interface AgentRuntimeUserInput {
@@ -260,6 +262,7 @@ export type AgentRuntimeEvent =
    *  skills discovered as the agent works in a subdirectory. `supportedCommands()` is captured at
    *  init and never reflects this, so the host REPLACES its cached list from `commands`. */
   | { type: 'session-title'; title: string }
+  | { type: 'session-info'; title?: string | null; updatedAt?: string | null }
   | { type: 'notice'; notice: LocalAgentNotice }
   | { type: 'local-session-info'; info: LocalAgentSessionInfo }
   | { type: 'supported-commands'; commands: AgentSessionSlashCommand[] }

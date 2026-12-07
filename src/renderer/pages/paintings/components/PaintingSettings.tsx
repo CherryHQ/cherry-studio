@@ -21,6 +21,7 @@ function resolveItemOptions(item: BaseConfigItem, painting: Record<string, unkno
 
 /** Seconds; the upper bound matches the image-generation job's 30-minute budget. */
 const REQUEST_TIMEOUT_MIN_SECONDS = 10
+const EMPTY_PARAMS: NonNullable<PaintingData['params']> = {}
 const REQUEST_TIMEOUT_MAX_SECONDS = 30 * 60
 
 function shouldRenderConfigItem(item: BaseConfigItem, painting: Record<string, unknown>) {
@@ -62,7 +63,7 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
   // The form's reads/writes target `painting.params` — the canonical-name bag
   // that `canonicalGenerate` partitions into AI SDK args vs provider bag at
   // request time. Top-level PaintingData fields are not visible to the wire.
-  const paintingParams = painting.params ?? {}
+  const paintingParams = painting.params ?? EMPTY_PARAMS
   const isTarget = isSeedream5xTargetModel(painting.model ?? '')
   const transparentAsset =
     isTarget && paintingParams.background === 'transparent' && paintingParams.outputFormat === 'png'

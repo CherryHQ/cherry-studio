@@ -35,6 +35,10 @@ export class AcpManagement {
     )
   }
 
+  logout(cwd: string) {
+    return this.run(cwd, resolveAcpLaunch, (agent) => agent.logout())
+  }
+
   listModels(cwd: string): Promise<LocalAgentModelCatalog> {
     return this.run(cwd, resolveAcpModelLaunch, async (agent, launch) => {
       const id = this.config.presetId

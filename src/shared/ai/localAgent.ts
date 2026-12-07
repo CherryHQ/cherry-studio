@@ -148,7 +148,10 @@ export interface LocalAgentDetection {
 export const LocalAgentAuthMethodSchema = z.object({
   id: z.string(),
   name: z.string(),
-  type: z.enum(['agent', 'terminal']).default('agent')
+  type: z.enum(['agent', 'terminal']).default('agent'),
+  description: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional()
 })
 export type LocalAgentAuthMethod = z.infer<typeof LocalAgentAuthMethodSchema>
 
@@ -474,6 +477,14 @@ export const LocalAcpToolSchema = z.object({
     .optional()
 })
 export type LocalAcpTool = z.infer<typeof LocalAcpToolSchema>
+
+const localAcpToolTitleInput = z.object({ localAcpTool: LocalAcpToolSchema.pick({ title: true }) })
+
+export function getLocalAcpToolDisplayName(toolName: string, input: unknown): string {
+  if (!toolName.startsWith('ACP: ')) return toolName
+  const title = localAcpToolTitleInput.safeParse(input).data?.localAcpTool.title
+  return title?.trim() ? `ACP: ${title}` : toolName
+}
 
 const LOCAL_ACP_RAW_INPUT_PATH_KEYS = ['path', 'Path', 'file_path', 'filePath', 'TargetFile', 'target_file'] as const
 const LOCAL_ACP_RAW_INPUT_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as const

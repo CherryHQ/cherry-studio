@@ -265,6 +265,7 @@
   "local_agent.configuration_required": "Configurez un modèle et une clé API dans le terminal de l’agent, puis réessayez.",
   "local_agent.host_required": "{{agent}} nécessite l'installation de {{host}} et sa disponibilité dans le PATH.",
   "local_agent.host_required_with_env": "{{agent}} nécessite l'installation de {{host}} (ou sa configuration via {{envVar}}).",
+  "local_agent.refusal": "L’agent ACP a refusé de terminer la réponse.",
   "local_agent.runtime_required": "{{runtime}} {{version}} ou une version ultérieure est requis.",
   "local_agent.scheduled_output_limit": "L’agent ACP a atteint sa limite de sortie ou de requêtes avant de terminer la tâche planifiée.",
   "local_agent.scheduled_refusal": "L’agent ACP a refusé de terminer la tâche planifiée.",

@@ -265,6 +265,7 @@
   "local_agent.configuration_required": "ตั้งค่าโมเดลและคีย์ API ในเทอร์มินัลของเอเจนต์ แล้วลองอีกครั้ง",
   "local_agent.host_required": "{{agent}} จำเป็นต้องติดตั้ง {{host}} และให้พร้อมใช้งานใน PATH",
   "local_agent.host_required_with_env": "{{agent}} จำเป็นต้องติดตั้ง {{host}} (หรือกำหนดค่าผ่านตัวแปร {{envVar}})",
+  "local_agent.refusal": "เอเจนต์ ACP ปฏิเสธที่จะสร้างคำตอบให้เสร็จสิ้น",
   "local_agent.runtime_required": "ต้องใช้ {{runtime}} {{version}} หรือใหม่กว่า",
   "local_agent.scheduled_output_limit": "เอเจนต์ ACP ถึงขีดจำกัดเอาต์พุตหรือคำขอก่อนทำงานตามกำหนดการเสร็จ",
   "local_agent.scheduled_refusal": "เอเจนต์ ACP ปฏิเสธที่จะทำงานตามกำหนดเวลาให้เสร็จ",

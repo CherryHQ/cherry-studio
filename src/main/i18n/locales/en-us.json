@@ -265,6 +265,7 @@
   "local_agent.configuration_required": "Configure a model and API key in the agent terminal, then try again.",
   "local_agent.host_required": "{{agent}} requires {{host}} to be installed and available on PATH.",
   "local_agent.host_required_with_env": "{{agent}} requires {{host}} to be installed (or configured via {{envVar}}).",
+  "local_agent.refusal": "The ACP agent declined to complete the response.",
   "local_agent.runtime_required": "{{runtime}} {{version}} or newer is required.",
   "local_agent.scheduled_output_limit": "The ACP agent reached its output or request limit before completing the scheduled task.",
   "local_agent.scheduled_refusal": "The ACP agent declined to complete the scheduled task.",

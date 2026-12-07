@@ -15,7 +15,7 @@ function buildSeries(data: PieChartDatum[], hasLegend: boolean, hasTimeline: boo
     type: 'pie' as const,
     radius: hasLegend ? (hasTimeline ? ['32%', '56%'] : ['38%', '64%']) : ['48%', '72%'],
     center: hasTimeline ? ['50%', '37%'] : hasLegend ? ['50%', '43%'] : ['50%', '50%'],
-    minAngle: 1,
+    stillShowZeroSum: false,
     avoidLabelOverlap: true,
     label: { show: false },
     emphasis: { scale: true, scaleSize: 6 },
