@@ -39,9 +39,10 @@ narration reads: a line of text above the tool row.
 5. **Agent sessions show every step.** The agent message list sets `expandToolSteps`, which opens nested tool groups and
    the finished process group by default, while the turn runs and after it ends. A group the user closes stays closed.
    Ordinary chat keeps its collapsed defaults.
-6. **Fold repetition, drop thinking noise.** Within one run of calls, adjacent calls that carry intents and share a
-   guessed title fold under that title, collapsed by default. A tool group whose calls carry intents does not render the
-   thinking blocks between them; its header still says it is thinking while the model reasons.
+6. **Fold repetition, keep thinking visible.** Within one run of calls, adjacent calls that carry intents and share a
+   guessed title fold under that title, collapsed by default. A tool group whose calls carry intents still renders the
+   thinking blocks between them as collapsible Thought rows, matching the live stream; its header still says it is
+   thinking while the model reasons.
 
 The contract is soft: a model that ignores the guide, a schema that is not an object, and calls in sessions created
 before this change all render as before.
@@ -76,4 +77,4 @@ Each request carries the guide and one short property per tool, and history carr
 - AC3 — `pnpm exec vitest run packages/agent-runtime-pi-durable/tests/toolIntent.test.ts`: a DeepSeek agent declares `intent`, gates, validates and executes without it and keeps it in the transcript; another agent declares neither and still runs such a call without errors.
 - AC4 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx`: an intent renders as a line directly above its own row and as the group title, and a call without one gets no line.
 - AC5 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx`: with `expandToolSteps`, a running turn lists every step and a finished turn stays open until the user closes it; a group opened by default stays closed after the user closes it.
-- AC6 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx`: adjacent same-kind intent calls fold collapsed under their shared title while other calls stay listed, and thinking blocks disappear from groups whose calls carry intents but stay in groups without them.
+- AC6 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx`: adjacent same-kind intent calls fold collapsed under their shared title while other calls stay listed, and thinking blocks stay visible both in groups whose calls carry intents and in groups without them.
