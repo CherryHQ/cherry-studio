@@ -136,7 +136,11 @@ describe('managed local Agent details', () => {
       status: { scopeId: 'openclaw-default-model' },
       models: {
         freshness: 'fresh',
-        value: { entitledModelIds: [cloudId], availableModelIds: { agent: [], general: [] } }
+        value: {
+          entitledModelIds: [cloudId],
+          gatewayModelIds: [cloudId],
+          availableModelIds: { agent: [], general: [] }
+        }
       }
     })
     await waitFor(() => expect(result.current.webUi.canLaunch).toBe(true))
@@ -244,7 +248,11 @@ describe('managed local Agent details', () => {
               status: { scopeId: `cloud-${tool}` },
               models: {
                 freshness: 'fresh',
-                value: { entitledModelIds: [availableId], availableModelIds: { agent: [], general: [] } }
+                value: {
+                  entitledModelIds: [availableId],
+                  gatewayModelIds: [availableId],
+                  availableModelIds: { agent: [], general: [] }
+                }
               }
             }
           : { success: true }
