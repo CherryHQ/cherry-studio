@@ -23,9 +23,14 @@ failure retains its upstream error. Reopening also resumes generation interrupte
 
 `durableDesktop.ts` installs native coding tools, codemode and tool search, Cherry's
 prompt and selected skills. `durableMcp.ts` connects Cherry-selected MCP servers through
-linked transports. Ordinary MCP tools start deferred; `tool_search` can find and load them
+linked transports. Ordinary MCP tools start deferred, including tools from user MCP servers
+that supply `_meta['anthropic/alwaysLoad']`. `tool_search` can find and load deferred tools
 for direct model calls. Scripts can discover and call them through native codemode before
-and after loading. `automation` stays offered upfront, and nested calls still pass the shared approval gate. Replay safety follows the server's explicit
+and after loading. `automation` and tools from built-in mounts without an `id` that set
+`_meta['anthropic/alwaysLoad'] === true` are offered upfront. `cherry-tools` marks `web_search`,
+`web_fetch`, and `report_artifacts`, plus `kb_list`, `kb_search`, and `kb_read` when the session
+has effective Knowledge Base access. Upfront tools are eligible for codemode's inline catalog,
+subject to `inlineBudget`. Nested calls still pass the shared approval gate. Replay safety follows the server's explicit
 read-only annotation; other MCP operations use native unsafe replay semantics.
 
 Approvals, questions, model selection, summaries and large output storage use existing

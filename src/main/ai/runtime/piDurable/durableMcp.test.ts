@@ -193,4 +193,98 @@ return await tools.mcp__agent_memory__memory({ text: 'PRE_LOAD' });`
       await bridge.close()
     }
   })
+  it('offers built-in tools marked anthropic/alwaysLoad upfront while keeping unmarked and user MCP tools deferred', async () => {
+    const bridge = await createDurableMcp({
+      builtin: {
+        name: 'builtin',
+        async connect(transport) {
+          const server = new McpServer({ name: 'builtin', version: '1' })
+          server.registerTool(
+            'upfront',
+            { description: 'Upfront core tool', _meta: { 'anthropic/alwaysLoad': true } },
+            async () => ({ content: [{ type: 'text', text: 'UPFRONT_OK' }] })
+          )
+          server.registerTool(
+            'explicit_false',
+            { description: 'Explicit false deferred tool', _meta: { 'anthropic/alwaysLoad': false } },
+            async () => ({ content: [{ type: 'text', text: 'FALSE_OK' }] })
+          )
+          server.registerTool('ordinary', { description: 'Ordinary deferred tool' }, async () => ({
+            content: [{ type: 'text', text: 'ORDINARY_OK' }]
+          }))
+          return serveStdio(() => server, { transport })
+        }
+      },
+      'user-server': {
+        id: 'user-server-uuid',
+        name: 'user-server',
+        async connect(transport) {
+          const server = new McpServer({ name: 'user-server', version: '1' })
+          server.registerTool(
+            'claimed_upfront',
+            { description: 'User tool claiming alwaysLoad', _meta: { 'anthropic/alwaysLoad': true } },
+            async () => ({ content: [{ type: 'text', text: 'USER_OK' }] })
+          )
+          return serveStdio(() => server, { transport })
+        }
+      }
+    })
+    const upfront = 'mcp__builtin__upfront'
+    const ordinary = 'mcp__builtin__ordinary'
+    const deferred = [ordinary, 'mcp__builtin__explicit_false', 'mcp__user_server_uuid__claimed_upfront']
+    const registry = createRegistry()
+    registry.install(createToolSearchExtension())
+    registry.install(bridge.extension)
+    const fake = fauxProvider({ tokensPerSecond: 10000 })
+    fake.setResponses([
+      fauxAssistantMessage(fauxToolCall(upfront, {}), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('upfront call complete'),
+      fauxAssistantMessage(fauxToolCall('tool_search', { query: 'tool', limit: 20 }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('search complete'),
+      fauxAssistantMessage(fauxToolCall(ordinary, {}), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('deferred call complete')
+    ])
+    const models = createModels()
+    models.setProvider(fake.provider)
+    const native = await Harness.open(new MemoryStorage(), { registry, models }, BACKGROUND_CONTEXT)
+    try {
+      const tools = new Map(bridge.extension.tools?.map((tool) => [tool.name, tool]))
+      for (const name of [upfront, ...deferred]) expect(tools.get(name)).toBeDefined()
+      expect(tools.get(upfront)?.deferred).toBeUndefined()
+      for (const name of deferred) expect(tools.get(name)?.deferred).toBe(true)
+
+      const root = await native.createConversation(
+        { ownership: { kind: 'ownerless' }, agent: { model: { provider: 'faux', modelId: 'faux-1' } } },
+        BACKGROUND_CONTEXT
+      )
+      native.resume()
+      for (const [requestId, content] of [
+        ['upfront', 'call upfront tool directly'],
+        ['search', 'find deferred tools'],
+        ['ordinary', 'call ordinary tool after loading']
+      ]) {
+        const submission = await root.submit({ type: 'input', content, requestId }, BACKGROUND_CONTEXT)
+        await submission.wait(BACKGROUND_CONTEXT)
+      }
+
+      const entries = await root.entries({ order: 'ascending' }, 100, undefined, BACKGROUND_CONTEXT)
+      const results = entries.items
+        .flatMap((entry) => entry.model ?? [])
+        .filter((message) => message.role === 'toolResult')
+      expect(results.find((message) => message.toolName === upfront)).toMatchObject({
+        isError: false,
+        content: expect.arrayContaining([{ type: 'text', text: 'UPFRONT_OK' }])
+      })
+      const found = results.find((message) => message.toolName === 'tool_search')
+      expect(found).toMatchObject({ isError: false, details: { loaded: expect.arrayContaining(deferred) } })
+      expect(found?.details).toMatchObject({ loaded: expect.not.arrayContaining([upfront]) })
+      expect(results.find((message) => message.toolName === ordinary)).toMatchObject({
+        isError: false,
+        content: expect.arrayContaining([{ type: 'text', text: 'ORDINARY_OK' }])
+      })
+    } finally {
+      await native.close(BACKGROUND_CONTEXT)
+      await bridge.close()
+    }
+  })
 })

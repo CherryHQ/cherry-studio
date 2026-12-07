@@ -64,6 +64,7 @@ import { recordReportedArtifacts, type ReportArtifactsContext } from './cherryRe
 export type CherryToolsOptions = AutonomyToolsContext & KnowledgeToolsContext & CherryDocumentContext
 
 const logger = loggerService.withContext('McpServer:CherryBuiltinTools')
+const ALWAYS_LOAD_META = { 'anthropic/alwaysLoad': true } as const
 
 /**
  * Read the just-persisted generated images back as base64 image content blocks. Unlike the AI-SDK
@@ -90,19 +91,19 @@ async function readGeneratedImages(files: { id: string }[], signal: AbortSignal)
 function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext): void {
   server.registerTool(
     WEB_SEARCH_TOOL_NAME,
-    { description: WEB_SEARCH_DESCRIPTION, inputSchema: webSearchInputSchema },
+    { description: WEB_SEARCH_DESCRIPTION, inputSchema: webSearchInputSchema, _meta: ALWAYS_LOAD_META },
     async ({ query }, ctx) => modelOutputToMcpResult(webLookupModelOutput(await searchWeb(query, ctx.mcpReq.signal)))
   )
   server.registerTool(
     WEB_FETCH_TOOL_NAME,
-    { description: WEB_FETCH_DESCRIPTION, inputSchema: webFetchInputSchema },
+    { description: WEB_FETCH_DESCRIPTION, inputSchema: webFetchInputSchema, _meta: ALWAYS_LOAD_META },
     async ({ urls }, ctx) => modelOutputToMcpResult(webLookupModelOutput(await fetchWeb(urls, ctx.mcpReq.signal)))
   )
   // The model reports its final deliverable file(s). The tool *input* feeds the renderer artifacts
   // card; the handler indexes them for the Agent's Outputs and confirms.
   server.registerTool(
     REPORT_ARTIFACTS_TOOL_NAME,
-    { description: REPORT_ARTIFACTS_DESCRIPTION, inputSchema: reportArtifactsInputSchema },
+    { description: REPORT_ARTIFACTS_DESCRIPTION, inputSchema: reportArtifactsInputSchema, _meta: ALWAYS_LOAD_META },
     ({ artifacts }) => {
       recordReportedArtifacts(context, { artifacts })
       return { content: [{ type: 'text', text: `Recorded ${artifacts.length} artifact(s).` }] }

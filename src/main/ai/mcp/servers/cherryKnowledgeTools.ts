@@ -68,6 +68,7 @@ export interface KnowledgeToolsContext {
 }
 
 const logger = loggerService.withContext('McpServer:CherryKnowledgeTools')
+const ALWAYS_LOAD_META = { 'anthropic/alwaysLoad': true } as const
 
 /**
  * The agent's knowledge access as an explicit domain type. `none` = empty effective scope,
@@ -120,7 +121,7 @@ export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }
   // kb cores take no AbortSignal: KnowledgeService exposes no cancellation plumbing (see knowledgeLookup).
   server.registerTool(
     KB_SEARCH_TOOL_NAME,
-    { description: KNOWLEDGE_SEARCH_DESCRIPTION, inputSchema: kbSearchInputSchema },
+    { description: KNOWLEDGE_SEARCH_DESCRIPTION, inputSchema: kbSearchInputSchema, _meta: ALWAYS_LOAD_META },
     async ({ query, baseIds }) =>
       modelOutputToMcpResult(
         knowledgeSearchModelOutput(await searchKnowledge(query, baseIds, allowedIds(KB_SEARCH_TOOL_NAME)))
@@ -129,14 +130,14 @@ export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }
   // kb_read has two modes (read the document / grep it for `pattern`); readOrGrepConcept routes by `pattern`.
   server.registerTool(
     KB_READ_TOOL_NAME,
-    { description: KNOWLEDGE_READ_DESCRIPTION, inputSchema: kbReadInputSchema },
+    { description: KNOWLEDGE_READ_DESCRIPTION, inputSchema: kbReadInputSchema, _meta: ALWAYS_LOAD_META },
     async (input) =>
       modelOutputToMcpResult(knowledgeReadModelOutput(await readOrGrepConcept(input, allowedIds(KB_READ_TOOL_NAME))))
   )
   // kb_list has two modes (list the bases / outline one base); listOrOutlineKnowledge routes by `baseId`.
   server.registerTool(
     KB_LIST_TOOL_NAME,
-    { description: KNOWLEDGE_LIST_DESCRIPTION, inputSchema: kbListInputSchema },
+    { description: KNOWLEDGE_LIST_DESCRIPTION, inputSchema: kbListInputSchema, _meta: ALWAYS_LOAD_META },
     async (input) =>
       modelOutputToMcpResult(
         knowledgeListModelOutput(await listOrOutlineKnowledge(input, allowedIds(KB_LIST_TOOL_NAME)), input)

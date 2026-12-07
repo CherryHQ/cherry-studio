@@ -84,9 +84,12 @@ const clients: Client[] = []
 
 /** A fresh connection, i.e. the factory's once-per-connection tool decisions run again. */
 async function connectCherryTools(
-  getKnowledgeAccess: () => KnowledgeAccess = () => ({ allKnowledgeBases: false, baseIds: KB_SCOPE })
+  getKnowledgeAccess: () => KnowledgeAccess = () => ({ allKnowledgeBases: false, baseIds: KB_SCOPE }),
+  overrides?: { selfConfigEnabled: boolean; resourceCreateEnabled: boolean }
 ): Promise<Client> {
-  const client = await connectMcpTestClient(() => createCherryToolsServer({ ...agentContext, getKnowledgeAccess }))
+  const client = await connectMcpTestClient(() =>
+    createCherryToolsServer({ ...agentContext, ...overrides, getKnowledgeAccess })
+  )
   clients.push(client)
   return client
 }
@@ -141,6 +144,53 @@ describe('cherry-tools builtin tools', () => {
 
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
+  })
+
+  const coreTools = ['report_artifacts', 'web_fetch', 'web_search']
+  const coreToolsWithKnowledge = ['kb_list', 'kb_read', 'kb_search', ...coreTools]
+
+  it.each([
+    { scope: 'restricted', getKnowledgeAccess: restrictedTo(KB_SCOPE), expected: coreToolsWithKnowledge },
+    { scope: 'empty', getKnowledgeAccess: restrictedTo([]), expected: coreTools },
+    {
+      scope: 'unrestricted',
+      getKnowledgeAccess: () => ({ allKnowledgeBases: true, baseIds: [] }),
+      expected: coreToolsWithKnowledge
+    }
+  ])('marks exactly the core tools for $scope knowledge access', async ({ scope, getKnowledgeAccess, expected }) => {
+    const client = await connectCherryTools(getKnowledgeAccess, {
+      selfConfigEnabled: true,
+      resourceCreateEnabled: true
+    })
+    const { tools } = await client.listTools()
+    const names = tools.map((tool) => tool.name)
+    if (scope === 'restricted') {
+      expect(names).toEqual(
+        expect.arrayContaining([
+          ...coreToolsWithKnowledge,
+          'kb_manage',
+          'generate_image',
+          'to_markdown',
+          'cli_list',
+          'cli_install',
+          'cron',
+          'notify',
+          'config',
+          'config_update',
+          'agent_create',
+          'assistant_create',
+          'session_list',
+          'agent_delegate'
+        ])
+      )
+    }
+    if (scope === 'empty') expect(names.filter((name) => name.startsWith('kb_'))).toEqual([])
+    expect(
+      tools
+        .filter((tool) => tool._meta?.['anthropic/alwaysLoad'] === true)
+        .map((tool) => tool.name)
+        .sort()
+    ).toEqual(expected)
   })
 
   it('exposes every kb_* tool for unrestricted built-in Assistant access', async () => {
