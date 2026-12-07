@@ -24,6 +24,7 @@ import {
   UpdateAgentToolInputSchema
 } from '@main/ai/agents/agentConfigToolSchemas'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
+import { compareLogFileNames, type LogFileName, parseLogFileName } from '@main/core/logger/logFileName'
 import { readTailLines } from '@main/utils/file'
 import { providerChatBaseUrl } from '@main/utils/providerEndpoint'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
@@ -449,6 +450,16 @@ async function diagnoseDoctor(tier: DoctorRunTier): Promise<CallToolResult> {
 const LOG_TAIL_BYTES = 512 * 1024
 const ERROR_SCAN_TAIL_BYTES = 1024 * 1024
 
+function newestLogFilesFirst(logsDir: string): { name: string; logFile: LogFileName }[] {
+  return fs
+    .readdirSync(logsDir)
+    .flatMap((name) => {
+      const logFile = parseLogFileName(name)
+      return logFile ? [{ name, logFile }] : []
+    })
+    .sort((a, b) => compareLogFileNames(b.logFile, a.logFile))
+}
+
 async function diagnoseLogs(requestedLines?: number): Promise<CallToolResult> {
   const maxLines = 500
   const lines = Math.min(Math.max(requestedLines || 50, 1), maxLines)
@@ -457,19 +468,9 @@ async function diagnoseLogs(requestedLines?: number): Promise<CallToolResult> {
     const logsDir = application.getPath('app.logs')
     if (!fs.existsSync(logsDir)) return textResult(`Logs directory not found: ${logsDir}`, true)
 
-    // Find the most recent .log file
-    const logFiles = fs
-      .readdirSync(logsDir)
-      .filter((f) => f.endsWith('.log'))
-      .map((f) => ({
-        name: f,
-        mtime: fs.statSync(path.join(logsDir, f)).mtime.getTime()
-      }))
-      .sort((a, b) => b.mtime - a.mtime)
+    const latestLog = newestLogFilesFirst(logsDir).find(({ logFile }) => logFile.family === 'app')
+    if (!latestLog) return textResult('No log files found', true)
 
-    if (logFiles.length === 0) return textResult('No log files found', true)
-
-    const latestLog = logFiles[0]
     const logPath = path.join(logsDir, latestLog.name)
     const tailLines = (await readTailLines(AbsoluteFilePathSchema.parse(logPath), LOG_TAIL_BYTES)).slice(-lines)
 
@@ -487,12 +488,7 @@ async function diagnoseErrors(requestedLines?: number): Promise<CallToolResult> 
     const logsDir = application.getPath('app.logs')
     if (!fs.existsSync(logsDir)) return textResult('Logs directory not found', true)
 
-    const logFiles = fs
-      .readdirSync(logsDir)
-      .filter((f) => f.endsWith('.log'))
-      .map((f) => ({ name: f, mtime: fs.statSync(path.join(logsDir, f)).mtime.getTime() }))
-      .sort((a, b) => b.mtime - a.mtime)
-
+    const logFiles = newestLogFilesFirst(logsDir)
     if (logFiles.length === 0) return textResult('No log files found', true)
 
     // Scan up to 3 most recent log files for error/warn lines

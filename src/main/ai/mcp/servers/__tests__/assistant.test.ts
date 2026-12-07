@@ -656,6 +656,27 @@ describe('diagnose logs and errors', () => {
     mocks.applicationGetPath.mockImplementation((key: string) => (key === 'app.logs' ? directory : '/mock/unrelated'))
   }
 
+  it('reads the newest app shard by rotation order, not by modification time', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-assistant-logs-'))
+    temporaryDirectories.push(directory)
+    const shards = [
+      ['app.2026-12-04.log', 3_000],
+      ['app.2026-12-05.log', 3_000],
+      ['app.2026-12-05.2.log', 1_000],
+      ['app.2026-12-05.10.log', 1_000],
+      ['app-error.2026-12-05.11.log', 2_000]
+    ] as const
+    for (const [name, mtime] of shards) {
+      fs.writeFileSync(path.join(directory, name), `${name}\n`)
+      fs.utimesSync(path.join(directory, name), mtime, mtime)
+    }
+    mocks.applicationGetPath.mockImplementation((key: string) => (key === 'app.logs' ? directory : '/mock/unrelated'))
+
+    const text = toolResultText(await callTool('diagnose', { action: 'logs' }))
+
+    expect(text).toBe('=== app.2026-12-05.10.log (last 1 lines) ===\napp.2026-12-05.10.log')
+  })
+
   it('returns only whole lines from the end of a log larger than the read window', async () => {
     writeLogFile('app.2026-12-05.log', 400, 'INFO ' + 'x'.repeat(1984))
 
