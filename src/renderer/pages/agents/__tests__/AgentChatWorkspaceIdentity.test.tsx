@@ -1,5 +1,5 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
+import { MockUseDataApiUtils, mockUseMutation, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren, ReactNode } from 'react'
@@ -18,7 +18,11 @@ const history = vi.hoisted(() => ({
   persistedPartsByMessageId: {},
   refresh: vi.fn()
 }))
+const streamStatus = vi.hoisted(() => ({
+  isPending: false
+}))
 const defaultQuery = mockUseQuery.getMockImplementation()!
+const defaultMutation = mockUseMutation.getMockImplementation()!
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
@@ -56,7 +60,7 @@ vi.mock('@renderer/hooks/useTopicSpeech', () => ({ useTopicSpeech: () => {} }))
 vi.mock('@renderer/hooks/useTopicCompletion', () => ({ useTopicCompletion: () => {} }))
 
 vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
-  useTopicStreamStatus: () => ({ isPending: false })
+  useTopicStreamStatus: () => ({ isPending: streamStatus.isPending })
 }))
 
 vi.mock('@renderer/hooks/agent/useAgentWorkspaceWarning', () => ({
@@ -122,8 +126,10 @@ describe('AgentChat top-bar workspace identity', () => {
     HTMLElement.prototype.scrollIntoView = () => {}
     history.messages = []
     history.refresh.mockReset()
+    streamStatus.isPending = false
     MockUseCacheUtils.resetMocks()
     MockUseDataApiUtils.resetMocks()
+    mockUseMutation.mockImplementation(defaultMutation)
     mockUseQuery.mockImplementation((path, options) => {
       const result = defaultQuery(path, options)
       return path === '/agent-workspaces' ? { ...result, data: [workspace, nextWorkspace] } : result
@@ -217,5 +223,77 @@ describe('AgentChat top-bar workspace identity', () => {
     await user.click(within(agentList).getByRole('option', { name: /Claude Code/ }))
 
     expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
+  })
+
+  it('allows switching agents from the top bar in a non-empty conversation', async () => {
+    const secondAgent = {
+      id: 'agent-2',
+      name: 'Reviewer agent',
+      type: 'claude-code' as const,
+      model: null,
+      modelName: null,
+      orderKey: 'a1',
+      createdAt: timestamp,
+      updatedAt: timestamp
+    }
+    const patchSessionTrigger = vi.fn().mockResolvedValue({ ...bootstrap.session, agentId: secondAgent.id })
+    mockUseMutation.mockImplementation((method, path, options) => {
+      if (method === 'PATCH' && path === '/agent-sessions/:sessionId') {
+        return { trigger: patchSessionTrigger, isLoading: false, error: undefined }
+      }
+      return defaultMutation(method, path, options)
+    })
+    mockUseQuery.mockImplementation((path, options) => {
+      const result = defaultQuery(path, options)
+      if (path === '/agent-workspaces') return { ...result, data: [workspace, nextWorkspace] }
+      if (path === '/agents') return { ...result, data: { items: [bootstrap.resources.agent, secondAgent] } }
+      if (path === '/pins') return { ...result, data: [] }
+      return result
+    })
+    history.messages = [
+      {
+        id: 'message-1',
+        role: 'user',
+        parts: [{ type: 'text', text: 'Hello' }],
+        metadata: { createdAt: timestamp, status: 'success' }
+      }
+    ]
+
+    const user = userEvent.setup()
+    renderConversation(vi.fn())
+
+    const topBar = within(screen.getByRole('banner'))
+    const agentTrigger = topBar.getByRole('button', { name: /My agent/ })
+    expect(agentTrigger).toBeEnabled()
+    await user.click(agentTrigger)
+
+    const agentList = await screen.findByRole('listbox')
+    await user.click(within(agentList).getByRole('option', { name: /Reviewer agent/ }))
+
+    expect(patchSessionTrigger).toHaveBeenCalledWith({
+      params: { sessionId: 'session-1' },
+      body: { agentId: 'agent-2' }
+    })
+  })
+
+  it('disables the top-bar agent selector and blocks opening it while busy', async () => {
+    streamStatus.isPending = true
+    history.messages = [
+      {
+        id: 'message-1',
+        role: 'user',
+        parts: [{ type: 'text', text: 'Hello' }],
+        metadata: { createdAt: timestamp, status: 'success' }
+      }
+    ]
+
+    const user = userEvent.setup()
+    renderConversation(vi.fn())
+
+    const topBar = within(screen.getByRole('banner'))
+    const agentTrigger = topBar.getByRole('button', { name: /My agent/ })
+    expect(agentTrigger).toBeDisabled()
+    await user.click(agentTrigger)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 })
