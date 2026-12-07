@@ -83,6 +83,7 @@ export function resolveDoctorFixLabel(
 const errorCategoryKeys = new Map([
   ['auth', 'settings.doctor.error_category.auth'],
   ['bad_request', 'settings.doctor.error_category.bad_request'],
+  ['busy', 'settings.doctor.error_category.busy'],
   ['content', 'settings.doctor.error_category.content'],
   ['context_length', 'settings.doctor.error_category.context_length'],
   ['deprecated', 'settings.doctor.error_category.deprecated'],
