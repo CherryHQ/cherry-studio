@@ -354,7 +354,7 @@ describe('SessionItem', () => {
     expect(screen.queryByRole('menuitem', { name: 'agent.session.copy.workspace_path' })).not.toBeInTheDocument()
   })
 
-  function renderSessionRow(active: boolean) {
+  function renderSessionRow(active: boolean, { withOpenInNewTab = true } = {}) {
     const onOpenInNewTab = vi.fn()
     const onPress = vi.fn()
     const Provider = ResourceList.Provider<AgentSessionEntity>
@@ -368,7 +368,7 @@ describe('SessionItem', () => {
             sessionMenuActions={sessionMenuActions}
             onDelete={vi.fn()}
             onOpenRenameDialog={vi.fn()}
-            onOpenInNewTab={onOpenInNewTab}
+            onOpenInNewTab={withOpenInNewTab ? onOpenInNewTab : undefined}
             onPress={onPress}
           />
         </SessionHoverPreviewGroup>
@@ -412,13 +412,23 @@ describe('SessionItem', () => {
     expect(onPress).not.toHaveBeenCalled()
   })
 
-  it('cancels middle-button press and release on the active row without opening another tab', () => {
-    const { row, onOpenInNewTab } = renderSessionRow(true)
+  it('cancels only middle-button release on the active row without opening another tab', () => {
+    const { row, onOpenInNewTab, onPress } = renderSessionRow(true)
 
-    expect(dispatchMouseEvent(row, 'mousedown', 1).defaultPrevented).toBe(true)
+    expect(dispatchMouseEvent(row, 'mousedown', 1).defaultPrevented).toBe(false)
     expect(dispatchMouseEvent(row, 'mouseup', 1).defaultPrevented).toBe(true)
     expect(dispatchMouseEvent(row, 'auxclick', 1).defaultPrevented).toBe(false)
     expect(onOpenInNewTab).not.toHaveBeenCalled()
+    expect(onPress).not.toHaveBeenCalled()
+  })
+
+  it('cancels only middle-button release on an inactive row without a new-tab callback', () => {
+    const { row, onPress } = renderSessionRow(false, { withOpenInNewTab: false })
+
+    expect(dispatchMouseEvent(row, 'mousedown', 1).defaultPrevented).toBe(false)
+    expect(dispatchMouseEvent(row, 'mouseup', 1).defaultPrevented).toBe(true)
+    expect(dispatchMouseEvent(row, 'auxclick', 1).defaultPrevented).toBe(false)
+    expect(onPress).not.toHaveBeenCalled()
   })
 
   it('leaves middle-button events in the inline rename field uncancelled without opening a tab', async () => {
