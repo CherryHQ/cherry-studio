@@ -36,3 +36,17 @@ diff --git a/out/codeSign/macCodeSign.js b/out/codeSign/macCodeSign.js
      }
      return {
          keychainFile,
+diff --git a/out/asar/unpackDetector.js b/out/asar/unpackDetector.js
+--- a/out/asar/unpackDetector.js
++++ b/out/asar/unpackDetector.js
+@@ -24,6 +24,10 @@ function detectUnpackedDirs(fileSet, autoUnpackDirs) {
+         let shouldUnpack = false;
+         // ffprobe-static and ffmpeg-static are known packages to always unpack
+         const moduleName = stat.moduleName;
++        // QuickJS .so extensions are WebAssembly. Keep the package in ASAR for Code Mode's ESM import.
++        if (moduleName === "quickjs-wasi" && file.endsWith(".so")) {
++            continue;
++        }
+         const fileBaseName = path.basename(file);
+         const hasExtension = path.extname(fileBaseName);
+         if (moduleName === "ffprobe-static" || moduleName === "ffmpeg-static" || isLibOrExe(file)) {
