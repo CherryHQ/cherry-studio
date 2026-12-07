@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { open } from 'node:fs/promises'
+import { type BigIntStats, closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs'
+import { open, stat } from 'node:fs/promises'
 
 import { getToolName, isToolUIPart } from 'ai'
 
@@ -33,7 +34,7 @@ import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type UniqueModelId, UniqueModelIdSchema, parseUniqueModelId } from '@shared/data/types/model'
-import { readCherryMeta } from '@shared/data/types/uiParts'
+import { type CherryFileMeta, readCherryMeta } from '@shared/data/types/uiParts'
 import type { SerializedError } from '@shared/types/error'
 import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvailability'
 
@@ -43,8 +44,192 @@ import { describeInteraction, interactionCommandPolicy } from './interactionProj
 
 export { inputDigest } from './interactionProjection'
 
-/** Text above this many UTF-16 units travels as a content reference so records stay under the wire budget. */
+/** Text above this many UTF-16 units travels as a content reference so live event batches stay under the 16 KiB limit. */
 export const INLINE_TEXT_LIMIT = 4096
+/** Persisted history reads use agent.parts.list (62,279 B page budget), allowing larger inline text without N+1 content reads. */
+export const PERSISTED_INLINE_TEXT_LIMIT = 16_384
+export const PERSISTED_INLINE_JSON_BYTES = 32_768
+
+export interface InlineLimit {
+  maxChars: number
+  maxJsonBytes?: number
+}
+
+const DEFAULT_INLINE_LIMIT: InlineLimit = { maxChars: INLINE_TEXT_LIMIT }
+const PERSISTED_INLINE_LIMIT: InlineLimit = {
+  maxChars: PERSISTED_INLINE_TEXT_LIMIT,
+  maxJsonBytes: PERSISTED_INLINE_JSON_BYTES
+}
+const FILE_HASH_CHUNK_BYTES = 64 * 1024
+const SYNC_FILE_HASH_MAX_BYTES = 4 * 1024 * 1024
+const MAX_FILE_HASH_CACHE = 256
+const managedFileHashCache = new Map<
+  string,
+  { size: bigint; mtimeNs: bigint; ctimeNs: bigint; ino: bigint; sha256: string }
+>()
+
+interface ResolvedManagedFileRef {
+  byteLength: number
+  sha256: string
+  revision?: string
+}
+
+function revisionFromSha256(digest: string): string {
+  return BigInt(`0x${digest.slice(0, 16)}`).toString(10)
+}
+
+function sameFileStats(
+  a: Pick<BigIntStats, 'size' | 'mtimeNs' | 'ctimeNs' | 'ino'>,
+  b: Pick<BigIntStats, 'size' | 'mtimeNs' | 'ctimeNs' | 'ino'>
+): boolean {
+  return a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.ino === b.ino
+}
+
+function rememberManagedFileHash(
+  physicalPath: string,
+  entry: { size: bigint; mtimeNs: bigint; ctimeNs: bigint; ino: bigint; sha256: string }
+): void {
+  managedFileHashCache.delete(physicalPath)
+  managedFileHashCache.set(physicalPath, entry)
+  if (managedFileHashCache.size > MAX_FILE_HASH_CACHE) {
+    const oldest = managedFileHashCache.keys().next().value
+    if (oldest !== undefined) managedFileHashCache.delete(oldest)
+  }
+}
+
+function resolveManagedFilePath(fileEntryId: string): string | undefined {
+  const parsed = FileEntryIdSchema.safeParse(fileEntryId)
+  if (!parsed.success) return undefined
+  try {
+    const physicalPath = application.get('FileManager').getPhysicalPath(parsed.data)
+    return typeof physicalPath === 'string' && physicalPath.length > 0 ? physicalPath : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function resolveManagedFileRefAsync(
+  meta: CherryFileMeta | undefined
+): Promise<ResolvedManagedFileRef | undefined> {
+  if (!meta?.fileEntryId) return undefined
+  if (meta.remoteAttachment) return meta.remoteAttachment
+  const physicalPath = resolveManagedFilePath(meta.fileEntryId)
+  if (!physicalPath) return undefined
+  let handle: Awaited<ReturnType<typeof open>> | undefined
+  try {
+    const initialStats = await stat(physicalPath, { bigint: true })
+    if (!initialStats.isFile()) return undefined
+    const cached = managedFileHashCache.get(physicalPath)
+    if (cached && sameFileStats(cached, initialStats)) {
+      return {
+        byteLength: Number(initialStats.size),
+        sha256: cached.sha256,
+        revision: revisionFromSha256(cached.sha256)
+      }
+    }
+    handle = await open(physicalPath, 'r')
+    const stats = await handle.stat({ bigint: true })
+    if (!stats.isFile()) return undefined
+    const size = Number(stats.size)
+    if (!Number.isSafeInteger(size)) return undefined
+    const hash = createHash('sha256')
+    const chunk = Buffer.allocUnsafe(Math.min(FILE_HASH_CHUNK_BYTES, Math.max(1, size)))
+    let position = 0
+    while (position < size) {
+      const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - position), position)
+      if (bytesRead === 0) break
+      hash.update(chunk.subarray(0, bytesRead))
+      position += bytesRead
+    }
+    if (position !== size || !sameFileStats(await handle.stat({ bigint: true }), stats)) return undefined
+    const digest = hash.digest('hex')
+    rememberManagedFileHash(physicalPath, {
+      size: stats.size,
+      mtimeNs: stats.mtimeNs,
+      ctimeNs: stats.ctimeNs,
+      ino: stats.ino,
+      sha256: digest
+    })
+    return { byteLength: size, sha256: digest, revision: revisionFromSha256(digest) }
+  } catch {
+    return undefined
+  } finally {
+    if (handle) {
+      try {
+        await handle.close()
+      } catch {
+        // Ignore close errors while degrading unreadable files.
+      }
+    }
+  }
+}
+
+async function precomputeManagedFileRefs(parts: CherryMessagePart[]): Promise<Map<string, ResolvedManagedFileRef>> {
+  const refs = new Map<string, ResolvedManagedFileRef>()
+  for (const part of parts) {
+    if (part.type !== 'file') continue
+    const meta = readCherryMeta(part)
+    if (!meta?.fileEntryId || meta.remoteAttachment || refs.has(meta.fileEntryId)) continue
+    const resolved = await resolveManagedFileRefAsync(meta)
+    if (resolved) refs.set(meta.fileEntryId, resolved)
+  }
+  return refs
+}
+
+function resolveManagedFileRef(meta: CherryFileMeta | undefined): ResolvedManagedFileRef | undefined {
+  if (!meta?.fileEntryId) return undefined
+  if (meta.remoteAttachment) return meta.remoteAttachment
+  const physicalPath = resolveManagedFilePath(meta.fileEntryId)
+  if (!physicalPath) return undefined
+  let fd: number | undefined
+  try {
+    const initialStats = statSync(physicalPath, { bigint: true })
+    if (!initialStats.isFile()) return undefined
+    const cached = managedFileHashCache.get(physicalPath)
+    if (cached && sameFileStats(cached, initialStats)) {
+      return {
+        byteLength: Number(initialStats.size),
+        sha256: cached.sha256,
+        revision: revisionFromSha256(cached.sha256)
+      }
+    }
+    // Keep synchronous live-stream projection bounded so large uncached files never stall the main process.
+    if (initialStats.size > BigInt(SYNC_FILE_HASH_MAX_BYTES)) return undefined
+    fd = openSync(physicalPath, 'r')
+    const stats = fstatSync(fd, { bigint: true })
+    if (!stats.isFile() || stats.size > BigInt(SYNC_FILE_HASH_MAX_BYTES)) return undefined
+    const size = Number(stats.size)
+    const hash = createHash('sha256')
+    const chunk = Buffer.allocUnsafe(Math.min(FILE_HASH_CHUNK_BYTES, Math.max(1, size)))
+    let totalRead = 0
+    for (;;) {
+      const bytesRead = readSync(fd, chunk, 0, chunk.length, null)
+      if (bytesRead === 0) break
+      hash.update(chunk.subarray(0, bytesRead))
+      totalRead += bytesRead
+    }
+    if (totalRead !== size || !sameFileStats(fstatSync(fd, { bigint: true }), stats)) return undefined
+    const digest = hash.digest('hex')
+    rememberManagedFileHash(physicalPath, {
+      size: stats.size,
+      mtimeNs: stats.mtimeNs,
+      ctimeNs: stats.ctimeNs,
+      ino: stats.ino,
+      sha256: digest
+    })
+    return { byteLength: size, sha256: digest, revision: revisionFromSha256(digest) }
+  } catch {
+    return undefined
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd)
+      } catch {
+        // Ignore close errors while degrading unreadable files.
+      }
+    }
+  }
+}
 
 export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
 export const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text)
@@ -52,8 +237,18 @@ export const revisionOf = (iso: string): string => String(Date.parse(iso))
 
 export type PartContent = { text: string } | { ref: ContentRef }
 
-export function contentOf(contentId: string, revision: string, text: string, mediaType = 'text/plain'): PartContent {
-  if (text.length <= INLINE_TEXT_LIMIT) return { text }
+export function contentOf(
+  contentId: string,
+  revision: string,
+  text: string,
+  mediaType = 'text/plain',
+  inlineLimit: InlineLimit = DEFAULT_INLINE_LIMIT
+): PartContent {
+  const fitsChars = text.length <= inlineLimit.maxChars
+  const fitsBytes =
+    inlineLimit.maxJsonBytes === undefined ||
+    Buffer.byteLength(JSON.stringify(text), 'utf8') <= inlineLimit.maxJsonBytes
+  if (fitsChars && fitsBytes) return { text }
   const bytes = utf8(text)
   return {
     ref: { contentId, revision, byteLength: String(bytes.length), mediaType, sha256: sha256(bytes) }
@@ -146,25 +341,58 @@ export function wireToolName(name: string): string {
   )
 }
 
-function dataPart(partId: string, revision: string, name: string, value: unknown): ProjectedPart {
+function dataPart(
+  partId: string,
+  revision: string,
+  name: string,
+  value: unknown,
+  inlineLimit: InlineLimit = DEFAULT_INLINE_LIMIT
+): ProjectedPart {
   const text = JSON.stringify(value)
-  return { part: { partId, revision, kind: 'data', name, content: contentOf(partId, revision, text) }, text }
+  return {
+    part: {
+      partId,
+      revision,
+      kind: 'data',
+      name,
+      content: contentOf(partId, revision, text, 'text/plain', inlineLimit)
+    },
+    text
+  }
 }
 
 /** Persisted parts get index-based IDs; live parts use stream IDs and are tombstoned once history commits. */
-export function projectPersistedParts(message: AgentSessionMessageEntity): ProjectedPart[] {
+export function projectPersistedParts(
+  message: AgentSessionMessageEntity,
+  resolveFiles = true,
+  precomputedFileRefs?: Map<string, ResolvedManagedFileRef>
+): ProjectedPart[] {
   return projectMessageParts(
     { id: message.id, parts: message.data.parts ?? [], modelId: message.modelId },
-    revisionOf(message.updatedAt)
+    revisionOf(message.updatedAt),
+    PERSISTED_INLINE_LIMIT,
+    resolveFiles,
+    precomputedFileRefs
   )
 }
 
 export function projectMessageParts(
   message: { id: string; parts: CherryMessagePart[]; modelId?: string | null },
-  revision: string
+  revision: string,
+  inlineLimit: InlineLimit = DEFAULT_INLINE_LIMIT,
+  resolveFiles = true,
+  precomputedFileRefs?: Map<string, ResolvedManagedFileRef>
 ): ProjectedPart[] {
   return message.parts.flatMap((part, index) =>
-    projectMessagePart(part, `${message.id}:${index}`, revision, message.modelId)
+    projectMessagePart(
+      part,
+      `${message.id}:${index}`,
+      revision,
+      message.modelId,
+      inlineLimit,
+      resolveFiles,
+      precomputedFileRefs
+    )
   )
 }
 
@@ -172,7 +400,10 @@ export function projectMessagePart(
   part: CherryMessagePart,
   partId: string,
   revision: string,
-  modelId?: string | null
+  modelId?: string | null,
+  inlineLimit: InlineLimit = DEFAULT_INLINE_LIMIT,
+  resolveFiles = true,
+  precomputedFileRefs?: Map<string, ResolvedManagedFileRef>
 ): ProjectedPart[] {
   const projected: ProjectedPart[] = []
   if (part.type === 'text' || part.type === 'reasoning') {
@@ -181,7 +412,7 @@ export function projectMessagePart(
         partId,
         revision,
         kind: part.type,
-        content: contentOf(partId, revision, part.text),
+        content: contentOf(partId, revision, part.text, 'text/plain', inlineLimit),
         state: 'completed'
       },
       text: part.text
@@ -202,8 +433,14 @@ export function projectMessagePart(
       },
       text: input
     })
-    if (part.state === 'output-available' || part.state === 'output-error') {
-      const output = JSON.stringify(part.state === 'output-error' ? part.errorText : (part.output ?? null))
+    if (part.state === 'output-available' || part.state === 'output-error' || part.state === 'output-denied') {
+      const output = JSON.stringify(
+        part.state === 'output-available'
+          ? (part.output ?? null)
+          : part.state === 'output-error'
+            ? part.errorText
+            : part.approval?.reason?.trim() || 'denied'
+      )
       projected.push({
         part: {
           partId: `${partId}:out`,
@@ -212,7 +449,7 @@ export function projectMessagePart(
           toolName,
           toolCallId: part.toolCallId,
           content: contentOf(`${partId}:out`, revision, output),
-          state: part.state === 'output-error' ? 'failed' : 'completed'
+          state: part.state === 'output-available' ? 'completed' : 'failed'
         },
         text: output
       })
@@ -220,11 +457,22 @@ export function projectMessagePart(
   } else if (part.type === 'data-error') {
     const failure = toExecutionFailure(part.data as SerializedError, modelId ?? undefined)
     projected.push(
-      dataPart(partId, revision, 'data-error', { data: { message: failure.message, executionFailure: failure } })
+      dataPart(
+        partId,
+        revision,
+        'data-error',
+        { data: { message: failure.message, executionFailure: failure } },
+        inlineLimit
+      )
     )
   } else if (part.type === 'file') {
-    const metadata = readCherryMeta(part)?.remoteAttachment
-    if (metadata && readCherryMeta(part)?.fileEntryId) {
+    const meta = readCherryMeta(part)
+    const fileRef: ResolvedManagedFileRef | undefined = !resolveFiles
+      ? undefined
+      : precomputedFileRefs
+        ? (meta?.remoteAttachment ?? (meta?.fileEntryId ? precomputedFileRefs.get(meta.fileEntryId) : undefined))
+        : resolveManagedFileRef(meta)
+    if (fileRef) {
       projected.push({
         text: '',
         part: {
@@ -234,18 +482,20 @@ export function projectMessagePart(
           name: part.filename || 'file',
           ref: {
             contentId: partId,
-            revision,
-            byteLength: String(metadata.byteLength),
+            revision: fileRef.revision ?? revision,
+            byteLength: String(fileRef.byteLength),
             mediaType: part.mediaType,
-            sha256: metadata.sha256
+            sha256: fileRef.sha256
           }
         }
       })
     } else
-      projected.push(dataPart(partId, revision, 'file', { mediaType: part.mediaType, filename: part.filename ?? null }))
+      projected.push(
+        dataPart(partId, revision, 'file', { mediaType: part.mediaType, filename: part.filename ?? null }, inlineLimit)
+      )
   } else if (part.type !== 'step-start') {
     const { type, ...rest } = part as { type: string }
-    projected.push(dataPart(partId, revision, type, rest))
+    projected.push(dataPart(partId, revision, type, rest, inlineLimit))
   }
   return projected
 }
@@ -293,7 +543,10 @@ function toMessageMetadata(message: AgentSessionMessageEntity) {
 }
 
 export function toMessage(message: AgentSessionMessageEntity): AgentMessage {
-  return { ...toMessageMetadata(message), partIds: projectPersistedParts(message).map(({ part }) => part.partId) }
+  return {
+    ...toMessageMetadata(message),
+    partIds: projectPersistedParts(message, false).map(({ part }) => part.partId)
+  }
 }
 
 export function listMessages(
@@ -319,18 +572,19 @@ export function listMessages(
   }, limit)
 }
 
-export function listParts(
+export async function listParts(
   sessionId: string,
   messageId: string,
   messageRevision: string,
   cursor?: string,
   limit?: number
-): { items: AgentPart[]; nextCursor: string | null } {
+): Promise<{ items: AgentPart[]; nextCursor: string | null }> {
   const message = notFound(() => agentSessionMessageService.getSessionMessage(sessionId, messageId))
   if (revisionOf(message.updatedAt) !== messageRevision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'Message revision expired')
+  const precomputedFileRefs = await precomputeManagedFileRefs(message.data.parts ?? [])
   return pageOf(
-    projectPersistedParts(message).map(({ part }) => part),
+    projectPersistedParts(message, true, precomputedFileRefs).map(({ part }) => part),
     cursor,
     limit
   )
@@ -339,6 +593,13 @@ export function listParts(
 export function readPersistedContent(sessionId: string, contentId: string, revision: string): Uint8Array | undefined {
   const [messageId] = contentId.split(':')
   const message = notFound(() => agentSessionMessageService.getSessionMessage(sessionId, messageId))
+  const rest = contentId.slice(messageId.length + 1)
+  const [indexText] = rest.split(':')
+  const index = Number(indexText)
+  if (Number.isInteger(index) && index >= 0 && String(index) === indexText) {
+    const source = message.data.parts?.[index]
+    if (source?.type === 'file' && readCherryMeta(source)?.fileEntryId) return undefined
+  }
   if (revisionOf(message.updatedAt) !== revision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'Content revision expired')
   for (const part of message.data.parts ?? []) {
@@ -351,7 +612,17 @@ export function readPersistedContent(sessionId: string, contentId: string, revis
     const bytes = utf8(JSON.stringify(form))
     return contentId === `${inputId}:form:${sha256(bytes)}` ? bytes : undefined
   }
-  const projected = projectPersistedParts(message).find(({ part }) => part.partId === contentId)
+  if (!Number.isInteger(index) || index < 0 || String(index) !== indexText) return undefined
+  const source = message.data.parts?.[index]
+  if (!source) return undefined
+  const projected = projectMessagePart(
+    source,
+    `${message.id}:${index}`,
+    revision,
+    message.modelId,
+    PERSISTED_INLINE_LIMIT,
+    false
+  ).find(({ part }) => part.partId === contentId)
   return projected ? utf8(projected.text) : undefined
 }
 
@@ -529,6 +800,83 @@ export function createSessionTx(
   )
 }
 
+export async function readManagedFileContent(
+  fileEntryId: string,
+  remoteAttachment: { byteLength: number; sha256: string } | undefined,
+  params: AgentParams<'agent.content.read'>
+) {
+  const offset = Number(params.offset)
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new RemoteRpcError('NOT_FOUND', 'Invalid file offset')
+  const physicalPath = resolveManagedFilePath(fileEntryId)
+  if (!physicalPath) throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+  let handle: Awaited<ReturnType<typeof open>>
+  try {
+    const initialStats = await stat(physicalPath, { bigint: true })
+    if (!initialStats.isFile()) throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+    handle = await open(physicalPath, 'r')
+  } catch (error) {
+    if (error instanceof RemoteRpcError) throw error
+    throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+  }
+  try {
+    const stats = await handle.stat({ bigint: true })
+    if (!stats.isFile()) throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+    let byteLength: number
+    let fileSha256: string
+    if (remoteAttachment) {
+      byteLength = remoteAttachment.byteLength
+      fileSha256 = remoteAttachment.sha256
+      if (stats.size !== BigInt(byteLength)) throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+    } else {
+      byteLength = Number(stats.size)
+      if (!Number.isSafeInteger(byteLength)) throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+      const cached = managedFileHashCache.get(physicalPath)
+      if (cached && sameFileStats(cached, stats)) {
+        fileSha256 = cached.sha256
+      } else {
+        const hash = createHash('sha256')
+        const chunk = Buffer.allocUnsafe(Math.min(FILE_HASH_CHUNK_BYTES, Math.max(1, byteLength)))
+        let position = 0
+        while (position < byteLength) {
+          const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, byteLength - position), position)
+          if (bytesRead === 0) break
+          hash.update(chunk.subarray(0, bytesRead))
+          position += bytesRead
+        }
+        if (position !== byteLength || !sameFileStats(await handle.stat({ bigint: true }), stats))
+          throw new RemoteRpcError('REVISION_EXPIRED', 'Attachment revision expired')
+        fileSha256 = hash.digest('hex')
+        rememberManagedFileHash(physicalPath, {
+          size: stats.size,
+          mtimeNs: stats.mtimeNs,
+          ctimeNs: stats.ctimeNs,
+          ino: stats.ino,
+          sha256: fileSha256
+        })
+      }
+      if (revisionFromSha256(fileSha256) !== params.revision)
+        throw new RemoteRpcError('REVISION_EXPIRED', 'Attachment revision expired')
+    }
+    if (offset > byteLength) throw new RemoteRpcError('NOT_FOUND', 'Invalid file offset')
+    const bytes = Buffer.alloc(Math.min(params.maxBytes, byteLength - offset))
+    const { bytesRead } = bytes.length ? await handle.read(bytes, 0, bytes.length, offset) : { bytesRead: 0 }
+    if (bytesRead !== bytes.length || !sameFileStats(await handle.stat({ bigint: true }), stats)) {
+      throw remoteAttachment
+        ? new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+        : new RemoteRpcError('REVISION_EXPIRED', 'Attachment revision expired')
+    }
+    return {
+      ...params,
+      dataBase64: bytes.toString('base64'),
+      nextOffset: String(offset + bytesRead),
+      eof: offset + bytesRead === byteLength,
+      sha256: fileSha256
+    }
+  } finally {
+    await handle.close()
+  }
+}
+
 /** Resolve bytes only through a current message reference, never a client-supplied file path. */
 export async function readPersistedFileContent(params: AgentParams<'agent.content.read'>) {
   const [messageId] = params.contentId.split(':')
@@ -544,30 +892,8 @@ export async function readPersistedFileContent(params: AgentParams<'agent.conten
   const part = message.data.parts?.[index]
   if (part?.type !== 'file') return undefined
   const meta = readCherryMeta(part)
-  if (!meta?.remoteAttachment || !meta.fileEntryId) return undefined
-  if (revisionOf(message.updatedAt) !== params.revision)
+  if (!meta?.fileEntryId) return undefined
+  if (meta.remoteAttachment && revisionOf(message.updatedAt) !== params.revision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'Content revision expired')
-  const offset = Number(params.offset)
-  const { byteLength, sha256 } = meta.remoteAttachment
-  if (!Number.isSafeInteger(offset) || offset < 0 || offset > byteLength)
-    throw new RemoteRpcError('NOT_FOUND', 'Invalid file offset')
-  const handle = await open(
-    application.get('FileManager').getPhysicalPath(FileEntryIdSchema.parse(meta.fileEntryId)),
-    'r'
-  )
-  try {
-    const bytes = Buffer.alloc(Math.min(params.maxBytes, byteLength - offset))
-    const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset)
-    if (bytesRead !== bytes.length || (await handle.stat()).size !== byteLength)
-      throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
-    return {
-      ...params,
-      dataBase64: bytes.toString('base64'),
-      nextOffset: String(offset + bytesRead),
-      eof: offset + bytesRead === byteLength,
-      sha256
-    }
-  } finally {
-    await handle.close()
-  }
+  return readManagedFileContent(meta.fileEntryId, meta.remoteAttachment, params)
 }

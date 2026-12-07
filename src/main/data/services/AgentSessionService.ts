@@ -228,12 +228,16 @@ export class AgentSessionService {
       .get()
     if (row?.owner) throw new Error('Child execution must be accessed through its native owner')
   }
-  private readonly sessionUpdated = new Emitter<{ sessionId: string }>()
-  readonly onSessionUpdated: Event<{ sessionId: string }> = this.sessionUpdated.event
+  private readonly sessionUpdated = new Emitter<{ sessionId: string; messagesChanged?: boolean }>()
+  readonly onSessionUpdated: Event<{ sessionId: string; messagesChanged?: boolean }> = this.sessionUpdated.event
 
   notifyModelUpdated(sessionId: string): void {
     this.notifyReadModelChange([sessionId], 'projection')
     this.sessionUpdated.fire({ sessionId })
+  }
+
+  notifySessionUpdated(sessionId: string, messagesChanged = true): void {
+    this.sessionUpdated.fire({ sessionId, messagesChanged })
   }
 
   notifyReadModelChange(

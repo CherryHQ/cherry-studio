@@ -53,7 +53,7 @@ vi.mock('@main/services/remoteAccess/deviceIdentity', () => ({
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const factory = mockApplicationFactory({
-    AiStreamManager: { hasLiveStream: () => false, addListener: () => false },
+    AiStreamManager: { hasLiveStream: () => false, hasUnsettledTopicWork: () => false, addListener: () => false },
     AgentSessionRuntimeService: { isSessionBusy: () => false }
   } as never)
   const get = factory.application.get.bind(factory.application)

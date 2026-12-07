@@ -76,6 +76,42 @@ type ConnectionEntry = {
   remote?: RemoteConnection
 }
 
+function isDomainMethod(value: unknown): value is { method: string; id?: unknown } {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    'method' in value &&
+    typeof value.method === 'string' &&
+    (value.method.startsWith('agent.') || value.method.startsWith('configuration.'))
+  )
+}
+
+function isRpcSuccess(value: unknown): boolean {
+  return value !== null && typeof value === 'object' && 'result' in value && !('error' in value)
+}
+
+export function guardDomainResponseDuringGrace(remote: RemoteConnection, input: unknown, response: unknown): unknown {
+  if (!remote.isAuthenticated() || remote.hasFreshToken()) return response
+  const expired = { reason: 'TOKEN_EXPIRED' as const, message: 'Device token expired' }
+  if (!Array.isArray(response)) {
+    return isDomainMethod(input) && isRpcSuccess(response) ? remote.rpc.refuse(input, expired) : response
+  }
+  const byId = new Map<string, unknown>()
+  if (Array.isArray(input)) {
+    for (const item of input) {
+      if (isDomainMethod(item) && (typeof item.id === 'string' || typeof item.id === 'number')) {
+        byId.set(`${typeof item.id}:${String(item.id)}`, item)
+      }
+    }
+  }
+  return response.map((entry) => {
+    if (!isRpcSuccess(entry) || !('id' in (entry as Record<string, unknown>))) return entry
+    const id = (entry as { id: unknown }).id
+    const req = typeof id === 'string' || typeof id === 'number' ? byId.get(`${typeof id}:${String(id)}`) : undefined
+    return req ? (remote.rpc.refuse(req, expired) ?? entry) : entry
+  })
+}
+
 const logger = loggerService.withContext('RemoteAccessService')
 type MessageStream = Parameters<typeof acceptSecureChannel>[0]
 const transportLog: ChannelOptions['logger'] = {
@@ -133,7 +169,11 @@ export class RemoteAccessService extends BaseService {
     this.registerDisposable(preferences.subscribeChange('feature.remote_access.relay_mode', () => this.refreshRelay()))
     this.refreshRelay()
     remoteCommandService.interruptPending()
-    this.registerDisposable(agentSessionService.onSessionUpdated(({ sessionId }) => this.hub.publishSession(sessionId)))
+    this.registerDisposable(
+      agentSessionService.onSessionUpdated(({ sessionId, messagesChanged }) =>
+        this.hub.publishSession(sessionId, messagesChanged)
+      )
+    )
     powerMonitor.on('resume', this.refreshAdvertisement)
     this.registerDisposable(() => powerMonitor.removeListener('resume', this.refreshAdvertisement))
     this.registerDisposable(() => {
@@ -642,8 +682,8 @@ export class RemoteAccessService extends BaseService {
       void remote.rpc
         .receive(input, undefined)
         .then(async (response) => {
-          if (entry.abort.signal.aborted) return
-          if (response !== null) await remote.send(response)
+          if (entry.abort.signal.aborted || response === null) return
+          await remote.sendWithGraceGuard(response, () => guardDomainResponseDuringGrace(remote, input, response))
         })
         .catch(() => {
           this.terminate(stream, entry, 1011, 'Remote request failed')
