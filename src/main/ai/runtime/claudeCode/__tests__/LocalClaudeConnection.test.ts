@@ -78,6 +78,13 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
 
   let observationSink: ClaudeObservationSink | undefined
   let createdConfig: any
+  const submitFollowUp = vi.fn(
+    async ({ inputId }: { inputId: unknown; content: unknown }): Promise<any> => ({
+      status: 'acknowledged',
+      inputId,
+      facts: ['dispatch-started']
+    })
+  )
   const handle: ClaudeThreadHandle = {
     thread: { id: 'thread-1' as any, backendId: 'backend-1' as any },
     claude: {
@@ -106,7 +113,7 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
       input: {
         followUp: {
           persistence: 'volatile',
-          submit: async ({ inputId }) => ({ status: 'acknowledged', inputId, facts: ['dispatch-started'] })
+          submit: submitFollowUp
         }
       },
       observe: async (sink) => {
@@ -175,6 +182,7 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
     sessionId,
     events,
     createdConfig,
+    submitFollowUp,
     emitObservation: (obs: Partial<ClaudeObservation>) =>
       observationSink!({
         events: [],
@@ -531,5 +539,137 @@ describe('LocalClaudeConnection', () => {
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'headless' }] } }
     })
     expect(headlessConn.claimLocalContext(headlessAnchor.id)).toBe(true)
+  })
+
+  it('does not leave runActive stuck after a rejected send submission', async () => {
+    const { connection, sessionId, events, submitFollowUp, emitObservation } = await startLocalClaude()
+    submitFollowUp.mockResolvedValueOnce({
+      status: 'rejected',
+      inputId: 'rejected-1',
+      error: { operation: 'submit', code: 'unavailable', message: 'Submission rejected' }
+    })
+
+    const turn = {
+      message: agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'hello' }] } }
+      })
+    }
+    await expect(connection.send(turn)).rejects.toThrow('Submission rejected')
+
+    // Slash commands must remain available instead of permanently failing with "unavailable or busy"
+    const head = agentSessionMessageService.captureHead(sessionId)
+    const requestId = randomUUID()
+    const command = connection.runSlashCommand('usage', '', requestId, head)
+    await emitObservation({
+      native: [
+        {
+          source: 'live',
+          message: {
+            type: 'result',
+            subtype: 'success',
+            uuid: randomUUID(),
+            session_id: 'claude-native-1',
+            user_message_uuid: requestId,
+            local_command: 'usage',
+            is_error: false,
+            result: 'Usage details'
+          } as any
+        }
+      ]
+    })
+    await expect(command).resolves.toEqual({ severity: 'info', title: 'Usage details' })
+
+    // A subsequent input-boundary on an idle connection must classify as run-started, not steer-boundary
+    await emitObservation({
+      controls: [{ type: 'input-boundary', inputIds: ['next-msg'] }]
+    })
+    await vi.waitFor(() => expect(events).toContainEqual({ type: 'run-started', inputIds: ['next-msg'] }))
+    expect(events.some((e) => e.type === 'steer-boundary')).toBe(false)
+  })
+
+  it('blocks slash commands while send is in flight and recovers when overlapping sends throw', async () => {
+    const { connection, sessionId, submitFollowUp, emitObservation } = await startLocalClaude()
+    const firstDeferred = Promise.withResolvers<any>()
+    const secondDeferred = Promise.withResolvers<any>()
+    submitFollowUp.mockReturnValueOnce(firstDeferred.promise).mockReturnValueOnce(secondDeferred.promise)
+
+    const makeTurn = (text: string) => ({
+      message: agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text }] } }
+      })
+    })
+
+    const firstSend = connection.send(makeTurn('first'))
+    await vi.waitFor(() => expect(submitFollowUp).toHaveBeenCalledTimes(1))
+
+    // Concurrent slash command while send is awaiting submit must still be rejected as busy
+    const head = agentSessionMessageService.captureHead(sessionId)
+    await expect(connection.runSlashCommand('usage', '', randomUUID(), head)).rejects.toThrow(
+      'Claude session is unavailable or busy'
+    )
+
+    const secondSend = connection.send(makeTurn('second'))
+    await vi.waitFor(() => expect(submitFollowUp).toHaveBeenCalledTimes(2))
+
+    firstDeferred.reject(new Error('first failed'))
+    secondDeferred.reject(new Error('second failed'))
+    await expect(firstSend).rejects.toThrow('first failed')
+    await expect(secondSend).rejects.toThrow('second failed')
+
+    // After all in-flight sends settle with errors, the connection is idle again
+    const requestId = randomUUID()
+    const command = connection.runSlashCommand('usage', '', requestId, head)
+    await emitObservation({
+      native: [
+        {
+          source: 'live',
+          message: {
+            type: 'result',
+            subtype: 'success',
+            uuid: randomUUID(),
+            session_id: 'claude-native-1',
+            user_message_uuid: requestId,
+            local_command: 'usage',
+            is_error: false,
+            result: 'Recovered'
+          } as any
+        }
+      ]
+    })
+    await expect(command).resolves.toEqual({ severity: 'info', title: 'Recovered' })
+  })
+
+  it('preserves active run state when a follow-up send fails during an active turn', async () => {
+    const { connection, sessionId, events, submitFollowUp, emitObservation } = await startLocalClaude()
+
+    await emitObservation({
+      controls: [{ type: 'autonomous-turn-state', state: 'started' }]
+    })
+
+    submitFollowUp.mockResolvedValueOnce({
+      status: 'rejected',
+      inputId: 'steer-fail',
+      error: { operation: 'submit', code: 'unavailable', message: 'Busy' }
+    })
+
+    const turn = {
+      message: agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'follow-up' }] } }
+      })
+    }
+    await expect(connection.send(turn)).rejects.toThrow('Busy')
+
+    const head = agentSessionMessageService.captureHead(sessionId)
+    await expect(connection.runSlashCommand('usage', '', randomUUID(), head)).rejects.toThrow(
+      'Claude session is unavailable or busy'
+    )
+
+    await emitObservation({
+      controls: [{ type: 'input-boundary', inputIds: ['steer-1'] }]
+    })
+    await vi.waitFor(() => expect(events).toContainEqual({ type: 'steer-boundary', inputIds: ['steer-1'] }))
   })
 })
