@@ -2597,7 +2597,7 @@
   "library.config.prompt.no_default_model": "Sin modelo predeterminado",
   "library.config.prompt.open_default_model_settings": "Abrir ajustes del modelo predeterminado",
   "library.config.prompt.placeholder": "Introduce instrucciones para el asistente, como estilo de respuesta, rol o contexto",
-  "library.config.prompt.polish": "Prompt polaco",
+  "library.config.prompt.polish": "Pulir prompt",
   "library.config.prompt.polish_failed_description": "Verifique o cambie el modelo predeterminado y vuelva a intentarlo.",
   "library.config.prompt.polish_failed_title": "Error al pulir el mensaje",
   "library.config.prompt.polish_variables_changed_description": "El resultado pulido cambió o eliminó variables del prompt. Inténtalo de nuevo.",
