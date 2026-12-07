@@ -168,10 +168,11 @@ export function bindDesktopUpdates(
         events?.sessionMessage?.(update, sessionId)
         return
       }
+      harness?.observeUpdate?.(update, sessionId)
       events?.subagentUpdate?.(sessionId, update)
       return
     }
-    harness?.observeUpdate?.(update)
+    harness?.observeUpdate?.(update, sessionId)
     switch (update.sessionUpdate) {
       case 'agent_message_chunk':
         if (update.content.type === 'text' && harness?.consumeAssistantText?.(update.content.text)) return

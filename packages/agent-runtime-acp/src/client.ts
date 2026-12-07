@@ -132,6 +132,7 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
   })
   const beginPromptUsage = harness?.registerProtocol?.({
     nativeTurn: (event) => options.nativeTurn?.(event),
+    emitUpdate: (notification) => options.update(notification),
     onNotification: (method, schema, handle) => {
       orderedNotifications.set(method, (params) => handle(schema.parse(params)))
     }
@@ -266,7 +267,7 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       return {
         response,
         readAccount: (read: AcpAccountReader, launch: Parameters<AcpAccountReader>[2]) => read(agent, response, launch),
-        readModelCatalog: (read: AcpModelCatalogReader) => read(agent),
+        readModelCatalog: (read: AcpModelCatalogReader) => read(agent, response),
         readSubscriptionUsage: (read: AcpSubscriptionUsageReader, target: Parameters<AcpSubscriptionUsageReader>[2]) =>
           read(agent, response, target),
         async authenticate(methodId: string, signal?: AbortSignal) {

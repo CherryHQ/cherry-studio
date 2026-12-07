@@ -43,7 +43,8 @@ export type AcpAccountReader = (
 ) => Promise<RuntimeAccountResult>
 
 export type AcpModelCatalogReader = (
-  agent: Pick<ClientConnection['agent'], 'request'>
+  agent: Pick<ClientConnection['agent'], 'request'>,
+  response?: InitializeResponse
 ) => Promise<{ models: RuntimeModelOption[]; activeModel?: { id: string } } | undefined>
 
 export type AcpNativeTurn =
@@ -56,7 +57,8 @@ export interface AcpHarnessSession {
   ): Partial<Pick<RuntimeCommand, 'skill' | 'aliases' | 'description' | 'argsAsMessage'>> | undefined
   readonly steer?: ThreadInput<AcpInputDraft>['steer']
   readonly compact?: CompactThread
-  observeUpdate?(update: SessionUpdate): void
+  observeUpdate?(update: SessionUpdate, sessionId?: string): void
+  cancelSubagent?(childSessionId: string): Promise<boolean>
   readonly promptMeta?: PromptRequest['_meta']
   readonly legacyEffort?: {
     read(): RuntimeEffortControl | undefined
@@ -85,6 +87,7 @@ export interface AcpHarnessAdapter {
   registerProtocol?(host: {
     onNotification<T>(method: string, schema: { parse(params: unknown): T }, handle: (params: T) => void): void
     nativeTurn(event: AcpNativeTurn): void
+    emitUpdate(notification: SessionNotification): void
   }): (sessionId: string) => {
     readonly metadata?: NonNullable<PromptRequest['_meta']>
     read(response: PromptResponse): AcpTurnUsage | undefined

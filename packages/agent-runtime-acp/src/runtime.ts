@@ -647,6 +647,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
             rootSessionId(childSessionId) !== owner.thread.id
           )
             return false
+          if (updates.harness?.cancelSubagent) return updates.harness.cancelSubagent(childSessionId)
           await owner.session.cancelSession(childSessionId)
           return true
         }

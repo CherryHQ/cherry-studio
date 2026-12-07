@@ -12,6 +12,7 @@ import type {
 
 import { setGrokAuxiliaryModels } from './cli'
 import { grokInteractions, type GrokInteractionHost } from './interactions'
+import { GrokSubagentBridge } from './subagent'
 
 const tokens = z.number().int().nonnegative()
 const grokUsage = z
@@ -38,8 +39,8 @@ const grokUsage = z
 
 const sessionNotification = z.object({
   sessionId: z.string(),
-  _meta: z.object({ isReplay: z.boolean().optional() }).nullish(),
-  update: z.object({
+  _meta: z.looseObject({ isReplay: z.boolean().optional() }).nullish(),
+  update: z.looseObject({
     sessionUpdate: z.string(),
     prompt_id: z.string().nullish(),
     promptId: z.string().nullish(),
@@ -54,61 +55,74 @@ interface PendingPrompt {
   usage?: AcpTurnUsage
 }
 
-const registerProtocol: NonNullable<AcpHarnessAdapter['registerProtocol']> = (host) => {
-  const pending = new Map<string, PendingPrompt>()
-  const ownPromptPrefix = `cherry-${randomUUID()}:`
-  host.onNotification(
-    '_x.ai/queue/changed',
-    z.object({
-      sessionId: z.string(),
-      runningPromptId: z.string().nullish(),
-      _meta: z.object({ isReplay: z.boolean().optional() }).nullish()
-    }),
-    ({ sessionId, runningPromptId, _meta }) => {
-      if (!_meta?.isReplay && runningPromptId && !runningPromptId.startsWith(ownPromptPrefix))
-        host.nativeTurn({ state: 'started', sessionId, id: runningPromptId })
+function createGrokProtocolRegistrar(
+  subagents: GrokSubagentBridge
+): NonNullable<AcpHarnessAdapter['registerProtocol']> {
+  return (host) => {
+    subagents.attachEmitter(host.emitUpdate)
+    const pending = new Map<string, PendingPrompt>()
+    const ownPromptPrefix = `cherry-${randomUUID()}:`
+    host.onNotification(
+      '_x.ai/queue/changed',
+      z.object({
+        sessionId: z.string(),
+        runningPromptId: z.string().nullish(),
+        _meta: z.object({ isReplay: z.boolean().optional() }).nullish()
+      }),
+      ({ sessionId, runningPromptId, _meta }) => {
+        if (!_meta?.isReplay && runningPromptId && !runningPromptId.startsWith(ownPromptPrefix))
+          host.nativeTurn({ state: 'started', sessionId, id: runningPromptId })
+      }
+    )
+
+    function onNotification({ sessionId, update, _meta }: z.infer<typeof sessionNotification>) {
+      if (
+        update.sessionUpdate === 'subagent_spawned' ||
+        update.sessionUpdate === 'subagent_progress' ||
+        update.sessionUpdate === 'subagent_finished'
+      ) {
+        subagents.handleNotification(sessionId, update, _meta ?? undefined)
+        return
+      }
+      if (_meta?.isReplay || update.sessionUpdate !== 'turn_completed') return
+      const promptId = update.prompt_id ?? update.promptId
+      if (!promptId) return
+      const usage = grokUsage.safeParse(update.usage).data
+      if (!promptId.startsWith(ownPromptPrefix)) {
+        host.nativeTurn({
+          state: 'finished',
+          sessionId,
+          id: promptId,
+          ...(usage && { usage }),
+          ...(update.stop_reason === 'cancelled' && { cancelled: true }),
+          ...(update.stop_reason === 'error' && { error: update.agent_result || 'Grok native turn failed' })
+        })
+        return
+      }
+      const prompt = pending.get(promptId)
+      if (!prompt || prompt.sessionId !== sessionId) return
+      if (usage) prompt.usage = usage
     }
-  )
 
-  function onNotification({ sessionId, update, _meta }: z.infer<typeof sessionNotification>) {
-    if (_meta?.isReplay || update.sessionUpdate !== 'turn_completed') return
-    const promptId = update.prompt_id ?? update.promptId
-    if (!promptId) return
-    const usage = grokUsage.safeParse(update.usage).data
-    if (!promptId.startsWith(ownPromptPrefix)) {
-      host.nativeTurn({
-        state: 'finished',
-        sessionId,
-        id: promptId,
-        ...(usage && { usage }),
-        ...(update.stop_reason === 'cancelled' && { cancelled: true }),
-        ...(update.stop_reason === 'error' && { error: update.agent_result || 'Grok native turn failed' })
-      })
-      return
+    for (const method of ['_x.ai/session_notification', '_x.ai/session/update', 'x.ai/session_notification']) {
+      host.onNotification(method, sessionNotification, onNotification)
     }
-    const prompt = pending.get(promptId)
-    if (!prompt || prompt.sessionId !== sessionId) return
-    if (usage) prompt.usage = usage
-  }
 
-  for (const method of ['_x.ai/session_notification', '_x.ai/session/update', 'x.ai/session_notification']) {
-    host.onNotification(method, sessionNotification, onNotification)
-  }
-
-  return (sessionId) => {
-    const promptId = `${ownPromptPrefix}${randomUUID()}`
-    const prompt: PendingPrompt = { sessionId }
-    pending.set(promptId, prompt)
-    return {
-      metadata: { promptId },
-      read({ _meta }) {
-        const ledger = grokUsage.safeParse(_meta?.usage).data
-        if (ledger) return ledger
-        const responseId = _meta?.promptId ?? _meta?.requestId
-        return responseId == null || responseId === promptId ? prompt.usage : undefined
-      },
-      release() {
-        pending.delete(promptId)
+    return (sessionId) => {
+      const promptId = `${ownPromptPrefix}${randomUUID()}`
+      const prompt: PendingPrompt = { sessionId }
+      pending.set(promptId, prompt)
+      return {
+        metadata: { promptId },
+        read({ _meta }) {
+          const ledger = grokUsage.safeParse(_meta?.usage).data
+          if (ledger) return ledger
+          const responseId = _meta?.promptId ?? _meta?.requestId
+          return responseId == null || responseId === promptId ? prompt.usage : undefined
+        },
+        release() {
+          pending.delete(promptId)
+        }
       }
     }
   }
@@ -160,7 +174,32 @@ function grokEffort(metadata: z.output<typeof modelState>['availableModels'][num
 
 const listModelsResponse = z.union([z.object({ result: modelState }).transform(({ result }) => result), modelState])
 
-export const readGrokModelCatalog: AcpModelCatalogReader = async (agent) => {
+const NON_INTERACTIVE_AUTH_METHODS = new Set(['cached_token', 'xai.api_key'])
+
+function pickGrokCatalogAuthMethod(initialized: Parameters<AcpModelCatalogReader>[1]): string | undefined {
+  const authMethods = initialized?.authMethods ?? []
+  const rawDefault =
+    initialized?._meta && 'defaultAuthMethodId' in initialized._meta ? initialized._meta.defaultAuthMethodId : undefined
+  if (
+    typeof rawDefault === 'string' &&
+    NON_INTERACTIVE_AUTH_METHODS.has(rawDefault) &&
+    authMethods.some(({ id }) => id === rawDefault)
+  ) {
+    return rawDefault
+  }
+  if (authMethods.some(({ id }) => id === 'cached_token')) return 'cached_token'
+  if (authMethods.some(({ id }) => id === 'xai.api_key')) return 'xai.api_key'
+  return undefined
+}
+
+export const readGrokModelCatalog: AcpModelCatalogReader = async (agent, initialized) => {
+  const authMethods = initialized?.authMethods ?? []
+  const authMethodId = pickGrokCatalogAuthMethod(initialized)
+  if (authMethodId) {
+    await agent.request('authenticate', { methodId: authMethodId })
+  } else if (authMethods.length > 0 && authMethods.every(({ id }) => id === 'grok.com')) {
+    return undefined
+  }
   let response: unknown
   try {
     response = await agent.request('_x.ai/models/list', {})
@@ -294,11 +333,13 @@ function bindGrokControls({
 }
 
 export function createGrokAcpAdapter(host: GrokInteractionHost): AcpHarnessAdapter {
+  const subagents = new GrokSubagentBridge()
   return {
-    registerProtocol,
+    registerProtocol: createGrokProtocolRegistrar(subagents),
     registerRequests: grokInteractions(host),
     bind(input) {
       const { agent, sessionId } = input
+      if (input.emitUpdate) subagents.attachEmitter(input.emitUpdate)
       let generation = 0
       let unavailable = false
       return {
@@ -309,6 +350,9 @@ export function createGrokAcpAdapter(host: GrokInteractionHost): AcpHarnessAdapt
           _meta.workflowSource === undefined
             ? { skill: true }
             : undefined,
+        observeUpdate: (update, targetSessionId) => subagents.observeUpdate(update, targetSessionId ?? sessionId),
+        cancelSubagent: (childSessionId) => subagents.cancelSubagent(agent, childSessionId),
+        close: () => subagents.clearSession(sessionId),
         legacyEffort: bindLegacyEffort(input),
         ...bindGrokControls(input),
         async predictPrompt(signal) {
@@ -358,3 +402,4 @@ export const grokModelProfile = {
 } satisfies TomlModelProfile<'grok-config'>
 
 export { readGrokAccount, readGrokSubscriptionUsage } from './accountUsage'
+export { GrokSubagentBridge } from './subagent'
