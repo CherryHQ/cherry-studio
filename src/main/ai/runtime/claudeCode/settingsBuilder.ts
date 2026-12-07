@@ -551,7 +551,9 @@ async function buildToolPermissions(
     const commandPolicy =
       dialect && typeof input.command === 'string' ? await checkShell(input.command, permissionMode) : undefined
     const globalInstall =
-      toolName === 'Bash' && typeof input.command === 'string' && detectGlobalInstall(input.command) !== null
+      toolName === 'Bash' &&
+      typeof input.command === 'string' &&
+      (await detectGlobalInstall(input.command, 'bash')) !== null
     if (globalInstall && permissionMode === 'plan') {
       return { behavior: 'deny', message: GLOBAL_INSTALL_PLAN_DENIAL }
     }

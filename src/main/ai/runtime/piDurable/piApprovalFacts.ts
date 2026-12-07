@@ -76,8 +76,9 @@ export async function readPiApprovalFacts(
         workspacePath: ctx.workspacePath
       })
   const command = (name === 'bash' || name === 'powershell') && typeof input.command === 'string' ? input.command : ''
-  const globalInstall = command ? (detectGlobalInstall(command) ?? undefined) : undefined
-  const miseMutation = command ? (detectMiseMutation(command) ?? undefined) : undefined
+  const dialect = name === 'powershell' ? 'powershell' : 'bash'
+  const globalInstall = command ? ((await detectGlobalInstall(command, dialect)) ?? undefined) : undefined
+  const miseMutation = command ? ((await detectMiseMutation(command, dialect)) ?? undefined) : undefined
   const rewritten =
     name === 'bash' && !disabled && !sqlite && !globalInstall && !miseMutation && command
       ? await ctx.rewriteBashCommand?.(command)
