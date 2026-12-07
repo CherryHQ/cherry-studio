@@ -104,6 +104,12 @@ Each sync also reports `catalogModelIds`, every model the server lists. A stored
 Cloud model missing from it has been delisted; the field is null when the
 catalog could not be read, so a failed read never delists anything.
 
+`defaultModelId` is the catalog's `is_default` model when the account can use
+it. When a paid plan becomes active, the main window moves the chat, quick
+assistant and translate defaults to it if they are unset or still on a
+Cherry-provided model. See the
+[default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md).
+
 ## Signed-out request signing
 
 Requests made while signed out (the model catalog and standalone models) carry

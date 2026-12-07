@@ -1159,6 +1159,7 @@ export class CherryCloudService extends BaseService {
     const lockedAmdModels = catalog.data.filter((model) => isAmdModel(model) && model.activation_required === true)
     const signInRequiredModels = catalog.data.filter((model) => model.standalone === true && !usable(model))
     const models = catalog.data.filter(usable)
+    const defaultModel = models.find((model) => model.is_default === true)
     const quotaAvailableByModelId = new Map<string, boolean>()
     for (const pool of account.quota_pools) {
       // Settled usage only: remaining_units also subtracts in-flight reservations, which free up within seconds.
@@ -1202,6 +1203,7 @@ export class CherryCloudService extends BaseService {
     return {
       entitledModelIds: models.map((model) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id)),
       freeModelIds: [...new Set(freeModelIds)],
+      defaultModelId: defaultModel ? createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, defaultModel.id) : null,
       availableModelIds: {
         agent: [...new Set(agentModelIds)],
         general: [...new Set(generalModelIds)]

@@ -3,7 +3,9 @@ import type { ReactNode } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { preferenceService } from '@data/PreferenceService'
 import { toast } from '@renderer/services/toast'
+import type { UniqueModelId } from '@shared/data/types/model'
 import type {
   CherryCloudAccountPlans,
   CherryCloudAccountReceipt,
@@ -15,6 +17,7 @@ import { useCherryCloudSubscriptionReminder } from '../useCherryCloudSubscriptio
 const request = vi.mocked(window.api.ipcApi.request)
 let status: CherryCloudStatus
 let plans: CherryCloudAccountPlans
+let defaultModelId: UniqueModelId | null
 
 const signedIn = (accountId: string): CherryCloudStatus => ({
   phase: 'signed-in',
@@ -58,7 +61,22 @@ function receipt(reason: 'initial' | 'focus_refresh' | 'notification', fresh = t
     status: { ...status, revision: next },
     reason,
     account: { freshness: 'fresh' as const },
-    models: { freshness: 'unknown' as const, error: null },
+    models: defaultModelId
+      ? {
+          freshness: 'fresh' as const,
+          observedRevision: next,
+          value: {
+            entitledModelIds: [defaultModelId],
+            freeModelIds: [],
+            defaultModelId,
+            availableModelIds: { agent: [defaultModelId], general: [defaultModelId] },
+            quotaExhaustedModelIds: [],
+            amdActivationRequiredModels: [],
+            signInRequiredModels: [],
+            catalogModelIds: [defaultModelId]
+          }
+        }
+      : { freshness: 'unknown' as const, error: null },
     plans: fresh
       ? { freshness: 'fresh' as const, value: plans, observedRevision: next }
       : { freshness: 'unknown' as const, error: null }
@@ -78,6 +96,8 @@ beforeEach(() => {
   revision = 0
   status = signedIn('account-1')
   plans = unpaid()
+  defaultModelId = null
+  ;(preferenceService as unknown as { _resetMockState: () => void })._resetMockState()
   vi.mocked(window.api.ipcApi.on).mockImplementation((event, listener) => {
     if (event === 'cherry_cloud.account_changed') listeners.add(listener)
     return () => {
@@ -170,5 +190,39 @@ describe('useCherryCloudSubscriptionReminder', () => {
     })
     await act(async () => Promise.resolve())
     expect(toast.success).not.toHaveBeenCalled()
+  })
+  it('moves defaults left on Cherry models to the catalog default when a plan becomes active', async () => {
+    await preferenceService.setMultiple({
+      'chat.default_model_id': null,
+      'feature.quick_assistant.model_id': 'cherryai::qwen',
+      'feature.translate.model_id': 'openai::gpt-4o'
+    })
+    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await waitFor(() =>
+      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
+    )
+    await act(async () => Promise.resolve())
+    defaultModelId = 'cherryai-subscription::auto'
+    plans = paid('Plus')
+    await returnFromBrowser()
+
+    await waitFor(() =>
+      expect(preferenceService.setMultiple).toHaveBeenLastCalledWith({
+        'chat.default_model_id': 'cherryai-subscription::auto',
+        'feature.quick_assistant.model_id': 'cherryai-subscription::auto'
+      })
+    )
+    expect(await preferenceService.get('feature.translate.model_id')).toBe('openai::gpt-4o')
+  })
+  it('leaves defaults alone when the account was already paid at sign-in', async () => {
+    defaultModelId = 'cherryai-subscription::auto'
+    plans = paid('Plus')
+    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await waitFor(() =>
+      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
+    )
+    await returnFromBrowser()
+    await act(async () => Promise.resolve())
+    expect(preferenceService.setMultiple).not.toHaveBeenCalled()
   })
 })

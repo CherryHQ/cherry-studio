@@ -32,6 +32,8 @@ const cherryCloudAmdModelSchema = cherryCloudPlanModelSchema.extend({ activation
 const cherryCloudModelSyncResultSchema = z.strictObject({
   entitledModelIds: z.array(UniqueModelIdSchema),
   freeModelIds: z.array(UniqueModelIdSchema),
+  /** The catalog's administrator-selected default when this account can use it; otherwise null. */
+  defaultModelId: UniqueModelIdSchema.nullable(),
   /**
    * `agent` lists models for Work; `general` lists models for every other module. The server always
    * grants chat and translate together, so the client has no chat-only or translate-only state.
