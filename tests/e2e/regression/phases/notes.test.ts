@@ -641,7 +641,7 @@ test(...caseDefinition('MP-78'), async ({ app, mainWindow }, testInfo) => {
     for (const { label, names } of orders) {
       await back().click()
       await sorting().click()
-      await page.getByRole('button', { name: label, exact: true }).click()
+      await page.getByRole('menuitemradio', { name: label, exact: true }).click()
       await expect(rows()).toHaveText(names)
       await favorites().click()
       await expect(rows()).toHaveText(names.filter((name) => name !== middle))
@@ -658,8 +658,8 @@ test(...caseDefinition('MP-78'), async ({ app, mainWindow }, testInfo) => {
     if (await back().isVisible()) await back().click()
     await expect(rows()).toHaveText([zulu, middle, alpha])
     await sorting().click()
-    await expect(page.getByRole('button', { name: 'Update time (newest first)', exact: true })).toHaveAttribute(
-      'data-active',
+    await expect(page.getByRole('menuitemradio', { name: 'Update time (newest first)', exact: true })).toHaveAttribute(
+      'aria-checked',
       'true'
     )
     await page.keyboard.press('Escape')

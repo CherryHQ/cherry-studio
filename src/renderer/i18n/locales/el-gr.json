@@ -2596,7 +2596,7 @@
   "library.config.prompt.no_default_model": "Δεν υπάρχει προεπιλεγμένο μοντέλο",
   "library.config.prompt.open_default_model_settings": "Άνοιγμα ρυθμίσεων προεπιλεγμένου μοντέλου",
   "library.config.prompt.placeholder": "Εισαγάγετε οδηγίες για τον βοηθό, όπως στιλ απάντησης, ρόλο ή πληροφορίες πλαισίου",
-  "library.config.prompt.polish": "Πολωνική προτροπή",
+  "library.config.prompt.polish": "Βελτίωση προτροπής",
   "library.config.prompt.polish_failed_description": "Ελέγξτε ή αλλάξτε το προεπιλεγμένο μοντέλο και δοκιμάστε ξανά.",
   "library.config.prompt.polish_failed_title": "Αποτυχία γυαλίσματος της προτροπής",
   "library.config.prompt.polish_variables_changed_description": "Το εξευγενισμένο αποτέλεσμα άλλαξε ή αφαίρεσε μεταβλητές προτροπής. Δοκιμάστε ξανά.",

@@ -13,13 +13,14 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle'
+import { t } from '@main/i18n'
 import type * as ShellEnv from '@main/utils/shellEnv'
 import {
   type LocalAgentConfiguration,
   LocalAgentModelCatalogSchema,
   LocalPermissionOptionsSchema
 } from '@shared/ai/localAgent'
-import { CodeCli } from '@shared/types/codeCli'
+import { CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 import { MB } from '@shared/utils/constants'
 
 import { LocalAgentAuthService } from '../../../services/LocalAgentAuthService'
@@ -132,7 +133,8 @@ describe('local protocol processes', () => {
     nativeModel?: string,
     presetId?: string,
     sourceModelId?: LocalAgentConfiguration['sourceModelId'],
-    headless = false
+    headless = false,
+    sessionModelOverride = false
   ) {
     const config = {
       ...fixtureConfig(protocol, scenario),
@@ -140,7 +142,7 @@ describe('local protocol processes', () => {
       nativeModel,
       sourceModelId
     }
-    const launch = localLaunch(config)
+    const launch = localLaunch(config, 'test-provider', { sessionModelOverride })
     const connection =
       protocol === 'acp'
         ? new AcpConnection('session', 'agent', launch.config, launch.target, headless)
@@ -5588,5 +5590,193 @@ describe('local protocol processes', () => {
       await connection.close()
       await drained
     }
+  })
+
+  it.each([undefined, 'native-session'])(
+    'applies session nativeModel to Codex thread with resume=%s',
+    async (resume) => {
+      const { connection, closeAndDrain } = create('codex', 'normal', 'gpt-5.3-codex', 'codex')
+      await connection.start(cwd, resume)
+      const wire = await readWire()
+      expect(
+        wire.find((message) => message.method === (resume ? 'thread/resume' : 'thread/start'))?.params
+      ).toMatchObject({ model: 'gpt-5.3-codex' })
+      await closeAndDrain()
+    }
+  )
+
+  it('applies ACP native model on fresh start and on resume when activeModel is unreported', async () => {
+    const first = create('acp', 'normal', 'fixture-model')
+    await first.connection.start(cwd)
+    expect(
+      (await readWire())
+        .filter((message) => message.method === 'session/set_config_option')
+        .map((message) => message.params.value)
+    ).toEqual(['fixture-model'])
+    await first.closeAndDrain()
+
+    const resumed = create('acp', 'legacy-models-no-active', 'legacy-model')
+    await resumed.connection.start(cwd, 'native-session')
+    expect(
+      (await readWire())
+        .filter((message) => message.method === 'session/set_model')
+        .map((message) => message.params.modelId)
+    ).toEqual(['legacy-model'])
+    await resumed.closeAndDrain()
+  })
+
+  it.each([undefined, 'native-session'])(
+    'applies session gateway override for DeepSeek Harness ACP with resume=%s',
+    async (resume) => {
+      const patchPath = path.join(cwd, 'session-gateway.patch.yml')
+      await writeFile(patchPath, '[]')
+      const dispose = vi.fn(async () => {})
+      const prepareAgent = vi.fn(async () => ({
+        nativeModel: 'legacy-model',
+        gateway: { patchPath, env: { CHERRY_DSH_GATEWAY_API_KEY: 'session-key' }, dispose, contextWindow: 64_000 }
+      }))
+      MockApplicationUtils.setService('DeepSeekHarnessService', { prepareAgent })
+
+      const launch = localLaunch({
+        presetId: 'deepseek-harness',
+        enabled: true,
+        executableOverride: process.execPath,
+        args: [fixture, 'acp', 'legacy-models'],
+        env: { FIXTURE_LOG: path.join(cwd, 'wire.jsonl') },
+        sourceModelViaGateway: true,
+        sourceModelId: 'openai::gpt-5'
+      })
+      const acp = new AcpConnection('dsh-session-override', 'dsh-agent', launch.config, launch.target)
+      connections.push(acp)
+
+      await acp.start(cwd, resume)
+      expect(prepareAgent).toHaveBeenCalledWith(undefined, { kind: 'cherry', modelId: 'openai::gpt-5' })
+      expect(
+        (await readWire())
+          .filter((message) => message.method === 'session/set_model')
+          .map((message) => message.params.modelId)
+      ).toEqual(['legacy-model'])
+
+      await acp.close()
+      expect(dispose).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('rejects gateway model switches without modelSwitch', async () => {
+    const patchPath = path.join(cwd, 'session-gateway-locked.patch.yml')
+    await writeFile(patchPath, '[]')
+    const wirePath = path.join(cwd, 'locked-wire.jsonl')
+    const dispose = vi.fn(async () => {})
+    const initialModel = JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, 'openai:gpt-5'])
+    const switchModel = JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, 'anthropic:claude-sonnet'])
+    const scriptPath = path.join(cwd, 'locked-gateway-acp.cjs')
+    await writeFile(
+      scriptPath,
+      [
+        "const { appendFileSync } = require('node:fs')",
+        "const { createInterface } = require('node:readline')",
+        "const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n')",
+        `const wirePath = ${JSON.stringify(wirePath)}`,
+        `const initialModel = ${JSON.stringify(initialModel)}`,
+        `const switchModel = ${JSON.stringify(switchModel)}`,
+        'const rl = createInterface({ input: process.stdin })',
+        "rl.on('line', (line) => {",
+        '  if (!line.trim()) return',
+        '  const { id, method, params } = JSON.parse(line)',
+        "  appendFileSync(wirePath, JSON.stringify({ method, params }) + '\\n')",
+        "  if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })",
+        "  if (method === 'session/new') {",
+        "    return reply(id, { sessionId: 's1', models: { currentModelId: '', availableModels: [{ modelId: initialModel, name: 'OpenAI GPT-5' }, { modelId: switchModel, name: 'Anthropic Claude Sonnet' }] } })",
+        '  }',
+        "  if (method === 'session/set_model') return reply(id, {})",
+        '})'
+      ].join('\n')
+    )
+    const prepareAgent = vi.fn(async () => ({
+      nativeModel: initialModel,
+      gateway: { patchPath, env: { CHERRY_DSH_GATEWAY_API_KEY: 'session-key' }, dispose, contextWindow: 64_000 }
+    }))
+    MockApplicationUtils.setService('DeepSeekHarnessService', { prepareAgent })
+
+    const launch = localLaunch({
+      presetId: 'deepseek-harness',
+      enabled: true,
+      executableOverride: process.execPath,
+      args: [scriptPath],
+      env: {},
+      sourceModelViaGateway: true,
+      sourceModelId: 'openai::gpt-5'
+    })
+    const acp = new AcpConnection('dsh-session-locked', 'dsh-agent', launch.config, launch.target)
+    connections.push(acp)
+
+    await acp.start(cwd)
+    await expect(acp.selectModel(switchModel)).rejects.toThrow(t('code_cli.model.unsupported'))
+    const wire = (await readFile(wirePath, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { method: string; params: { modelId?: string } })
+    expect(
+      wire.filter((message) => message.method === 'session/set_model').map((message) => message.params.modelId)
+    ).toEqual([initialModel])
+
+    await acp.close()
+    expect(dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips DeepSeek Harness native override only when sessionModelOverride is set so follow-Agent keeps key-rotation refresh', async () => {
+    const prepareAgent = vi.fn(async () => ({ nativeModel: 'legacy-model' }))
+    MockApplicationUtils.setService('DeepSeekHarnessService', { prepareAgent })
+
+    const followLaunch = localLaunch({
+      presetId: 'deepseek-harness',
+      enabled: true,
+      executableOverride: process.execPath,
+      args: [fixture, 'acp', 'legacy-models'],
+      env: { FIXTURE_LOG: path.join(cwd, 'wire-follow.jsonl') },
+      nativeModel: 'legacy-model'
+    })
+    const follow = new AcpConnection('dsh-follow', 'dsh-agent', followLaunch.config, followLaunch.target)
+    connections.push(follow)
+    await follow.start(cwd)
+    expect(prepareAgent).toHaveBeenLastCalledWith(undefined, undefined)
+    await follow.close()
+
+    const sessionLaunch = localLaunch(
+      {
+        presetId: 'deepseek-harness',
+        enabled: true,
+        executableOverride: process.execPath,
+        args: [fixture, 'acp', 'legacy-models'],
+        env: { FIXTURE_LOG: path.join(cwd, 'wire-override.jsonl') },
+        nativeModel: 'legacy-model'
+      },
+      'test-provider',
+      { sessionModelOverride: true }
+    )
+    const session = new AcpConnection('dsh-override', 'dsh-agent', sessionLaunch.config, sessionLaunch.target)
+    connections.push(session)
+    await session.start(cwd)
+    expect(prepareAgent).toHaveBeenLastCalledWith(undefined, { kind: 'native', modelId: 'legacy-model' })
+    await session.close()
+  })
+
+  it('restores an explicit session ACP override on resume when activeModel differs while keeping follow-Agent defaults', async () => {
+    const explicit = create('acp', 'normal', 'fixture-model', undefined, undefined, false, true)
+    await explicit.connection.start(cwd, 'native-session')
+    expect(
+      (await readWire())
+        .filter((message) => message.method === 'session/set_config_option')
+        .map((message) => message.params.value)
+    ).toEqual(['fixture-model'])
+    await explicit.closeAndDrain()
+
+    const beforeFollow = (await readWire()).length
+    const follow = create('acp', 'normal', 'fixture-model', undefined, undefined, false, false)
+    await follow.connection.start(cwd, 'native-session')
+    expect(
+      (await readWire()).slice(beforeFollow).filter((message) => message.method === 'session/set_config_option')
+    ).toEqual([])
+    await follow.closeAndDrain()
   })
 })

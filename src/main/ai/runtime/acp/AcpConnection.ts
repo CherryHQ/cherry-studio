@@ -439,7 +439,7 @@ export class AcpConnection extends LocalConnection {
     const preset = acpPreset(this.config.presetId)
     const modelSwitch = this.gatewayLease?.modelSwitch
     while (!this.closed) {
-      const signature = preset?.chatConfigSignature?.(this.config, !!modelSwitch)
+      const signature = preset?.chatConfigSignature?.(this.config, !!modelSwitch, this.target.sessionModelOverride)
       if (signature !== this.launchConfigSignature) return 'rebuild'
       if (!modelSwitch || this.active || this.session?.acp.awaitingNativeTurn) return 'current'
       if (this.configChange) {
@@ -496,21 +496,26 @@ export class AcpConnection extends LocalConnection {
   ): Promise<this> {
     this.launchBypass = !this.headless && launchBypass && !!getAcpLaunchBypassArgs(this.config)
     const preset = acpPreset(this.config.presetId)
-    const signature = preset?.chatConfigSignature?.(this.config)
-    const liveModelSignature = preset?.chatConfigSignature?.(this.config, true)
+    const signature = preset?.chatConfigSignature?.(this.config, undefined, this.target.sessionModelOverride)
+    const liveModelSignature = preset?.chatConfigSignature?.(this.config, true, this.target.sessionModelOverride)
     const { launch, gateway, mode, contextWindow } = await prepareAcpChatLaunch(
       this.config,
       this.sessionId,
       this.abort.signal,
       this.launchBypass,
-      permissionMode
+      permissionMode,
+      this.target.sessionModelOverride
     )
     if (this.abort.signal.aborted) {
       await gateway?.dispose()
       this.abort.signal.throwIfAborted()
     }
     this.gatewayLease = gateway
-    this.authorizedGatewayModel = gateway?.modelSwitch && launch.nativeModel
+    this.authorizedGatewayModel =
+      launch.nativeModel &&
+      (gateway?.modelSwitch || (gateway && dshModelAddress(launch.nativeModel, DEEPSEEK_HARNESS_GATEWAY_ROUTE)))
+        ? launch.nativeModel
+        : undefined
     this.launchConfigSignature = gateway?.modelSwitch ? liveModelSignature : signature
     this.gatewayContextWindow = gateway?.modelSwitch?.contextWindow ?? contextWindow
     this.launchMode = mode
@@ -646,14 +651,20 @@ export class AcpConnection extends LocalConnection {
         selection.model = this.authorizedGatewayModel
       }
       const boundGateway = !!this.config.sourceModelId || !!this.gatewayLease
-      if (!selection.model || (resume && !boundGateway && session.acp.model.activeModel?.id)) return
+      if (!selection.model) return
+      const available = session.acp.model.models.map(({ id }) => id)
       const model = boundGateway
-        ? resolveConfiguredAcpModel(
-            this.config.presetId,
-            selection.model,
-            session.acp.model.models.map(({ id }) => id)
-          )
+        ? resolveConfiguredAcpModel(this.config.presetId, selection.model, available)
         : selection.model
+      if (resume && !boundGateway && session.acp.model.activeModel?.id) {
+        if (
+          !this.target.sessionModelOverride ||
+          session.acp.model.activeModel.id === model ||
+          !available.includes(model)
+        ) {
+          return
+        }
+      }
       requireAcpControl(await session.acp.selectInitialModel({ ...selection, model }))
     }
     if (resume && !agent.restore)

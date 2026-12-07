@@ -125,7 +125,9 @@ export async function selectSidebarApp(page: Page, name: string): Promise<void> 
         await dismissTransientDialogs(page)
       }
       const accountMenu = await openAccountMenu(page)
-      await accountMenu.getByRole('button', { name: 'Settings', exact: true }).click({ timeout: 5_000 })
+      // The account panel renders its entries as DropdownMenuItem, i.e. role "menuitem", and the
+      // Settings entry carries a command shortcut next to its label, so match the label by prefix.
+      await accountMenu.getByRole('menuitem', { name: /^(Settings|设置)/ }).click({ timeout: 5_000 })
       await expect(settings).toBeVisible({ timeout: 5_000 })
     }).toPass({ timeout: 30_000 })
     return

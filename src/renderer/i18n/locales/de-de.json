@@ -2596,7 +2596,7 @@
   "library.config.prompt.no_default_model": "Kein Standardmodell",
   "library.config.prompt.open_default_model_settings": "Standardmodell-Einstellungen öffnen",
   "library.config.prompt.placeholder": "Geben Sie Anweisungen für den Assistenten ein, etwa zum Antwortstil, zur Rolle oder zu Hintergrundinformationen",
-  "library.config.prompt.polish": "Polnischer Prompt",
+  "library.config.prompt.polish": "Prompt polieren",
   "library.config.prompt.polish_failed_description": "Überprüfen oder ändern Sie das Standardmodell und versuchen Sie es erneut.",
   "library.config.prompt.polish_failed_title": "Fehler beim Polieren des Prompts",
   "library.config.prompt.polish_variables_changed_description": "Das polierte Ergebnis hat die Eingabeaufforderungsvariablen geändert oder entfernt. Bitte versuchen Sie es erneut.",

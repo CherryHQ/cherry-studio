@@ -646,10 +646,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             }
           }
         : {}),
-      ...(scenario === 'legacy-models' || scenario === 'both-models'
+      ...(scenario === 'legacy-models' || scenario === 'both-models' || scenario === 'legacy-models-no-active'
         ? {
             models: {
-              currentModelId: 'legacy-default',
+              currentModelId: scenario === 'legacy-models-no-active' ? '' : 'legacy-default',
               availableModels: [
                 {
                   modelId: 'legacy-model',
@@ -705,6 +705,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
                   : scenario === 'mode-legacy-empty' ||
                       scenario === 'no-models' ||
                       scenario === 'legacy-models' ||
+                      scenario === 'legacy-models-no-active' ||
                       scenario === 'initial-updates'
                     ? []
                     : [
