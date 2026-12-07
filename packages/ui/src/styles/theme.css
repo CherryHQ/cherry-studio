@@ -472,6 +472,15 @@
     @apply outline-3 outline-offset-0;
   }
 
+  /* Text entry matches :focus-visible on click too, so its border and halo use the editing color. */
+  :where(
+      input:not([type='button'], [type='checkbox'], [type='color'], [type='file'], [type='image'], [type='radio'], [type='range'], [type='reset'], [type='submit']),
+      textarea,
+      [contenteditable]:not([contenteditable='false'])
+    ) {
+    --ring: var(--input-ring);
+  }
+
   body {
     @apply bg-background text-foreground;
   }

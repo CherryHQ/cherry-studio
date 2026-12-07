@@ -68,7 +68,7 @@ const RecallSearchBar = () => {
     <div className="mx-auto flex w-full max-w-3xl items-center gap-2">
       <div
         ref={searchGroupRef}
-        className="relative flex flex-1 items-center gap-1.5 rounded-lg border border-border-subtle bg-transparent px-2.5 py-1.25 transition-all has-[input:focus-visible]:border-ring has-[input:focus-visible]:outline-3"
+        className="relative flex flex-1 items-center gap-1.5 rounded-lg border border-border-subtle bg-transparent px-2.5 py-1.25 transition-all has-[input:focus-visible]:border-ring has-[input:focus-visible]:outline-3 has-[input:focus-visible]:[--ring:var(--input-ring)]"
         onBlur={closeHistoryOnFocusLeave}>
         <Search className="size-3.5 shrink-0 text-foreground-tertiary" />
         <Input

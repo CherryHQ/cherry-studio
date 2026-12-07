@@ -541,7 +541,7 @@ const AppearanceSettings: FC = () => {
         {/* The frame clips the editor, so it draws the editor's focus border and halo. */}
         <div
           id="setting-appearance-custom-css"
-          className="mt-4 scroll-mt-6 overflow-hidden rounded-lg border border-border-subtle has-[.cm-content:focus-visible]:border-ring has-[.cm-content:focus-visible]:outline-3">
+          className="mt-4 scroll-mt-6 overflow-hidden rounded-lg border border-border-subtle has-[.cm-content:focus-visible]:border-ring has-[.cm-content:focus-visible]:outline-3 has-[.cm-content:focus-visible]:[--ring:var(--input-ring)]">
           <LazyCodeEditor
             fontSize={fontSize - 1}
             value={customCss}

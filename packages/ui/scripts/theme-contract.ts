@@ -74,6 +74,7 @@ export const CHERRY_PRODUCT_VARIABLE_TOKENS = [
   'border-strong',
   'border-selected',
   'link',
+  'input-ring',
 
   /* Feedback */
   'success',
