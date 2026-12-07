@@ -370,6 +370,39 @@ it('leaves Skill input to the ordinary message path without opening a command co
   expect(connections).toHaveLength(0)
 })
 
+it('explains a stale /compact after the runtime generation changes', async () => {
+  setup('acp', false, 'compaction-command')
+  await service.refreshSessionCommands('session')
+
+  await expect(
+    service.runSlashCommand('session', '/compact', 'stale-generation', undefined, 'compact')
+  ).resolves.toEqual({
+    accepted: false,
+    notice: { severity: 'warning', title: 'The agent reconnected. Run /compact again.' }
+  })
+})
+
+it('explains why /compact cannot start while another compaction is running', async () => {
+  setup('acp', false, 'opencode-compaction-completed', 'opencode')
+  agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Existing conversation' }] } }
+  })
+  await service.refreshSessionCommands('session')
+
+  const operation = service.runSlashCommand('session', '/compact')
+  await vi.waitFor(() =>
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(AGENT_SESSION_COMPACTION_CACHE_KEY('session'))).toMatchObject({
+      status: 'compacting'
+    })
+  )
+  await expect(service.runSlashCommand('session', '/compact')).resolves.toEqual({
+    accepted: false,
+    notice: { severity: 'warning', title: 'Wait for the current run to finish before compacting.' }
+  })
+  await expect(operation).resolves.toMatchObject({ accepted: true })
+})
+
 it('routes Antigravity Skills and planning tasks to chat and compacts only after a message', async () => {
   setup('acp', false, 'antigravity-skill', 'antigravity-acp')
   const commands = await service.refreshSessionCommands('session')

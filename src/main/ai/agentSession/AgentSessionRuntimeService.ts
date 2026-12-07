@@ -199,6 +199,10 @@ const CONTEXT_USAGE_REFRESH_THROTTLE_MS = 3_000
 const USER_STOP_REASONS: ReadonlySet<unknown> = new Set(['user-requested', 'remote-cancel'])
 type NativeInputState = Extract<AgentRuntimeEvent, { type: 'input-state' }>['input']
 type RuntimeTurnCompletion = Extract<AgentRuntimeEvent, { type: 'turn-complete' }>
+type StandaloneCompactionFailureReason = 'stale' | 'busy' | 'background-work' | 'unavailable' | 'failed'
+type StandaloneCompactionResult =
+  | { accepted: true; compacted?: boolean }
+  | { accepted: false; reason: StandaloneCompactionFailureReason; error?: string }
 /** Shown on a card whose requesting runtime went away before the user could answer it. */
 const ABANDONED_APPROVAL_ERROR = 'The runtime connection closed before this request was answered'
 
@@ -3563,7 +3567,7 @@ export class AgentSessionRuntimeService extends BaseService {
       !generation ||
       (expectedConnection && generation !== expectedConnection)
     )
-      return { accepted: false }
+      return { accepted: false, ...(compact && { notice: this.compactionRejectionNotice('stale') }) }
 
     const live = capabilities?.liveCatalog
       ? await connection.getSupportedCommands?.(!commandName && capabilities.liveCatalog === 'query' ? true : undefined)
@@ -3573,14 +3577,21 @@ export class AgentSessionRuntimeService extends BaseService {
       !this.isCurrentGeneration(entry, generation) ||
       this.currentConnection(entry) !== connection ||
       entry.closing ||
-      entry.stopping ||
       agentSessionMessageService.captureHead(sessionId) !== branchHead
     )
-      return { accepted: false }
+      return { accepted: false, ...(compact && { notice: this.compactionRejectionNotice('stale') }) }
+    // A stop this session is still confirming keeps the same connection and generation: the command is
+    // refused for now, it did not outlive them, so do not tell the person the agent reconnected.
+    if (entry.stopping) return { accepted: false, ...(compact && { notice: this.compactionRejectionNotice('busy') }) }
 
     if (commandName && command && command.name !== commandName) return missing()
     const discovered = !commandName && command ? { commandName: command.name, generation } : {}
-    if (entry.slashCommandRequestId) return { accepted: false, ...discovered }
+    if (entry.slashCommandRequestId)
+      return {
+        accepted: false,
+        ...discovered,
+        ...(compact && { notice: this.compactionRejectionNotice('busy') })
+      }
     if (command?.skill || command?.submitAsMessage) return { accepted: false, submitAsMessage: true }
     if (command?.argsAsMessage && invocation.args) return { accepted: false, submitAsMessage: true }
     if (command?.name === 'plan' && invocation.args && !command.subcommands?.includes(invocation.args)) {
@@ -3599,25 +3610,27 @@ export class AgentSessionRuntimeService extends BaseService {
       (!invocation.args || connection.compactWithInstructions) &&
       command?.builtin !== false
     ) {
-      const { accepted, compacted } = await this.runStandaloneCompaction(
-        sessionId,
-        generation,
-        invocation.args || undefined
-      )
-      const notice =
-        compacted === undefined
+      const result = await this.runStandaloneCompaction(sessionId, generation, invocation.args || undefined)
+      const notice = result.accepted
+        ? result.compacted === undefined
           ? undefined
           : {
               severity: 'info' as const,
-              title: compacted ? t('common.channel_session_compacted') : t('common.agent_compaction_unchanged')
+              title: result.compacted ? t('common.channel_session_compacted') : t('common.agent_compaction_unchanged')
             }
-      return { accepted, ...discovered, ...(notice && { notice }) }
+        : this.compactionRejectionNotice(result.reason, result.error)
+      return { accepted: result.accepted, ...discovered, ...(notice && { notice }) }
     }
     if (!command) {
       if (capabilities?.liveCatalog === 'query' && !live) return { accepted: false }
       return missing()
     }
-    if (!connection.executeCommand) return { accepted: false, ...discovered }
+    if (!connection.executeCommand)
+      return {
+        accepted: false,
+        ...discovered,
+        ...(compact && { notice: this.compactionRejectionNotice('unavailable') })
+      }
     if (senderId) entry.interactionWindowId = senderId
     const requestId = uuidv7()
     entry.slashCommandRequestId = requestId
@@ -3713,29 +3726,43 @@ export class AgentSessionRuntimeService extends BaseService {
     return (await this.runStandaloneCompaction(sessionId, expectedConnection, instructions)).accepted
   }
 
+  private compactionRejectionNotice(reason: StandaloneCompactionFailureReason, error?: string): LocalAgentNotice {
+    switch (reason) {
+      case 'busy':
+        return { severity: 'warning', title: t('common.agent_compaction_busy') }
+      case 'background-work':
+        return { severity: 'warning', title: t('common.agent_compaction_background') }
+      case 'stale':
+        return { severity: 'warning', title: t('common.agent_compaction_reconnected') }
+      case 'unavailable':
+        return { severity: 'warning', title: t('common.agent_compaction_unavailable') }
+      case 'failed':
+        return {
+          severity: 'error',
+          title: t('common.agent_compaction_failed'),
+          ...(error ? { description: error } : {})
+        }
+    }
+  }
+
   private async runStandaloneCompaction(
     sessionId: string,
     expectedConnection: string,
     instructions?: string
-  ): Promise<{ accepted: boolean; compacted?: boolean }> {
+  ): Promise<StandaloneCompactionResult> {
     this.assertSessionWritable(sessionId)
     const entry = this.entries.get(sessionId)
     const connection = entry && this.currentConnection(entry)
     const compact = connection?.compact
-    if (
-      !entry ||
-      !connection ||
-      !compact ||
-      (instructions && !connection.compactWithInstructions) ||
-      entry.connectionGeneration !== expectedConnection ||
-      this.isSessionBusy(sessionId)
-    )
-      return { accepted: false }
+    if (!entry || !connection || !compact || (instructions && !connection.compactWithInstructions))
+      return { accepted: false, reason: 'unavailable' }
+    if (entry.connectionGeneration !== expectedConnection) return { accepted: false, reason: 'stale' }
+    if (this.isSessionBusy(sessionId)) return { accepted: false, reason: 'busy' }
     if (
       hasAgentSessionRuntimeBackgroundWork(entry.runtimeState) ||
       [...(entry.pendingInputs?.values() ?? [])].some((pending) => pending.generation === expectedConnection)
     )
-      return { accepted: false }
+      return { accepted: false, reason: 'background-work' }
 
     this.handleCompactionStart(entry, 'manual', agentSessionMessageService.captureHead(sessionId))
     const result = await compact(instructions).catch((error: unknown) => ({
@@ -3743,7 +3770,7 @@ export class AgentSessionRuntimeService extends BaseService {
       error: { code: 'missing-receipt', message: error instanceof Error ? error.message : String(error) }
     }))
     if (!this.isCurrentGeneration(entry, expectedConnection) || this.currentConnection(entry) !== connection)
-      return { accepted: false }
+      return { accepted: false, reason: 'stale' }
     if (result.status === 'confirmed') {
       this.invalidateContextUsage(entry)
       this.handleCompactionComplete(entry, {
@@ -3769,7 +3796,9 @@ export class AgentSessionRuntimeService extends BaseService {
       )
     }
     if (!this.isSessionBusy(sessionId)) this._onRuntimeIdle.fire({ sessionId })
-    return result.status === 'confirmed' ? { accepted: true, compacted: result.value?.compacted } : { accepted: false }
+    return result.status === 'confirmed'
+      ? { accepted: true, compacted: result.value?.compacted }
+      : { accepted: false, reason: 'failed', error: result.error.message }
   }
 
   private publishRuntimeControls(entry: AgentSessionRuntimeEntry, connection?: AgentRuntimeConnection): void {
