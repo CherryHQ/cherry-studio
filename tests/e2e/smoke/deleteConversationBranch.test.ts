@@ -1,7 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 import { mkdir, rm } from 'node:fs/promises'
 
-import { type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { type ElectronApplication, type Page, type TestInfo } from '@playwright/test'
 
 import en from '../../../src/renderer/i18n/locales/en-us.json'
 import type { CreateMessageDto } from '../../../src/shared/data/api/schemas/messages'
@@ -107,35 +107,6 @@ async function prepareFlowCanvas(page: Page) {
   await page.addStyleTag({ content: '.react-flow .react-flow__minimap { display: none !important; }' })
 }
 
-/**
- * Opens the branch context menu and picks "Delete branch".
- *
- * On macOS the menu slides in, so the click can be rejected with "element is not stable",
- * and a leftover popover can intercept the pointer. Dismiss leftovers first, then wait for
- * the menu item's box to stop moving before clicking it.
- */
-async function deleteBranchFromMenu(page: Page, leaf: Locator) {
-  await page.keyboard.press('Escape')
-  await leaf.click({ button: 'right' })
-  const item = page.getByRole('menuitem', { name: 'Delete branch', exact: true })
-  await expect(item).toBeVisible()
-  await expect
-    .poll(
-      async () => {
-        const first = await item.boundingBox()
-        await page.waitForTimeout(80)
-        const second = await item.boundingBox()
-        if (!first || !second) return 'missing'
-        return first.x === second.x && first.y === second.y && first.width === second.width && first.height === second.height
-          ? 'stable'
-          : 'moving'
-      },
-      { timeout: 10_000 }
-    )
-    .toBe('stable')
-  await item.click({ timeout: 15_000 })
-}
-
 async function screenshot(page: Page, testInfo: TestInfo, name: string) {
   await page.bringToFront()
   await page.waitForTimeout(250)
@@ -237,7 +208,8 @@ test('deletes only a branch suffix after confirmation and keeps survivors across
   await prepareFlowCanvas(page)
   const leaf = page.locator(`.react-flow [data-message-id="${seeded.leafId}"]`)
   await expect(leaf).toBeVisible()
-  await deleteBranchFromMenu(page, leaf)
+  await leaf.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Delete branch', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Delete this branch?' })
   await expect(dialog).toBeVisible()
   await screenshot(page, testInfo, 'branch-delete-confirmation.png')
@@ -250,7 +222,8 @@ test('deletes only a branch suffix after confirmation and keeps survivors across
   }
 
   await prepareFlowCanvas(page)
-  await deleteBranchFromMenu(page, leaf)
+  await leaf.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Delete branch', exact: true }).click()
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Delete branch', exact: true }).click()
   await expect(dialog).toBeHidden()
