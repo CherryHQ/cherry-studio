@@ -50,7 +50,7 @@ The host popover shows it as "Detected, not enabled". Nothing routes inference t
 ## Risks
 
 - Tuning claims age: a new llama.cpp release can erase the Q4_0 advantage. The tag needs re-measurement when the pinned engine changes.
-- The 35B model needs about 18 GB of weights. On most machines it rates Incompatible and stays hidden in Recommended, but it is visible under AMD by design.
+- The 35B model needs about 18 GB of weights. On most machines it rates Incompatible, so even under AMD it sits behind the hidden-model reveal row.
 - Windows NPU detection depends on the vendor driver registering the `ComputeAccelerator` class. Older drivers may not, and the row is then omitted.
 - Duplicate names: the Q4_0 cards share names with the Q4_K_M cards. The quantization chip is the only distinction.
 - "Recommended" names both the default vendor group and the top fit tier. The group label follows the partner's wording; if users confuse the two, rename the group rather than the tier.
