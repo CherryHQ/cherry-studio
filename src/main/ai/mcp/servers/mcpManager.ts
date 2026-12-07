@@ -4,6 +4,7 @@ import * as z from 'zod'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import { applyMcpToolVisibility, type McpToolVisibilityPredicate } from '@main/ai/mcp/toolVisibility'
 import { CreateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
 import { McpServerTypeSchema } from '@shared/data/types/mcpServer'
 
@@ -74,8 +75,8 @@ const InstallMcpServerInputSchema = z
  * best-effort rollback instead of leaving an active, unbound orphan. Lookup, creation, and binding
  * run in the same synchronous execution segment without an await.
  */
-export function createMcpManagerServer(agentId: string): McpServer {
-  const server = new McpServer({ name: 'mcp-manager', version: '1.0.0' })
+export function createMcpManagerServer(agentId: string, isToolEnabled?: McpToolVisibilityPredicate): McpServer {
+  const server = applyMcpToolVisibility(new McpServer({ name: 'mcp-manager', version: '1.0.0' }), isToolEnabled)
   server.registerTool(
     'install_mcp_server',
     { description: INSTALL_TOOL_DESCRIPTION, inputSchema: InstallMcpServerInputSchema },

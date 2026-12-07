@@ -1,6 +1,7 @@
 import { type CallToolResult, McpServer } from '@modelcontextprotocol/server'
 
 import { loggerService } from '@logger'
+import { applyMcpToolVisibility, type McpToolVisibilityPredicate } from '@main/ai/mcp/toolVisibility'
 import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
 import {
   READ_FILE_DESCRIPTION,
@@ -26,6 +27,7 @@ import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspace
 const logger = loggerService.withContext('McpServer:AssistantFileTools')
 
 interface AssistantFileToolContext {
+  isToolEnabled?: McpToolVisibilityPredicate
   sessionId: string
   workspacePath: string
   workspaceType: AgentWorkspaceType
@@ -57,7 +59,10 @@ async function runTool(name: string, signal: AbortSignal, run: () => Promise<unk
 }
 
 export function createAssistantFileToolsServer(context: AssistantFileToolContext): McpServer {
-  const server = new McpServer({ name: 'assistant-files', version: '1.0.0' })
+  const server = applyMcpToolVisibility(
+    new McpServer({ name: 'assistant-files', version: '1.0.0' }),
+    context.isToolEnabled
+  )
 
   server.registerTool(
     READ_FILE_TOOL_NAME,

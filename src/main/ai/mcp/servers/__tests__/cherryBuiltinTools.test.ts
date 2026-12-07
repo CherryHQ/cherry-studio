@@ -2,6 +2,7 @@ import type { Client } from '@modelcontextprotocol/client'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { McpToolVisibilityPredicate } from '@main/ai/mcp/toolVisibility'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
 
 const { getImageGenerationSupport, getModelByKey, loggerWarn } = vi.hoisted(() => ({
@@ -84,9 +85,12 @@ const clients: Client[] = []
 
 /** A fresh connection, i.e. the factory's once-per-connection tool decisions run again. */
 async function connectCherryTools(
-  getKnowledgeAccess: () => KnowledgeAccess = () => ({ allKnowledgeBases: false, baseIds: KB_SCOPE })
+  getKnowledgeAccess: () => KnowledgeAccess = () => ({ allKnowledgeBases: false, baseIds: KB_SCOPE }),
+  isToolEnabled?: McpToolVisibilityPredicate
 ): Promise<Client> {
-  const client = await connectMcpTestClient(() => createCherryToolsServer({ ...agentContext, getKnowledgeAccess }))
+  const client = await connectMcpTestClient(() =>
+    createCherryToolsServer({ ...agentContext, getKnowledgeAccess, isToolEnabled })
+  )
   clients.push(client)
   return client
 }
@@ -537,6 +541,30 @@ describe('cherry-tools builtin tools', () => {
     const result = await callCherryTool('report_artifacts', { artifacts: [] })
 
     expect(result.isError).toBe(true)
+  })
+
+  it('hides and disables generate_image while siblings keep their schemas and remain callable', async () => {
+    const unfiltered = await listCherryTools()
+    expect(unfiltered.find((tool) => tool.name === 'generate_image')?.inputSchema).toBeDefined()
+    const client = await connectCherryTools(undefined, (name) => name !== 'generate_image')
+    const { tools } = await client.listTools()
+    expect(tools).toEqual(unfiltered.filter((tool) => tool.name !== 'generate_image'))
+
+    searchKeywords.mockResolvedValue(webResponse())
+    const result = await client.callTool({ name: 'web_search', arguments: { query: 'hello' } })
+    expect(result.isError).toBeFalsy()
+    expect(searchKeywords).toHaveBeenCalledWith({ keywords: ['hello'] }, { signal: expect.any(AbortSignal) })
+
+    await expect(client.callTool({ name: 'generate_image', arguments: { prompt: 'a cat' } })).rejects.toThrow(
+      'Tool generate_image disabled'
+    )
+    expect(generateImage).not.toHaveBeenCalled()
+  })
+
+  it('advertises tools and answers raw tools/list when all tools are disabled', async () => {
+    const client = await connectCherryTools(undefined, () => false)
+    expect(client.getServerCapabilities()?.tools).toBeDefined()
+    expect(await client.request({ method: 'tools/list' })).toEqual({ tools: [] })
   })
 
   it('routes generate_image through AiService, summarizes it, and attaches the image inline', async () => {

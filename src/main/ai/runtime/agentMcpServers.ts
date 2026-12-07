@@ -17,6 +17,7 @@ import { createCherryToolsServer } from '@main/ai/mcp/servers/cherryBuiltinTools
 import { createDoctorServer } from '@main/ai/mcp/servers/doctor'
 import { createMcpManagerServer } from '@main/ai/mcp/servers/mcpManager'
 import { createSkillsServer } from '@main/ai/mcp/servers/skills'
+import type { AgentMcpToolVisibilityPredicate, McpToolVisibilityPredicate } from '@main/ai/mcp/toolVisibility'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -67,7 +68,8 @@ export function buildAgentMcpServers(
   agentDataPath = session.workspace.path,
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot),
-  effectiveModelId?: UniqueModelId | null
+  effectiveModelId?: UniqueModelId | null,
+  isToolEnabled?: AgentMcpToolVisibilityPredicate
 ): Record<string, AgentMcpServer> {
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
   const interactionContext = {
@@ -76,6 +78,8 @@ export function buildAgentMcpServers(
     model: modelId,
     roots: [{ uri: pathToFileURL(session.workspace.path).toString(), name: session.workspace.name }]
   }
+  const bindToolFilter = (serverKey: string): McpToolVisibilityPredicate | undefined =>
+    isToolEnabled ? (wireToolName) => isToolEnabled(serverKey, wireToolName) : undefined
   const servers: Record<string, AgentMcpServer> = {}
   const channelLinked =
     linkedChannelSnapshot === undefined ? notificationContext.sourceChannel !== null : linkedChannelSnapshot !== null
@@ -99,7 +103,11 @@ export function buildAgentMcpServers(
         id: legacyServer.id,
         name: mcpId,
         connect: serveAgentMcpServer(() =>
-          createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' })
+          createMcpBridgeServer(mcpId, legacyServer, {
+            interactionContext,
+            audience: 'model',
+            isToolEnabled: bindToolFilter(mcpId)
+          })
         )
       }
     } catch (error) {
@@ -110,7 +118,13 @@ export function buildAgentMcpServers(
   if (mountedServers.has(CHERRY_MCP_SERVER.AUTOMATION)) {
     servers.automation = {
       name: CHERRY_MCP_SERVER.AUTOMATION,
-      connect: serveAgentMcpServer(() => createAutomationReplServer(session.id, agent.id))
+      connect: serveAgentMcpServer(() =>
+        createAutomationReplServer(
+          session.id,
+          agent.id,
+          isToolEnabled ? { isToolEnabled: bindToolFilter(CHERRY_MCP_SERVER.AUTOMATION) } : undefined
+        )
+      )
     }
   }
 
@@ -128,6 +142,7 @@ export function buildAgentMcpServers(
         allowAnyOwnedNotifyChannel: notificationContext.allowAnyOwnedChannel,
         resourceCreateEnabled,
         selfConfigEnabled,
+        isToolEnabled: bindToolFilter(CHERRY_MCP_SERVER.CHERRY_TOOLS),
         getKnowledgeAccess: () => {
           const liveAgent = agentService.getAgent(agent.id)
           return {
@@ -141,26 +156,38 @@ export function buildAgentMcpServers(
   if (mountedServers.has(CHERRY_MCP_SERVER.AGENT_MEMORY)) {
     servers['agent-memory'] = {
       name: CHERRY_MCP_SERVER.AGENT_MEMORY,
-      connect: serveAgentMcpServer(() => createAgentMemoryServer({ agentId: agent.id, agentDataPath }))
+      connect: serveAgentMcpServer(() =>
+        createAgentMemoryServer({
+          agentId: agent.id,
+          agentDataPath,
+          isToolEnabled: bindToolFilter(CHERRY_MCP_SERVER.AGENT_MEMORY)
+        })
+      )
     }
   }
   if (mountedServers.has(CHERRY_MCP_SERVER.SKILLS)) {
     servers.skills = {
       name: CHERRY_MCP_SERVER.SKILLS,
-      connect: serveAgentMcpServer(() => createSkillsServer(agent.id, session.id))
+      connect: serveAgentMcpServer(() =>
+        createSkillsServer(agent.id, session.id, bindToolFilter(CHERRY_MCP_SERVER.SKILLS))
+      )
     }
   }
   if (mountedServers.has(CHERRY_MCP_SERVER.MCP_MANAGER)) {
     servers['mcp-manager'] = {
       name: CHERRY_MCP_SERVER.MCP_MANAGER,
-      connect: serveAgentMcpServer(() => createMcpManagerServer(agent.id))
+      connect: serveAgentMcpServer(() =>
+        createMcpManagerServer(agent.id, bindToolFilter(CHERRY_MCP_SERVER.MCP_MANAGER))
+      )
     }
   }
 
   if (mountedServers.has(CHERRY_MCP_SERVER.ASSISTANT)) {
     servers.assistant = {
       name: CHERRY_MCP_SERVER.ASSISTANT,
-      connect: serveAgentMcpServer(() => createAssistantServer(modelId, hostTools))
+      connect: serveAgentMcpServer(() =>
+        createAssistantServer(modelId, hostTools, bindToolFilter(CHERRY_MCP_SERVER.ASSISTANT))
+      )
     }
   }
   if (mountedServers.has(CHERRY_MCP_SERVER.ASSISTANT_FILES)) {
@@ -170,7 +197,8 @@ export function buildAgentMcpServers(
         createAssistantFileToolsServer({
           sessionId: session.id,
           workspacePath: session.workspace.path,
-          workspaceType: session.workspace.type
+          workspaceType: session.workspace.type,
+          isToolEnabled: bindToolFilter(CHERRY_MCP_SERVER.ASSISTANT_FILES)
         })
       )
     }
@@ -178,7 +206,7 @@ export function buildAgentMcpServers(
   if (mountedServers.has(CHERRY_MCP_SERVER.DOCTOR)) {
     servers.doctor = {
       name: CHERRY_MCP_SERVER.DOCTOR,
-      connect: serveAgentMcpServer(() => createDoctorServer(session.id))
+      connect: serveAgentMcpServer(() => createDoctorServer(session.id, bindToolFilter(CHERRY_MCP_SERVER.DOCTOR)))
     }
   }
 

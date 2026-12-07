@@ -1901,8 +1901,58 @@ describe('buildClaudeCodeSessionSettings', () => {
     // The injected cherry-tools/agent-memory servers are always pre-approved via the allowlist.
   })
 
+  it('omits the disabled image generation schema while retaining the execution guard', async () => {
+    const runtimeName = 'mcp__cherry-tools__generate_image'
+    const agent = mocks.getAgent()
+    const session = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      workspace: { type: 'user', path: '/workspace/project' }
+    }
+
+    mocks.getAgent.mockReturnValue({ ...agent, disabledTools: [] })
+    const enabledSettings = await buildClaudeCodeSessionSettings(session as never, {} as never)
+    const { tools: enabledTools } = await listCherryTools(enabledSettings)
+    expect(enabledTools.find(({ name }) => name === 'generate_image')?.inputSchema).toBeDefined()
+    expect(enabledSettings.allowedTools).not.toContain(runtimeName)
+
+    mocks.getAgent.mockReturnValue({ ...agent, disabledTools: [runtimeName] })
+    mocks.createToolPolicySnapshot.mockResolvedValue({
+      resolve: vi.fn(),
+      isDisabled: vi.fn((tool: string) => tool === runtimeName),
+      getPermissionMode: vi.fn(() => undefined),
+      update: vi.fn(),
+      setPermissionMode: vi.fn()
+    })
+    const disabledSettings = await buildClaudeCodeSessionSettings(
+      { ...session, id: 'session-image-disabled' } as never,
+      {} as never
+    )
+    const { tools: disabledTools } = await listCherryTools(disabledSettings)
+    expect(disabledTools.map(({ name }) => name)).not.toContain('generate_image')
+    expect(disabledTools.map(({ name, inputSchema }) => ({ name, inputSchema }))).toEqual(
+      enabledTools
+        .filter(({ name }) => name !== 'generate_image')
+        .map(({ name, inputSchema }) => ({ name, inputSchema }))
+    )
+    expect(disabledSettings.strictMcpConfig).toBe(true)
+
+    const guard = disabledSettings.hooks?.PreToolUse?.[0]?.hooks.find((hook) => hook.name === 'toolGuardHook')
+    const decision = await guard?.(
+      { hook_event_name: 'PreToolUse', tool_name: runtimeName, tool_input: {} } as never,
+      'tool-use-1',
+      {} as never
+    )
+    expect(decision).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+    disposeToolPolicySnapshot('session-image-disabled')
+  })
+
   it('does not auto-approve disabled MCP tools', async () => {
-    const disabledTools = ['mcp__cherry-tools__web_fetch', 'mcp__agent-memory__memory']
+    const disabledTools = [
+      'mcp__cherry-tools__web_fetch',
+      'mcp__cherry-tools__generate_image',
+      'mcp__agent-memory__memory'
+    ]
     mocks.getAgent.mockReturnValue({
       id: 'agent-1',
       type: 'claude-code',
@@ -1923,6 +1973,11 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.disallowedTools).toEqual(expect.arrayContaining(disabledTools))
     for (const toolName of disabledTools) expect(settings.allowedTools).not.toContain(toolName)
     expect(settings.allowedTools).toContain('mcp__cherry-tools__web_search')
+    const { tools } = await listCherryTools(settings)
+    const names = tools.map((tool) => tool.name)
+    expect(names).not.toContain('web_fetch')
+    expect(names).not.toContain('generate_image')
+    expect(names).toContain('web_search')
   })
 
   // The kb_* tools are exposed from the resolved scope, so an unbound Agent still gets them from the
@@ -1948,6 +2003,62 @@ describe('buildClaudeCodeSessionSettings', () => {
     const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
 
     expect(settings.disallowedTools).toEqual(expect.arrayContaining(['mcp__cherry-tools__kb_read']))
+    const { tools } = await listCherryTools(settings)
+    const names = tools.map((tool) => tool.name)
+    expect(names).not.toContain('kb_search')
+    expect(names).not.toContain('kb_list')
+    expect(names).not.toContain('kb_read')
+    expect(names).toContain('kb_manage')
+  })
+
+  it('keeps an internal knowledge tool visible after a direct opt-out', async () => {
+    mocks.getAgent.mockReturnValue({
+      ...mocks.getAgent(),
+      knowledgeBaseIds: ['kb-1'],
+      disabledTools: ['mcp__cherry-tools__kb_read']
+    })
+    const session = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      workspace: { type: 'user', path: '/workspace/project' }
+    }
+
+    const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
+    const { tools } = await listCherryTools(settings)
+    expect(tools.map((tool) => tool.name)).toContain('kb_read')
+  })
+
+  it('omits all knowledge tools when no knowledge base is in scope', async () => {
+    mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), knowledgeBaseIds: [], disabledTools: [] })
+    const session = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      workspace: { type: 'user', path: '/workspace/project' }
+    }
+
+    const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
+    const { tools } = await listCherryTools(settings)
+    expect(tools.filter((tool) => tool.name.startsWith('kb_'))).toEqual([])
+  })
+
+  it('keeps strict MCP config and serves an empty tool list under the global wildcard', async () => {
+    mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), disabledTools: ['mcp__*'] })
+    const session = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      workspace: { type: 'user', path: '/workspace/project' }
+    }
+
+    const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
+    expect(settings.strictMcpConfig).toBe(true)
+    const { instance } = settings.mcpServers!['cherry-tools'] as McpSdkServerConfigWithInstance
+    const client = await connectMcpTestClient(instance)
+    try {
+      expect(client.getServerCapabilities()?.tools).toBeDefined()
+      expect(await client.request({ method: 'tools/list' })).toEqual({ tools: [] })
+    } finally {
+      await client.close()
+    }
   })
 
   it('denies interactive no-responder tools at tool fire time for the current headless turn', async () => {

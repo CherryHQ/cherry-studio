@@ -6,6 +6,7 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import { applyMcpToolVisibility, type McpToolVisibilityPredicate } from '@main/ai/mcp/toolVisibility'
 import { skillRelativePath, skillRoot, verifyMcpSkillFile } from '@main/ai/skills/mcpSkillContent'
 import { skillService } from '@main/ai/skills/SkillService'
 import { t } from '@main/i18n'
@@ -31,9 +32,13 @@ async function fetchMarketplaceJson(url: string): Promise<unknown> {
 }
 
 /** Marketplace installation and on-demand reading of MCP-served skills. */
-export function createSkillsServer(agentId: string, sessionId?: string): McpServer {
+export function createSkillsServer(
+  agentId: string,
+  sessionId?: string,
+  isToolEnabled?: McpToolVisibilityPredicate
+): McpServer {
   const issuedInstallSources = new Set<string>()
-  const server = new McpServer({ name: 'skills', version: '1.0.0' })
+  const server = applyMcpToolVisibility(new McpServer({ name: 'skills', version: '1.0.0' }), isToolEnabled)
 
   server.registerTool(
     'search_skills',

@@ -4,7 +4,7 @@ vi.mock('node:fs', () => ({ default: { existsSync: vi.fn(() => false) } }))
 
 import fs from 'node:fs'
 
-import { resolveDisallowedTools } from '../toolConditions'
+import { buildClaudeMcpRuntimeToolName, isMcpToolDisallowed, resolveDisallowedTools } from '../toolConditions'
 
 const existsSync = vi.mocked(fs.existsSync)
 
@@ -77,5 +77,40 @@ describe('resolveDisallowedTools', () => {
     expect(disallowed.has('ExitWorktree')).toBe(false)
     expect(disallowed.has('mcp__cherry-tools__notify')).toBe(false)
     expect(disallowed.has('mcp__cherry-tools__config')).toBe(false)
+  })
+})
+
+describe('buildClaudeMcpRuntimeToolName', () => {
+  it('normalizes the record key and wire name while preserving case, hyphens, and underscores', () => {
+    expect(buildClaudeMcpRuntimeToolName('docs.v2', 'search.docs')).toBe('mcp__docs_v2__search_docs')
+    expect(buildClaudeMcpRuntimeToolName('Docs-v2_dev', 'Search-Docs_raw')).toBe('mcp__Docs-v2_dev__Search-Docs_raw')
+  })
+})
+
+describe('isMcpToolDisallowed', () => {
+  it.each(['mcp__docs_v2__search_docs', 'mcp__*', 'mcp__docs_v2', 'mcp__docs_v2__*'])('matches %s', (rule) => {
+    expect(isMcpToolDisallowed('docs.v2', 'search.docs', [rule])).toBe(true)
+  })
+
+  it('uses the record key and accepts only the supported wildcard forms', () => {
+    expect(isMcpToolDisallowed('docs.v2', 'search.docs', [])).toBe(false)
+    expect(isMcpToolDisallowed('docs.v2', 'search.docs', ['mcp__Docs__search_docs', 'mcp__Docs__*'])).toBe(false)
+    expect(isMcpToolDisallowed('docs.v2', 'search.docs', ['mcp__docs_v2__search_*'])).toBe(false)
+    expect(isMcpToolDisallowed('docs.v2', 'fetch', ['mcp__docs_v2__search_docs'])).toBe(false)
+  })
+
+  it('matches server rules by the full server key', () => {
+    for (const rule of ['mcp__a', 'mcp__a__*']) {
+      expect(isMcpToolDisallowed('a', 'b', [rule])).toBe(true)
+      expect(isMcpToolDisallowed('a__b', 'x', [rule])).toBe(false)
+    }
+    expect(isMcpToolDisallowed('a__b', 'x', ['mcp__a__b__*'])).toBe(true)
+    expect(isMcpToolDisallowed('a', 'b', ['mcp__a__b__*'])).toBe(false)
+  })
+
+  it('matches an ambiguous bare rule as both an exact tool rule and a server rule', () => {
+    expect(isMcpToolDisallowed('a__b', 'x', ['mcp__a__b'])).toBe(true)
+    expect(isMcpToolDisallowed('a', 'b', ['mcp__a__b'])).toBe(true)
+    expect(isMcpToolDisallowed('a', 'c', ['mcp__a__b'])).toBe(false)
   })
 })

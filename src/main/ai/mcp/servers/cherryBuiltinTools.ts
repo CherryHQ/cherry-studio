@@ -30,6 +30,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { type CherryDocumentContext, registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
 import { modelOutputToMcpResult } from '@main/ai/mcp/toolResult'
+import { applyMcpToolVisibility, type McpToolVisibilityPredicate } from '@main/ai/mcp/toolVisibility'
 import { buildGenerateImageToolSchema, type GenerateImageToolInput } from '@main/ai/tools/generateImageTool'
 import {
   GENERATE_IMAGE_DESCRIPTION,
@@ -61,7 +62,11 @@ import { registerCliTools } from './cherryCliTools'
 import { type KnowledgeToolsContext, registerKnowledgeTools } from './cherryKnowledgeTools'
 import { recordReportedArtifacts, type ReportArtifactsContext } from './cherryReportArtifacts'
 
-export type CherryToolsOptions = AutonomyToolsContext & KnowledgeToolsContext & CherryDocumentContext
+export type CherryToolsOptions = AutonomyToolsContext &
+  KnowledgeToolsContext &
+  CherryDocumentContext & {
+    isToolEnabled?: McpToolVisibilityPredicate
+  }
 
 const logger = loggerService.withContext('McpServer:CherryBuiltinTools')
 
@@ -125,7 +130,10 @@ function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext
 }
 
 export function createCherryToolsServer(options: CherryToolsOptions): McpServer {
-  const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
+  const server = applyMcpToolVisibility(
+    new McpServer({ name: 'cherry-tools', version: '1.0.0' }),
+    options.isToolEnabled
+  )
   registerBuiltinTools(server, options)
   registerKnowledgeTools(server, options)
   registerAutonomyTools(server, options)

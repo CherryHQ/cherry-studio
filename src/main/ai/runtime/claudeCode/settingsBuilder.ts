@@ -56,7 +56,11 @@ import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval
 import { detectGlobalInstall } from '@main/ai/toolApproval/dependencyGuard'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
-import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
+import {
+  type ClaudeToolContext,
+  isMcpToolDisallowed,
+  resolveDisallowedTools
+} from '@main/ai/tools/adapters/claudeCode/toolConditions'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { t } from '@main/i18n'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
@@ -255,6 +259,8 @@ export async function buildClaudeCodeSessionSettings(
   )
 
   // 6. MCP servers (session + built-in)
+  const isMcpToolEnabled = (serverKey: string, wireToolName: string) =>
+    !isMcpToolDisallowed(serverKey, wireToolName, disallowedTools)
   const mcpServers = buildMcpServers(
     session,
     agent,
@@ -264,7 +270,8 @@ export async function buildClaudeCodeSessionSettings(
     agentDataPath,
     options?.knowledgeBaseIds,
     notificationContext,
-    effectiveModelId ?? null
+    effectiveModelId ?? null,
+    isMcpToolEnabled
   )
   let mcpToolMetadata = await buildMcpToolMetadata(agent)
   if (agent.mcps?.length) mcpToolMetadata ??= {}
@@ -814,7 +821,7 @@ export function buildClaudeAgentPrompt({
     agent,
     referenceTool(server, tool) {
       const name = toMcpRuntimeName({ serverName: server, toolName: tool })
-      return allowsTool(server, tool) && !isToolDisallowed(name, disallowedTools) ? `\`${name}\`` : undefined
+      return allowsTool(server, tool) && !isMcpToolDisallowed(server, tool, disallowedTools) ? `\`${name}\`` : undefined
     },
     includeKnowledgeCitations: resolveAgentCapabilities(agent).allKnowledgeBases || knowledgeBaseIds.length > 0,
     customBaseContext,
@@ -832,24 +839,13 @@ export function buildClaudeAgentPrompt({
  * sensitive tools (mutating kb_manage, local-data-reading diagnose) are excluded from the SDK
  * pre-approval and routed through per-call approval via canUseTool.
  */
-function isToolDisallowed(toolName: string, disallowedTools: readonly string[]): boolean {
-  if (disallowedTools.includes(toolName)) return true
-  if (!toolName.startsWith('mcp__')) return false
-
-  const serverSeparator = toolName.indexOf('__', 'mcp__'.length)
-  if (serverSeparator === -1) return false
-
-  const serverRule = toolName.slice(0, serverSeparator)
-  return disallowedTools.some((rule) => rule === 'mcp__*' || rule === serverRule || rule === `${serverRule}__*`)
-}
-
 export function adjustAllowedToolsForMcp(
   mountedServers: ReadonlySet<string>,
   disallowedTools: readonly string[]
 ): string[] {
   return listBuiltinToolPolicies({ approval: 'auto', mountedServers })
+    .filter((entry) => !isMcpToolDisallowed(entry.serverName, entry.toolName, disallowedTools))
     .map(toMcpRuntimeName)
-    .filter((toolName) => !isToolDisallowed(toolName, disallowedTools))
 }
 
 function getSettingSources(provider: Provider): Array<'user' | 'project' | 'local'> {
