@@ -10,6 +10,7 @@
  *     tsx scripts/generate-catalog.ts --write    # write both JSON files
  *     tsx scripts/generate-catalog.ts --report   # also dump /tmp/gen-*.txt review files
  *     tsx scripts/generate-catalog.ts --write --model gemini-4-argon # refresh one canonical model
+ *     tsx scripts/generate-catalog.ts --write --provider cysuo # refresh one provider's offers
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -37,6 +38,7 @@ import { getServiceTierCatalogErrors } from '../src/utils/serviceTierCatalog'
 import { canonOf, deriveOverrideModelId, isModelsDevRoutingAlias, prefixHit } from './canonicalize'
 import { sortKeys, stampAndSerialize } from './catalogSerialization.mjs'
 import { scopeModelRefresh } from './scopeModelRefresh'
+import { scopeProviderRefresh } from './scopeProviderRefresh'
 import {
   type CherryMeta,
   finalizeMeta,
@@ -64,6 +66,7 @@ const { values: args } = parseArgs({
     write: { type: 'boolean' },
     report: { type: 'boolean' },
     model: { type: 'string', multiple: true },
+    provider: { type: 'string', multiple: true },
     'providers-only': { type: 'boolean' }
   }
 })
@@ -677,6 +680,9 @@ void (async () => {
   const claimed = await assignCreators(index, md)
   let models = buildModels(index, claimed)
   let pm = buildProviderModels(md, orModels, orImageModels, new Set(models.keys()))
+  if (args.model?.length && args.provider?.length) {
+    throw new Error('--model and --provider cannot be combined')
+  }
   if (args.model?.length) {
     const scoped = scopeModelRefresh(
       {
@@ -693,6 +699,24 @@ void (async () => {
       )
     }
     console.log(`refreshing only: ${args.model.join(', ')}`)
+  }
+  if (args.provider?.length) {
+    const scoped = scopeProviderRefresh(
+      {
+        models: JSON.parse(fs.readFileSync(MODELS_PATH, 'utf8')).models,
+        overrides: JSON.parse(fs.readFileSync(PROVIDER_MODELS_PATH, 'utf8')).overrides
+      },
+      { overrides: pm.overrides },
+      args.provider,
+      PROVIDERS.map((provider) => provider.id)
+    )
+    models = new Map(scoped.models.map((model) => [model.id, model]))
+    pm = {
+      overrides: scoped.overrides.sort((a, b) =>
+        `${a.providerId} ${a.modelId}`.localeCompare(`${b.providerId} ${b.modelId}`)
+      )
+    }
+    console.log(`refreshing provider only: ${args.provider.join(', ')}`)
   }
 
   const unassigned = [...index.keys()].filter((k) => !claimed.has(k))
