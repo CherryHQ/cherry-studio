@@ -469,6 +469,28 @@ describe('Cherry Cloud provider at the Electron HTTP boundary', () => {
     expect((await service.getStatus()).phase).toBe('signed-in')
   })
 
+  it('surfaces a refresh 401 during account preflight without sending the model POST', async () => {
+    await restoreAccount()
+    netFetch.mockImplementation(async (url) => {
+      switch (String(url)) {
+        case origin + accountPath:
+        case origin + refreshPath:
+          return new Response(null, { status: 401, headers: { 'Cherry-Error-Code': 'AUTH_REQUIRED' } })
+        case origin + catalogPath:
+          return catalog()
+        default:
+          throw new Error('Unexpected HTTP request')
+      }
+    })
+
+    const failure = await postModel().catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(ModelUnavailableError)
+    expect(failure).toMatchObject({ statusCode: 401, providerErrorCategory: 'auth' })
+    expect(paths().filter(([method, url]) => method === 'POST' && url === origin + refreshPath)).toHaveLength(1)
+    expect(paths()).not.toContainEqual(['POST', origin + modelPath])
+    expect((await service.getStatus()).phase).toBe('signed-out')
+  })
+
   it('serves a signed-out standalone guest model without a session Bearer', async () => {
     netFetch.mockResolvedValueOnce(catalog(true)).mockResolvedValueOnce(Response.json({ reply: 'guest response' }))
     expect(await (await postModel()).json()).toEqual({ reply: 'guest response' })

@@ -2739,6 +2739,39 @@ describe('CherryCloudService', () => {
     await syncFailure
   })
 
+  it('reports the 401 when model sync joins another request’s pending refresh', async () => {
+    const service = await createSignedInService()
+    const refreshPath = '/api/v1/product-sessions/refresh'
+    const accountPath = '/api/v1/account'
+    const pendingRefresh = deferred<Response>()
+    mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
+    mockCloudRoute(refreshPath, pendingRefresh.promise)
+    mockCloudRoute(accountPath, cloudErrorResponse(401, 'AUTH_REQUIRED'))
+    mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(cloudModelCatalog))
+
+    const other = service.authenticatedFetch('/v1/messages', { method: 'POST' })
+    await vi.waitFor(() => expect(requestCalls(refreshPath)).toHaveLength(1))
+    const sync = service['syncEntitledModels']()
+    await vi.waitFor(() => expect(requestCalls(accountPath)).toHaveLength(1))
+    const syncFailure = expect(sync).rejects.toMatchObject({ statusCode: 401 })
+    pendingRefresh.resolve(cloudErrorResponse(401, 'AUTH_REQUIRED'))
+
+    await syncFailure
+    await expect(other).resolves.toHaveProperty('status', 401)
+    expect(requestCalls(refreshPath)).toHaveLength(1)
+    expect((await service.getStatus()).phase).toBe('signed-out')
+  })
+
+  it('reports the 401 when the model sync account request requires login', async () => {
+    const service = await createSignedInService()
+    mockCloudRoute('/api/v1/account', cloudErrorResponse(401, 'SESSION_EXPIRED'))
+    mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(cloudModelCatalog))
+
+    await expect(service['syncEntitledModels']()).rejects.toMatchObject({ statusCode: 401 })
+    expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(0)
+    expect((await service.getStatus()).phase).toBe('signed-out')
+  })
+
   it('does not apply a model sync that finishes after the Session is cleared', async () => {
     const service = await createSignedInService()
     const accountRequest = deferred<Response>()

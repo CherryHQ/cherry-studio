@@ -304,6 +304,8 @@ export class CherryCloudService extends BaseService {
     controller: AbortController
     generation: number
     promise: Promise<CherryCloudModelSyncResult>
+    signal: AbortSignal
+    refreshAttempt?: SignedRequestAttempt
   } | null = null
   private modelSyncCache: {
     generation: number
@@ -1028,8 +1030,8 @@ export class CherryCloudService extends BaseService {
     this.accountRefreshes.clear()
   }
 
-  private invalidateModelSync(): void {
-    this.modelSyncPromise?.controller.abort()
+  private invalidateModelSync(abortReason?: CherryCloudHttpError): void {
+    this.modelSyncPromise?.controller.abort(abortReason)
     this.modelSyncPromise = null
     this.modelSyncCache = null
   }
@@ -1069,7 +1071,7 @@ export class CherryCloudService extends BaseService {
     const sync = abortable(task, signal).finally(() => {
       if (this.modelSyncPromise?.promise === sync) this.modelSyncPromise = null
     })
-    this.modelSyncPromise = { controller, generation, promise: sync }
+    this.modelSyncPromise = { controller, generation, promise: sync, signal }
     return sync
   }
 
@@ -1399,6 +1401,8 @@ export class CherryCloudService extends BaseService {
     let refreshAttempt: SignedRequestAttempt | undefined
     const trackRefresh = (attempt: SignedRequestAttempt) => {
       refreshAttempt = attempt
+      const modelSync = this.modelSyncPromise
+      if (modelSync && modelSync.signal === init?.signal) modelSync.refreshAttempt = attempt
     }
     let session: ProductSession
     try {
@@ -1436,9 +1440,14 @@ export class CherryCloudService extends BaseService {
       return initial
     }
 
-    if (isAccountDisabled(response) || requiresLogin(response)) {
+    const loginRequired = requiresLogin(response)
+    if (isAccountDisabled(response) || loginRequired) {
       const wasCurrent = this.cloudState.session === session
-      await this.clearSession(session, isAccountDisabled(response) ? 'disabled' : signOutReason(response))
+      const abortReason =
+        loginRequired && init?.signal && init.signal === this.modelSyncPromise?.signal
+          ? new CherryCloudHttpError(401)
+          : undefined
+      await this.clearSession(session, isAccountDisabled(response) ? 'disabled' : signOutReason(response), abortReason)
       initial.attempt.signedOut = wasCurrent && !this.cloudState.session
       return finishInitial()
     }
@@ -1488,7 +1497,9 @@ export class CherryCloudService extends BaseService {
     if (!retry.response) return retry
     if (requiresLogin(retry.response)) {
       const wasCurrent = this.cloudState.session === session
-      await this.clearSession(session, signOutReason(retry.response))
+      const abortReason =
+        init?.signal && init.signal === this.modelSyncPromise?.signal ? new CherryCloudHttpError(401) : undefined
+      await this.clearSession(session, signOutReason(retry.response), abortReason)
       retry.attempt.signedOut = wasCurrent && !this.cloudState.session
     }
     if (retry.response.status === 401) {
@@ -1767,7 +1778,15 @@ export class CherryCloudService extends BaseService {
         (response.status === 401 && response.headers.get('Cherry-Error-Code') === 'AUTH_REQUIRED')
       ) {
         const wasCurrent = this.cloudState.session === session
-        await this.clearSession(session, isAccountDisabled(response) ? 'disabled' : signOutReason(response))
+        const abortReason =
+          response.status === 401 && attempt === this.modelSyncPromise?.refreshAttempt
+            ? new CherryCloudHttpError(401)
+            : undefined
+        await this.clearSession(
+          session,
+          isAccountDisabled(response) ? 'disabled' : signOutReason(response),
+          abortReason
+        )
         attempt.signedOut = wasCurrent && !this.cloudState.session
       }
       throw new CherryCloudRefreshError(response, attempt.requestId)
@@ -1817,13 +1836,17 @@ export class CherryCloudService extends BaseService {
     return next
   }
 
-  private async clearSession(expectedSession?: ProductSession, reason?: SignOutReason): Promise<void> {
+  private async clearSession(
+    expectedSession?: ProductSession,
+    reason?: SignOutReason,
+    abortReason?: CherryCloudHttpError
+  ): Promise<void> {
     const currentSession = this.cloudState.session
     if (!currentSession || (expectedSession && currentSession !== expectedSession)) return
     if (reason) this.reportSignOut(reason)
 
     cherryAccountCredentialStore.clearSession()
-    this.invalidateModelSync()
+    this.invalidateModelSync(abortReason)
     this.cloudState = { ...this.cloudState, session: null }
     this.sessionGeneration += 1
     this.subscriptionPromise = null
