@@ -179,8 +179,14 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
     return {}
   }
 
-  // Subagent Bash history is scoped per agent_id; when the subagent stops, its scope is dropped so
-  // long-lived sessions don't retain every completed child's history until whole-session disposal.
+  const subagentStartHook: HookCallback = async (input): Promise<HookJSONOutput> => {
+    if (!input || input.hook_event_name !== 'SubagentStart') return {}
+    sessionState().captureSubagentGatewayTurnOptions(sessionId, input.agent_id)
+    return {}
+  }
+
+  // Release child Bash history promptly. Gateway option pins wait for confirmed task
+  // completion because another SubagentStop hook can block stopping.
   const subagentStopHook: HookCallback = async (input): Promise<HookJSONOutput> => {
     if (!input || input.hook_event_name !== 'SubagentStop') return {}
     sessionState().disposeBashScope(sessionId, input.agent_id)
@@ -266,6 +272,7 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
     PostToolUse: [{ hooks: [postToolTimingHook, bashOutcomeHook] }],
     PostToolUseFailure: [{ hooks: [postToolTimingHook, bashOutcomeHook] }],
     PostToolBatch: [{ hooks: [bashRewriteCleanupHook] }],
+    SubagentStart: [{ hooks: [subagentStartHook] }],
     SubagentStop: [{ hooks: [subagentStopHook] }]
   }
 }

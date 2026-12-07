@@ -242,7 +242,11 @@ export async function prepareDurableDesktop(
         const permissionChanged = mode !== permissionMode
         permissionMode = mode
         disabled = active ? new Set([...disabled, ...names]) : names
-        return { signature: current.signature, permissionChanged }
+        return {
+          rebuildSignature: current.rebuildSignature,
+          modelFactsSignature: current.modelFactsSignature,
+          permissionChanged
+        }
       },
       async close() {
         await mcp.close()

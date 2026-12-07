@@ -56,6 +56,7 @@ import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import type { DurableBackend } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
 import * as durableDesktopModule from './durableDesktop'
+import * as durableRequest from './durableRequest'
 import type { PiConnectionSnapshot } from './piConnectionSignature'
 import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
@@ -274,7 +275,8 @@ describe('DurableBackend retired resource reclamation', () => {
       mcpServerSnapshots: new Map(),
       linkedChannel: null,
       effectiveLanguage: null,
-      signature: 'frozen'
+      rebuildSignature: 'frozen',
+      modelFactsSignature: 'initial-model'
     }
     mocks.capture.mockImplementation(async (sessionId: string) => ({
       ...snapshot,
@@ -943,6 +945,81 @@ describe('DurableBackend retired resource reclamation', () => {
     childGate.open()
     await expect.poll(() => primaryDesktop.closeSpy.mock.calls.length, { timeout: 10_000 }).toBe(1)
     expect([...owner['retired']]).toHaveLength(0)
+  })
+
+  it.each(['rebuildSignature', 'modelFactsSignature'] as const)(
+    'discards a live candidate whose startup facts drifted before configure (%s)',
+    async (signature) => {
+      const { connection } = await connectFor(input)
+      const { owner, root } = connection['access']!
+      using configure = vi.spyOn(connection['handle']!.durable, 'configure')
+      mocks.capture
+        .mockResolvedValueOnce(snapshot)
+        .mockResolvedValueOnce(snapshot)
+        .mockResolvedValueOnce({ ...snapshot, [signature]: 'drifted' })
+      expect(await connection.reconcile({ modelId, reasoningEffort: 'high' })).toBe('rebuild')
+      expect(configure).not.toHaveBeenCalled()
+      expect(createdDesktops.at(-1)!.closeSpy).toHaveBeenCalledOnce()
+      expect(createdDesktops[0].closeSpy).not.toHaveBeenCalled()
+      expect(owner['roots'].get(root.context.id)).toBe(root)
+      expect(connection['access']!.root).toBe(root)
+      expect(owner['retired'].size).toBe(0)
+    }
+  )
+
+  it.each([false, true])(
+    'preserves the active root after a failed live configure (close fails=%s)',
+    async (closeFails) => {
+      const { connection, events } = await connectFor(input)
+      const { owner, root } = connection['access']!
+      const handle = connection['handle']!
+      using configure = vi.spyOn(handle.durable, 'configure').mockImplementationOnce(async () => {
+        if (closeFails) createdDesktops.at(-1)!.closeSpy.mockRejectedValueOnce(new Error('candidate close failed'))
+        throw new Error('native configure failed')
+      })
+      expect(await connection.reconcile({ modelId, reasoningEffort: 'high' })).toBe('rebuild')
+      expect(configure).toHaveBeenCalledOnce()
+      const candidate = createdDesktops.at(-1)!
+      expect(candidate.closeSpy).toHaveBeenCalledOnce()
+      expect(owner['roots'].get(root.context.id)).toBe(root)
+      expect(connection['access']!.root).toBe(root)
+      expect(createdDesktops[0].closeSpy).not.toHaveBeenCalled()
+      expect([...owner['retired']].map((retired) => retired.desktop)).toEqual(closeFails ? [candidate.desktop] : [])
+      const installed = owner['registry']
+        .snapshot()
+        .installed()
+        .map(({ name }) => name)
+      for (const { name } of candidate.desktop.registry.snapshot().installed()) expect(installed).not.toContain(name)
+      await connection.send({ message: messageFor(input.sessionId, 'run on the original root') })
+      await done(events)
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+    }
+  )
+
+  it.each(['persist', 'reclaim'] as const)('keeps a committed live root after %s throws', async (step) => {
+    const { connection, events } = await connectFor(input)
+    const { owner, root } = connection['access']!
+    if (step === 'persist')
+      vi.spyOn(durableRequest, 'saveDurableRequest').mockRejectedValueOnce(new Error('durable request write failed'))
+    else vi.spyOn(owner, 'reclaimRetired').mockRejectedValueOnce(new Error('retired reclaim failed'))
+    const nextInput = { modelId, reasoningEffort: 'high' } as const
+    expect(await connection.reconcile(nextInput)).toBe('rebuild')
+    expect(await connection.reconcile(nextInput)).toBe('rebuild')
+    const committed = connection['access']!.root
+    expect(committed).not.toBe(root)
+    expect(owner['roots'].get(root.context.id)).toBe(committed)
+    expect(connection['input']).toBe(committed.input)
+    expect(committed.sink).toBeDefined()
+    expect(root.sink).toBeUndefined()
+    expect(createdDesktops.at(-1)!.closeSpy).not.toHaveBeenCalled()
+    const installed = owner['registry']
+      .snapshot()
+      .installed()
+      .map(({ name }) => name)
+    for (const { name } of committed.desktop.registry.snapshot().installed()) expect(installed).toContain(name)
+    await connection.send({ message: messageFor(input.sessionId, 'run on the committed root') })
+    await done(events)
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
   })
 
   it('preserves old resources when configure fails and retries failed desktop.close without double-closing', async () => {

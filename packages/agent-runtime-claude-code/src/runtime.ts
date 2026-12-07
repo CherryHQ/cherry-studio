@@ -67,10 +67,14 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
     let released = false
     const observations = new Set<Observation>()
     let skillCatalog: Promise<ReadonlySet<string>> | undefined
-    const control = <T>(operation: string, invoke: (query: Query) => Promise<T>): Promise<OperationResult<T>> =>
+    const control = <T>(
+      operation: string,
+      invoke: (query: Query) => Promise<T>,
+      includeNativeMessage = false
+    ): Promise<OperationResult<T>> =>
       released || agentId
         ? Promise.resolve(rejected(operation, agentId ? 'child-control' : 'released'))
-        : owner.control(projection, operation, invoke)
+        : owner.control(projection, operation, invoke, includeNativeMessage)
 
     const observe: ClaudeThreadHandle['claude']['observe'] = async (sink, needsRecovery) => {
       if (released) return rejected('observe', 'released')
@@ -208,6 +212,12 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
           commandInput &&
           ((command) => commandInput.submit({ inputId: command.inputId, content: formatRuntimeCommand(command) })),
         supportedModels: () => control('supportedModels', (query) => query.supportedModels()),
+        setModel: (model, contextWindow) =>
+          released || agentId
+            ? Promise.resolve(rejected('setModel', agentId ? 'child-control' : 'released'))
+            : owner.setModel(projection, model, contextWindow),
+        applyFlagSettings: (settings) =>
+          control('applyFlagSettings', (query) => query.applyFlagSettings(settings), true),
         setEffort: (effort) => control('setEffort', (query) => query.applyFlagSettings({ effortLevel: effort })),
         setPermissionMode: (mode) => control('setPermissionMode', (query) => query.setPermissionMode(mode)),
         input: claudeInput,

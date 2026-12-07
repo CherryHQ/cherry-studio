@@ -21,14 +21,15 @@ import { PI_TRANSPORT } from './PiMessageMetadata'
 import { matchPiSubagentModel } from './piSubagentModelMatch'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
+export type PiChildModelRecord = { modelKey: string; model: Model; binding: Binding }
 type HostOptions = {
   contextId?: string
   input: AgentRuntimeConnectInput
-  root(): ThreadId
   binding: Binding
   model: Model
   rootModelKey?: string
   bindModel?: (model: Model) => Promise<Binding>
+  childModels?: Map<ThreadId, PiChildModelRecord>
   approval: PiApprovalContext
   usageSessionId(thread: ThreadId): Promise<string>
   toolCallIdentity(call: CallRef): Promise<{ toolCallId: string; parentToolCallId?: string }>
@@ -54,7 +55,7 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
   const rootKey = options.rootModelKey ?? `${binding.model.provider}/${binding.model.id}`
   const models = new Map<string, Model>([[rootKey, options.model]])
   const bindings = new Map<string, Binding>([[rootKey, binding]])
-  const threads = new Map<ThreadId, string>([[options.root(), rootKey]])
+  const childModels = options.childModels ?? new Map<ThreadId, PiChildModelRecord>()
   const host: HostPorts = {
     ...createPiInteractionPorts(options),
     models: {
@@ -81,17 +82,18 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
         })
       },
       async current(thread) {
-        const key = threads.get(thread) ?? rootKey
+        const child = childModels.get(thread)
+        const key = child?.modelKey ?? rootKey
         return {
           parentModelKey: key,
           defaultChildModelKey: key,
-          supportsTools: models.get(key)!.capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL)
+          supportsTools: (child?.model ?? options.model).capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL)
         }
       }
     },
     verifier: {
       async verify({ thread, objective, claim, context }, signal) {
-        const selected = bindings.get(threads.get(thread) ?? rootKey)!
+        const selected = childModels.get(thread)?.binding ?? binding
         const usage = application
           .get('ApiGatewayService')
           .captureAgentSessionUsage(input.sessionId, await options.usageSessionId(thread))
@@ -137,6 +139,8 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
   return {
     host,
     async configureChild({ thread, modelKey }) {
+      const existing = childModels.get(thread.id)
+      if (existing?.modelKey === modelKey) return existing.binding
       if (!models.has(modelKey)) await host.models.find('', thread.id)
       const model = models.get(modelKey)
       if (!model) throw new Error(`Unknown subagent model: ${modelKey}`)
@@ -153,7 +157,7 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
           ))
         bindings.set(modelKey, child)
       }
-      threads.set(thread.id, modelKey)
+      childModels.set(thread.id, { modelKey, model, binding: child })
       return child
     }
   }

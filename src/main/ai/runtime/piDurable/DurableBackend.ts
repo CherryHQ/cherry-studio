@@ -14,7 +14,12 @@ import type {
 import { application } from '@application'
 import type { HostPorts, BehaviorEvent, CallRef } from '@cherrystudio/agent-behavior'
 import { runtimeId, type Thread, type ThreadId } from '@cherrystudio/agent-runtime'
-import type { DurableFollowup, DurableRecoveryWork, PiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
+import type {
+  DurableFollowup,
+  DurableRecoveryWork,
+  PiDurableRuntime,
+  PiDurableThreadHandle
+} from '@cherrystudio/agent-runtime-pi-durable'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
@@ -35,7 +40,7 @@ import { type AgentRuntimeConnectInput, type AgentRuntimeEvent, unavailableNativ
 import { prepareDurableDesktop } from './durableDesktop'
 import { readDurableRequest } from './durableRequest'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
-import { createPiBehaviorHost } from './piBehaviorHost'
+import { createPiBehaviorHost, type PiChildModelRecord } from './piBehaviorHost'
 import { projectFollowupEdit } from './recoverDurableReplies'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
@@ -63,6 +68,7 @@ export class DurableBackend {
   private readonly roots = new Map<string, DurableRoot>()
   private readonly preparedRoots = new Map<string, { root: DurableRoot; attaching: boolean }>()
   private readonly nativeRoots = new Map<ThreadId, string>()
+  private readonly childModels = new Map<string, Map<ThreadId, PiChildModelRecord>>()
   private readonly transportFailures = new WeakMap<AssistantMessage, RecoverableModelTransportFailure>()
 
   private readonly retired = new Set<DurableRoot>()
@@ -268,6 +274,29 @@ export class DurableBackend {
     if (this.stopping) throw new Error('Durable backend is closing')
     const previous = this.roots.get(context.id)
     if (previous?.input === input) return previous
+    const host = await this.buildHost(input, context, checkpoints)
+    try {
+      for (const extension of host.desktop.registry.snapshot().installed()) this.registry.install(extension)
+      if (previous) {
+        const abandoned = this.preparedRoots.get(context.id)
+        if (abandoned) this.retirePrepared(abandoned.root)
+        this.preparedRoots.set(context.id, { root: host, attaching: false })
+      } else {
+        this.roots.set(context.id, host)
+      }
+      if (context.nativeThreadId) this.nativeRoots.set(runtimeId(context.nativeThreadId), context.id)
+      return host
+    } catch (error) {
+      await host.desktop.close()
+      throw error
+    }
+  }
+
+  private async buildHost(
+    input: AgentRuntimeConnectInput,
+    context: AgentSessionContextRow,
+    checkpoints: readonly ModelRef[] = []
+  ): Promise<DurableRoot> {
     const desktop = await prepareDurableDesktop(input, (event) => this.roots.get(context.id)?.sink?.event(event), {
       contextId: context.id,
       namespace: randomUUID()
@@ -288,29 +317,34 @@ export class DurableBackend {
           input,
           provider,
           model,
-          (...args) => host.sink?.usage?.(...args),
+          (...args) => this.roots.get(context.id)?.sink?.usage?.(...args),
           this.models,
-          (...args) => host.sink?.retry?.(...args),
+          (...args) => this.roots.get(context.id)?.sink?.retry?.(...args),
           { nativeProviders: [name, ...aliases], transportFailures: this.transportFailures }
         )
       }
       const binding = await bindModel(desktop.snapshot.model, desktop.snapshot.provider)
       this.models = binding.modelRuntime
+      let childModels = this.childModels.get(context.id)
+      if (!childModels) {
+        childModels = new Map()
+        this.childModels.set(context.id, childModels)
+      }
       const behavior = await createPiBehaviorHost({
         contextId: context.id,
         input,
-        root: () => runtimeId(this.roots.get(context.id)?.context.nativeThreadId ?? context.nativeThreadId ?? '0'),
         binding,
         model: desktop.snapshot.model,
         rootModelKey: `${desktop.snapshot.model.providerId}/${formatGatewayModelId(desktop.snapshot.model.providerId, getRawModelId(desktop.snapshot.model))}`,
         approval: desktop.approval,
         bindModel,
-        emit: (event) => host.sink?.event(event),
-        observe: (event) => host.sink?.behavior(event),
+        childModels,
+        emit: (event) => this.roots.get(context.id)?.sink?.event(event),
+        observe: (event) => this.roots.get(context.id)?.sink?.behavior(event),
         usageSessionId: (thread) => this.usageSessionId(thread),
         toolCallIdentity: (call) => this.toolCallIdentity(context.durableStoreId!, call)
       })
-      const host: DurableRoot = {
+      return {
         context,
         input,
         desktop,
@@ -320,19 +354,56 @@ export class DurableBackend {
           model: { provider: binding.model.provider, modelId: binding.model.id }
         }
       }
-      for (const extension of desktop.registry.snapshot().installed()) this.registry.install(extension)
-      if (previous) {
-        const abandoned = this.preparedRoots.get(context.id)
-        if (abandoned) this.retirePrepared(abandoned.root)
-        this.preparedRoots.set(context.id, { root: host, attaching: false })
-      } else {
-        this.roots.set(context.id, host)
-      }
-      if (context.nativeThreadId) this.nativeRoots.set(runtimeId(context.nativeThreadId), context.id)
-      return host
     } catch (error) {
       await desktop.close()
       throw error
+    }
+  }
+
+  reconfigure(
+    input: AgentRuntimeConnectInput,
+    currentRoot: DurableRoot,
+    handle: PiDurableThreadHandle,
+    expected: { rebuildSignature: string; modelFactsSignature: string }
+  ): Promise<{ status: 'rebuild' } | { status: 'reconfigured'; root: DurableRoot }> {
+    return this.hostOperations.queue(async () => {
+      const { context } = currentRoot
+      const isCurrent = () => !this.stopping && !this.shutdownPromise && this.roots.get(context.id) === currentRoot
+      if (!isCurrent()) return { status: 'rebuild' }
+      let nextRoot: DurableRoot | undefined
+      try {
+        nextRoot = await this.buildHost(input, context)
+        const { rebuildSignature, modelFactsSignature } = nextRoot.desktop.snapshot
+        if (
+          !isCurrent() ||
+          rebuildSignature !== expected.rebuildSignature ||
+          (input.modelId === currentRoot.input.modelId && modelFactsSignature !== expected.modelFactsSignature)
+        ) {
+          await this.discardCandidate(nextRoot)
+          return { status: 'rebuild' }
+        }
+        for (const extension of nextRoot.desktop.registry.snapshot().installed()) this.registry.install(extension)
+        await handle.durable.configure(nextRoot.agent)
+      } catch (error) {
+        if (nextRoot) await this.discardCandidate(nextRoot)
+        logger.warn('Failed to configure Durable root', { contextId: context.id, error })
+        return { status: 'rebuild' }
+      }
+      nextRoot.sink = currentRoot.sink
+      currentRoot.sink = undefined
+      this.retired.add(currentRoot)
+      this.roots.set(context.id, nextRoot)
+      return { status: 'reconfigured', root: nextRoot }
+    })
+  }
+
+  private async discardCandidate(root: DurableRoot) {
+    for (const extension of root.desktop.registry.snapshot().installed()) this.registry.uninstall(extension)
+    try {
+      await root.desktop.close()
+    } catch (error) {
+      this.retired.add(root)
+      logger.warn('Failed to close uncommitted Durable desktop', { contextId: root.context.id, error })
     }
   }
 
@@ -624,6 +695,7 @@ export class DurableBackend {
     await this.closeHosts()
   }
   private async closeHosts() {
+    this.childModels.clear()
     const errors: unknown[] = []
     const prepared = [...this.preparedRoots.values()].map(({ root }) => root)
     for (const root of [...this.roots.values(), ...prepared, ...this.retired]) {
