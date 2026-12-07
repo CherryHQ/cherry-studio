@@ -8,6 +8,7 @@ import { app, dialog, nativeImage, nativeTheme, screen, session, shell } from 'e
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { MCP_APP_PARTITION_PREFIX } from '@main/ai/mcp/mcpAppResource'
+import { showRendererCrashDialog } from '@main/core/application/doctorLauncher'
 import { installDevtoolsExtensions } from '@main/core/devtools'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isLinux, isLinuxWayland, isMac, isWin } from '@main/core/platform'
@@ -362,9 +363,11 @@ export class MainWindowService extends BaseService {
       if (currentTime - lastCrashTime > 60 * 1000) {
         // 如果大于1分钟，则重启渲染进程
         mainWindow.webContents.reload()
-      } else {
-        // 如果小于1分钟，则退出应用, 可能是连续crash，需要退出应用
+      } else if (application.isQuitting) {
         application.forceExit(1)
+      } else {
+        // 如果小于1分钟，说明可能连续 crash：给用户一次转交 Doctor 的机会，然后退出
+        void showRendererCrashDialog(details.reason).finally(() => application.forceExit(1))
       }
     })
   }

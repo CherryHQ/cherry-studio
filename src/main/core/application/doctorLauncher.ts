@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { app, dialog } from 'electron'
@@ -33,6 +33,17 @@ function binaryName(): string {
   return process.platform === 'win32' ? 'cherry-studio-doctor.exe' : 'cherry-studio-doctor'
 }
 
+/** A staged-but-not-executable payload (e.g. a broken download) is not available. */
+function isExecutableFile(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false
+    if (process.platform !== 'win32') accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
  * Resolve the self-contained Go Doctor binary: staged under `resources/doctor`
  * in packaged builds, downloaded into `packages/doctor/bin` during development.
@@ -44,7 +55,7 @@ export function resolveDoctorPlan(options: DoctorPlanOptions): DoctorCommandPlan
   const candidates = options.isPackaged
     ? [join(root, binaryName())]
     : [join(root, `${process.platform}-${process.arch}`, binaryName()), join(root, binaryName())]
-  const command = candidates.find((path) => existsSync(path))
+  const command = candidates.find(isExecutableFile)
   if (!command) return null
 
   const locale = options.locale.toLowerCase().startsWith('zh') ? 'zh' : 'en'
@@ -83,22 +94,28 @@ export function isDoctorAvailable(): boolean {
 /**
  * Launch Doctor detached so it survives the crashing app; it opens its repair UI
  * in the default browser and waits for the app process to exit before touching
- * the database.
+ * the database. Resolves true once the child process has spawned.
  */
-export function launchDoctor(reason?: string): boolean {
+export function launchDoctor(reason?: string): Promise<boolean> {
   const plan = resolveCurrentDoctorPlan(reason)
   if (!plan) {
     logger.warn('Doctor binary is not available in this build')
-    return false
+    return Promise.resolve(false)
   }
   try {
     const child = spawn(plan.command, plan.args, { detached: true, stdio: 'ignore', windowsHide: true })
-    child.on('error', (error) => logger.error(`Failed to launch Doctor via ${plan.command}`, error))
+    const spawned = new Promise<boolean>((resolve) => {
+      child.once('spawn', () => resolve(true))
+      child.once('error', (error) => {
+        logger.error(`Failed to launch Doctor via ${plan.command}`, error)
+        resolve(false)
+      })
+    })
     child.unref()
-    return true
+    return spawned
   } catch (error) {
     logger.error('Failed to launch Doctor', error instanceof Error ? error : new Error(String(error)))
-    return false
+    return Promise.resolve(false)
   }
 }
 
@@ -118,7 +135,7 @@ export function startupFailureStrings(language: LanguageVarious = resolveSystemL
  * Startup safety net for failures that escape bootstrap's own handling: show a
  * dialog that can hand the user off to Doctor, then let the caller exit.
  */
-export async function showStartupFailureDialog(): Promise<void> {
+export async function showStartupFailureDialog(reason?: string): Promise<void> {
   try {
     await app.whenReady()
     const text = startupFailureStrings()
@@ -136,9 +153,37 @@ export async function showStartupFailureDialog(): Promise<void> {
 
     if (doctorAvailable && result.response === 1) {
       logger.info('User chose to run Doctor after a fatal startup error')
-      launchDoctor()
+      await launchDoctor(reason)
     }
   } catch (error) {
     logger.error('Failed to show the startup failure dialog', error instanceof Error ? error : new Error(String(error)))
+  }
+}
+
+/**
+ * A renderer that crashes twice within a minute is about to be force-exited.
+ * Offer Doctor instead of quitting silently when it is available.
+ */
+export async function showRendererCrashDialog(reason: string): Promise<void> {
+  if (!isDoctorAvailable()) return
+  try {
+    const text = startupFailureStrings()
+    const language = resolveSystemLanguage(app.getLocale())
+    const result = await dialog.showMessageBox({
+      type: 'error',
+      title: t('dialog.renderer_crash.title', undefined, language),
+      message: t('dialog.renderer_crash.message', undefined, language),
+      detail: t('dialog.renderer_crash.detail', { reason }, language),
+      buttons: [text.exit, text.runDoctor],
+      defaultId: 1,
+      cancelId: 0
+    })
+
+    if (result.response === 1) {
+      logger.info('User chose to run Doctor after repeated renderer crashes')
+      await launchDoctor(`Renderer crash: ${reason}`)
+    }
+  } catch (error) {
+    logger.error('Failed to show the renderer crash dialog', error instanceof Error ? error : new Error(String(error)))
   }
 }

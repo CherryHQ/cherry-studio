@@ -13,6 +13,9 @@ const isLiveDbStrandedMock = vi.fn<() => boolean>()
 const cleanupTerminalRestoreArtifactsMock = vi.fn<() => void>()
 const readRestoreJournalMock = vi.fn<typeof readRestoreJournal>()
 const showErrorBoxMock = vi.fn()
+const showMessageBoxMock = vi.fn<(options: unknown) => Promise<{ response: number }>>()
+const isDoctorAvailableMock = vi.fn<() => boolean>()
+const launchDoctorMock = vi.fn<(reason?: string) => Promise<boolean>>()
 const electronState = { ready: false, sessionData: '' }
 const setPathMock = vi.fn((key: string, value: string) => {
   if (key === 'sessionData') electronState.sessionData = value
@@ -26,7 +29,15 @@ vi.mock('electron', () => ({
     isReady: () => electronState.ready,
     setPath: (...args: [string, string]) => setPathMock(...args)
   },
-  dialog: { showErrorBox: (...args: unknown[]) => showErrorBoxMock(...args) }
+  dialog: {
+    showErrorBox: (...args: unknown[]) => showErrorBoxMock(...args),
+    showMessageBox: (...args: [unknown]) => showMessageBoxMock(...args)
+  }
+}))
+
+vi.mock('@main/core/application/doctorLauncher', () => ({
+  isDoctorAvailable: () => isDoctorAvailableMock(),
+  launchDoctor: (reason?: string) => launchDoctorMock(reason)
 }))
 
 vi.mock('@data/db/restore/restorePromotion', () => ({
@@ -56,6 +67,11 @@ beforeEach(() => {
   isLiveDbStrandedMock.mockReturnValue(false)
   readRestoreJournalMock.mockReturnValue({ kind: 'none' })
   showErrorBoxMock.mockClear()
+  showMessageBoxMock.mockReset()
+  isDoctorAvailableMock.mockReset()
+  isDoctorAvailableMock.mockReturnValue(false)
+  launchDoctorMock.mockReset()
+  launchDoctorMock.mockResolvedValue(true)
   setPathMock.mockClear()
   electronState.ready = false
   profileRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-restore-session-'))
@@ -66,6 +82,7 @@ beforeEach(() => {
     return filename ? path.join(sessionRoot, filename) : sessionRoot
   })
   vi.mocked(application.relaunch).mockClear()
+  vi.mocked(application.forceExit).mockClear()
 })
 
 afterEach(() => {
@@ -142,6 +159,38 @@ describe('runBackupRestoreGate', () => {
 
     await expect(runBackupRestoreGate()).resolves.toBe('skipped')
     expect(showErrorBoxMock).toHaveBeenCalledOnce()
+    expect(showMessageBoxMock).not.toHaveBeenCalled()
+  })
+
+  it('offers Doctor for a failed restore and exits into it when chosen', async () => {
+    setJournalState('failed')
+    isDoctorAvailableMock.mockReturnValue(true)
+    showMessageBoxMock.mockResolvedValue({ response: 1 })
+    cleanupTerminalRestoreArtifactsMock.mockImplementation(() =>
+      readRestoreJournalMock.mockReturnValue({ kind: 'none' })
+    )
+
+    await expect(runBackupRestoreGate()).resolves.toBe('handled')
+
+    expect(showErrorBoxMock).not.toHaveBeenCalled()
+    expect(showMessageBoxMock).toHaveBeenCalledWith(
+      expect.objectContaining({ buttons: ['Continue', 'Run Doctor'], defaultId: 0 })
+    )
+    expect(launchDoctorMock).toHaveBeenCalledWith('Restore failed: failed')
+    expect(application.forceExit).toHaveBeenCalledWith(0)
+    expect(application.relaunch).not.toHaveBeenCalled()
+  })
+
+  it('keeps booting when the user continues past a failed restore', async () => {
+    setJournalState('failed')
+    isDoctorAvailableMock.mockReturnValue(true)
+    showMessageBoxMock.mockResolvedValue({ response: 0 })
+
+    await expect(runBackupRestoreGate()).resolves.toBe('skipped')
+
+    expect(cleanupTerminalRestoreArtifactsMock).toHaveBeenCalled()
+    expect(launchDoctorMock).not.toHaveBeenCalled()
+    expect(application.forceExit).not.toHaveBeenCalled()
   })
 
   it('delegates to the promotion logic and skips the crash net on success', async () => {

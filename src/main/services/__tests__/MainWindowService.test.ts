@@ -25,7 +25,8 @@ const {
   agentBrowserSessionMock,
   agentArtifactSessionMock,
   sessionFromPartitionMock,
-  defaultSessionMock
+  defaultSessionMock,
+  doctorLauncherMock
 } = vi.hoisted(() => {
   const createSessionMock = () => ({
     getUserAgent: vi.fn(() => 'CherryStudio/1.0 Electron/1.0 Browser/1.0'),
@@ -91,6 +92,7 @@ const {
   }
   const prefChangeListeners: Array<() => void> = []
   const trayServiceMock = { state: 'created', isActivated: false }
+  const doctorLauncherMock = { showRendererCrashDialog: vi.fn<(reason: string) => Promise<void>>() }
   const getEdition = vi.fn<() => 'cn' | 'global'>(() => 'global')
   const applicationMock = {
     isQuitting: false,
@@ -133,7 +135,8 @@ const {
     agentBrowserSessionMock,
     agentArtifactSessionMock,
     sessionFromPartitionMock,
-    defaultSessionMock
+    defaultSessionMock,
+    doctorLauncherMock
   }
 })
 
@@ -161,6 +164,10 @@ vi.mock('@logger', () => ({
 
 vi.mock('@application', () => ({
   application: applicationMock
+}))
+
+vi.mock('@main/core/application/doctorLauncher', () => ({
+  showRendererCrashDialog: (reason: string) => doctorLauncherMock.showRendererCrashDialog(reason)
 }))
 
 vi.mock('electron', () => ({
@@ -326,6 +333,8 @@ describe('MainWindowService', () => {
     applicationMock.isQuitting = false
     applicationMock.quit.mockReset()
     applicationMock.forceExit.mockReset()
+    doctorLauncherMock.showRendererCrashDialog.mockReset()
+    doctorLauncherMock.showRendererCrashDialog.mockResolvedValue(undefined)
     windowManagerMock.behavior.setMacShowInDockByType.mockReset()
     windowManagerMock.getWindowId.mockReset()
     windowManagerMock.getWindowIdByWebContents.mockReset()
@@ -1651,7 +1660,7 @@ describe('MainWindowService', () => {
       expect(applicationMock.forceExit).not.toHaveBeenCalled()
     })
 
-    it('forceExits on second crash within 60 seconds', () => {
+    it('offers Doctor and forceExits on second crash within 60 seconds', async () => {
       attachCrashMonitor(svc, win)
       const listener = getCrashListener(win)
       const realNow = Date.now
@@ -1663,6 +1672,26 @@ describe('MainWindowService', () => {
         Date.now = realNow
       }
 
+      await nextImmediate()
+      expect(doctorLauncherMock.showRendererCrashDialog).toHaveBeenCalledWith('crashed')
+      expect(applicationMock.forceExit).toHaveBeenCalledWith(1)
+    })
+
+    it('skips the crash dialog and forceExits on a repeated crash while quitting', async () => {
+      attachCrashMonitor(svc, win)
+      const listener = getCrashListener(win)
+      applicationMock.isQuitting = true
+      const realNow = Date.now
+      try {
+        Date.now = vi.fn().mockReturnValueOnce(1000).mockReturnValueOnce(1500)
+        listener(null, { reason: 'crashed' })
+        listener(null, { reason: 'crashed' })
+      } finally {
+        Date.now = realNow
+      }
+
+      await nextImmediate()
+      expect(doctorLauncherMock.showRendererCrashDialog).not.toHaveBeenCalled()
       expect(applicationMock.forceExit).toHaveBeenCalledWith(1)
     })
 
