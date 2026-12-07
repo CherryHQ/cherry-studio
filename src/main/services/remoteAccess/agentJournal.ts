@@ -103,6 +103,13 @@ export interface Checkpoint {
   content: Map<string, Uint8Array>
 }
 
+function hasUnsettledTopicWork(
+  manager: ReturnType<typeof application.get<'AiStreamManager'>>,
+  topicId: string
+): boolean {
+  return manager.hasUnsettledTopicWork?.(topicId) ?? manager.hasLiveStream(topicId)
+}
+
 function textOf(part: AgentPart | undefined): string | undefined {
   const content: unknown = part && 'content' in part ? part.content : undefined
   return typeof content === 'object' && content !== null && 'text' in content && typeof content.text === 'string'
@@ -300,8 +307,9 @@ export class SessionJournal {
     this.evict()
     if (this.starting) return
     if (!manager.hasLiveStream(this.topicId)) {
+      if (!(this.execution && this.listener) && !this.pendingSettlement) return
       const settled =
-        !manager.hasUnsettledTopicWork(this.topicId) &&
+        !hasUnsettledTopicWork(manager, this.topicId) &&
         !application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
       if (this.execution && this.listener && settled) {
         this.listener.dispose()
@@ -339,7 +347,7 @@ export class SessionJournal {
     if (!execution || execution.executionId !== executionId) return
     this.execution = undefined
     const unsettled =
-      application.get('AiStreamManager').hasUnsettledTopicWork(this.topicId) ||
+      hasUnsettledTopicWork(application.get('AiStreamManager'), this.topicId) ||
       application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
     this.pendingSettlement = unsettled
     const message = error instanceof Error ? error.message : String(error)
@@ -933,7 +941,7 @@ export class SessionJournal {
   publishSession(messagesChanged = false): void {
     const manager = application.get('AiStreamManager')
     const unsettled =
-      manager.hasUnsettledTopicWork(this.topicId) ||
+      hasUnsettledTopicWork(manager, this.topicId) ||
       application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
     if (this.pendingSettlement) {
       if (unsettled) return

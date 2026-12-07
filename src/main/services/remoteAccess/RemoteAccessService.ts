@@ -683,8 +683,7 @@ export class RemoteAccessService extends BaseService {
         .receive(input, undefined)
         .then(async (response) => {
           if (entry.abort.signal.aborted || response === null) return
-          const guarded = guardDomainResponseDuringGrace(remote, input, response)
-          if (guarded !== null) await remote.send(guarded)
+          await remote.sendWithGraceGuard(response, () => guardDomainResponseDuringGrace(remote, input, response))
         })
         .catch(() => {
           this.terminate(stream, entry, 1011, 'Remote request failed')

@@ -428,7 +428,7 @@ export function projectMessagePart(
         kind: 'tool-input',
         toolName,
         toolCallId: part.toolCallId,
-        content: contentOf(`${partId}:in`, revision, input, 'text/plain', inlineLimit),
+        content: contentOf(`${partId}:in`, revision, input),
         state: 'completed'
       },
       text: input
@@ -448,7 +448,7 @@ export function projectMessagePart(
           kind: 'tool-output',
           toolName,
           toolCallId: part.toolCallId,
-          content: contentOf(`${partId}:out`, revision, output, 'text/plain', inlineLimit),
+          content: contentOf(`${partId}:out`, revision, output),
           state: part.state === 'output-available' ? 'completed' : 'failed'
         },
         text: output

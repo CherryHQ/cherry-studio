@@ -1231,28 +1231,32 @@ describe('remote agent reliability regressions', () => {
     expect(listed.items.some((item: { messageId: string }) => item.messageId === finalMessage.id)).toBe(true)
   })
 
-  it('turns successful domain responses and upload ACKs completed during grace into TOKEN_EXPIRED without dropping the socket', async () => {
+  it('turns successful domain responses and upload ACKs queued before expiry or completed during grace into TOKEN_EXPIRED without dropping the socket', async () => {
     const baseNow = Date.now()
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow + remoteLimits.tokenMs - 500)
     try {
       const request = { jsonrpc: '2.0', id: 'req-grace', method: 'agent.sessions.get', params: { sessionId } }
       const resolvedBeforeSend = await connection.rpc.receive(request, undefined)
-      // Clock moves into the 30s refreshGraceMs window before writing the response.
-      nowSpy.mockReturnValue(baseNow + remoteLimits.tokenMs + 2_000)
 
-      const guarded = guardDomainResponseDuringGrace(connection, request, resolvedBeforeSend)
-      expect(guarded).toMatchObject({ id: 'req-grace', error: { data: { reason: 'TOKEN_EXPIRED' } } })
-      await expect(connection.send(guarded)).resolves.toBeUndefined()
-      expect(notifications.pop()).toEqual(guarded)
+      // Hold an earlier write in the queue while token is fresh, then expire into grace before releasing it.
+      let releaseBlocker: (() => void) | undefined
+      writeHook = () =>
+        new Promise<void>((resolve) => {
+          releaseBlocker = resolve
+          writeHook = undefined
+        })
+      const blocker = connection.send({ jsonrpc: '2.0', id: 'inflight-before-grace', result: { ok: true } })
+      const queuedResponseWrite = connection.sendWithGraceGuard(resolvedBeforeSend, () =>
+        guardDomainResponseDuringGrace(connection, request, resolvedBeforeSend)
+      )
 
-      // Upload ACK finishing in grace is also converted to TOKEN_EXPIRED while keeping the socket alive.
-      nowSpy.mockReturnValue(baseNow + remoteLimits.tokenMs - 500)
       const uploadId = randomUUID()
-      const writeSpy = vi.spyOn(hub.uploads, 'write').mockImplementationOnce(async () => {
-        nowSpy.mockReturnValue(baseNow + remoteLimits.tokenMs + 2_000)
-        return { uploadId, writerEpoch: '0', committedOffset: '5' } as never
-      })
-      await connection.receiveUpload({
+      const writeSpy = vi.spyOn(hub.uploads, 'write').mockResolvedValueOnce({
+        uploadId,
+        writerEpoch: '0',
+        committedOffset: '5'
+      } as never)
+      const queuedUpload = connection.receiveUpload({
         kind: 'upload',
         requestId: 'up-grace-1',
         uploadId,
@@ -1260,11 +1264,35 @@ describe('remote agent reliability regressions', () => {
         offset: '0',
         bytes: Buffer.from('hello')
       })
+      await tick()
+
+      // Advance into the 30s refreshGraceMs window while both writes are still sitting in the queue.
+      nowSpy.mockReturnValue(baseNow + remoteLimits.tokenMs + 2_000)
+      releaseBlocker?.()
+      await Promise.all([blocker, queuedResponseWrite, queuedUpload])
       writeSpy.mockRestore()
-      expect(notifications.pop()).toMatchObject({
-        method: 'agent.uploads.ack',
-        params: { ok: false, requestId: 'up-grace-1', error: { reason: 'TOKEN_EXPIRED' } }
-      })
+
+      expect(notifications).toEqual([
+        { jsonrpc: '2.0', id: 'inflight-before-grace', result: { ok: true } },
+        {
+          jsonrpc: '2.0',
+          id: 'req-grace',
+          error: {
+            code: 1000,
+            message: 'Device token expired',
+            data: { reason: 'TOKEN_EXPIRED', message: 'Device token expired' }
+          }
+        },
+        {
+          jsonrpc: '2.0',
+          method: 'agent.uploads.ack',
+          params: {
+            ok: false,
+            requestId: 'up-grace-1',
+            error: { reason: 'TOKEN_EXPIRED', message: 'Device token expired' }
+          }
+        }
+      ])
 
       // Socket stayed open across both grace-window refusals, so connection.refresh succeeds immediately.
       const refreshed = await call('connection.refresh', {})
