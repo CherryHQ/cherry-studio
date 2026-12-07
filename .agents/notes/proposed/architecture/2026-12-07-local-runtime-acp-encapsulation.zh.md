@@ -10,7 +10,7 @@ ACP 协议细节已经从 `src/main/ai/runtime/acp/` 泄漏到共享层、Main �
 
 1. **按协议名硬分支与 Renderer 直连 harness 包**：[AgentChat](../../../../src/renderer/pages/agents/AgentChat.tsx)、[AgentComposer](../../../../src/renderer/components/composer/variants/AgentComposer.tsx)、[LocalAgentModelControl](../../../../src/renderer/components/composer/variants/agent/LocalAgentModelControl.tsx)、[LocalAgentDirectory](../../../../src/renderer/pages/code/components/LocalAgentDirectory.tsx) 与 [AgentSessionRuntimeService](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts) 直接判断 `protocol === 'acp'`（或 `=== 'acp' || === 'cursor'`），而非读取声明式能力位；Renderer 还直接导入多个 `@cherrystudio/agent-runtime-*-acp` 包并硬编码 `presetId === 'antigravity-acp'`。
 2. **权限策略与认证分流外泄**：[localAgent](../../../../src/shared/ai/localAgent.ts) 暴露了 `ACP_HOST_PERMISSION_MODE_ID`、`ACP_NATIVE_PLAN_VALUE`、`ACP_LAUNCH_BYPASS_VALUE` 等 ACP 哨兵常量，导致 [AgentSessionRuntimeService](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts)、[permissionModeTool](../../../../src/renderer/components/composer/tools/definitions/permissionModeTool.tsx) 和 [localAgentLabels](../../../../src/renderer/utils/agent/localAgentLabels.ts) 耦合进 ACP 双控策略；[LocalAgentAuthService](../../../../src/main/services/LocalAgentAuthService.ts)、[localAgentCli](../../../../src/main/services/codeCli/localAgentCli.ts)、[ai IPC schema](../../../../src/shared/ipc/schemas/ai.ts) 与 [LocalAgentLogin](../../../../src/renderer/pages/code/components/LocalAgentLogin.tsx) 同样存在 `protocol === 'acp'`、`acpMethodId` 和 `'acp' | 'cli'` 双轨。
-3. **线协议工具包装透传全链路**：`AcpConnection` 将未知 ACP 工具包装为 `toolName: "ACP: ..."` 与 `input: { localAcpTool }`，迫使 [messageProjection](../../../../src/shared/ai/messageProjection.ts)、[interactionProjection](../../../../src/main/services/remoteAccess/interactionProjection.ts)、[agentQueries](../../../../src/main/services/remoteAccess/agentQueries.ts) 及 8 个以上的 Renderer 工具卡片/布局/产物统计文件手动拆包 `localAcpTool` 并剥离 `'ACP: '` 前缀。
+3. **线协议工具包装透传全链路**：[AcpConnection](../../../../src/main/ai/runtime/acp/AcpConnection.ts) 将未知 ACP 工具包装为 `toolName: "ACP: ..."` 与 `input: { localAcpTool }`，迫使 [messageProjection](../../../../src/shared/ai/messageProjection.ts)、[interactionProjection](../../../../src/main/services/remoteAccess/interactionProjection.ts)、[agentQueries](../../../../src/main/services/remoteAccess/agentQueries.ts) 及 8 个以上的 Renderer 工具卡片/布局/产物统计文件手动拆包 `localAcpTool` 并剥离 `'ACP: '` 前缀。
 4. **持久化消息 part 直接使用协议名**：[uiParts](../../../../src/shared/data/types/uiParts.ts) 在持久化消息联合类型和 Renderer 分发中直接暴露 `data-acp-content` 与 `data-acp-session-message`。
 
 缺少统一边界封装会导致每接入一种本地运行时或新能力都不断复制 `acp` 特判。本文档与 [桌面 Agent 的运行能力](2026-11-26-desktop-agent-runtime-capabilities.md)、[ACP v1.35 完整性](../../implemented/architecture/2026-12-05-acp-v1-completeness.md) 以及 [ACP 远程工具标题兼容](../../implemented/bug-fix/2026-12-04-acp-remote-tool-titles.md) 配套。
@@ -19,34 +19,108 @@ ACP 协议细节已经从 `src/main/ai/runtime/acp/` 泄漏到共享层、Main �
 
 在本 Spec 下将 ACP 彻底封装回 Main 的 ACP 运行时与适配器边界（`src/main/ai/runtime/acp/` 与 `packages/agent-runtime-acp`）及 preset 声明内，同时坚持**零 SQLite 数据迁移**并**保持现有移动端 remote-access 线协议兼容**。全量收口拆分为同一 Spec 栈下的 4 条递进轨道：
 
+### 目标分层架构与依赖约束
+
+```mermaid
+flowchart TB
+  Renderer["Renderer UI (AgentChat / Composer / LocalAgentLogin / Tools & Blocks)"]
+  Shared["Shared Contracts (src/shared/ai/* & src/shared/data/presets/*)"]
+  MainOrch["Main Orchestration & Services (AgentSessionRuntimeService / LocalAgentAuthService / localAgentCli)"]
+  Remote["Remote Access Boundary (src/main/services/remoteAccess/*)"]
+  Driver["LocalRuntimeDriver & LocalRuntimeAdapter (src/main/ai/runtime/)"]
+  AcpDriver["ACP Driver & AcpConnection (src/main/ai/runtime/acp/)"]
+
+  Renderer --> Shared
+  Renderer -. "IPC: ai.local_agents.*" .-> MainOrch
+  MainOrch --> Driver
+  MainOrch --> Shared
+  Remote --> Shared
+  Driver --> AcpDriver
+  AcpDriver --> Shared
+```
+
+| 目录模块 | 职责归属 | 禁止的依赖与符号 |
+| --- | --- | --- |
+| `src/shared/ai/` | 持有协议无关的 `LocalRuntimeCapabilities`、`ExternalToolPresentation`、持久化 part 归一化及只读历史别名 | 不得放 `AcpConnection` 或运行时专有的权限合成策略 |
+| `src/shared/data/presets/` | 作为浏览器安全门面统一导入 CLI 声明，并提供能力位、斜杠命令与模型提示元数据 | 不得包含 Node 进程启动或 Main 专有策略 |
+| `src/main/ai/runtime/` | 定义 `LocalRuntimeDriver`、`LocalRuntimeAdapter` 与 `AgentRuntimeConnection` 协议无关契约 | 不得在 `acp/` 之外出现 ACP 哨兵 ID 判断或 `localAcpTool` 构造 |
+| `src/main/ai/runtime/acp/` | 唯一允许导入 `@cherrystudio/agent-runtime-acp*` 的模块，独占 `acpPermissionPolicy`、ACP 登录/登出及工具入口归一化 | 不得改动 SQLite 结构或绕过 `LocalConnection` |
+| `src/main/ai/agentSession/` | 仅通过 `LocalRuntimeDriver` 与 `AgentRuntimeConnection` 编排会话生命周期和权限切换 | 不得导入 `src/main/ai/runtime/acp/*`、判断 `protocol === 'acp'` 或引用 `ACP_*` 常量 |
+| `src/main/services/` | 通过 `LocalRuntimeDriver` 分派认证与终端启动（`LocalAgentAuthService`、`localAgentCli`） | 不得直接导入 `acpDriver` / `acpPresets` 或硬编码 `protocol !== 'acp'` |
+| `src/main/services/remoteAccess/` | 将新 `ExternalToolPresentation` 与旧 `localAcpTool` 双格式投影为移动端兼容线协议 | 不得破坏现有配对移动端客户端依赖的兼容字段 |
+| `src/renderer/` | 仅消费 `LocalRuntimeCapabilities`、`readExternalTool`、`readExternalContentPart`、`readAgentSessionMessagePart` | 不得导入 `@cherrystudio/agent-runtime-*-acp*`、判断 `protocol === 'acp'` 或读取 `ACP_*` 常量 |
+
 ### 轨道 1：声明式 `LocalRuntimeCapabilities` 与 Renderer 去 harness 耦合
 
-- 在 [localAgent](../../../../src/shared/ai/localAgent.ts) 中基于 preset 与运行时默认值导出协议无关的 `LocalRuntimeCapabilities`（`getLocalRuntimeCapabilities(presetId)`），显式表达 `requiresActiveSessionLease`、`supportsSessionRestoreCheck`、`supportsAudioInput`、`defersModelCatalogToSession`、`supportsProtocolAuth`、`supportsLogout`。
-- 用能力位读取替换 `AgentChat`、`AgentComposer`、`LocalAgentModelControl`、`LocalAgentDirectory`、`AgentSessionRuntimeService` 及共享模型 helper 中的 `protocol === 'acp'` 判断。
-- 将 slash-command 特性、仅会话模型提示和 CLI 模型地址解析等 harness 元数据收口进 preset/shared 描述表，消除 Renderer 展示层对 `@cherrystudio/agent-runtime-*-acp` 包的直接导入及 `presetId === 'antigravity-acp'` 特判。
+在 [localAgent](../../../../src/shared/ai/localAgent.ts) 中定义协议无关的 `LocalRuntimeCapabilities` 契约并由 `getLocalRuntimeCapabilities(presetId)` 派生，同时将 [localAgents](../../../../src/shared/data/presets/localAgents.ts) 与 [localAgentModel](../../../../src/shared/ai/localAgentModel.ts) 收口为浏览器安全的 `@cherrystudio/agent-runtime-*-acp/cli` 唯一共享门面：
+
+```ts
+export interface LocalRuntimeCapabilities {
+  requiresActiveSessionLease: boolean
+  supportsSessionRestoreCheck: boolean
+  supportsAudioInput: boolean
+  defersModelCatalogToSession: boolean
+  supportsProtocolAuth: boolean
+  supportsLogout: boolean
+  modelPicker?: {
+    hideWhenCurrentOnly?: boolean
+    ignoreLiveModelsInCatalogPicker?: boolean
+    formatGatewayAlias?: (providerId: string, modelId: string) => string
+  }
+}
+```
+
+| 当前泄漏位置 | 现有耦合方式 | 目标能力位 / 门面替代方案 |
+| --- | --- | --- |
+| [AgentChat](../../../../src/renderer/pages/agents/AgentChat.tsx) | 判断 `protocol === 'acp'`（`usesAcpLease`、`checkLocalRestore`） | `capabilities.requiresActiveSessionLease`、`capabilities.supportsSessionRestoreCheck` |
+| [AgentComposer](../../../../src/renderer/components/composer/variants/AgentComposer.tsx) | 判断 `localProtocol === 'acp' \|\| localProtocol === 'cursor'` | `capabilities.supportsAudioInput` |
+| [LocalAgentModelControl](../../../../src/renderer/components/composer/variants/agent/LocalAgentModelControl.tsx) | 直接导入 `qwenPreset` 并判断 `isAcp` | `capabilities.defersModelCatalogToSession` 与 `capabilities.modelPicker` |
+| [useLocalAgentModelSelection](../../../../src/renderer/hooks/agent/useLocalAgentModelSelection.ts) | 直接导入 `@cherrystudio/agent-runtime-deepseek-harness-acp/cli` 的 `dshModelAddress` | 委托给 [localAgentModel](../../../../src/shared/ai/localAgentModel.ts) 的共享门面 helper |
+| [modelSupport](../../../../src/renderer/services/codeCliConfig/modelSupport.ts) | 直接导入 `antigravityCli`、`codeBuddyCli`、`gooseCli`、`poolsideCli` | 改为从 [codeCliTools](../../../../src/shared/data/presets/codeCliTools.ts) 读取声明的 `modelEndpoints` |
+| [slashCommandsTool](../../../../src/renderer/components/composer/tools/definitions/slashCommandsTool.tsx) | 硬编码判断 `presetId === 'antigravity-acp'` | 改为读取 [localAgents](../../../../src/shared/data/presets/localAgents.ts) 声明的命令展示元数据 |
+| [LocalAgentDirectory](../../../../src/renderer/pages/code/components/LocalAgentDirectory.tsx) | 按 `protocol === 'acp'` 控制登录按钮与能力展示 | `capabilities.supportsProtocolAuth` 与 `capabilities.supportsLogout` |
 
 ### 轨道 2：运行时自持权限策略与统一认证契约
 
-- **权限策略**：从 `AgentSessionRuntimeService`、`permissionModeTool` 与 `localAgentLabels` 中移除 `ACP_HOST_PERMISSION_MODE_ID` 和 `ACP_LAUNCH_BYPASS_VALUE` 分支。
-  - 在 `LocalAgentSelection` 上使用协议无关字段（如 `hostManaged?: true` 与选项级 `requiresReconnect?: true`）替代字符串哨兵常量。
-  - 将空闲态权限合成与运行中权限切换下沉到 `LocalRuntimeAdapter`（`getIdleSessionView`）和 `AgentRuntimeConnection`（`applyPermissionMode`），ACP 原生 Plan 与宿主权限双控协调完全私有化在 [AcpConnection](../../../../src/main/ai/runtime/acp/AcpConnection.ts) 内部。
-- **认证流程**：将登录与登出统一到 `LocalRuntimeAdapter`：
-  - 将 `src/shared/ipc/schemas/ai.ts` 与 `openLocalAgentTerminal` 中的 `login: { acpMethodId }` 替换为协议无关的 `login: { terminalMethodId }`。
-  - `LocalAgentAuthService` 与 `localAgentCli` 通过 `localRuntimeAdapters` 派发 `logout` 与 `resolveTerminalAuth`，消除 `getLocalAgentProtocol(...) !== 'acp'` 守卫。
-  - `LocalAgentLogin` 基于认证方法本身的能力渲染流程，移除平行的 `'acp' | 'cli'` 分支。
+扩展 [LocalRuntimeDriver](../../../../src/main/ai/runtime/LocalRuntimeDriver.ts)（`LocalRuntimeAdapter`）与 [runtime types](../../../../src/main/ai/runtime/types.ts)（`AgentRuntimeConnection`），使 Main 编排层与服务层不再承载任何协议专有权限或认证分支：
 
-### 轨道 3：协议无关的 `ExternalToolPresentation`（零 SQL 迁移与移动端线协议兼容）
+- **权限策略下沉**：将 `ACP_HOST_PERMISSION_MODE_ID`、`ACP_NATIVE_PLAN_VALUE`、`ACP_LAUNCH_PERMISSION_ID`、`ACP_LAUNCH_BYPASS_VALUE`、`getAcpHostPermissionModeSelection`、`getAcpLaunchBypassArgs`、`getAcpLaunchPermission` 与 `getAcpNativePlanModes` 从 [localAgent](../../../../src/shared/ai/localAgent.ts) 移入 ACP 私有模块 [acpPermissionPolicy](../../../../src/main/ai/runtime/acp/acpPermissionPolicy.ts)。
+- **协议无关选项元数据**：在 `LocalAgentSelection` 上增加 `hostManaged?: true`，在选项上增加 `usesCanonicalLabel?: true` / `requiresReconnect?: true`，使 [permissionModeTool](../../../../src/renderer/components/composer/tools/definitions/permissionModeTool.tsx) 与 [localAgentLabels](../../../../src/renderer/utils/agent/localAgentLabels.ts) 不再匹配 ACP 字符串哨兵。
+- **权限适配器接口**：为 `LocalRuntimeAdapter` 增加 `buildIdleSessionView?(config, context)`，为 `AgentRuntimeConnection` 增加 `applyPermissionMode?(mode)`；[AgentSessionRuntimeService](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts) 将空闲权限视图合成和运行中模式切换（含 ACP 原生 Plan 与宿主权限双控协调）全部委托给 driver / connection。
+- **统一认证 IPC 与 UI 分发**：将 [ai IPC schema](../../../../src/shared/ipc/schemas/ai.ts) 与 [localAgentCli](../../../../src/main/services/codeCli/localAgentCli.ts) 中的 `login: { acpMethodId }` 改为 `login: { terminalMethodId }`；在 `LocalRuntimeAdapter` 上补充 `logout` 与 `resolveTerminalAuth`；移除 [LocalAgentAuthService](../../../../src/main/services/LocalAgentAuthService.ts) 与 `localAgentCli` 中的 `getLocalAgentProtocol(...) !== 'acp'` 及 `acpDriver` 直连；在 [LocalAgentLogin](../../../../src/renderer/pages/code/components/LocalAgentLogin.tsx) 中将 `onAcpTerminalLogin` / `activeFlowKind: 'acp' | 'cli'` 统一为 `onTerminalMethodLogin` 与基于方法类型的分发（`'agent' | 'terminal' | 'cli'`）。
 
-- 在 [localAgent](../../../../src/shared/ai/localAgent.ts) 中定义协议无关的 `ExternalToolPresentationSchema`（`input.externalTool`），统一承载 `title`、`name`、`kind`、`status`、`diffPaths`、`locations`、`terminals`、`terminalDetails`、`rawInput`、`resultField`、`turnEnded`。
-- `AcpConnection` 对新工具调用不再拼接 `'ACP: '` 前缀，通用外部工具输出干净 `toolName` 与 `input: { externalTool }`；已知语义工具（如 `AskUserQuestion`）继续在入口处归一化为规范工具 part。
-- 在共享读取边界提供单一兼容适配函数（`readExternalTool(toolName, input)`），同时透明解析新结构 `input.externalTool` 与历史 SQLite 中已落盘的 `input.localAcpTool` / `'ACP: ...'` 记录，实现零迁移无缝兼容。
-- 统一改造 [messageProjection](../../../../src/shared/ai/messageProjection.ts) 终端增量 patch、Renderer 工具路由/卡片/权限预览/产物提取（`chooseTool`、`toolResponse`、`ToolBlockGroup`、`AgentToolCallCard`、`AcpTool`、`PermissionRequestComposer`、`ReportArtifacts`）以及右侧栏投影（按需重命名通用组件）。
-- [interactionProjection](../../../../src/main/services/remoteAccess/interactionProjection.ts)、[agentQueries](../../../../src/main/services/remoteAccess/agentQueries.ts) 与 `agentJournal.ts` 同时将 `externalTool` 和旧 `localAcpTool` 投影为 [ACP 远程工具标题兼容](../../implemented/bug-fix/2026-12-04-acp-remote-tool-titles.md) 定义的移动端兼容线协议格式。
+### 轨道 3：协议无关的 `ExternalToolPresentation` 与兼容边界
+
+新建共享契约模块 `src/shared/ai/externalTool.ts`（将工具展示与解析逻辑从 [localAgent](../../../../src/shared/ai/localAgent.ts) 剥离出来），让所有上下游消费者只面向协议无关模型：
+
+- **`ExternalToolPresentationSchema`（`input.externalTool`）**：承载协议无关的工具展示与执行字段（`turnEnded`、`title`、`name`、`kind`、`status`、`locations`、`content`、`rawInput`、`rawOutput`、`resultField`、`diffPaths`、`terminals`、`terminalDetails`）。
+- **ACP 入口归一化**：[AcpConnection](../../../../src/main/ai/runtime/acp/AcpConnection.ts) 继续在入口处将 `AskUserQuestion` 等已知语义工具直接转为规范工具 part；通用 ACP 工具及宿主托管工具（`Write`、`Terminal`、`Open URL`）则输出不带 `'ACP: '` 前缀的干净 `toolName` 与 `input: { externalTool }`。
+- **单一读取兼容适配边界**：提供 `readExternalTool(toolName, input)` 同时透明解析新结构 `input.externalTool`、历史 SQLite 持久化的 `input.localAcpTool` 以及旧宿主工具 `'ACP: Terminal'` / `'ACP: Write'` 形状，实现零迁移无缝读取；[messageProjection](../../../../src/shared/ai/messageProjection.ts) 调用 `patchExternalToolTerminalDelta(part, delta)` 按原载荷键位（`externalTool` 或 `localAcpTool`）增量更新终端输出。
+- **Renderer 与远程访问改造**：将通用组件 `AcpTool.tsx` 泛化命名为 `ExternalTool.tsx`（`getExternalToolDisclosure`），让 `chooseTool.tsx`、`toolResponse.ts`、`ToolBlockGroup.tsx`、`AgentToolCallCard.tsx`、`PermissionRequestComposer.tsx`、`ReportArtifacts.tsx` 与 `agentRightPaneProjection.ts` 统一只读 `readExternalTool`；同时更新 [interactionProjection](../../../../src/main/services/remoteAccess/interactionProjection.ts)、[agentQueries](../../../../src/main/services/remoteAccess/agentQueries.ts) 与 `agentJournal.ts`，通过 `readExternalTool` 读取并继续按 [ACP 远程工具标题兼容](../../implemented/bug-fix/2026-12-04-acp-remote-tool-titles.md) 输出移动端兼容线协议。
 
 ### 轨道 4：协议无关的持久化富内容与子会话消息 Part
 
-- 在 [uiParts](../../../../src/shared/data/types/uiParts.ts) 的 `CherryDataPartTypes` 中新增协议无关的 `data-external-content` 与 `data-agent-session-message`，并切换 `AcpConnection` 的新消息写入。
-- 保留 `data-acp-content` 与 `data-acp-session-message` 仅作为只读历史兼容别名，在共享展示/布局归一化边界（`messagePartPresentation`、`messagePartLayouts`、`toolParentMetadata`、`MessagePartsRenderer`、`agentRightPaneProjection`）统一兼容，确保旧库历史会话无需 SQLite 迁移即可原样渲染。
+在 [uiParts](../../../../src/shared/data/types/uiParts.ts) 旁新增 `src/shared/ai/externalPart.ts`，让持久化的非文本富内容与子会话跨会话消息不再编码 `"acp"` 协议名：
+
+- **规范持久化 part 类型**：在 [uiParts](../../../../src/shared/data/types/uiParts.ts) 的 `CherryDataPartTypes` 新增 `'external-content'` 与 `'agent-session-message'`，并将 [AcpConnection](../../../../src/main/ai/runtime/acp/AcpConnection.ts) 的新消息写入切换至这两个类型。
+- **只读历史兼容别名**：保留 `'acp-content'` 与 `'acp-session-message'` 仅作为只读历史别名，在布局/元数据/右侧栏统一读取边界通过 `readExternalContentPart(part)` 与 `readAgentSessionMessagePart(part)` 归一化；将 `AcpContentBlock.tsx` 与 `AcpSessionMessageBlock.tsx` 泛化为 `ExternalContentBlock.tsx` 与 `AgentSessionMessageBlock.tsx`。
+
+| 流程 / 产物类型 | 历史已落盘格式 | 新写入持久化格式 | 共享归一化适配层 | 移动端 Remote Access 线协议 |
+| --- | --- | --- | --- | --- |
+| 通用外部工具 | `ACP: <name>` + `input.localAcpTool` | `<name>` + `input.externalTool` | `readExternalTool` 与 `patchExternalToolTerminalDelta` | 保持 `ACP: <caption>` 与 `localAcpTool` 兼容视图 |
+| 交互式提问工具 | `AskUserQuestion` 或旧 `ACP:` | 入口直接生成 `AskUserQuestion` | `getCanonicalToolName` | `question` 交互表单 schema |
+| 非文本富内容 part | `data-acp-content` | `data-external-content` | `readExternalContentPart` | 兼容 part 投影 |
+| 子会话消息 part | `data-acp-session-message` | `data-agent-session-message` | `readAgentSessionMessagePart` | 兼容 part 投影 |
+
+### 栈式实施规划与边界守卫
+
+| 层级 | 分支与 PR | 涵盖范围与 AC | 验证门禁 |
+| --- | --- | --- | --- |
+| 第 0 层（Spec） | `acp-encapsulation/spec`（本 Spec PR） | 架构设计、模块归属与接口契约（`AC1–AC8`，`proposed`） | `pnpm docs:check`、`pnpm docs:check-notes`、`pnpm docs:check-pairing` |
+| 第 1 层 | `acp-encapsulation/capabilities` | 轨道 1（`AC1`）：`LocalRuntimeCapabilities` + Renderer 去 harness | 定向单测/渲染测试、`typecheck`、`oxlint`、静态导入边界守卫 |
+| 第 2 层 | `acp-encapsulation/permission-auth` | 轨道 2（`AC2`、`AC3`）：运行时自持权限策略与统一认证契约 | Main/Renderer 权限与认证单测、`typecheck`、`oxlint` |
+| 第 3 层 | `acp-encapsulation/tool-presentation` | 轨道 3（`AC4–AC6`）：`ExternalToolPresentation` + 远程访问双格式兼容 | 投影/远程访问/渲染工具单测 + 历史记录回放用例 |
+| 第 4 层（终层） | `acp-encapsulation/message-parts` | 轨道 4（`AC7`、`AC8`）+ 生命周期流转 `proposed → implemented` | 完整单测/渲染/Electron 实机回归（`AC8`）、`pnpm agent-notes:check-transition` |
 
 ## Alternatives considered
 
