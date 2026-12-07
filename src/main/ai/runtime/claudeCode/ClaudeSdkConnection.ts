@@ -131,6 +131,7 @@ export abstract class ClaudeSdkConnection<
     | { state: 'attached' | 'closing'; resource: ClaudeChildResource }
   >()
   private runActive = false
+  private pendingSubmissions = 0
   private hasPendingBackgroundResults = false
   private pendingAdmissionContextId?: string
   private slashCommand?: {
@@ -263,18 +264,29 @@ export abstract class ClaudeSdkConnection<
     })
     const operation = this.handle?.claude.input?.followUp
     if (!operation) throw new Error('Claude follow-up is unavailable')
-    this.runActive = true
-    const result = await operation.submit({ inputId: draft.inputId, content: sdkMessage.message.content })
+    this.pendingSubmissions++
+    let result: Awaited<ReturnType<typeof operation.submit>>
+    try {
+      result = await operation.submit({ inputId: draft.inputId, content: sdkMessage.message.content })
+    } finally {
+      this.pendingSubmissions--
+    }
     const admitted = applyNativeSubmissionResult(this.input.sessionId, contextId, result)
     if (result.status === 'acknowledged') {
+      this.runActive = true
       if (admitted) {
         this.context = admitted
         if (this.pendingAdmissionContextId === contextId) this.pendingAdmissionContextId = undefined
       } else if (this.context?.id === contextId && this.context.status === 'pending') {
         this.pendingAdmissionContextId = contextId
       }
+      return
     }
-    if (result.status !== 'acknowledged') throw new Error(result.error?.message ?? result.status)
+    throw new Error(result.error?.message ?? result.status)
+  }
+
+  private get isRunActive(): boolean {
+    return this.runActive || this.pendingSubmissions > 0
   }
 
   async executeCommand({ command, args, requestId, branchHead }: RuntimeSlashCommand) {
@@ -283,7 +295,7 @@ export abstract class ClaudeSdkConnection<
 
   async runSlashCommand(name: string, args: string, requestId: string, branchHead: string) {
     const executeCommand = this.handle?.claude.executeCommand
-    if (!executeCommand || this.closing || this.runActive || this.slashCommand)
+    if (!executeCommand || this.closing || this.isRunActive || this.slashCommand)
       throw new Error('Claude session is unavailable or busy')
     this.promptSuggestion.clear()
     this.currentSources.clear()
@@ -696,7 +708,7 @@ export abstract class ClaudeSdkConnection<
       if (contextId === this.context?.id)
         this.hasPendingBackgroundResults = control.result.status !== 'confirmed' || control.result.value.length > 0
     } else if (control.type === 'input-boundary') {
-      this.eventQueue.push({ type: this.runActive ? 'steer-boundary' : 'run-started', inputIds: control.inputIds })
+      this.eventQueue.push({ type: this.isRunActive ? 'steer-boundary' : 'run-started', inputIds: control.inputIds })
       this.runActive = true
       this.currentSources.clear()
     } else if (control.type === 'autonomous-turn-state' && control.state === 'started') {
