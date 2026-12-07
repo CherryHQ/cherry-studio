@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { classifyErrorCategory, isProxyErrorMessage } from '../errorCategory'
+import {
+  classifyErrorCategory,
+  isProxyErrorMessage,
+  isQuotaErrorMessage,
+  parseInsufficientCreditMaxTokens
+} from '../errorCategory'
 
 describe('classifyErrorCategory unusable API responses', () => {
   const text =
@@ -52,7 +57,9 @@ describe('classifyErrorCategory HTTP 400', () => {
     "This model's maximum context length is 1048576 tokens",
     "This model's maximum context length is 1,048,576 tokens",
     'The context window was exceeded',
-    "The input is longer than the model's context length"
+    'input token count exceeds the maximum',
+    "The input is longer than the model's context length",
+    'Input length 17063468 exceeds the maximum length 1048566'
   ])('recognizes explicit context overflow: %s', (text) => {
     expect(classifyErrorCategory({ status: 400, text })).toBe('context_length')
   })
@@ -67,6 +74,32 @@ describe('classifyErrorCategory HTTP 400', () => {
     'request failed to parse'
   ])('classifies a request-body rejection as a request failure: %s', (text) => {
     expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
+  })
+
+  // #24238: the provider's validation error type identifies a rejected request when no
+  // structured status came with it.
+  it('classifies a status-less invalid_request_error as a request failure', () => {
+    const text =
+      '400 {"message":"Unexpected role \\"tool\\". Allowed roles are \\"user\\", \\"assistant\\" or \\"system\\"","type":"invalid_request_error","code":"bad_request"}'
+
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+
+  it.each([
+    ['prompt is too long', 'context_length'],
+    ['Overloaded', 'server'],
+    ['rate_limit exceeded', 'rate_limit'],
+    ['Request timed out', 'network'],
+    ['invalid_api_key', 'auth'],
+    ['model_not_found', 'model']
+  ] as const)('keeps the specific diagnosis for a status-less invalid_request_error: %s', (message, category) => {
+    expect(classifyErrorCategory({ text: `{"type":"invalid_request_error","message":"${message}"}` })).toBe(category)
+  })
+
+  it('leaves a structured non-400 status with an invalid_request_error body unclassified', () => {
+    expect(classifyErrorCategory({ status: 409, text: '{"type":"invalid_request_error","message":"Conflict"}' })).toBe(
+      'unknown'
+    )
   })
 })
 
@@ -119,6 +152,38 @@ describe('classifyErrorCategory model deprecation', () => {
         text: 'This model has been deprecated, please upgrade'
       })
     ).toBe('content')
+  })
+})
+
+describe('classifyErrorCategory oMLX prefill memory rejection', () => {
+  const rejection =
+    'API Error: 400 oMLX prefill memory guard rejected this prompt: Prefill would require ~31.59 GB peak ' +
+    '(current 26.34 GB + KV+SDPA 5.25 GB) but the prefill limit is 30.56 GB ' +
+    '(dynamic ceiling 33.22 GB - safety margin 2.66 GB)'
+
+  it.each([400, undefined])('recognizes the prefill rejection with status %s', (status) => {
+    expect(classifyErrorCategory({ text: rejection, status })).toBe('prefill_memory')
+  })
+
+  it.each([
+    'The model declined the request\ninvalid_request_error\nprefill_memory_exceeded',
+    '400: {"error":{"message":"The model declined the request","omlx_code":"prefill_memory_exceeded"}}'
+  ])('recognizes the provider code in normalized or serialized errors: %s', (text) => {
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('prefill_memory')
+  })
+
+  it('preserves structured server failure status', () => {
+    expect(classifyErrorCategory({ text: rejection, status: 503 })).toBe('server')
+  })
+
+  it('keeps a validation error that mentions the code in prose', () => {
+    expect(classifyErrorCategory({ text: 'Unknown field prefill_memory_exceeded in the request', status: 400 })).toBe(
+      'bad_request'
+    )
+  })
+
+  it('preserves a structured content-filter signal', () => {
+    expect(classifyErrorCategory({ text: rejection, status: 400, finishReason: 'content-filter' })).toBe('content')
   })
 })
 
@@ -446,6 +511,18 @@ describe('classifyErrorCategory embedded runtime connection codes (#22210)', () 
   })
 
   it.each([
+    ['DeepSeek Harness startup timed out', 'dsh'],
+    ['DeepSeek Harness Web UI is unavailable', 'dsh'],
+    ['DeepSeek Harness exited before it was ready (code 1, signal null)', 'dsh']
+  ] as const)('classifies the DSH runtime failure %s as runtime-local instead of network', (text, category) => {
+    expect(classifyErrorCategory({ text })).toBe(category)
+  })
+
+  it('keeps a timeout without DSH markers classified as network', () => {
+    expect(classifyErrorCategory({ text: 'Request timed out after 10000ms' })).toBe('network')
+  })
+
+  it.each([
     [500, 'server'],
     [503, 'server'],
     [401, 'auth']
@@ -488,4 +565,90 @@ describe('classifyErrorCategory invalid inline image', () => {
   it('keeps rate_limit for a real HTTP 429', () => {
     expect(classifyErrorCategory({ text, status: 429 })).toBe('rate_limit')
   })
+})
+
+describe('credit-balance rejection classification', () => {
+  it.each([
+    'Request rejected (429) · Your credit balance is running low for account <organization id>, please recharge immediately to avoid service disruption',
+    '余额不足，请充值'
+  ])('prioritizes balance guidance over HTTP 429: %s', (text) => {
+    expect(classifyErrorCategory({ text, status: 429 })).toBe('quota')
+    expect(isQuotaErrorMessage(text)).toBe(true)
+  })
+
+  it('keeps an ordinary rate limit mentioning an account balance as rate limiting', () => {
+    const text = 'Too many requests to the credit balance endpoint; retry later'
+    expect(classifyErrorCategory({ text, status: 429 })).toBe('rate_limit')
+    expect(isQuotaErrorMessage(text)).toBe(false)
+  })
+
+  it('classifies an OpenRouter max_tokens reservation as quota and parses the budgets (#25536)', () => {
+    const text =
+      'This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 64571.'
+    expect(classifyErrorCategory({ text, status: 402 })).toBe('quota')
+    expect(classifyErrorCategory({ text })).toBe('quota')
+    expect(isQuotaErrorMessage(text)).toBe(true)
+    expect(parseInsufficientCreditMaxTokens(text)).toEqual({ requested: 65536, affordable: 64571 })
+    expect(parseInsufficientCreditMaxTokens('Payment Required')).toBeUndefined()
+  })
+})
+
+describe('request payload size rejection', () => {
+  it.each([undefined, 400, 413])('recognizes the reported wording with status %s', (status) => {
+    expect(classifyErrorCategory({ text: 'Request payload is too large', status })).toBe('payload')
+  })
+
+  it.each([
+    'Response is too large',
+    'Response payload is too large',
+    'Response payload too large',
+    'Response body payload is too large',
+    'Response body payload too large',
+    'Response  payload is too large'
+  ])('does not treat a large response as an oversized request: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text, status: 413 })).toBe('payload')
+  })
+})
+
+describe('request body buffer limit', () => {
+  it.each([undefined, 400, 413])('recognizes the proxy rejection with status %s', (status) => {
+    expect(
+      classifyErrorCategory({ text: '413 Failed to buffer the request body: length limit exceeded', status })
+    ).toBe('payload')
+  })
+
+  it.each([
+    'Failed to buffer the response body: length limit exceeded',
+    'Failed to buffer the request body: connection closed'
+  ])('does not infer a request size rejection from %s', (text) => {
+    expect(classifyErrorCategory({ text })).not.toBe('payload')
+  })
+})
+
+describe('local provider resolution failures (#25414)', () => {
+  it.each([
+    "Provider with id 'custom-provider-1' not found",
+    "Provider with id 'my-network-provider' not found",
+    "Provider with id 'stream-proxy-1' not found",
+    "Provider with id 'billing-group' not found",
+    "Provider with id 'team's-relay' not found",
+    "Provider with id 'team\nrelay' not found"
+  ])('classifies %s as model when no HTTP status is present', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('model')
+  })
+
+  it.each([
+    [401, 'auth'],
+    [402, 'quota'],
+    [403, 'permission'],
+    [429, 'rate_limit'],
+    [503, 'server']
+  ] as const)(
+    'preserves HTTP %i diagnosis when an upstream gateway reports missing-provider text',
+    (status, expected) => {
+      expect(classifyErrorCategory({ text: "Provider with id 'custom-1' not found", status })).toBe(expected)
+    }
+  )
 })

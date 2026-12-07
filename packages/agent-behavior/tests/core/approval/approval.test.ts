@@ -37,6 +37,22 @@ const decide = (
 ) => decideApproval(gateCall(tool), host(facts), mode, attendance, undefined).kind
 
 describe('approval decisions (D34)', () => {
+  // Catch mode and auto-approval shortcuts bypassing a mandatory host policy denial.
+  it.each(['default', 'acceptEdits', 'auto', 'plan', 'bypassPermissions'] as const)(
+    'keeps mandatory policy denial in %s',
+    (mode) => {
+      expect(
+        decideApproval(
+          gateCall('bash'),
+          host({ mandatoryBlock: 'protected role', autoApproved: true }),
+          mode,
+          'stream',
+          undefined
+        )
+      ).toEqual({ kind: 'block', reason: 'protected role' })
+    }
+  )
+
   // Catches full access lifting a block that holds in every mode (P1–P3), or a non-bypassable tool's approval.
   it('blocks disabled tools and SQLite writes in every mode', () => {
     expect(decide('x', { disabled: true }, 'bypassPermissions')).toBe('block')
@@ -191,6 +207,33 @@ describe('approval decisions (D34)', () => {
       args: { c: 1 }
     })
   })
+
+  const unattendedReason = 'Turn on Auto Approve for this MCP tool or retry interactively.'
+  it.each([
+    { mode: 'auto', attendance: 'unavailable', reason: unattendedReason },
+    { mode: 'default', attendance: 'unavailable', reason: unattendedReason },
+    { mode: 'acceptEdits', attendance: 'unavailable', reason: unattendedReason },
+    {
+      mode: 'auto',
+      attendance: 'unavailable',
+      useDefault: true,
+      reason: 'This tool always requires user approval and cannot run unattended. Retry interactively.'
+    },
+    { mode: 'bypassPermissions', attendance: 'stream', reason: undefined },
+    { mode: 'bypassPermissions', attendance: 'unavailable', reason: undefined },
+    { mode: 'plan', attendance: 'unavailable', reason: PLAN_BLOCK },
+    { mode: 'bypassPermissions', attendance: 'unavailable', plan: { active: true, at: 1 }, reason: PLAN_BLOCK }
+  ] as const)(
+    'decides an approval-bound MCP call in $mode with $attendance attendance (reason: $reason)',
+    (scenario) => {
+      const { mode, attendance, reason } = scenario
+      const facts = host({ approvalRequired: true, ...('useDefault' in scenario ? {} : { unattendedReason }) })
+      const plan = 'plan' in scenario ? scenario.plan : undefined
+      expect(decideApproval(gateCall('mcp__docs__write'), facts, mode, attendance, plan)).toEqual(
+        reason ? { kind: 'block', reason } : { kind: 'allow' }
+      )
+    }
+  )
 
   // Catches plan mode letting an edit through or asking for approval instead of steering to exit_plan_mode (D37).
   it('blocks edits and approval-bound calls in plan mode', () => {

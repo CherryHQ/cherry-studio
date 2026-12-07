@@ -2,7 +2,16 @@ import { Check, ChevronDown, ChevronUp, CircleHelp } from 'lucide-react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Switch, Tooltip } from '@cherrystudio/ui'
+import {
+  Button,
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+  Switch,
+  Tooltip
+} from '@cherrystudio/ui'
 import CopyIcon from '@renderer/components/icons/CopyIcon'
 import { useModelMutations } from '@renderer/hooks/useModel'
 import { useProvider } from '@renderer/hooks/useProvider'
@@ -27,6 +36,7 @@ import {
 import { ModelBasicFields } from './ModelBasicFields'
 import { ModelClassificationControls } from './ModelClassificationControls'
 import { ModelContextWindowFields } from './ModelContextWindowFields'
+import { ModelCustomParameters } from './ModelCustomParameters'
 import { ModelPricingFields } from './ModelPricingFields'
 import {
   applyModelPurpose,
@@ -45,6 +55,16 @@ import type {
   ModelPrimaryType
 } from './types'
 
+const EFFORT_LABEL_KEYS = {
+  minimal: 'assistants.settings.reasoning_effort.minimal',
+  low: 'assistants.settings.reasoning_effort.low',
+  medium: 'assistants.settings.reasoning_effort.medium',
+  high: 'assistants.settings.reasoning_effort.high',
+  xhigh: 'assistants.settings.reasoning_effort.xhigh',
+  max: 'assistants.settings.reasoning_effort.max',
+  ultra: 'assistants.settings.reasoning_effort.ultra'
+} as const
+
 interface EditModelDrawerProps {
   providerId: string
   open: boolean
@@ -53,6 +73,7 @@ interface EditModelDrawerProps {
 }
 
 interface BuildPatchOverrides {
+  reasoning?: UpdateModelDto['reasoning']
   name?: string
   group?: string
   endpointTypes?: EndpointType[]
@@ -83,6 +104,10 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
     previousModelRef.current = modelProp
   }
   const model = modelProp ?? previousModelRef.current
+  const [defaultEffort, setDefaultEffort] = useState<Model['userDefaultReasoningEffort']>()
+  const effortOptions = (model?.reasoning?.selectableEfforts ?? []).filter(
+    (effort) => effort !== 'none' && effort !== 'auto'
+  )
   const [name, setName] = useState('')
   const [group, setGroup] = useState('')
   const [endpointTypes, setEndpointTypes] = useState<EndpointType[]>([])
@@ -112,6 +137,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       return
     }
 
+    setDefaultEffort(model.reasoning?.defaultEffort)
     setName(model.name)
     setGroup(model.group ?? '')
     setEndpointTypes(model.endpointTypes?.length ? [...model.endpointTypes] : [])
@@ -184,6 +210,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
           : null
 
       return {
+        ...(overrides?.reasoning ? { reasoning: overrides.reasoning } : {}),
         name: nextName || model.name,
         group: nextGroup || model.group,
         ...(hasPurposeFieldsOverride && resolvedPurposeFields
@@ -430,6 +457,22 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
           </div>
         </ProviderSection>
 
+        {open && (
+          <ProviderSection className={drawerClasses.section}>
+            <div className={drawerClasses.sectionCard}>
+              <ModelCustomParameters
+                key={model.id}
+                initialValue={model.customParameters}
+                onSave={(customParameters) =>
+                  updateModel(model.providerId, parseUniqueModelId(model.id).modelId, {
+                    customParameters
+                  })
+                }
+              />
+            </div>
+          </ProviderSection>
+        )}
+
         <ProviderActions>
           <Button
             type="button"
@@ -473,6 +516,40 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                   onMaxOutputTokensCommit={(maxOutputTokens) => autoSave({ maxOutputTokens })}
                 />
               </div>
+
+              {effortOptions.length > 0 && (
+                <div className={drawerClasses.switchCard}>
+                  <div className="flex min-w-0 items-center justify-between gap-3">
+                    <label
+                      className="truncate font-normal text-[13px] text-muted-foreground leading-5"
+                      htmlFor="model-default-reasoning-effort">
+                      {t('settings.models.edit.default_reasoning_effort')}
+                    </label>
+                    <Select
+                      value={defaultEffort}
+                      onValueChange={(value) => {
+                        const effort = effortOptions.find((effort) => effort === value)
+                        if (!effort) return
+                        setDefaultEffort(effort)
+                        autoSave({ reasoning: { defaultEffort: effort } })
+                      }}>
+                      <SelectTrigger
+                        id="model-default-reasoning-effort"
+                        size="sm"
+                        aria-label={t('settings.models.edit.default_reasoning_effort')}>
+                        <SelectValue placeholder={t('assistants.settings.reasoning_effort.default')} />
+                      </SelectTrigger>
+                      <SelectContent align="end">
+                        {effortOptions.map((effort) => (
+                          <SelectItem key={effort} value={effort}>
+                            {t(EFFORT_LABEL_KEYS[effort])}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
 
               <div className={drawerClasses.switchCard}>
                 <div className="flex min-w-0 items-center justify-between gap-3">

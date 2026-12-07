@@ -3,7 +3,9 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { MenuItem, MenuList, PageHeader, RowFlex, ScrollArea } from '@cherrystudio/ui'
+import { AVAILABLE_CHANNELS, type AvailableChannel } from '@renderer/components/channel/channelTypes'
 import {
+  settingsSubmenuHeaderClassName,
   settingsSubmenuItemClassName,
   settingsSubmenuItemLabelClassName,
   settingsSubmenuListClassName,
@@ -12,7 +14,6 @@ import {
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
 
 import ChannelDetail from './ChannelDetail'
-import { AVAILABLE_CHANNELS, type AvailableChannel } from './channelTypes'
 
 const ChannelsSettings: FC = () => {
   const { t } = useTranslation()
@@ -21,7 +22,9 @@ const ChannelsSettings: FC = () => {
   return (
     <RowFlex className="flex-1">
       <div className={`flex flex-col ${settingsSubmenuScrollClassName}`}>
-        <PageHeader title={t('settings.channels.title')} />
+        <div className={settingsSubmenuHeaderClassName}>
+          <PageHeader title={t('settings.channels.title')} className="my-0 w-full" />
+        </div>
         <ScrollArea className="min-h-0 flex-1">
           <MenuList className={settingsSubmenuListClassName}>
             {AVAILABLE_CHANNELS.map((ch) => {

@@ -2,9 +2,9 @@ import { CircleXIcon, ExternalLink } from 'lucide-react'
 import type React from 'react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useState } from 'react'
-import type { FallbackProps } from 'react-error-boundary'
 import { useTranslation } from 'react-i18next'
 
+import type { FallbackProps } from '@cherrystudio/ui'
 import { Alert, Badge, Button, Switch, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
@@ -22,7 +22,6 @@ import { cn } from '@renderer/utils/style'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
-import { isQVerisApiKeyMissing, QVerisApiKeyGuide } from './QVerisApiKeyGuide'
 import { useMcpServerTrust } from './useMcpServerTrust'
 
 const logger = loggerService.withContext('McpServerCard')
@@ -65,15 +64,6 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
 
   const handleToggleActive = useCallback(
     async (active: boolean) => {
-      if (active && isQVerisApiKeyMissing(server)) {
-        void popup.error({
-          title: t('settings.mcp.startError'),
-          content: <QVerisApiKeyGuide />,
-          centered: true
-        })
-        return
-      }
-
       let serverForUpdate = server
       if (active) {
         const trustedServer = await ensureServerTrusted(server)
@@ -103,7 +93,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
         setLoading(false)
       }
     },
-    [server, ensureServerTrusted, fetchServerVersion, updateMcpServer, t]
+    [server, ensureServerTrusted, fetchServerVersion, updateMcpServer]
   )
 
   const handleDelete = useCallback(async () => {
@@ -256,7 +246,6 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
             key={server.id}
             disabled={isLoading}
             size="xs"
-            className="shadow-none data-[state=checked]:bg-success"
             onCheckedChange={handleToggleActive}
           />
         </ToolbarWrapper>

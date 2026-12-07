@@ -2,6 +2,7 @@ import { Icon } from '@iconify/react'
 import { useNavigate } from '@tanstack/react-router'
 import {
   ArrowBigUp,
+  ChevronDown,
   Download,
   ExternalLink,
   Eye,
@@ -30,6 +31,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Field,
   FieldDescription,
   FieldLabel,
@@ -37,8 +42,7 @@ import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
-  InputGroupInput,
-  SelectDropdown
+  InputGroupInput
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
@@ -49,6 +53,7 @@ import {
   BinaryInstallingHint,
   type BinaryOperationError
 } from '@renderer/components/BinaryInstallErrorDialog'
+import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
@@ -361,8 +366,6 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
     }
   }, [extraTools, mini, sizeSnapshotGeneration])
 
-  const totalCount = PRESETS_BINARY_TOOLS.length + extraTools.length
-
   if (mini) {
     if (!resolutionsReady) {
       return null
@@ -387,42 +390,42 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
   }
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="min-w-0">
-        <div className="flex min-w-0 items-center gap-2">
-          <h1 className="text-[15px] leading-6 font-semibold text-foreground">{t('settings.dependencies.title')}</h1>
-          <span className="text-xs text-foreground-tertiary">{totalCount}</span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground hover:text-foreground"
-            onClick={() => void fetchLatestVersions(true)}
-            disabled={checkingUpdates}
-            aria-label={t('settings.dependencies.checkUpdates')}
-            title={t('settings.dependencies.checkUpdates')}>
-            {checkingUpdates ? (
-              <Loader2 className="size-3 motion-safe:animate-spin" />
-            ) : (
-              <RefreshCw className="size-3" />
-            )}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground hover:text-foreground"
-            onClick={() => setShowInstallSettings(true)}
-            aria-label={t('settings.dependencies.installSettings.title')}
-            title={t('settings.dependencies.installSettings.title')}>
-            <Settings2 className="size-3" />
-          </Button>
-          <Button className="ml-auto" onClick={() => setShowAddDialog(true)}>
-            <Plus size={16} />
-            {t('settings.dependencies.addTool')}
-          </Button>
-        </div>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('settings.dependencies.description')}</p>
-      </div>
-
+    <div className="min-w-0">
+      <SettingsPageHeader
+        title={t('settings.dependencies.title')}
+        description={t('settings.dependencies.description')}
+        action={
+          <>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground hover:text-foreground"
+              onClick={() => void fetchLatestVersions(true)}
+              disabled={checkingUpdates}
+              aria-label={t('settings.dependencies.checkUpdates')}
+              title={t('settings.dependencies.checkUpdates')}>
+              {checkingUpdates ? (
+                <Loader2 className="size-3 motion-safe:animate-spin" />
+              ) : (
+                <RefreshCw className="size-3" />
+              )}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground hover:text-foreground"
+              onClick={() => setShowInstallSettings(true)}
+              aria-label={t('settings.dependencies.installSettings.title')}
+              title={t('settings.dependencies.installSettings.title')}>
+              <Settings2 className="size-3" />
+            </Button>
+            <Button onClick={() => setShowAddDialog(true)}>
+              <Plus size={16} />
+              {t('settings.dependencies.addTool')}
+            </Button>
+          </>
+        }
+      />
       <div role="list" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {PRESETS_BINARY_TOOLS.map((tool) => {
           const snapshot = snapshots[tool.name]
@@ -502,12 +505,9 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
           )
         })}
       </div>
-
       <AddToolDialog open={showAddDialog} onOpenChange={setShowAddDialog} onAdd={handleAddCustomTool} />
       <InstallSettingsDialog open={showInstallSettings} onOpenChange={setShowInstallSettings} />
-
       <BinaryInstallErrorDialog error={installError} onOpenChange={(open) => !open && setInstallError(null)} />
-
       <ConfirmDialog
         open={!!deleteTarget}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
@@ -531,7 +531,6 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
           if (deleteTarget) await handleRemoveTool({ name: deleteTarget.name, custom: deleteTarget.custom })
         }}
       />
-
       <ConfirmDialog
         open={!!definitionFallback}
         onOpenChange={(open) => !open && setDefinitionFallback(null)}
@@ -555,6 +554,24 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
     </div>
   )
 }
+
+const toolDescriptionKeys = new Map([
+  ['babeldoc-stream', 'settings.dependencies.tools.babeldoc-stream'],
+  ['bun', 'settings.dependencies.tools.bun'],
+  ['claude', 'settings.dependencies.tools.claude'],
+  ['codex', 'settings.dependencies.tools.codex'],
+  ['fd', 'settings.dependencies.tools.fd'],
+  ['gh', 'settings.dependencies.tools.gh'],
+  ['hermes', 'settings.dependencies.tools.hermes'],
+  ['lark-cli', 'settings.dependencies.tools.lark-cli'],
+  ['ntn', 'settings.dependencies.tools.ntn'],
+  ['openclaw', 'settings.dependencies.tools.openclaw'],
+  ['opencode', 'settings.dependencies.tools.opencode'],
+  ['pi', 'settings.dependencies.tools.pi'],
+  ['rg', 'settings.dependencies.tools.rg'],
+  ['rtk', 'settings.dependencies.tools.rtk'],
+  ['uv', 'settings.dependencies.tools.uv']
+])
 
 const BinaryToolPresetCard: FC<{
   tool: BinaryToolPreset
@@ -586,7 +603,8 @@ const BinaryToolPresetCard: FC<{
   onRemove
 }) => {
   const { t } = useTranslation()
-  const description = t(`settings.dependencies.tools.${tool.name}`)
+  const descriptionKey = toolDescriptionKeys.get(tool.name)
+  const description = descriptionKey ? t(descriptionKey) : `settings.dependencies.tools.${tool.name}`
   const present = source !== 'none'
   const isBundled = source === 'bundled'
   const isSystem = source === 'system'
@@ -659,7 +677,6 @@ const BinaryToolPresetCard: FC<{
             )}
           </div>
         </div>
-
         {backendControllable && (
           <div className="flex shrink-0 items-center gap-1">
             {applied && (
@@ -687,11 +704,9 @@ const BinaryToolPresetCard: FC<{
           </div>
         )}
       </div>
-
       <p className="mt-2.5 line-clamp-2 text-xs leading-4 text-muted-foreground" title={description}>
         {description}
       </p>
-
       <div className="mt-3 flex min-w-0 items-center gap-3">
         <button
           type="button"
@@ -720,7 +735,6 @@ const BinaryToolPresetCard: FC<{
           </button>
         )}
       </div>
-
       {(failedInstall || failedRemove) && !busy && (
         <BinaryInstallFailureRow error={operation.error} onShowError={() => onShowError(operation.error)} />
       )}
@@ -851,7 +865,6 @@ const CustomToolCard: FC<{
             )}
           </div>
         </div>
-
         <div className="flex shrink-0 items-center gap-1">
           {canUpdate && (
             <Button
@@ -888,7 +901,6 @@ const CustomToolCard: FC<{
           </Button>
         </div>
       </div>
-
       {(failedInstall || failedRemove) && !busy && (
         <BinaryInstallFailureRow error={operation.error} onShowError={() => onShowError(operation.error)} />
       )}
@@ -1044,7 +1056,6 @@ function AddToolDialog({
             )}
             {searchError && <p className="mt-1 text-xs text-destructive">{t('settings.dependencies.searchFailed')}</p>}
           </div>
-
           {selectedName && (
             <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2">
               <Terminal className="size-4 text-muted-foreground" />
@@ -1098,11 +1109,8 @@ const UrlPresetField: FC<{
   const inputId = useId()
   const descriptionId = useId()
   const invalid = value.trim() !== '' && !isValidUrl(value.trim())
-  // The default preset's value is '' (no override); give it a non-empty
-  // dropdown id so selection isn't lost to empty-string falsiness.
-  const DEFAULT_ITEM_ID = '__default__'
   const items = presets.map((preset) => ({
-    id: preset.url || DEFAULT_ITEM_ID,
+    id: preset.labelKey,
     url: preset.url,
     label: t(preset.labelKey)
   }))
@@ -1122,25 +1130,30 @@ const UrlPresetField: FC<{
           onBlur={(event) => onCommit(event.target.value)}
           className={cn('min-w-0 flex-1', invalid && 'border-destructive')}
         />
-        <div className="w-44 shrink-0">
-          <SelectDropdown
-            items={items}
-            selectedId={null}
-            onSelect={(id) => {
-              const next = id === DEFAULT_ITEM_ID ? '' : id
-              onChange(next)
-              onCommit(next)
-            }}
-            placeholder={presetLabel}
-            renderSelected={() => null}
-            renderItem={(item) => (
-              <div className="flex min-w-0 flex-col">
-                <span className="truncate text-sm text-foreground">{item.label}</span>
-                {item.url && <span className="text-xs break-all text-muted-foreground">{item.url}</span>}
-              </div>
-            )}
-          />
-        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" className="w-44 shrink-0 justify-between font-normal">
+              <span className="truncate text-muted-foreground">{presetLabel}</span>
+              <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-w-80 min-w-(--radix-dropdown-menu-trigger-width)">
+            {items.map((item) => (
+              <DropdownMenuItem
+                key={item.id}
+                onSelect={() => {
+                  const next = item.url
+                  onChange(next)
+                  onCommit(next)
+                }}>
+                <div className="flex min-w-0 flex-col">
+                  <span className="truncate text-sm text-foreground">{item.label}</span>
+                  {item.url && <span className="text-xs break-all text-muted-foreground">{item.url}</span>}
+                </div>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       <FieldDescription id={descriptionId} className={cn(invalid && 'text-destructive')}>
         {invalid ? invalidHint : description}
@@ -1287,6 +1300,7 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
             </FieldDescription>
           </Field>
           <DescriptionSwitch
+            descriptionDisplay="tooltip"
             size="sm"
             label={t('settings.dependencies.installSettings.verifySignatures.label')}
             description={t('settings.dependencies.installSettings.verifySignatures.help')}

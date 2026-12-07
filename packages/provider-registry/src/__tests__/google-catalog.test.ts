@@ -1,9 +1,30 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { bundledCatalog } from '../bundled-catalog'
+import { googleModels } from '../creators/_api'
 import { createRegistry } from '../registry'
 
 describe('Google model catalog', () => {
+  it('collects distinct model IDs across live catalog pages', async () => {
+    vi.stubEnv('TEST_GOOGLE_CATALOG_KEY', 'fixture')
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const token = new URL(String(input)).searchParams.get('pageToken')
+      const first = { name: 'models/first' }
+      if (token === null) return Response.json({ models: [first], nextPageToken: 'next/+=' })
+      expect(token).toBe('next/+=')
+      return Response.json({ models: [first, { name: 'models/second' }] })
+    })
+    try {
+      await expect(googleModels('https://catalog.example', 'TEST_GOOGLE_CATALOG_KEY')()).resolves.toEqual([
+        { id: 'first' },
+        { id: 'second' }
+      ])
+    } finally {
+      fetch.mockRestore()
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('resolves the official Omni 1.1 Flash id as a video generation model', () => {
     const model = createRegistry(bundledCatalog).findModel('gemini-omni-1.1-flash')
 

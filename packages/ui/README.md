@@ -233,12 +233,18 @@ in the worker and renderer.
 compiled from Rust to WASM). `renderMermaidSvg(source, { theme, diagramId })` loads the runtime once
 per realm on first use and measures labels with an `OffscreenCanvas`, so it runs on the page or in a
 Web Worker; the app runs it in a worker. A worker must load the theme's `fontFaces` first, which
-`renderMermaidSvg` does. `resolveMermaidTheme(element)`
-maps the design tokens and the background actually painted behind `element` to Merman's semantic
-roles, so diagrams follow light/dark mode and sit on their surface. The Markdown `withMermaid()`
-preset uses the same renderer for Streamdown.
+`renderMermaidSvg` does. It applies shared Cherry Studio colours through Mermaid's site configuration.
+The Markdown `withMermaid()` preset uses the same renderer for Streamdown.
 
 ### Icon Generation
+
+Provider and Model logos are full-canvas tiles. Source SVGs own each brand's artwork scale and negative space;
+callers size the complete tile without adding another inset or enlarging its canvas. Neutral light backgrounds
+use `var(--icon-neutral-background, #FFFFFF)` so a host can provide a presentation surface without recoloring the
+mark. Fixed brand backgrounds remain part of the artwork. Mini-app launchpad tiles set this component-local
+variable to `--muted` in light mode and reset it in dark mode, preserving the icon's existing dark treatment.
+Monochrome marks use theme-specific foregrounds and backgrounds; fixed brand-color artwork retains its original
+palette. Generic action glyphs remain separate.
 
 Use the package command for all icon generation so ESLint fixes and the repository formatter run after the generated files are updated.
 
@@ -287,7 +293,7 @@ pnpm icons:generate --type=providers --force
 - `--only=<name[,name]>` limits Provider or Model component and Avatar generation to the listed names.
 - `--force` bypasses the SVG hash cache.
 
-Provider and Model generation runs the SVG component stage first and the Avatar plus lookup-artifact stage second. The `posticons:generate` lifecycle script fixes the generated icon files with ESLint, then runs the repository formatter once after both stages complete. Internal scripts under `scripts/` are still available for pipeline development, but normal usage should go through `pnpm icons:generate`.
+Provider and Model generation runs the SVG component stage first and the Avatar plus lookup-artifact stage second. The `posticons:generate` lifecycle script fixes the generated icon files with Oxlint, then runs the repository formatter once after both stages complete. Internal scripts under `scripts/` are still available for pipeline development, but normal usage should go through `pnpm icons:generate`.
 
 ## Package Surface
 
@@ -361,6 +367,26 @@ A button component with multiple variants and sizes.
 - `asChild`: render through Radix `Slot`
 - all standard React button props
 
+#### Icon colors
+
+[`Button`](./src/components/primitives/button.tsx) makes Lucide descendants without `lucide-custom` inherit the
+button text color through `[&_.lucide:not(.lucide-custom)]:text-current`. This selector can override a foreground
+utility placed directly on the icon.
+
+For an intentionally different icon color, put **both** `lucide-custom` and the semantic foreground utility on the
+icon. For the built-in loading spinner, pass both through `loadingIconClassName`:
+
+```tsx
+<Button variant="outline" loading={loading} loadingIconClassName="lucide-custom text-muted-foreground">
+  <Play className="lucide-custom size-3.5 text-muted-foreground" />
+  {label}
+</Button>
+```
+
+Use the same classes for conditional replacement icons and custom `loadingIcon` elements. Leave the marker off
+when the icon should inherit the button variant's text color, such as a primary or destructive action. Avoid
+hard-coded colors, `!important`, or page-level SVG overrides to bypass this contract.
+
 ### Input
 
 The Shadcn-compatible native input primitive.
@@ -376,10 +402,6 @@ The Shadcn-compatible native input primitive.
 ### useDndReorder
 
 Keeps drag reordering correct when the rendered list is a filtered subset of the source list.
-
-### useDndState
-
-Reads the active and hovered identifiers from the current dnd-kit context.
 
 ## Utilities
 
