@@ -5629,6 +5629,7 @@
   "settings.doctor.entry.title": "Diagnostyka systemu",
   "settings.doctor.error_category.auth": "Nie zalogowano lub klucz API jest nieprawidłowy",
   "settings.doctor.error_category.bad_request": "Dostawca odrzucił żądanie (HTTP 400)",
+  "settings.doctor.error_category.busy": "Poprzednia tura nadal trwa",
   "settings.doctor.error_category.content": "Odpowiedź została zablokowana przez filtr bezpieczeństwa",
   "settings.doctor.error_category.context_length": "Prompt jest zbyt długi",
   "settings.doctor.error_category.deprecated": "Ta funkcja nie jest już dostępna",

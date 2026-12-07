@@ -5543,6 +5543,7 @@
   "settings.doctor.entry.title": "Systémová diagnostika",
   "settings.doctor.error_category.auth": "Nejste přihlášeni nebo je API klíč neplatný",
   "settings.doctor.error_category.bad_request": "Poskytovatel požadavek odmítl (HTTP 400)",
+  "settings.doctor.error_category.busy": "Předchozí tah stále probíhá",
   "settings.doctor.error_category.content": "Odpověď byla zablokována bezpečnostním filtrem",
   "settings.doctor.error_category.context_length": "Vstup je příliš dlouhý",
   "settings.doctor.error_category.deprecated": "Tato funkce již není dostupná",

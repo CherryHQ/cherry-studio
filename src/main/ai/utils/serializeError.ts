@@ -81,7 +81,12 @@ export function serializeError(error: unknown): SerializedError {
     if ('url' in e) serialized.url = String(e.url ?? '')
     if ('requestBodyValues' in e) serialized.requestBodyValues = toSerializable(e.requestBodyValues)
     if ('statusCode' in e) serialized.statusCode = (e.statusCode as number) ?? null
-    if ('code' in e && (typeof e.code === 'number' || typeof e.code === 'string')) serialized.code = e.code
+    // Preserve machine codes (e.g. RequestError -32600) so busy rejections survive
+    // the IPC boundary. `ABORT_ERR` stays stripped: the gateway maps a direct
+    // `code: 'ABORT_ERR'` to 504 abort, while serialized errors must keep the
+    // `serialized-code-stripped` 500 contract.
+    if ('code' in e && (typeof e.code === 'number' || typeof e.code === 'string') && e.code !== 'ABORT_ERR')
+      serialized.code = e.code
     if ('responseBody' in e) serialized.responseBody = e.responseBody != null ? String(e.responseBody) : null
     if ('isRetryable' in e) serialized.isRetryable = Boolean(e.isRetryable)
     if ('data' in e) serialized.data = toSerializable(e.data)

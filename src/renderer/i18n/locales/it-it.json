@@ -5539,6 +5539,7 @@
   "settings.doctor.entry.title": "Diagnostica di sistema",
   "settings.doctor.error_category.auth": "Accesso non effettuato o chiave API non valida",
   "settings.doctor.error_category.bad_request": "Il fornitore ha rifiutato la richiesta (HTTP 400)",
+  "settings.doctor.error_category.busy": "Il turno precedente è ancora in corso",
   "settings.doctor.error_category.content": "La risposta è stata bloccata da un filtro di sicurezza",
   "settings.doctor.error_category.context_length": "Il prompt è troppo lungo",
   "settings.doctor.error_category.deprecated": "Questa funzionalità non è più disponibile",

@@ -5539,6 +5539,7 @@
   "settings.doctor.entry.title": "システム診断",
   "settings.doctor.error_category.auth": "未ログイン、または API キーが無効です",
   "settings.doctor.error_category.bad_request": "プロバイダーがリクエストを拒否しました（HTTP 400）",
+  "settings.doctor.error_category.busy": "前のターンがまだ実行中です",
   "settings.doctor.error_category.content": "安全フィルターにより応答がブロックされました",
   "settings.doctor.error_category.context_length": "入力が長すぎます",
   "settings.doctor.error_category.deprecated": "この機能は利用できなくなりました",

@@ -316,6 +316,10 @@ export function useAgentChatRuntimeState({
   })
   const latestUiMessagesRef = useRef(uiMessages)
   latestUiMessagesRef.current = uiMessages
+  // Exact failed inputs keyed by recovery toast id. Retry resubmits the stored
+  // payload so a stale history (or duplicate text with different attachments)
+  // can never redirect Retry to an older row.
+  const failedInputsRef = useRef(new Map<string, AgentTurnInput>())
 
   useLayoutEffect(() => {
     if (!sessionMessagesEnabled || reservedMessages.length === 0) return
@@ -358,28 +362,34 @@ export function useAgentChatRuntimeState({
       }
       // Busy rejections need `message.metadata.parentId` for the Retry guard.
       // The turn controller only hands us the failed input, so anchor the toast
-      // to the latest matching user row. Pre-ack inputs have no row and keep
-      // the manual-resend guidance instead of risking a wrong retry.
+      // to the latest matching user row when the text positively identifies it.
+      // A file-only send (empty text) never guesses: it keeps a retry backed by
+      // the exact stored payload instead of risking a wrong row. Retry itself
+      // resubmits the stored input, so stale history cannot redirect it.
       const users = latestUiMessagesRef.current.filter((item) => item.role === 'user')
       const inputText = (input.text ?? '').trim()
-      const match = [...users].reverse().find((item) => {
-        const itemText = (item.parts ?? [])
-          .filter((part) => part.type === 'text')
-          .map((part) => (part as { text?: unknown }).text)
-          .join('\n')
-          .trim()
-        return inputText ? itemText === inputText : itemText.length > 0
-      })
-      const recoveryMessage = (
-        match
-          ? {
-              id: `busy-retry:${match.id}`,
-              role: 'assistant',
-              parts: [],
-              metadata: { parentId: match.id }
-            }
-          : undefined
-      ) as CherryUIMessage | undefined
+      const match = inputText
+        ? [...users].reverse().find((item) => {
+            const itemText = (item.parts ?? [])
+              .filter((part) => part.type === 'text')
+              .map((part) => (part as { text?: unknown }).text)
+              .join('\n')
+              .trim()
+            return itemText === inputText
+          })
+        : undefined
+      const recoveryId = `busy-retry:${match?.id ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`}`
+      failedInputsRef.current.set(recoveryId, input)
+      if (failedInputsRef.current.size > 20) {
+        const oldest = failedInputsRef.current.keys().next().value
+        if (oldest) failedInputsRef.current.delete(oldest)
+      }
+      const recoveryMessage = {
+        id: recoveryId,
+        role: 'assistant',
+        parts: [],
+        metadata: { parentId: match?.id ?? recoveryId }
+      } as unknown as CherryUIMessage
       void errorToastsRef.current?.report(error, modelId, recoveryMessage)
     },
     openStream: async (request, input) => {
@@ -636,13 +646,30 @@ export function useAgentChatRuntimeState({
 
   const providerQuotaExhausted = useMemo(() => endsWithProviderQuotaError(displayMessages), [displayMessages])
 
-  // Busy rejections (`turn.agent_busy`) surface with a Retry action. Resubmit the
-  // failed follow-up's parent user parts as a fresh turn so attachments survive;
-  // when the parent row is unavailable (pre-ack) throw so the toast keeps its
-  // manual-resend guidance instead of risking a duplicate user row (#26463).
+  // Busy rejections (`turn.agent_busy`) surface with a Retry action. Retry
+  // resubmits the exact failed payload captured at failure time so attachments
+  // survive and stale history (or duplicate text) cannot redirect it (#26463).
   const retryFailedAgentMessage = useCallback(
     async (message: CherryUIMessage, _modelId: UniqueModelId): Promise<void> => {
       void _modelId
+      const stored = failedInputsRef.current.get(message.id)
+      const storedParts = stored ? getAgentTurnParts(stored) : undefined
+      const storedText = (stored?.text ?? '').trim()
+      if (stored && storedParts && storedParts.length > 0) {
+        const hasNonText = storedParts.some((part) => part.type !== 'text')
+        if (storedText || hasNonText) {
+          const accepted = await send({
+            text: storedText,
+            options: {
+              ...stored.options,
+              body: { ...stored.options?.body, userMessageParts: storedParts } as unknown as AgentSendOptions['body']
+            }
+          })
+          failedInputsRef.current.delete(message.id)
+          if (!accepted) throw new Error('Retry was not accepted: session still busy')
+          return
+        }
+      }
       const parentId = message.metadata?.parentId
       const userMessage = parentId ? latestUiMessagesRef.current.find((item) => item.id === parentId) : undefined
       if (!userMessage) throw new Error('Original message not found for retry')
@@ -652,7 +679,8 @@ export function useAgentChatRuntimeState({
         .map((part) => (part as { text: string }).text)
         .join('\n')
         .trim()
-      if (parts.length === 0 || !text) throw new Error('Original message not found for retry')
+      const hasNonTextPart = parts.some((part) => part.type !== 'text')
+      if (parts.length === 0 || (!text && !hasNonTextPart)) throw new Error('Original message not found for retry')
       const accepted = await send({
         text,
         options: { body: { userMessageParts: parts } as unknown as AgentSendOptions['body'] }
