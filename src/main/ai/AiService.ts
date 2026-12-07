@@ -502,6 +502,14 @@ export class AiService extends BaseService {
     logger.info('AiService initialized')
   }
 
+  protected onStop(): void {
+    const controllers = [...this.requests.values()]
+    this.requests.clear()
+    for (const controller of controllers) {
+      controller.abort()
+    }
+  }
+
   /**
    * Apply a tool-approval decision (`ai.tool.respond_approval`). Input validation happens in the
    * IpcApi router; `senderWc` is the caller window's WebContents (the MCP continuation streams to
