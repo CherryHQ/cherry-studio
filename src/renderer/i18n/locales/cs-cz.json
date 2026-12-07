@@ -5716,6 +5716,7 @@
   "settings.mcp.noDescriptionAvailable": "Popis není k dispozici",
   "settings.mcp.noLogs": "Zatím žádné protokoly",
   "settings.mcp.noServers": "Nenakonfigurovány žádné servery",
+  "settings.mcp.npx_list.installed": "Nainstalováno",
   "settings.mcp.npx_list.no_packages": "Nebyly nalezeny žádné balíčky",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "Zadejte rozsah npm (např. @your-org)",

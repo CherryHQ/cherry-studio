@@ -5712,6 +5712,7 @@
   "settings.mcp.noDescriptionAvailable": "Keine Beschreibung",
   "settings.mcp.noLogs": "Noch keine Protokolle",
   "settings.mcp.noServers": "Server nicht konfiguriert",
+  "settings.mcp.npx_list.installed": "Installiert",
   "settings.mcp.npx_list.no_packages": "Paket nicht gefunden",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "npm-Scope eingeben (z.B. @your-org)",

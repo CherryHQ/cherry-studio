@@ -5712,6 +5712,7 @@
   "settings.mcp.noDescriptionAvailable": "暂无描述",
   "settings.mcp.noLogs": "暂无日志",
   "settings.mcp.noServers": "未配置服务器",
+  "settings.mcp.npx_list.installed": "已安装",
   "settings.mcp.npx_list.no_packages": "未找到包",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "输入 npm 作用域 (例如 @your-org)",
