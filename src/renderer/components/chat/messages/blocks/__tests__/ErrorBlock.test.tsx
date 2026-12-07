@@ -313,6 +313,30 @@ required service tier.`
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/local-agents?id=codex')
   })
 
+  it('offers Copilot installation recovery when the ACP launcher cannot find its platform package', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    const error = serializeError(
+      new Error(
+        'ACP connection closed\nGitHub Copilot CLI: no platform package found. Reinstall with `npm install -g @github/copilot` to fetch the package for your platform.'
+      )
+    )
+
+    render(
+      <ErrorBlock
+        partId="copilot-startup-error"
+        error={{ ...error, streamStage: 'response-stream' }}
+        message={{ ...message, model: undefined }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.local_agent_host_required'])).toBeInTheDocument()
+    expect(screen.getByText(/npm install -g @github\/copilot/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/local-agents?id=copilot')
+  })
+
   it('shows local-agent sign-in guidance for a persisted native authentication failure', async () => {
     const user = userEvent.setup()
     const navigateErrorTarget = vi.fn()
