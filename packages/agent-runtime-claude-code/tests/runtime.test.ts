@@ -14,11 +14,14 @@ import { confirmed, fixture, inputId, observe, spawnChild, textOf } from './nati
 it('claims one prewarmed native process for commands, input and confirmed shutdown', async () => {
   const test = await fixture({ settingSources: ['project'] })
   const skill = path.join(test.options.cwd, '.claude', 'skills', 'fixture-review')
+  const customCommand = path.join(test.options.cwd, '.claude', 'commands')
   await mkdir(skill, { recursive: true })
+  await mkdir(customCommand, { recursive: true })
   await writeFile(
     path.join(skill, 'SKILL.md'),
     '---\nname: fixture-review\ndescription: Review the fixture\n---\nReview the example changes.\n'
   )
+  await writeFile(path.join(customCommand, 'fixture-command.md'), 'Run the custom fixture command.\n')
   const sessionId = randomUUID()
   const warm = await startup({
     options: {
@@ -39,7 +42,20 @@ it('claims one prewarmed native process for commands, input and confirmed shutdo
     const commands = confirmed(await root.claude.supportedCommands())
     expect(commands.find((command) => command.name === 'compact')).toMatchObject({ builtin: true })
     expect(commands.find((command) => command.name === 'compact')?.skill).toBeUndefined()
+    expect(commands.find((command) => command.name === 'compact')?.submitAsMessage).toBeUndefined()
     expect(commands.find((command) => command.name === 'fixture-review')).toMatchObject({ skill: true })
+    expect(commands.find((command) => command.name === 'fixture-command')).toMatchObject({ skill: true })
+    for (const builtinControl of ['clear', 'compact', 'context', 'usage']) {
+      const entry = commands.find((command) => command.name === builtinControl)
+      if (entry) {
+        expect(entry).toMatchObject({ builtin: true })
+        expect(entry.submitAsMessage).toBeUndefined()
+      }
+    }
+    for (const builtinPrompt of ['init', 'pr-comments', 'review', 'security-review', 'team-onboarding']) {
+      const entry = commands.find((command) => command.name === builtinPrompt)
+      if (entry) expect(entry).toMatchObject({ builtin: true, submitAsMessage: true })
+    }
     const lateSkill = path.join(test.options.cwd, '.claude', 'skills', 'fixture-late')
     await mkdir(lateSkill)
     await writeFile(

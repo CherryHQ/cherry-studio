@@ -26,6 +26,8 @@ import type {
   ClaudeThreadHandle
 } from './types'
 
+const builtinMessageCommands = new Set(['init', 'pr-comments', 'review', 'security-review', 'team-onboarding'])
+
 export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): ClaudeCodeRuntime {
   options = { ...options }
   if (!path.isAbsolute(options.configDir)) throw new TypeError('Claude configuration directory must be absolute')
@@ -189,9 +191,17 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
             const commands = await query.supportedCommands()
             const builtins = new Set(commands.filter(({ builtin }) => builtin).map(({ name }) => name))
             return commands.flatMap((command) => {
-              if (command.builtin) return [command]
+              if (command.builtin) {
+                return [
+                  builtinMessageCommands.has(command.name) ? { ...command, submitAsMessage: true as const } : command
+                ]
+              }
               if (builtins.has(command.name)) return []
-              return [skills.has(command.name) ? { ...command, skill: true as const } : command]
+              return [
+                skills.has(command.name)
+                  ? { ...command, skill: true as const }
+                  : { ...command, submitAsMessage: true as const }
+              ]
             })
           }),
         executeCommand:

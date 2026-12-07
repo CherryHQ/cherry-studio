@@ -853,6 +853,7 @@ export class CodexSession {
       name: 'init',
       description: 'Create an AGENTS.md file with instructions for Codex',
       argumentHint: '[instructions]',
+      submitAsMessage: true,
       run: (_session, _turn, args) => ({
         prompt:
           `Create or update an AGENTS.md file with project architecture, build/test commands, and conventions. ${args}`.trim()
@@ -970,13 +971,14 @@ export class CodexSession {
   static listBuiltinCommands(session?: CodexSession): CodexCommand[] {
     return CodexSession.registry
       .filter((cmd) => !cmd.available || (session && cmd.available(session)))
-      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus }) => ({
+      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus, submitAsMessage }) => ({
         name,
         description,
         argumentHint: argumentHint ?? '',
         ...(aliases && { aliases: [...aliases] }),
         ...(subcommands && { subcommands: [...subcommands] }),
         ...(goalStatus && { goalStatus }),
+        ...(submitAsMessage && { submitAsMessage }),
         builtin: true
       }))
   }

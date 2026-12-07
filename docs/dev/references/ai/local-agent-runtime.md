@@ -213,7 +213,8 @@ a structured Skill input. ZCode recognizes the published `$<name>` as a Skill an
 The ACP command format also permits entries without a type.
 Every local preset declares where its Skill identity comes from and how it is invoked.
 When a preset cannot confirm Skill identity, its ACP commands use ordinary command handling.
-Grok Build distinguishes Skills and workflows using different ACP metadata.
+Grok Build distinguishes Skills, workflows, and plugin/user commands using ACP metadata: Skills insert Skill tokens, while workflows and plugin/user commands (even without arguments) route through ordinary user-message admission.
+Across the remaining ACP harnesses (such as Amp, OpenCode, Kilo, Qwen Code, CodeBuddy, Copilot, OMP, Kimi, Devin, ZCode, Command Code, AtomCode, Mistral Vibe, and MiniMax), verified built-in prompt/workflow commands also route through ordinary user-message admission (and mode/compaction commands with arguments use `argsAsMessage`), while session controls stay on the command route.
 OpenCode and Amp offer namespaced selections from their native Skill catalogs.
 Cherry requests the selected Skill by name through the runtime's own Skill tool.
 
@@ -222,8 +223,10 @@ For Cursor, Cherry completes `/skill:<name>` from `.cursor/skills` and
 current descriptor and asks the Cursor SDK agent to read it using its existing
 tool permissions. ACP sessions get Skill commands from the harness catalog.
 Antigravity advertises Skills and controls with the same slash syntax. Its adapter keeps
-known controls on the command route and sends other advertised invocations as ordinary user
-messages. Antigravity receives the original invocation and expands its Skills natively.
+known session controls (such as bare `/compact` and `/plan`) on the command route, while built-in
+task/prompt invocations (such as `/swarm`, `/teamwork`, and `/grill-me`, even without arguments)
+and other advertised Skills route through ordinary user-message admission. Antigravity receives
+the original invocation and expands its Skills and tasks natively.
 
 ### Models and configuration
 

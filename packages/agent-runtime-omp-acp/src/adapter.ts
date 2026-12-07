@@ -23,8 +23,14 @@ export const ompModelProfile: AcpYamlModelProfile<'omp-settings'> = {
   }
 }
 
+const ompMessageCommands = new Set(['annotate', 'commit', 'force', 'green', 'init', 'ratchet', 'review'])
+
 export const ompAcpAdapter: AcpHarnessAdapter = {
   bind: () => ({
-    describeCommand: ({ name }) => (/^skill:\S+$/.test(name) ? { skill: true } : undefined)
+    describeCommand: ({ name }) => {
+      if (/^skill:\S+$/.test(name)) return { skill: true }
+      if (name === 'compact') return { argsAsMessage: true }
+      return ompMessageCommands.has(name) ? { submitAsMessage: true } : undefined
+    }
   })
 }
