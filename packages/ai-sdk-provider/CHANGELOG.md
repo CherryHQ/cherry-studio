@@ -6,6 +6,12 @@
 
 - Include a package-local MIT license file.
 
+## 0.1.14
+
+### Patch Changes
+
+- [#26701](https://github.com/CherryHQ/cherry-studio/pull/26701) [`7b8ddea`](https://github.com/CherryHQ/cherry-studio/commit/7b8ddea46be0ae4a2ab5a7b2f6e2731e1fe18b9f) Thanks [@kangfenmao](https://github.com/kangfenmao)! - Route Gemini Nano Banana image requests through `generateContent` and preserve the full model ID when CherryIN uses its default chat endpoint.
+
 ## 0.1.13
 
 ### Patch Changes
