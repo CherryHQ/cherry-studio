@@ -228,6 +228,16 @@ export function useConversationErrorToasts(scopeKey: string, actions: RecoveryAc
             : undefined
       }
       attempt.message ??= { ...event.message, parts: [] }
+      // Terminal busy rejections (`turn.agent_busy`) arrive with only the assistant
+      // anchor and no `parentId`, so the toast Retry guard would stay hidden.
+      // Carry the terminal event's `userMessageId` into recovery so Retry can
+      // resubmit the same persisted input (including file-only messages).
+      if (event.userMessageId && !attempt.message.metadata?.parentId) {
+        attempt.message = {
+          ...attempt.message,
+          metadata: { ...attempt.message.metadata, parentId: event.userMessageId }
+        }
+      }
       if (attempt.accepted) state.attempts.set(key, attempt)
       else state.unmatched.set(key, attempt)
       finishAttempt(executionId, key, attempt)
