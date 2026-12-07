@@ -52,6 +52,12 @@ Click **Sync models** to the right of the **Models** heading to automatically re
 
 Each model in the list has a settings icon for editing it and a **−** for removing it.
 
+For providers that support multiple chat APIs (such as OpenAI or OpenRouter), the model settings drawer includes a **Chat protocol** selector (`OpenAI Chat Completions`, `OpenAI Responses`, `Anthropic Messages`, etc.).
+
+{% hint style="warning" %}
+**Chat protocol** is an advanced setting — keep the provider's default unless you know a specific model or preset requires a different API protocol (for example, an OpenRouter preset using a Responses-only tool). Changing it can disable provider-specific features or cause requests to fail if the model does not support the chosen protocol.
+{% endhint %}
+
 {% hint style="info" %}
 Retrieved models only appear in the model selection list after they have been added to the model list on the provider configuration page.
 {% endhint %}
