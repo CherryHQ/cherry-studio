@@ -1083,15 +1083,19 @@ required service tier.`
   })
 
   it.each([
-    ['openai', 'This request was blocked by our content filtering policy. Please revise your message.'],
-    ['deepseek', 'Content Exists Risk (request_id: test-request)']
+    ['openai', 'en-US', 'This request was blocked by our content filtering policy. Please revise your message.'],
+    ['deepseek', 'en-US', 'Content Exists Risk (request_id: test-request)'],
+    ['deepseek', 'zh-CN', 'Content Exists Risk (request_id: test-request)']
   ])(
-    'shows a content rejection from %s with the provider explanation and no settings recovery',
-    (providerId, providerMessage) => {
+    'shows a content rejection from %s in %s with the provider explanation and no settings recovery',
+    (providerId, language, providerMessage) => {
+      const catalog = language === 'zh-CN' ? zhCN : enUS
       mocks.actions = { navigateErrorTarget: vi.fn() }
-      mocks.translations.set('error.diagnosis.content', enUS['error.diagnosis.content'])
-      mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
-      mocks.translations.set('error.diagnosis.go_to_settings', enUS['error.diagnosis.go_to_settings'])
+      mocks.language = language
+      mocks.translations.set('error.diagnosis.content', catalog['error.diagnosis.content'])
+      mocks.translations.set('error.diagnosis.bad_request', catalog['error.diagnosis.bad_request'])
+      mocks.translations.set('error.diagnosis.go_to_settings', catalog['error.diagnosis.go_to_settings'])
+      mocks.translations.set('HTTP 400', catalog['error.http.400'])
 
       render(
         <ErrorBlock
@@ -1107,10 +1111,11 @@ required service tier.`
         />
       )
 
-      expect(screen.getByText(enUS['error.diagnosis.content'], { exact: true })).toBeVisible()
-      expect(screen.queryByText('Provider request failed (HTTP 400)', { exact: true })).not.toBeInTheDocument()
-      expect(screen.getByText(providerMessage, { exact: false })).toBeVisible()
-      expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+      expect(screen.getByText(catalog['error.diagnosis.content'], { exact: true })).toBeVisible()
+      expect(screen.queryByText(catalog['error.diagnosis.bad_request'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.http.400'], { exact: false })).not.toBeInTheDocument()
+      expect(screen.getByText(providerMessage, { exact: true })).toBeVisible()
+      expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
     }
   )
 
@@ -1118,15 +1123,17 @@ required service tier.`
     const user = userEvent.setup()
     const navigateErrorTarget = vi.fn()
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
+    const providerMessage = 'API Error: 400 Provider returned error'
     mocks.actions = { navigateErrorTarget, diagnoseMessageError }
     mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
 
     render(
       <ErrorBlock
         partId="message-1-part-0"
         error={{
           name: 'ClaudeCodeResultError',
-          message: 'API Error: 400 Provider returned error',
+          message: providerMessage,
           stack: null,
           statusCode: 400
         }}
@@ -1135,7 +1142,9 @@ required service tier.`
     )
 
     expect(screen.getByText('Provider request failed (HTTP 400)')).toBeInTheDocument()
-    expect(screen.getByText(/API Error: 400 Provider returned error/)).toBeInTheDocument()
+    const description = screen.getByText(providerMessage, { exact: false })
+    expect(description).toBeInTheDocument()
+    expect(description).toHaveTextContent(enUS['error.http.400'])
     await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
     expect(diagnoseMessageError).not.toHaveBeenCalled()
