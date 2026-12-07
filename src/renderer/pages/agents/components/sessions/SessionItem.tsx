@@ -268,14 +268,22 @@ const SessionItem = ({
     [active, handleOpenInNewTab, onOpenInNewTab, onPress, rightPanelActions, rightPanelState?.maximized, session.id]
   )
 
+  const handleMiddleMouseDefault = useCallback(
+    (event: MouseEvent) => {
+      if (event.button !== 1 || rowState.renaming) return
+      event.preventDefault()
+    },
+    [rowState.renaming]
+  )
+
   const handleAuxClick = useCallback(
     (event: MouseEvent) => {
       // Middle-click opens in a new tab.
-      if (event.button !== 1 || !onOpenInNewTab || active) return
+      if (event.button !== 1 || !onOpenInNewTab || active || rowState.renaming) return
       event.preventDefault()
       handleOpenInNewTab()
     },
-    [active, handleOpenInNewTab, onOpenInNewTab]
+    [active, handleOpenInNewTab, onOpenInNewTab, rowState.renaming]
   )
 
   const handleTogglePinClick = useCallback(
@@ -298,6 +306,8 @@ const SessionItem = ({
       className="relative"
       style={{ cursor: 'pointer' }}
       onClick={handlePress}
+      onMouseDown={handleMiddleMouseDefault}
+      onMouseUp={handleMiddleMouseDefault}
       onAuxClick={handleAuxClick}>
       {showLeadingSlot && (
         <ResourceList.ItemLeadingSlot className={cn('relative', !rowState.renaming && channelIcon && 'rounded-sm')}>
