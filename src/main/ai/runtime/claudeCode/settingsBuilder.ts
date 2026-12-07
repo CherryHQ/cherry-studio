@@ -337,6 +337,7 @@ export async function buildClaudeCodeSessionSettings(
   // Opt-out, and only an explicit `false` counts: the runtime's own default stays in charge for
   // every other value (including an unreadable preference), so nothing changes unless asked.
   const hideCommitAttribution = application.get('PreferenceService').get('agent.commit_attribution.enabled') === false
+  const personalClaudeConfig = application.getPath('external.claude.config').split(path.sep).join('/')
 
   const settings: ClaudeCodeSettings = {
     cwd,
@@ -349,6 +350,8 @@ export async function buildClaudeCodeSessionSettings(
     settings: {
       autoCompactEnabled: true,
       cleanupPeriodDays: CLAUDE_SESSION_RETENTION_DAYS,
+      // The project instruction walk can reach the home directory even with an isolated CLAUDE_CONFIG_DIR.
+      claudeMdExcludes: [`${personalClaudeConfig}/CLAUDE.md`, `${personalClaudeConfig}/rules/**`],
       pluginConfigs: {
         'agents-md@builtin': { options: { instructionFiles: 'claude-md-and-agents-md' } }
       },
