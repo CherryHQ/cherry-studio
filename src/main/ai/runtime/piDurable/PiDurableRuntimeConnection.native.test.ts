@@ -3717,7 +3717,7 @@ describe('desktop Pi Durable connection', () => {
   })
 
   it.each([false, true])(
-    'keeps the access open after Stop, ends running background children only when headless is %s, and answers the next message',
+    'keeps the access open after Stop (headless: %s); only a headless Stop ends background children, otherwise their results wake the agent',
     async (headless) => {
       input = { ...input, headless }
       const child = gate()
@@ -3726,8 +3726,9 @@ describe('desktop Pi Durable connection', () => {
       script = respondingModel((call) => {
         root ||= call.sessionId!
         if (call.sessionId !== root) return child.wait(assistantReply('child output'))
-        if (JSON.stringify(call.messages.findLast((entry) => entry.role === 'user')).includes('next'))
-          return assistantReply('next answer')
+        const last = JSON.stringify(call.messages.findLast((entry) => entry.role === 'user'))
+        if (last.includes('next')) return assistantReply('next answer')
+        if (last.includes('child output')) return assistantReply('woken by result')
         if (!call.messages.some((entry) => entry.role === 'toolResult'))
           return assistantReply(
             [toolCallPart('spawn', 'subagent', { description: 'stop me', prompt: 'work', background: true })],
@@ -3751,9 +3752,15 @@ describe('desktop Pi Durable connection', () => {
       await expect.poll(() => events.some((event) => event.type === 'stop-confirmed')).toBe(true)
       expect(events.filter((event) => event.type === 'turn-complete').map((event) => event.status)).toEqual(['paused'])
       expect(script.calls.find((call) => call.sessionId !== root)?.signal?.aborted).toBe(headless)
+      if (!headless) {
+        child.open()
+        await expect.poll(() => events.filter((event) => event.type === 'turn-complete').length).toBe(2)
+        expect(text(events)).toContain('woken by result')
+      }
 
+      const ended = events.filter((event) => event.type === 'turn-complete').length
       await connection.send({ message: message('next') })
-      await expect.poll(() => events.filter((event) => event.type === 'turn-complete').length).toBe(2)
+      await expect.poll(() => events.filter((event) => event.type === 'turn-complete').length).toBe(ended + 1)
       expect(text(events)).toContain('next answer')
       expect(events.filter((event) => event.type === 'error')).toEqual([])
     }

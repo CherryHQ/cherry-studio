@@ -50,6 +50,7 @@ const records: PolicyRecord[] = [
   { type: 'plan', value: { active: true, at: 7 } },
   { type: 'turn-stop', value: { cause: 'goal-command', at: 9 } },
   { type: 'turn-stop', value: { cause: 'goal-withdraw', at: 10 } },
+  { type: 'turn-stop', value: { cause: 'user', at: 10, foregroundOnly: true } },
   { type: 'idle-driver-exit', value: { generation: 2 } },
   { type: 'subagent-steer', value: { sessionId: child, run: 1, digest: 'ab12', withdrawn: false } },
   { type: 'subagent-user-stop', value: { sessionId: child, run: 2, at: 11 } },
@@ -192,6 +193,11 @@ describe('entry codec', () => {
     // Catches a stop cause outside its union, or none, decoded as one, which the rules would then trust.
     ['a turn stop with an unknown cause', { kind: 'cherry.turn-stop', data: { at: 1, cause: 'cat' } }],
     ['a turn stop without a cause', { kind: 'cherry.turn-stop', data: { at: 1 } }],
+    // Catches a malformed scope read as foreground-only, which would let results wake the agent after a full stop.
+    [
+      'a turn stop whose scope is no boolean',
+      { kind: 'cherry.turn-stop', data: { at: 1, cause: 'user', foregroundOnly: 'yes' } }
+    ],
     // Catches a stopped run that is not a number decoded as one, which a repeated stop would then stop.
     [
       'a user stop with a run that is no number',

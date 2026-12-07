@@ -178,6 +178,17 @@ describe('decideStopSubagent (D18, D27)', () => {
     expect(apply(later, again)).toHaveLength(later.length)
   })
 
+  // Catches a foreground child's interactive Stop recording a full stop of the parent's turn, which would keep
+  // background results from waking the agent afterwards.
+  it('records the parent turn stop a foreground child causes as foreground-only when asked', () => {
+    const history = [user('first'), assistant('x'), runEntry(run('a', { background: false }))]
+    const decided = decideStopSubagent(facts(history, running), inputs(), 'a' as never, 'req', { foregroundOnly: true })
+    expect(decided.result).toBe('stopped-turn')
+    expect(decided.ops).toMatchObject([
+      { record: { type: 'turn-stop', value: { cause: 'user', foregroundOnly: true } } }
+    ])
+  })
+
   // Catches a repeat that stops the child's current run: the first request stopped run 1, so the repeat stops run 1
   // again, which the harness ignores once run 2 is the active one.
   it('stops only the run a repeated request first stopped', () => {

@@ -235,13 +235,17 @@ export type CompactThread = (
   instructions?: string
 ) => Promise<OperationResult<void | { compacted?: boolean; summary?: string }>>
 
+export interface InterruptOptions {
+  /** The stop ends only foreground work: background work keeps running, and its results still wake the thread. */
+  readonly foregroundOnly?: boolean
+}
 export interface ThreadHandle {
   readonly thread: Thread
   contextUsage(): Promise<OperationResult<ThreadContextUsage>>
   readonly input?: ThreadInput
   readonly compact?: CompactThread
   observe(sink: ObservationSink): Promise<OperationResult<Observation>>
-  interrupt?: () => Promise<OperationResult<void>>
+  interrupt?: (options?: InterruptOptions) => Promise<OperationResult<void>>
   release(): Promise<void>
 }
 export interface AgentRuntime {

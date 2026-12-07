@@ -100,12 +100,20 @@ export function decideOnOpen(
   return { ops, effects, result: null }
 }
 
+/** `foregroundOnly`: the stop leaves background work running, so its results still wake the agent. */
+export type StopOptions = { readonly foregroundOnly?: boolean }
+
 /**
  * `entries.userStop` (R5): the stop is recorded before the turn stops, so suppression survives a restart. It names the
  * turn last begun before its record (H2), so a repeated request, after a crash too, stops that turn and never a later
  * one; with no turn begun there is nothing to stop.
  */
-export function decideUserStop(facts: ConversationFacts, inputs: CallInputs, requestKey: string): Step<null> {
+export function decideUserStop(
+  facts: ConversationFacts,
+  inputs: CallInputs,
+  requestKey: string,
+  options: StopOptions = {}
+): Step<null> {
   const key = keys.turnStop(requestKey)
   const turn = stoppedTurn(facts.history, key)
   const goal = facts.lineage.kind === 'root' ? currentGoal(facts.history) : undefined
@@ -114,7 +122,10 @@ export function decideUserStop(facts: ConversationFacts, inputs: CallInputs, req
       {
         type: 'append-record',
         thread: facts.thread,
-        record: { type: 'turn-stop', value: { cause: 'user', at: inputs.now } },
+        record: {
+          type: 'turn-stop',
+          value: { cause: 'user', at: inputs.now, ...(options.foregroundOnly && { foregroundOnly: true as const }) }
+        },
         key
       },
       ...(!facts.keysSeen.has(key) && goal?.phase === 'active' && goal.armed
@@ -138,9 +149,13 @@ export function decideStopSubagent(
   facts: ConversationFacts,
   inputs: CallInputs,
   child: ThreadId,
-  requestKey: string
+  requestKey: string,
+  options: StopOptions = {}
 ): Step<SubagentStop> {
-  const stopTurn = (): Step<SubagentStop> => ({ ...decideUserStop(facts, inputs, requestKey), result: 'stopped-turn' })
+  const stopTurn = (): Step<SubagentStop> => ({
+    ...decideUserStop(facts, inputs, requestKey, options),
+    result: 'stopped-turn'
+  })
   if (facts.keysSeen.has(keys.turnStop(requestKey))) return stopTurn()
   const key = keys.subagentUserStop(requestKey)
   if (facts.keysSeen.has(key)) {

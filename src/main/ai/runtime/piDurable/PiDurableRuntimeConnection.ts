@@ -1064,7 +1064,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   async stopTask(taskId: string): Promise<boolean> {
     const child = (await this.childResource(taskId))?.handle
     if (!child?.interrupt) return false
-    const result = await child.interrupt()
+    const result = await child.interrupt({ foregroundOnly: !this.input.headless })
     if (result.status !== 'confirmed') throw new Error(result.error.message)
     return true
   }
@@ -1083,7 +1083,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   private async requestStop(): Promise<void> {
-    const result = await this.handle?.interrupt?.()
+    // An interactive Stop ends the foreground only, so later background results still wake the agent.
+    const result = await this.handle?.interrupt?.({ foregroundOnly: !this.input.headless })
     if (result && result.status !== 'confirmed') throw new Error(result.error.message)
     // Native user stop leaves background children running; only a headless Stop ends them too.
     if (this.input.headless) for (const id of this.childTasks.running()) await this.stopTask(id)
