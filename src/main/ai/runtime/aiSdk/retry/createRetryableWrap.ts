@@ -92,6 +92,16 @@ export interface CreateRetryableWrapOptions {
 }
 
 const RETRY_BASE_DELAY_MS = 1_000
+const MAX_TIMER_DELAY_MS = 2_147_483_647
+
+function rateLimitRetryDelay(cause: unknown): number {
+  if (!APICallError.isInstance(cause) || cause.statusCode !== 429) return 0
+  const header = cause.responseHeaders?.['retry-after']?.trim()
+  if (!header) return 0
+  if (/^\d+$/.test(header)) return Number(header) * 1_000
+  const date = Date.parse(header)
+  return Number.isNaN(date) ? 0 : Math.max(0, date - Date.now())
+}
 
 function rememberFallback(resolve: FallbackResolver): FallbackResolver {
   let result: Promise<RetryFallback | null> | undefined
@@ -165,13 +175,17 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   })
   const retryTransient: Retryable<LanguageModel> = async (context) => {
     const retry = await transientRetry(context)
-    return (
-      retry && {
-        ...retry,
-        model: context.current.model,
-        options: requestRepairs.length ? context.current.options : retry.options
-      }
-    )
+    if (!retry) return undefined
+
+    const delay = isErrorAttempt(context.current) ? rateLimitRetryDelay(context.current.error) : 0
+    // ai-retry caps provider delays at one minute, which can retry inside an active rate-limit window.
+    if (delay > MAX_TIMER_DELAY_MS) return undefined
+    return {
+      ...retry,
+      ...(delay > (retry.delay ?? 0) && { delay, backoffFactor: 1 }),
+      model: context.current.model,
+      options: requestRepairs.length ? context.current.options : retry.options
+    }
   }
   const sameModelRetries: Retryable<LanguageModel>[] = [
     ...requestRepairs,
