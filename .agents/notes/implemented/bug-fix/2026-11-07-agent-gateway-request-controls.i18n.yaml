@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-07-agent-gateway-request-controls.md
-2026-11-07-agent-gateway-request-controls.md: 5880c452456c9d1b81fed59429b49a70c8771b56
-2026-11-07-agent-gateway-request-controls.zh.md: 9c2ee9596f47c528e90f6138cd23eaf8d433392b
+2026-11-07-agent-gateway-request-controls.md: 455c2a1889110e1cddb292651697fa0398bbad38
+2026-11-07-agent-gateway-request-controls.zh.md: 5e351df51cd1ff14b2ec8a7e110e37d43bcca4c2

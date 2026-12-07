@@ -135,8 +135,10 @@ it.each([
   [undefined, 'openai-compatible', '/v1/chat/completions', { expected: undefined }],
   [undefined, 'openai-compatible', '/v1/chat/completions', { model: 32768, expected: 32768 }],
   [undefined, 'openai-compatible', '/v1/chat/completions', { call: 4096, expected: 4096 }],
-  ['openai-responses', 'openai', '/v1/responses'],
-  ['google-generate-content', 'google', '/v1beta/'],
+  ['openai-responses', 'openai', '/v1/responses', { expected: undefined }],
+  ['openai-responses', 'openai', '/v1/responses', { call: 12000, expected: 12000 }],
+  ['google-generate-content', 'google', '/v1beta/', { expected: undefined }],
+  ['google-generate-content', 'google', '/v1beta/', { call: 12000, expected: 12000 }],
   ['openai-chat-completions', 'azure', '/v1/chat/completions'],
   ['openai-responses', 'azure-responses', '/v1/chat/completions'],
   ['anthropic-messages', 'bedrock', '/v1/chat/completions'],
@@ -194,13 +196,11 @@ it.each([
   expect(gateway.requests[0].body).toMatchObject({ model: 'route-fixture:wire-model' })
   if (budget) {
     const body = JSON.parse(JSON.stringify(gateway.requests[0].body))
-    if (budget.expected === undefined) {
-      expect(body).not.toHaveProperty('max_tokens')
-      expect(body).not.toHaveProperty('max_completion_tokens')
-    } else {
-      expect(body.max_tokens ?? body.max_completion_tokens).toBe(budget.expected)
-    }
+    expect(
+      body.max_tokens ?? body.max_completion_tokens ?? body.max_output_tokens ?? body.config?.maxOutputTokens
+    ).toBe(budget.expected)
   }
+  if (budget && budget.expected === undefined) expect(binding.model.maxTokens).toBe(0)
 })
 
 it.each(['grok-cli', 'openai-codex'])('registers %s OAuth models with internal credentials', async (providerId) => {

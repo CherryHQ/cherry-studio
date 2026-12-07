@@ -1998,24 +1998,34 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
-  it('confirms a written summary for standalone compaction of a longer conversation', async () => {
-    mocks.binding.mockImplementation(async () =>
-      createTestBinding({ model: { ...MODEL, contextWindow: 1_000_000 }, stream: script.model })
-    )
-    setScript([assistantReply('First answer'), assistantReply('Second answer'), assistantReply('Compacted history')])
-    const { connection, events } = await connect()
-    await connection.send({ message: message('Original objective') })
-    await done(events)
-    events.length = 0
-    await connection.send({ message: message('Recent context '.repeat(8000)) })
-    await done(events)
+  it.each([
+    { modelLimit: 0, summaryBudget: 13_107 },
+    { modelLimit: 4096, summaryBudget: 4096 }
+  ])(
+    'writes a standalone compaction summary with a model limit of $modelLimit',
+    async ({ modelLimit, summaryBudget }) => {
+      mocks.binding.mockImplementation(async () =>
+        createTestBinding({
+          model: { ...MODEL, contextWindow: 1_000_000, maxTokens: modelLimit },
+          stream: script.model
+        })
+      )
+      setScript([assistantReply('First answer'), assistantReply('Second answer'), assistantReply('Compacted history')])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Original objective') })
+      await done(events)
+      events.length = 0
+      await connection.send({ message: message('Recent context '.repeat(8000)) })
+      await done(events)
 
-    await expect(connection.compact!()).resolves.toEqual({
-      status: 'confirmed',
-      value: { compacted: true, summary: 'Compacted history' }
-    })
-    expect(script.calls).toHaveLength(3)
-  })
+      await expect(connection.compact!()).resolves.toEqual({
+        status: 'confirmed',
+        value: { compacted: true, summary: 'Compacted history' }
+      })
+      expect(script.calls).toHaveLength(3)
+      expect(script.calls[2].maxTokens).toBe(summaryBudget)
+    }
+  )
 
   it('shows an unchanged-history reply when manual compaction has no summary to commit', async () => {
     const { connection, events } = await connect()
