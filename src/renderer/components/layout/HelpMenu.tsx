@@ -13,7 +13,7 @@ export function HelpMenu({
 }: {
   onFeedbackClick: () => void
   /** Runs the action once the whole account menu has closed and focus has settled. */
-  runAfterClose: (action: () => void | Promise<void>) => void
+  runAfterClose: (action: () => void | Promise<void>, options?: { restoreFocus?: boolean }) => void
 }) {
   const { t, i18n } = useTranslation()
   const { openSmartMiniApp } = useMiniAppPopup()
@@ -37,11 +37,11 @@ export function HelpMenu({
         <span className="min-w-0 flex-1 truncate text-left">{t('help.title')}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent sideOffset={8} className="w-52">
-        <DropdownMenuItem onSelect={() => runAfterClose(openReleaseNotes)}>
+        <DropdownMenuItem onSelect={() => runAfterClose(openReleaseNotes, { restoreFocus: true })}>
           <Sparkles aria-hidden />
           {t('help.whats_new')}
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => runAfterClose(openDocs)}>
+        <DropdownMenuItem onSelect={() => runAfterClose(openDocs, { restoreFocus: true })}>
           <BookOpen aria-hidden />
           {t('help.guide')}
         </DropdownMenuItem>

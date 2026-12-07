@@ -88,6 +88,7 @@ export default function Sidebar({
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const openingNotificationsRef = useRef(false)
+  const restoreFocusAfterActionRef = useRef(false)
   const pendingMenuActionRef = useRef<(() => void | Promise<void>) | null>(null)
   const [hoverVisible, setHoverVisible] = useState(false)
   const activeSidebarWidth = previewSidebarWidth ?? sidebarWidth
@@ -124,8 +125,9 @@ export default function Sidebar({
     [layout]
   )
   const runAfterUserMenuClose = useCallback(
-    (action: () => void | Promise<void>) => {
+    (action: () => void | Promise<void>, options?: { restoreFocus?: boolean }) => {
       pendingMenuActionRef.current = action
+      restoreFocusAfterActionRef.current = options?.restoreFocus === true
       handleUserMenuOpenChange(false)
     },
     [handleUserMenuOpenChange]
@@ -185,7 +187,9 @@ export default function Sidebar({
           const action = pendingMenuActionRef.current
           if (!action) return
           pendingMenuActionRef.current = null
-          event.preventDefault()
+          // Actions that only open a tab leave focus on the avatar; dialogs take focus themselves.
+          if (!restoreFocusAfterActionRef.current) event.preventDefault()
+          restoreFocusAfterActionRef.current = false
           void Promise.resolve()
             .then(action)
             .catch((error) => logger.error('Failed to run account menu action', error as Error))

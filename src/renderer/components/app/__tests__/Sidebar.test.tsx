@@ -63,7 +63,7 @@ vi.mock('../sidebarShortcuts', () => ({
   useSidebarShortcutRegistry: () => ({ resolve: mocks.registryResolve })
 }))
 vi.mock('../../UserAccountPanel', async () => {
-  const { DropdownMenuItem } = await vi.importActual<UIModule>('@cherrystudio/ui')
+  const { DropdownMenuItem } = await vi.importActual<typeof UIModule>('@cherrystudio/ui')
   return {
     UserAccountPanel: ({ onRequestClose, children }: { onRequestClose?: () => void; children?: ReactNode }) => (
       <>
@@ -410,6 +410,9 @@ describe('app Sidebar', () => {
 
     await user.keyboard('{ArrowRight}{Enter}')
     await waitFor(() => expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument())
+    // Opening a tab does not move DOM focus, so focus returns to the avatar instead of the document.
+    // A hidden sidebar's flyout unmounts with the menu, so there is no avatar to return to.
+    if (width !== 0) await waitFor(() => expect(within(sidebar).getByRole('button', { name: 'User' })).toHaveFocus())
   })
 
   it('closes both menus and gives focus to the feedback dialog', async () => {
