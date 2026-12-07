@@ -22,7 +22,10 @@ output stays in history as an aborted attempt and is excluded from subsequent mo
 failure retains its upstream error. Reopening also resumes generation interrupted by host exit.
 
 `durableDesktop.ts` installs native coding tools, codemode and tool search, Cherry's
-prompt and selected skills. `durableMcp.ts` connects Cherry-selected MCP servers through
+prompt (`cherry.desktop` for roots and `cherry.desktop-child` with only workspace `project_context` and
+`cwd` for isolated subagents) and selected skills. Non-forked subagents use `childAgentConfig` by default
+(clearing `instructions` with `null`), while `fork: true` children and Agents with
+`configuration.subagent_context: 'inherit'` keep the parent's `agentConfig`. `durableMcp.ts` connects Cherry-selected MCP servers through
 linked transports. Ordinary MCP tools start deferred; `tool_search` can find and load them
 for direct model calls. Scripts can discover and call them through native codemode before
 and after loading. `automation` stays offered upfront, and nested calls still pass the shared approval gate. Replay safety follows the server's explicit
