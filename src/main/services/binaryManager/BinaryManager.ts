@@ -692,6 +692,18 @@ export class BinaryManager extends BaseService {
         }
       }
 
+      // A package manager shipped inside a managed interpreter (npm inside
+      // node, pipx inside python) has no install entry of its own. Its shim
+      // still resolves inside the host's install, so it is applied to Cherry
+      // rather than a foreign conflict.
+      const provided = await this.resolveRuntimeProvidedRecipe(name, tool)
+      if (provided) {
+        return {
+          application: { status: 'applied', ...(provided.version ? { version: provided.version } : {}) },
+          mise: { path: provided.path, ...(provided.version ? { version: provided.version } : {}) }
+        }
+      }
+
       const shimPath = await findCommandShim(name, hasExecutableCandidateShim)
       if (!shimPath) return { application: { status: 'absent' } }
       if (await this.resolveManagedBinaryPath(name)) {
@@ -1398,6 +1410,30 @@ export class BinaryManager extends BaseService {
     return null
   }
 
+  /**
+   * Resolve a package manager that mise ships inside another managed runtime.
+   * These backends have no `mise ls` entry of their own, but their shim resolves
+   * to a target inside the host's install (npm -> node, pipx -> python). Without
+   * this check such a shim is read as a foreign binary and the recipe can never
+   * be installed, updated or removed.
+   */
+  private async resolveRuntimeProvidedRecipe(
+    name: string,
+    tool: string
+  ): Promise<{ path: string; canonical: string; version?: string } | null> {
+    const hostRuntime = RUNTIME_DEPS[tool]
+    if (!hostRuntime) return null
+    const runnable = await this.resolveRunnableShim(name, tool)
+    if (!runnable) return null
+    const hostTool = hostRuntime.split('@')[0]
+    const { stdout } = await this.runMise(['ls', '--json', hostTool])
+    const entries = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>).flat()
+    const hostEntry = entries.find((entry) => entry.active)
+    if (!hostEntry) return null
+    if (!(await this.isWithinInstall(hostEntry, runnable.canonical))) return null
+    return { ...runnable, version: hostEntry.version }
+  }
+
   /** Whether a resolved target belongs to the recipe's own active install. */
   private async isWithinInstall(entry: MiseInstallEntry, canonical: string): Promise<boolean> {
     // When mise omits install_path there is nothing to attribute against, so the
@@ -1419,7 +1455,9 @@ export class BinaryManager extends BaseService {
     const { stdout } = await this.runMise(['ls', '--json', tool])
     const entries = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>).flat()
     const activeEntry = entries.find((entry) => entry.active)
-    if (!activeEntry) return false
+    if (!activeEntry) {
+      return (await this.resolveRuntimeProvidedRecipe(name, tool)) !== null
+    }
     const runnable = await this.resolveRunnableShim(name, tool)
     return (
       runnable !== null &&
