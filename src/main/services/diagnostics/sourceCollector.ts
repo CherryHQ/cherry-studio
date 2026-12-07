@@ -6,6 +6,7 @@ import { finished } from 'node:stream/promises'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { logFileOverlaps, parseLogFileName } from '@main/core/logger/logFileName'
 import {
   createAtomicWriteStream,
   lstat,
@@ -28,7 +29,6 @@ import type {
 } from './types'
 
 const logger = loggerService.withContext('DiagnosticSourceCollector')
-export const LOG_NAME = /^app(?:-error)?\.(\d{4}-\d{2}-\d{2})(?:\.\d+\.log|\.log(?:\.\d+)?)$/
 const MAX_JSON_LINE_BYTES = 16 * 1024 * 1024
 
 export interface RawLine {
@@ -169,16 +169,8 @@ function classifyLine(line: RawLine, kind: DiagnosticFileSourceKind, range: Diag
 }
 
 export function logMayOverlapRange(fileName: string, range: DiagnosticTimeRange): boolean {
-  const match = LOG_NAME.exec(fileName)
-  if (!match) return false
-
-  const [year, month, day] = match[1].split('-').map(Number)
-  const dayStart = new Date(year, month - 1, day)
-  if (dayStart.getFullYear() !== year || dayStart.getMonth() !== month - 1 || dayStart.getDate() !== day) {
-    return false
-  }
-  const nextDay = new Date(year, month - 1, day + 1)
-  return dayStart.getTime() <= range.toMs && nextDay.getTime() > range.fromMs
+  const logFile = parseLogFileName(fileName)
+  return logFile !== undefined && logFileOverlaps(logFile, range.fromMs, range.toMs)
 }
 
 async function scanSnapshot(

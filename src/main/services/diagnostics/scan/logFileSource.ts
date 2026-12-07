@@ -1,10 +1,11 @@
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 
+import { compareLogFileNames, parseLogFileName } from '@main/core/logger/logFileName'
 import { openReadableFileSnapshot } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
-import { LOG_NAME, logMayOverlapRange, parseLogTimestampString, readRawLines } from '../sourceCollector'
+import { logMayOverlapRange, parseLogTimestampString, readRawLines } from '../sourceCollector'
 import type { DiagnosticTimeRange } from '../types'
 import type { ErrorLogScan, LogRecord, ScanLevel } from './types'
 
@@ -95,17 +96,6 @@ function isInRange(timestampMs: number, range: DiagnosticTimeRange): boolean {
 }
 
 /**
- * Splits a shard name into its date-ordered base, its naming generation and its numeric index.
- * Legacy `.log.2` shards of an upgrade day were written before the current `.2.log` ones.
- */
-function shardKey(fileName: string): readonly [string, number, number] {
-  const match = /^(.*\d{4}-\d{2}-\d{2})(?:\.(\d+)\.log|\.log(?:\.(\d+))?)$/.exec(fileName)
-  if (!match) return [fileName, 0, 0]
-  const [, base, current, legacy] = match
-  return current ? [base, 1, Number(current)] : [base, 0, Number(legacy ?? 0)]
-}
-
-/**
  * Reads every `app-error.*.log` file overlapping the range into LogRecords.
  * `logsDir` is injected (rather than resolved via `@application`) so tests can
  * point it at a temporary directory.
@@ -140,22 +130,15 @@ export async function collectErrorLogRecords(
   signal?.throwIfAborted()
 
   const fileNames = entries
-    .filter(
-      (entry) =>
-        entry.isFile() &&
-        entry.name.startsWith('app-error.') &&
-        LOG_NAME.test(entry.name) &&
-        logMayOverlapRange(entry.name, range)
-    )
-    .map((entry) => entry.name)
-    // Rotation creates each shard with the next index, so read them in numeric order: a plain
-    // sort puts `.log.10` before `.log.2` and lets older shards evict newer records from the ring.
-    .sort((a, b) => {
-      const [baseA, generationA, shardA] = shardKey(a)
-      const [baseB, generationB, shardB] = shardKey(b)
-      if (baseA !== baseB) return baseA < baseB ? -1 : 1
-      return generationA - generationB || shardA - shardB
+    .flatMap((entry) => {
+      const logFile = entry.isFile() ? parseLogFileName(entry.name) : undefined
+      return logFile?.family === 'app-error' && logMayOverlapRange(entry.name, range)
+        ? [{ name: entry.name, logFile }]
+        : []
     })
+    // Read shards in write order, so older shards cannot evict newer records from the ring.
+    .sort((a, b) => compareLogFileNames(a.logFile, b.logFile))
+    .map(({ name }) => name)
 
   for (const fileName of fileNames) {
     signal?.throwIfAborted()
