@@ -22,7 +22,7 @@ The hold also hides five behaviors that become visible once a reply settles:
 
 ### Scope
 
-This applies to interactive desktop turns (`headless !== true`) on Claude Code and Pi Durable, including turns sent from a paired device through remote access. Channel, scheduled-task, delivery-recovery and doctor turns (`headless: true`) keep today's hold, Stop and continuation behavior: nobody watches them for a later result. Codex, Cursor and ACP do not hold replies today and are unchanged.
+This applies to interactive desktop turns (`headless !== true`) on Claude Code and Pi Durable, including turns sent from a paired device through remote access. Channel, scheduled-task, delivery-recovery and doctor turns (`headless: true`) keep today's hold, Stop and continuation behavior: nobody watches them for a later result. Codex, Cursor and ACP agents do not hold replies, and this Spec does not change their drivers. Since #26680, Codex and ACP agents also report background tasks to Main without holding the reply (`awaitingReply: false`). The Main rules that read background work therefore apply to them as well: the session-list indicator, the delete and archive confirmation, the waiting state, and the edit and reassign confirmation.
 
 A background task is any task the main agent starts in the background: a subagent, a workflow, or a `run_in_background` shell. The rules below apply to all of them.
 
@@ -86,14 +86,11 @@ New wire fields are optional, so older desktops and older mobile clients keep wo
 
 Pi Durable's `subagent` tool description also permits `background: true` when the user asks for background execution. Claude Code's tool text comes from the SDK and is unchanged. The final layer updates `agent-session-runtime.md`, the remote access and remote protocol READMEs, and the affected package READMEs.
 
-### Undecided: where running background tasks are shown
+### Where running background tasks are shown
 
-Two placements remain under review in a local prototype:
+Running background tasks are listed in a one-line card styled like the queued follow-ups dock and placed directly above it (prototype variant B2). The card lists the running task names, expands in place, and each row opens the task's Flow view. It hides when no task is running. It replaces the task chips under the latest message. The existing task cards in the launching message and the Flow view are unchanged.
 
-- **A row above the composer:** a one-line card styled like the queued follow-ups dock and placed directly above it, listing the running task names. It expands in place, and each row opens the task's Flow view. It hides when no task is running.
-- **A header button with a right-pane page:** a header button shows the running count and opens a "Background tasks" page in the right pane. The page groups tasks as pending, running and finished.
-
-Both replace the task chips under the latest message. The existing task cards in the launching message and the Flow view are unchanged. Two details are also open. One is whether the row's expanded entries carry their own Stop, which would sit next to the queued follow-ups' Remove. The other is whether the queued follow-ups dock expands on its own while a message waits for background work. This Spec is updated with the choice before the renderer layer.
+Two details are still open. One is whether the card's expanded rows carry their own Stop, which would sit next to the queued follow-ups' Remove. The other is whether the queued follow-ups dock expands on its own while a message waits for background work. This Spec is updated with both before the renderer layer.
 
 ## Alternatives considered
 
@@ -102,13 +99,14 @@ Both replace the task chips under the latest message. The existing task cards in
 - **Settle the reply but keep Stop ending background work:** Stop in a later turn would kill work the user started earlier.
 - **Force the rebuild after a grace period** (#20880): ends live work without asking the user.
 - **Hand background results to the foreground agent:** an edit, a reassignment or a rebuild would take effect at once, while the replaced connection only finished its tasks and their results went to the agent in the foreground. On Claude Code the CLI wakes the replaced main agent on every task completion, and the host cannot stop it, so that agent could still call tools based on a deleted conversation or an old workspace. Pi Durable could deliver those results quietly through `agent-behavior`, but the runtimes stay aligned. Shelved until the Claude Code runtime is retired.
+- **A header button with a right-pane page** (prototype variant C): the button shows the running count and opens a "Background tasks" page in the right pane, grouped as pending, running and finished. The task names stay out of sight until the user opens the pane. Not chosen for the first implementation.
 - **Move a running foreground subagent to the background:** Pi Durable needs native re-parenting for it. An experiment that gave every child a background owner worked, but it moved the turn-to-child abort cascade from native ownership into Cherry code. Deferred.
 - **Apply the same change to channel and headless turns:** nobody is watching them, and a later result would arrive on a channel as an unsolicited message. Deferred.
 - **Never ask from background subagents, denying like a headless turn:** the user's own ask rules would silently become denials, and under Ask Before Acting a background task could not run any command. Claude Code itself surfaces these prompts. Changing that is a permission-policy decision outside this Spec.
 
 ## Acceptance criteria
 
-- AC1 — In an interactive session on Claude Code and on Pi Durable, a reply whose main agent launched a background subagent and finished its turn settles: the composer shows Send and the session list stops showing streaming, while the subagent's task chip keeps updating. (verification: unit — Main reducer and runtime service owner; Electron — runtime integration owner)
+- AC1 — In an interactive session on Claude Code and on Pi Durable, a reply whose main agent launched a background subagent and finished its turn settles: the composer shows Send and the session list stops showing streaming, while the subagent's task card in the launching message keeps updating. (verification: unit — Main reducer and runtime service owner; Electron — runtime integration owner)
 - AC2 — While that subagent runs, a newly sent message starts a new turn at once on both runtimes. (verification: unit — Main runtime service owner; Electron — runtime integration owner)
 - AC3 — A result that arrives while the session is idle produces a new assistant row at the end of the branch with the background-work label, and the launching message keeps its content; a result that arrives while a reply is open stays in that reply without an extra row. (verification: unit — Main handoff and subagent wake tests with `setupTestDatabase`; Electron — runtime integration owner)
 - AC4 — Session Stop during a later turn ends that turn and its foreground subagents, while a running background subagent continues and later reports; per-task Stop ends only its own task. (verification: unit — Pi Durable connection and Claude Code owner tests; Electron — runtime integration owner)
@@ -126,11 +124,12 @@ Both replace the task chips under the latest message. The existing task cards in
 
 ## Risks
 
-- A single user request can again produce several assistant rows, the shape #20658 complained about. The background-work label and the live task chips are the mitigation, and Claude Code uses the same model.
+- A single user request can again produce several assistant rows, the shape #20658 complained about. The background-work label and the live background task card are the mitigation, and Claude Code uses the same model.
 - If the SDK spares only background agents and workflows, a Claude Code background shell still ends on Stop.
 - Retaining the Claude Code subprocess on Stop changes a long-standing path. A Stop that never confirms must still end the reply within the existing Stop bound.
 - A confirmed quit, a crash or a forced kill still ends background work: the Claude Code subprocess exits, and Pi Durable marks running children interrupted when it reopens. Asynchronous use makes this more common; restart behavior is unchanged by this Spec.
-- A stuck background task keeps its chip and the session-list indicator until the user stops it. That is visible, but it is not resolved automatically.
+- A stuck background task stays in the background task card and keeps the session-list indicator until the user stops it. That is visible, but it is not resolved automatically.
 - While background work runs, a rebuild-requiring change waits and an edit or a reassignment asks to stop the tasks. A long background task delays these actions, and the only immediate path ends the work.
+- A background shell that never ends, such as a dev server, keeps channel messages, scheduled runs and deliveries waiting on its session until it ends or the user stops it.
 - The remote protocol change spans two repositories and releases. A peer without the matching version misses the label, the task list or the live approval.
 - Under Ask Before Acting, every shell command of a background subagent asks. A long background run can then wait on approvals while the user works in another session, and the pending badge is the only signal outside it.
