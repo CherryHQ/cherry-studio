@@ -392,6 +392,55 @@ describe('LocalModelsSection', () => {
     expect(within(embeddingCard()).getByText('settings.dependencies.localModels.repair')).toBeInTheDocument()
   })
 
+  it('says which stage a download is in and which mirror serves the model files', async () => {
+    mockRoutes(() => Promise.resolve())
+    publishLocalModelStatus(EMBEDDING, { status: 'downloading', percent: 5, stage: 'runtime', source: 'stale.example' })
+
+    render(<LocalModelsSection />)
+    await screen.findAllByRole('listitem')
+
+    expect(
+      await within(embeddingCard()).findByText('settings.dependencies.localModels.stage.runtime')
+    ).toBeInTheDocument()
+    expect(within(embeddingCard()).queryByText(/stale\.example/)).not.toBeInTheDocument()
+
+    act(() =>
+      publishLocalModelStatus(EMBEDDING, {
+        status: 'downloading',
+        percent: 30,
+        stage: 'weights',
+        source: 'hf-mirror.com'
+      })
+    )
+    expect(within(embeddingCard()).getByText('settings.dependencies.localModels.stage.weights')).toBeInTheDocument()
+    expect(within(embeddingCard()).getByText(/hf-mirror\.com/)).toBeInTheDocument()
+  })
+
+  it.each([
+    { status: 'error', errorCode: 'incomplete_cache' },
+    // Weights kept but the projector missing reads as not_downloaded, not as a broken install.
+    { status: 'not_downloaded' }
+  ] as const)('offers to resume an interrupted download that kept some files ($status)', async (state) => {
+    const user = userEvent.setup()
+    mockRoutes(() => Promise.resolve({ result: 'ready' }))
+    publishLocalModelStatus(EMBEDDING, {
+      ...state,
+      percent: 0,
+      keptBytes: 600 * 1024 ** 2,
+      remainingDownloadBytes: 14 * 1024 ** 2
+    })
+
+    render(<LocalModelsSection />)
+    await screen.findAllByRole('listitem')
+
+    expect(
+      await within(embeddingCard()).findByText('settings.dependencies.localModels.notice.short.partial')
+    ).toBeInTheDocument()
+    expect(screen.queryByText('settings.dependencies.localModels.notice.short.incompleteCache')).not.toBeInTheDocument()
+    await user.click(within(embeddingCard()).getByText('settings.dependencies.localModels.resume'))
+    expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id: EMBEDDING })
+  })
+
   it('shows an explicit unsupported state once both cards report unsupported (e.g. Intel Mac)', async () => {
     mockRoutes(() => Promise.resolve())
     publishLocalModelStatus(EMBEDDING, { status: 'unsupported', percent: 0 })

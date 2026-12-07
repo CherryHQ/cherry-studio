@@ -6,6 +6,7 @@ import {
   ChevronDown,
   CircleAlert,
   CircleHelp,
+  CirclePause,
   ChevronRight,
   Cpu,
   Download,
@@ -133,6 +134,11 @@ const CARD_NOTICES = {
     fullKey: 'settings.dependencies.localModels.notice.incompleteCache',
     actionKey: 'settings.dependencies.localModels.repair'
   },
+  partial: {
+    shortKey: 'settings.dependencies.localModels.notice.short.partial',
+    fullKey: 'settings.dependencies.localModels.notice.partial',
+    actionKey: 'settings.dependencies.localModels.resume'
+  },
   missingRuntime: {
     shortKey: 'settings.dependencies.localModels.notice.short.missingRuntime',
     fullKey: 'settings.dependencies.localModels.notice.missingRuntime',
@@ -141,6 +147,12 @@ const CARD_NOTICES = {
 } as const
 
 type CardNotice = keyof typeof CARD_NOTICES
+
+const DOWNLOAD_STAGE_KEYS = {
+  preparing: 'settings.dependencies.localModels.stage.preparing',
+  runtime: 'settings.dependencies.localModels.stage.runtime',
+  weights: 'settings.dependencies.localModels.stage.weights'
+} as const
 
 const ENGINE_STATUS_KEYS = {
   active: 'settings.dependencies.localModels.engine.active',
@@ -337,11 +349,15 @@ function useLocalModelCard(id: LocalModelBundleId, name: string, onCreateAgent?:
         : (notice ??
           (localModel.status === 'error'
             ? localModel.errorCode === 'incomplete_cache'
-              ? 'incompleteCache'
+              ? localModel.keptBytes
+                ? 'partial'
+                : 'incompleteCache'
               : 'downloadFailed'
             : localModel.hintCode === 'missing_shared_runtime'
               ? 'missingRuntime'
-              : null)),
+              : localModel.status === 'not_downloaded' && localModel.keptBytes
+                ? 'partial'
+                : null)),
     download
   }
 }
@@ -397,11 +413,8 @@ const ModelCard: FC<ModelCardProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const card = MODEL_CARDS[id]
   const name = useDisplayName()(id)
-  const { status, percent, remainingDownloadBytes, notice, download, cancel, enable } = useLocalModelCard(
-    id,
-    name,
-    capability === 'llm' ? onCreateAgent : undefined
-  )
+  const { status, percent, remainingDownloadBytes, keptBytes, stage, source, notice, download, cancel, enable } =
+    useLocalModelCard(id, name, capability === 'llm' ? onCreateAgent : undefined)
   const isChat = capability === 'llm'
   const ready = status === 'ready'
   const downloading = status === 'downloading'
@@ -425,16 +438,18 @@ const ModelCard: FC<ModelCardProps> = ({
 
   let footerStatus: ReactNode
   if (notice) {
-    const Icon = notice === 'missingRuntime' ? CircleHelp : CircleAlert
+    // Resumable states are not failures: the files on disk only need the rest fetched.
+    const resumable = notice === 'missingRuntime' || notice === 'partial'
+    const Icon = notice === 'partial' ? CirclePause : resumable ? CircleHelp : CircleAlert
     footerStatus = (
       <span
         className={cn(
           'flex min-w-0 items-center gap-1.5',
-          notice === 'missingRuntime' ? 'text-info-subtle-foreground' : 'text-destructive'
+          resumable ? 'text-info-subtle-foreground' : 'text-destructive'
         )}
         title={t(CARD_NOTICES[notice].fullKey)}>
         <Icon className="size-3.5 shrink-0 text-current" aria-hidden="true" />
-        <span className="truncate">{t(CARD_NOTICES[notice].shortKey)}</span>
+        <span className="truncate">{t(CARD_NOTICES[notice].shortKey, { size: formatFileSize(keptBytes ?? 0) })}</span>
         {notice === 'missingRuntime' && remainingDownloadBytes !== undefined && remainingDownloadBytes > 0 && (
           <span className="shrink-0">· {formatFileSize(remainingDownloadBytes)}</span>
         )}
@@ -462,7 +477,7 @@ const ModelCard: FC<ModelCardProps> = ({
     action = (
       <Button variant="outline" size="sm" onClick={resolve}>
         {(notice === 'downloadFailed' || notice === 'incompleteCache') && <RefreshCw className="size-3.5" />}
-        {notice === 'missingRuntime' && <Download className="size-3.5" />}
+        {(notice === 'missingRuntime' || notice === 'partial') && <Download className="size-3.5" />}
         {t(CARD_NOTICES[notice].actionKey)}
       </Button>
     )
@@ -567,9 +582,12 @@ const ModelCard: FC<ModelCardProps> = ({
           <>
             <div className="min-w-0 flex-1">
               <Progress value={percent} className="h-1" />
-              <div className="mt-1.5 flex justify-between text-muted-foreground tabular-nums">
-                <span>{t('settings.dependencies.localModels.status.downloading')}</span>
-                <span>{percent}%</span>
+              <div className="mt-1.5 flex justify-between gap-2 text-muted-foreground tabular-nums">
+                <span className="truncate">
+                  {t(stage ? DOWNLOAD_STAGE_KEYS[stage] : 'settings.dependencies.localModels.status.downloading')}
+                  {stage === 'weights' && source && <span className="text-foreground-tertiary"> · {source}</span>}
+                </span>
+                <span className="shrink-0">{percent}%</span>
               </div>
             </div>
             <Button
