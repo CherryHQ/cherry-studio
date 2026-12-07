@@ -147,13 +147,22 @@ export async function prepareDurableDesktop(
     registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
     registry.install(createToolSearchExtension())
     registry.install(mcp.extension)
-    registry.install(native.defineExtension({ name: 'cherry.desktop', sections: prompt.sections }))
+    const desktopExtensionName = 'cherry.desktop'
+    const childDesktopExtensionName = 'cherry.desktop-child'
+    registry.install(native.defineExtension({ name: desktopExtensionName, sections: prompt.sections }))
+    registry.install(native.defineExtension({ name: childDesktopExtensionName, sections: prompt.childSections }))
     if (namespace) {
       for (const extension of registry.snapshot().installed()) {
         registry.uninstall(extension)
         registry.install(native.defineExtension({ ...extension, name: `${namespace}/${extension.name}` }))
       }
     }
+    const installed = registry.snapshot().installed()
+    const rootDesktopName = namespace ? `${namespace}/${desktopExtensionName}` : desktopExtensionName
+    const childDesktopName = namespace ? `${namespace}/${childDesktopExtensionName}` : childDesktopExtensionName
+    const disabledTools = installed
+      .flatMap((extension) => extension.tools ?? [])
+      .filter((tool) => isDisabled(tool.name))
     const environment = new NodeExecutionEnv({
       cwd,
       shellPath: resolvePiShellPath(),
@@ -161,21 +170,22 @@ export async function prepareDurableDesktop(
       shellEnv: mergePiShellExecutionEnv(env)
     })
     const agentConfig: AgentChange = {
-      ...(namespace && { extensions: registry.snapshot().installed() }),
-      tools: {
-        remove: registry
-          .snapshot()
-          .installed()
-          .flatMap((extension) => extension.tools ?? [])
-          .filter((tool) => isDisabled(tool.name))
-      },
+      extensions: installed.filter((extension) => extension.name !== childDesktopName),
+      tools: { remove: disabledTools },
       cwd,
       instructions: prompt.instructions
+    }
+    const childAgentConfig: AgentChange = {
+      extensions: installed.filter((extension) => extension.name !== rootDesktopName),
+      tools: { remove: disabledTools },
+      cwd,
+      instructions: null
     }
     return {
       snapshot,
       registry,
       agentConfig,
+      childAgentConfig,
       mcp,
       environment,
       approval: {
