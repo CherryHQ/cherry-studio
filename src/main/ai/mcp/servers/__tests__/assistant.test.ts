@@ -3,14 +3,24 @@
  * dotenv variants and private-key/cert material, not just `.env`/`.env.local`.
  */
 
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 import type { Client } from '@modelcontextprotocol/client'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { net, shell } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const desktopRegion = vi.hoisted(() => ({
+  getEdition: () => 'global' as const,
+  takeStartupCredentials: vi.fn<() => CherryAccountCredentials | null>(),
+  resetToSystemEdition: vi.fn(),
+  resolveLoginEdition: () => 'global' as const
+}))
 
 const mocks = vi.hoisted(() => ({
   agentCreate: vi.fn(),
@@ -20,6 +30,12 @@ const mocks = vi.hoisted(() => ({
   diagnoseEndpoint: vi.fn(),
   doctorRun: vi.fn()
 }))
+
+vi.mock('systeminformation', () => ({
+  uuid: vi.fn(async () => ({ os: 'abcdef12123456789abc1234567890ab', hardware: '', macs: [] }))
+}))
+
+vi.mock('@main/services/DesktopRegionService', () => ({ desktopRegionService: desktopRegion }))
 
 vi.mock('@application', async () => {
   const base = (await import('@test-mocks/main/application')).mockApplicationFactory({
@@ -49,8 +65,18 @@ vi.mock('@data/services/ProviderService', () => ({
 
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 
+import { application } from '@application'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import type { AssistantToolName } from '@main/ai/toolApproval/assistantToolNames'
+import {
+  type CherryAccountCredentials,
+  cherryAccountCredentialStore
+} from '@main/services/cherryCloud/CherryAccountCredentialStore'
+import { CherryCloudLoopbackCallback } from '@main/services/cherryCloud/CherryCloudLoopbackCallback'
+import { CherryCloudService } from '@main/services/cherryCloud/CherryCloudService'
+import { createDeviceKeyPair } from '@main/services/cherryCloud/crypto'
+import { NetworkService } from '@main/services/network'
+import * as probes from '@main/services/network/probes'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { isAllowedNavigationPath } from '@shared/utils/navigationPath'
@@ -559,6 +585,47 @@ describe('diagnose health', () => {
     expect(health).toMatchObject({ status: 'unreachable', dns: { kind: 'dns', code: 'ENOTFOUND' } })
   })
 
+  it.each(['cherryin', 'deepseek', 'openai'])('preserves the ordinary %s diagnostic and its 30s cache', async (id) => {
+    const base = { providerId: id, host: 'https://api.example:8443' }
+    const cache = application.get('CacheService')
+    if (id !== 'cherryin') {
+      mocks.providerGetById.mockReturnValue({ id, apiKeys: [], endpointConfigs: { chat: { baseUrl: endpoint } } })
+      expect(JSON.parse(await diagnoseHealth(id))).toEqual({ ...base, status: 'error', error: 'No API key configured' })
+      expect(mocks.diagnoseEndpoint).not.toHaveBeenCalled()
+      cache.delete(`assistant:health:${id}`)
+    }
+    mockProvider()
+    const latency = { status: 'ok', latencyMs: 12 }
+    const httpStatus = id === 'cherryin' ? 200 : 401
+    mocks.diagnoseEndpoint.mockResolvedValue({
+      verdict: 'reachable',
+      dns: ok,
+      tls: ok,
+      proxy: { configuredMode: 'system' },
+      http: { ...ok, data: { status: httpStatus } }
+    })
+
+    const first = await diagnoseHealth(id)
+    expect(JSON.parse(first)).toEqual({
+      ...base,
+      status: 'reachable',
+      dns: latency,
+      tls: latency,
+      proxy: { mode: 'system' },
+      http: { ...latency, httpStatus }
+    })
+    expect(await diagnoseHealth(id)).toBe(first)
+    expect(mocks.diagnoseEndpoint).toHaveBeenCalledExactlyOnceWith(
+      { id: `provider:${id}`, url: endpoint },
+      expect.any(AbortSignal)
+    )
+    expect(cache.set).toHaveBeenLastCalledWith(
+      `assistant:health:${id}`,
+      expect.objectContaining({ content: [{ type: 'text', text: first }] }),
+      30_000
+    )
+  })
+
   it('does not probe a provider without an API key', async () => {
     mocks.providerGetById.mockReturnValue({ apiKeys: [], endpointConfigs: { chat: { baseUrl: endpoint } } })
     const health = JSON.parse(await diagnoseHealth('health-no-key')) as { error: string }
@@ -590,6 +657,357 @@ describe('diagnose health', () => {
     }
     expect(health).toMatchObject({ status: 'reachable', host: 'https://api.example:8443' })
     expect(health.error).toBeUndefined()
+  })
+})
+
+describe('diagnose managed Cherry health', () => {
+  const subscription = 'cherryai-subscription'
+  const cloudOrigin = 'https://cloud.cherryai.com'
+  const cherryAiOrigin = 'https://api.cherry-ai.com'
+  const accountPath = '/api/v1/account'
+  const refreshPath = '/api/v1/product-sessions/refresh'
+  const expiresAt = '2030-02-01T03:04:05Z'
+  const sessionId = randomUUID()
+  const accountId = randomUUID()
+  const deviceId = randomUUID()
+  const netFetch = vi.mocked(net.fetch)
+  const privateRefreshToken = 'F'.repeat(42) + 'A'
+  const token = (character: string) => character.repeat(42) + 'A'
+  const refreshed = (character = 'G') =>
+    Response.json({
+      token_set: {
+        token_type: 'Bearer',
+        access_token: token(character),
+        refresh_token: token('H'),
+        expires_in: 600,
+        session_id: sessionId,
+        session_expires_at: expiresAt
+      }
+    })
+  const refused = (status: number, code?: string) =>
+    Response.json(
+      { error: { code: code ?? 'REAUTH_REQUIRED' } },
+      { status, headers: code ? { 'Cherry-Error-Code': code } : undefined }
+    )
+  const account = () =>
+    Response.json({
+      account: { id: accountId, display_name: 'Private display name' },
+      session: { id: sessionId, expires_at: expiresAt },
+      device: { id: deviceId },
+      entitlements: [
+        { plan_id: randomUUID(), plan_name: 'Plus', is_free: false, status: 'active', model_ids: ['plus'] }
+      ]
+    })
+  let service: CherryCloudService
+  let client: Client
+
+  beforeEach(async () => {
+    vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_API_ORIGIN', '')
+    vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET', 'fixture-cloud-client-secret')
+    netFetch.mockReset().mockRejectedValue(new Error('Unexpected HTTP request'))
+    desktopRegion.takeStartupCredentials.mockReset().mockReturnValue(null)
+    CherryCloudService.resetInstances()
+    // The PR head still resolves this service through the container.
+    MockApplicationUtils.setService('DesktopRegionService', desktopRegion)
+    vi.spyOn(cherryAccountCredentialStore, 'replace').mockImplementation(() => undefined)
+    vi.spyOn(cherryAccountCredentialStore, 'clearSession').mockImplementation(() => undefined)
+    service = new CherryCloudService()
+    MockApplicationUtils.setService('CherryCloudService', service)
+    await service._doInit()
+    client = await connectAssistantClient()
+    mocks.providerGetById.mockImplementation((id: string) => ({
+      id,
+      apiKeys: [],
+      endpointConfigs: { chat: { baseUrl: cherryAiOrigin } }
+    }))
+  })
+
+  afterEach(async () => {
+    await service._doStop()
+    MockApplicationUtils.resetServices()
+    netFetch.mockReset()
+    vi.unstubAllEnvs()
+  })
+
+  async function diagnose(id = subscription, signal?: AbortSignal) {
+    const result = await client.callTool(
+      { name: 'diagnose', arguments: { action: 'health', provider_id: id } },
+      { signal }
+    )
+    const text = toolResultText(result)
+    expect(result.isError).not.toBe(true)
+    expect(text).not.toContain('No API key configured')
+    expect(text).not.toContain(accountId)
+    expect(text).not.toContain(privateRefreshToken)
+    expect(text).not.toContain('Private display name')
+    return JSON.parse(text)
+  }
+
+  async function restoreAccount() {
+    await service._doStop()
+    const device = createDeviceKeyPair()
+    desktopRegion.takeStartupCredentials.mockReturnValue({
+      version: 1,
+      devicePublicKey: device.publicKey,
+      devicePrivateKey: device.privateKey,
+      session: {
+        apiOrigin: cloudOrigin,
+        refreshToken: privateRefreshToken,
+        sessionId,
+        deviceId,
+        accountId,
+        displayName: 'Private display name',
+        sessionExpiresAt: Date.parse(expiresAt)
+      }
+    })
+    await service._doInit()
+    // Let the startup model sync finish against the default HTTP rejection before scheduling diagnostic replies.
+    await service.syncEntitledModelsIfStale().catch(() => undefined)
+    netFetch.mockClear()
+  }
+
+  async function signInWithFreshToken() {
+    await restoreAccount()
+    netFetch.mockResolvedValueOnce(refreshed()).mockResolvedValueOnce(account())
+    await expect(diagnose()).resolves.toMatchObject({ status: 'ok' })
+    netFetch.mockClear()
+  }
+
+  function requests() {
+    return netFetch.mock.calls.map(([url, init]) => [init?.method, String(url)])
+  }
+
+  it('rechecks an uncached sign-out immediately after restoring the account', async () => {
+    expect(await diagnose()).toEqual({
+      providerId: subscription,
+      scope: 'account',
+      host: cloudOrigin,
+      status: 'error',
+      layer: 'auth',
+      authPhase: 'signed-out',
+      signedOut: true,
+      error: 'Sign in to your Cherry account to check your Cherry Cloud account.'
+    })
+    expect(requests()).toEqual([])
+
+    await restoreAccount()
+    netFetch.mockResolvedValueOnce(refreshed()).mockResolvedValueOnce(account())
+
+    expect(await diagnose()).toEqual({
+      providerId: subscription,
+      scope: 'account',
+      host: cloudOrigin,
+      status: 'ok',
+      layer: 'ok',
+      httpStatus: 200,
+      refreshed: true,
+      hasActivePaidSubscription: true,
+      note: 'Verified Cherry Cloud account session only; model inference was not tested.'
+    })
+    expect(requests()).toEqual([
+      ['POST', cloudOrigin + refreshPath],
+      ['GET', cloudOrigin + accountPath]
+    ])
+    expect(new Headers(netFetch.mock.calls[1][1]?.headers).get('Authorization')).toBe(`Bearer ${token('G')}`)
+    expect(mocks.diagnoseEndpoint).not.toHaveBeenCalled()
+    const cache = application.get('CacheService')
+    expect(cache.get).not.toHaveBeenCalledWith(`assistant:health:${subscription}`)
+    expect(cache.set).not.toHaveBeenCalledWith(`assistant:health:${subscription}`, expect.anything(), expect.anything())
+  })
+
+  it('prompts the user to finish authorization without probing', async () => {
+    vi.spyOn(CherryCloudLoopbackCallback, 'open').mockResolvedValue({
+      port: 49152,
+      dispose: vi.fn(),
+      setExpiresAt: vi.fn()
+    } as unknown as CherryCloudLoopbackCallback)
+    vi.mocked(shell.openExternal).mockResolvedValue(undefined)
+    netFetch.mockResolvedValueOnce(
+      Response.json(
+        {
+          authorization_id: randomUUID(),
+          authorization_url: 'https://cloud.cherryai.com/desktop/authorize',
+          expires_at: new Date(Date.now() + 60_000).toISOString()
+        },
+        { status: 201 }
+      )
+    )
+
+    const login = service.startLogin()
+    await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
+    expect(await diagnose()).toMatchObject({
+      status: 'error',
+      layer: 'auth',
+      authPhase: 'authorizing',
+      signedOut: false,
+      error: 'Complete Cherry account sign-in to check your Cherry Cloud account.'
+    })
+    expect(requests()).toEqual([['POST', cloudOrigin + '/api/v1/desktop/authorizations']])
+    expect(mocks.diagnoseEndpoint).not.toHaveBeenCalled()
+    await service.cancelLogin()
+    await login
+  })
+
+  const offline = new TypeError('net::ERR_INTERNET_DISCONNECTED')
+  const timeout = new DOMException('deadline elapsed', 'TimeoutError')
+  it.each(
+    ['proactive_refresh', 'reactive_refresh'].flatMap((stage) =>
+      [401, 503, offline, timeout].map((failure) => ({ stage, failure }))
+    )
+  )('attributes $stage failure $failure to refresh in MCP output', async ({ stage, failure }) => {
+    const proactive = stage === 'proactive_refresh'
+    if (proactive) await restoreAccount()
+    else {
+      await signInWithFreshToken()
+      netFetch.mockResolvedValueOnce(refused(401, 'AUTH_REQUIRED'))
+    }
+    if (typeof failure === 'number')
+      netFetch.mockResolvedValueOnce(refused(failure, failure === 401 ? 'AUTH_REQUIRED' : 'SERVICE_UNAVAILABLE'))
+    else netFetch.mockRejectedValueOnce(failure)
+
+    const result = await diagnose()
+    expect(result).toMatchObject({
+      scope: 'account',
+      host: cloudOrigin,
+      layer: 'session_refresh',
+      stage,
+      requestId: new Headers(netFetch.mock.calls.at(-1)?.[1]?.headers).get('Cherry-Request-ID'),
+      signedOut: failure === 401
+    })
+    expect(requests()).toEqual(
+      proactive
+        ? [['POST', cloudOrigin + refreshPath]]
+        : [
+            ['GET', cloudOrigin + accountPath],
+            ['POST', cloudOrigin + refreshPath]
+          ]
+    )
+    if (typeof failure === 'number') {
+      expect(result).toMatchObject({ status: 'error', httpStatus: failure })
+      expect(result.error.includes('sign in again')).toBe(failure === 401)
+    } else {
+      expect(result).toMatchObject({
+        status: 'unreachable',
+        kind: failure === offline ? 'offline' : 'timeout',
+        code: failure === offline ? 'ERR_INTERNET_DISCONNECTED' : 'TimeoutError',
+        error: 'Network failure while refreshing the Cherry Cloud session.'
+      })
+    }
+    expect(mocks.diagnoseEndpoint).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { kind: 'offline', failure: offline },
+    { kind: 'timeout', failure: timeout }
+  ])('attributes $kind during the account GET to the network layer', async ({ kind, failure }) => {
+    await signInWithFreshToken()
+    netFetch.mockRejectedValueOnce(failure)
+
+    expect(await diagnose()).toMatchObject({
+      status: 'unreachable',
+      layer: 'network',
+      stage: 'initial',
+      kind,
+      signedOut: false,
+      error: 'Network failure while requesting the Cherry Cloud account.'
+    })
+    expect(requests()).toEqual([['GET', cloudOrigin + accountPath]])
+  })
+
+  it('propagates MCP cancellation through the account HTTP signal', async () => {
+    await signInWithFreshToken()
+    const controller = new AbortController()
+    const aborted = vi.fn()
+    netFetch.mockImplementationOnce(
+      async (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              aborted()
+              reject(init.signal?.reason)
+            },
+            { once: true }
+          )
+        })
+    )
+    const probe = diagnose(subscription, controller.signal)
+    const didCancel = expect(probe).rejects.toThrow('Cancel account diagnosis')
+    await vi.waitFor(() => expect(netFetch).toHaveBeenCalledOnce())
+    controller.abort(new Error('Cancel account diagnosis'))
+    await didCancel
+    await vi.waitFor(() => expect(aborted).toHaveBeenCalledOnce())
+    expect(requests()).toEqual([['GET', cloudOrigin + accountPath]])
+  })
+
+  it.each([true, false])('reports an account endpoint 401 while staying signed in (retry: %s)', async (retry) => {
+    await signInWithFreshToken()
+    if (retry) netFetch.mockResolvedValueOnce(refused(401, 'AUTH_REQUIRED')).mockResolvedValueOnce(refreshed('J'))
+    netFetch.mockResolvedValueOnce(refused(401, retry ? 'AUTH_REQUIRED' : undefined))
+    expect(await diagnose()).toMatchObject({
+      status: 'error',
+      layer: 'server',
+      stage: retry ? 'retry' : 'initial',
+      httpStatus: 401,
+      errorCode: retry ? 'AUTH_REQUIRED' : null,
+      refreshed: retry,
+      signedOut: false,
+      error: 'The Cherry Cloud account endpoint rejected the request.'
+    })
+    expect(requests()).toEqual(
+      retry
+        ? [
+            ['GET', cloudOrigin + accountPath],
+            ['POST', cloudOrigin + refreshPath],
+            ['GET', cloudOrigin + accountPath]
+          ]
+        : [['GET', cloudOrigin + accountPath]]
+    )
+    expect((await service.getStatus()).phase).toBe('signed-in')
+  })
+
+  it('checks CherryAI chat sign-in without probing accounts or endpoints', async () => {
+    expect(await diagnose('cherryai')).toEqual({
+      providerId: 'cherryai',
+      scope: 'chat_sign_in_gate',
+      status: 'error',
+      layer: 'auth',
+      authPhase: 'signed-out',
+      host: cherryAiOrigin,
+      error: 'Sign in to your Cherry account to use CherryAI chat. Utility tasks are unaffected.'
+    })
+    expect(mocks.diagnoseEndpoint).not.toHaveBeenCalled()
+    expect(requests()).toEqual([])
+  })
+
+  it('keeps a signed-in CherryAI endpoint reachable on an anonymous HEAD 401', async () => {
+    await restoreAccount()
+    const network = new NetworkService()
+    const layer = { status: 'ok', durationMs: 12 } as const
+    vi.spyOn(network, 'effectiveProxy').mockResolvedValue({ effective: 'DIRECT', configuredMode: 'none' })
+    vi.spyOn(probes, 'resolveHost').mockResolvedValue({ ...layer, data: { addresses: ['192.0.2.1'] } })
+    vi.spyOn(probes, 'tlsHandshake').mockResolvedValue({
+      ...layer,
+      data: { issuer: 'test', validTo: expiresAt }
+    })
+    mocks.diagnoseEndpoint.mockImplementation(network.diagnoseEndpoint.bind(network))
+    netFetch.mockResolvedValueOnce(new Response(null, { status: 401 }))
+
+    expect(await diagnose('cherryai')).toMatchObject({
+      providerId: 'cherryai',
+      status: 'reachable',
+      host: cherryAiOrigin,
+      http: { status: 'ok', httpStatus: 401 },
+      scope: 'endpoint_reachability',
+      authVerified: false,
+      note: 'Verified endpoint reachability only; chat authorization was not tested.'
+    })
+    expect(mocks.diagnoseEndpoint).toHaveBeenCalledExactlyOnceWith(
+      { id: 'provider:cherryai', url: cherryAiOrigin },
+      expect.any(AbortSignal)
+    )
+    expect(requests()).toEqual([['HEAD', cherryAiOrigin]])
+    expect(new Headers(netFetch.mock.calls[0][1]?.headers).has('Authorization')).toBe(false)
   })
 })
 

@@ -56,6 +56,40 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  it.each(['cherryai-subscription', 'cherryai'])('routes %s authentication to Account settings', (providerId) => {
+    const expected = {
+      category: 'auth',
+      i18nKey: 'error.diagnosis.cherry_cloud_auth',
+      navTarget: '/settings/profile'
+    }
+    const preflight = Object.assign(new Error('Cherry Cloud model availability could not be refreshed'), {
+      name: 'ModelUnavailableError',
+      statusCode: 401,
+      providerErrorCategory: 'auth'
+    })
+    expect(classifyError(makeApiCallAttempt({ statusCode: 401 }), providerId)).toEqual(expected)
+    expect(classifyError(serializeError(preflight), providerId)).toEqual(expected)
+    expect(classifyError(makeError({ i18nKey: 'chat.provider_sign_in_required', providerId }), 'openai')).toEqual(
+      expected
+    )
+  })
+
+  it.each(['copilot', 'openai-codex'])('keeps %s OAuth recovery on its provider settings', (providerId) => {
+    expect(classifyError(makeError({ i18nKey: 'chat.provider_sign_in_required', providerId }), 'cherryai')).toEqual({
+      category: 'auth',
+      i18nKey: 'error.chat.provider_sign_in_required',
+      navTarget: `/settings/provider?id=${providerId}`
+    })
+  })
+
+  it.each(['cherryin', 'deepseek', 'openai'])('keeps the %s HTTP 401 API key diagnosis', (providerId) => {
+    expect(classifyError(makeApiCallAttempt({ statusCode: 401 }), providerId)).toEqual({
+      category: 'auth',
+      i18nKey: 'error.diagnosis.auth',
+      navTarget: `/settings/provider?id=${providerId}`
+    })
+  })
+
   it.each([
     'Response: content-type json, empty body, 0 bytes, request-id absent, server nginx.',
     'Response: content-type json, body is JSON but not a Message, 107 bytes, request-id absent.'

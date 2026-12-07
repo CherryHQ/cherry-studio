@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { app, net, shell } from 'electron'
 import type { infer as Infer, ZodType } from 'zod'
 
@@ -41,7 +43,10 @@ import {
 } from '@shared/ipc/schemas/cherryCloud'
 import type { WindowId } from '@shared/ipc/types'
 import { Sequencer } from '@shared/utils/async'
+import { redactUrlToOrigin } from '@shared/utils/redaction'
 
+// oxlint-disable-next-line barrel/closed -- Reuse the classifier required for Cloud probes within the fix's file scope.
+import { classifyNetworkError } from '../network/probes'
 import { cherryAccountCredentialStore } from './CherryAccountCredentialStore'
 import { CherryCloudLoopbackCallback } from './CherryCloudLoopbackCallback'
 import {
@@ -65,6 +70,7 @@ import { getMachineCode } from './machineCode'
 const logger = loggerService.withContext('CherryCloudService')
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000
 const CLOUD_CONTROL_REQUEST_TIMEOUT_MS = 30_000
+const SESSION_REFRESH_PATH = '/api/v1/product-sessions/refresh'
 const CLOUD_MODEL_SYNC_CACHE_TTL_MS = 60_000
 // `catalog=full` asks for every published model; servers keep the legacy entitled-only list for older clients.
 const CLOUD_MODEL_CATALOG_PATH = '/v1/models?limit=1000&catalog=full'
@@ -86,6 +92,21 @@ const SYNC_INVALIDATING_FORBIDDEN_CODES = new Set([
 ])
 
 type CherryCloudRequestInit = Omit<RequestInit, 'body'> & { body?: string }
+type RefreshStage = 'proactive_refresh' | 'reactive_refresh'
+type RequestStage = 'initial' | 'retry'
+type SignedRequestAttempt = {
+  requestId?: string
+  networkFailure?: ReturnType<typeof classifyNetworkError>
+  signedOut?: boolean
+}
+type AuthenticatedFetchResult =
+  | { stage: 'session_required'; error: CherryCloudSessionRequiredError }
+  | { stage: RefreshStage; error: unknown; attempt?: SignedRequestAttempt }
+  | ({ stage: RequestStage; refreshed: boolean; attempt: SignedRequestAttempt } & (
+      | { response: Response }
+      | { error: unknown }
+    ))
+
 type CherryCloudDevice = ReturnType<typeof createDeviceKeyPair>
 type AuthorizationOperation = {
   controller: AbortController
@@ -179,10 +200,42 @@ class CherryCloudSessionRequiredError extends Error {
 }
 
 class CherryCloudRefreshError extends Error {
-  constructor(readonly response: Response) {
+  constructor(
+    readonly response: Response,
+    readonly requestId?: string
+  ) {
     super(`Cherry Cloud session refresh failed (${response.status})`)
     this.name = 'CherryCloudRefreshError'
   }
+}
+
+class CherryCloudHttpError extends Error {
+  constructor(readonly statusCode: number) {
+    super(`Cherry Cloud request failed (${statusCode})`)
+  }
+}
+
+// Only protocol-defined values may leave the service in diagnostics.
+const diagnosticEndpoints = new Set([
+  '/api/v1/account',
+  '/api/v1/account/plans',
+  '/api/v1/amd/desktop/entry',
+  '/api/v1/amd/desktop/status',
+  '/api/v1/notifications',
+  '/api/v1/notifications/stream',
+  '/api/v1/relay/grants',
+  SESSION_REFRESH_PATH,
+  '/v1/chat/completions',
+  '/v1/messages',
+  '/v1/models'
+])
+function diagnosticErrorCode(response?: Response): string | null {
+  const code = response?.headers.get('Cherry-Error-Code') ?? null
+  return code !== null && /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/.test(code) ? code : null
+}
+
+function isTimeoutError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'TimeoutError'
 }
 
 /** Why the client signed the user out without being asked to; each reason gets its own notice. */
@@ -242,7 +295,11 @@ export class CherryCloudService extends BaseService {
   private accountFact: CherryCloudAccountReceipt['account'] = { freshness: 'unknown', error: null }
   private modelFact: CherryCloudAccountReceipt['models'] = { freshness: 'unknown', error: null }
   private plansFact: CherryCloudAccountReceipt['plans'] = { freshness: 'unknown', error: null }
-  private refreshPromise: { session: ProductSession; promise: Promise<ProductSession> } | null = null
+  private refreshPromise: {
+    session: ProductSession
+    promise: Promise<ProductSession>
+    attempt: SignedRequestAttempt
+  } | null = null
   private modelSyncPromise: {
     controller: AbortController
     generation: number
@@ -1323,22 +1380,35 @@ export class CherryCloudService extends BaseService {
   }
 
   public async authenticatedFetch(path: string, init?: CherryCloudRequestInit): Promise<Response> {
+    const result = await this.executeAuthenticatedFetch(path, init)
+    if ('response' in result) return result.response
+    if (result.error instanceof CherryCloudRefreshError) return result.error.response.clone()
+    if (result.stage !== 'session_required') throw result.error
+    return new Response(
+      JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: result.error.message } }),
+      { status: 401, headers: { 'Content-Type': 'application/json' } }
+    )
+  }
+
+  private async executeAuthenticatedFetch(
+    path: string,
+    init?: CherryCloudRequestInit
+  ): Promise<AuthenticatedFetchResult> {
     init?.signal?.throwIfAborted()
     const initialSession = this.cloudState.session
+    let refreshAttempt: SignedRequestAttempt | undefined
+    const trackRefresh = (attempt: SignedRequestAttempt) => {
+      refreshAttempt = attempt
+    }
     let session: ProductSession
     try {
-      session = await abortable(this.activeSession(), init?.signal)
+      session = await abortable(this.activeSession('proactive_refresh', trackRefresh), init?.signal)
     } catch (error) {
-      init?.signal?.throwIfAborted()
-      if (error instanceof CherryCloudRefreshError) return error.response.clone()
-      if (!(error instanceof CherryCloudSessionRequiredError)) throw error
-      return new Response(
-        JSON.stringify({
-          type: 'error',
-          error: { type: 'authentication_error', message: error.message }
-        }),
-        { status: 401, headers: { 'Content-Type': 'application/json' } }
-      )
+      if (init?.signal?.aborted) {
+        return { stage: 'proactive_refresh', attempt: refreshAttempt, error: init.signal.reason }
+      }
+      if (error instanceof CherryCloudSessionRequiredError) return { stage: 'session_required', error }
+      return { stage: 'proactive_refresh', attempt: refreshAttempt, error }
     }
     const url = this.resolveRequestUrl(path, session.apiOrigin)
     const headers = new Headers(init?.headers)
@@ -1347,17 +1417,33 @@ export class CherryCloudService extends BaseService {
         ? (headers.get('Idempotency-Key') ?? createIdempotencyKey())
         : undefined
     const generation = this.sessionGeneration
-    let response = await this.signedFetch(url, init, session, { bearer: true, idempotencyKey })
-    if (isAccountDisabled(response)) {
-      await this.clearSession(session, 'disabled')
-      return response
+    const send = async (stage: RequestStage, refreshed: boolean) => {
+      const attempt: SignedRequestAttempt = {}
+      try {
+        const response = await this.signedFetch(url, init, session, { bearer: true, idempotencyKey }, attempt)
+        return { stage, refreshed, attempt, response }
+      } catch (error) {
+        return { stage, refreshed, attempt, error }
+      }
     }
-    if (requiresLogin(response)) {
-      await this.clearSession(session, signOutReason(response))
-      return response
+    const initial = await send('initial', session !== initialSession)
+    if (!initial.response) return initial
+    const { response } = initial
+    const finishInitial = () => {
+      if (response.status === 401 || initial.attempt.signedOut) {
+        this.logAuthFailure(url.pathname, initial.stage, initial.attempt, initial.refreshed, response)
+      }
+      return initial
+    }
+
+    if (isAccountDisabled(response) || requiresLogin(response)) {
+      const wasCurrent = this.cloudState.session === session
+      await this.clearSession(session, isAccountDisabled(response) ? 'disabled' : signOutReason(response))
+      initial.attempt.signedOut = wasCurrent && !this.cloudState.session
+      return finishInitial()
     }
     const currentSession = this.cloudState.session
-    if (generation !== this.sessionGeneration || !currentSession) return response
+    if (generation !== this.sessionGeneration || !currentSession) return finishInitial()
 
     // Cloud strips upstream Cherry-* headers, so upstream 401 bodies cannot invalidate the login.
     const code = response.headers.get('Cherry-Error-Code')
@@ -1370,43 +1456,188 @@ export class CherryCloudService extends BaseService {
     }
     if (idempotencyKey && isQuotaRefusal(response)) {
       this.refreshAfterQuotaRefusal()
-      return response
+      return initial
     }
     const refreshRequired = response.status === 401 && code === 'AUTH_REQUIRED'
     const replayed = response.status === 409 && code === 'REQUEST_REPLAYED'
-    if (!refreshRequired && !replayed) return response
-    if (refreshRequired && session !== initialSession) return response
+    if (!refreshRequired && !replayed) return finishInitial()
+    if (refreshRequired && session !== initialSession) return finishInitial()
     if (replayed) session = currentSession
 
     try {
       init?.signal?.throwIfAborted()
       if (refreshRequired) {
-        session = await abortable(this.activeSession(currentSession === session, currentSession), init?.signal)
+        session = await abortable(
+          this.activeSession('reactive_refresh', trackRefresh, currentSession === session, currentSession),
+          init?.signal
+        )
       }
       init?.signal?.throwIfAborted()
     } catch (error) {
-      if (error instanceof CherryCloudSessionRequiredError) return response
+      if (error instanceof CherryCloudSessionRequiredError) return finishInitial()
       discardResponse(response)
-      init?.signal?.throwIfAborted()
-      if (error instanceof CherryCloudRefreshError) return error.response.clone()
-      throw error
+      const failure = init?.signal?.aborted ? init.signal.reason : error
+      if (replayed) return { stage: 'retry', attempt: {}, refreshed: initial.refreshed, error: failure }
+      return { stage: 'reactive_refresh', attempt: refreshAttempt, error: failure }
     }
-    if (generation !== this.sessionGeneration || !this.cloudState.session) return response
+    if (generation !== this.sessionGeneration || !this.cloudState.session) return finishInitial()
     session = this.cloudState.session
 
     discardResponse(response)
-    response = await this.signedFetch(url, init, session, { bearer: true, idempotencyKey })
-    if (requiresLogin(response)) await this.clearSession(session, signOutReason(response))
+    const retry = await send('retry', refreshRequired || session !== initialSession)
+    if (!retry.response) return retry
+    if (requiresLogin(retry.response)) {
+      const wasCurrent = this.cloudState.session === session
+      await this.clearSession(session, signOutReason(retry.response))
+      retry.attempt.signedOut = wasCurrent && !this.cloudState.session
+    }
+    if (retry.response.status === 401) {
+      this.logAuthFailure(url.pathname, retry.stage, retry.attempt, retry.refreshed, retry.response)
+    }
     if (
       idempotencyKey &&
-      isQuotaRefusal(response) &&
+      isQuotaRefusal(retry.response) &&
       generation === this.sessionGeneration &&
       this.cloudState.session
     ) {
       this.modelSyncCache = null
       this.refreshAfterQuotaRefusal()
     }
-    return response
+    return retry
+  }
+
+  private logAuthFailure(
+    endpoint: string,
+    stage: RefreshStage | RequestStage,
+    attempt: SignedRequestAttempt,
+    refreshed: boolean,
+    response?: Response
+  ): void {
+    const failure = attempt.networkFailure
+    logger.warn('Cherry Cloud authenticated request failed', {
+      endpoint: diagnosticEndpoints.has(endpoint) ? endpoint : '/[redacted]',
+      stage,
+      httpStatus: response?.status ?? null,
+      errorCode: diagnosticErrorCode(response),
+      requestId: attempt.requestId,
+      refreshed,
+      signedOut: attempt.signedOut ?? false,
+      ...(failure && { failureKind: failure.kind, failureCode: failure.code })
+    })
+  }
+
+  public async diagnoseSession(signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    await this.pruneExpiredState()
+    signal?.throwIfAborted()
+    const scope = { scope: 'account' as const, host: redactUrlToOrigin(this.getApiOrigin()) }
+    const status = this.currentStatus()
+    if (status.phase !== 'signed-in') {
+      return {
+        ...scope,
+        status: 'error',
+        layer: 'auth',
+        authPhase: status.phase,
+        signedOut: status.phase === 'signed-out'
+      } as const
+    }
+
+    const result = await this.executeAuthenticatedFetch('/api/v1/account', { method: 'GET', signal })
+    if (signal?.aborted && !isTimeoutError(signal.reason)) {
+      if ('response' in result) discardResponse(result.response)
+      signal.throwIfAborted()
+    }
+    if (result.stage === 'session_required') {
+      return { ...scope, status: 'error', layer: 'auth', authPhase: 'signed-out', signedOut: true } as const
+    }
+    const { attempt } = result
+    const request = { ...scope, requestId: attempt?.requestId, signedOut: attempt?.signedOut ?? false }
+    if (!('refreshed' in result)) {
+      const refreshRequest = { ...request, stage: result.stage }
+      if (result.error instanceof CherryCloudRefreshError) {
+        const { response, requestId } = result.error
+        const errorCode = diagnosticErrorCode(response)
+        // The refresh can also have chat callers waiting to clone its response.
+        discardResponse(response.clone())
+        return {
+          ...refreshRequest,
+          status: 'error',
+          layer: 'session_refresh',
+          httpStatus: response.status,
+          errorCode,
+          requestId
+        } as const
+      }
+      if (attempt?.networkFailure || (signal?.aborted && isTimeoutError(signal.reason))) {
+        return {
+          ...refreshRequest,
+          status: 'unreachable',
+          layer: 'session_refresh',
+          ...(attempt?.networkFailure ?? classifyNetworkError(result.error)),
+          signedOut: false
+        } as const
+      }
+      return { ...refreshRequest, status: 'error', layer: 'session_refresh' } as const
+    }
+    const accountRequest = { ...request, stage: result.stage }
+    if ('error' in result) {
+      return {
+        ...accountRequest,
+        status: 'unreachable',
+        layer: 'network',
+        ...(attempt?.networkFailure ?? classifyNetworkError(result.error)),
+        signedOut: false
+      } as const
+    }
+    const { response, refreshed } = result
+    const http = { ...accountRequest, httpStatus: response.status, errorCode: diagnosticErrorCode(response) }
+    if (request.signedOut) {
+      discardResponse(response)
+      return { ...http, status: 'error', layer: 'auth', signedOut: true } as const
+    }
+    if (response.status !== 200) {
+      discardResponse(response)
+      return { ...http, status: 'error', layer: 'server', refreshed, signedOut: false } as const
+    }
+
+    let body: unknown
+    try {
+      body = await response.json()
+      signal?.throwIfAborted()
+    } catch (error) {
+      if (signal?.aborted && !isTimeoutError(signal.reason)) signal.throwIfAborted()
+      if (!(error instanceof SyntaxError) || signal?.aborted) {
+        return {
+          ...accountRequest,
+          status: 'unreachable',
+          layer: 'network',
+          ...classifyNetworkError(signal?.aborted ? signal.reason : error),
+          signedOut: false
+        } as const
+      }
+    }
+    const parsed = accountSnapshotSchema.safeParse(body)
+    if (!parsed.success) {
+      return {
+        ...accountRequest,
+        status: 'error',
+        layer: 'server',
+        httpStatus: 200,
+        refreshed,
+        signedOut: false,
+        invalidResponse: true
+      } as const
+    }
+    return {
+      ...scope,
+      status: 'ok',
+      layer: 'ok',
+      httpStatus: 200,
+      refreshed,
+      hasActivePaidSubscription: parsed.data.entitlements.some(
+        (entitlement) => entitlement.status === 'active' && !entitlement.is_free
+      )
+    } as const
   }
 
   /** The refusal itself is the server's verdict; the refresh only updates the snapshot, so nothing waits on it. */
@@ -1474,7 +1705,10 @@ export class CherryCloudService extends BaseService {
   ): Promise<T> {
     const generation = this.sessionGeneration
     const response = await this.authenticatedFetch(path, { method: 'GET', ...init })
-    if (!response.ok) throw new Error(`Cherry Cloud request failed (${response.status})`)
+    if (!response.ok) {
+      discardResponse(response)
+      throw new CherryCloudHttpError(response.status)
+    }
     const body = await response.json()
     // A response that outlived its session belongs to another account; never hand it to the caller.
     if (generation !== this.sessionGeneration) {
@@ -1483,52 +1717,68 @@ export class CherryCloudService extends BaseService {
     return schema.parse(body)
   }
 
-  private async activeSession(forceRefresh = false, expectedSession?: ProductSession): Promise<ProductSession> {
+  private async activeSession(
+    stage: RefreshStage,
+    trackRefresh: (attempt: SignedRequestAttempt) => void,
+    forceRefresh = false,
+    expectedSession?: ProductSession
+  ): Promise<ProductSession> {
     const generation = this.sessionGeneration
     await this.pruneExpiredState()
     const session = this.cloudState.session
     if (!session || generation !== this.sessionGeneration) throw new CherryCloudSessionRequiredError()
     if (expectedSession && session !== expectedSession) return session
     if (!forceRefresh && session.accessExpiresAt - ACCESS_TOKEN_REFRESH_SKEW_MS > Date.now()) return session
-    if (this.refreshPromise?.session === session) return this.refreshPromise.promise
+    if (this.refreshPromise?.session === session) {
+      trackRefresh(this.refreshPromise.attempt)
+      return this.refreshPromise.promise
+    }
 
-    const refresh = this.refreshSession(session).finally(() => {
-      if (this.refreshPromise?.promise === refresh) this.refreshPromise = null
-    })
-    this.refreshPromise = { session, promise: refresh }
+    const attempt: SignedRequestAttempt = {}
+    trackRefresh(attempt)
+    const refresh = this.refreshSession(session, attempt)
+      .catch((error: unknown) => {
+        const response = error instanceof CherryCloudRefreshError ? error.response : undefined
+        this.logAuthFailure(SESSION_REFRESH_PATH, stage, attempt, false, response)
+        throw error
+      })
+      .finally(() => {
+        if (this.refreshPromise?.promise === refresh) this.refreshPromise = null
+      })
+    this.refreshPromise = { session, promise: refresh, attempt }
     return refresh
   }
 
-  private async refreshSession(session: ProductSession): Promise<ProductSession> {
+  private async refreshSession(session: ProductSession, attempt: SignedRequestAttempt): Promise<ProductSession> {
     const body = JSON.stringify({ session_id: session.sessionId, refresh_token: session.refreshToken })
-    const url = new URL('/api/v1/product-sessions/refresh', session.apiOrigin)
+    const url = new URL(SESSION_REFRESH_PATH, session.apiOrigin)
+    const signal = AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)
     const response = await this.signedFetch(
       url,
-      {
-        method: 'POST',
-        body,
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)
-      },
+      { method: 'POST', body, headers: { 'Content-Type': 'application/json' }, signal },
       session,
-      {
-        bearer: false
-      }
+      { bearer: false },
+      attempt
     )
     if (!response.ok) {
-      if (isAccountDisabled(response)) {
-        await this.clearSession(session, 'disabled')
-        throw new CherryCloudRefreshError(response)
-      }
       if (
+        isAccountDisabled(response) ||
         requiresLogin(response) ||
         (response.status === 401 && response.headers.get('Cherry-Error-Code') === 'AUTH_REQUIRED')
       ) {
-        await this.clearSession(session, signOutReason(response))
+        const wasCurrent = this.cloudState.session === session
+        await this.clearSession(session, isAccountDisabled(response) ? 'disabled' : signOutReason(response))
+        attempt.signedOut = wasCurrent && !this.cloudState.session
       }
-      throw new CherryCloudRefreshError(response)
+      throw new CherryCloudRefreshError(response, attempt.requestId)
     }
-    const refreshPayload = refreshProductSessionResponseSchema.safeParse(await response.json())
+    const payload: unknown = await response.json().catch((error: unknown) => {
+      if (signal.aborted || !(error instanceof SyntaxError)) {
+        attempt.networkFailure = classifyNetworkError(signal.aborted ? signal.reason : error)
+      }
+      throw error
+    })
+    const refreshPayload = refreshProductSessionResponseSchema.safeParse(payload)
     if (!refreshPayload.success) {
       logger.warn('Cherry Cloud session refresh response is invalid', {
         issues: refreshPayload.error.issues.map((issue) => ({ code: issue.code, path: issue.path.join('.') }))
@@ -1554,6 +1804,7 @@ export class CherryCloudService extends BaseService {
     } catch (error) {
       try {
         await this.clearSession(session)
+        attempt.signedOut = !this.cloudState.session
       } catch (clearError) {
         logger.warn('Cherry Cloud Session cleanup failed after persistence failure', {
           reason: clearError instanceof Error ? clearError.message : String(clearError)
@@ -1610,7 +1861,8 @@ export class CherryCloudService extends BaseService {
     url: URL,
     init: CherryCloudRequestInit | undefined,
     session: ProductSession,
-    options: { bearer: boolean; idempotencyKey?: string }
+    options: { bearer: boolean; idempotencyKey?: string },
+    attempt?: SignedRequestAttempt
   ): Promise<Response> {
     init?.signal?.throwIfAborted()
     if (url.origin !== new URL(session.apiOrigin).origin) throw new Error('Cherry Cloud session origin mismatch')
@@ -1640,23 +1892,33 @@ export class CherryCloudService extends BaseService {
     else headers.delete('Authorization')
     if (options.idempotencyKey) headers.set('Idempotency-Key', options.idempotencyKey)
     const requestTarget = `${url.pathname}${url.search}`
+    const requestId = randomUUID()
     const signature = createDeviceSignature({
       privateKey: device.privateKey,
       machineCode,
       method,
       requestTarget,
+      requestId,
       body,
       idempotencyKey: options.idempotencyKey
     })
     for (const [name, value] of Object.entries(signature)) headers.set(name, value)
 
-    return net.fetch(url.toString(), {
-      ...init,
-      method,
-      redirect: 'error',
-      headers,
-      body: body.byteLength > 0 ? Buffer.from(body) : undefined
-    })
+    if (attempt) attempt.requestId = requestId
+    try {
+      return await net.fetch(url.toString(), {
+        ...init,
+        method,
+        redirect: 'error',
+        headers,
+        body: body.byteLength > 0 ? Buffer.from(body) : undefined
+      })
+    } catch (error) {
+      if (attempt) {
+        attempt.networkFailure = classifyNetworkError(init?.signal?.aborted ? init.signal.reason : error)
+      }
+      throw error
+    }
   }
 
   private async pruneExpiredState(): Promise<void> {

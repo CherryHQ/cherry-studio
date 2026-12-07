@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import enUS from '@renderer/i18n/locales/en-us.json'
 
@@ -9,9 +9,59 @@ vi.mock('@renderer/i18n/resolver', () => ({
   default: { t: (key: string) => enUS[key as keyof typeof enUS] ?? key }
 }))
 
+vi.mock('../mainWindowNavigation', () => ({ openSettingsTab: vi.fn() }))
+
+import { openSettingsTab } from '../mainWindowNavigation'
 import { toast } from '../toast'
 
+beforeEach(() => vi.mocked(openSettingsTab).mockClear())
+
 afterEach(() => toast.closeAll())
+
+describe('provider authentication toasts', () => {
+  it.each([
+    ['cherryai-subscription', 401],
+    ['cherryai', 401],
+    ['cherryai-subscription', 503],
+    ['cherryai', 503]
+  ])('opens Account settings for %s authentication (HTTP %s)', async (id, statusCode) => {
+    const key = toast.errorFromException(
+      { name: 'Error', message: 'Request was rejected.', statusCode },
+      { provider: { id, name: 'CherryAI' }, ...(statusCode === 503 && { category: 'auth' }) }
+    )
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.title).toBe(enUS['error.diagnosis.cherry_cloud_auth'])
+    expect(shown.action?.label).toBe(enUS['error.diagnosis.go_to_account'])
+    await shown.action!.onClick()
+    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
+  })
+
+  it('keeps the caller-provided configure action for managed authentication', async () => {
+    const configure = vi.fn()
+    const key = toast.errorFromException(
+      { name: 'Error', statusCode: 401, message: 'Request was rejected.' },
+      { provider: { id: 'cherryai-subscription', name: 'CherryAI' }, actions: { configure } }
+    )
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.title).toBe(enUS['error.diagnosis.cherry_cloud_auth'])
+    expect(shown.action?.label).toBe(enUS['toast.error.configure'])
+    await shown.action!.onClick()
+    expect(configure).toHaveBeenCalledOnce()
+    expect(openSettingsTab).not.toHaveBeenCalled()
+  })
+
+  it.each(['cherryin', 'deepseek', 'openai'])('keeps the HTTP 401 action for %s', async (id) => {
+    const key = toast.errorFromException(
+      { name: 'Error', statusCode: 401, message: 'Request was rejected.' },
+      { provider: { id, name: id } }
+    )
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.title).toBe(enUS['error.diagnosis.auth'])
+    expect(shown.action?.label).toBe(enUS['toast.error.configure'])
+    await shown.action!.onClick()
+    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith(`/settings/provider?id=${id}`)
+  })
+})
 
 describe('provider entitlement toasts', () => {
   it('shows permission without a billing action and preserves real quota recovery', () => {
