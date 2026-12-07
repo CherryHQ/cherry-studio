@@ -96,32 +96,38 @@ await page.waitForTimeout(800)
 await state('after-open-account-menu')
 await page.screenshot({ path: join(outDir, `${tag}-01-account-menu.png`) })
 
-const appearance = page.locator('[role="menuitem"]', { hasText: 'Appearance' }).first()
-await appearance.waitFor({ state: 'visible', timeout: 10000 })
-await appearance.click()
+const menu = process.env.PROBE_MENU ?? 'appearance'
+const submenuLabel = menu === 'help' ? 'Help' : 'Appearance'
+const itemLabel = menu === 'help' ? "What's new" : 'Light'
+const itemSelector = menu === 'help' ? '[role="menuitem"]' : '[role="menuitemradio"]'
+
+const submenuTrigger = page.locator('[role="menuitem"]', { hasText: submenuLabel }).first()
+await submenuTrigger.waitFor({ state: 'visible', timeout: 10000 })
+await submenuTrigger.click()
 await page.waitForTimeout(800)
-let s = await state('after-open-appearance-submenu')
-if (s.active?.role !== 'menuitemradio') {
+let s = await state(`after-open-${menu}-submenu`)
+if (!(s.active?.tag === 'DIV' && (s.active?.text ?? '').includes(itemLabel))) {
   await page.keyboard.press('ArrowRight')
   await page.waitForTimeout(400)
   s = await state('after-arrowright')
 }
-if (s.active?.role !== 'menuitemradio') {
-  await page.evaluate(() => {
-    const light = [...document.querySelectorAll('[role="menuitemradio"]')].find((el) =>
-      (el.textContent ?? '').includes('Light')
-    )
-    light?.focus()
-  })
+if (!(s.active?.text ?? '').includes(itemLabel)) {
+  await page.evaluate(
+    ({ itemSelector, itemLabel }) => {
+      const item = [...document.querySelectorAll(itemSelector)].find((el) => (el.textContent ?? '').includes(itemLabel))
+      item?.focus()
+    },
+    { itemSelector, itemLabel }
+  )
   await page.waitForTimeout(400)
   await state('after-programmatic-focus')
 }
-await page.screenshot({ path: join(outDir, `${tag}-02-appearance-submenu-light-focused.png`) })
+await page.screenshot({ path: join(outDir, `${tag}-${menu}-submenu-open.png`) })
 
 await page.keyboard.press('Escape')
 await page.waitForTimeout(800)
 await state('after-escape')
-await page.screenshot({ path: join(outDir, `${tag}-03-after-escape.png`) })
+await page.screenshot({ path: join(outDir, `${tag}-${menu}-after-escape.png`) })
 
 await app.close()
 log('done')
