@@ -147,13 +147,18 @@ export function computeKeepRecentTurns(messages: ModelMessage[], keepBudget: num
 /**
  * Find the earliest `user` index whose suffix fits `budget` (#25897).
  *
- * Mirrors `planKeepBoundary` for rows: walks from the tail accumulating
- * per-message estimates, snapping only to `user` rows so the kept suffix
- * never starts mid-exchange (assistant/tool fragments are dropped with the
- * older turn they belong to). Leading `system` messages are always preserved
- * separately by the caller. Returns null when no safe window exists — either
- * the whole prompt already fits (caller checks first) or even the newest
- * turn alone exceeds the budget (single-message overflow).
+ * Strict variant of `planKeepBoundary` for the hard-ceiling fallback: walks
+ * from the tail accumulating per-message estimates, snapping only to `user`
+ * rows so the kept suffix never starts mid-exchange (assistant/tool
+ * fragments are dropped with the older turn they belong to). Leading
+ * `system` messages are always preserved by the caller, so their cost comes
+ * out of the budget first. Returns null when no safe window exists — either
+ * the whole prompt already fits (caller checks first), the preserved prefix
+ * alone exceeds the budget, or even the newest turn plus prefix exceeds it
+ * (single-message overflow: the caller serves as-is so the failure
+ * classifies with a recovery action). Unlike the compaction planner there
+ * is deliberately no latest-user floor: returning an over-budget window
+ * would still hit the provider 400 the ceiling exists to prevent.
  */
 export function planModelMessageKeepStart(
   messages: ModelMessage[],
@@ -162,20 +167,15 @@ export function planModelMessageKeepStart(
 ): number | null {
   let sysEnd = 0
   while (sysEnd < messages.length && messages[sysEnd].role === 'system') sysEnd++
+  const sysTokens = messages.slice(0, sysEnd).reduce((s, m) => s + estimateMessageTokens(m, dialect), 0)
+  const suffixBudget = budget - sysTokens
+  if (suffixBudget < 0) return null
   let acc = 0
   let keepStart: number | null = null
   for (let i = messages.length - 1; i >= sysEnd; i--) {
     acc += estimateMessageTokens(messages[i], dialect)
-    if (acc > budget) break
+    if (acc > suffixBudget) break
     if (messages[i].role === 'user') keepStart = i
-  }
-  if (keepStart === null) {
-    for (let i = messages.length - 1; i >= sysEnd; i--) {
-      if (messages[i].role === 'user') {
-        keepStart = i
-        break
-      }
-    }
   }
   if (keepStart === null || keepStart === sysEnd) return null
   return keepStart
@@ -198,7 +198,13 @@ export function windowModelMessagesToHardCeiling(
   if (keepStart === null) return null
   let sysEnd = 0
   while (sysEnd < messages.length && messages[sysEnd].role === 'system') sysEnd++
-  return [...messages.slice(0, sysEnd), ...messages.slice(keepStart)]
+  const windowed = [...messages.slice(0, sysEnd), ...messages.slice(keepStart)]
+  // The planner works in suffix estimates; re-verify the full candidate
+  // (prefix + suffix) before handing it to the provider — estimator drift
+  // must resolve to no-window (served as-is, classified downstream), never
+  // to an over-budget send.
+  if (estimateModelMessages(windowed, dialect) > hardCeiling) return null
+  return windowed
 }
 
 export const inLoopCompactionFeature: RequestFeature = {
@@ -368,12 +374,16 @@ export const inLoopCompactionFeature: RequestFeature = {
           return { messages: windowed }
         }
         if (compactionDisabled) {
-          if (foldCache) {
-            const candidateEstimate =
-              foldCache.prefixTokens + estimateModelMessages(messages.slice(foldCache.consumedCount), dialect)
-            return applyHardCeilingFallback(candidate, candidateEstimate) ?? { messages: candidate }
-          }
-          return undefined
+          // The LLM summarizer is off for this request, but the non-LLM
+          // hard-ceiling window stays active: a first failure can land between
+          // trigger and ceiling (foldCache still empty) and a later tool
+          // result can push the prompt over the ceiling.
+          const disabledEstimate = foldCache
+            ? foldCache.prefixTokens + estimateModelMessages(messages.slice(foldCache.consumedCount), dialect)
+            : estimatePromptTokens(messages, steps, dialect)
+          return (
+            applyHardCeilingFallback(candidate, disabledEstimate) ?? (foldCache ? { messages: candidate } : undefined)
+          )
         }
         // Compact only when strictly over the trigger (`<=` is a no-op), matching the
         // turn-start comparison so the two paths never disagree at estimate === trigger.

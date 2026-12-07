@@ -913,7 +913,15 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     if (this.estimateContext(rows, dialect) <= hardCeiling) return rows
     const keepIdx = planKeepBoundary(rows, hardCeiling, dialect)
     if (keepIdx === null) return null
-    return rows.slice(keepIdx)
+    const windowed = rows.slice(keepIdx)
+    // `planKeepBoundary` keeps the newest user turn even when it alone
+    // exceeds the budget (its compaction floor). For the emergency ceiling
+    // that floor would still send an over-window prompt to the provider, so
+    // verify the full candidate and resolve to no-window instead — the
+    // caller then serves as-is so the failure classifies with a recovery
+    // action (single-message overflow).
+    if (this.estimateContext(windowed, dialect) > hardCeiling) return null
+    return windowed
   }
 
   /**
