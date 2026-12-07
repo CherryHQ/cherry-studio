@@ -238,6 +238,7 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     await application.get('ClaudeCodeBinaryService').ensureExecutable()
     const cwd = session.workspace?.path
     if (!cwd) {
+      logger.warn('Agent session has no workspace configured', { sessionId: session.id })
       throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.not_configured'))
     }
     await prepareClaudeCodeWorkspaceDirectory(session)

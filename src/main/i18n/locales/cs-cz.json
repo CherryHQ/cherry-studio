@@ -173,7 +173,7 @@
   "common.channel_session_resolution_error": "⚠️ Pro tohoto agenta se nepodařilo určit relaci. Zkuste to prosím později.",
   "common.channel_stopped": "Zastaveno",
   "common.channel_voice_transcription_missing": "Nebyl přijat žádný přepis řeči. Pošlete prosím zprávu znovu jako text.",
-  "common.channel_workspace_unavailable": "⚠️ Pracovní prostor tohoto agenta není dostupný. Zkontrolujte ho prosím v Cherry Studiu.",
+  "common.channel_workspace_unavailable": "⚠️ Pracovní prostor tohoto agenta není dostupný. Zkontrolujte ho prosím v aplikaci Cherry Studio.",
   "common.copy": "Kopírovat",
   "common.cut": "Vyjmout",
   "common.dingtalk_attachment_failed": "Přílohy se nepodařilo načíst. Odešlete je znovu (až 20 MiB na soubor, celkem 40 MiB).",
