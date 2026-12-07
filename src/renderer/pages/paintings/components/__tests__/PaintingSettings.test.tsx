@@ -1,4 +1,5 @@
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { useState, type ReactNode } from 'react'
@@ -59,7 +60,49 @@ function renderSettings(overrides: Partial<PaintingData> = {}) {
   return { onConfigChange, input: screen.getByLabelText('Request timeout (seconds)') }
 }
 
-beforeEach(() => vi.mocked(useImageGenerationSupport).mockReturnValue(undefined))
+beforeEach(() => {
+  MockUsePreferenceUtils.resetMocks()
+  vi.mocked(useImageGenerationSupport).mockReturnValue(undefined)
+})
+
+describe('PaintingSettings size chips on a new draft', () => {
+  const autoSize = {
+    type: 'enum',
+    options: ['auto', '1024x1024', '1536x1024'],
+    default: '1024x1024',
+    render: 'chips'
+  } as const
+  const fixedSize = { type: 'enum', options: ['1328x1328', '1664x928'], default: '1328x1328', render: 'chips' } as const
+
+  it.each([
+    { size: autoSize, active: 'Auto' },
+    { size: fixedSize, active: '1328×1328' }
+  ])('selects $active with no stored preference', ({ size, active }) => {
+    vi.mocked(useImageGenerationSupport).mockReturnValue({
+      modes: { generate: { supports: { size: { ...size, options: [...size.options] } } } }
+    })
+    renderSettings({ params: {} })
+
+    expect(screen.getByRole('button', { name: active })).toHaveClass('bg-secondary-active')
+    if (size === fixedSize) expect(screen.queryByRole('button', { name: 'Auto' })).not.toBeInTheDocument()
+  })
+
+  it('selects a supported preference and selects Auto again when it is cleared', () => {
+    vi.mocked(useImageGenerationSupport).mockReturnValue({
+      modes: { generate: { supports: { size: { ...autoSize, options: [...autoSize.options] } } } }
+    })
+    const draft = { ...painting, params: {} }
+    const settings = <PaintingSettings painting={draft} onConfigChange={vi.fn()} />
+    MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_image_size', '1536x1024')
+    const { rerender } = renderWithI18n(settings)
+    expect(screen.getByRole('button', { name: '1536×1024' })).toHaveClass('bg-secondary-active')
+
+    MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_image_size', null)
+    rerender(<PaintingSettings painting={draft} onConfigChange={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'Auto' })).toHaveClass('bg-secondary-active')
+    expect(screen.getByRole('button', { name: '1536×1024' })).not.toHaveClass('bg-secondary-active')
+  })
+})
 
 describe('PaintingSettings request timeout', () => {
   it('commits the entered seconds as milliseconds', () => {

@@ -1,6 +1,8 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { usePreference } from '@data/hooks/usePreference'
+
 import { imageGenerationToFields } from '../form/imageGenerationToFields'
 import { resolveRatio, resolveSizeLabel } from '../form/paintingSize'
 import type { PaintingData } from '../model/types/paintingData'
@@ -24,9 +26,14 @@ export interface PaintingSizeInfo {
 export function usePaintingSizeInfo(painting: PaintingData): PaintingSizeInfo {
   const { t } = useTranslation()
   const registrySupport = useImageGenerationSupport(painting.providerId, painting.model)
+  const [defaultImageSize] = usePreference('feature.paintings.default_image_size')
   const configItems = useMemo(
-    () => imageGenerationToFields(registrySupport, { mode: tabToImageGenerationMode(painting.mode) }),
-    [registrySupport, painting.mode]
+    () =>
+      imageGenerationToFields(registrySupport, {
+        mode: tabToImageGenerationMode(painting.mode),
+        defaultSize: defaultImageSize
+      }),
+    [registrySupport, painting.mode, defaultImageSize]
   )
   const ratio = useMemo(() => resolveRatio(painting.params, configItems), [painting.params, configItems])
   const sizeLabel = useMemo(() => resolveSizeLabel(painting.params, configItems, t), [painting.params, configItems, t])

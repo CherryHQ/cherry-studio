@@ -1,4 +1,5 @@
 import { buildParamsSchema } from '@cherrystudio/provider-registry'
+import { preferenceService } from '@data/PreferenceService'
 import { type FileMetadata } from '@renderer/types/file'
 import { normalizeImageSize } from '@shared/ai/imageSize'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
@@ -7,6 +8,7 @@ import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/t
 import { FILE_TYPE } from '@shared/types/file'
 import { getFileTypeByExt } from '@shared/utils/file'
 
+import { resolvePreferredSize } from '../form/imageGenerationToFields'
 import { checkProviderEnabled } from '../utils/checkProviderEnabled'
 import { validateSeedreamPaintingParams } from '../utils/validateSeedreamPaintingParams'
 import { validateSeedreamPaintingProvider } from '../utils/validateSeedreamPaintingProvider'
@@ -122,6 +124,16 @@ export async function canonicalGenerate<T extends PaintingData>(
     paramValues[key] = value
   }
 
+  const modeDef = options.support?.modes?.[mode] ?? Object.values(options.support?.modes ?? {})[0]
+  const sizeSpec = modeDef?.supports?.size
+  if (paramValues.size === undefined && sizeSpec?.type === 'enum') {
+    const defaultSize = await preferenceService.get('feature.paintings.default_image_size')
+    const matchedSize = resolvePreferredSize(sizeSpec.options, defaultSize)
+    if (matchedSize !== undefined) {
+      paramValues.size = matchedSize
+    }
+  }
+
   // GIF sheets have a shared pixel budget; let the API fit frame dimensions automatically.
   if (paramValues.outputFormat === 'gif' && options.support?.modes?.[mode]?.supports?.frameCount) {
     paramValues.size = 'auto'
@@ -129,7 +141,6 @@ export async function canonicalGenerate<T extends PaintingData>(
 
   // Tier enums must never carry WxH: only canonical size accepts dimensions.
   // Legacy callers without a support block still pair with size.
-  const modeDef = options.support?.modes?.[mode] ?? Object.values(options.support?.modes ?? {})[0]
   const customSizeSpec = modeDef?.supports?.customSize
   const pairedKey = customSizeSpec?.type === 'size' ? (customSizeSpec.pairedEnumKey ?? 'size') : 'size'
   if (paramValues[pairedKey] === 'custom') {

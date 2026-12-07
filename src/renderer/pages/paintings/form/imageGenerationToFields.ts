@@ -174,7 +174,28 @@ function toOptions(key: string, values: readonly string[]): OptionItem[] {
   })
 }
 
-function specToField(key: string, spec: SupportSpec, allSupports: Record<string, SupportSpec>): BaseConfigItem | null {
+/** Return the preferred size only when it is an exact declared option. */
+export function resolvePreferredSize(options: readonly string[], preferredSize?: string | null): string | undefined {
+  return typeof preferredSize === 'string' && preferredSize !== '' && options.includes(preferredSize)
+    ? preferredSize
+    : undefined
+}
+
+/** Resolve a size enum's form default from the preference, Auto, then the registry default. */
+export function resolveInitialSizeValue(
+  options: readonly string[],
+  registryDefault: string | undefined,
+  preferredSize?: string | null
+): string | undefined {
+  return resolvePreferredSize(options, preferredSize) ?? (options.includes('auto') ? 'auto' : registryDefault)
+}
+
+function specToField(
+  key: string,
+  spec: SupportSpec,
+  allSupports: Record<string, SupportSpec>,
+  defaultSize?: string | null
+): BaseConfigItem | null {
   const labels = (KEY_LABELS as Record<string, { title: string; tooltip?: string }>)[key] ?? { title: key }
   switch (spec.type) {
     case 'switch':
@@ -194,6 +215,8 @@ function specToField(key: string, spec: SupportSpec, allSupports: Record<string,
       return item
     }
     case 'enum': {
+      const initialValue =
+        key === 'size' ? resolveInitialSizeValue(spec.options, spec.default, defaultSize) : spec.default
       const renderAsChips = spec.render === 'chips'
       // A sibling `size`-type spec lets the user pick arbitrary width × height.
       // Append the `'custom'` chip to whichever enum that widget gates on —
@@ -214,11 +237,11 @@ function specToField(key: string, spec: SupportSpec, allSupports: Record<string,
           key,
           ...labels,
           options,
-          initialValue: spec.default,
+          initialValue,
           columns: spec.columns ?? 3
         }
       }
-      return { type: 'select', key, ...labels, options, initialValue: spec.default }
+      return { type: 'select', key, ...labels, options, initialValue }
     }
     case 'size': {
       const pairedKey = spec.pairedEnumKey
@@ -258,7 +281,7 @@ function specToField(key: string, spec: SupportSpec, allSupports: Record<string,
  */
 export function imageGenerationToFields(
   support: ImageGenerationSupport | undefined,
-  opts?: { mode?: ImageGenerationMode }
+  opts?: { mode?: ImageGenerationMode; defaultSize?: string | null }
 ): BaseConfigItem[] {
   const allModes = support?.modes
   if (!allModes) return []
@@ -274,7 +297,7 @@ export function imageGenerationToFields(
   if (!supports) return []
   const items: BaseConfigItem[] = []
   for (const [key, spec] of Object.entries(supports)) {
-    const item = specToField(key, spec, supports)
+    const item = specToField(key, spec, supports, opts?.defaultSize)
     if (item) {
       if (key === 'size' && supports.frameCount) {
         item.condition = (params) => params.outputFormat !== 'gif'

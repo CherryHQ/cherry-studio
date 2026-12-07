@@ -167,9 +167,14 @@ const PaintingParamsButton: FC<{
   const { files } = useComposerToolState()
   const imageCount = files.filter((file) => file.type === FILE_TYPE.IMAGE).length
   const registrySupport = useImageGenerationSupport(painting.providerId, painting.model)
+  const [defaultImageSize] = usePreference('feature.paintings.default_image_size')
   const configItems = useMemo(
-    () => imageGenerationToFields(registrySupport, { mode: tabToImageGenerationMode(painting.mode, imageCount) }),
-    [registrySupport, painting.mode, imageCount]
+    () =>
+      imageGenerationToFields(registrySupport, {
+        mode: tabToImageGenerationMode(painting.mode, imageCount),
+        defaultSize: defaultImageSize
+      }),
+    [registrySupport, painting.mode, imageCount, defaultImageSize]
   )
   const summary = useMemo(() => paramsSummary(painting.params, configItems, t), [painting.params, configItems, t])
 

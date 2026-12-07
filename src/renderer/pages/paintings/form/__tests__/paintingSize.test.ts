@@ -1,18 +1,20 @@
 import { describe, expect, it } from 'vitest'
 
+import type { ImageGenerationSupport } from '@shared/data/types/model'
+
 import { tabToImageGenerationMode } from '../../utils/paintingProviderMode'
 import { imageGenerationToFields } from '../imageGenerationToFields'
 import { resolveRatio, resolveSizeLabel } from '../paintingSize'
 
 /** Minimal registry support declaring a single size-bearing field. */
-const supportWith = (key: string, options: string[], def: string) => ({
+const supportWith = (key: string, options: string[], def: string): ImageGenerationSupport => ({
   modes: { generate: { supports: { [key]: { type: 'enum', options, default: def } } } }
 })
 
 // The same config items the components derive internally, so the resolvers see
 // the fields (including registry defaults) they would at runtime.
-const fieldsFor = (support: unknown) =>
-  imageGenerationToFields(support as never, { mode: tabToImageGenerationMode('generate') })
+const fieldsFor = (support: ImageGenerationSupport | undefined, defaultSize?: string) =>
+  imageGenerationToFields(support, { mode: tabToImageGenerationMode('generate'), defaultSize })
 
 describe('resolveRatio', () => {
   it('derives the aspect ratio from a stored size', () => {
@@ -52,6 +54,17 @@ describe('resolveSizeLabel', () => {
   // other key (there are none for literal size values). Mirrors how the real
   // hook passes `t` so chips and the prompt bar localize identically.
   const translate = (key: string) => (key === 'paintings.image_size_options.auto' ? '自动' : key)
+
+  it('derives the label and ratio from Auto or a supported preference on a draft', () => {
+    const support = supportWith('size', ['auto', '1024x1024', '1536x1024'], '1024x1024')
+    const automatic = fieldsFor(support)
+    const preferred = fieldsFor(support, '1536x1024')
+
+    expect(resolveRatio({}, automatic)).toBe(1)
+    expect(resolveSizeLabel({}, automatic, translate)).toBe('自动')
+    expect(resolveRatio({}, preferred)).toBe(1536 / 1024)
+    expect(resolveSizeLabel({}, preferred, translate)).toBe('1536×1024')
+  })
 
   it('formats a stored pixel size', () => {
     const fields = fieldsFor(supportWith('size', ['1024x768', '1024x1024'], '1024x1024'))

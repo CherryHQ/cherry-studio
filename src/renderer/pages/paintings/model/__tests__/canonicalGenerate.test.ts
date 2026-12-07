@@ -1,3 +1,4 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ModelListSchema, ProviderModelListSchema } from '@cherrystudio/provider-registry'
@@ -64,6 +65,7 @@ function makeInput(params: Record<string, unknown>, overrides: Partial<PaintingD
 
 describe('canonicalGenerate', () => {
   beforeEach(() => {
+    MockUsePreferenceUtils.resetMocks()
     generatePaintingMock.mockClear()
   })
 
@@ -277,6 +279,18 @@ describe('canonicalGenerate', () => {
       frameDurationMs: 200
     })
   })
+  it('uses automatic GIF frame sizing despite a supported stored preset', async () => {
+    const support = ModelListSchema.parse(modelCatalog).models.find(
+      (model) => model.id === 'gpt-image-2-6-flare'
+    )?.imageGeneration
+    MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_image_size', '1536x1024')
+    await canonicalGenerate(
+      makeInput({ outputFormat: 'gif' }, { providerId: 'openai', model: 'gpt-image-2.6-flare' }),
+      { support, mode: 'generate' }
+    )
+    expect(lastGenerateCall().paramValues).toMatchObject({ size: 'auto', outputFormat: 'gif' })
+  })
+
   it('drops stale animation parameters when references select a static-only edit mode', async () => {
     Object.assign(window, {
       api: { file: { binaryImage: vi.fn().mockResolvedValue({ data: [1], mime: 'image/png' }) } }

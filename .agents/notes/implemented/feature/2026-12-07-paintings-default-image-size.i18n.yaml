@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-07-paintings-default-image-size.md
+2026-12-07-paintings-default-image-size.md: cb27746cb2daa5777e80003a7dc864a504533813
+2026-12-07-paintings-default-image-size.zh.md: b89999622bcb5089fd6e2eb78f132fb60222082e

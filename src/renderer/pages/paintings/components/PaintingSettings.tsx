@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { InfoTooltip, InputNumber, Switch } from '@cherrystudio/ui'
+import { usePreference } from '@data/hooks/usePreference'
 import { isSeedream5xTargetModel } from '@shared/ai/seedreamImageContract'
 
 import { type BaseConfigItem, isOptionsConfigItem } from '../form/baseConfigItem'
@@ -84,12 +85,14 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
   // The override only reaches transports that apply it; hide it where the value would be inert.
   const requestTimeoutSupported = supportsImageRequestTimeout(painting.providerId)
   const registrySupport = useImageGenerationSupport(painting.providerId, painting.model)
+  const [defaultImageSize] = usePreference('feature.paintings.default_image_size')
   const configItems = useMemo(
     () =>
       imageGenerationToFields(registrySupport, {
-        mode: tabToImageGenerationMode(painting.mode, inputImageCount)
+        mode: tabToImageGenerationMode(painting.mode, inputImageCount),
+        defaultSize: defaultImageSize
       }),
-    [registrySupport, painting.mode, inputImageCount]
+    [registrySupport, painting.mode, inputImageCount, defaultImageSize]
   )
 
   return (
