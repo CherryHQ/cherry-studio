@@ -37,10 +37,61 @@ describe('imageGenerationToFields', () => {
           '1024x1536'
         ])
         expect(staticOptions(byKey.background).map((option) => option.value)).toEqual(['auto', 'transparent', 'opaque'])
+        expect(byKey.size?.initialValue).toBe('auto')
         expect(byKey.numImages).toBeDefined()
       }
     }
   )
+
+  describe.each([
+    { render: 'chips', widget: 'sizeChips' },
+    { render: undefined, widget: 'select' }
+  ] as const)('size defaults for $widget', ({ render, widget }) => {
+    const autoSize = {
+      type: 'enum',
+      options: ['auto', '1024x1024', '1536x1024'],
+      default: '1024x1024',
+      render
+    } as const
+    const fixedSize = { type: 'enum', options: ['1328x1328', '1664x928'], default: '1328x1328', render } as const
+
+    it.each([
+      { defaultSize: undefined, auto: 'auto', fixed: '1328x1328' },
+      { defaultSize: null, auto: 'auto', fixed: '1328x1328' },
+      { defaultSize: '', auto: 'auto', fixed: '1328x1328' },
+      { defaultSize: '2048x2048', auto: 'auto', fixed: '1328x1328' },
+      { defaultSize: '1536x1024', auto: '1536x1024', fixed: '1328x1328' },
+      { defaultSize: '1664x928', auto: 'auto', fixed: '1664x928' }
+    ])('resolves preference $defaultSize against each model', ({ defaultSize, auto, fixed }) => {
+      const [autoField] = imageGenerationToFields(
+        { modes: { generate: { supports: { size: { ...autoSize, options: [...autoSize.options] } } } } },
+        { defaultSize }
+      )
+      const [fixedField] = imageGenerationToFields(
+        { modes: { generate: { supports: { size: { ...fixedSize, options: [...fixedSize.options] } } } } },
+        { defaultSize }
+      )
+      expect(autoField).toMatchObject({ type: widget, initialValue: auto })
+      expect(fixedField).toMatchObject({ type: widget, initialValue: fixed })
+      expect(staticOptions(fixedField).map(({ value }) => value)).toEqual(fixedSize.options)
+    })
+
+    it('keeps size unset when the model declares neither Auto nor a default', () => {
+      const [field] = imageGenerationToFields({
+        modes: { generate: { supports: { size: { type: 'enum', options: ['1328x1328'], render } } } }
+      })
+      expect(field.initialValue).toBeUndefined()
+    })
+  })
+
+  it('does not apply a size preference to free-form text', () => {
+    const [field] = imageGenerationToFields(
+      { modes: { generate: { supports: { size: { type: 'text' } } } } },
+      { defaultSize: '1536x1024' }
+    )
+    expect(field.type).toBe('input')
+    expect(field.initialValue).toBeUndefined()
+  })
 
   it('emits nothing for undefined or empty descriptors', () => {
     expect(imageGenerationToFields(undefined)).toEqual([])

@@ -22,7 +22,7 @@ const mockIsEditImageModel = vi.hoisted(() => vi.fn(() => false))
 // The composer's live draft attachments. Mutable because the image-required gate
 // reads them, and its whole contract is that it tracks the draft rather than the
 // last-generated `painting.inputFiles`.
-const composerState = vi.hoisted(() => ({ files: [] as ComposerAttachment[] }))
+const composerState = vi.hoisted(() => ({ files: [] as ComposerAttachment[], defaultImageSize: null as string | null }))
 
 const imageGenerationSupportWithFields = {
   modes: {
@@ -100,7 +100,10 @@ vi.mock('@renderer/components/composer/variants/shared/composerTokens', () => ({
 }))
 
 vi.mock('@renderer/data/hooks/usePreference', () => ({
-  usePreference: (key: string) => [key === 'chat.message.font_size' ? 14 : false]
+  usePreference: (key: string) => {
+    if (key === 'feature.paintings.default_image_size') return [composerState.defaultImageSize]
+    return [key === 'chat.message.font_size' ? 14 : false]
+  }
 }))
 
 vi.mock('@renderer/hooks/useModel', () => ({
@@ -207,6 +210,7 @@ describe('PaintingComposer', () => {
   beforeEach(() => {
     captured.surfaceProps = undefined
     composerState.files = []
+    composerState.defaultImageSize = null
     mockUseImageGenerationSupport.mockReset()
     mockUseImageGenerationSupport.mockReturnValue(imageGenerationSupportWithFields)
     mockMaterializeInputs.mockReset()
@@ -364,9 +368,28 @@ describe('PaintingComposer', () => {
     expect(paramsButton()).toHaveTextContent('1536×1024')
   })
 
-  it('previews registry defaults when nothing is stored', () => {
+  it('previews Auto when nothing is stored', () => {
     renderComposer({ painting: makePainting({ params: {} }) })
-    expect(paramsButton()).toHaveTextContent('1024×1024')
+    expect(paramsButton()).toHaveTextContent('paintings.image_size_options.auto')
+  })
+
+  it('previews the registry size on a new draft when the model has no Auto option', () => {
+    mockUseImageGenerationSupport.mockReturnValue({
+      modes: { generate: { supports: { size: { type: 'enum', options: ['1328x1328'], default: '1328x1328' } } } }
+    })
+    renderComposer({ painting: makePainting({ model: 'qwen-image', params: {} }) })
+    expect(paramsButton()).toHaveTextContent('1328×1328')
+  })
+
+  it('previews a supported preference and returns to Auto when cleared', () => {
+    composerState.defaultImageSize = '1536x1024'
+    const draft = makePainting({ params: {} })
+    const { rerenderPainting } = renderComposer({ painting: draft })
+    expect(paramsButton()).toHaveTextContent('1536×1024')
+
+    composerState.defaultImageSize = null
+    rerenderPainting({ ...draft })
+    expect(paramsButton()).toHaveTextContent('paintings.image_size_options.auto')
   })
 
   it('localizes the selected size through the shared option label instead of the raw enum', () => {
@@ -395,7 +418,7 @@ describe('PaintingComposer', () => {
     renderComposer({ painting: makePainting({ params: { numImages: 6, quality: 'low', background: 'auto' } }) })
     const button = paramsButton()
     expect(button).toHaveTextContent('6')
-    expect(button).toHaveTextContent('1024×1024')
+    expect(button).toHaveTextContent('paintings.image_size_options.auto')
     // i18next has no instance in tests, so option labels fall back to their keys.
     expect(button).toHaveTextContent('paintings.quality_options.low')
     expect(button).toHaveTextContent('paintings.background_options.auto')
@@ -412,7 +435,7 @@ describe('PaintingComposer', () => {
     renderComposer({ painting: makePainting({ params: { size: true, numImages: '2.5' } }) })
     const summaryParts = paramsButton().textContent?.split(' · ') ?? []
 
-    expect(summaryParts).toContain('1024×1024')
+    expect(summaryParts).toContain('paintings.image_size_options.auto')
     expect(summaryParts).toContain('1')
     expect(summaryParts).not.toContain('true')
     expect(summaryParts).not.toContain('2.5')

@@ -191,6 +191,32 @@ describe('ModelSettings', () => {
     harness.onDefaultModelSelected.mockResolvedValue(undefined)
   })
 
+  it('shows Default Image Size with Painting Model and hides it in onboarding', () => {
+    const { container, rerender } = render(<ModelSettings showPaintingModel />)
+    expect(container.querySelector('#setting-model-painting-default-image-size')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'settings.models.painting_default_image_size' })).toBeInTheDocument()
+
+    rerender(<ModelSettings compact showPaintingModel={false} showSettingsButton={false} />)
+    expect(container.querySelector('#setting-model-painting-default-image-size')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('combobox', { name: 'settings.models.painting_default_image_size' })
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { current: null, option: '1536×1024', expected: '1536x1024' },
+    { current: '1536x1024', option: 'settings.models.painting_default_image_size_default', expected: null }
+  ])('stores $expected when selecting $option', async ({ current, option, expected }) => {
+    const key = 'feature.paintings.default_image_size'
+    harness.preferenceValues[key] = current
+    const user = userEvent.setup()
+    render(<ModelSettings />)
+    screen.getByRole('combobox', { name: 'settings.models.painting_default_image_size' }).focus()
+    await user.keyboard('{Enter}')
+    await user.click(await screen.findByRole('option', { name: option }))
+    expect(harness.preferenceSetters[key]).toHaveBeenCalledWith(expected)
+  })
+
   it('shows quick-model explanations through one help entry', async () => {
     const user = userEvent.setup()
     const { container } = render(<ModelSettings />)

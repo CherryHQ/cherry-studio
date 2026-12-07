@@ -1,3 +1,4 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ImageGenerationSupport, ImageModeDef } from '@shared/data/types/model'
@@ -26,6 +27,7 @@ const generateSupport = (supports: ImageModeDef['supports']): ImageGenerationSup
 
 describe('computeModelFieldReset', () => {
   beforeEach(() => {
+    MockUsePreferenceUtils.resetMocks()
     prefetchMock.mockReset()
   })
 
@@ -47,6 +49,72 @@ describe('computeModelFieldReset', () => {
       size: '1328x1328',
       numImages: 1,
       promptExtend: true
+    })
+  })
+
+  describe('size defaults on DashScope', () => {
+    beforeEach(() => {
+      mockSupportPerModel({
+        'qwen-image-3.0': generateSupport({
+          size: { type: 'enum', options: ['auto', '1328x1328', '1664x928'], default: '1328x1328' }
+        }),
+        'qwen-image': generateSupport({
+          size: { type: 'enum', options: ['1328x1328', '1664x928'], default: '1328x1328' }
+        }),
+        'z-image-turbo': generateSupport({ size: { type: 'text' } })
+      })
+    })
+
+    it.each([undefined, 'qwen-image'])('seeds Auto with no preference when switching from %s', async (oldModelId) => {
+      const patch = await computeModelFieldReset({
+        providerId: 'dashscope',
+        oldModelId,
+        newModelId: 'qwen-image-3.0',
+        mode: 'generate'
+      })
+      expect(patch).toEqual({ size: 'auto' })
+    })
+
+    it('resets carried Auto to the registry default when the new enum does not declare it', async () => {
+      const patch = await computeModelFieldReset({
+        providerId: 'dashscope',
+        oldModelId: 'qwen-image-3.0',
+        newModelId: 'qwen-image',
+        mode: 'generate',
+        currentValues: { size: 'auto' }
+      })
+      expect(patch).toEqual({ size: '1328x1328' })
+    })
+
+    it.each([
+      ['auto', { size: undefined }],
+      ['1328x1328', {}]
+    ] as const)('switches from enum to text with size %s', async (size, expected) => {
+      const patch = await computeModelFieldReset({
+        providerId: 'dashscope',
+        oldModelId: 'qwen-image-3.0',
+        newModelId: 'z-image-turbo',
+        mode: 'generate',
+        currentValues: { size }
+      })
+      expect(patch).toStrictEqual(expected)
+    })
+
+    it.each([
+      { preference: '1664x928', newModelId: 'qwen-image-3.0', size: undefined, expected: '1664x928' },
+      { preference: '1664x928', newModelId: 'qwen-image', size: 'auto', expected: '1664x928' },
+      { preference: '1536x1024', newModelId: 'qwen-image-3.0', size: undefined, expected: 'auto' },
+      { preference: '1536x1024', newModelId: 'qwen-image', size: 'auto', expected: '1328x1328' }
+    ])('resolves $preference over carried $size on $newModelId', async ({ preference, newModelId, size, expected }) => {
+      MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_image_size', preference)
+      const patch = await computeModelFieldReset({
+        providerId: 'dashscope',
+        oldModelId: size === undefined ? undefined : 'qwen-image-3.0',
+        newModelId,
+        mode: 'generate',
+        currentValues: { size }
+      })
+      expect(patch).toEqual({ size: expected })
     })
   })
 

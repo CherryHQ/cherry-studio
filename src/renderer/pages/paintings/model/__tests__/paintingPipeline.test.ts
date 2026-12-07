@@ -1,6 +1,8 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FileEntrySchema } from '@shared/data/types/file'
+import type { ImageModeDef } from '@shared/data/types/model'
 
 import { paintingGenerate } from '../paintingPipeline'
 import type { GenerateInput } from '../types/generateInput'
@@ -22,7 +24,7 @@ const image = FileEntrySchema.parse({
   updatedAt: 0
 })
 
-function makeInput(overrides: Partial<PaintingData> = {}): GenerateInput {
+function makeInput(overrides: Partial<PaintingData> = {}, isFreshDraft = !overrides.persistedAt): GenerateInput {
   return {
     painting: {
       id: 'p1',
@@ -42,7 +44,8 @@ function makeInput(overrides: Partial<PaintingData> = {}): GenerateInput {
       getApiKey: async () => 'api-key'
     },
     tab: 'default',
-    abortController: new AbortController()
+    abortController: new AbortController(),
+    isFreshDraft
   }
 }
 
@@ -52,6 +55,7 @@ function sentPayload() {
 
 describe('paintingGenerate', () => {
   beforeEach(() => {
+    MockUsePreferenceUtils.resetMocks()
     prefetchMock.mockReset()
     ipcRequestMock.mockReset().mockResolvedValue({ files: [image] })
     Object.assign(window, {
@@ -71,6 +75,70 @@ describe('paintingGenerate', () => {
     const result = await paintingGenerate(makeInput({ mode: 'generate', inputFiles: [image] }))
     expect(sentPayload()).toMatchObject({ mode: 'edit', inputImages: ['data:image/png;base64,AQID'] })
     expect(result[0]).toMatchObject({ path: '/generated.png', ext: '.png' })
+  })
+
+  describe('default image size in outbound image IPC', () => {
+    const supportedSize = { type: 'enum', options: ['auto', '1024x1024', '1536x1024'], default: '1024x1024' } as const
+    const generate = {
+      supports: { size: { ...supportedSize, options: [...supportedSize.options] } }
+    } satisfies ImageModeDef
+    const fixedSize = { type: 'enum', options: ['1328x1328'], default: '1328x1328' } satisfies NonNullable<
+      ImageModeDef['supports']
+    >['size']
+
+    it.each([
+      { params: {}, expected: '1536x1024' },
+      { params: { size: '1024x1024' }, expected: '1024x1024' }
+    ])('sends $expected for draft params $params', async ({ params, expected }) => {
+      MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_image_size', '1536x1024')
+      prefetchMock.mockResolvedValue({ modes: { generate } })
+      await paintingGenerate(makeInput({ params }))
+      expect(sentPayload().paramValues.size).toBe(expected)
+    })
+
+    it.each([
+      { label: 'cleared', preference: null, supports: generate.supports },
+      { label: 'unsupported', preference: '1536x1024', supports: { size: fixedSize } }
+    ])('omits size when the preference is $label', async ({ preference, supports }) => {
+      MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_image_size', preference)
+      prefetchMock.mockResolvedValue({ modes: { generate: { supports } } })
+      await paintingGenerate(makeInput())
+      expect(sentPayload().paramValues).not.toHaveProperty('size')
+    })
+
+    it.each([
+      { label: 'supported', supports: generate.supports, expected: { size: '1536x1024' } },
+      { label: 'unsupported', supports: { size: fixedSize }, expected: {} },
+      { label: 'size is unavailable', supports: {}, expected: {} }
+    ])('uses edit mode options when $label', async ({ supports, expected }) => {
+      MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_image_size', '1536x1024')
+      prefetchMock.mockResolvedValue({ modes: { generate, edit: { supports } } })
+      await paintingGenerate(makeInput({ inputFiles: [image] }))
+      expect(sentPayload()).toMatchObject({ mode: 'edit' })
+      expect(sentPayload().paramValues).toStrictEqual(expected)
+    })
+
+    it('fills missing size only for a fresh draft, even after persistence', async () => {
+      const paintingOverrides = { persistedAt: '2026-12-07T00:00:00.000Z', params: undefined }
+      MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_image_size', '1536x1024')
+      prefetchMock.mockResolvedValue({ modes: { generate } })
+
+      await paintingGenerate(makeInput(paintingOverrides, true))
+      expect(sentPayload().paramValues.size).toBe('1536x1024')
+
+      ipcRequestMock.mockClear()
+      await paintingGenerate(makeInput(paintingOverrides, false))
+      expect(sentPayload().paramValues).not.toHaveProperty('size')
+    })
+
+    it('sends an explicit size from a reopened receipt', async () => {
+      MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_image_size', '1536x1024')
+      prefetchMock.mockResolvedValue({ modes: { generate } })
+      await paintingGenerate(
+        makeInput({ persistedAt: '2026-01-01T00:00:00.000Z', params: { size: '1024x1024' } }, false)
+      )
+      expect(sentPayload().paramValues.size).toBe('1024x1024')
+    })
   })
 
   it('sends generation when the selected model only supports generation', async () => {

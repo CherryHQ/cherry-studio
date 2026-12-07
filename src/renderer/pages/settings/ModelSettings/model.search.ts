@@ -30,5 +30,11 @@ export const entries: SettingsSearchEntry[] = [
     titleKey: 'settings.models.painting_model',
     groupKey: 'settings.model',
     descriptionKey: 'settings.models.painting_model_description'
+  },
+  {
+    anchorId: 'painting-default-image-size',
+    titleKey: 'settings.models.painting_default_image_size',
+    groupKey: 'settings.model',
+    descriptionKey: 'settings.models.painting_default_image_size_description'
   }
 ]

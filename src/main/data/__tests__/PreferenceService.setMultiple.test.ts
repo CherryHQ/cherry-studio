@@ -3,6 +3,7 @@ import { inArray } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { preferenceTable } from '@data/db/schemas/preference'
+import { PreferenceSeeder } from '@data/db/seeding/seeders/preferenceSeeder'
 import { BaseService } from '@main/core/lifecycle'
 
 vi.unmock('@main/data/PreferenceService')
@@ -43,5 +44,32 @@ describe('PreferenceService.setMultiple', () => {
       [FIRST_NULLABLE_KEY]: null,
       [SECOND_NULLABLE_KEY]: null
     })
+  })
+})
+
+describe('PreferenceService painting default image size', () => {
+  const dbh = setupTestDatabase()
+
+  it('loads the default, saved preset, and cleared value from the same database', async () => {
+    const key = 'feature.paintings.default_image_size'
+    const { PreferenceService } = await import('../PreferenceService')
+    new PreferenceSeeder().run(dbh.db)
+
+    BaseService.resetInstances()
+    const fresh = new PreferenceService()
+    await fresh._doInit()
+    expect(fresh.get(key)).toBeNull()
+    await fresh.set(key, '1536x1024')
+
+    BaseService.resetInstances()
+    const saved = new PreferenceService()
+    await saved._doInit()
+    expect(saved.get(key)).toBe('1536x1024')
+    await saved.set(key, null)
+
+    BaseService.resetInstances()
+    const cleared = new PreferenceService()
+    await cleared._doInit()
+    expect(cleared.get(key)).toBeNull()
   })
 })

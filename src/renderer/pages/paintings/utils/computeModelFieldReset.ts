@@ -1,4 +1,5 @@
 import { prefetch } from '@data/hooks/useDataApi'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/types/model'
 
@@ -14,17 +15,16 @@ const logger = loggerService.withContext('paintings/modelFieldReset')
  *   1. Nulls fields the old model wrote but the new model doesn't accept
  *      (otherwise stale `aspectRatio` / `styleType` / etc. would leak to the
  *      wire on a model that rejects them).
- *   2. Populates the new model's registry-declared defaults (`spec.default`)
- *      for any field the user hasn't set yet — without this, widgets display
+ *   2. Populates the new model's form defaults for any field the user hasn't
+ *      set yet. Without this, widgets display
  *      a default visually via `item.initialValue` but never commit it to
  *      state, so `canonicalGenerate` reads `undefined` and downstream code
  *      falls back to its own default (e.g. the transport omits `size` and the
  *      vendor applies its own).
  *   3. Resets carry-over values the new model can't accept: enum/select
- *      values absent from the new `options` list, and range/slider values
- *      outside the new `[min, max]` window. Transports forward these
- *      unclamped and a controlled Radix slider won't self-correct, so a
- *      stale pick would otherwise reach the vendor verbatim.
+ *      values absent from the new `options` list, slider values outside the
+ *      new `[min, max]` window, and Auto carried into a free-form size.
+ *      Otherwise, stale values can reach the vendor verbatim.
  *
  * Apply alongside `{ model: newModelId }` in `usePaintingModelSwitch` so
  * post-switch state contains exactly the fields the new model accepts AND
@@ -70,13 +70,14 @@ export async function computeModelFieldReset(input: {
     }
   }
 
-  const [oldSupport, newSupport] = await Promise.all([
+  const [oldSupport, newSupport, defaultSize] = await Promise.all([
     oldModelId && oldProvider ? fetchSupport(oldProvider, oldModelId) : Promise.resolve(undefined),
-    fetchSupport(newProvider, newModelId)
+    fetchSupport(newProvider, newModelId),
+    preferenceService.get('feature.paintings.default_image_size')
   ])
 
   const oldItems = oldSupport ? imageGenerationToFields(oldSupport, { mode }) : []
-  const newItems = newSupport ? imageGenerationToFields(newSupport, { mode }) : []
+  const newItems = newSupport ? imageGenerationToFields(newSupport, { mode, defaultSize }) : []
   if (newItems.length === 0) return {}
 
   const collectKeys = (items: BaseConfigItem[]): Set<string> => {
@@ -110,7 +111,7 @@ export async function computeModelFieldReset(input: {
     const currentValue = currentValues[item.key]
     const isMissing = currentValue === undefined || currentValue === null || currentValue === ''
 
-    // Field the user never set: seed the new model's registry default so the
+    // Field the user never set: seed the new model's form default so the
     // widget's visible default matches the wire. Default-less field stays unset.
     if (isMissing) {
       if (item.initialValue !== undefined) patch[item.key] = item.initialValue
@@ -135,6 +136,10 @@ export async function computeModelFieldReset(input: {
       const numeric = optionalParamNumber(item.key, currentValue)
       const outOfRange = numeric === null || numeric < item.min || numeric > item.max
       if (outOfRange) patch[item.key] = item.initialValue
+    }
+
+    if (item.type === 'input' && item.key === 'size' && currentValue === 'auto') {
+      patch[item.key] = item.initialValue
     }
   }
 

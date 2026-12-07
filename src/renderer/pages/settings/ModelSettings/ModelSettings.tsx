@@ -1,9 +1,28 @@
-import { ArrowRight, Languages, MessageSquareMore, Palette, Rocket, RotateCcw, Settings2 } from 'lucide-react'
+import {
+  ArrowRight,
+  Languages,
+  Maximize2,
+  MessageSquareMore,
+  Palette,
+  Rocket,
+  RotateCcw,
+  Settings2
+} from 'lucide-react'
 import type { FC, ReactNode, Ref } from 'react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, PageSidePanel, Tooltip, HelpTooltip } from '@cherrystudio/ui'
+import {
+  Button,
+  HelpTooltip,
+  PageSidePanel,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tooltip
+} from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { DefaultModelSelector } from '@renderer/components/DefaultModelSelector'
@@ -38,6 +57,20 @@ const TranslateSettingsPanelContent = lazy(() =>
 )
 
 const logger = loggerService.withContext('ModelSettings')
+
+const DEFAULT_IMAGE_SIZE_SENTINEL = '__default__'
+const PAINTING_DEFAULT_IMAGE_SIZE_PRESETS = [
+  '1024x1024',
+  '1536x1024',
+  '1024x1536',
+  '1328x1328',
+  '1664x928',
+  '928x1664',
+  '2048x2048',
+  '1280x1280',
+  '1792x1024',
+  '1024x1792'
+] as const
 
 interface ModelSettingsProps {
   showSettingsButton?: boolean
@@ -159,6 +192,7 @@ const ModelSettings: FC<ModelSettingsProps> = ({
   const [showFocusGuide, setShowFocusGuide] = useState(false)
   const { setTimeoutTimer } = useTimer()
 
+  const [defaultPaintingImageSize, setDefaultPaintingImageSize] = usePreference('feature.paintings.default_image_size')
   const [translateModelPrompt, setTranslateModelPrompt] = usePreference('feature.translate.model_prompt')
 
   const chatModelFilter = useCallback(
@@ -358,6 +392,43 @@ const ModelSettings: FC<ModelSettingsProps> = ({
                   onSelect={onSelectPainting}
                   placeholder={t('settings.models.empty')}
                 />
+              </ModelSettingRow>
+              <SettingDivider />
+              <ModelSettingRow
+                compact={compact}
+                id={compact ? undefined : 'setting-model-painting-default-image-size'}
+                icon={<Maximize2 size={16} className="lucide-custom shrink-0 text-foreground" />}
+                title={t('settings.models.painting_default_image_size')}
+                description={
+                  showDescription ? t('settings.models.painting_default_image_size_description') : undefined
+                }>
+                <Select
+                  value={
+                    defaultPaintingImageSize &&
+                    (PAINTING_DEFAULT_IMAGE_SIZE_PRESETS as readonly string[]).includes(defaultPaintingImageSize)
+                      ? defaultPaintingImageSize
+                      : DEFAULT_IMAGE_SIZE_SENTINEL
+                  }
+                  onValueChange={(value) =>
+                    void setDefaultPaintingImageSize(value === DEFAULT_IMAGE_SIZE_SENTINEL ? null : value)
+                  }>
+                  <SelectTrigger
+                    size="sm"
+                    className="h-7.5 w-full"
+                    aria-label={t('settings.models.painting_default_image_size')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={DEFAULT_IMAGE_SIZE_SENTINEL}>
+                      {t('settings.models.painting_default_image_size_default')}
+                    </SelectItem>
+                    {PAINTING_DEFAULT_IMAGE_SIZE_PRESETS.map((size) => (
+                      <SelectItem key={size} value={size}>
+                        {size.replace('x', '×')}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </ModelSettingRow>
             </>
           )}

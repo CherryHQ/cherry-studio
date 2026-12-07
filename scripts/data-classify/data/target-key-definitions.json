@@ -568,6 +568,13 @@
       "description": "Paintings default image-generation model UniqueModelId (provider::modelId)"
     },
     {
+      "targetKey": "feature.paintings.default_image_size",
+      "type": "string",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Default image size preset for new Paintings tasks (null = Auto when supported, else model default)"
+    },
+    {
       "targetKey": "feature.openclaw.gateway_port",
       "type": "number",
       "defaultValue": 18790,
