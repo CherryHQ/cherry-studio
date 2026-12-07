@@ -2310,7 +2310,9 @@ describe('listModels — Fluence advertised protocols', () => {
           { id: 'deepseek/deepseek-v4', name: 'DeepSeek V4', protocols: ['chat/completions', 'messages'] },
           { id: 'legacy/path-form', protocols: ['/v1/chat/completions'] },
           { id: 'future/unknown', protocols: ['realtime'] },
-          { id: 'no-protocols', name: 'No protocols' }
+          { id: 'empty-protocols', protocols: [] },
+          { id: 'no-protocols', name: 'No protocols' },
+          { id: 'null-protocols', protocols: null }
         ]
       }
     })
@@ -2319,9 +2321,28 @@ describe('listModels — Fluence advertised protocols', () => {
       'fluence/coder',
       'deepseek/deepseek-v4',
       'legacy/path-form',
-      'no-protocols'
+      'no-protocols',
+      'null-protocols'
     ])
     expect(models[0]).toMatchObject({ apiModelId: 'fluence/coder', name: 'Coder' })
+  })
+
+  it('skips malformed rows instead of failing discovery for the valid ones', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'fluence/coder', protocols: ['chat/completions'] },
+          { name: 'Missing id', protocols: ['chat/completions'] },
+          { id: 42, protocols: ['chat/completions'] },
+          { id: 'bad-protocols', protocols: 'chat/completions' },
+          null,
+          'not-an-object',
+          { id: 'deepseek/deepseek-v4', protocols: ['chat/completions'] }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models.map((m) => m.apiModelId)).toEqual(['fluence/coder', 'deepseek/deepseek-v4'])
   })
 
   it('uses the configured models URL, credentials and abort signal', async () => {
