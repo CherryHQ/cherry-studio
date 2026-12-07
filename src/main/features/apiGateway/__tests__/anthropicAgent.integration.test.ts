@@ -14,7 +14,10 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
 import '@data/services/ProviderRegistryService'
+import { providerService } from '@data/services/ProviderService'
 import { AiService } from '@main/ai/AiService'
+import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
+import { resolveReplayRouteId } from '@main/ai/provider/sdkConfig'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
@@ -1470,5 +1473,63 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     expect(upstream[1].url).toContain('openai.test')
     expect(upstream[1].body.model).toBe(origin)
     expect(upstream[1].body.messages?.find((m) => m.role === 'assistant')?.encrypted_content).toBe(encryptedContent)
+  })
+
+  it('routes internal Anthropic agent requests and Pi object transports with replayRouteId to anthropic-messages even when model.preferredEndpointType is chat completions', async () => {
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'wire::omlx-multi',
+        providerId: 'wire',
+        modelId: 'omlx-multi',
+        name: 'oMLX multi',
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL],
+        supportsStreaming: true,
+        isEnabled: true,
+        orderKey: 'a2',
+        endpointTypes: [
+          ENDPOINT_TYPE.OPENAI_RESPONSES,
+          ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        ],
+        preferredEndpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      })
+      .run()
+
+    const upstreamUrls: string[] = []
+    mocks.transport.mockImplementation(async (url) => {
+      upstreamUrls.push(String(url))
+      return anthropicResponse(true)
+    })
+
+    const provider = providerService.getByProviderId('wire')
+    const model = modelService.getByKey('wire', 'omlx-multi')
+    const piEndpoint = resolveEffectiveEndpoint(provider, model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const replayRouteId = await resolveReplayRouteId(provider, model, piEndpoint)
+
+    const transport = createGatewayObjectTransports({
+      agentContext: {
+        agentSessionId: mocks.sessionId,
+        reasoningEffort: 'default',
+        fastMode: false,
+        replayRouteId,
+        resolveUsage: () => undefined
+      }
+    })['anthropic-messages']
+
+    const response = await transport(
+      {
+        model: 'wire:omlx-multi',
+        max_tokens: 1024,
+        messages: [{ role: 'user', content: 'Hello' }],
+        stream: true
+      },
+      {}
+    )
+
+    const events = await Array.fromAsync(response.events)
+    expect(JSON.stringify(events)).toContain('Check the tool')
+    expect(upstreamUrls).toHaveLength(1)
+    expect(upstreamUrls[0]).toContain('https://anthropic.test/v1/messages')
   })
 })
