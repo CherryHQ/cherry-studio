@@ -886,13 +886,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         const normalizedSourceParent = normalizePathValue(sourceParentPath)
         const normalizedTargetParent = normalizePathValue(targetParentPath)
 
-        const isManualReorder = position !== 'inside' && normalizedSourceParent === normalizedTargetParent
-
-        if (isManualReorder) {
-          // For manual reordering within the same parent, we can optimize by only updating the affected parent
-          setNotesTree((prev) =>
-            reorderTreeNodes(prev, sourceNodeId, targetNodeId, position === 'before' ? 'before' : 'after')
-          )
+        if (normalizedSourceParent === normalizedTargetParent) {
+          if (position !== 'inside') {
+            setNotesTree((prev) => reorderTreeNodes(prev, sourceNodeId, targetNodeId, position))
+          }
           return
         }
 

@@ -2597,7 +2597,7 @@
   "library.config.prompt.no_default_model": "Chưa có mô hình mặc định",
   "library.config.prompt.open_default_model_settings": "Mở cài đặt mô hình mặc định",
   "library.config.prompt.placeholder": "Nhập hướng dẫn cho trợ lý, chẳng hạn như phong cách trả lời, vai trò hoặc ngữ cảnh nền",
-  "library.config.prompt.polish": "Lời nhắc tiếng Ba Lan",
+  "library.config.prompt.polish": "Cải thiện lời nhắc",
   "library.config.prompt.polish_failed_description": "Kiểm tra hoặc thay đổi mô hình mặc định, sau đó thử lại.",
   "library.config.prompt.polish_failed_title": "Không thể chỉnh sửa lời nhắc",
   "library.config.prompt.polish_variables_changed_description": "Kết quả đã hoàn thiện đã thay đổi hoặc xóa các biến nhắc nhở. Hãy thử lại.",

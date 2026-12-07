@@ -47,7 +47,11 @@ export class RemoteConnection {
     getEndpoints: () => Promise<{ desktopIdentity: string; endpoints: DirectEndpoint[]; relay?: RelayEndpoint | null }>,
     canUpgrade = false
   ) {
-    this.subscriptions = new AgentSubscriptions(hub, (notification) => this.send(notification))
+    this.subscriptions = new AgentSubscriptions(
+      hub,
+      (notification) => this.send(notification, true),
+      () => this.hasFreshToken()
+    )
     // The reply is queued on the write chain in a microtask; setImmediate runs after it, keeping events behind the response.
     this.disposeAgentMethods = registerAgentMethods(
       this.rpc,
@@ -108,7 +112,9 @@ export class RemoteConnection {
     )
     this.rpc.addMethod('connection.refresh', connectionSchemas['connection.refresh'], () => {
       const auth = this.requireAuthentication(true)
-      return authenticate(auth.deviceId)
+      const result = authenticate(auth.deviceId)
+      setImmediate(() => this.subscriptions.resume())
+      return result
     })
     this.rpc.addMethod('connection.endpoints', connectionSchemas['connection.endpoints'], async ({ domain }) => {
       this.requireCapability(domain)
@@ -165,6 +171,8 @@ export class RemoteConnection {
     )
   }
 
+  private readonly graceGuards = new WeakMap<object, () => unknown>()
+
   private readonly incomingUploads = new Set<string>()
   private incomingUploadBytes = 0
 
@@ -200,7 +208,20 @@ export class RemoteConnection {
       this.incomingUploads.delete(input.requestId)
       this.incomingUploadBytes -= input.bytes.length
     }
-    await this.send({ jsonrpc: '2.0', method: 'agent.uploads.ack', params })
+    const payload = { jsonrpc: '2.0', method: 'agent.uploads.ack', params }
+    await this.sendWithGraceGuard(payload, () =>
+      params.ok && !this.hasFreshToken()
+        ? {
+            jsonrpc: '2.0',
+            method: 'agent.uploads.ack',
+            params: {
+              ok: false,
+              requestId: input.requestId,
+              error: { reason: 'TOKEN_EXPIRED', message: 'Device token expired' }
+            }
+          }
+        : payload
+    )
   }
 
   requireCapability(domain: RemoteCapability): { deviceId: string; grantId: string } {
@@ -236,10 +257,21 @@ export class RemoteConnection {
   isAuthenticated(): boolean {
     return this.authentication !== undefined
   }
-  send(value: unknown): Promise<void> {
+  hasFreshToken(): boolean {
+    return Boolean(this.authentication && this.authentication.expiresAt > Date.now())
+  }
+  sendWithGraceGuard(value: unknown, guard: () => unknown): Promise<void> {
+    if (value !== null && typeof value === 'object') this.graceGuards.set(value, guard)
+    return this.send(value)
+  }
+  send(value: unknown, requireFreshToken = false): Promise<void> {
+    const guard = value !== null && typeof value === 'object' ? this.graceGuards.get(value) : undefined
+    if (guard) this.graceGuards.delete(value as object)
     const write = this.writes.then(() => {
-      this.checkAuthorization(false)
-      return this.channel.write(value)
+      this.checkAuthorization(!requireFreshToken)
+      const resolved = guard ? guard() : value
+      if (resolved === null) return
+      return this.channel.write(resolved)
     })
     // Keep the chain resolved: a rejected link would make every later send skip
     // `channel.write` and silently drop the rest of the connection's traffic.

@@ -1,49 +1,23 @@
-import {
-  BookOpen,
-  ChevronRight,
-  CircleQuestionMark,
-  FileArchive,
-  MessageSquareText,
-  Sparkles,
-  Stethoscope
-} from 'lucide-react'
-import { useRef } from 'react'
+import { BookOpen, CircleQuestionMark, FileArchive, MessageSquareText, Sparkles, Stethoscope } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@cherrystudio/ui'
-import { loggerService } from '@logger'
+import { DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from '@cherrystudio/ui'
 import AppLogo from '@renderer/assets/images/logo.png'
 import { DoctorPopup } from '@renderer/components/doctor'
-import { useAccountSubmenu } from '@renderer/hooks/useAccountSubmenu'
 import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { useOpenReleaseNotes } from '@renderer/hooks/useOpenReleaseNotes'
 
-const logger = loggerService.withContext('HelpMenu')
-
 export function HelpMenu({
   onFeedbackClick,
-  onRequestClose
+  runAfterClose
 }: {
   onFeedbackClick: () => void
-  onRequestClose?: () => void
+  /** Runs the action once the whole account menu has closed and focus has settled. */
+  runAfterClose: (action: () => void | Promise<void>, options?: { restoreFocus?: boolean }) => void
 }) {
   const { t, i18n } = useTranslation()
   const { openSmartMiniApp } = useMiniAppPopup()
   const openReleaseNotes = useOpenReleaseNotes()
-  const {
-    open: menuOpen,
-    onOpenChange: setMenuOpen,
-    initialFocusRef: firstActionRef,
-    triggerProps,
-    contentProps
-  } = useAccountSubmenu()
-  const pendingActionRef = useRef<(() => void | Promise<void>) | null>(null)
-
-  const runAfterClose = (action: () => void | Promise<void>) => {
-    pendingActionRef.current = action
-    setMenuOpen(false)
-  }
-
   const openDocs = () => {
     const language = i18n.resolvedLanguage ?? i18n.language
     const url =
@@ -56,47 +30,18 @@ export function HelpMenu({
     })
   }
 
-  const trigger = (
-    <Button
-      type="button"
-      variant="ghost"
-      aria-label={t('help.title')}
-      size="sm"
-      {...triggerProps}
-      className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] leading-5 text-foreground">
-      <CircleQuestionMark className="size-4 !text-muted-foreground" aria-hidden />
-      <span className="min-w-0 flex-1 truncate text-left">{t('help.title')}</span>
-      <ChevronRight className="size-4 !text-muted-foreground" aria-hidden />
-    </Button>
-  )
-
   return (
-    <DropdownMenu modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
-      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        side="right"
-        sideOffset={8}
-        className="w-52"
-        {...contentProps}
-        onCloseAutoFocus={(event) => {
-          contentProps.onCloseAutoFocus(event)
-          const action = pendingActionRef.current
-          if (!action) return
-          pendingActionRef.current = null
-          event.preventDefault()
-          void Promise.resolve()
-            .then(() => {
-              onRequestClose?.()
-              return action()
-            })
-            .catch((error) => logger.error('Failed to run help menu action', error as Error))
-        }}>
-        <DropdownMenuItem ref={firstActionRef} onSelect={() => runAfterClose(openReleaseNotes)}>
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger aria-label={t('help.title')} className="h-8 min-h-8 gap-2 py-0">
+        <CircleQuestionMark className="size-4 !text-muted-foreground" aria-hidden />
+        <span className="min-w-0 flex-1 truncate text-left">{t('help.title')}</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent sideOffset={8} className="w-52">
+        <DropdownMenuItem onSelect={() => runAfterClose(openReleaseNotes, { restoreFocus: true })}>
           <Sparkles aria-hidden />
           {t('help.whats_new')}
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => runAfterClose(openDocs)}>
+        <DropdownMenuItem onSelect={() => runAfterClose(openDocs, { restoreFocus: true })}>
           <BookOpen aria-hidden />
           {t('help.guide')}
         </DropdownMenuItem>
@@ -122,7 +67,7 @@ export function HelpMenu({
           <Stethoscope aria-hidden />
           {t('settings.doctor.entry.title')}
         </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   )
 }

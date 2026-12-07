@@ -118,7 +118,9 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
   async connect(input: AgentRuntimeConnectInput) {
     const session = agentSessionService.getById(input.sessionId)
     this.validateSession(session)
-    const launch = resolveLocalLaunch(input.sessionId, input.agentId, input.branchHead)
+    const launch = resolveLocalLaunch(input.sessionId, input.agentId, input.branchHead, {
+      headless: Boolean(input.headless)
+    })
     const context = launch?.target.kind === 'resume' ? launch.target.context : undefined
     if (
       !launch ||
@@ -136,7 +138,11 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     const { config, target } = launch
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
     const promptModelName =
-      (!input.headless ? session.model : undefined) ?? agent?.modelName ?? config.nativeModel ?? undefined
+      config.sourceModelId ??
+      config.nativeModel ??
+      (!input.headless ? session.model : undefined) ??
+      agent?.modelName ??
+      undefined
     const resolvedInstructions = agent?.instructions?.trim()
       ? await replacePromptVariables(agent.instructions, promptModelName)
       : undefined

@@ -105,7 +105,7 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
                 { role: 'user', content: JSON.stringify({ objective, claim, context }), timestamp: Date.now() }
               ]
             },
-            { signal, maxTokens: Math.min(4096, selected.model.maxTokens), headers: usage.headers }
+            { signal, maxTokens: Math.min(4096, selected.model.maxTokens || 4096), headers: usage.headers }
           )
           .finally(usage.release)
         signal.throwIfAborted()

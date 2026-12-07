@@ -994,14 +994,14 @@
         {
           "originalKey": "userTheme",
           "type": "unknown",
-          "defaultValue": "{ colorPrimary: '#ba4b61', userFontFamily: '', userCodeFontFamily: '' }",
+          "defaultValue": "{ colorPrimary: '#00b96b', userFontFamily: '', userCodeFontFamily: '' }",
           "status": "pending",
           "category": null,
           "targetKey": null,
           "children": [
             {
               "category": "preferences",
-              "defaultValue": "#ba4b61",
+              "defaultValue": "#00b96b",
               "originalKey": "colorPrimary",
               "status": "classified",
               "targetKey": "ui.theme_user.color_primary",

@@ -18,6 +18,7 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { LocalAgentConfiguration, LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
@@ -182,7 +183,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       this.target.kind === 'new' && this.context
         ? { id: this.context.id, nativeConfirmed: this.provisionalNativeConfirmed }
         : undefined,
-      db
+      db,
+      Boolean(this.input.headless)
     )
   }
 
@@ -191,7 +193,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       return localBindingMatches(
         this.target,
         agentProviderService.getBinding(this.input.agentId),
-        this.config.browserControl
+        this.config.browserControl,
+        this.input.headless ? undefined : agentSessionService.getLocalModel(this.input.sessionId)
       )
     }
     const nativeId = this.context?.nativeThreadId ?? undefined
@@ -510,7 +513,14 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     const wantPromptSuggestions =
       !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
     if (wantPromptSuggestions !== this.promptSuggestionsEnabled) return 'rebuild'
-    return localBindingMatches(this.target, current, this.config.browserControl) ? 'current' : 'rebuild'
+    return localBindingMatches(
+      this.target,
+      current,
+      this.config.browserControl,
+      this.input.headless ? undefined : agentSessionService.getLocalModel(this.input.sessionId)
+    )
+      ? 'current'
+      : 'rebuild'
   }
 
   cancelStartup() {

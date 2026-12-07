@@ -2625,7 +2625,7 @@
   "library.config.prompt.no_default_model": "Модель по умолчанию не задана",
   "library.config.prompt.open_default_model_settings": "Открыть настройки модели по умолчанию",
   "library.config.prompt.placeholder": "Введите инструкции для ассистента, например стиль ответа, роль или контекст",
-  "library.config.prompt.polish": "Польский промпт",
+  "library.config.prompt.polish": "Улучшить промпт",
   "library.config.prompt.polish_failed_description": "Проверьте или измените модель по умолчанию, затем попробуйте снова.",
   "library.config.prompt.polish_failed_title": "Не удалось улучшить промпт",
   "library.config.prompt.polish_variables_changed_description": "Готовый результат изменил или удалил переменные промпта. Попробуйте снова.",
