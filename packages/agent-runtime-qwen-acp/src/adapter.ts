@@ -187,12 +187,13 @@ async function readJsonFile(filePath: string, signal: AbortSignal): Promise<Reco
 
 function hasValidToken(record: Record<string, unknown> | undefined): boolean {
   if (!record) return false
-  const refresh = nonEmptyString(record.refresh_token) ?? nonEmptyString(record.refreshToken)
+  const target = acpConfigRecord(record.tokens) ?? record
+  const refresh = nonEmptyString(target.refresh_token) ?? nonEmptyString(target.refreshToken)
   if (refresh) return true
   const access =
-    nonEmptyString(record.access_token) ?? nonEmptyString(record.accessToken) ?? nonEmptyString(record.token)
+    nonEmptyString(target.access_token) ?? nonEmptyString(target.accessToken) ?? nonEmptyString(target.token)
   if (!access) return false
-  const rawExpiry = record.expiry_date ?? record.expiresAt ?? record.expires_at
+  const rawExpiry = target.expiry_date ?? target.expiresAt ?? target.expires_at
   if (typeof rawExpiry === 'number' && Number.isFinite(rawExpiry)) {
     const expiryMs = rawExpiry < 1e12 ? rawExpiry * 1000 : rawExpiry
     return expiryMs > Date.now()

@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AcpSessionNotification } from '@cherrystudio/agent-runtime-acp/v1'
 import { createQwenAcpAdapter, isSafeQwenSessionId, sanitizeQwenCwd } from '@cherrystudio/agent-runtime-qwen-acp'
 
-import { createQwenSubagentWatcher } from '../qwenSubagent'
+import { createQwenSubagentWatcher, resolveQwenProjectsDir } from '../qwenSubagent'
 
 describe('qwenSubagent', () => {
   it('sanitizes project cwd like Qwen CLI and rejects unsafe session ids', () => {
@@ -252,5 +252,19 @@ describe('qwenSubagent', () => {
       state: { state: 'running' }
     })
     expect(stopWatcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('resolves QWEN_RUNTIME_DIR before QWEN_HOME when absolute', () => {
+    const fallback = path.join(path.sep, 'home', 'user', '.qwen', 'projects')
+    const absRuntime = path.join(path.sep, 'tmp', 'qwen-runtime')
+    const absHome = path.join(path.sep, 'tmp', 'qwen-home')
+
+    expect(resolveQwenProjectsDir({ QWEN_RUNTIME_DIR: absRuntime, QWEN_HOME: absHome }, fallback)).toBe(
+      path.join(absRuntime, 'projects')
+    )
+    expect(resolveQwenProjectsDir({ QWEN_RUNTIME_DIR: 'relative/dir', QWEN_HOME: absHome }, fallback)).toBe(
+      path.join(absHome, 'projects')
+    )
+    expect(resolveQwenProjectsDir({}, fallback)).toBe(fallback)
   })
 })

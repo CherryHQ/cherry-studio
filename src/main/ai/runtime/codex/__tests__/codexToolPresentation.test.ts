@@ -77,7 +77,32 @@ describe('buildCodexExternalTool', () => {
       diffPaths: ['src/created.ts', 'src/updated.ts'],
       locations: [{ path: 'src/created.ts' }, { path: 'src/removed.ts' }, { path: 'src/updated.ts' }]
     })
-    expect(fileTool?.content).toHaveLength(3)
+    expect(fileTool?.content).toEqual([
+      { type: 'diff', path: 'src/created.ts', newText: '+export const a = 1' },
+      { type: 'diff', path: 'src/removed.ts', oldText: '-old', newText: '' },
+      { type: 'diff', path: 'src/updated.ts', oldText: 'old', newText: 'new' }
+    ])
+
+    const deleteUnifiedTool = buildCodexExternalTool(
+      'fileChange',
+      {
+        id: 'fc-del',
+        type: 'fileChange',
+        changes: [
+          {
+            path: 'src/legacy.ts',
+            kind: 'delete',
+            diff: '--- a/src/legacy.ts\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-line 1\n-line 2'
+          }
+        ],
+        status: 'completed'
+      },
+      { complete: true }
+    )
+    expect(deleteUnifiedTool).toMatchObject({
+      kind: 'delete',
+      content: [{ type: 'diff', path: 'src/legacy.ts', oldText: 'line 1\nline 2', newText: '' }]
+    })
   })
 
   it('normalizes mcpToolCall, dynamicToolCall, webSearch, imageView, and collabAgentToolCall', () => {

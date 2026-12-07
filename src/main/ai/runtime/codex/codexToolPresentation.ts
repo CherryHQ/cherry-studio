@@ -105,6 +105,47 @@ function formatCommandExecution(
   }
 }
 
+function codexFileChangeDiffContent(
+  diff: string,
+  kind: 'add' | 'delete' | 'update'
+): { oldText?: string; newText: string } {
+  if (/^@@ /m.test(diff)) {
+    const lines = diff.split(/\r?\n/)
+    const start = lines.findIndex((line) => line.startsWith('@@ '))
+    const oldLines: string[] = []
+    const newLines: string[] = []
+    for (let i = start; i < lines.length; i++) {
+      const line = lines[i]
+      if (
+        line.startsWith('@@ ') ||
+        line.startsWith('--- ') ||
+        line.startsWith('+++ ') ||
+        line === '\\ No newline at end of file'
+      ) {
+        continue
+      }
+      if (line.startsWith('-')) {
+        oldLines.push(line.slice(1))
+      } else if (line.startsWith('+')) {
+        newLines.push(line.slice(1))
+      } else if (line.startsWith(' ')) {
+        const text = line.slice(1)
+        oldLines.push(text)
+        newLines.push(text)
+      } else {
+        oldLines.push(line)
+        newLines.push(line)
+      }
+    }
+    return {
+      ...(oldLines.length > 0 && { oldText: oldLines.join('\n') }),
+      newText: kind === 'delete' ? '' : newLines.join('\n')
+    }
+  }
+  if (kind === 'delete') return { oldText: diff, newText: '' }
+  return { newText: diff }
+}
+
 function formatFileChange(
   item: Record<string, unknown>,
   options: { output?: unknown; failed?: boolean; complete?: boolean }
@@ -129,7 +170,7 @@ function formatFileChange(
     if (!locations.some((loc) => loc.path === filePath)) locations.push({ path: filePath })
     if (changeKind !== 'delete' && !diffPaths.includes(filePath)) diffPaths.push(filePath)
     if (typeof change.diff === 'string' && change.diff.length > 0) {
-      content.push({ type: 'diff', path: filePath, newText: change.diff })
+      content.push({ type: 'diff', path: filePath, ...codexFileChangeDiffContent(change.diff, changeKind) })
     }
   }
 

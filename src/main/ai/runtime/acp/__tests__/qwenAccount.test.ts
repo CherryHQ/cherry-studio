@@ -58,6 +58,37 @@ describe('readQwenAccount', () => {
       status: 'signed-in',
       account: { displayName: 'Qwen Subscription' }
     })
+
+    await writeFile(
+      path.join(qwenDir, 'subscription_credentials.json'),
+      JSON.stringify({
+        revision: 'rev-1',
+        baseUrl: 'https://qwen.ai',
+        clientId: 'cid',
+        tokens: { access_token: 'tok-live' }
+      })
+    )
+    await expect(readQwenAccount({ env: { HOME: home } }, undefined, new AbortController().signal)).resolves.toEqual({
+      status: 'signed-in',
+      account: { displayName: 'Qwen Subscription' }
+    })
+
+    await writeFile(
+      path.join(qwenDir, 'subscription_credentials.json'),
+      JSON.stringify({ tokens: { access_token: 'expired', expiry_date: Date.now() - 60_000 } })
+    )
+    await expect(readQwenAccount({ env: { HOME: home } }, undefined, new AbortController().signal)).resolves.toEqual({
+      status: 'signed-out'
+    })
+
+    await writeFile(
+      path.join(qwenDir, 'subscription_credentials.json'),
+      JSON.stringify({ tokens: { refresh_token: 'refresh-ok' } })
+    )
+    await expect(readQwenAccount({ env: { HOME: home } }, undefined, new AbortController().signal)).resolves.toEqual({
+      status: 'signed-in',
+      account: { displayName: 'Qwen Subscription' }
+    })
   })
 
   it('validates qwen-oauth credentials including expiry_date', async () => {

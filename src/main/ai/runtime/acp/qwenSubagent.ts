@@ -34,6 +34,13 @@ function parseMeta(raw: string): QwenSubagentMeta | undefined {
   }
 }
 
+export function resolveQwenProjectsDir(env: Readonly<Record<string, string>>, fallbackProjectsDir: string): string {
+  const runtimeDir = env.QWEN_RUNTIME_DIR?.trim()
+  if (runtimeDir && path.isAbsolute(runtimeDir)) return path.join(runtimeDir, 'projects')
+  const qwenHome = env.QWEN_HOME?.trim()
+  return qwenHome ? path.join(qwenHome, 'projects') : fallbackProjectsDir
+}
+
 export function createQwenSubagentWatcher(
   projectsDir: string | (() => string),
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS

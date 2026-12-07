@@ -90,7 +90,7 @@ function truncateText(text: string | undefined, max = 160): string | undefined {
   return collapsed.length > max ? `${collapsed.slice(0, max - 1)}…` : collapsed
 }
 
-function isGenericParentTitle(title: string | undefined): boolean {
+function isGenericParentTitle(title: string | null | undefined): boolean {
   const normalized = nonEmptyString(title)?.toLowerCase()
   return !normalized || GENERIC_PARENT_TITLES.has(normalized)
 }
