@@ -39,6 +39,7 @@ import {
 } from './modelPricing'
 
 interface ModelPricingFieldsProps {
+  retrySave: boolean
   pricing: Model['pricing']
   onCommit: (pricing: NonNullable<Model['pricing']>) => void
 }
@@ -263,7 +264,7 @@ function translateErrors(errors: ModelPricingDraftErrors, t: TFunction) {
   )
 }
 
-export function ModelPricingFields({ pricing, onCommit }: ModelPricingFieldsProps) {
+export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricingFieldsProps) {
   const { t } = useTranslation()
   const [unit, setUnit] = useState<'token' | 'image'>(() =>
     getModelImagePriceDraft(pricing) === '' ? 'token' : 'image'
@@ -288,13 +289,14 @@ export function ModelPricingFields({ pricing, onCommit }: ModelPricingFieldsProp
       setErrors(result.errors)
       if (
         result.pricing &&
-        (nextCurrencySymbol !== getModelPricingCurrencySymbol(pricing) ||
+        (retrySave ||
+          nextCurrencySymbol !== getModelPricingCurrencySymbol(pricing) ||
           !isEqual(nextDraft, createModelPricingDraft(pricing)))
       ) {
         onCommit(result.pricing)
       }
     },
-    [currencySymbol, onCommit, pricing]
+    [currencySymbol, onCommit, pricing, retrySave]
   )
 
   const handleTierChange = useCallback((tierIndex: number, field: ModelPricingDraftField, value: string) => {

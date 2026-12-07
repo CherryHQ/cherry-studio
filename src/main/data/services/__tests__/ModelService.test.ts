@@ -343,7 +343,7 @@ describe('ModelService.update', () => {
     expect(updated.name).toBe('DeepSeek-V4-Flash 原厂直供')
   })
 
-  it('does not freeze the edit drawer empty-pricing echo when the registry has no pricing', async () => {
+  it('preserves explicit zero rates across preset edits until both rates are cleared', async () => {
     await seedExistingModel()
     resolveModelMock.mockReturnValue({
       presetModel: { id: 'gpt-4o', name: 'GPT-4o' },
@@ -351,11 +351,20 @@ describe('ModelService.update', () => {
       reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
     })
 
+    for (const input of [2, null, 0]) {
+      const pricing = {
+        input: { perMillionTokens: input, currency: 'USD' as const },
+        output: { perMillionTokens: 0, currency: 'USD' as const }
+      }
+      modelService.update('openai', 'gpt-4o', { pricing })
+      expect(modelService.getByKey('openai', 'gpt-4o').pricing).toMatchObject(pricing)
+    }
+
     modelService.update('openai', 'gpt-4o', {
       name: 'GPT-4o',
       pricing: {
-        input: { perMillionTokens: 0, currency: 'USD' },
-        output: { perMillionTokens: 0, currency: 'USD' }
+        input: { perMillionTokens: null, currency: 'USD' },
+        output: { perMillionTokens: null, currency: 'USD' }
       }
     })
 
