@@ -27,7 +27,12 @@ import { MB } from '@shared/utils/constants'
 
 import { LocalAgentAuthService } from '../../../services/LocalAgentAuthService'
 import { AcpConnection } from '../acp/AcpConnection'
-import { connect as connectAcp } from '../acp/acpDriver'
+import {
+  connect as connectAcp,
+  listModels as listAcpModels,
+  logoutLocalAcp,
+  resolveAcpTerminalAuth
+} from '../acp/acpDriver'
 import { AcpManagement } from '../acp/AcpManagement'
 import { isInjectedAcpAutomationTool } from '../acp/acpPermissionPolicy'
 import { CodexSessionHost } from '../codex/CodexSessionHost'
@@ -260,7 +265,7 @@ describe('local protocol processes', () => {
           id: 'oauth-personal',
           name: 'Google',
           type: 'terminal',
-          ...(scenario === 'auth-terminal' ? { args: ['--login'] } : {})
+          ...(scenario === 'auth-legacy-terminal' ? { legacy: true } : {})
         }
       ])
       await expect(
@@ -271,16 +276,57 @@ describe('local protocol processes', () => {
     }
   )
 
-  it('preserves AuthMethodTerminal description, args, and env and negotiates logout in AcpManagement', async () => {
+  it('negotiates auth.terminal in interactive ACP sessions/management, omits it in headless, and resolves standard terminal auth only', async () => {
+    const richConfig = fixtureConfig('acp', 'auth-terminal-metadata')
+    const resolved = await resolveAcpTerminalAuth(richConfig, 'oauth-personal')
+    expect(resolved.method).toEqual({
+      id: 'oauth-personal',
+      name: 'Google',
+      type: 'terminal',
+      description: 'Authenticate via interactive terminal',
+      args: ['auth', '--sso'],
+      env: { ACP_ENV: 'prod' }
+    })
+    expect((await readWire())[0]?.params?.clientCapabilities?.auth?.terminal).toBe(true)
+
+    await expect(
+      resolveAcpTerminalAuth(fixtureConfig('acp', 'auth-legacy-terminal'), 'oauth-personal')
+    ).rejects.toThrow('does not support ACP terminal launch')
+    await expect(resolveAcpTerminalAuth(fixtureConfig('acp', 'auth-success'), 'oauth-personal')).rejects.toThrow(
+      'does not support ACP terminal launch'
+    )
+    await expect(resolveAcpTerminalAuth(richConfig, 'missing-method')).rejects.toThrow(
+      'Unsupported authentication method'
+    )
+
+    await truncate(path.join(cwd, 'wire.jsonl'), 0)
+    const interactive = create('acp', 'normal', undefined, undefined, undefined, false)
+    await interactive.connection.start(cwd)
+    expect((await readWire())[0]?.params?.clientCapabilities?.auth?.terminal).toBe(true)
+
+    await truncate(path.join(cwd, 'wire.jsonl'), 0)
+    const headless = create('acp', 'normal', undefined, undefined, undefined, true)
+    await headless.connection.start(cwd)
+    expect((await readWire())[0]?.params?.clientCapabilities?.auth?.terminal).toBeUndefined()
+  })
+
+  it('sanitizes AuthMethodTerminal launch args and env from renderer-facing metadata while negotiating logout in AcpManagement', async () => {
     const richInfo = await checkLocalAgent(fixtureConfig('acp', 'auth-terminal-metadata'))
     expect(richInfo.protocolInfo?.authMethods).toEqual([
       {
         id: 'oauth-personal',
         name: 'Google',
         type: 'terminal',
-        description: 'Authenticate via interactive terminal',
-        args: ['auth', '--sso'],
-        env: { ACP_ENV: 'prod' }
+        description: 'Authenticate via interactive terminal'
+      }
+    ])
+    const richCatalog = await listAcpModels(fixtureConfig('acp', 'auth-terminal-metadata'))
+    expect(richCatalog.authMethods).toEqual([
+      {
+        id: 'oauth-personal',
+        name: 'Google',
+        type: 'terminal',
+        description: 'Authenticate via interactive terminal'
       }
     ])
 
@@ -299,6 +345,18 @@ describe('local protocol processes', () => {
       await advertised.close()
     }
     expect((await readWire()).some((entry) => entry.method === 'logout')).toBe(true)
+  })
+
+  it('advertises logout in catalog only when agentCapabilities.auth.logout is present and enforces support in logoutLocalAcp', async () => {
+    const unsupportedCatalog = await listAcpModels(fixtureConfig('acp', 'auth-success'))
+    expect(unsupportedCatalog.logout).toBeUndefined()
+    await expect(logoutLocalAcp(fixtureConfig('acp', 'auth-success'))).rejects.toThrow(
+      'Sign-out is not supported by this agent'
+    )
+
+    const supportedCatalog = await listAcpModels(fixtureConfig('acp', 'auth-logout'))
+    expect(supportedCatalog.logout).toBe(true)
+    await expect(logoutLocalAcp(fixtureConfig('acp', 'auth-logout'))).resolves.toBeUndefined()
   })
 
   it('authenticates with advertised native IDs without creating a conversation', async () => {

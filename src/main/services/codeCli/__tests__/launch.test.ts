@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import type { StdioProcess } from '@cherrystudio/agent-runtime/stdio'
 import { bindAccount } from '@main/ai/runtime/acp/acpDriver'
+import type * as AcpDriver from '@main/ai/runtime/acp/acpDriver'
 import { resolveAcpLaunch, resolveAcpModelLaunch } from '@main/ai/runtime/acp/acpLaunch'
 import { resolveClaudeLaunch } from '@main/ai/runtime/claudeCode/localClaudeLaunch'
 import { resolveCliProgram } from '@main/ai/runtime/cli/cliProgram'
@@ -33,6 +34,11 @@ const inventory = vi.hoisted(() => ({
   isWin: process.platform === 'win32',
   snapshots: {} as Record<string, BinaryToolSnapshot>,
   bundledGitDir: null as string | null
+}))
+const acpAuth = vi.hoisted(() => ({ resolveAcpTerminalAuth: vi.fn() }))
+vi.mock('@main/ai/runtime/acp/acpDriver', async (importOriginal) => ({
+  ...(await importOriginal<typeof AcpDriver>()),
+  resolveAcpTerminalAuth: acpAuth.resolveAcpTerminalAuth
 }))
 vi.mock('@main/ai/runtime/stdioProcess', () => ({ spawnLocalAgentStdio: vi.fn() }))
 vi.mock('@main/core/platform', async (importOriginal) => ({
@@ -126,6 +132,7 @@ describe('local agent installation resolution', () => {
       .mockResolvedValue({ PATH: '/user/bin', MISE_DATA_DIR: '/user/mise', HOME: '/user/home' })
     inventory.openTerminal.mockReset()
     inventory.readConfigFiles.mockReset().mockResolvedValue([])
+    acpAuth.resolveAcpTerminalAuth.mockReset()
     inventory.isWin = process.platform === 'win32'
     inventory.openTerminal.mockResolvedValue({ success: true })
     inventory.snapshots = {}
@@ -912,5 +919,73 @@ agent_servers:
     installSystemCommands('amp')
     const launched = await resolveLocalAgentLaunch({ ...config, presetId: 'amp-acp' })
     expect(launched.executable).toBe('/user/bin/amp-acp')
+  })
+
+  it('launches ACP AuthMethodTerminal with base args + method.args and overridden method.env for custom non-preset ACP agents', async () => {
+    acpAuth.resolveAcpTerminalAuth.mockResolvedValueOnce({
+      launch: {
+        executable: '/custom/acp-agent',
+        args: ['--acp'],
+        env: { PATH: '/usr/bin', CUSTOM_BASE: 'base', OVERRIDE_ME: 'from-base', IGNORED_AMBIENT: 'secret' },
+        source: 'system'
+      },
+      method: {
+        id: 'terminal-login',
+        name: 'Terminal Login',
+        type: 'terminal',
+        args: ['--login', '--sso'],
+        env: { OVERRIDE_ME: 'from-method', EXTRA_VAR: 'enabled' }
+      }
+    })
+    inventory.openTerminal.mockResolvedValueOnce({ success: true })
+
+    await openLocalAgentTerminal({
+      ...config,
+      presetId: undefined,
+      executableOverride: '/custom/acp-agent',
+      args: ['--acp'],
+      env: { CUSTOM_BASE: 'base', OVERRIDE_ME: 'from-base' },
+      login: { acpMethodId: 'terminal-login' }
+    })
+
+    expect(inventory.openTerminal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        executable: '/custom/acp-agent',
+        args: ['--acp', '--login', '--sso'],
+        env: {
+          PATH: '/usr/bin',
+          CUSTOM_BASE: 'base',
+          OVERRIDE_ME: 'from-method',
+          EXTRA_VAR: 'enabled'
+        },
+        usesCherryExecutionEnv: false
+      })
+    )
+  })
+
+  it('rejects invalid method.env keys and non-ACP presets on ACP terminal login', async () => {
+    await expect(
+      openLocalAgentTerminal({ ...config, presetId: 'codex', login: { acpMethodId: 'login' } })
+    ).rejects.toThrow('does not support ACP terminal login')
+
+    acpAuth.resolveAcpTerminalAuth.mockResolvedValueOnce({
+      launch: { executable: '/custom/acp-agent', args: ['--acp'], env: { PATH: '/usr/bin' }, source: 'system' },
+      method: {
+        id: 'terminal-login',
+        name: 'Terminal Login',
+        type: 'terminal',
+        env: { 'BAD;KEY': '1' }
+      }
+    })
+    await expect(
+      openLocalAgentTerminal({
+        ...config,
+        presetId: undefined,
+        executableOverride: '/custom/acp-agent',
+        args: ['--acp'],
+        login: { acpMethodId: 'terminal-login' }
+      })
+    ).rejects.toThrow('Unsupported terminal environment variable')
+    expect(inventory.openTerminal).not.toHaveBeenCalled()
   })
 })

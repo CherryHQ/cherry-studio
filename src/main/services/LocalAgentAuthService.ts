@@ -14,10 +14,12 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveLocalSessionBinding } from '@main/ai/agentSession/localContext'
+import { logoutLocalAcp } from '@main/ai/runtime/acp/acpDriver'
 import { resolveLocalRuntimeAccount } from '@main/ai/runtime/LocalRuntimeDriver'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import {
   getLocalAgentPreset,
+  getLocalAgentProtocol,
   type LocalAgentAccount,
   type LocalAgentConfiguration,
   type LocalAgentRuntime
@@ -157,6 +159,55 @@ export class LocalAgentAuthService extends BaseService {
       throw new Error(
         redactAuthMessage(cause instanceof Error ? cause.message : String(cause), config, options?.secret)
       )
+    } finally {
+      this.bumpAccountGeneration(owner)
+      clearTimeout(timer)
+      this.pending.delete(key)
+    }
+  }
+
+  async logout(draft: LocalAgentConfiguration, agentId?: string): Promise<void> {
+    this.shutdown.signal.throwIfAborted()
+    const resolved = agentId ? agentProviderService.getBinding(agentId) : undefined
+    const saved = resolved && resolveLocalAgentCredentials(resolved)
+    if (agentId && (!saved || !agentService.agentExists(agentId))) throw new Error('Local agent is unavailable')
+    const config = saved ?? draft
+    if (getLocalAgentProtocol(config.presetId) !== 'acp') throw new Error('Sign-out is not supported by this agent')
+    const owner = credentialOwner(config)
+    if ([...this.pending.values()].some((attempt) => attempt.owner === owner))
+      throw new Error('Authentication is already in progress')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(new Error('Request timed out')), 30_000)
+    const key = JSON.stringify(['logout', randomUUID()])
+    this.bumpAccountGeneration(owner)
+    const attempt: AuthAttempt = {
+      owner,
+      async cancel() {
+        controller.abort(new Error('Authentication cancelled'))
+        await work.catch(() => {})
+      }
+    }
+    this.pending.set(key, attempt)
+    const work = (async () => {
+      await logoutLocalAcp(config, controller.signal)
+      controller.signal.throwIfAborted()
+      if (agentId && resolved) {
+        const updated = agentService.updateAgent(
+          agentId,
+          {},
+          {
+            localAccount: null,
+            expectedLocalProvider: { providerId: resolved.providerId, encryptedEnv: resolved.encryptedEnv }
+          }
+        )
+        if (!updated) throw new Error('Local agent is unavailable')
+      }
+    })()
+    try {
+      await work
+    } catch (error) {
+      const cause = controller.signal.aborted ? controller.signal.reason : error
+      throw new Error(redactAuthMessage(cause instanceof Error ? cause.message : String(cause), config))
     } finally {
       this.bumpAccountGeneration(owner)
       clearTimeout(timer)
