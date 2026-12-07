@@ -332,7 +332,6 @@
   "agent.right_pane.info.desktop_control.stopping": "停止中",
   "agent.right_pane.info.desktop_control.title": "デスクトップ操作",
   "agent.right_pane.info.desktop_control.unconfirmed": "クリーンアップ未確認",
-  "agent.right_pane.info.finished_tasks": "終了したタスク",
   "agent.right_pane.info.other_tasks": "その他のタスク",
   "agent.right_pane.info.plan": "計画",
   "agent.right_pane.info.session_cost": "セッションの累計費用",

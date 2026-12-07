@@ -336,7 +336,6 @@
   "agent.right_pane.info.desktop_control.stopping": "Zatrzymywanie",
   "agent.right_pane.info.desktop_control.title": "Sterowanie pulpitem",
   "agent.right_pane.info.desktop_control.unconfirmed": "Czyszczenie niepotwierdzone",
-  "agent.right_pane.info.finished_tasks": "Ukończone zadania",
   "agent.right_pane.info.other_tasks": "Inne zadania",
   "agent.right_pane.info.plan": "Plan",
   "agent.right_pane.info.session_cost": "Łączny koszt sesji",

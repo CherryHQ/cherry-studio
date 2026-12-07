@@ -332,7 +332,6 @@
   "agent.right_pane.info.desktop_control.stopping": "Interruzione",
   "agent.right_pane.info.desktop_control.title": "Controllo desktop",
   "agent.right_pane.info.desktop_control.unconfirmed": "Pulizia non confermata",
-  "agent.right_pane.info.finished_tasks": "Attività terminate",
   "agent.right_pane.info.other_tasks": "Altre attività",
   "agent.right_pane.info.plan": "Piano",
   "agent.right_pane.info.session_cost": "Costo totale della sessione",

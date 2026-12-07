@@ -332,7 +332,6 @@
   "agent.right_pane.info.desktop_control.stopping": "Durduruluyor",
   "agent.right_pane.info.desktop_control.title": "Masaüstü kontrolü",
   "agent.right_pane.info.desktop_control.unconfirmed": "Temizleme doğrulanmadı",
-  "agent.right_pane.info.finished_tasks": "Sonlanan görevler",
   "agent.right_pane.info.other_tasks": "Diğer görevler",
   "agent.right_pane.info.plan": "Plan",
   "agent.right_pane.info.session_cost": "Oturumun toplam maliyeti",

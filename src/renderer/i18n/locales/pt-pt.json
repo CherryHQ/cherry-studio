@@ -332,7 +332,6 @@
   "agent.right_pane.info.desktop_control.stopping": "A parar",
   "agent.right_pane.info.desktop_control.title": "Controlo do ambiente de trabalho",
   "agent.right_pane.info.desktop_control.unconfirmed": "Limpeza não confirmada",
-  "agent.right_pane.info.finished_tasks": "Tarefas terminadas",
   "agent.right_pane.info.other_tasks": "Outras tarefas",
   "agent.right_pane.info.plan": "Plano",
   "agent.right_pane.info.session_cost": "Custo total da sessão",

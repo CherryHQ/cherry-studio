@@ -332,7 +332,6 @@
   "agent.right_pane.info.desktop_control.stopping": "Wird gestoppt",
   "agent.right_pane.info.desktop_control.title": "Desktopsteuerung",
   "agent.right_pane.info.desktop_control.unconfirmed": "Bereinigung nicht bestätigt",
-  "agent.right_pane.info.finished_tasks": "Beendete Aufgaben",
   "agent.right_pane.info.other_tasks": "Weitere Aufgaben",
   "agent.right_pane.info.plan": "Plan",
   "agent.right_pane.info.session_cost": "Gesamtkosten der Sitzung",

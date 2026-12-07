@@ -332,7 +332,6 @@
   "agent.right_pane.info.desktop_control.stopping": "正在停止",
   "agent.right_pane.info.desktop_control.title": "桌面控制",
   "agent.right_pane.info.desktop_control.unconfirmed": "尚未确认清理完成",
-  "agent.right_pane.info.finished_tasks": "已结束任务",
   "agent.right_pane.info.other_tasks": "其他任务",
   "agent.right_pane.info.plan": "计划",
   "agent.right_pane.info.session_cost": "会话累计费用",

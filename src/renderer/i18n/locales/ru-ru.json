@@ -336,7 +336,6 @@
   "agent.right_pane.info.desktop_control.stopping": "Остановка",
   "agent.right_pane.info.desktop_control.title": "Управление рабочим столом",
   "agent.right_pane.info.desktop_control.unconfirmed": "Очистка не подтверждена",
-  "agent.right_pane.info.finished_tasks": "Завершённые задачи",
   "agent.right_pane.info.other_tasks": "Другие задачи",
   "agent.right_pane.info.plan": "План",
   "agent.right_pane.info.session_cost": "Общая стоимость сеанса",

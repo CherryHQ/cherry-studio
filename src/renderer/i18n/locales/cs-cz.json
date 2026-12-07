@@ -332,7 +332,6 @@
   "agent.right_pane.info.desktop_control.stopping": "Zastavování",
   "agent.right_pane.info.desktop_control.title": "Ovládání plochy",
   "agent.right_pane.info.desktop_control.unconfirmed": "Úklid nebyl potvrzen",
-  "agent.right_pane.info.finished_tasks": "Dokončené úlohy",
   "agent.right_pane.info.other_tasks": "Ostatní úlohy",
   "agent.right_pane.info.plan": "Plán",
   "agent.right_pane.info.session_cost": "Celková cena relace",

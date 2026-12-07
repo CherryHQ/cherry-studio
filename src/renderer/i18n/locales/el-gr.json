@@ -332,7 +332,6 @@
   "agent.right_pane.info.desktop_control.stopping": "Διακοπή",
   "agent.right_pane.info.desktop_control.title": "Έλεγχος επιφάνειας εργασίας",
   "agent.right_pane.info.desktop_control.unconfirmed": "Ο καθαρισμός δεν επιβεβαιώθηκε",
-  "agent.right_pane.info.finished_tasks": "Εργασίες που έληξαν",
   "agent.right_pane.info.other_tasks": "Άλλες εργασίες",
   "agent.right_pane.info.plan": "Σχέδιο",
   "agent.right_pane.info.session_cost": "Συνολικό κόστος συνεδρίας",

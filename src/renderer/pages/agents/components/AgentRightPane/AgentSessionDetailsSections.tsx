@@ -568,10 +568,7 @@ function RunSection({
 }) {
   const { t } = useTranslation()
   if (!tasks.length) return null
-  const current = tasks
-    .filter((task) => task.status !== 'completed' && task.status !== 'stopped')
-    .toSorted((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status])
-  const finished = tasks.filter((task) => task.status === 'completed' || task.status === 'stopped')
+  const ordered = tasks.toSorted((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status])
   const labels = {
     in_progress: t('message.tools.status.running'),
     error: t('message.tools.status.error'),
@@ -592,18 +589,7 @@ function RunSection({
     )
   return (
     <DetailsSection id={id} title={title} icon={icon} summary={summary}>
-      {renderTasks(current)}
-      {finished.length > 0 && (
-        <Accordion type="single" collapsible>
-          <DetailsSection
-            id="finished"
-            title={t('agent.right_pane.info.finished_tasks')}
-            icon={null}
-            summary={finished.length}>
-            {renderTasks(finished)}
-          </DetailsSection>
-        </Accordion>
-      )}
+      {renderTasks(ordered)}
     </DetailsSection>
   )
 }

@@ -332,7 +332,6 @@
   "agent.right_pane.info.desktop_control.stopping": "กำลังหยุด",
   "agent.right_pane.info.desktop_control.title": "การควบคุมเดสก์ท็อป",
   "agent.right_pane.info.desktop_control.unconfirmed": "ยังไม่ได้ยืนยันการล้างข้อมูล",
-  "agent.right_pane.info.finished_tasks": "งานที่สิ้นสุดแล้ว",
   "agent.right_pane.info.other_tasks": "งานอื่น ๆ",
   "agent.right_pane.info.plan": "แผน",
   "agent.right_pane.info.session_cost": "ค่าใช้จ่ายรวมของเซสชัน",

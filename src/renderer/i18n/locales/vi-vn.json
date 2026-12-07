@@ -332,7 +332,6 @@
   "agent.right_pane.info.desktop_control.stopping": "Đang dừng",
   "agent.right_pane.info.desktop_control.title": "Điều khiển máy tính",
   "agent.right_pane.info.desktop_control.unconfirmed": "Chưa xác nhận dọn dẹp",
-  "agent.right_pane.info.finished_tasks": "Tác vụ đã kết thúc",
   "agent.right_pane.info.other_tasks": "Tác vụ khác",
   "agent.right_pane.info.plan": "Kế hoạch",
   "agent.right_pane.info.session_cost": "Tổng chi phí phiên",

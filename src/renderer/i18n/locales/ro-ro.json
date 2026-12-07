@@ -332,7 +332,6 @@
   "agent.right_pane.info.desktop_control.stopping": "Se oprește",
   "agent.right_pane.info.desktop_control.title": "Control desktop",
   "agent.right_pane.info.desktop_control.unconfirmed": "Curățare neconfirmată",
-  "agent.right_pane.info.finished_tasks": "Sarcini încheiate",
   "agent.right_pane.info.other_tasks": "Alte sarcini",
   "agent.right_pane.info.plan": "Plan",
   "agent.right_pane.info.session_cost": "Costul total al sesiunii",
