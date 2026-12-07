@@ -68,7 +68,9 @@ export interface AcpPostSettleContinuationOptions {
 export interface AcpHarnessSession {
   describeCommand?(
     command: AvailableCommand
-  ): Partial<Pick<RuntimeCommand, 'skill' | 'aliases' | 'description' | 'argsAsMessage'>> | undefined
+  ):
+    | Partial<Pick<RuntimeCommand, 'skill' | 'aliases' | 'description' | 'argsAsMessage' | 'submitAsMessage'>>
+    | undefined
   readonly steer?: ThreadInput<AcpInputDraft>['steer']
   /** True when a concurrent `session/prompt` steers the active turn and supersedes the prior prompt. */
   readonly steersWithPrompt?: boolean

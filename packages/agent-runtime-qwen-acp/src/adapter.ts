@@ -131,6 +131,8 @@ const drainQueueRequest = {
   }
 }
 
+const messageCommands = new Set(['btw', 'init', 'insight', 'learn', 'summary'])
+
 export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWatcher }): AcpHarnessAdapter {
   const sessions = new Map<string, QwenPromptSuggestion>()
   const activePrompts = new Map<string, number>()
@@ -209,13 +211,19 @@ export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWa
           ? new QwenSubagentBridge(sessionId, cwd, emitUpdate, options.watchSubagents)
           : undefined
       return {
-        describeCommand({ _meta }) {
+        describeCommand({ name, _meta }) {
           const source = _meta?.source
           const aliases = Array.isArray(_meta?.altNames)
             ? _meta.altNames.filter((alias): alias is string => typeof alias === 'string' && /^[^/\s]+$/.test(alias))
             : []
+          const isSkill = source === 'skill-dir-command' || source === 'bundled-skill'
+          const isMessage =
+            !isSkill && (messageCommands.has(name) || (typeof source === 'string' && source !== 'builtin-command'))
+          const argsAsMessage = !isSkill && !isMessage && name === 'compress'
           return {
-            ...(source === 'skill-dir-command' || source === 'bundled-skill' ? { skill: true } : {}),
+            ...(isSkill ? { skill: true } : {}),
+            ...(isMessage ? { submitAsMessage: true } : {}),
+            ...(argsAsMessage ? { argsAsMessage: true } : {}),
             ...(aliases.length > 0 && { aliases })
           }
         },

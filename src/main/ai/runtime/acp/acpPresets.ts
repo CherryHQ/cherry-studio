@@ -17,12 +17,13 @@ import {
   type AcpModelCatalogReader,
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
-import { ampSubscriptionUsage, readAmpSkills } from '@cherrystudio/agent-runtime-amp-acp'
+import { ampAcpAdapter, ampSubscriptionUsage, readAmpSkills } from '@cherrystudio/agent-runtime-amp-acp'
 import { ampCli } from '@cherrystudio/agent-runtime-amp-acp/cli'
 import { antigravityPreset, createAntigravityAdapter } from '@cherrystudio/agent-runtime-antigravity-acp'
 import { clinePreset } from '@cherrystudio/agent-runtime-cline-acp'
 import { codeBuddyPreset } from '@cherrystudio/agent-runtime-codebuddy-acp'
 import {
+  copilotAcpAdapter,
   copilotModelProfile,
   readCopilotAccount,
   readCopilotSkills,
@@ -62,6 +63,7 @@ import { museCodeCli } from '@cherrystudio/agent-runtime-muse-code-acp/cli'
 import { ompAcpAdapter, ompModelProfile } from '@cherrystudio/agent-runtime-omp-acp'
 import { attachOpenClawGateway, openClawPreset, openClawEnvironment } from '@cherrystudio/agent-runtime-openclaw-acp'
 import {
+  kiloAcpAdapter,
   kiloModelProfile,
   readKiloSkills,
   openCodeAcpAdapter,
@@ -217,7 +219,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       subscriptionUsage: { transport: 'cli', executable: openCodeCli.executable, read: readOpenCodeGoSubscriptionUsage }
     }
   ],
-  ['kilo', { profile: kiloModelProfile, readSkills: readKiloSkills }],
+  ['kilo', { profile: kiloModelProfile, readSkills: readKiloSkills, protocol: kiloAcpAdapter }],
   [
     glmCli.id,
     {
@@ -245,6 +247,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     {
       profile: copilotModelProfile,
       readSkills: readCopilotSkills,
+      protocol: copilotAcpAdapter,
       account: { transport: 'cli', read: readCopilotAccount },
       subscriptionUsage: { transport: 'cli', executable: copilotCli.executable, read: readCopilotSubscriptionUsage }
     }
@@ -260,6 +263,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     ampCli.id,
     {
+      protocol: ampAcpAdapter,
       async readSkills(launch, spawn, signal) {
         const executable = await findExecutableInEnv(ampCli.terminalCli.executable, { env: launch.env, signal })
         return executable ? readAmpSkills({ ...launch, executable }, spawn, signal) : []
@@ -479,7 +483,12 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       protocol: {
         bind: () => ({
           // Command Code reserves this namespace for Skills that need a distinct name.
-          describeCommand: ({ name }) => (/^skill:\S+$/.test(name) ? { skill: true } : undefined),
+          describeCommand: ({ name, input }) => {
+            if (/^skill:\S+$/.test(name)) return { skill: true }
+            if (name === 'compact') return { argsAsMessage: true }
+            if (name !== 'herdr' && input?.hint === 'arguments') return { submitAsMessage: true }
+            return undefined
+          },
           postSettleContinuation: true
         })
       }
@@ -490,7 +499,36 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     {
       protocol: {
         bind: () => ({
-          describeCommand: ({ _meta }) => (_meta?.['cognition.ai/category'] === 'Skills' ? { skill: true } : undefined)
+          describeCommand: ({ name, _meta }) => {
+            if (_meta?.['cognition.ai/category'] === 'Skills') return { skill: true }
+            if (name === 'ask' || name === 'code' || name === 'smart' || name === 'bypass' || name === 'fast') {
+              return { argsAsMessage: true }
+            }
+            if (name === 'recap') return { submitAsMessage: true }
+            return undefined
+          }
+        })
+      }
+    }
+  ],
+  [
+    'atomcode',
+    {
+      protocol: {
+        bind: () => ({
+          describeCommand: ({ name, input }) => {
+            if (name === 'compact') return { argsAsMessage: true }
+            if (
+              name === 'init' ||
+              name === 'review' ||
+              name === 'worklog' ||
+              input?.hint === '[命令参数]' ||
+              input?.hint === '[给它的话]'
+            ) {
+              return { submitAsMessage: true }
+            }
+            return undefined
+          }
         })
       }
     }

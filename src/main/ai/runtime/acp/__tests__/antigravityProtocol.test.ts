@@ -799,4 +799,35 @@ describe('antigravityProtocol', () => {
       await client.shutdown()
     }
   })
+
+  it('routes Antigravity built-in task commands as user messages while keeping controls and Skills distinct', () => {
+    const session = antigravityPreset.protocol.bind!({
+      agent: { request: vi.fn() },
+      agentCapabilities: undefined,
+      sessionId: 'session',
+      currentModel: () => undefined
+    })
+
+    for (const name of [
+      'agy-customizations',
+      'antigravity-guide',
+      'boost',
+      'browser',
+      'btw',
+      'goal',
+      'grill-me',
+      'learn',
+      'plugin',
+      'run-workflow',
+      'schedule',
+      'swarm',
+      'teamwork'
+    ]) {
+      expect(session.describeCommand!({ name, description: name })).toEqual({ submitAsMessage: true })
+    }
+    expect(session.describeCommand!({ name: 'compact', description: 'Compact' })).toEqual({ argsAsMessage: true })
+    expect(session.describeCommand!({ name: 'plan', description: 'Plan' })).toBeUndefined()
+    expect(session.describeCommand!({ name: 'clear', description: 'Clear' })).toBeUndefined()
+    expect(session.describeCommand!({ name: 'poteto-mode', description: 'Skill' })).toEqual({ skill: true })
+  })
 })

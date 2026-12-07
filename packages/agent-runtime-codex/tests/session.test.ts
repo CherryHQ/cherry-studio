@@ -534,6 +534,10 @@ it('observes the native goal and controls it during a Plan turn without losing s
     })
     expect(events).toContainEqual({ type: 'goal-status', goal: savedGoal })
     expect(commands.find(({ name }) => name === 'plan')?.subcommands).toEqual(['off'])
+    expect(commands.find(({ name }) => name === 'init')).toMatchObject({ name: 'init', submitAsMessage: true })
+    for (const control of ['clear', 'compact', 'review']) {
+      expect(commands.find(({ name }) => name === control)?.submitAsMessage).toBeUndefined()
+    }
     const setting = session.send([{ type: 'text', text: '/goal ship' }])
     const setGoal = await peer.read()
     expect(setGoal).toMatchObject({

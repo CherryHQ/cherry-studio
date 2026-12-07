@@ -70,7 +70,11 @@ function createCodeBuddyProtocol(): AcpHarnessAdapter {
       })
     },
     bind: ({ agent, sessionId, nativeTurn }) => ({
-      describeCommand: ({ _meta }) => (_meta?.type === 'skill' ? { skill: true } : undefined),
+      describeCommand: ({ name, _meta }) => {
+        if (_meta?.type === 'skill') return { skill: true }
+        if (name === 'compact' || name === '_compact') return { argsAsMessage: true }
+        return codeBuddyMessageCommands.has(name) ? { submitAsMessage: true } : undefined
+      },
       postSettleContinuation: true,
       observeUpdate: (update) => {
         if (update.sessionUpdate !== 'session_info_update') return
@@ -222,6 +226,21 @@ const profile = {
     return active
   }
 } satisfies AcpJsonModelProfile<'codebuddy-settings' | 'codebuddy-models'>
+
+const codeBuddyMessageCommands = new Set([
+  'btw',
+  'code-review',
+  'commit',
+  'commit-push-pr',
+  'deep-research',
+  'init',
+  'insights',
+  'pr-comments',
+  'review',
+  'security-review',
+  'simplify',
+  'verify'
+])
 
 export const codeBuddyPreset = {
   id: codeBuddyCli.id,

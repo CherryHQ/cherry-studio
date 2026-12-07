@@ -372,13 +372,16 @@ export function createGrokAcpAdapter(host: GrokInteractionHost): AcpHarnessAdapt
       let generation = 0
       let unavailable = false
       return {
-        describeCommand: ({ _meta }) =>
-          typeof _meta?.path === 'string' &&
-          typeof _meta.bareName === 'string' &&
-          typeof _meta.qualifiedName === 'string' &&
-          _meta.workflowSource === undefined
-            ? { skill: true }
-            : undefined,
+        describeCommand: ({ _meta }) => {
+          if (!_meta) return undefined
+          if (_meta.workflowSource !== undefined) return { submitAsMessage: true }
+          if (typeof _meta.path !== 'string') return undefined
+          if (typeof _meta.bareName === 'string' && typeof _meta.qualifiedName === 'string') return { skill: true }
+          if (typeof _meta.scope === 'string') {
+            return /[/\\]SKILL\.md$/i.test(_meta.path) ? { skill: true } : { submitAsMessage: true }
+          }
+          return undefined
+        },
         observeUpdate: (update) => {
           subagents.observeUpdate(update, sessionId)
           backgroundTasks.observeUpdate(sessionId, update)
