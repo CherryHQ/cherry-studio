@@ -918,6 +918,34 @@ describe('NotesPage print payloads', () => {
     }
   )
 
+  it.each(['file', 'folder'] as const)('leaves a %s in place when dropped onto its current folder', async (type) => {
+    const path = type === 'file' ? '/notes/projects/weekly.md' : '/notes/projects/weekly'
+    const source = {
+      ...mocks.noteNode,
+      id: path,
+      externalPath: path,
+      treePath: '/projects/weekly',
+      name: 'weekly',
+      type
+    }
+    const parent = {
+      ...mocks.noteNode,
+      id: '/notes/projects',
+      externalPath: '/notes/projects',
+      treePath: '/projects',
+      name: 'projects',
+      type: 'folder' as const,
+      children: [source]
+    }
+    mocks.projectedNodes = [parent, mocks.noteNode]
+    mocks.showWorkspace = true
+    await renderReadyNotesPage()
+
+    await act(async () => mocks.moveNote!(source.id, parent.id, 'inside'))
+    expect(window.api.file.checkFileName).not.toHaveBeenCalled()
+    expect(mocks.prepareMutation).not.toHaveBeenCalled()
+  })
+
   it('keeps the moved note selected until the tree projects its new path', async () => {
     const folder = {
       ...mocks.noteNode,
