@@ -21,6 +21,14 @@ export function conversationParts(origin: string, attachment: string, forkSource
         reasoning: false
       }
     },
+    'acp-session-message': {
+      type: 'data-acp-session-message',
+      data: {
+        messageId: 'fixture-session-message',
+        recipientTitle: 'Fixture helper',
+        content: [{ type: 'text', text: 'Fixture session message' }]
+      }
+    },
     'agent-plan': {
       type: 'data-agent-plan',
       data: { entries: [{ content: 'Review inventory', priority: 'medium', status: 'completed' }] }
