@@ -126,7 +126,7 @@ export async function canonicalGenerate<T extends PaintingData>(
 
   const modeDef = options.support?.modes?.[mode] ?? Object.values(options.support?.modes ?? {})[0]
   const sizeSpec = modeDef?.supports?.size
-  if (paramValues.size === undefined && sizeSpec?.type === 'enum') {
+  if (input.isFreshDraft && paramValues.size === undefined && sizeSpec?.type === 'enum') {
     const defaultSize = await preferenceService.get('feature.paintings.default_image_size')
     const matchedSize = resolvePreferredSize(sizeSpec.options, defaultSize)
     if (matchedSize !== undefined) {

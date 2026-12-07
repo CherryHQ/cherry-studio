@@ -14,7 +14,7 @@ Paintings owns the default for the `size` enum. A valid size chosen for the pain
 
 Settings → Default Model places Default Image Size next to Painting Model. The row offers common presets, stores them in `WxH` format with a lowercase `x`, and clears the preference to `null` when the user selects “Default (Auto when supported)”.
 
-The form can display the default while a fresh draft's parameters stay empty. On submit, a missing `size` is filled only if the stored preference exactly matches an enum option for the effective mode, including edit mode when images are attached. An unset, cleared, or unsupported preference leaves the missing size out of the request. The existing GIF override and custom dimension handling still apply.
+The form can display the default while a fresh draft's parameters stay empty. On submit, a missing `size` is filled only for a fresh draft (origin captured before persistence) when the stored preference exactly matches an enum option for the effective mode, including edit mode when images are attached. Reopened persisted receipts and any unset, cleared, or unsupported preference leave a missing size out of the request. The existing GIF override and custom dimension handling still apply.
 
 ## Alternatives considered
 
@@ -31,12 +31,12 @@ New Paintings tasks show Auto when the model offers it and no supported preset i
 
 Painting receipts still omit request parameters. When a persisted painting is reopened, the requested-size label uses the current default, which may differ from the original request and the delivered pixel dimensions. The label already fell back to a default before this change.
 
-Because such a painting also has no stored `size`, regenerating it takes the same "missing size" path as a fresh draft: with a compatible preference saved, the rerun request carries that size instead of omitting it. Persisting request parameters on receipts is out of scope here.
+Regenerating a reopened receipt without touching Size leaves `size` omitted from the request rather than injecting the saved preference, because submit-time preference fill is gated on fresh-draft origin captured before persistence. Explicitly picking a size on the reopened receipt still submits that choice, and persisting request parameters on receipts remains out of scope here.
 
 ## Verification
 
 - AC1 — `imageGenerationToFields.test.ts` checks the Auto default for chips and selects. `PaintingSettings.test.tsx` checks the active Auto chip, and `PaintingComposer.test.tsx` checks the toolbar summary on an untouched draft.
 - AC2 — `computeModelFieldReset.test.ts` checks the registry fallback when switching away from Auto, clearing carried Auto for a text field, and preserving concrete dimensions. `PaintingSettings.test.tsx` checks the active registry preset and absence of an Auto option on a model without Auto.
-- AC3 — `ModelSettings.test.tsx` checks saving and clearing the preset, `settingsSearchIndex.test.ts` checks English and Chinese discovery, and `PreferenceService.setMultiple.test.ts` checks both values after service reinitialization against SQLite. `imageGenerationToFields.test.ts`, `PaintingSettings.test.tsx`, and `PaintingComposer.test.tsx` check the override and fallback. `paintingPipeline.test.ts` checks the outbound size or omission by effective mode and preserves explicit sizes.
+- AC3 — `ModelSettings.test.tsx` checks saving and clearing the preset, `settingsSearchIndex.test.ts` checks English and Chinese discovery, and `PreferenceService.setMultiple.test.ts` checks both values after service reinitialization against SQLite. `imageGenerationToFields.test.ts`, `PaintingSettings.test.tsx`, and `PaintingComposer.test.tsx` check the override and fallback. `usePaintingGeneration.test.ts` checks pre-persist draft-origin capture, and `paintingPipeline.test.ts` checks outbound size fill for fresh drafts, omission for reopened receipts and unset/unsupported preferences by effective mode, and preservation of explicit sizes.
 - AC4 — The implementation scope check confirmed that registry sources and generated artifacts have no diff. `canonicalGenerate.test.ts` checks the existing GIF, custom dimensions, and omitted-size behavior with the Paintings default resolved locally.
 - Regression — `usePaintingModelSwitch.test.ts` and `PaintingComposerSwitch.test.tsx` passed unchanged, covering provider switches and attachment handling. `paintingSize.test.ts` checks the artboard label and ratio for Auto and a supported preset.

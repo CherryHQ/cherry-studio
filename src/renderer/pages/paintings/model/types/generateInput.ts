@@ -14,4 +14,6 @@ export interface GenerateInput<T extends PaintingData = PaintingData> {
   provider: PaintingProviderRuntime
   tab: string
   abortController: AbortController
+  /** Whether this submit started from an unpersisted draft, captured before persistence. */
+  isFreshDraft: boolean
 }

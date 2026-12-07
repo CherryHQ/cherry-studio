@@ -187,7 +187,8 @@ it('atomically enables the transparent preset, preserves it on edits, and unlock
               painting: draft,
               provider: { id: 'doubao', name: 'Doubao', isEnabled: true, apiHost: '', getApiKey: async () => 'key' },
               tab: 'default',
-              abortController: new AbortController()
+              abortController: new AbortController(),
+              isFreshDraft: true
             })
           }>
           Submit

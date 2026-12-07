@@ -14,7 +14,7 @@ Status: implemented
 
 设置 → 默认模型在绘画模型旁提供“默认图片尺寸”。该设置列出常用预设，以小写 `x` 分隔宽高的 `WxH` 格式保存。选择“默认（支持时自动）”会将偏好清除为 `null`。
 
-表单可以显示默认值，新草稿的参数仍为空。提交时，只有当已保存的偏好与实际模式声明的某个枚举选项完全一致，才补上缺失的 `size`。附带图片时也按编辑模式的选项检查。偏好未设置、已清除或不受支持时，请求继续省略缺失的尺寸。GIF 的覆盖规则和自定义尺寸处理照常生效。
+表单可以显示默认值，新草稿的参数仍为空。提交时，只有对落库前判定的新草稿，且已保存的偏好与实际模式声明的某个枚举选项完全一致，才补上缺失的 `size`。附带图片时也按编辑模式的选项检查。重新打开的已保存回执，以及偏好未设置、已清除或不受支持时，请求继续省略缺失的尺寸。GIF 的覆盖规则和自定义尺寸处理照常生效。
 
 ## 考虑过的替代方案
 
@@ -31,12 +31,12 @@ Status: implemented
 
 绘画回执仍不保存请求参数。重新打开已保存的绘画时，请求尺寸标签会使用当前默认值，可能与原请求尺寸和实际出图的像素尺寸不同。此次改动前，标签也会回退到默认值。
 
-由于这类绘画同样没有保存 `size`，重新生成时会走与新建草稿相同的「缺少尺寸」路径：若已保存兼容的偏好值，重新生成的请求会带上该尺寸，而不是省略。把请求参数持久化到回执不在本次范围内。
+重新打开已保存的绘画且未触碰尺寸直接重新生成时，请求会继续省略 `size`，不会注入已保存的偏好值，因为提交时的偏好填充限定在落库前捕获的新草稿来源。若在重新打开的回执上显式选择了尺寸，请求仍按该选择发送；把请求参数持久化到回执仍不在本次范围内。
 
 ## 验证
 
 - AC1 — `imageGenerationToFields.test.ts` 检查选项按钮和下拉框的自动默认值。`PaintingSettings.test.tsx` 检查自动选项按钮处于选中状态，`PaintingComposer.test.tsx` 检查未编辑草稿的工具栏摘要。
 - AC2 — `computeModelFieldReset.test.ts` 检查切换到不支持自动尺寸的模型时回退到注册表默认值，切换到文本输入框时清除沿用的自动值并保留具体尺寸。`PaintingSettings.test.tsx` 检查不支持自动尺寸的模型会选中注册表预设，且不会显示自动选项。
-- AC3 — `ModelSettings.test.tsx` 检查预设的保存与清除，`settingsSearchIndex.test.ts` 检查中英文搜索，`PreferenceService.setMultiple.test.ts` 检查基于同一 SQLite 数据库重新初始化服务后读到的保存值和清除值。`imageGenerationToFields.test.ts`、`PaintingSettings.test.tsx` 和 `PaintingComposer.test.tsx` 检查覆盖与回退。`paintingPipeline.test.ts` 检查实际模式下请求中携带或省略的尺寸，以及显式尺寸的保留。
+- AC3 — `ModelSettings.test.tsx` 检查预设的保存与清除，`settingsSearchIndex.test.ts` 检查中英文搜索，`PreferenceService.setMultiple.test.ts` 检查基于同一 SQLite 数据库重新初始化服务后读到的保存值和清除值。`imageGenerationToFields.test.ts`、`PaintingSettings.test.tsx` 和 `PaintingComposer.test.tsx` 检查覆盖与回退。`usePaintingGeneration.test.ts` 检查落库前的草稿来源捕获，`paintingPipeline.test.ts` 检查实际模式下新草稿的偏好填充、回读回执及未设置/不受支持偏好时的尺寸省略，以及显式尺寸的保留。
 - AC4 — 实现范围检查确认注册表源码和生成产物均无差异。`canonicalGenerate.test.ts` 检查默认值在绘画页内解析后，GIF、自定义尺寸和尺寸省略仍遵循既有行为。
 - Regression — `usePaintingModelSwitch.test.ts` 和 `PaintingComposerSwitch.test.tsx` 未经修改且均通过，覆盖供应商切换和附件处理。`paintingSize.test.ts` 检查自动尺寸和受支持预设对应的画板标签和比例。

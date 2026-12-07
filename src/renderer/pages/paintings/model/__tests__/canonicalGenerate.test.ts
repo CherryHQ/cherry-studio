@@ -59,7 +59,8 @@ function makeInput(params: Record<string, unknown>, overrides: Partial<PaintingD
       getApiKey: async () => 'api-key'
     },
     tab: 'default',
-    abortController: new AbortController()
+    abortController: new AbortController(),
+    isFreshDraft: !overrides.persistedAt
   }
 }
 

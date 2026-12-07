@@ -190,10 +190,11 @@ are committed when the model is selected by `computeModelFieldReset`
 
 When a painting has no valid `size` enum selection, its form uses
 `feature.paintings.default_image_size` if the model supports it, then `'auto'` if
-declared, then `spec.default`. On submit, `canonicalGenerate` fills a missing
+declared, then `spec.default`. On submit of a fresh draft (captured before
+`usePaintingGeneration` persists the task), `canonicalGenerate` fills a missing
 `size` only when the stored preference exactly matches an option for the effective
-mode. An unset, cleared, or unsupported preference leaves the missing size omitted
-from the request.
+mode. Reopened persisted receipts, as well as unset, cleared, or unsupported
+preferences, leave a missing size omitted from the request.
 
 For models declaring `frameCount`, GIF output shows frame count and frame duration
 instead of the static-image size control. `canonicalGenerate` submits `size: 'auto'`

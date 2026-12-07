@@ -61,7 +61,8 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
       // (painting_file_ref role='input') and the pipeline's byte read both see the
       // current draft inputs — nothing was persisted for them during the draft window.
       const base: PaintingData = { ...painting, inputFiles }
-      const shouldCreate = hasOutput(base) || !base.persistedAt
+      const isFreshDraft = !base.persistedAt
+      const shouldCreate = hasOutput(base) || isFreshDraft
       const targetPainting: PaintingData = shouldCreate
         ? { ...base, id: uuid(), files: hasOutput(base) ? [] : base.files }
         : { ...base }
@@ -99,7 +100,8 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
           painting: targetPainting,
           provider,
           tab: 'default',
-          abortController: controller
+          abortController: controller,
+          isFreshDraft
         })
         await updatePainting(targetPainting.id, {
           files: {

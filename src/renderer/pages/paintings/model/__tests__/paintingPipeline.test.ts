@@ -24,7 +24,7 @@ const image = FileEntrySchema.parse({
   updatedAt: 0
 })
 
-function makeInput(overrides: Partial<PaintingData> = {}): GenerateInput {
+function makeInput(overrides: Partial<PaintingData> = {}, isFreshDraft = !overrides.persistedAt): GenerateInput {
   return {
     painting: {
       id: 'p1',
@@ -44,7 +44,8 @@ function makeInput(overrides: Partial<PaintingData> = {}): GenerateInput {
       getApiKey: async () => 'api-key'
     },
     tab: 'default',
-    abortController: new AbortController()
+    abortController: new AbortController(),
+    isFreshDraft
   }
 }
 
@@ -115,6 +116,28 @@ describe('paintingGenerate', () => {
       await paintingGenerate(makeInput({ inputFiles: [image] }))
       expect(sentPayload()).toMatchObject({ mode: 'edit' })
       expect(sentPayload().paramValues).toStrictEqual(expected)
+    })
+
+    it('fills missing size only for a fresh draft, even after persistence', async () => {
+      const paintingOverrides = { persistedAt: '2026-12-07T00:00:00.000Z', params: undefined }
+      MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_image_size', '1536x1024')
+      prefetchMock.mockResolvedValue({ modes: { generate } })
+
+      await paintingGenerate(makeInput(paintingOverrides, true))
+      expect(sentPayload().paramValues.size).toBe('1536x1024')
+
+      ipcRequestMock.mockClear()
+      await paintingGenerate(makeInput(paintingOverrides, false))
+      expect(sentPayload().paramValues).not.toHaveProperty('size')
+    })
+
+    it('sends an explicit size from a reopened receipt', async () => {
+      MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_image_size', '1536x1024')
+      prefetchMock.mockResolvedValue({ modes: { generate } })
+      await paintingGenerate(
+        makeInput({ persistedAt: '2026-01-01T00:00:00.000Z', params: { size: '1024x1024' } }, false)
+      )
+      expect(sentPayload().paramValues.size).toBe('1024x1024')
     })
   })
 
