@@ -77,6 +77,50 @@ function installCustomHighlightsMock() {
 }
 
 describe('MessageListSearch', () => {
+  it('counts and navigates every whole word around an inline HTML break', async () => {
+    const user = userEvent.setup()
+    const { container: scope } = render(
+      <p data-message-part-id="a1-part-0">
+        Ready
+        <br />
+        Ready then Ready
+      </p>
+    )
+    const paragraph = scope.firstElementChild!
+    const scrollToRange = vi.fn<(range: Range) => void>()
+    render(
+      <MessageListSearch
+        messages={[{ id: 'a1', role: 'assistant', status: 'success', topicId: 't1', createdAt: '2026-01-01' }]}
+        partsByMessageId={{ a1: [{ type: 'text', text: 'Ready<br>Ready then Ready' }] }}
+        renderUserTextAsMarkdown={false}
+        excludedMessageIds={NO_EXCLUDED_MESSAGE_IDS}
+        isStreaming={false}
+        locateMessage={vi.fn()}
+        scrollToRange={scrollToRange}
+        getOuterScroller={() => scope}
+        scopeRef={{ current: scope }}
+      />
+    )
+
+    act(() => commandMock.handler?.())
+    await user.type(screen.getByRole('textbox'), 'Ready')
+    await user.click(screen.getByRole('button', { name: 'button.whole_word' }))
+    expect(screen.getByText('3')).toBeInTheDocument()
+
+    const next = screen.getByRole('button', { name: 'common.next' })
+    for (const [node, offset] of [
+      [paragraph.firstChild, 0],
+      [paragraph.lastChild, 0],
+      [paragraph.lastChild, 11]
+    ] as const) {
+      await user.click(next)
+      const range = scrollToRange.mock.lastCall?.[0]
+      expect(range?.toString()).toBe('Ready')
+      expect(range?.startContainer).toBe(node)
+      expect(range?.startOffset).toBe(offset)
+    }
+  })
+
   it('labels icon controls and exposes filter pressed states', async () => {
     const user = userEvent.setup()
     render(
