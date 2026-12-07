@@ -86,6 +86,17 @@ vLLM is a fast and easy-to-use LLM inference library similar to Ollama. Here are
     *   **Model Management:** Add the name of the model you loaded in vLLM. In the example of running `python -m vllm.entrypoints.openai.api_server --model gpt2` above, you should enter `gpt2` here.
 5.  **Start Conversation:** Now, you can select the vLLM provider and the `gpt2` model in Cherry Studio to start a conversation with your vLLM-powered LLM!
 
+## Using Inference.net as a Custom AI Service Provider
+
+[Inference.net](https://inference.net/) provides hosted OpenAI-compatible and Anthropic-compatible inference endpoints with automatic prompt caching (up to 90% off cached input tokens) and default Zero Data Retention (ZDR) on eligible models.
+
+1.  **Get an API Key:** Create an API key in the [Inference.net dashboard](https://inference.net/).
+2.  **Add Inference.net in Cherry Studio:**
+    *   **Provider Name:** `Inference.net`
+    *   **API Key:** Paste your Inference.net API key.
+    *   **Endpoint settings → OpenAI:** `https://api.inference.net/v1` (or configure `https://api.inference.net/v1/messages` for Anthropic Messages compatibility).
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `moonshotai/kimi-k3.1-pro`, `kimi-k3.1-pro-cyber`, `deepseek-v4.1-flash`, `deepseek-v4.1-flash-1017-cyber`, or `glm-5.3`. See the live catalog at [https://inference.net/models.json](https://inference.net/models.json).
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
