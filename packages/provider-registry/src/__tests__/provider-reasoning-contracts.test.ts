@@ -16,6 +16,33 @@ const override = (providerId: string, modelId: string) => {
 }
 
 describe('provider reasoning contracts', () => {
+  it('uses Cysuo-specific DeepSeek Chat controls without changing the creator catalog', () => {
+    const pro = override('cysuo', 'deepseek-v4-pro')
+    const flash = override('cysuo', 'deepseek-v4-flash')
+
+    expect(pro.reasoningContracts?.['openai-chat-completions']?.support?.supportedEfforts).toEqual([
+      'none',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max'
+    ])
+    expect(flash.apiModelId).toBe('deepseek-v4-flash-0731')
+    expect(flash.reasoningContracts?.['openai-chat-completions']?.support?.supportedEfforts).toEqual([
+      'none',
+      'high',
+      'max'
+    ])
+    for (const model of [pro, flash]) {
+      const wire = model.reasoningContracts?.['openai-chat-completions']?.wire
+      expect(wire?.off?.operations).toEqual([
+        { target: 'thinking.type', value: { source: 'literal', value: 'disabled' } }
+      ])
+      expect(wire?.effort?.operations).toEqual([{ target: 'reasoningEffort', value: { source: 'effort' } }])
+    }
+  })
+
   it.each(['glm-5-3', 'glm-5-3-flash', 'glm-5-4'])(
     'gives Zhipu %s an always-on effort wire without an off switch',
     (modelId) => {

@@ -34,6 +34,7 @@ const providerKeyMap = {
   'claude-code': 'provider.claude-code',
   commandcode: 'provider.commandcode',
   copilot: 'provider.copilot',
+  cysuo: 'provider.cysuo',
   dashscope: 'provider.dashscope',
   deepseek: 'provider.deepseek',
   dmxapi: 'provider.dmxapi',

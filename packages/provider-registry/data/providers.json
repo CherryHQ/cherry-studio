@@ -2999,7 +2999,39 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Cysuo - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.cysuo.com/v1"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.cysuo.com/v1",
+          "modelsApiUrls": {
+            "default": "https://api.cysuo.com/v1/models"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://api.cysuo.com/v1"
+        }
+      },
+      "id": "cysuo",
+      "metadata": {
+        "website": {
+          "apiKey": "https://cysuo.com/docs/userguide/apikey",
+          "docs": "https://cysuo.com/docs/api-reference/guide",
+          "models": "https://cysuo.com/model-market",
+          "official": "https://cysuo.com"
+        }
+      },
+      "name": "Cysuo"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "b2ac18f4ef69d430"
 }
