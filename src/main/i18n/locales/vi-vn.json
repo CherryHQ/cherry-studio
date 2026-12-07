@@ -264,6 +264,7 @@
   "file_processing.errors.open_mineru_unreachable": "Không thể kết nối với Open MinerU. Hãy kiểm tra xem máy chủ có đang chạy và địa chỉ có chính xác không.",
   "file_processing.errors.pdf_page_limit_exceeded": "Tệp PDF này vượt quá giới hạn {{maxPages}} trang của dịch vụ phân tích tài liệu hiện tại. Hãy chia nhỏ PDF theo cách thủ công rồi thêm lại.",
   "knowledge.source.invalid_url": "Nhập URL hợp lệ bắt đầu bằng http:// hoặc https://.",
+  "local_agent.auth.unsupported_terminal_environment_variable": "Biến môi trường của thiết bị đầu cuối không được hỗ trợ",
   "local_agent.configuration_required": "Hãy cấu hình mô hình và khóa API trong terminal của tác tử rồi thử lại.",
   "local_agent.host_required": "{{agent}} yêu cầu cài đặt {{host}} và khả dụng trong PATH.",
   "local_agent.host_required_with_env": "{{agent}} yêu cầu cài đặt {{host}} (hoặc cấu hình qua {{envVar}}).",

@@ -264,6 +264,7 @@
   "file_processing.errors.open_mineru_unreachable": "Nelze se připojit k Open MinerU. Ověřte, že server běží a adresa je správná.",
   "file_processing.errors.pdf_page_limit_exceeded": "Tento PDF překračuje limit {{maxPages}} stran aktuální služby pro zpracování dokumentů. PDF ručně rozdělte a přidejte jej znovu.",
   "knowledge.source.invalid_url": "Zadejte platnou URL začínající na http:// nebo https://.",
+  "local_agent.auth.unsupported_terminal_environment_variable": "Nepodporovaná proměnná prostředí terminálu",
   "local_agent.configuration_required": "Nakonfigurujte model a klíč API v terminálu agenta a zkuste to znovu.",
   "local_agent.host_required": "{{agent}} vyžaduje instalaci {{host}} a jeho dostupnost v PATH.",
   "local_agent.host_required_with_env": "{{agent}} vyžaduje instalaci {{host}} (nebo nastavení přes proměnnou prostředí {{envVar}}).",

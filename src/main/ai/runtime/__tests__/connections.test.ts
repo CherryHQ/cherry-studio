@@ -281,6 +281,17 @@ describe('local protocol processes', () => {
     }
   )
 
+  it('reports invalid ACP terminal environment names in the app language', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+    try {
+      await expect(
+        resolveTerminalAuth(fixtureConfig('acp', 'auth-terminal-invalid-env'), 'oauth-personal')
+      ).rejects.toThrow('不支持此终端环境变量')
+    } finally {
+      MockMainPreferenceServiceUtils.resetMocks()
+    }
+  })
+
   it('negotiates auth.terminal in interactive ACP sessions/management, omits it in headless, and resolves standard terminal auth only', async () => {
     const richConfig = fixtureConfig('acp', 'auth-terminal-metadata')
     const resolved = await resolveAcpTerminalAuth(richConfig, 'oauth-personal')
