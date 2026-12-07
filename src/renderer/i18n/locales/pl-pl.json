@@ -6891,6 +6891,7 @@
   "settings.usage.explore.noBreakdownDescription": "Spróbuj wybrać szerszy zakres czasu lub innego dostawcę.",
   "settings.usage.explore.noEntries": "Brak wpisów",
   "settings.usage.explore.noEntriesDescription": "Spróbuj wybrać szerszy zakres czasu lub innego dostawcę.",
+  "settings.usage.explore.noPeriodUsage": "Brak danych o użyciu do wyświetlenia na wykresie dla tej metryki",
   "settings.usage.explore.top": "Czołowe",
   "settings.usage.explore.totalEntries_few": "{{count}} wpisy",
   "settings.usage.explore.totalEntries_many": "{{count}} wpisów",

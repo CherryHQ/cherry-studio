@@ -6811,6 +6811,7 @@
   "settings.usage.explore.noBreakdownDescription": "Experimente uma janela mais ampla ou um fornecedor diferente.",
   "settings.usage.explore.noEntries": "Sem entradas",
   "settings.usage.explore.noEntriesDescription": "Experimente uma janela mais ampla ou um fornecedor diferente.",
+  "settings.usage.explore.noPeriodUsage": "Não há dados de utilização para apresentar no gráfico para esta métrica",
   "settings.usage.explore.top": "Topo",
   "settings.usage.explore.totalEntries_one": "{{count}} entrada",
   "settings.usage.explore.totalEntries_other": "{{count}} entradas",

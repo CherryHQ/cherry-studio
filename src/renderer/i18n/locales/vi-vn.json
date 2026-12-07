@@ -6811,6 +6811,7 @@
   "settings.usage.explore.noBreakdownDescription": "Thử một cửa sổ rộng hơn hoặc nhà cung cấp khác.",
   "settings.usage.explore.noEntries": "Không có mục nào",
   "settings.usage.explore.noEntriesDescription": "Thử một cửa sổ rộng hơn hoặc một nhà cung cấp khác.",
+  "settings.usage.explore.noPeriodUsage": "Không có dữ liệu sử dụng để hiển thị trên biểu đồ cho chỉ số này",
   "settings.usage.explore.top": "Đầu",
   "settings.usage.explore.totalEntries_one": "{{count}} mục nhập",
   "settings.usage.explore.totalEntries_other": "{{count}} mục",

@@ -6811,6 +6811,7 @@
   "settings.usage.explore.noBreakdownDescription": "기간을 넓히거나 다른 제공자를 선택해 보세요.",
   "settings.usage.explore.noEntries": "항목 없음",
   "settings.usage.explore.noEntriesDescription": "기간을 넓히거나 다른 제공자를 선택해 보세요.",
+  "settings.usage.explore.noPeriodUsage": "이 지표에서 차트로 표시할 사용량 데이터가 없습니다",
   "settings.usage.explore.top": "상위",
   "settings.usage.explore.totalEntries_one": "항목 {{count}}개",
   "settings.usage.explore.totalEntries_other": "항목 {{count}}개",

@@ -6811,6 +6811,7 @@
   "settings.usage.explore.noBreakdownDescription": "Δοκιμάστε ένα ευρύτερο παράθυρο ή έναν διαφορετικό πάροχο.",
   "settings.usage.explore.noEntries": "Δεν υπάρχουν εγγραφές",
   "settings.usage.explore.noEntriesDescription": "Δοκιμάστε ένα ευρύτερο παράθυρο ή έναν διαφορετικό πάροχο.",
+  "settings.usage.explore.noPeriodUsage": "Δεν υπάρχουν δεδομένα χρήσης για να απεικονιστούν στο διάγραμμα για αυτή τη μέτρηση",
   "settings.usage.explore.top": "Κορυφή",
   "settings.usage.explore.totalEntries_one": "{{count}} καταχώρηση",
   "settings.usage.explore.totalEntries_other": "{{count}} καταχωρήσεις",

@@ -6811,6 +6811,7 @@
   "settings.usage.explore.noBreakdownDescription": "請嘗試較長的時間範圍或其他供應商。",
   "settings.usage.explore.noEntries": "尚無記錄",
   "settings.usage.explore.noEntriesDescription": "請嘗試較長的時間範圍或其他供應商。",
+  "settings.usage.explore.noPeriodUsage": "目前指標尚無可繪製的用量",
   "settings.usage.explore.top": "Top",
   "settings.usage.explore.totalEntries_one": "{{count}} 項目",
   "settings.usage.explore.totalEntries_other": "{{count}} 筆記錄",

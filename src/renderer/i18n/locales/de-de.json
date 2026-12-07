@@ -6811,6 +6811,7 @@
   "settings.usage.explore.noBreakdownDescription": "Versuchen Sie ein breiteres Fenster oder einen anderen Anbieter.",
   "settings.usage.explore.noEntries": "Keine Einträge",
   "settings.usage.explore.noEntriesDescription": "Probieren Sie ein breiteres Fenster oder einen anderen Anbieter aus.",
+  "settings.usage.explore.noPeriodUsage": "Für diese Kennzahl sind keine Nutzungsdaten für die Diagrammansicht verfügbar",
   "settings.usage.explore.top": "Höchste",
   "settings.usage.explore.totalEntries_one": "{{count}} Eintrag",
   "settings.usage.explore.totalEntries_other": "{{count}} Einträge",

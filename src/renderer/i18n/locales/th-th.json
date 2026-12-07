@@ -6811,6 +6811,7 @@
   "settings.usage.explore.noBreakdownDescription": "ลองกรอบเวลากว้างขึ้นหรือผู้ให้บริการอื่น",
   "settings.usage.explore.noEntries": "ไม่มีรายการ",
   "settings.usage.explore.noEntriesDescription": "ลองกรอบเวลากว้างขึ้นหรือผู้ให้บริการอื่น",
+  "settings.usage.explore.noPeriodUsage": "ไม่มีข้อมูลการใช้งานของตัวชี้วัดนี้ให้แสดงในแผนภูมิ",
   "settings.usage.explore.top": "สูงสุด",
   "settings.usage.explore.totalEntries_one": "{{count}} รายการ",
   "settings.usage.explore.totalEntries_other": "{{count}} รายการ",
