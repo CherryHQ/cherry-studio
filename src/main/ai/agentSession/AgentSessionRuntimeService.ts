@@ -3571,7 +3571,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (commandName && command && command.name !== commandName) return missing()
     const discovered = !commandName && command ? { commandName: command.name, generation } : {}
     if (entry.slashCommandRequestId) return { accepted: false, ...discovered }
-    if (command?.skill) return { accepted: false, submitAsMessage: true }
+    if (command?.skill || command?.submitAsMessage) return { accepted: false, submitAsMessage: true }
     if (command?.argsAsMessage && invocation.args) return { accepted: false, submitAsMessage: true }
     if (command?.name === 'plan' && invocation.args && !command.subcommands?.includes(invocation.args)) {
       return { accepted: false, submitAsMessage: true }

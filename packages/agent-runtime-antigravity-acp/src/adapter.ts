@@ -70,6 +70,22 @@ const builtinCommands = new Set([
   'voice'
 ])
 
+const messageCommands = new Set([
+  'agy-customizations',
+  'antigravity-guide',
+  'boost',
+  'browser',
+  'btw',
+  'goal',
+  'grill-me',
+  'learn',
+  'plugin',
+  'run-workflow',
+  'schedule',
+  'swarm',
+  'teamwork'
+])
+
 export function createAntigravityAdapter(
   readCheckpoint?: (sessionId: string, after?: number) => { index: number; summary?: string } | undefined
 ): AcpHarnessAdapter & typeof antigravityPermissions {
@@ -123,6 +139,7 @@ export function createAntigravityAdapter(
       return {
         describeCommand: ({ name }) => {
           if (name === 'compact') return { argsAsMessage: true }
+          if (messageCommands.has(name)) return { submitAsMessage: true }
           return builtinCommands.has(name) ? undefined : { skill: true }
         },
         compact,

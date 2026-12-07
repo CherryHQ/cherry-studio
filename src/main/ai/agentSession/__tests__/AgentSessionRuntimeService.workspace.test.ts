@@ -380,6 +380,27 @@ it('routes Antigravity Skills and planning tasks to chat and compacts only after
   await expect(service.runSlashCommand('session', text, 'old-generation', undefined, 'poteto-mode')).resolves.toEqual({
     accepted: false
   })
+  await expect(service.runSlashCommand('session', '/swarm')).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
+  await expect(
+    service.runSlashCommand('session', '/swarm review this PR', controls?.generation, undefined, 'swarm')
+  ).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
+  await expect(service.runSlashCommand('session', '/swarm', 'old-generation', undefined, 'swarm')).resolves.toEqual({
+    accepted: false
+  })
+  await expect(service.runSlashCommand('session', '/grill-me')).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
+  await expect(service.runSlashCommand('session', '/teamwork audit')).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
   await expect(service.runSlashCommand('session', '/plan Review the workspace')).resolves.toEqual({
     accepted: false,
     submitAsMessage: true
@@ -486,6 +507,19 @@ it.each([
       ...(preset === 'zcode' ? { aliases: ['review'] } : {})
     })
   ])
+  if (preset === 'grok-build') {
+    for (const commandName of ['ship', 'deep-research', 'feature-dev']) {
+      expect(commands.find(({ name }) => name === commandName)).toMatchObject({
+        name: commandName,
+        submitAsMessage: true
+      })
+      expect(commands.find(({ name }) => name === commandName)?.skill).toBeUndefined()
+      await expect(service.runSlashCommand('session', `/${commandName}`)).resolves.toEqual({
+        accepted: false,
+        submitAsMessage: true
+      })
+    }
+  }
   if (preset === 'qwen') {
     await expect(service.runSlashCommand('session', '/review-now changes')).resolves.toEqual({
       accepted: false,
@@ -662,6 +696,13 @@ it('refreshes the Codex Skill catalog over the existing session connection', asy
   })
   await expect(
     service.runSlashCommand('session', '/repo-skill review changes', controls?.generation, undefined, 'repo-skill')
+  ).resolves.toEqual({ accepted: false, submitAsMessage: true })
+  await expect(service.runSlashCommand('session', '/init', controls?.generation, undefined, 'init')).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
+  await expect(
+    service.runSlashCommand('session', '/init focus on tests', controls?.generation, undefined, 'init')
   ).resolves.toEqual({ accepted: false, submitAsMessage: true })
   const requests = await readAcpRequests()
   expect(requests.filter(({ method }) => method === 'skills/list').map(({ params }) => params)).toEqual([
