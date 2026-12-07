@@ -325,7 +325,7 @@ Commands use one generic IPC surface (`local_model.*`), addressed by bundle id:
 
 | Route | Purpose |
 |---|---|
-| `list` | Everything installable, with each bundle's capability (and a chat model's memory fit), plus the `host` snapshot (CPU, total and available memory, backend) those fits were computed from |
+| `list` | Everything installable, with each bundle's capability (and a chat model's memory fit), plus the `host` snapshot those fits were computed from (CPU, GPU name, total and available memory, free disk, the active backend, every chat backend's status, and whether a GPU runtime fell back to CPU) |
 | `get_status` / `download` / `cancel` / `remove` | That bundle's lifecycle |
 | `get_acceleration_capability` | Whether this platform has a hardware provider |
 
@@ -344,7 +344,7 @@ capabilities follow as supporting models, each card labelled with its capability
 capability filter, a download-state filter and a search box narrow the grid; chat models rated
 Incompatible (or unsupported on this platform) stay hidden behind a count until the user reveals
 them, searches for them, or filters by download state. The header button shows the `host`
-snapshot and holds the embedding/OCR acceleration switch. Shipping a new capability therefore
+snapshot, lists the chat backends on demand, and holds the embedding/OCR acceleration switch. Shipping a new capability therefore
 needs no new route or handler, but does require the catalog, shared vocabulary and presentation
 described below.
 

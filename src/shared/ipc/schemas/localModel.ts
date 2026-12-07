@@ -52,9 +52,20 @@ export const localModelRequestSchemas = {
     output: z.object({
       host: z.object({
         cpu: z.string(),
+        gpu: z.string().optional(),
         totalBytes: z.number(),
         availableBytes: z.number(),
-        backend: z.enum(['metal', 'cpu', 'cuda', 'vulkan'])
+        diskFreeBytes: z.number().optional(),
+        backend: z.enum(['metal', 'cpu', 'cuda', 'vulkan']),
+        /** Every chat backend for this platform; `notApplicable` ones cannot run on this machine. */
+        engines: z.array(
+          z.object({
+            backend: z.enum(['metal', 'cpu', 'cuda', 'vulkan']),
+            status: z.enum(['active', 'available', 'notApplicable'])
+          })
+        ),
+        /** A GPU runtime failed to initialize and chat inference now runs on the CPU. */
+        fellBackToCpu: z.boolean()
       }),
       models: z.array(
         z.object({

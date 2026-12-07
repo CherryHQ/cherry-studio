@@ -19,7 +19,9 @@ const ASR = 'funasr-nano-int8'
 
 vi.mock('../acquisition/llamaAcceleration', () => ({
   detectLlamaAcceleration: async () => undefined,
-  readLlamaGpuMemory: async () => undefined
+  readLlamaGpuMemory: async () => undefined,
+  readGpuName: async () => 'Test GPU',
+  llamaBackendState: () => ({ usable: [], fellBackToCpu: false })
 }))
 
 const { scanBundleFiles, isArtifactReady, removeArtifactIfUnused, sweepStaleDownloads } = vi.hoisted(() => ({
@@ -173,6 +175,11 @@ it('reports the machine the fit ratings were computed for, falling back to CPU w
   const { host } = await localModelService.listModels()
   expect(host.totalBytes).toBe(os.totalmem())
   expect(host.backend).toBe(process.platform === 'darwin' ? 'metal' : 'cpu')
+  expect(host.gpu).toBe('Test GPU')
+  // Exactly one engine is in use, and it is the backend the ratings were computed for.
+  expect(host.engines.filter(({ status }) => status === 'active')).toEqual([
+    { backend: host.backend, status: 'active' }
+  ])
 })
 
 describe('status snapshots', () => {
