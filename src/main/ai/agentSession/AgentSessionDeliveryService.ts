@@ -259,7 +259,7 @@ export class AgentSessionDeliveryService extends BaseService {
         outcome = 'blocked'
         return
       }
-      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(message.sessionId)) {
+      if (manager.hasLiveStream(topicId) || runtime.isSessionBusyForHeadless(message.sessionId)) {
         outcome = 'blocked'
         return
       }
@@ -304,7 +304,7 @@ export class AgentSessionDeliveryService extends BaseService {
         outcome = 'blocked'
         return
       }
-      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(message.sessionId)) {
+      if (manager.hasLiveStream(topicId) || runtime.isSessionBusyForHeadless(message.sessionId)) {
         outcome = 'blocked'
         return
       }
@@ -312,7 +312,7 @@ export class AgentSessionDeliveryService extends BaseService {
       try {
         await runtime.prepareBranch(current.sessionId, current.id)
       } catch (error) {
-        if (runtime.isSessionBusy(message.sessionId)) {
+        if (runtime.isSessionBusyForHeadless(message.sessionId)) {
           outcome = 'blocked'
           return
         }
@@ -325,7 +325,7 @@ export class AgentSessionDeliveryService extends BaseService {
         outcome = 'blocked'
         return
       }
-      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(message.sessionId)) {
+      if (manager.hasLiveStream(topicId) || runtime.isSessionBusyForHeadless(message.sessionId)) {
         outcome = 'blocked'
         return
       }

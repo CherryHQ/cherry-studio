@@ -161,6 +161,7 @@ const runtime = {
   listActiveWork: () => [],
   drainInFlight: async () => ({ stragglerIds: [] }),
   isSessionBusy: mocks.runtimeBusy,
+  isSessionBusyForHeadless: mocks.runtimeBusy,
   isSessionBusyForArchive: mocks.runtimeBusy,
   closeSession: mocks.closeSession,
   closeSessionForArchive: mocks.closeSession,

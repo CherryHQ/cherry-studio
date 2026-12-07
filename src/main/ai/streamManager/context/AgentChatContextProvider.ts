@@ -475,9 +475,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
     if (runtime.isSlashCommandPending(validated.sessionId))
       throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a pending slash command')
 
+    if (ctx?.requireIdle && validated.headless && runtime.isSessionBusyForHeadless(validated.sessionId)) {
+      throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'background work')
+    }
     // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
     // are gated by AgentSessionDeliveryService and never enter this branch.
-    if (application.get('AgentSessionRuntimeService').isSessionBusy(validated.sessionId)) {
+    if (runtime.isSessionBusy(validated.sessionId)) {
       if (ctx?.requireIdle) {
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
       }
