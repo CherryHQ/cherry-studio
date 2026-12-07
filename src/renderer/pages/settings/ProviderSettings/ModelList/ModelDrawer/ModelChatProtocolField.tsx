@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
+import { Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
 import ProviderField from '@renderer/pages/settings/ProviderSettings/primitives/ProviderField'
 import { drawerClasses } from '@renderer/pages/settings/ProviderSettings/primitives/ProviderSettingsPrimitives'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
@@ -26,16 +26,21 @@ export function ModelChatProtocolField({ value, options, layout = 'vertical', on
   const { t } = useTranslation()
   const uid = useId()
   const triggerId = `${uid}-chat-protocol`
+  const labelId = `${uid}-chat-protocol-label`
 
   return (
     <ProviderField
-      title={t('settings.models.add.purpose.chat_protocol')}
+      title={
+        <Label id={labelId} htmlFor={triggerId} className="text-inherit leading-inherit font-inherit">
+          {t('settings.models.add.purpose.chat_protocol')}
+        </Label>
+      }
       titleClassName={drawerClasses.fieldTitle}
       layout={layout}
       className={drawerClasses.field}>
       <div data-testid="provider-settings-model-chat-protocol-field">
         <Select value={value} onValueChange={(next) => onChange(next as ModelChatEndpointType)}>
-          <SelectTrigger id={triggerId} className="min-h-10 w-full">
+          <SelectTrigger id={triggerId} aria-labelledby={labelId} className="min-h-10 w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
