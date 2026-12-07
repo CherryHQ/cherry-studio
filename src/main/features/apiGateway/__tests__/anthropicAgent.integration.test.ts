@@ -677,8 +677,24 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       .set({ isEnabled: false })
       .where(eq(userModelTable.id, `wire::${gemini}`))
       .run()
-    await expect(request(history, false, { model: `wire:${other}` })).rejects.toThrow()
+    await expect(request(history, false, { model: `wire:${other}` })).rejects.toMatchObject({
+      cause: {
+        status: 400,
+        message: expect.stringContaining(`wire:${gemini}`)
+      }
+    })
     expect(upstream).toHaveLength(4)
+
+    dbh.db
+      .update(userModelTable)
+      .set({ isEnabled: true })
+      .where(eq(userModelTable.id, `wire::${gemini}`))
+      .run()
+    await request(history, false, { model: `wire:${other}` })
+    expect(upstream[4].url).toContain(`/models/${gemini}:streamGenerateContent`)
+    expect(upstream[4].body.contents.flatMap(({ parts }) => parts)).toContainEqual(
+      expect.objectContaining({ functionResponse: expect.objectContaining({ name: 'echo' }) })
+    )
   })
 
   it.each(['openai', 'open-responses'] as const)(

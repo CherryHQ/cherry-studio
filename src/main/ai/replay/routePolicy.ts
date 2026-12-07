@@ -65,8 +65,13 @@ export function getReplayRouteId(
 }
 
 export class ToolContinuationRouteError extends Error {
-  constructor() {
-    super('The route required to continue this tool call is unavailable. The tool results were retained.')
+  constructor(modelAddress?: string, options?: ErrorOptions) {
+    super(
+      modelAddress
+        ? `The route for model "${modelAddress}" is unavailable. It is required to continue this tool call. The tool results were retained. Restore the original model and provider settings, then retry.`
+        : 'The route required to continue this tool call is unavailable. The tool results were retained.',
+      options
+    )
     this.name = 'ToolContinuationRouteError'
   }
 }
