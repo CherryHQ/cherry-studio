@@ -1,11 +1,11 @@
 {
   "minAppVersion": "2.1.4",
   "sourceAppVersion": "2.2.6",
-  "revision": 139,
+  "revision": 140,
   "schemaVersion": 3,
   "files": {
-    "models.json": "dc7dd5e5229301ff",
+    "models.json": "426e24c0ccb67ec0",
     "providers.json": "838dd44dfad6e333",
-    "provider-models.json": "2259a4ecbb068ce3"
+    "provider-models.json": "07922287a6b0008c"
   }
 }

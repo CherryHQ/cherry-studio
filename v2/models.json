@@ -29686,6 +29686,64 @@
       ],
       "contextWindow": 1048576,
       "family": "step",
+      "id": "step-5",
+      "inputModalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "maxOutputTokens": 65536,
+      "metadata": {},
+      "name": "Step 5",
+      "outputModalities": [
+        "text"
+      ],
+      "ownedBy": "stepfun",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.7
+        }
+      },
+      "reasoning": {
+        "controls": [
+          {
+            "kind": "effort",
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "supportedEfforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    },
+    {
+      "capabilities": [
+        "reasoning",
+        "function-call",
+        "image-recognition",
+        "video-recognition"
+      ],
+      "contextWindow": 1048576,
+      "family": "step",
       "id": "step-5-preview",
       "inputModalities": [
         "text",
@@ -35225,5 +35283,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "dc7dd5e5229301ff"
+  "version": "426e24c0ccb67ec0"
 }
