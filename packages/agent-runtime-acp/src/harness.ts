@@ -52,6 +52,19 @@ export type AcpNativeTurn =
   | { state: 'started'; sessionId: string; id: string }
   | { state: 'finished'; sessionId: string; id: string; error?: string; cancelled?: true; usage?: AcpTurnUsage }
 
+export interface AcpBackgroundTask {
+  readonly id: string
+  readonly type: string
+  readonly description: string
+  readonly toolCallId?: string
+  readonly outputFile?: string
+}
+
+export interface AcpPostSettleContinuationOptions {
+  readonly usageQuietMs?: number
+  readonly idleQuietMs?: number
+}
+
 export interface AcpHarnessSession {
   describeCommand?(
     command: AvailableCommand
@@ -64,6 +77,7 @@ export interface AcpHarnessSession {
   observeChildUpdate?(update: SessionUpdate, sessionId: string): void
   cancelSubagent?(childSessionId: string): Promise<boolean>
   readonly promptMeta?: PromptRequest['_meta']
+  readonly postSettleContinuation?: boolean | AcpPostSettleContinuationOptions
   readonly legacyEffort?: {
     read(): RuntimeEffortControl | undefined
     set(value: string): Promise<void>
@@ -90,7 +104,9 @@ export interface AcpHarnessAdapter {
   ): void
   registerProtocol?(host: {
     onNotification<T>(method: string, schema: { parse(params: unknown): T }, handle: (params: T) => void): void
+    onSessionUpdate<T>(kind: string, schema: { parse(params: unknown): T }, handle: (params: T) => void): void
     nativeTurn(event: AcpNativeTurn): void
+    backgroundTasks(sessionId: string, tasks: readonly AcpBackgroundTask[]): void
     emitUpdate(notification: SessionNotification): void
   }): (sessionId: string) => {
     readonly metadata?: NonNullable<PromptRequest['_meta']>
@@ -108,6 +124,8 @@ export interface AcpHarnessAdapter {
     readonly newSessionMetadata?: NewSessionResponse['_meta']
     readonly legacyModelState?: unknown
     readonly emitUpdate?: (notification: SessionNotification) => void
+    readonly nativeTurn?: (event: AcpNativeTurn) => void
+    readonly backgroundTasks?: (tasks: readonly AcpBackgroundTask[]) => void
     currentModel(): string | undefined
   }): AcpHarnessSession
 }

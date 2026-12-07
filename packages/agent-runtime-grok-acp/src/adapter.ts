@@ -10,6 +10,7 @@ import type {
   AcpTurnUsage
 } from '@cherrystudio/agent-runtime-acp/v1'
 
+import { GrokBackgroundTaskTracker, grokTaskNotificationSchema } from './backgroundTasks'
 import { setGrokAuxiliaryModels } from './cli'
 import { grokInteractions, type GrokInteractionHost } from './interactions'
 import { GrokSubagentBridge } from './subagent'
@@ -56,12 +57,25 @@ interface PendingPrompt {
 }
 
 function createGrokProtocolRegistrar(
-  subagents: GrokSubagentBridge
+  subagents: GrokSubagentBridge,
+  backgroundTasks: GrokBackgroundTaskTracker
 ): NonNullable<AcpHarnessAdapter['registerProtocol']> {
   return (host) => {
     subagents.attachEmitter(host.emitUpdate)
+    backgroundTasks.attachEmitter(host.backgroundTasks)
     const pending = new Map<string, PendingPrompt>()
+    const activeNativeTurns = new Map<string, string>()
     const ownPromptPrefix = `cherry-${randomUUID()}:`
+    for (const method of ['x.ai/task_backgrounded', '_x.ai/task_backgrounded'] as const) {
+      host.onNotification(method, grokTaskNotificationSchema, (params) =>
+        backgroundTasks.handleBackgroundedNotification(params)
+      )
+    }
+    for (const method of ['x.ai/task_completed', '_x.ai/task_completed'] as const) {
+      host.onNotification(method, grokTaskNotificationSchema, (params) =>
+        backgroundTasks.handleCompletedNotification(params)
+      )
+    }
     host.onNotification(
       '_x.ai/queue/changed',
       z.object({
@@ -70,8 +84,18 @@ function createGrokProtocolRegistrar(
         _meta: z.object({ isReplay: z.boolean().optional() }).nullish()
       }),
       ({ sessionId, runningPromptId, _meta }) => {
-        if (!_meta?.isReplay && runningPromptId && !runningPromptId.startsWith(ownPromptPrefix))
+        if (_meta?.isReplay) return
+        if (runningPromptId && !runningPromptId.startsWith(ownPromptPrefix)) {
+          activeNativeTurns.set(sessionId, runningPromptId)
           host.nativeTurn({ state: 'started', sessionId, id: runningPromptId })
+          return
+        }
+        if (!runningPromptId) {
+          const activeId = activeNativeTurns.get(sessionId)
+          if (!activeId) return
+          activeNativeTurns.delete(sessionId)
+          host.nativeTurn({ state: 'finished', sessionId, id: activeId })
+        }
       }
     )
 
@@ -89,10 +113,13 @@ function createGrokProtocolRegistrar(
       if (!promptId) return
       const usage = grokUsage.safeParse(update.usage).data
       if (!promptId.startsWith(ownPromptPrefix)) {
+        // Grok's turn_completed can carry an internal task prompt_id rather than queue/changed's runningPromptId.
+        const nativeTurnId = activeNativeTurns.get(sessionId) ?? promptId
+        activeNativeTurns.delete(sessionId)
         host.nativeTurn({
           state: 'finished',
           sessionId,
-          id: promptId,
+          id: nativeTurnId,
           ...(usage && { usage }),
           ...(update.stop_reason === 'cancelled' && { cancelled: true }),
           ...(update.stop_reason === 'error' && { error: update.agent_result || 'Grok native turn failed' })
@@ -334,12 +361,14 @@ function bindGrokControls({
 
 export function createGrokAcpAdapter(host: GrokInteractionHost): AcpHarnessAdapter {
   const subagents = new GrokSubagentBridge()
+  const backgroundTasks = new GrokBackgroundTaskTracker()
   return {
-    registerProtocol: createGrokProtocolRegistrar(subagents),
+    registerProtocol: createGrokProtocolRegistrar(subagents, backgroundTasks),
     registerRequests: grokInteractions(host),
     bind(input) {
       const { agent, sessionId } = input
       if (input.emitUpdate) subagents.attachEmitter(input.emitUpdate)
+      if (input.backgroundTasks) backgroundTasks.attachSessionEmitter(sessionId, input.backgroundTasks)
       let generation = 0
       let unavailable = false
       return {
@@ -350,10 +379,16 @@ export function createGrokAcpAdapter(host: GrokInteractionHost): AcpHarnessAdapt
           _meta.workflowSource === undefined
             ? { skill: true }
             : undefined,
-        observeUpdate: (update) => subagents.observeUpdate(update, sessionId),
+        observeUpdate: (update) => {
+          subagents.observeUpdate(update, sessionId)
+          backgroundTasks.observeUpdate(sessionId, update)
+        },
         observeChildUpdate: (update, childSessionId) => subagents.observeUpdate(update, childSessionId),
         cancelSubagent: (childSessionId) => subagents.cancelSubagent(agent, childSessionId),
-        close: () => subagents.clearSession(sessionId),
+        close: () => {
+          subagents.clearSession(sessionId)
+          backgroundTasks.clearSession(sessionId)
+        },
         legacyEffort: bindLegacyEffort(input),
         ...bindGrokControls(input),
         async predictPrompt(signal) {

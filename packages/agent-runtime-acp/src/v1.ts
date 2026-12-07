@@ -26,9 +26,11 @@ export {
 } from './host'
 export type {
   AcpAccountReader,
+  AcpBackgroundTask,
   AcpHarnessAdapter,
   AcpHarnessSession,
   AcpModelCatalogReader,
+  AcpPostSettleContinuationOptions,
   AcpSubscriptionUsageReader,
   AcpNativeTurn
 } from './harness'

@@ -819,4 +819,336 @@ describe('GrokSubagentBridge', () => {
       client.close()
     }
   })
+
+  it('tracks Grok background shells and monitors across task notifications, receipts, and kills', async () => {
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const emit = (...frames: object[]) =>
+      stdout.write(frames.map((frame) => JSON.stringify({ jsonrpc: '2.0', ...frame })).join('\n') + '\n')
+    const prompts: Array<string | number> = []
+    stdin.on('data', (chunk: Buffer) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        if (!line) continue
+        const frame = JSON.parse(line) as { id?: string | number; method?: string }
+        if (frame.method === 'initialize' && frame.id != null) {
+          emit({ id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+        } else if (frame.method === 'session/new' && frame.id != null) {
+          emit({ id: frame.id, result: { sessionId: 'grok-bg' } })
+        } else if (frame.method === 'session/prompt' && frame.id != null) {
+          prompts.push(frame.id)
+        }
+      }
+    })
+
+    const taskSnapshots: Array<
+      ReadonlyArray<{ id: string; type: string; description: string; toolCallId?: string; outputFile?: string }>
+    > = []
+    const client = connectAcpStdio(stdin, stdout, {
+      clientInfo: { name: 'cherry-studio', version: '2.0.0' },
+      backendId: runtimeId<'backend'>('grok-build'),
+      closeAndJoin: async () => {
+        stdin.destroy()
+        stdout.destroy()
+      },
+      report: (error) => {
+        throw error instanceof Error ? error : new Error(String(error))
+      },
+      callbacks: {},
+      events: {
+        opened() {},
+        nativeTurn: () => true,
+        backgroundTasks: (tasks) => {
+          taskSnapshots.push(tasks)
+        },
+        content() {},
+        tool() {},
+        plan() {},
+        title() {},
+        notice() {},
+        usage() {},
+        commands() {},
+        options() {},
+        compaction() {}
+      },
+      harness: createGrokAcpAdapter({
+        ask: async () => ({ outcome: 'cancelled' }),
+        reviewPlan: async () => ({ approved: false })
+      })
+    })
+
+    try {
+      const agent = await client.initialize()
+      const handle = await agent.create({ cwd: '/repo', mcpServers: [] }, async () => {})
+      const turnPromise = handle.acp.runPrompt({
+        inputId: runtimeId<'input'>('t-bg'),
+        content: [{ type: 'text', text: 'Run background jobs' }]
+      })
+      await vi.waitFor(() => expect(prompts).toHaveLength(1))
+
+      emit(
+        {
+          method: 'x.ai/task_backgrounded',
+          params: { sessionId: 'grok-bg', task_id: 'replay-ignored', command: 'old', _meta: { isReplay: true } }
+        },
+        {
+          method: 'session/update',
+          params: {
+            sessionId: 'grok-bg',
+            update: {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'call_bg_1',
+              name: 'bash',
+              title: 'Run server',
+              status: 'completed',
+              rawInput: { command: 'npm run dev' },
+              rawOutput: { type: 'BackgroundTaskStarted', task_id: 'shell-1' }
+            }
+          }
+        },
+        {
+          method: 'x.ai/task_backgrounded',
+          params: { sessionId: 'grok-bg', task_id: 'mon-1', description: 'Tail logs' }
+        },
+        { id: prompts[0], result: { stopReason: 'end_turn' } }
+      )
+      await turnPromise
+
+      expect(taskSnapshots.at(-1)).toEqual([
+        { id: 'shell-1', type: 'local_bash', description: 'npm run dev', toolCallId: 'call_bg_1' },
+        { id: 'mon-1', type: 'local_bash', description: 'Tail logs' }
+      ])
+
+      emit({
+        method: '_x.ai/task_completed',
+        params: { sessionId: 'grok-bg', task_id: 'shell-1' }
+      })
+      await vi.waitFor(() =>
+        expect(taskSnapshots.at(-1)).toEqual([{ id: 'mon-1', type: 'local_bash', description: 'Tail logs' }])
+      )
+
+      emit(
+        {
+          method: 'session/update',
+          params: {
+            sessionId: 'grok-bg',
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'call_kill_1',
+              title: 'kill_command_or_subagent',
+              status: 'in_progress',
+              rawInput: { task_id: 'mon-1' },
+              _meta: { 'x.ai/tool': { name: 'kill_command_or_subagent' } }
+            }
+          }
+        },
+        {
+          method: 'session/update',
+          params: {
+            sessionId: 'grok-bg',
+            update: {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'call_kill_1',
+              status: 'completed'
+            }
+          }
+        }
+      )
+      await vi.waitFor(() => expect(taskSnapshots.at(-1)).toEqual([]))
+    } finally {
+      await client.shutdown()
+    }
+  })
+
+  it('tracks Grok 2.x nested _x.ai/task_backgrounded / _x.ai/task_completed payloads and correlates queue/changed + turn_completed native turns', async () => {
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const emit = (...frames: object[]) =>
+      stdout.write(frames.map((frame) => JSON.stringify({ jsonrpc: '2.0', ...frame })).join('\n') + '\n')
+    const prompts: Array<string | number> = []
+    stdin.on('data', (chunk: Buffer) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        if (!line) continue
+        const frame = JSON.parse(line) as { id?: string | number; method?: string }
+        if (frame.method === 'initialize' && frame.id != null) {
+          emit({ id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+        } else if (frame.method === 'session/new' && frame.id != null) {
+          emit({ id: frame.id, result: { sessionId: 'grok-v2' } })
+        } else if (frame.method === 'session/prompt' && frame.id != null) {
+          prompts.push(frame.id)
+        }
+      }
+    })
+
+    const taskSnapshots: Array<
+      ReadonlyArray<{ id: string; type: string; description: string; toolCallId?: string; outputFile?: string }>
+    > = []
+    const nativeTurns: Array<{ state: string; id: string; usage?: unknown }> = []
+    const client = connectAcpStdio(stdin, stdout, {
+      clientInfo: { name: 'cherry-studio', version: '2.0.0' },
+      backendId: runtimeId<'backend'>('grok-build'),
+      closeAndJoin: async () => {
+        stdin.destroy()
+        stdout.destroy()
+      },
+      report: (error) => {
+        throw error instanceof Error ? error : new Error(String(error))
+      },
+      callbacks: {},
+      events: {
+        opened() {},
+        nativeTurn: (event) => {
+          nativeTurns.push({
+            state: event.state,
+            id: event.id,
+            ...('usage' in event && event.usage ? { usage: event.usage } : {})
+          })
+          return true
+        },
+        backgroundTasks: (tasks) => {
+          taskSnapshots.push(tasks)
+        },
+        content() {},
+        tool() {},
+        plan() {},
+        title() {},
+        notice() {},
+        usage() {},
+        commands() {},
+        options() {},
+        compaction() {}
+      },
+      harness: createGrokAcpAdapter({
+        ask: async () => ({ outcome: 'cancelled' }),
+        reviewPlan: async () => ({ approved: false })
+      })
+    })
+
+    try {
+      const agent = await client.initialize()
+      const handle = await agent.create({ cwd: '/repo', mcpServers: [] }, async () => {})
+      const p1 = handle.acp.runPrompt({
+        inputId: runtimeId<'input'>('t-v2'),
+        content: [{ type: 'text', text: 'Run sleep' }]
+      })
+      await vi.waitFor(() => expect(prompts).toHaveLength(1))
+
+      emit(
+        {
+          method: '_x.ai/task_backgrounded',
+          params: {
+            sessionId: 'grok-v2',
+            update: {
+              sessionUpdate: 'task_backgrounded',
+              tool_call_id: 'call-1',
+              task_id: 'call-1',
+              command: 'sleep 6 && echo OK',
+              output_file: '/tmp/grok/terminals/19973.txt',
+              description: 'Background sleep'
+            }
+          }
+        },
+        { id: prompts[0], result: { stopReason: 'end_turn' } }
+      )
+      await p1
+      expect(taskSnapshots.at(-1)).toEqual([
+        {
+          id: 'call-1',
+          type: 'local_bash',
+          description: 'Background sleep',
+          toolCallId: 'call-1',
+          outputFile: '/tmp/grok/terminals/19973.txt'
+        }
+      ])
+
+      emit(
+        {
+          method: '_x.ai/task_completed',
+          params: {
+            sessionId: 'grok-v2',
+            update: {
+              sessionUpdate: 'task_completed',
+              task_snapshot: {
+                task_id: 'call-1',
+                command: 'sleep 6 && echo OK',
+                description: 'Background sleep',
+                completed: true
+              },
+              will_wake: true
+            }
+          }
+        },
+        {
+          method: '_x.ai/queue/changed',
+          params: {
+            sessionId: 'grok-v2',
+            entries: [],
+            runningPromptId: 'remote-turn-uuid-1',
+            runningKind: 'prompt'
+          }
+        }
+      )
+      await vi.waitFor(() => {
+        expect(taskSnapshots.at(-1)).toEqual([])
+        expect(nativeTurns).toEqual([{ state: 'started', id: 'remote-turn-uuid-1' }])
+      })
+
+      emit(
+        {
+          method: '_x.ai/session_notification',
+          params: {
+            sessionId: 'grok-v2',
+            update: {
+              sessionUpdate: 'turn_completed',
+              prompt_id: 'task-completed-call-1#uuid-1',
+              stop_reason: 'end_turn',
+              usage: { inputTokens: 100, outputTokens: 20 }
+            }
+          }
+        },
+        {
+          method: '_x.ai/queue/changed',
+          params: {
+            sessionId: 'grok-v2',
+            entries: []
+          }
+        }
+      )
+      await vi.waitFor(() => expect(nativeTurns).toHaveLength(2))
+      expect(nativeTurns).toEqual([
+        { state: 'started', id: 'remote-turn-uuid-1' },
+        {
+          state: 'finished',
+          id: 'remote-turn-uuid-1',
+          usage: {
+            inputTokens: 100,
+            outputTokens: 20,
+            totalTokens: 120,
+            cachedReadTokens: undefined,
+            cachedWriteTokens: undefined,
+            thoughtTokens: undefined
+          }
+        }
+      ])
+
+      // Also closes via queue/changed clearing runningPromptId when turn_completed is absent.
+      emit(
+        {
+          method: '_x.ai/queue/changed',
+          params: { sessionId: 'grok-v2', entries: [], runningPromptId: 'remote-turn-uuid-2' }
+        },
+        {
+          method: '_x.ai/queue/changed',
+          params: { sessionId: 'grok-v2', entries: [] }
+        }
+      )
+      await vi.waitFor(() =>
+        expect(nativeTurns.slice(2)).toEqual([
+          { state: 'started', id: 'remote-turn-uuid-2' },
+          { state: 'finished', id: 'remote-turn-uuid-2' }
+        ])
+      )
+    } finally {
+      await client.shutdown()
+    }
+  })
 })

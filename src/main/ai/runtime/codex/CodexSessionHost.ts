@@ -138,6 +138,7 @@ export class CodexSessionHost extends LocalConnection {
     { part: number; source: LocalSource; streamed: boolean; phase?: string; kind: 'agentMessage' | 'plan' }
   >()
   private readonly codexTools = new Map<string, CodexToolState>()
+  private readonly detachedTools = new Map<string, { part: number; source: LocalSource; state: CodexToolState }>()
   private readonly subagents = new Map<string, CodexSubagentEntry>()
   private readonly subagentFlows = new Map<string, CodexSubagentFlow>()
   private readonly pendingSubagentEvents = new Map<
@@ -145,6 +146,9 @@ export class CodexSessionHost extends LocalConnection {
     Extract<CodexSessionEvent, { type: 'subagent-item' | 'subagent-text-delta' }>[]
   >()
   private publishedBackgroundTasks: AgentSessionBackgroundTask[] = []
+  private readonly publishedDetachedTasks = new Map<string, AgentSessionBackgroundTask>()
+  private readonly failedDetachedTaskIds = new Set<string>()
+  private publishedBackgroundWorkActive = false
   private callbacks?: Pick<AgentRuntimeConnectInput, 'onSteerInjected'>
   private branchHead?: string
   private commandHead?: string
@@ -331,7 +335,16 @@ export class CodexSessionHost extends LocalConnection {
       }
       case 'tool-output-delta': {
         const toolState = this.codexTools.get(event.itemId)
-        if (!toolState) return
+        if (!toolState) {
+          const detached = this.detachedTools.get(event.itemId)
+          if (!detached) return
+          detached.state.liveOutput += event.delta
+          this.editPart(
+            { type: 'put', part: detached.part, value: this.buildDetachedCodexToolPart(event.itemId, detached.state) },
+            detached.source
+          )
+          return
+        }
         toolState.liveOutput += event.delta
         const externalTool = buildCodexExternalTool(toolState.name, toolState.rawInput, {
           liveOutput: toolState.liveOutput
@@ -343,16 +356,35 @@ export class CodexSessionHost extends LocalConnection {
       }
       case 'tool-result': {
         const toolState = this.codexTools.get(event.itemId)
+        if (!toolState) {
+          const detached = this.detachedTools.get(event.itemId)
+          if (!detached) return
+          this.detachedTools.delete(event.itemId)
+          if (event.failed) this.failedDetachedTaskIds.add(event.itemId)
+          else this.failedDetachedTaskIds.delete(event.itemId)
+          this.editPart(
+            {
+              type: 'put',
+              part: detached.part,
+              value: this.buildDetachedCodexToolPart(event.itemId, detached.state, {
+                output: event.output,
+                failed: event.failed,
+                complete: true
+              })
+            },
+            detached.source
+          )
+          this.publishBackgroundTasks()
+          return
+        }
         this.codexTools.delete(event.itemId)
-        const rawItem = isPlainRecord(event.output) ? event.output : toolState?.rawInput
-        const externalTool =
-          toolState &&
-          buildCodexExternalTool(toolState.name, rawItem ?? toolState.rawInput, {
-            output: event.output,
-            failed: event.failed,
-            complete: true,
-            liveOutput: toolState.liveOutput
-          })
+        const rawItem = isPlainRecord(event.output) ? event.output : toolState.rawInput
+        const externalTool = buildCodexExternalTool(toolState.name, rawItem ?? toolState.rawInput, {
+          output: event.output,
+          failed: event.failed,
+          complete: true,
+          liveOutput: toolState.liveOutput
+        })
         if (externalTool) {
           const normalizedName = externalTool.name?.trim() || toolState.name
           this.tool(event.itemId, normalizedName, { externalTool }, true)
@@ -372,6 +404,13 @@ export class CodexSessionHost extends LocalConnection {
         return this.handleSubagentTextDelta(event)
       case 'finished':
         this.planPart = undefined
+        if (event.reason !== 'cancelled') {
+          for (const [itemId, state] of this.codexTools) {
+            if (state.name !== 'commandExecution') continue
+            const slot = this.tools.get(itemId)
+            if (slot) this.detachedTools.set(itemId, { part: slot.part, source: slot.source, state })
+          }
+        }
         this.codexTools.clear()
         this.closeAllSubagentFlows()
         for (const [itemId, slot] of this.textItems)
@@ -384,7 +423,9 @@ export class CodexSessionHost extends LocalConnection {
             slot.source
           )
         this.textItems.clear()
-        return this.finish(event.error, event.reason)
+        this.finish(event.error, event.reason)
+        this.publishBackgroundTasks()
+        return
       case 'disconnected':
         return this.dispose()
       case 'usage': {
@@ -425,8 +466,45 @@ export class CodexSessionHost extends LocalConnection {
     }
   }
 
-  private publishSubagentTasks() {
+  private buildDetachedCodexToolPart(
+    itemId: string,
+    state: CodexToolState,
+    options?: { output?: unknown; failed?: boolean; complete?: boolean }
+  ): DynamicToolUIPart {
+    const rawItem = isPlainRecord(options?.output) ? options.output : state.rawInput
+    const externalTool = buildCodexExternalTool(state.name, rawItem, {
+      output: options?.output,
+      failed: options?.failed,
+      complete: options?.complete,
+      liveOutput: state.liveOutput
+    })
+    if (externalTool) {
+      return buildDynamicToolPart(itemId, externalTool, Boolean(options?.failed), Boolean(options?.complete))
+    }
+    return {
+      type: 'dynamic-tool',
+      toolCallId: itemId,
+      toolName: state.name,
+      ...(options?.complete
+        ? options.failed
+          ? {
+              state: 'output-error' as const,
+              input: state.rawInput,
+              errorText:
+                typeof options.output === 'string' ? options.output : JSON.stringify(options.output ?? 'failed')
+            }
+          : {
+              state: 'output-available' as const,
+              input: state.rawInput,
+              output: options.output ?? state.rawInput
+            }
+        : { state: 'input-available' as const, input: state.rawInput })
+    }
+  }
+
+  private publishBackgroundTasks() {
     const tasks: AgentSessionBackgroundTask[] = []
+    const nextDetachedTasks = new Map<string, AgentSessionBackgroundTask>()
     for (const subagent of this.subagents.values()) {
       if (subagent.status !== 'running') continue
       tasks.push({
@@ -436,9 +514,70 @@ export class CodexSessionHost extends LocalConnection {
         ...(subagent.parentToolCallId && { toolCallId: subagent.parentToolCallId })
       })
     }
-    if (isDeepStrictEqual(tasks, this.publishedBackgroundTasks)) return
-    this.publishedBackgroundTasks = tasks
-    this.events.push({ type: 'background-tasks', tasks })
+    for (const [itemId, detached] of this.detachedTools) {
+      const presentation = buildCodexExternalTool(detached.state.name, detached.state.rawInput, {
+        liveOutput: detached.state.liveOutput
+      })
+      const command =
+        isPlainRecord(detached.state.rawInput) && typeof detached.state.rawInput.command === 'string'
+          ? detached.state.rawInput.command.trim()
+          : undefined
+      const task: AgentSessionBackgroundTask = {
+        id: itemId,
+        type: 'local_bash',
+        description: presentation?.title?.trim() || command || itemId,
+        toolCallId: itemId
+      }
+      tasks.push(task)
+      nextDetachedTasks.set(itemId, task)
+    }
+    if (!isDeepStrictEqual(tasks, this.publishedBackgroundTasks)) {
+      this.publishedBackgroundTasks = tasks
+      this.events.push({ type: 'background-tasks', tasks })
+    }
+    for (const [itemId, next] of nextDetachedTasks) {
+      const prev = this.publishedDetachedTasks.get(itemId)
+      if (!prev) {
+        this.events.push({
+          type: 'background-task-event',
+          data: {
+            event: 'started',
+            taskId: itemId,
+            toolUseId: itemId,
+            taskType: 'local_bash',
+            title: next.description,
+            activeText: next.description,
+            status: 'in_progress',
+            isBackgrounded: true,
+            canStop: false
+          }
+        })
+      }
+    }
+    for (const [itemId, prev] of this.publishedDetachedTasks) {
+      if (nextDetachedTasks.has(itemId)) continue
+      const failed = this.failedDetachedTaskIds.delete(itemId)
+      this.events.push({
+        type: 'background-task-event',
+        data: {
+          event: 'notification',
+          taskId: itemId,
+          toolUseId: itemId,
+          taskType: 'local_bash',
+          title: prev.description,
+          status: failed ? 'error' : 'completed',
+          isBackgrounded: true,
+          canStop: false
+        }
+      })
+    }
+    this.publishedDetachedTasks.clear()
+    for (const [itemId, task] of nextDetachedTasks) this.publishedDetachedTasks.set(itemId, task)
+    const active = tasks.length > 0
+    if (active !== this.publishedBackgroundWorkActive) {
+      this.publishedBackgroundWorkActive = active
+      this.events.push({ type: 'background-work-state', active, awaitingReply: false })
+    }
   }
 
   private publishSubagentEvent(entry: CodexSubagentEntry, eventKind?: AgentTaskEventPartData['event']) {
@@ -493,15 +632,16 @@ export class CodexSessionHost extends LocalConnection {
     for (const flow of this.subagentFlows.values()) this.closeSubagentFlowContent(flow)
   }
 
-  private clearSubagentState() {
+  private clearSubagentState(includeDetached = false) {
     this.closeAllSubagentFlows()
     this.subagents.clear()
     this.subagentFlows.clear()
     this.pendingSubagentEvents.clear()
-    if (this.publishedBackgroundTasks.length > 0) {
-      this.publishedBackgroundTasks = []
-      this.events.push({ type: 'background-tasks', tasks: [] })
+    if (includeDetached) {
+      this.detachedTools.clear()
+      this.failedDetachedTaskIds.clear()
     }
+    this.publishBackgroundTasks()
   }
 
   private emitSubagentSessionMessage(
@@ -544,7 +684,7 @@ export class CodexSessionHost extends LocalConnection {
     if (event.message) entry.message = event.message
     this.subagents.set(event.threadId, entry)
 
-    this.publishSubagentTasks()
+    this.publishBackgroundTasks()
     this.publishSubagentEvent(entry)
 
     if (!entry.parentToolCallId) return
@@ -829,9 +969,10 @@ export class CodexSessionHost extends LocalConnection {
     void this.session?.interrupt().catch(() => {})
     if (this.active) await this.waitForTurn()
     await this.session?.close()
+    this.clearSubagentState(true)
   }
   protected override dispose() {
-    this.clearSubagentState()
+    this.clearSubagentState(true)
     this.codexTools.clear()
     void this.browser?.dispose().catch(() => {})
     this.browser = undefined

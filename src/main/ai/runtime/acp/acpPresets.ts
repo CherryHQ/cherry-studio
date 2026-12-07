@@ -51,7 +51,7 @@ import { grokCli } from '@cherrystudio/agent-runtime-grok-acp/cli'
 import { hermesPreset } from '@cherrystudio/agent-runtime-hermes-acp'
 import { applyJunieGatewayModel } from '@cherrystudio/agent-runtime-junie-acp'
 import { junieCli } from '@cherrystudio/agent-runtime-junie-acp/cli'
-import { kimiAcpAdapter, kimiModelProfile, readKimiAccount } from '@cherrystudio/agent-runtime-kimi-acp'
+import { createKimiAcpAdapter, kimiModelProfile, readKimiAccount } from '@cherrystudio/agent-runtime-kimi-acp'
 import { kimiCli } from '@cherrystudio/agent-runtime-kimi-acp/cli'
 import { kiroAcpAdapter, readKiroSubscriptionUsage } from '@cherrystudio/agent-runtime-kiro-acp'
 import { kiroCli } from '@cherrystudio/agent-runtime-kiro-acp/cli'
@@ -96,6 +96,7 @@ import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { readAntigravityCheckpoint } from './antigravityCheckpoint'
 import { createAntigravityTranscriptWatcher } from './antigravitySubagent'
+import { createKimiSubagentWatcher, resolveKimiHome } from './kimiSubagent'
 import { readKiroQuotaIdentity } from './kiroQuotaIdentity'
 import { createQwenSubagentWatcher, resolveQwenProjectsDir } from './qwenSubagent'
 
@@ -216,7 +217,12 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     kimiCli.id,
     {
-      protocol: kimiAcpAdapter,
+      protocol: (_decide, launch) =>
+        createKimiAcpAdapter({
+          watchSubagents: createKimiSubagentWatcher(() =>
+            resolveKimiHome(launch.env, application.getPath('external.kimi.home'))
+          )
+        }),
       profile: kimiModelProfile,
       account: { transport: 'acp', read: readKimiAccount },
       subscriptionUsage: { transport: 'acp', read: readNegotiatedAcpUsage }
@@ -444,7 +450,8 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       protocol: {
         bind: () => ({
           // Command Code reserves this namespace for Skills that need a distinct name.
-          describeCommand: ({ name }) => (/^skill:\S+$/.test(name) ? { skill: true } : undefined)
+          describeCommand: ({ name }) => (/^skill:\S+$/.test(name) ? { skill: true } : undefined),
+          postSettleContinuation: true
         })
       }
     }

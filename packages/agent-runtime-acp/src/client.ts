@@ -22,6 +22,7 @@ import type { RuntimeLoginHost } from '@cherrystudio/agent-runtime'
 
 import type {
   AcpAccountReader,
+  AcpBackgroundTask,
   AcpHarnessAdapter,
   AcpNativeTurn,
   AcpModelCatalogReader,
@@ -57,6 +58,7 @@ export interface AcpClientOptions {
   confirmLoginInBrowser?: RuntimeLoginHost['confirmBrowser']
   update(notification: SessionNotification): void
   nativeTurn?(event: AcpNativeTurn): void
+  backgroundTasks?(sessionId: string, tasks: readonly AcpBackgroundTask[]): void
   harness?: AcpHarnessAdapter
 }
 
@@ -65,6 +67,8 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
   const { callbacks, confirmLoginInBrowser, harness, denyMutation } = options
   let authenticating = false
   const orderedNotifications = new Map<string, (params: unknown) => void>()
+  const orderedSessionUpdates = new Map<string, (params: unknown) => void>()
+  let hasOrderedInterceptors = false
   let pendingUpdates = 0
   let flushedUpdates: PromiseWithResolvers<void> | undefined
   const app = client({ name: options.clientInfo.name })
@@ -72,7 +76,7 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       try {
         options.update(params)
       } finally {
-        if (orderedNotifications.size && --pendingUpdates === 0) {
+        if (hasOrderedInterceptors && --pendingUpdates === 0) {
           flushedUpdates?.resolve()
           flushedUpdates = undefined
         }
@@ -132,23 +136,49 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
   })
   const beginPromptUsage = harness?.registerProtocol?.({
     nativeTurn: (event) => options.nativeTurn?.(event),
+    backgroundTasks: (sessionId, tasks) => options.backgroundTasks?.(sessionId, tasks),
     emitUpdate: (notification) => options.update(notification),
     onNotification: (method, schema, handle) => {
       orderedNotifications.set(method, (params) => handle(schema.parse(params)))
+    },
+    onSessionUpdate: (kind, schema, handle) => {
+      orderedSessionUpdates.set(kind, (params) => handle(schema.parse(params)))
     }
   })
-  const readable = orderedNotifications.size
+  hasOrderedInterceptors = orderedNotifications.size > 0 || orderedSessionUpdates.size > 0
+  const readable = hasOrderedInterceptors
     ? stream.readable.pipeThrough(
         new TransformStream<WireMessage, WireMessage>({
           async transform(message, controller) {
             if (message && typeof message === 'object' && 'method' in message && !('id' in message)) {
-              if (message.method === methods.client.session.update) pendingUpdates++
-              const receive = typeof message.method === 'string' && orderedNotifications.get(message.method)
-              if (receive) {
-                // Private turn boundaries share wire order with validated ACP updates.
-                if (pendingUpdates) await deadline((flushedUpdates ??= Promise.withResolvers<void>()).promise)
-                receive('params' in message ? message.params : undefined)
-                return
+              const params = 'params' in message ? message.params : undefined
+              if (message.method === methods.client.session.update) {
+                const updateKind =
+                  params &&
+                  typeof params === 'object' &&
+                  'update' in params &&
+                  params.update &&
+                  typeof params.update === 'object' &&
+                  'sessionUpdate' in params.update
+                    ? params.update.sessionUpdate
+                    : undefined
+                const sessionUpdateHandler =
+                  typeof updateKind === 'string' ? orderedSessionUpdates.get(updateKind) : undefined
+                if (sessionUpdateHandler) {
+                  // Non-standard session updates bypass SDK schema validation after flushing prior updates.
+                  if (pendingUpdates) await deadline((flushedUpdates ??= Promise.withResolvers<void>()).promise)
+                  sessionUpdateHandler(params)
+                  return
+                }
+                pendingUpdates++
+              } else {
+                const receive = typeof message.method === 'string' && orderedNotifications.get(message.method)
+                if (receive) {
+                  // Private turn boundaries share wire order with validated ACP updates.
+                  if (pendingUpdates) await deadline((flushedUpdates ??= Promise.withResolvers<void>()).promise)
+                  receive(params)
+                  return
+                }
               }
             }
             controller.enqueue(message)
@@ -261,6 +291,8 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
               newSessionMetadata,
               legacyModelState: configuration.configOptions?.length ? undefined : legacyModelState,
               emitUpdate: (notification) => options.update(notification),
+              nativeTurn: (event) => options.nativeTurn?.(event),
+              backgroundTasks: (tasks) => options.backgroundTasks?.(id, tasks),
               currentModel
             })
         }

@@ -841,3 +841,54 @@ it('links subAgentActivity-only subagents using started item id, extracts path t
     peer.close()
   }
 })
+
+it('routes output deltas and completion for detached commandExecution items after turn/completed', async () => {
+  const { peer, events, start, complete } = await openSession()
+  try {
+    await start('turn-1')
+    peer.send({
+      method: 'item/started',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-1',
+        item: {
+          id: 'cmd-bg-1',
+          type: 'commandExecution',
+          command: ['/bin/zsh', '-lc', 'sleep 2'],
+          status: 'inProgress'
+        }
+      }
+    })
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'tool' && e.itemId === 'cmd-bg-1')).toBe(true))
+    complete('turn-1')
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'finished')).toBe(true))
+
+    events.length = 0
+    peer.send({
+      method: 'item/commandExecution/outputDelta',
+      params: { threadId: 'thread', turnId: 'turn-1', itemId: 'cmd-bg-1', delta: 'BG_OUT\n' }
+    })
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-1',
+        item: {
+          id: 'cmd-bg-1',
+          type: 'commandExecution',
+          command: ['/bin/zsh', '-lc', 'sleep 2'],
+          status: 'completed',
+          exitCode: 0,
+          aggregatedOutput: 'BG_OUT\n'
+        }
+      }
+    })
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'tool-result' && e.itemId === 'cmd-bg-1')).toBe(true))
+    expect(events).toEqual([
+      { type: 'tool-output-delta', itemId: 'cmd-bg-1', delta: 'BG_OUT\n' },
+      expect.objectContaining({ type: 'tool-result', itemId: 'cmd-bg-1', failed: false })
+    ])
+  } finally {
+    peer.close()
+  }
+})

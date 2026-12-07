@@ -275,10 +275,30 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       }
       const elicitation = callbacks.elicitation && host(callbacks.elicitation)
       const urlElicitation = callbacks.urlElicitation && host(callbacks.urlElicitation)
+      const desktopCallbacks = desktop && {
+        ...desktop.callbacks,
+        permission:
+          desktop.callbacks.permission &&
+          (async (params: RequestPermissionRequest, context: { signal: AbortSignal }) => {
+            const owner = findOwner(params.sessionId)
+            owner?.desktop?.setPermissionPending(1)
+            try {
+              return await desktop.callbacks.permission!(params, context)
+            } finally {
+              owner?.desktop?.setPermissionPending(-1)
+            }
+          })
+      }
       connection = connectAcpClient(lease.stream, {
         clientInfo: desktop?.clientInfo ?? { name: 'cherry-acp-v1', version: '0.0.0' },
         update: route,
         nativeTurn: desktop && route,
+        backgroundTasks:
+          desktop &&
+          ((sessionId, tasks) => {
+            const owner = findOwner(sessionId)
+            if (owner && !owner.lost) owner.desktop?.acceptBackgroundTasks(tasks)
+          }),
         harness: desktop?.harness,
         denyMutation:
           desktop?.denyMutation ??
@@ -289,7 +309,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
         sessionCapabilities: desktop ? { configOptions: { boolean: {} }, notices: {}, compaction: {} } : undefined,
         planCapabilities: {},
         subagentCapabilities: {},
-        callbacks: desktop?.callbacks ?? {
+        callbacks: desktopCallbacks ?? {
           permission: (params, { signal }) => permission(params, signal),
           readTextFile: callbacks.readTextFile && host(callbacks.readTextFile),
           writeTextFile: callbacks.writeTextFile && host(callbacks.writeTextFile),
@@ -447,6 +467,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     if (state !== 'running' || !session || !connection || owner.lost || connection.signal.aborted)
       return reject('source-unavailable')
     if (owner.inputs?.has(input.inputId)) return reject('duplicate-input')
+    if (!owner.active && owner.desktop?.canYieldSyntheticNativeTurn) owner.desktop.finishSyntheticNativeTurn()
     if (owner.active || owner.controls.busy || owner.desktop?.busy) return reject('busy')
     const promptCapabilities = capabilities?.promptCapabilities
     if (
@@ -516,13 +537,15 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   async function interrupt(owner: Owner): Promise<OperationResult<void>> {
     const prompt = owner.active
     const nativeWork = owner.desktop?.work
+    const synthetic = !prompt && owner.desktop?.isSyntheticNativeTurn
     if (!prompt && !nativeWork)
       return owner.lost ? unavailable('interrupt', 'source-lost') : { status: 'confirmed', value: undefined }
     prompt?.permissions.abort()
     try {
       await deadline(owner.session!.cancel())
       if (prompt) return await deadline(prompt.done)
-      if (nativeWork) await deadline(nativeWork)
+      if (synthetic) owner.desktop?.finishSyntheticNativeTurn({ cancelled: true })
+      else if (nativeWork) await deadline(nativeWork)
       return owner.lost ? unavailable('interrupt', 'source-lost') : { status: 'confirmed', value: undefined }
     } catch (error) {
       return { status: 'unknown', error: failure('interrupt', 'unconfirmed-cancellation', error) }
@@ -545,6 +568,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       })
     async function runControl(name: string, work: () => Promise<void>): Promise<OperationResult<void>> {
       if (!available()) return unavailable(name, 'access-closed', 'rejected')
+      if (!owner.active && owner.desktop?.canYieldSyntheticNativeTurn) owner.desktop.finishSyntheticNativeTurn()
       if (owner.active || owner.desktop?.busy) return unavailable(name, 'busy', 'rejected')
       try {
         return await operation(name, work)

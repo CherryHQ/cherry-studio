@@ -1,11 +1,17 @@
 import { mkdtemp, mkdir, rm, appendFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { mapAcpPermissionOptions, type AcpSessionNotification } from '@cherrystudio/agent-runtime-acp/v1'
+import { runtimeId } from '@cherrystudio/agent-runtime'
+import {
+  connectAcpStdio,
+  mapAcpPermissionOptions,
+  type AcpSessionNotification
+} from '@cherrystudio/agent-runtime-acp/v1'
 import {
   antigravityPreset,
   AntigravitySubagentBridge,
@@ -503,5 +509,294 @@ describe('antigravityProtocol', () => {
     )
     expect(watchMock).toHaveBeenCalledTimes(1)
     bridge.close()
+  })
+
+  it('closes synthetic post-settle continuation immediately when fresh transcript SYSTEM_MESSAGE + DONE arrives', async () => {
+    const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+    const notify = (update: object) => emit({ method: 'session/update', params: { sessionId: rootId, update } })
+    const prompts: Array<number | string> = []
+    stdin.on('data', (chunk: Buffer) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        if (!line) continue
+        const msg = JSON.parse(line) as { id?: number | string; method?: string }
+        if (msg.method === 'initialize' && msg.id != null) {
+          emit({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+        } else if (msg.method === 'session/new' && msg.id != null) {
+          emit({ id: msg.id, result: { sessionId: rootId } })
+        } else if (msg.method === 'session/prompt' && msg.id != null) {
+          prompts.push(msg.id)
+        }
+      }
+    })
+
+    let pushTranscriptLines: ((lines: readonly string[]) => void) | undefined
+    const watchMock = vi.fn((_sessionId: string, onLines: (lines: readonly string[]) => void) => {
+      pushTranscriptLines = onLines
+      // Historical replay lines before wake must not break later continuations.
+      onLines([JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', tool_calls: [] })])
+      return vi.fn()
+    })
+
+    const nativeTurns: Array<{ state: string }> = []
+    const chunks: string[] = []
+    const client = connectAcpStdio(stdin, stdout, {
+      clientInfo: { name: 'fixture', version: '0.0.0' },
+      backendId: runtimeId<'backend'>('antigravity-acp'),
+      closeAndJoin: async () => {
+        stdin.destroy()
+        stdout.destroy()
+      },
+      report: (error) => {
+        throw error
+      },
+      callbacks: {},
+      events: {
+        opened() {},
+        nativeTurn(event) {
+          nativeTurns.push({ state: event.state })
+          return true
+        },
+        content(_kind, part) {
+          if (part.type === 'text') chunks.push(part.text)
+        },
+        tool() {},
+        plan() {},
+        title() {},
+        notice() {},
+        usage() {},
+        commands() {},
+        options() {},
+        compaction() {}
+      },
+      harness: createAntigravityAdapter({ watchTranscript: watchMock })
+    })
+
+    try {
+      const session = await (await client.initialize()).create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+      const p1 = session.acp.runPrompt({
+        inputId: runtimeId<'input'>('t1'),
+        content: [{ type: 'text', text: 'run daemon' }]
+      })
+      await vi.waitFor(() => expect(prompts).toHaveLength(1))
+      notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'cmd-1',
+        kind: 'execute',
+        name: 'run_command',
+        title: 'sleep 10',
+        status: 'in_progress'
+      })
+      notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'DAEMON_STARTED' } })
+      emit({ id: prompts[0], result: { stopReason: 'end_turn' } })
+      await p1
+      expect(watchMock).toHaveBeenCalledTimes(1)
+      expect(nativeTurns).toEqual([])
+
+      notify({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'cmd-1',
+        status: 'completed',
+        rawOutput: { output: 'DONE' }
+      })
+      notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Finished!' } })
+      await vi.waitFor(() => expect(nativeTurns).toEqual([{ state: 'started' }]))
+
+      pushTranscriptLines?.([
+        JSON.stringify({ type: 'SYSTEM_MESSAGE', content: 'Task finished' }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Finished!' })
+      ])
+      expect(nativeTurns).toEqual([{ state: 'started' }, { state: 'finished' }])
+      expect(chunks).toEqual(['DAEMON_STARTED', 'Finished!'])
+    } finally {
+      await client.shutdown()
+    }
+  })
+
+  it('tracks Antigravity mid-turn background command tasks from transcript GENERIC and clears them on SYSTEM_MESSAGE', async () => {
+    const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+    const notify = (update: object) => emit({ method: 'session/update', params: { sessionId: rootId, update } })
+    const prompts: Array<number | string> = []
+    stdin.on('data', (chunk: Buffer) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        if (!line) continue
+        const msg = JSON.parse(line) as { id?: number | string; method?: string }
+        if (msg.method === 'initialize' && msg.id != null) {
+          emit({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+        } else if (msg.method === 'session/new' && msg.id != null) {
+          emit({ id: msg.id, result: { sessionId: rootId } })
+        } else if (msg.method === 'session/prompt' && msg.id != null) {
+          prompts.push(msg.id)
+        }
+      }
+    })
+
+    let pushTranscriptLines: ((lines: readonly string[]) => void) | undefined
+    const watchMock = vi.fn((_sessionId: string, onLines: (lines: readonly string[]) => void) => {
+      pushTranscriptLines = onLines
+      // Completed historical pair in initial batch must cancel out without emitting an active task.
+      onLines([
+        JSON.stringify({
+          type: 'GENERIC',
+          content: 'Tool is running as a background task with task id: old/task-1\nTask Description: old cmd'
+        }),
+        JSON.stringify({
+          type: 'SYSTEM_MESSAGE',
+          content: 'Task id "old/task-1" finished with result:\nCommand exited with code 0.'
+        })
+      ])
+      return vi.fn()
+    })
+
+    const seenTools = new Set<string>()
+    const taskSnapshots: Array<
+      ReadonlyArray<{ id: string; type: string; description: string; toolCallId?: string; outputFile?: string }>
+    > = []
+    const client = connectAcpStdio(stdin, stdout, {
+      clientInfo: { name: 'fixture', version: '0.0.0' },
+      backendId: runtimeId<'backend'>('antigravity-acp'),
+      closeAndJoin: async () => {
+        stdin.destroy()
+        stdout.destroy()
+      },
+      report: (error) => {
+        throw error
+      },
+      callbacks: {},
+      events: {
+        opened() {},
+        backgroundTasks(tasks) {
+          taskSnapshots.push(tasks)
+        },
+        content() {},
+        tool(id) {
+          seenTools.add(id)
+        },
+        plan() {},
+        title() {},
+        notice() {},
+        usage() {},
+        commands() {},
+        options() {},
+        compaction() {}
+      },
+      harness: createAntigravityAdapter({ watchTranscript: watchMock })
+    })
+
+    try {
+      const session = await (await client.initialize()).create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+      const p1 = session.acp.runPrompt({
+        inputId: runtimeId<'input'>('t1'),
+        content: [{ type: 'text', text: 'git fetch origin main' }]
+      })
+      await vi.waitFor(() => expect(prompts).toHaveLength(1))
+      notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'cmd-fetch-1',
+        kind: 'execute',
+        name: 'run_command',
+        title: 'git fetch origin main',
+        rawInput: { CommandLine: 'git fetch origin main', WaitMsBeforeAsync: 5000 },
+        status: 'in_progress'
+      })
+      await vi.waitFor(() => expect(watchMock).toHaveBeenCalledTimes(1))
+      expect(taskSnapshots).toEqual([])
+
+      pushTranscriptLines?.([
+        JSON.stringify({
+          type: 'GENERIC',
+          status: 'RUNNING',
+          content:
+            'Tool is running as a background task with task id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-2\nTask Description: git fetch origin main\nTask logs are available at: file:///tmp/agy/task-2.log'
+        })
+      ])
+      expect(taskSnapshots.at(-1)).toEqual([
+        {
+          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-2',
+          type: 'local_bash',
+          description: 'git fetch origin main',
+          toolCallId: 'cmd-fetch-1',
+          outputFile: '/tmp/agy/task-2.log'
+        }
+      ])
+
+      pushTranscriptLines?.([
+        JSON.stringify({
+          type: 'SYSTEM_MESSAGE',
+          status: 'DONE',
+          content:
+            'sender=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-2 Task id "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-2" finished with result:\nCommand exited with code 0.'
+        })
+      ])
+      expect(taskSnapshots.at(-1)).toEqual([])
+
+      // Also verify manage_task(status) keeps a running task while manage_task(kill) clears it.
+      notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'cmd-daemon-2',
+        kind: 'execute',
+        name: 'run_command',
+        title: 'pnpm dev',
+        rawInput: { CommandLine: 'pnpm dev', IsDaemon: true },
+        status: 'in_progress'
+      })
+      await vi.waitFor(() => expect(seenTools.has('cmd-daemon-2')).toBe(true))
+      pushTranscriptLines?.([
+        JSON.stringify({
+          type: 'GENERIC',
+          status: 'RUNNING',
+          content:
+            'Tool is running as a background task with task id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-3\nTask Description: pnpm dev'
+        })
+      ])
+      expect(taskSnapshots.at(-1)).toEqual([
+        {
+          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-3',
+          type: 'local_bash',
+          description: 'pnpm dev',
+          toolCallId: 'cmd-daemon-2'
+        }
+      ])
+
+      notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'mt-status',
+        name: 'manage_task',
+        title: 'Run manage_task',
+        rawInput: { Action: 'status', TaskId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-3' },
+        status: 'in_progress'
+      })
+      notify({ sessionUpdate: 'tool_call_update', toolCallId: 'mt-status', status: 'completed' })
+      await vi.waitFor(() => expect(seenTools.has('mt-status')).toBe(true))
+      expect(taskSnapshots.at(-1)).toEqual([
+        {
+          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-3',
+          type: 'local_bash',
+          description: 'pnpm dev',
+          toolCallId: 'cmd-daemon-2'
+        }
+      ])
+
+      notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'mt-kill',
+        name: 'manage_task',
+        title: 'Run manage_task',
+        rawInput: { Action: 'kill', TaskId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-3' },
+        status: 'in_progress'
+      })
+      notify({ sessionUpdate: 'tool_call_update', toolCallId: 'mt-kill', status: 'completed' })
+      await vi.waitFor(() => expect(taskSnapshots.at(-1)).toEqual([]))
+
+      emit({ id: prompts[0], result: { stopReason: 'end_turn' } })
+      await p1
+    } finally {
+      await client.shutdown()
+    }
   })
 })

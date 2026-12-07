@@ -417,4 +417,149 @@ describe('CodexSessionHost subAgentActivity runtime projection', () => {
       vi.restoreAllMocks()
     }
   })
+
+  it('keeps detached commandExecution alive across turns in background-tasks and background-work-state, updating original tool part on completion', async () => {
+    let emitSessionEvent: ((event: CodexSessionEvent) => void) | undefined
+    vi.spyOn(CodexSession, 'launch').mockImplementation(async (_launch, _options, host) => {
+      emitSessionEvent = host.emit
+      return {
+        id: 'root-thread',
+        info: {
+          mode: { id: 'codex-mode', name: 'Mode', currentValue: 'workspace', options: [] },
+          models: [],
+          commands: [],
+          supportsImages: false,
+          images: false,
+          supportsEffort: false
+        },
+        send: async () => {},
+        interrupt: async () => {},
+        close: async () => {}
+      } as unknown as CodexSession
+    })
+
+    const launch = localLaunch({
+      presetId: 'codex',
+      enabled: true,
+      executableOverride: 'codex',
+      args: ['app-server'],
+      env: {}
+    })
+    const connection = new CodexSessionHost('session-1', 'agent-1', launch.config, launch.target, false)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+
+    try {
+      await connection.start('/repo')
+      await connection.send({
+        message: { id: 'user-msg-1', data: { parts: [{ type: 'text', text: 'Run bg shell' }] } }
+      } as AgentRuntimeUserInput)
+
+      emitSessionEvent?.({
+        type: 'tool',
+        itemId: 'cmd-detach-1',
+        name: 'commandExecution',
+        input: { id: 'cmd-detach-1', type: 'commandExecution', command: ['/bin/zsh', '-lc', 'sleep 30'], cwd: '/repo' }
+      })
+      emitSessionEvent?.({ type: 'finished', reason: 'stop' })
+
+      await vi.waitFor(() => {
+        expect(events).toContainEqual({
+          type: 'background-tasks',
+          tasks: [{ id: 'cmd-detach-1', type: 'local_bash', description: 'sleep 30', toolCallId: 'cmd-detach-1' }]
+        })
+        expect(events).toContainEqual({
+          type: 'background-task-event',
+          data: {
+            event: 'started',
+            taskId: 'cmd-detach-1',
+            toolUseId: 'cmd-detach-1',
+            taskType: 'local_bash',
+            title: 'sleep 30',
+            activeText: 'sleep 30',
+            status: 'in_progress',
+            isBackgrounded: true,
+            canStop: false
+          }
+        })
+        expect(events).toContainEqual({
+          type: 'background-work-state',
+          active: true,
+          awaitingReply: false
+        })
+      })
+
+      await connection.send({
+        message: { id: 'user-msg-2', data: { parts: [{ type: 'text', text: 'Next question' }] } }
+      } as AgentRuntimeUserInput)
+      emitSessionEvent?.({ type: 'finished', reason: 'stop' })
+      expect(events.filter((e) => e.type === 'background-tasks').at(-1)).toEqual({
+        type: 'background-tasks',
+        tasks: [{ id: 'cmd-detach-1', type: 'local_bash', description: 'sleep 30', toolCallId: 'cmd-detach-1' }]
+      })
+
+      emitSessionEvent?.({ type: 'tool-output-delta', itemId: 'cmd-detach-1', delta: 'DONE_OK\n' })
+      emitSessionEvent?.({
+        type: 'tool-result',
+        itemId: 'cmd-detach-1',
+        output: {
+          id: 'cmd-detach-1',
+          type: 'commandExecution',
+          command: ['/bin/zsh', '-lc', 'sleep 30'],
+          status: 'completed',
+          exitCode: 0,
+          aggregatedOutput: 'DONE_OK\n'
+        },
+        failed: false
+      })
+
+      await vi.waitFor(() => {
+        expect(events.filter((e) => e.type === 'background-tasks').at(-1)).toEqual({
+          type: 'background-tasks',
+          tasks: []
+        })
+        expect(events).toContainEqual({
+          type: 'background-task-event',
+          data: {
+            event: 'notification',
+            taskId: 'cmd-detach-1',
+            toolUseId: 'cmd-detach-1',
+            taskType: 'local_bash',
+            title: 'sleep 30',
+            status: 'completed',
+            isBackgrounded: true,
+            canStop: false
+          }
+        })
+        expect(events.filter((e) => e.type === 'background-work-state').at(-1)).toEqual({
+          type: 'background-work-state',
+          active: false,
+          awaitingReply: false
+        })
+      })
+
+      const latePut = events.findLast(
+        (event): event is Extract<AgentRuntimeEvent, { type: 'message.parts' }> =>
+          event.type === 'message.parts' &&
+          event.changes.some(
+            (change) =>
+              change.type === 'put' && change.value.type === 'dynamic-tool' && change.value.state === 'output-available'
+          )
+      )
+      expect(latePut?.changes[0]).toMatchObject({
+        type: 'put',
+        value: {
+          type: 'dynamic-tool',
+          toolCallId: 'cmd-detach-1',
+          state: 'output-available'
+        }
+      })
+    } finally {
+      await connection.close()
+      await drained
+      vi.restoreAllMocks()
+    }
+  })
 })

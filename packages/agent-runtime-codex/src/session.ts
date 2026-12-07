@@ -107,6 +107,7 @@ type ActiveTurn = {
   unattendedDenial?: Error
   usageBaseline?: TokenCounts
   approvalItems: Map<string, Record<string, unknown>>
+  runningCommands?: Map<string, Record<string, unknown>>
 }
 
 const nativeItem = z.looseObject({ id: z.string(), type: z.string() })
@@ -159,6 +160,7 @@ function mapCollabAgentStatus(status: unknown): CodexSubagentStatus {
 export class CodexSession {
   private readonly requests = new Map<string | number, AbortController>()
   private readonly childThreads = new Map<string, ChildThreadState>()
+  private readonly detachedCommands = new Map<string, Record<string, unknown>>()
   private turn?: ActiveTurn
   private lastUsage?: TokenCounts
   private modeOverride?: CodexMode
@@ -245,6 +247,7 @@ export class CodexSession {
 
   close() {
     this.clearChildThreads()
+    this.detachedCommands.clear()
     this.finish(undefined, 'stop', false)
     return this.closeTransport()
   }
@@ -392,6 +395,25 @@ export class CodexSession {
       } else if (this.turn && !this.turn.id) this.bindTurn(this.turn, id)
       return
     }
+    if (method === 'item/commandExecution/outputDelta') {
+      if (
+        typeof params.itemId === 'string' &&
+        typeof params.delta === 'string' &&
+        params.delta &&
+        this.detachedCommands.has(params.itemId)
+      ) {
+        this.host.emit({ type: 'tool-output-delta', itemId: params.itemId, delta: params.delta })
+        return
+      }
+    }
+    if (method === 'item/completed') {
+      const parsed = nativeItem.safeParse(params.item)
+      if (parsed.success && parsed.data.type === 'commandExecution' && this.detachedCommands.delete(parsed.data.id)) {
+        const failed = parsed.data.status === 'failed' || parsed.data.status === 'declined'
+        this.host.emit({ type: 'tool-result', itemId: parsed.data.id, output: parsed.data, failed })
+        return
+      }
+    }
     const turn = this.turn
     if (!turn || (params.turnId !== undefined && params.turnId !== turn.id)) return
     if (turn.manualCompaction) {
@@ -485,6 +507,10 @@ export class CodexSession {
         }
         if (complete) turn.approvalItems.delete(item.id)
         else if (item.type === 'commandExecution' || item.type === 'fileChange') turn.approvalItems.set(item.id, item)
+        if (item.type === 'commandExecution') {
+          if (complete) turn.runningCommands?.delete(item.id)
+          else (turn.runningCommands ??= new Map()).set(item.id, item)
+        }
         if (!CODEX_TOOL_ITEM_TYPES.has(item.type)) return
         const failed =
           item.status === 'failed' ||
@@ -760,6 +786,12 @@ export class CodexSession {
     this.turn = undefined
     this.stopChildPolling()
     if (reason === 'cancelled') turn.interruptRequested = true
+    if (turn.runningCommands?.size) {
+      if (reason !== 'cancelled' && !this.options.signal.aborted) {
+        for (const [itemId, item] of turn.runningCommands) this.detachedCommands.set(itemId, item)
+      }
+      turn.runningCommands.clear()
+    }
     for (const [inputId, steer] of turn.steers ?? [])
       steer.settle(
         steer.dispatched
@@ -795,6 +827,7 @@ export class CodexSession {
   private switchThread(turn: ActiveTurn, threadId: string, text: string) {
     turn.controller.signal.throwIfAborted()
     this.clearChildThreads()
+    this.detachedCommands.clear()
     this.thread.id = threadId
     this.thread.collaboration = undefined
     const collaboration = this.controls.collaboration
