@@ -1,5 +1,9 @@
 import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
+export function qwenModelId(model: string): string {
+  return `${model}(openai)`
+}
+
 export const qwenCli = {
   modelConfig: { target: 'qwen-settings', overrides: [] },
   id: 'qwen',

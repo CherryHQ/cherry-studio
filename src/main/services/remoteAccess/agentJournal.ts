@@ -37,6 +37,7 @@ import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/mess
 
 import {
   contentOf,
+  formatRemoteExternalToolName,
   projectMessagePart,
   type ProjectedPart,
   getSession,
@@ -577,7 +578,7 @@ export class SessionJournal {
         this.replaceTool(
           messageId,
           `${messageId}:tool:${chunk.toolCallId}:in`,
-          chunk.toolName,
+          formatRemoteExternalToolName(chunk.toolName, chunk.input),
           chunk.toolCallId,
           'tool-input',
           JSON.stringify(chunk.input ?? null),
@@ -587,7 +588,7 @@ export class SessionJournal {
           this.replaceTool(
             messageId,
             `${messageId}:tool:${chunk.toolCallId}:out`,
-            chunk.toolName,
+            formatRemoteExternalToolName(chunk.toolName, chunk.input),
             chunk.toolCallId,
             'tool-output',
             JSON.stringify(chunk.errorText),
@@ -610,7 +611,7 @@ export class SessionJournal {
         this.replaceTool(
           messageId,
           `${messageId}:tool:${chunk.toolCallId}:out`,
-          input?.toolName ?? 'tool',
+          input ? formatRemoteExternalToolName(input.toolName, input.input) : 'tool',
           chunk.toolCallId,
           'tool-output',
           text,

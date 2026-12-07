@@ -4,10 +4,11 @@ import type { AcpLaunch, AcpModelSelection } from '@cherrystudio/agent-runtime-a
 import type { AgentPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
-import { getAcpLaunchBypassArgs, getLocalAgentPreset, type LocalAgentConfiguration } from '@shared/ai/localAgent'
+import { getLocalAgentPreset, type LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { resolveCliProgram } from '../cli/cliProgram'
 import { resolveGatewayModel } from '../cli/launchBinding'
+import { getAcpLaunchBypassArgs } from './acpPermissionPolicy'
 import { acpPreset, type AcpChatGateway } from './acpPresets'
 
 const logger = loggerService.withContext('acpLaunch')

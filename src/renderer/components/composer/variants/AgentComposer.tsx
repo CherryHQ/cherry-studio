@@ -96,7 +96,7 @@ import {
 } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, type ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
-import { getLocalAgentProtocol, getLocalSessionPermission } from '@shared/ai/localAgent'
+import { getLocalRuntimeCapabilities, getLocalSessionPermission } from '@shared/ai/localAgent'
 import { supportsPromptSuggestion } from '@shared/ai/promptSuggestion'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
@@ -896,8 +896,7 @@ const AgentComposerInner = ({
   })
 
   const fileCapabilities = useComposerFileCapabilities(model)
-  const localProtocol = localRuntime && getLocalAgentProtocol(localPresetId)
-  const reportsLocalAudio = localProtocol === 'acp' || localProtocol === 'cursor'
+  const reportsLocalAudio = localRuntime ? getLocalRuntimeCapabilities(localPresetId).supportsAudioInput : false
   const canAddImageFile = agent?.type === 'local' ? localInfo?.images !== false : fileCapabilities.canAddImageFile
   const canAddAudioFile = !reportsLocalAudio || localInfo?.audio === true
   const supportedExts = useMemo(

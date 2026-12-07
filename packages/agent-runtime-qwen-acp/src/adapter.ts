@@ -1,11 +1,7 @@
 import { acpConfigRecord, type AcpJsonModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
 import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
-import { qwenCli } from './cli'
-
-function qwenModelId(model: string) {
-  return model + '(openai)'
-}
+import { qwenCli, qwenModelId } from './cli'
 
 const qwenProfile = {
   format: 'json',

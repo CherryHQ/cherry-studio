@@ -26,7 +26,7 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
-import { getLocalAcpToolDisplayName } from '@shared/ai/localAgent'
+import { getExternalToolDisplayTitle } from '@shared/ai/externalTool'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -146,6 +146,12 @@ export function wireToolName(name: string): string {
   )
 }
 
+/** Mobile clients still display `ACP: <caption>` as the generic external tool card heading. */
+export function formatRemoteExternalToolName(toolName: string, input: unknown): string {
+  const title = getExternalToolDisplayTitle(toolName, input)
+  return title ? `ACP: ${title}` : toolName
+}
+
 function dataPart(partId: string, revision: string, name: string, value: unknown): ProjectedPart {
   const text = JSON.stringify(value)
   return { part: { partId, revision, kind: 'data', name, content: contentOf(partId, revision, text) }, text }
@@ -188,7 +194,7 @@ export function projectMessagePart(
     })
   } else if (isToolUIPart(part)) {
     // Older clients display toolName as the card heading.
-    const toolName = wireToolName(getLocalAcpToolDisplayName(getToolName(part), part.input))
+    const toolName = wireToolName(formatRemoteExternalToolName(getToolName(part), part.input))
     const input = JSON.stringify(part.input ?? null)
     projected.push({
       part: {

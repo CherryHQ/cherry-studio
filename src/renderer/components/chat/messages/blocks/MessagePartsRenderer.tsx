@@ -85,8 +85,6 @@ import {
 } from '../tools/toolResponse'
 import type { MessageListItem } from '../types'
 import { getMessageListPartId } from '../utils/messageListItem'
-import { AcpContentBlock } from './AcpContentBlock'
-import { AcpSessionMessageBlock } from './AcpSessionMessageBlock'
 import {
   EMPTY_LAYOUT,
   isUnsettledProcessPart,
@@ -100,11 +98,13 @@ import {
 } from './addressedPartLayout'
 import { AgentPlanBlock } from './AgentPlanBlock'
 import AgentSessionForkBlock from './AgentSessionForkBlock'
+import { AgentSessionMessageBlock } from './AgentSessionMessageBlock'
 import BlockErrorFallback from './BlockErrorFallback'
 import CompactBlock from './CompactBlock'
 import CompactionAnchorBlock from './CompactionAnchorBlock'
 import ConversationResetBlock from './ConversationResetBlock'
 import ErrorBlock from './ErrorBlock'
+import { ExternalContentBlock } from './ExternalContentBlock'
 import { ImportedStatusBlock } from './ImportedStatusBlock'
 import MainTextBlock, { buildUserMessagePreview } from './MainTextBlock'
 import MessageCompactionStatus from './MessageCompactionStatus'
@@ -872,10 +872,12 @@ function renderPart(
 
     case 'data-agent-plan':
       return <AgentPlanBlock key={partId} data={part.data} />
+    case 'data-external-content':
     case 'data-acp-content':
-      return <AcpContentBlock key={partId} content={part.data.content} />
+      return <ExternalContentBlock key={partId} content={part.data.content} />
+    case 'data-agent-session-message':
     case 'data-acp-session-message':
-      return <AcpSessionMessageBlock key={partId} data={part.data} />
+      return <AgentSessionMessageBlock key={partId} data={part.data} />
 
     case 'data-compaction-anchor':
       return <CompactionAnchorBlock key={partId} data={(part as { data?: CompactionAnchorData }).data} />

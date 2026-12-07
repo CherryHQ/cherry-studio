@@ -320,7 +320,7 @@ describe('agent right pane projections', () => {
     expect(JSON.stringify(assistantParts)).not.toContain('/tmp/task-1.output')
   })
 
-  it('collects and strips parentToolCallId from ACP child data parts while suppressing redundant raw output', () => {
+  it('projects legacy ACP child handoff as user message and strips parentToolCallId while suppressing redundant raw output', () => {
     const selected = {
       type: 'dynamic-tool',
       toolCallId: 'acp-delegate',
@@ -360,19 +360,15 @@ describe('agent right pane projections', () => {
     const parts = [selected, handoff, childRich, childReply]
 
     const projection = buildAgentToolFlowProjection([message('m1', parts)], { m1: parts }, 'acp-delegate')
+    expect(projection.messages.map((m) => ({ id: m.id, role: m.role }))).toEqual([
+      { id: 'acp-delegate:agent-flow-prompt', role: 'user' },
+      { id: 'acp-delegate:agent-flow-assistant', role: 'assistant' }
+    ])
+    expect(projection.partsByMessageId['acp-delegate:agent-flow-prompt']).toEqual([
+      { type: 'text', text: 'Inspect files' }
+    ])
     const assistantParts = projection.partsByMessageId['acp-delegate:agent-flow-assistant']
-
     expect(assistantParts).toEqual([
-      {
-        type: 'data-acp-session-message',
-        id: 'sm-1',
-        data: {
-          messageId: 'm-1',
-          senderSessionId: 'root',
-          recipientSessionId: 'child-1',
-          content: [{ type: 'text', text: 'Inspect files' }]
-        }
-      },
       {
         type: 'data-acp-content',
         id: 'rc-1',
@@ -384,6 +380,141 @@ describe('agent right pane projections', () => {
       expect.objectContaining({ type: 'text', text: 'Child findings' })
     ])
     expect(JSON.stringify(assistantParts)).not.toContain('"sessionId":"child-1"')
+  })
+
+  it('projects canonical parent-child session messages into user/assistant turns and leaves peer messages intact', () => {
+    const selected = {
+      type: 'dynamic-tool',
+      toolCallId: 'ext-delegate',
+      toolName: 'Delegate research',
+      state: 'output-available',
+      input: {
+        externalTool: {
+          title: 'Delegate research',
+          kind: 'other',
+          resultField: 'content',
+          content: [{ type: 'session', sessionId: 'child-1' }]
+        }
+      },
+      output: [{ type: 'session', sessionId: 'child-1' }]
+    } as unknown as CherryMessagePart
+    const handoff1 = {
+      type: 'data-agent-session-message',
+      id: 'sm-2',
+      data: {
+        messageId: 'm-2',
+        senderSessionId: 'root',
+        recipientSessionId: 'child-1',
+        content: [
+          { type: 'text', text: 'Canonical ' },
+          { type: 'text', text: 'inspect' }
+        ],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childRich = {
+      type: 'data-external-content',
+      id: 'rc-2',
+      data: {
+        content: { type: 'resource_link', uri: 'https://example.com/2', name: 'spec-2' },
+        reasoning: false,
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childToParent1 = {
+      type: 'data-agent-session-message',
+      id: 'sm-3',
+      data: {
+        messageId: 'm-3',
+        senderSessionId: 'child-1',
+        recipientSessionId: 'root',
+        content: [
+          { type: 'text', text: 'Reply part 1.' },
+          { type: 'resource_link', uri: 'https://example.com/out', name: 'out' }
+        ],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const handoff2 = {
+      type: 'data-agent-session-message',
+      id: 'sm-4',
+      data: {
+        messageId: 'm-4',
+        senderSessionId: 'root',
+        recipientSessionId: 'child-1',
+        content: [{ type: 'text', text: 'Follow-up check' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childToParent2 = {
+      type: 'data-acp-session-message',
+      id: 'sm-5',
+      data: {
+        messageId: 'm-5',
+        senderSessionId: 'child-1',
+        recipientSessionId: 'root',
+        content: [{ type: 'text', text: 'Legacy child reply' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const peerOnly = {
+      type: 'data-agent-session-message',
+      id: 'sm-peer',
+      data: {
+        messageId: 'm-peer',
+        senderSessionId: 'child-2',
+        recipientSessionId: 'child-3',
+        content: [{ type: 'text', text: 'Peer note' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const parts = [selected, handoff1, childRich, childToParent1, handoff2, childToParent2, peerOnly]
+
+    const projection = buildAgentToolFlowProjection([message('m1', parts)], { m1: parts }, 'ext-delegate')
+    expect(projection.messages.map((m) => ({ id: m.id, role: m.role }))).toEqual([
+      { id: 'ext-delegate:agent-flow-prompt', role: 'user' },
+      { id: 'ext-delegate:agent-flow-assistant', role: 'assistant' },
+      { id: 'ext-delegate:agent-flow-user:1', role: 'user' },
+      { id: 'ext-delegate:agent-flow-assistant:1', role: 'assistant' }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-prompt']).toEqual([
+      { type: 'text', text: 'Canonical inspect' }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-assistant']).toEqual([
+      {
+        type: 'data-external-content',
+        id: 'rc-2',
+        data: {
+          content: { type: 'resource_link', uri: 'https://example.com/2', name: 'spec-2' },
+          reasoning: false
+        }
+      },
+      { type: 'text', text: 'Reply part 1.' },
+      {
+        type: 'data-external-content',
+        id: 'sm-3:content:1',
+        data: {
+          content: { type: 'resource_link', uri: 'https://example.com/out', name: 'out' },
+          reasoning: false
+        }
+      }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-user:1']).toEqual([
+      { type: 'text', text: 'Follow-up check' }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-assistant:1']).toEqual([
+      { type: 'text', text: 'Legacy child reply' },
+      {
+        type: 'data-agent-session-message',
+        id: 'sm-peer',
+        data: {
+          messageId: 'm-peer',
+          senderSessionId: 'child-2',
+          recipientSessionId: 'child-3',
+          content: [{ type: 'text', text: 'Peer note' }]
+        }
+      }
+    ])
   })
 
   it.each([true, false])('renders Pi child content once without its background=%s control receipt', (background) => {

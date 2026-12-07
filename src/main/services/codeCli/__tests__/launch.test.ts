@@ -35,10 +35,10 @@ const inventory = vi.hoisted(() => ({
   snapshots: {} as Record<string, BinaryToolSnapshot>,
   bundledGitDir: null as string | null
 }))
-const acpAuth = vi.hoisted(() => ({ resolveAcpTerminalAuth: vi.fn() }))
+const acpAuth = vi.hoisted(() => ({ resolveTerminalAuth: vi.fn() }))
 vi.mock('@main/ai/runtime/acp/acpDriver', async (importOriginal) => ({
   ...(await importOriginal<typeof AcpDriver>()),
-  resolveAcpTerminalAuth: acpAuth.resolveAcpTerminalAuth
+  resolveTerminalAuth: acpAuth.resolveTerminalAuth
 }))
 vi.mock('@main/ai/runtime/stdioProcess', () => ({ spawnLocalAgentStdio: vi.fn() }))
 vi.mock('@main/core/platform', async (importOriginal) => ({
@@ -132,7 +132,7 @@ describe('local agent installation resolution', () => {
       .mockResolvedValue({ PATH: '/user/bin', MISE_DATA_DIR: '/user/mise', HOME: '/user/home' })
     inventory.openTerminal.mockReset()
     inventory.readConfigFiles.mockReset().mockResolvedValue([])
-    acpAuth.resolveAcpTerminalAuth.mockReset()
+    acpAuth.resolveTerminalAuth.mockReset()
     inventory.isWin = process.platform === 'win32'
     inventory.openTerminal.mockResolvedValue({ success: true })
     inventory.snapshots = {}
@@ -260,7 +260,7 @@ describe('local agent installation resolution', () => {
 
   it('signs into Antigravity through the same CLI used for ACP sessions', async () => {
     installSystemCommands('agy')
-    await openLocalAgentTerminal({ ...config, presetId: 'antigravity-acp', login: true })
+    await openLocalAgentTerminal({ ...config, presetId: 'antigravity-acp', login: { kind: 'default' } })
     expect(inventory.openTerminal).toHaveBeenCalledWith(
       expect.objectContaining({ executable: '/user/bin/agy', args: ['acp', '--login'] })
     )
@@ -462,13 +462,13 @@ agent_servers:
     await openLocalAgentTerminal({
       ...config,
       presetId,
-      login: presetId === 'pi-acp' ? { provider: 'openai-codex' } : true
+      login: presetId === 'pi-acp' ? { kind: 'provider', provider: 'openai-codex' } : { kind: 'default' }
     })
     expect(inventory.openTerminal).toHaveBeenCalledWith(expect.objectContaining({ executable: path, args }))
   })
 
   it('rejects login for a CLI without a terminal login command', async () => {
-    await expect(openLocalAgentTerminal({ ...config, presetId: 'kilo', login: true })).rejects.toThrow(
+    await expect(openLocalAgentTerminal({ ...config, presetId: 'kilo', login: { kind: 'default' } })).rejects.toThrow(
       'supported terminal login'
     )
     expect(inventory.openTerminal).not.toHaveBeenCalled()
@@ -864,7 +864,7 @@ agent_servers:
   it('opens Amp login with only the native CLI installed', async () => {
     installSystemCommands('amp')
     const selected = { ...config, presetId: 'amp-acp' } as const
-    await openLocalAgentTerminal({ ...selected, login: true })
+    await openLocalAgentTerminal({ ...selected, login: { kind: 'default' } })
     expect(inventory.openTerminal).toHaveBeenCalledWith(
       expect.objectContaining({ executable: '/user/bin/amp', args: ['login'] })
     )
@@ -921,21 +921,17 @@ agent_servers:
     expect(launched.executable).toBe('/user/bin/amp-acp')
   })
 
-  it('launches ACP AuthMethodTerminal with base args + method.args and overridden method.env for custom non-preset ACP agents', async () => {
-    acpAuth.resolveAcpTerminalAuth.mockResolvedValueOnce({
-      launch: {
-        executable: '/custom/acp-agent',
-        args: ['--acp'],
-        env: { PATH: '/usr/bin', CUSTOM_BASE: 'base', OVERRIDE_ME: 'from-base', IGNORED_AMBIENT: 'secret' },
-        source: 'system'
+  it('launches terminal-method login resolved through the runtime adapter', async () => {
+    acpAuth.resolveTerminalAuth.mockResolvedValueOnce({
+      executable: '/custom/acp-agent',
+      args: ['--acp', '--login', '--sso'],
+      env: {
+        PATH: '/usr/bin',
+        CUSTOM_BASE: 'base',
+        OVERRIDE_ME: 'from-method',
+        EXTRA_VAR: 'enabled'
       },
-      method: {
-        id: 'terminal-login',
-        name: 'Terminal Login',
-        type: 'terminal',
-        args: ['--login', '--sso'],
-        env: { OVERRIDE_ME: 'from-method', EXTRA_VAR: 'enabled' }
-      }
+      usesCherryExecutionEnv: false
     })
     inventory.openTerminal.mockResolvedValueOnce({ success: true })
 
@@ -945,9 +941,13 @@ agent_servers:
       executableOverride: '/custom/acp-agent',
       args: ['--acp'],
       env: { CUSTOM_BASE: 'base', OVERRIDE_ME: 'from-base' },
-      login: { acpMethodId: 'terminal-login' }
+      login: { kind: 'terminal-method', methodId: 'terminal-login' }
     })
 
+    expect(acpAuth.resolveTerminalAuth).toHaveBeenCalledWith(
+      expect.objectContaining({ executableOverride: '/custom/acp-agent' }),
+      'terminal-login'
+    )
     expect(inventory.openTerminal).toHaveBeenCalledWith(
       expect.objectContaining({
         executable: '/custom/acp-agent',
@@ -963,29 +963,10 @@ agent_servers:
     )
   })
 
-  it('rejects invalid method.env keys and non-ACP presets on ACP terminal login', async () => {
+  it('rejects non-terminal-auth runtimes on terminal-method login', async () => {
     await expect(
-      openLocalAgentTerminal({ ...config, presetId: 'codex', login: { acpMethodId: 'login' } })
-    ).rejects.toThrow('does not support ACP terminal login')
-
-    acpAuth.resolveAcpTerminalAuth.mockResolvedValueOnce({
-      launch: { executable: '/custom/acp-agent', args: ['--acp'], env: { PATH: '/usr/bin' }, source: 'system' },
-      method: {
-        id: 'terminal-login',
-        name: 'Terminal Login',
-        type: 'terminal',
-        env: { 'BAD;KEY': '1' }
-      }
-    })
-    await expect(
-      openLocalAgentTerminal({
-        ...config,
-        presetId: undefined,
-        executableOverride: '/custom/acp-agent',
-        args: ['--acp'],
-        login: { acpMethodId: 'terminal-login' }
-      })
-    ).rejects.toThrow('Unsupported terminal environment variable')
+      openLocalAgentTerminal({ ...config, presetId: 'codex', login: { kind: 'terminal-method', methodId: 'login' } })
+    ).rejects.toThrow('This agent does not support terminal login')
     expect(inventory.openTerminal).not.toHaveBeenCalled()
   })
 })

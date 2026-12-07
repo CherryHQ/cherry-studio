@@ -86,19 +86,12 @@ import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY, type AutonomousTurnOrigin } from '
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { getProviderModelId, type ExecutionId } from '@shared/ai/executionIdentity'
 import {
-  ACP_HOST_PERMISSION_MODE_ID,
-  ACP_LAUNCH_BYPASS_VALUE,
-  getAcpLaunchBypassArgs,
-  getAcpLaunchPermission,
-  getAcpHostPermissionModeSelection,
-  getAcpNativePlanModes,
-  getLocalAgentLaunchMode,
   getLocalAgentPreset,
   getLocalAgentProtocol,
   getLocalPermissionChoice,
+  getLocalRuntimeCapabilities,
   getLocalSessionPermission,
-  isAcpHostPermissionMode,
-  usesPresetAcpLaunch,
+  supportsPresetSubscriptionUsage,
   type LocalAgentRuntime,
   type LocalAgentNotice,
   type LocalAgentSessionInfo,
@@ -131,6 +124,7 @@ import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { prepareAgentConfigApproval } from '../agents/agentConfigTool'
 import { applyTurnInputAttributes, deriveRootSpanId, startAiChildTurnSpan } from '../observability'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
+import { buildLocalIdleSessionView } from '../runtime/LocalRuntimeDriver'
 import { recoverDurableReplies } from '../runtime/piDurable/recoverDurableReplies'
 import { normalizePromptSuggestion } from '../runtime/promptSuggestion'
 import { registerRuntimeDrivers } from '../runtime/registerDrivers'
@@ -1428,7 +1422,12 @@ export class AgentSessionRuntimeService extends BaseService {
     if (this.isShuttingDown || this.isWriteQuiesced) return
     const session = agentSessionService.getConversationById(sessionId, { excludeTaskSessions: true })
     const config = this.localConfigForSession(sessionId, session.agentId)
-    if (!session.workspace?.path || !config?.enabled || getLocalAgentProtocol(config.presetId) !== 'acp') return
+    if (
+      !session.workspace?.path ||
+      !config?.enabled ||
+      !getLocalRuntimeCapabilities(config.presetId).requiresActiveSessionLease
+    )
+      return
 
     if (this.interactiveLocalSessions.get(windowId) !== sessionId) {
       this.releaseLocalSessionInterest(windowId)
@@ -5161,22 +5160,14 @@ export class AgentSessionRuntimeService extends BaseService {
     const config = this.localConfigForSession(sessionId, agentId)
     if (!config?.enabled) return { info: null }
     const metadata = this.localViewMetadata(config)
-    const isAcp = getLocalAgentProtocol(config.presetId) === 'acp'
-    const connecting = isAcp && this.entries.get(sessionId)?.runtimeState.connection.kind === 'connecting'
-    if (isAcp && agentSessionService.isOrdinaryConversation(sessionId))
-      return { ...metadata, info: null, permissionUnavailable: true, ...(connecting && { connecting: true }) }
-    const idleMode = getLocalAgentLaunchMode(config)
-    const idleHostPermission = isAcp ? getAcpHostPermissionModeSelection(idleMode) : undefined
-    const idleLaunchPermission = getAcpLaunchBypassArgs(config)
-      ? getAcpLaunchPermission(idleHostPermission ?? idleMode, false)
-      : undefined
+    const idleView = buildLocalIdleSessionView(config, {
+      isOrdinaryConversation: agentSessionService.isOrdinaryConversation(sessionId),
+      isConnecting: this.entries.get(sessionId)?.runtimeState.connection.kind === 'connecting'
+    })
     return {
       ...metadata,
       info: null,
-      ...(connecting && { connecting: true }),
-      idleMode,
-      idleHostPermission,
-      idleLaunchPermission
+      ...idleView
     }
   }
 
@@ -5195,8 +5186,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const subscriptionUsage =
       !config.sourceModelViaGateway &&
       (info?.subscriptionUsage ||
-        (getLocalAgentPreset(config.presetId)?.subscriptionUsage &&
-          (getLocalAgentProtocol(config.presetId) !== 'acp' || usesPresetAcpLaunch(config))))
+        (getLocalAgentPreset(config.presetId)?.subscriptionUsage && supportsPresetSubscriptionUsage(config)))
     return {
       providerId: config.providerId,
       presetId: config.presetId,
@@ -5233,6 +5223,7 @@ export class AgentSessionRuntimeService extends BaseService {
     connection: AgentRuntimeConnection,
     mode: AgentPermissionMode
   ): Promise<AgentRuntimeReconcileResult> {
+    if (connection.applyPermissionMode) return connection.applyPermissionMode(mode)
     const info = connection.localSessionInfo
     const selection = getLocalSessionPermission(info)
     const choice = getLocalPermissionChoice(selection, mode)
@@ -5243,9 +5234,10 @@ export class AgentSessionRuntimeService extends BaseService {
         connection.effectivePermissionMode === mode)
     )
       return 'current'
+    const currentChoice = selection.options.find(({ value }) => value === selection.currentValue)
     if (
-      selection.currentValue === ACP_LAUNCH_BYPASS_VALUE ||
-      choice.value === ACP_LAUNCH_BYPASS_VALUE ||
+      currentChoice?.requiresReconnect ||
+      choice.requiresReconnect ||
       selection.application === 'reconnect' ||
       info?.mode?.application === 'reconnect'
     ) {
@@ -5254,15 +5246,7 @@ export class AgentSessionRuntimeService extends BaseService {
 
     const control = info?.hostPermission ?? info?.mode
     if (!control || !connection.setMode) throw new Error('The local agent permission control is unavailable')
-    if (control.id === ACP_HOST_PERMISSION_MODE_ID) {
-      const nativePlan = getAcpNativePlanModes(info?.mode)
-      if (nativePlan && (mode === 'plan' || info?.mode?.currentValue === nativePlan.plan)) {
-        await connection.setMode(nativePlan.configId, mode === 'plan' ? nativePlan.plan : nativePlan.work)
-      }
-      if (mode !== 'plan' && isAcpHostPermissionMode(choice.value)) await connection.setMode(control.id, choice.value)
-    } else {
-      await connection.setMode(control.id, choice.value)
-    }
+    await connection.setMode(control.id, choice.value)
     if (getLocalSessionPermission(connection.localSessionInfo)?.currentValue !== choice.value)
       throw new Error('The local agent did not confirm the configured permission mode')
     return 'patched'

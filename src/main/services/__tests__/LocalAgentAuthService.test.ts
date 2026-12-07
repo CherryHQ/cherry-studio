@@ -17,14 +17,14 @@ const mocks = vi.hoisted(() => ({
   authenticateCursor: vi.fn(),
   readCursorAccount: vi.fn(),
   readCursorQuota: vi.fn(),
-  logoutLocalAcp: vi.fn(),
+  logout: vi.fn(),
   openExternal: vi.fn().mockResolvedValue(undefined),
   resolveLocalAgentCli: vi.fn()
 }))
 
 vi.mock('@main/ai/runtime/acp/acpDriver', async (importOriginal) => ({
   ...(await importOriginal<typeof AcpDriver>()),
-  logoutLocalAcp: mocks.logoutLocalAcp
+  logout: mocks.logout
 }))
 
 vi.mock('@cherrystudio/agent-runtime-cursor', () => ({
@@ -64,7 +64,7 @@ describe('LocalAgentAuthService', () => {
     mocks.readCursorAccount.mockReset().mockResolvedValue({ status: 'unknown' })
     mocks.readCursorQuota.mockReset()
     mocks.openExternal.mockReset().mockResolvedValue(undefined)
-    mocks.logoutLocalAcp.mockReset().mockResolvedValue(undefined)
+    mocks.logout.mockReset().mockResolvedValue(undefined)
     mocks.resolveLocalAgentCli.mockReset()
     vi.mocked(application.getPath).mockImplementation(() => tmpDir)
   })
@@ -332,7 +332,7 @@ describe('LocalAgentAuthService', () => {
     })
 
     await service.logout(savedConfig, agent.id)
-    expect(mocks.logoutLocalAcp).toHaveBeenCalledWith(
+    expect(mocks.logout).toHaveBeenCalledWith(
       expect.objectContaining({ presetId: 'antigravity-acp', env: { PAGER: 'cat' } }),
       expect.any(AbortSignal)
     )
@@ -344,7 +344,7 @@ describe('LocalAgentAuthService', () => {
       args: [],
       env: { GEMINI_API_KEY: 'secret-acp-token' }
     }
-    mocks.logoutLocalAcp.mockRejectedValueOnce(new Error('Failed with secret-acp-token'))
+    mocks.logout.mockRejectedValueOnce(new Error('Failed with secret-acp-token'))
     await expect(service.logout(secretConfig)).rejects.toThrow('Failed with <redacted>')
 
     await expect(service.logout({ presetId: 'cursor', enabled: true, args: [], env: {} })).rejects.toThrow(
