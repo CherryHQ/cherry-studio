@@ -6608,6 +6608,7 @@
   "settings.subscription.activated": "{{plan}} đã được kích hoạt",
   "settings.subscription.card_label": "Gói đăng ký",
   "settings.subscription.daily_reset": "Đặt lại hằng ngày lúc 00:00",
+  "settings.subscription.default_model_switched": "Đã chuyển mô hình mặc định sang {{model}}",
   "settings.subscription.faq": "Câu hỏi thường gặp & trợ giúp",
   "settings.subscription.go_to_subscribe": "Đăng ký ngay",
   "settings.subscription.limit_daily": "Giới hạn hằng ngày",

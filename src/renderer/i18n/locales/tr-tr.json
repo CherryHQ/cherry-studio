@@ -6608,6 +6608,7 @@
   "settings.subscription.activated": "{{plan}} etkin",
   "settings.subscription.card_label": "Abonelik",
   "settings.subscription.daily_reset": "Her gün 00:00'da sıfırlanır",
+  "settings.subscription.default_model_switched": "Varsayılan model {{model}} olarak değiştirildi",
   "settings.subscription.faq": "SSS ve yardım",
   "settings.subscription.go_to_subscribe": "Abone ol",
   "settings.subscription.limit_daily": "Günlük limit",

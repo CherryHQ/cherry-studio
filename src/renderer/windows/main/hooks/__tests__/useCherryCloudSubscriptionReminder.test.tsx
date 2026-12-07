@@ -213,6 +213,30 @@ describe('useCherryCloudSubscriptionReminder', () => {
       })
     )
     expect(await preferenceService.get('feature.translate.model_id')).toBe('openai::gpt-4o')
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith(expect.stringContaining('默认模型已切换为')))
+  })
+  it('keeps unset quick assistant and translate models following the chat default', async () => {
+    await preferenceService.setMultiple({
+      'chat.default_model_id': 'cherryai::qwen',
+      'feature.quick_assistant.model_id': null,
+      'feature.translate.model_id': null
+    })
+    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await waitFor(() =>
+      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
+    )
+    await act(async () => Promise.resolve())
+    defaultModelId = 'cherryai-subscription::auto'
+    plans = paid('Plus')
+    await returnFromBrowser()
+
+    await waitFor(() =>
+      expect(preferenceService.setMultiple).toHaveBeenLastCalledWith({
+        'chat.default_model_id': 'cherryai-subscription::auto'
+      })
+    )
+    expect(await preferenceService.get('feature.quick_assistant.model_id')).toBeNull()
+    expect(await preferenceService.get('feature.translate.model_id')).toBeNull()
   })
   it('leaves defaults alone when the account was already paid at sign-in', async () => {
     defaultModelId = 'cherryai-subscription::auto'
@@ -224,5 +248,6 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await returnFromBrowser()
     await act(async () => Promise.resolve())
     expect(preferenceService.setMultiple).not.toHaveBeenCalled()
+    expect(toast.info).not.toHaveBeenCalled()
   })
 })

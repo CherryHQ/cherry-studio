@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-完整 Cloud 目录最多将一个模型标记为 `is_default`。模型同步在账号可用该模型时将其报告为 `defaultModelId`，否则为 null。主窗口观察到已登录账号的付费套餐生效时，将对话、快捷助手和翻译的默认模型切换为该模型。仅当默认值未设置或指向 Cherry 提供的模型（内置 CherryAI 模型或 Cherry Cloud 模型）时才切换；其他服务商的模型保持不变。切换使用宣布套餐生效的那份回执，且仅在该回执的模型信息为最新时执行。
+完整 Cloud 目录最多将一个模型标记为 `is_default`。模型同步在账号可用该模型时将其报告为 `defaultModelId`，否则为 null。主窗口观察到已登录账号的付费套餐生效时，将指向 Cherry 提供的模型（内置 CherryAI 模型或 Cherry Cloud 模型）的对话、快捷助手和翻译默认模型切换为该模型，并为未设置的对话默认模型填入该模型。未设置的快捷助手和翻译模型本来就跟随对话默认模型，因此保持未设置；其他服务商的模型保持不变。默认值发生变化时，会提示切换后的模型名称。切换使用宣布套餐生效的那份回执，且仅在该回执的模型信息为最新时执行。
 
 ## 考虑过的替代方案
 
@@ -25,4 +25,4 @@ Status: implemented
 ## 验证
 
 - Regression — `src/main/services/cherryCloud/__tests__/CherryCloudService.test.ts`：`defaultModelId` 仅对账号可用的模型跟随 `is_default`。
-- Regression — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`：套餐生效时，未设置和 Cherry 提供的默认值切换为目录默认模型，其他服务商的模型保持不变，登录时已付费的账号不受影响。
+- Regression — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`：套餐生效时，Cherry 提供的默认值和未设置的对话默认值切换为目录默认模型并显示提示，其他服务商的模型以及未设置的快捷助手和翻译模型保持不变，登录时已付费的账号不受影响。

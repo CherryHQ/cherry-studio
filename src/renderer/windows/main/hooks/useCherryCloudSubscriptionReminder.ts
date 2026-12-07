@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { dataApiService } from '@data/DataApiService'
 import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
@@ -47,9 +48,17 @@ export function useCherryCloudSubscriptionReminder(): void {
     if (previous?.scopeId !== status.scopeId || previous.paidId !== null || !activePaid) return
     const defaultModelId = receipt.models.freshness === 'fresh' ? receipt.models.value.defaultModelId : null
     if (defaultModelId) {
-      void adoptCloudDefaultModel(defaultModelId).catch((error: unknown) =>
-        logger.warn('Failed to adopt the Cherry Cloud default model', error as Error)
-      )
+      void adoptCloudDefaultModel(defaultModelId)
+        .then(async (adopted) => {
+          if (!adopted) return
+          const model = await dataApiService.get(`/models/${defaultModelId}`).catch(() => undefined)
+          toast.info(
+            t('settings.subscription.default_model_switched', {
+              model: model?.name ?? parseUniqueModelId(defaultModelId).modelId
+            })
+          )
+        })
+        .catch((error: unknown) => logger.warn('Failed to adopt the Cherry Cloud default model', error as Error))
     }
     const message = t('settings.subscription.activated', { plan: activePaid.plan.display_name })
     // While the China notification stream is live, the notification center announces the change instead.
@@ -59,21 +68,29 @@ export function useCherryCloudSubscriptionReminder(): void {
   }, [activePaid, receipt, t])
 }
 
-/** Moves defaults that are unset or still on a Cherry-provided model to the catalog default a new plan unlocks. */
-async function adoptCloudDefaultModel(defaultModelId: UniqueModelId): Promise<void> {
+/**
+ * Moves defaults still on a Cherry-provided model to the catalog default a new plan unlocks, and fills an unset
+ * chat default. Unset quick assistant and translate models already follow the chat default, so they stay unset.
+ * Resolves whether any default changed.
+ */
+async function adoptCloudDefaultModel(defaultModelId: UniqueModelId): Promise<boolean> {
   const current = await preferenceService.getMultiple(DEFAULT_MODEL_KEYS)
   const updates = Object.fromEntries(
     Object.entries(DEFAULT_MODEL_KEYS)
       .filter(([alias]) => {
         const value = current[alias as keyof typeof DEFAULT_MODEL_KEYS]
-        if (value === defaultModelId) return false
+        if (value === null) return alias === 'chat'
         return (
-          value === null || (isUniqueModelId(value) && isManagedCherryProviderId(parseUniqueModelId(value).providerId))
+          value !== defaultModelId &&
+          isUniqueModelId(value) &&
+          isManagedCherryProviderId(parseUniqueModelId(value).providerId)
         )
       })
       .map(([, key]) => [key, defaultModelId])
   )
-  if (Object.keys(updates).length > 0) await preferenceService.setMultiple(updates)
+  if (Object.keys(updates).length === 0) return false
+  await preferenceService.setMultiple(updates)
+  return true
 }
 
 async function notificationsAnnounceChanges(): Promise<boolean> {

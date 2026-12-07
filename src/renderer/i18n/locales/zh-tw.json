@@ -6608,6 +6608,7 @@
   "settings.subscription.activated": "{{plan}} 已生效",
   "settings.subscription.card_label": "訂閱",
   "settings.subscription.daily_reset": "每天 00:00 恢復",
+  "settings.subscription.default_model_switched": "預設模型已切換為 {{model}}",
   "settings.subscription.faq": "FAQ 與說明",
   "settings.subscription.go_to_subscribe": "前往訂閱",
   "settings.subscription.limit_daily": "每日額度",
