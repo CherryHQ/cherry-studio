@@ -283,7 +283,12 @@ required service tier.`
     render(<ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'error' }} />)
 
     const detail = screen.getByRole('button', { name: enUS['common.detail'] })
-    detail.focus()
+    // Walk the real Tab order; focusing the button directly would not prove
+    // that keyboard users can reach it.
+    for (let step = 0; step < 10 && document.activeElement !== detail; step++) {
+      await user.tab()
+    }
+    expect(document.activeElement).toBe(detail)
     await user.keyboard('{Enter}')
     expect(openErrorDetail).toHaveBeenCalledTimes(1)
     await user.keyboard(' ')
