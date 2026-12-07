@@ -96,6 +96,7 @@ export interface AcpHarnessAdapter {
     readonly agentCapabilities: InitializeResponse['agentCapabilities']
     readonly initializeMetadata?: InitializeResponse['_meta']
     readonly sessionId: string
+    readonly cwd?: string
     readonly newSessionMetadata?: NewSessionResponse['_meta']
     readonly legacyModelState?: unknown
     readonly emitUpdate?: (notification: SessionNotification) => void

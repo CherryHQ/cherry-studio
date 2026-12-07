@@ -162,5 +162,24 @@ describe('buildCodexExternalTool', () => {
       status: 'completed',
       content: [{ type: 'session', sessionId: 'child-thread-1' }]
     })
+
+    expect(
+      buildCodexExternalTool(
+        'commandExecution',
+        {
+          command: ['/bin/zsh', '-lc', 'ls src/main'],
+          cwd: '/repo',
+          status: 'completed',
+          aggregatedOutput: 'ai/',
+          exitCode: 0
+        },
+        { complete: true }
+      )
+    ).toMatchObject({
+      title: 'ls src/main',
+      kind: 'execute',
+      status: 'completed',
+      rawInput: { command: '/bin/zsh -lc ls src/main', cwd: '/repo' }
+    })
   })
 })

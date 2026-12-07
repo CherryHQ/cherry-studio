@@ -48,7 +48,12 @@ function formatCommandExecution(
   item: Record<string, unknown>,
   options: { output?: unknown; failed?: boolean; complete?: boolean; liveOutput?: string }
 ): ExternalToolPresentation {
-  const command = nonEmptyString(item.command) ?? ''
+  const command =
+    nonEmptyString(item.command) ??
+    (Array.isArray(item.command)
+      ? nonEmptyString(item.command.filter((part): part is string => typeof part === 'string').join(' '))
+      : undefined) ??
+    ''
   const cwd = nonEmptyString(item.cwd)
   const actions = Array.isArray(item.commandActions) ? item.commandActions.filter(isPlainRecord) : []
 

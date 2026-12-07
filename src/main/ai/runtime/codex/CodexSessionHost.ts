@@ -67,6 +67,13 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function truncateText(text: string | undefined, max = 96): string | undefined {
+  if (!text) return undefined
+  const collapsed = text.replace(/\s+/g, ' ').trim()
+  if (!collapsed) return undefined
+  return collapsed.length > max ? `${collapsed.slice(0, max - 1)}…` : collapsed
+}
+
 function mapCodexSubagentTaskStatus(status: CodexSubagentStatus): AgentTaskEventPartData['status'] {
   switch (status) {
     case 'running':
@@ -439,15 +446,16 @@ export class CodexSessionHost extends LocalConnection {
     const event =
       eventKind ?? (!entry.publishedStarted ? 'started' : status === 'in_progress' ? 'updated' : 'notification')
     entry.publishedStarted = true
+    const title = entry.title ?? truncateText(entry.prompt, 96) ?? entry.threadId
     this.events.push({
       type: 'background-task-event',
       data: {
         event,
         taskId: entry.threadId,
         taskType: 'subagent',
+        ...(entry.model && { subagentType: entry.model }),
         ...(entry.parentToolCallId && { toolUseId: entry.parentToolCallId }),
-        ...(entry.title && { title: entry.title }),
-        ...(entry.model && { description: entry.model }),
+        title,
         ...(entry.activeText && { activeText: entry.activeText }),
         ...(entry.message && { summary: entry.message }),
         ...(entry.prompt && { prompt: entry.prompt }),
@@ -527,10 +535,12 @@ export class CodexSessionHost extends LocalConnection {
     const existing = this.subagents.get(event.threadId)
     const entry: CodexSubagentEntry = existing ?? { threadId: event.threadId, status: event.status }
     if (event.parentToolCallId && !entry.parentToolCallId) entry.parentToolCallId = event.parentToolCallId
+    entry.parentToolCallId ??= `subagent:${event.threadId}`
     if (event.title) entry.title = event.title
     if (event.prompt) entry.prompt = event.prompt
     if (event.model) entry.model = event.model
     entry.status = event.status
+    if (event.status !== 'running') entry.activeText = undefined
     if (event.message) entry.message = event.message
     this.subagents.set(event.threadId, entry)
 

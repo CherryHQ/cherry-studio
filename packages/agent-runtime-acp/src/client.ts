@@ -214,6 +214,7 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       function bindSession(
         id: string,
         configuration: LoadSessionResponse,
+        cwd?: string,
         newSessionMetadata?: NewSessionResponse['_meta']
       ) {
         const legacyModelState = 'models' in configuration ? configuration.models : undefined
@@ -254,6 +255,7 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
               agentCapabilities: capabilities,
               initializeMetadata: response._meta,
               sessionId: id,
+              cwd,
               newSessionMetadata,
               legacyModelState: configuration.configOptions?.length ? undefined : legacyModelState,
               emitUpdate: (notification) => options.update(notification),
@@ -285,18 +287,21 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
           const configuration = await agent.request(methods.agent.session.new, config, requestOptions(signal))
           if (typeof configuration.sessionId !== 'string' || configuration.sessionId.length === 0)
             throw new Error('Agent returned an empty ACP session ID')
-          return { configuration, session: bindSession(configuration.sessionId, configuration, configuration._meta) }
+          return {
+            configuration,
+            session: bindSession(configuration.sessionId, configuration, config.cwd, configuration._meta)
+          }
         },
         load: capabilities?.loadSession
           ? async (config: LoadSessionRequest, signal?: AbortSignal) => {
               const configuration = await agent.request(methods.agent.session.load, config, requestOptions(signal))
-              return { configuration, session: bindSession(config.sessionId, configuration) }
+              return { configuration, session: bindSession(config.sessionId, configuration, config.cwd) }
             }
           : undefined,
         resume: capabilities?.sessionCapabilities?.resume
           ? async (config: ResumeSessionRequest, signal?: AbortSignal) => {
               const configuration = await agent.request(methods.agent.session.resume, config, requestOptions(signal))
-              return { configuration, session: bindSession(config.sessionId, configuration) }
+              return { configuration, session: bindSession(config.sessionId, configuration, config.cwd) }
             }
           : undefined
       }

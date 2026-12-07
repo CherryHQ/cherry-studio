@@ -1,4 +1,5 @@
 import { mkdtemp } from 'node:fs/promises'
+import path from 'node:path'
 
 import { parse as parseYaml } from 'yaml'
 
@@ -97,6 +98,7 @@ import type { CliConfigTarget } from '@shared/utils/cliConfig'
 import { readAntigravityCheckpoint } from './antigravityCheckpoint'
 import { createAntigravityTranscriptWatcher } from './antigravitySubagent'
 import { readKiroQuotaIdentity } from './kiroQuotaIdentity'
+import { createQwenSubagentWatcher } from './qwenSubagent'
 
 export type RequestDecision = <T>(
   target: { sessionId: string; toolCallId: string },
@@ -367,7 +369,13 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     {
       ...qwenPreset,
       account: { transport: 'cli', read: readQwenAccount },
-      protocol: () => createQwenAcpAdapter()
+      protocol: (_decide, launch) =>
+        createQwenAcpAdapter({
+          watchSubagents: createQwenSubagentWatcher(() => {
+            const qwenHome = launch.env.QWEN_HOME?.trim()
+            return qwenHome ? path.join(qwenHome, 'projects') : application.getPath('external.qwen.projects')
+          })
+        })
     }
   ],
   [hermesPreset.id, hermesPreset],

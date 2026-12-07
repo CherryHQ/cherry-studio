@@ -633,9 +633,10 @@ export class CodexSession {
         : {}
     const targets = new Set([...receiverIds, ...Object.keys(states)])
     for (const threadId of targets) {
+      if (threadId === this.id) continue
       const child = this.ensureChildThread(threadId)
-      if (!child.parentToolCallId || tool === 'spawnAgent') {
-        child.parentToolCallId ??= String(item.id)
+      if (!child.parentToolCallId || child.parentToolCallId.startsWith('subagent:') || tool === 'spawnAgent') {
+        child.parentToolCallId = String(item.id)
       }
       if (prompt && !child.prompt) child.prompt = prompt
       if (model && !child.model) child.model = model
@@ -661,8 +662,9 @@ export class CodexSession {
 
   private observeSubAgentActivity(item: Record<string, unknown>) {
     const threadId = typeof item.agentThreadId === 'string' ? item.agentThreadId : undefined
-    if (!threadId) return
+    if (!threadId || threadId === this.id) return
     const child = this.ensureChildThread(threadId)
+    const itemId = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : undefined
     const agentPath = typeof item.agentPath === 'string' ? item.agentPath.trim() : undefined
     const pathTitle = agentPath ? agentPath.split('/').filter(Boolean).pop() || agentPath : undefined
     if (pathTitle) child.title = pathTitle
@@ -675,10 +677,14 @@ export class CodexSession {
         child.status = 'interrupted'
         break
       case 'started':
+        if (itemId) child.parentToolCallId ??= itemId
+        if (child.status !== 'completed' && child.status !== 'failed') child.status = 'running'
+        break
       case 'interacted':
         if (child.status !== 'completed' && child.status !== 'failed') child.status = 'running'
         break
     }
+    child.parentToolCallId ??= itemId ?? `subagent:${threadId}`
     this.host.emit({
       type: 'subagent-update',
       threadId,

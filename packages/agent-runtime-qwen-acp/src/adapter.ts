@@ -6,6 +6,16 @@ import { acpConfigRecord, type AcpJsonModelProfile } from '@cherrystudio/agent-r
 import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { qwenCli, qwenModelId } from './cli'
+import { QwenSubagentBridge, type QwenSubagentWatcher } from './subagent'
+
+export {
+  QwenSubagentBridge,
+  isSafeQwenSessionId,
+  sanitizeQwenCwd,
+  type QwenSubagentMeta,
+  type QwenSubagentWatcher,
+  type QwenSubagentWatcherEvent
+} from './subagent'
 
 const qwenProfile = {
   format: 'json',
@@ -102,7 +112,7 @@ class QwenPromptSuggestion {
   }
 }
 
-export function createQwenAcpAdapter(): AcpHarnessAdapter {
+export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWatcher }): AcpHarnessAdapter {
   const sessions = new Map<string, QwenPromptSuggestion>()
   const getSession = (sessionId: string) => {
     let latch = sessions.get(sessionId)
@@ -130,8 +140,12 @@ export function createQwenAcpAdapter(): AcpHarnessAdapter {
         }
       }
     },
-    bind({ sessionId }) {
+    bind({ sessionId, cwd, emitUpdate }) {
       const latch = getSession(sessionId)
+      const subagents =
+        cwd && options?.watchSubagents
+          ? new QwenSubagentBridge(sessionId, cwd, emitUpdate, options.watchSubagents)
+          : undefined
       return {
         describeCommand({ _meta }) {
           const source = _meta?.source
@@ -143,8 +157,10 @@ export function createQwenAcpAdapter(): AcpHarnessAdapter {
             ...(aliases.length > 0 && { aliases })
           }
         },
+        observeUpdate: subagents ? (update) => subagents.observeUpdate(update) : undefined,
         predictPrompt: (signal) => latch.read(signal),
         close() {
+          subagents?.close()
           latch.clear()
           sessions.delete(sessionId)
         }
