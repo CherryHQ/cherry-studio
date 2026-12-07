@@ -18,10 +18,11 @@ import { appStateTable } from '@data/db/schemas/appState'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
+import { readAgentSessionPath, replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import type { RuntimeForkInput, RuntimeForkResult } from '@main/ai/runtime/fork'
-import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
+import { allocateDurableBackendTx, prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import * as fileUtils from '@main/utils/file'
@@ -34,7 +35,7 @@ describe('Agent fork publication', () => {
   const dbh = setupTestDatabase()
   const BACKEND_ID = randomUUID()
   const CHILD_BACKEND_ID = randomUUID()
-  const durableCheckpoint = (entryId: string, backendId = BACKEND_ID) => ({
+  const durableCheckpoint = (entryId: string, backendId: string = BACKEND_ID) => ({
     runtime: 'pi-durable' as const,
     backendId,
     conversationId: '1',
@@ -757,5 +758,174 @@ describe('Agent fork publication', () => {
     await new AgentSessionForkOperations().recover()
     expect(await readdir(forkRoot)).toEqual([])
     expect(dbh.db.select().from(appStateTable).all()).toEqual([])
+  })
+
+  it('forks after a cross-runtime switch by skipping foreign checkpoints and stripping foreign metadata', async () => {
+    const crossSessionId = randomUUID()
+    const durableAgentId = dbh.db.select({ id: agentTable.id }).from(agentTable).limit(1).get()!.id
+    const workspaceId = dbh.db.select({ id: agentWorkspaceTable.id }).from(agentWorkspaceTable).limit(1).get()!.id
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: crossSessionId, agentId: durableAgentId, workspaceId, name: 'Cross-runtime', orderKey: 'b0' })
+      .run()
+
+    // Segment 1: claude-code turn
+    const claudeContext = prepareClaudeBranch(crossSessionId, '/test/claude', 'claude-thread-1')
+    agentSessionContextService.activateContext(claudeContext.id, 'claude-thread-1', { supersedeSession: false })
+    const u1 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Claude prompt' }] } }
+    })
+    const a1 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Claude answer' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => {
+      agentSessionMessageService.stampMessageContextTx(tx, crossSessionId, [u1.id, a1.id], claudeContext.id)
+      agentSessionContextService.saveCheckpointTx(tx, claudeContext.id, a1.id, {
+        checkpoint: { runtime: 'claude-code', sessionId: 'claude-thread-1', messageUuid: 'cc-msg-1' }
+      })
+    })
+
+    // Segment 2: switched to pi-durable
+    const u2 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Durable prompt' }] } }
+    })
+    const durableContext = prepareDurableBranch(crossSessionId, u2.id)
+    agentSessionContextService.activateContext(durableContext.id, 'durable-thread-2', { supersedeSession: false })
+    const a2 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Durable answer' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => {
+      agentSessionMessageService.stampMessageContextTx(tx, crossSessionId, [u2.id, a2.id], durableContext.id)
+      agentSessionContextService.saveCheckpointTx(tx, durableContext.id, a2.id, {
+        checkpoint: durableCheckpoint('1', durableContext.durableStoreId!)
+      })
+    })
+
+    const forkedId = await new AgentSessionForkOperations().fork(crossSessionId, a2.id)
+    const forkedRows = readAgentSessionPath(dbh.db, forkedId).filter((row) => row.role !== 'root')
+    expect(forkedRows.map((row) => row.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
+
+    const [forkedU1, forkedA1, forkedU2, forkedA2] = forkedRows
+    expect(forkedU1.data.parts).toEqual(u1.data.parts)
+    expect(forkedA1.data.parts).toEqual(a1.data.parts)
+    expect(forkedA1.contextId).toBeNull()
+    expect(
+      dbh.db
+        .select()
+        .from(agentSessionContextCheckpointTable)
+        .where(eq(agentSessionContextCheckpointTable.messageId, forkedA1.id))
+        .all()
+    ).toEqual([])
+    expect(forkedU2.data.parts).toEqual(u2.data.parts)
+    expect(forkedA2.contextId).toBeTruthy()
+    expect(
+      dbh.db
+        .select()
+        .from(agentSessionContextCheckpointTable)
+        .where(eq(agentSessionContextCheckpointTable.messageId, forkedA2.id))
+        .get()?.checkpoint
+    ).toMatchObject({
+      checkpoint: { runtime: 'pi-durable', backendId: CHILD_BACKEND_ID, entryId: '1' }
+    })
+  })
+
+  it('edits a turn after a cross-runtime switch without failing on earlier foreign checkpoints', async () => {
+    const crossSessionId = randomUUID()
+    const durableAgentId = dbh.db.select({ id: agentTable.id }).from(agentTable).limit(1).get()!.id
+    const workspaceId = dbh.db.select({ id: agentWorkspaceTable.id }).from(agentWorkspaceTable).limit(1).get()!.id
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: crossSessionId, agentId: durableAgentId, workspaceId, name: 'Cross-runtime edit', orderKey: 'b1' })
+      .run()
+
+    const claudeContext = prepareClaudeBranch(crossSessionId, '/test/claude', 'claude-thread-edit')
+    agentSessionContextService.activateContext(claudeContext.id, 'claude-thread-edit', { supersedeSession: false })
+    const u1 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Claude prompt' }] } }
+    })
+    const a1 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Claude answer' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => {
+      agentSessionMessageService.stampMessageContextTx(tx, crossSessionId, [u1.id, a1.id], claudeContext.id)
+      agentSessionContextService.saveCheckpointTx(tx, claudeContext.id, a1.id, {
+        checkpoint: { runtime: 'claude-code', sessionId: 'claude-thread-edit', messageUuid: 'cc-edit-1' }
+      })
+    })
+
+    const u2 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Durable turn 1' }] } }
+    })
+    const durableContext = prepareDurableBranch(crossSessionId, u2.id)
+    agentSessionContextService.activateContext(durableContext.id, 'durable-thread-edit', { supersedeSession: false })
+    const a2 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Durable answer 1' }] } }
+    })
+    const u3 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Durable turn 2' }] } }
+    })
+    const a3 = agentSessionMessageService.saveMessage({
+      sessionId: crossSessionId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Durable answer 2' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => {
+      agentSessionMessageService.stampMessageContextTx(
+        tx,
+        crossSessionId,
+        [u2.id, a2.id, u3.id, a3.id],
+        durableContext.id
+      )
+      agentSessionContextService.saveCheckpointTx(tx, durableContext.id, a2.id, {
+        checkpoint: durableCheckpoint('1', durableContext.durableStoreId!)
+      })
+      agentSessionContextService.saveCheckpointTx(tx, durableContext.id, a3.id, {
+        checkpoint: durableCheckpoint('2', durableContext.durableStoreId!)
+      })
+    })
+
+    const snapshot = dbh.db.transaction((tx) =>
+      agentSessionMessageService.readEditSnapshotTx(tx, crossSessionId, u3.id)
+    )
+    const edited = await new AgentSessionForkOperations().edit(
+      crossSessionId,
+      { messageId: u3.id, version: snapshot.version },
+      async () => {},
+      (tx, nativeId) => {
+        const replacement = agentSessionMessageService.saveMessage(
+          {
+            sessionId: crossSessionId,
+            message: {
+              role: 'user',
+              status: 'success',
+              data: { parts: [{ type: 'text', text: 'Edited Durable turn 2' }] }
+            }
+          },
+          { db: tx }
+        )
+        const reserved = agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: crossSessionId,
+          runtimeKind: 'pi-durable',
+          durableStoreId: allocateDurableBackendTx(tx).id,
+          nativeThreadId: nativeId,
+          status: 'pending',
+          handoffCutoffMessageId: replacement.id,
+          handoffStatus: 'pending'
+        })
+        agentSessionMessageService.stampMessageContextTx(tx, crossSessionId, [replacement.id], reserved.id)
+        return replacement
+      }
+    )
+
+    expect(edited.data.parts).toEqual([{ type: 'text', text: 'Edited Durable turn 2' }])
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(crossSessionId)).toBe('native-child')
   })
 })
