@@ -2,12 +2,20 @@ import type * as FsModule from 'node:fs/promises'
 import { access } from 'node:fs/promises'
 import path from 'node:path'
 
-import { graphics } from 'systeminformation'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 
-import { hasWindowsCudaLibraries, readGpuName, readLlamaGpuMemory } from '../llamaAcceleration'
+const { graphics } = vi.hoisted(() => ({ graphics: vi.fn() }))
+vi.mock('systeminformation', () => ({ graphics }))
 
-vi.mock('systeminformation', () => ({ graphics: vi.fn() }))
+const { hasWindowsCudaLibraries, readLlamaGpuMemory } = await import('../llamaAcceleration')
+
+/** `readGpu` reads the adapters once per run, so each case needs its own module instance. */
+async function freshReadGpu() {
+  vi.resetModules()
+  return (await import('../llamaAcceleration')).readGpu
+}
+
+beforeEach(() => graphics.mockReset())
 
 vi.mock('node:fs/promises', async (original) => ({
   ...(await original<typeof FsModule>()),
@@ -17,17 +25,17 @@ vi.mock('node:fs/promises', async (original) => ({
 it('distinguishes free, total-only and shared GPU memory from the local graphics inventory', async () => {
   const gpu = { vendor: 'NVIDIA', model: 'GPU', bus: 'PCIe', vram: 8192, vramDynamic: false }
   const MiB = 1024 ** 2
-  vi.mocked(graphics).mockResolvedValueOnce({ controllers: [{ ...gpu, memoryUsed: 2048 }], displays: [] })
+  graphics.mockResolvedValueOnce({ controllers: [{ ...gpu, memoryUsed: 2048 }], displays: [] })
   expect(await readLlamaGpuMemory('vulkan')).toEqual({
     kind: 'dedicated',
     totalBytes: 8192 * MiB,
     freeBytes: 6144 * MiB
   })
-  vi.mocked(graphics).mockResolvedValueOnce({ controllers: [gpu], displays: [] })
+  graphics.mockResolvedValueOnce({ controllers: [gpu], displays: [] })
   expect(await readLlamaGpuMemory('cuda')).toEqual({ kind: 'dedicated', totalBytes: 8192 * MiB, freeBytes: undefined })
-  vi.mocked(graphics).mockResolvedValueOnce({ controllers: [{ ...gpu, vramDynamic: true }], displays: [] })
+  graphics.mockResolvedValueOnce({ controllers: [{ ...gpu, vramDynamic: true }], displays: [] })
   expect(await readLlamaGpuMemory('vulkan')).toEqual({ kind: 'shared' })
-  vi.mocked(graphics).mockResolvedValueOnce({ controllers: [gpu, gpu], displays: [] })
+  graphics.mockResolvedValueOnce({ controllers: [gpu, gpu], displays: [] })
   expect(await readLlamaGpuMemory('cuda')).toBeUndefined()
 })
 
@@ -43,14 +51,29 @@ it.each([
   expect(await hasWindowsCudaLibraries()).toBe(supported)
 })
 
+const ADAPTER = { bus: 'PCIe', vram: 0, vramDynamic: false }
+const INTEL_IGPU = { ...ADAPTER, vendor: 'Intel Corporation', model: 'Intel UHD Graphics' }
+
 it('names the GPU the accelerated runtime targets rather than the first display adapter', async () => {
-  const adapter = { bus: 'PCIe', vram: 0, vramDynamic: false }
-  vi.mocked(graphics).mockResolvedValueOnce({
-    controllers: [
-      { ...adapter, vendor: 'Intel Corporation', model: 'Intel UHD Graphics' },
-      { ...adapter, vendor: 'NVIDIA', model: 'NVIDIA GeForce RTX 4070' }
-    ],
+  const readGpu = await freshReadGpu()
+  graphics.mockResolvedValueOnce({
+    controllers: [INTEL_IGPU, { ...ADAPTER, vendor: 'NVIDIA', model: 'NVIDIA GeForce RTX 4070' }],
     displays: []
   })
-  expect(await readGpuName('cuda')).toBe('NVIDIA GeForce RTX 4070')
+  expect(await readGpu('cuda')).toEqual({ name: 'NVIDIA GeForce RTX 4070', vendor: 'nvidia' })
+})
+
+it('does not mistake an Intel "Corporation" adapter for AMD under Vulkan', async () => {
+  const readGpu = await freshReadGpu()
+  graphics.mockResolvedValueOnce({
+    controllers: [INTEL_IGPU, { ...ADAPTER, vendor: 'Advanced Micro Devices, Inc.', model: 'AMD Radeon 890M' }],
+    displays: []
+  })
+  expect(await readGpu('vulkan')).toEqual({ name: 'AMD Radeon 890M', vendor: 'amd' })
+})
+
+it('reports the vendor of the only adapter on a CPU-only machine', async () => {
+  const readGpu = await freshReadGpu()
+  graphics.mockResolvedValueOnce({ controllers: [INTEL_IGPU], displays: [] })
+  expect(await readGpu(undefined)).toEqual({ name: 'Intel UHD Graphics', vendor: 'intel' })
 })

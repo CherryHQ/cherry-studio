@@ -7,6 +7,7 @@ import {
   LOCAL_MODEL_CAPABILITIES,
   LOCAL_MODEL_DOWNLOAD_RESULTS,
   LOCAL_MODEL_ERROR_CODES,
+  LOCAL_MODEL_HARDWARE_VENDORS,
   LOCAL_MODEL_STATUS_HINT_CODES,
   LOCAL_MODEL_STATUSES
 } from '@shared/data/presets/localModel'
@@ -53,6 +54,10 @@ export const localModelRequestSchemas = {
       host: z.object({
         cpu: z.string(),
         gpu: z.string().optional(),
+        /** Vendor of {@link gpu}; the chat models tuned for it are this machine's. */
+        gpuVendor: z.enum(LOCAL_MODEL_HARDWARE_VENDORS).optional(),
+        /** Detected NPU. Reported only; no inference path uses it. */
+        npu: z.string().optional(),
         totalBytes: z.number(),
         availableBytes: z.number(),
         diskFreeBytes: z.number().optional(),
@@ -72,6 +77,7 @@ export const localModelRequestSchemas = {
           id: z.enum(LOCAL_MODEL_BUNDLE_IDS),
           capability: z.enum(LOCAL_MODEL_CAPABILITIES),
           weightBytes: z.number().optional(),
+          tunedFor: z.enum(LOCAL_MODEL_HARDWARE_VENDORS).optional(),
           memory: z
             .object({
               bytes: z.number().optional(),

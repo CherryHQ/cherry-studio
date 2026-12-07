@@ -8,6 +8,7 @@ import type * as LlamaApi from 'node-llama-cpp'
 import { graphics } from 'systeminformation'
 
 import { application } from '@application'
+import type { LocalModelHardwareVendor } from '@shared/data/presets/localModel'
 
 import type { ChatModelHost } from '../capabilities/llm/memoryFit'
 
@@ -22,18 +23,33 @@ export function llamaBackendState(): { usable: readonly LlamaAcceleration[]; fel
   return { usable, fellBackToCpu }
 }
 
-let gpuName: Promise<string | undefined> | undefined
+export interface GpuInfo {
+  name: string
+  vendor?: LocalModelHardwareVendor
+}
 
-/** The display GPU's model name, preferring the vendor the accelerated runtime targets. */
-export function readGpuName(backend: LlamaAcceleration | undefined): Promise<string | undefined> {
-  return (gpuName ??= graphics()
+let gpu: Promise<GpuInfo | undefined> | undefined
+
+/** The display GPU, preferring the vendor the accelerated runtime targets. */
+export function readGpu(backend: LlamaAcceleration | undefined): Promise<GpuInfo | undefined> {
+  const preferred: readonly LocalModelHardwareVendor[] =
+    backend === 'cuda' ? ['nvidia'] : backend === 'vulkan' ? ['nvidia', 'amd'] : []
+  return (gpu ??= graphics()
     .then(({ controllers }) => {
-      const vendor =
-        backend === 'cuda' ? /nvidia/i : backend === 'vulkan' ? /nvidia|amd|advanced micro devices|ati/i : /./
-      const named = controllers.filter((gpu) => gpu.model?.trim())
-      return (named.find((gpu) => vendor.test(gpu.vendor ?? '')) ?? named[0])?.model.trim()
+      const named = controllers
+        .filter((controller) => controller.model?.trim())
+        .map((controller) => ({ name: controller.model.trim(), vendor: gpuVendor(controller.vendor) }))
+      return named.find((info) => info.vendor && preferred.includes(info.vendor)) ?? named[0]
     })
     .catch(() => undefined))
+}
+
+function gpuVendor(vendor = ''): LocalModelHardwareVendor | undefined {
+  if (/nvidia/i.test(vendor)) return 'nvidia'
+  if (/\bamd\b|advanced micro devices|\bati\b/i.test(vendor)) return 'amd'
+  if (/intel/i.test(vendor)) return 'intel'
+  if (/apple/i.test(vendor)) return 'apple'
+  return undefined
 }
 
 export function selectedLlamaAcceleration(): LlamaAcceleration | undefined {

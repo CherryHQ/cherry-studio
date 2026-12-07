@@ -22,9 +22,11 @@ const ASR = 'funasr-nano-int8'
 vi.mock('../acquisition/llamaAcceleration', () => ({
   detectLlamaAcceleration: async () => undefined,
   readLlamaGpuMemory: async () => undefined,
-  readGpuName: async () => 'Test GPU',
+  readGpu: async () => ({ name: 'Test GPU', vendor: 'amd' }),
   llamaBackendState: () => ({ usable: [], fellBackToCpu: false })
 }))
+
+vi.mock('../acquisition/npuDetection', () => ({ readNpuName: async () => 'Test NPU' }))
 
 const { scanBundleFiles, chatDownloadSize, isArtifactReady, removeArtifactIfUnused, sweepStaleDownloads } = vi.hoisted(
   () => ({
@@ -177,11 +179,20 @@ it('counts all GGUF shards and the projector when reporting weight size for the 
   expect(models.find(({ id }) => id === 'qwen3.8-flash-next-iq4_nl')?.weightBytes).toBe(102_048_909_152 + 616_703_104)
 })
 
+it('groups exactly the AMD-measured builds under AMD and leaves every other model ungrouped', async () => {
+  const { models } = await localModelService.listModels()
+  expect(models.filter(({ tunedFor }) => tunedFor).map(({ id, tunedFor }) => [id, tunedFor])).toEqual([
+    ['qwen3.5-4b-q4_0', 'amd'],
+    ['qwen3.5-9b-q4_0', 'amd'],
+    ['qwen3.6-35b-a3b-iq4_xs', 'amd']
+  ])
+})
+
 it('reports the machine the fit ratings were computed for, falling back to CPU without an accelerator', async () => {
   const { host } = await localModelService.listModels()
   expect(host.totalBytes).toBe(os.totalmem())
   expect(host.backend).toBe(process.platform === 'darwin' ? 'metal' : 'cpu')
-  expect(host.gpu).toBe('Test GPU')
+  expect(host).toMatchObject({ gpu: 'Test GPU', gpuVendor: 'amd', npu: 'Test NPU' })
   // Exactly one engine is in use, and it is the backend the ratings were computed for.
   expect(host.engines.filter(({ status }) => status === 'active')).toEqual([
     { backend: host.backend, status: 'active' }

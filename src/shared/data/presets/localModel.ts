@@ -22,6 +22,10 @@ export type LocalModelErrorCode = (typeof LOCAL_MODEL_ERROR_CODES)[number]
 export const LOCAL_MODEL_STATUS_HINT_CODES = ['missing_shared_runtime'] as const
 export type LocalModelStatusHintCode = (typeof LOCAL_MODEL_STATUS_HINT_CODES)[number]
 
+/** GPU vendors a chat model can be tuned for, and that this machine's chat runtime can run on. */
+export const LOCAL_MODEL_HARDWARE_VENDORS = ['amd', 'nvidia', 'intel', 'apple'] as const
+export type LocalModelHardwareVendor = (typeof LOCAL_MODEL_HARDWARE_VENDORS)[number]
+
 /** What a `downloading` attempt is busy with: checking space and sources, fetching the
  * shared runtime, or fetching the model's own files. */
 export const LOCAL_MODEL_DOWNLOAD_STAGES = ['preparing', 'runtime', 'weights'] as const
@@ -74,6 +78,9 @@ export const LOCAL_MODEL_BUNDLE_IDS = [
   'kokoro-multi-lang-v1.1',
   'qwen3.5-4b-q4_k_m',
   'qwen3.5-9b-q4_k_m',
+  'qwen3.5-4b-q4_0',
+  'qwen3.5-9b-q4_0',
+  'qwen3.6-35b-a3b-iq4_xs',
   'lfm2.5-1.2b-q4_k_m',
   'gemma-4-e4b-it-q4_0',
   'gpt-oss-20b-mxfp4',

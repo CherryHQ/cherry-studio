@@ -325,7 +325,7 @@ Commands use one generic IPC surface (`local_model.*`), addressed by bundle id:
 
 | Route | Purpose |
 |---|---|
-| `list` | Everything installable, with each bundle's capability (and a chat model's memory fit), plus the `host` snapshot those fits were computed from (CPU, GPU name, total and available memory, free disk, the active backend, every chat backend's status, and whether a GPU runtime fell back to CPU) |
+| `list` | Everything installable, with each bundle's capability (and a chat model's memory fit and the GPU vendor it is tuned for), plus the `host` snapshot those fits were computed from (CPU, GPU name and vendor, a detected NPU, total and available memory, free disk, the active backend, every chat backend's status, and whether a GPU runtime fell back to CPU) |
 | `get_status` / `download` / `cancel` / `remove` | That bundle's lifecycle |
 | `get_acceleration_capability` | Whether this platform has a hardware provider |
 
@@ -344,10 +344,14 @@ cross-window projection, and an old RPC completion has no renderer state to over
 
 The settings cards render from `list`, one card per bundle. Chat models come first; the other
 capabilities follow as supporting models, each card labelled with its capability's i18n key. A
-capability filter, a download-state filter and a search box narrow the grid; chat models rated
+capability filter, a hardware-vendor filter, a download-state filter and a search box narrow the
+grid. The vendor filter applies to chat models only: Recommended lists those without `tunedFor`,
+and each vendor lists the bundles a team measurement tuned for it. The host's GPU vendor is marked
+as this machine. Chat models rated
 Incompatible (or unsupported on this platform) stay hidden behind a count until the user reveals
 them, searches for them, or filters by download state. The header button shows the `host`
-snapshot, lists the chat backends on demand, and holds the embedding/OCR acceleration switch. Shipping a new capability therefore
+snapshot (a detected NPU is listed as not enabled; nothing runs on it), lists the chat backends on
+demand, and holds the embedding/OCR acceleration switch. Shipping a new capability therefore
 needs no new route or handler, but does require the catalog, shared vocabulary and presentation
 described below.
 
@@ -373,7 +377,7 @@ rather than on a user's machine.
 
 ## Local chat
 
-The `inference.llm` utility process owns the local chat runtime. Qwen3.5, Qwen3.8 and Gemma 4
+The `inference.llm` utility process owns the local chat runtime. Qwen3.5, Qwen3.6, Qwen3.8 and Gemma 4
 use the pinned llama.cpp server with a matching multimodal projector. The worker starts one
 authenticated server on loopback. Its stdin is tied to the worker lifetime. Windows and Linux
 x64 use the Vulkan build with CPU backends. Apple Silicon uses Metal. The installer verifies
@@ -454,7 +458,7 @@ Removing the last installed chat model hides the provider.
 - No streaming download resume. A failed download restarts that file from zero.
 - ASR, embedding and OCR still return complete results. Qwen3-TTS also supports bounded PCM
   output; continuous ASR input and transcription revisions are separate capabilities.
-- Qwen3.5 and Qwen3.8 accept images and video. Gemma 4 E4B also accepts audio. LFM2.5 Instruct and gpt-oss accept text.
+- Qwen3.5, Qwen3.6 and Qwen3.8 accept images and video. Gemma 4 E4B also accepts audio. LFM2.5 Instruct and gpt-oss accept text.
 - Switching to another conversation re-reads its whole prompt. An agent's prompt is about 35k
   tokens, roughly a minute or two on Apple Silicon; later turns in the same conversation resume
   in seconds.

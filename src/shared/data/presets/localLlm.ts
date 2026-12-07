@@ -64,6 +64,30 @@ export const LOCAL_LLM_MODELS = [
     contextWindow: 262_144,
     thinkingToggle: true
   },
+  {
+    bundleId: 'qwen3.5-4b-q4_0',
+    inputModalities: ['text', 'image', 'video'],
+    name: 'Qwen3.5 4B Q4_0',
+    group: 'Qwen',
+    contextWindow: 262_144,
+    thinkingToggle: true
+  },
+  {
+    bundleId: 'qwen3.5-9b-q4_0',
+    inputModalities: ['text', 'image', 'video'],
+    name: 'Qwen3.5 9B Q4_0',
+    group: 'Qwen',
+    contextWindow: 262_144,
+    thinkingToggle: true
+  },
+  {
+    bundleId: 'qwen3.6-35b-a3b-iq4_xs',
+    inputModalities: ['text', 'image', 'video'],
+    name: 'Qwen3.6 35B A3B',
+    group: 'Qwen',
+    contextWindow: 262_144,
+    thinkingToggle: true
+  },
   // LiquidAI supports 32,768 tokens even though the GGUF header allows 128,000 positions.
   {
     bundleId: 'lfm2.5-1.2b-q4_k_m',
