@@ -1169,15 +1169,15 @@ export async function createPiDurableRuntime(
             followUp: { persistence: 'durable', submit: (draft) => submit(draft, 'follow-up') }
           },
       observe: (sink) => observeCaptured(() => entry.projection.feed.observe(sink)),
-      interrupt() {
+      interrupt(options) {
         if (unavailable()) return Promise.resolve(rejected('interrupt', 'closed'))
         return track(
           (behavior
             ? behavior.withCall(entry.ref.id, async (ports) => {
                 const facts = await ports.ledger.read(entry.ref.id)
                 if (facts.lineage.kind === 'subagent')
-                  await behaviorEntries!.stopSubagent(ports, entry.ref.id, randomUUID())
-                else await behaviorEntries!.userStop(ports, entry.ref.id, randomUUID())
+                  await behaviorEntries!.stopSubagent(ports, entry.ref.id, randomUUID(), options)
+                else await behaviorEntries!.userStop(ports, entry.ref.id, randomUUID(), options)
               })
             : entry.conversation.abort(context)
           ).then(

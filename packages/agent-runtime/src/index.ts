@@ -52,6 +52,7 @@ export type {
   ProjectionEvents,
   Observation,
   CompactThread,
+  InterruptOptions,
   ThreadHandle,
   ThreadInput,
   AgentRuntime

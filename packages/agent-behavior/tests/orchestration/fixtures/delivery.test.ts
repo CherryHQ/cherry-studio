@@ -212,6 +212,70 @@ describeScenario({
   roots: ({ parent }) => [parent]
 })
 
+/** The person's interactive Stop: background work keeps running, so its result wakes the agent afterwards. */
+function wokeAfterForegroundStop(facts: ConversationFacts) {
+  const stop = facts.history.findIndex((entry) => entry.kind === 'record' && entry.record.type === 'turn-stop')
+  expect(facts.history.slice(stop).filter(startsTurn)).toHaveLength(1)
+  const [delivered] = deliveredOnce(facts, false)
+  expect(delivered.quiet).toBe(false)
+}
+
+describeScenario({
+  name: 'a result arrives after the person stopped only the foreground',
+  catches: 'a background result kept from waking the agent after an interactive Stop',
+  options: {
+    scripts: (thread, lineage) =>
+      lineage.kind === 'subagent' ? [callTool('hold', { id: 'child' }), reply(`report of ${thread}`)] : []
+  },
+  async setup(w, hold) {
+    const parent = await w.fake.createThread()
+    w.fake.script(parent, [callTool('subagent', BACKGROUND('scan')), callTool('hold', { id: 'parent' }), ...ACKS])
+    await w.fake.sendUser(parent, 'go')
+    await hold.started('parent')
+    await hold.started('child')
+    await w.enter(parent, (entries, ports) => entries.userStop(ports, parent, 'stop-1', { foregroundOnly: true }))
+    return { parent }
+  },
+  async drive(w, _prepared, hold) {
+    hold.release('child')
+    await w.fake.settle()
+  },
+  afterRestart: (_prepared, hold) => hold.release('child'),
+  async expect(w, { parent }, crashed) {
+    const facts = await w.read(parent)
+    if (crashed) deliveredOnce(facts, crashed)
+    else wokeAfterForegroundStop(facts)
+  },
+  roots: ({ parent }) => [parent]
+})
+
+describeScenario({
+  name: 'a result waits while the person stops only the foreground',
+  catches: 'a result that arrived during the stopped turn kept from waking the agent',
+  options: {
+    scripts: (thread, lineage) => (lineage.kind === 'subagent' ? [reply(`report of ${thread}`)] : [])
+  },
+  async setup(w, hold) {
+    const parent = await w.fake.createThread()
+    w.fake.script(parent, [callTool('subagent', BACKGROUND('scan')), callTool('hold', { id: 'parent' }), ...ACKS])
+    await w.fake.sendUser(parent, 'go')
+    await hold.started('parent')
+    while (finished(await w.read(parent)).length === 0) await new Promise((resolve) => setTimeout(resolve, 0))
+    return { parent }
+  },
+  async drive(w, { parent }) {
+    await w.enter(parent, (entries, ports) => entries.userStop(ports, parent, 'stop-1', { foregroundOnly: true }))
+    await w.fake.settle()
+  },
+  afterRestart: (_prepared, hold) => hold.release('parent'),
+  async expect(w, { parent }, crashed) {
+    const facts = await w.read(parent)
+    if (crashed) deliveredOnce(facts, crashed)
+    else wokeAfterForegroundStop(facts)
+  },
+  roots: ({ parent }) => [parent]
+})
+
 // Fixture 9.
 describeScenario({
   name: 'three background spawns in one reply with two slots',
