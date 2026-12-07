@@ -7,6 +7,7 @@ import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockMainPreferenceServiceExport, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { AgentSessionInteractionState } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import {
   listBuiltinToolPolicies,
   toCherryBuiltinRuntimeName,
@@ -16,8 +17,14 @@ import type * as UserDataSqliteGuard from '@main/ai/toolApproval/userDataSqliteG
 import type * as AgentTools from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BrowserSessionService } from '@main/features/browser'
 import type * as FileUtils from '@main/utils/file'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
-import { GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL, SHELL_PLAN_DENIAL } from '../guardRules'
+import {
+  FILE_WRITE_PLAN_DENIAL,
+  GLOBAL_INSTALL_PLAN_DENIAL,
+  GLOBAL_INSTALL_UNATTENDED_DENIAL,
+  SHELL_PLAN_DENIAL
+} from '../guardRules'
 
 const APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies()
   .filter(({ approval }) => approval !== 'auto')
@@ -2780,6 +2787,235 @@ describe('buildClaudeCodeSessionSettings', () => {
   // Warm-pool correctness: hooks baked at prewarm must resolve session state by id at fire-time, so
   // a warm-hit connection's live updates (snapshot refresh / re-bound emitter / new steer holder)
   // reach the running subprocess instead of a stale per-build instance.
+  describe('subagent tool permissions', () => {
+    const filePath = '/workspace/project/example.txt'
+    const edits = [
+      ['Edit', { file_path: filePath, old_string: 'before', new_string: 'after' }],
+      ['Write', { file_path: filePath, content: 'after' }]
+    ] as const
+    const subagent = 'subagent-1'
+    const denied = { behavior: 'deny', message: 'User denied permission for this tool' }
+    const externalTool = 'mcp__external__save'
+
+    async function setup(
+      mode: AgentPermissionMode = 'default',
+      interaction: AgentSessionInteractionState = { currentTurn: 'interactive', userResponse: 'stream' }
+    ) {
+      const actual = await vi.importActual<typeof AgentTools>('@main/ai/tools/adapters/claudeCode/agentTools')
+      mocks.createToolPolicySnapshot.mockImplementation(actual.createClaudeAgentToolPolicySnapshot)
+      mocks.getAgent.mockReturnValue({
+        ...mocks.getAgent(),
+        configuration: { permission_mode: mode },
+        mcps: ['external']
+      })
+      mocks.findByIdOrName.mockReturnValue({
+        id: 'external',
+        name: 'external',
+        disabledAutoApproveTools: ['save']
+      })
+      mocks.listMcpTools.mockReturnValue([{ name: 'save' }])
+      const getService = mocks.applicationGet.getMockImplementation()!
+      mocks.applicationGet.mockImplementation((name: string) =>
+        name === 'AgentSessionRuntimeService' ? { getInteractionState: () => interaction } : getService(name)
+      )
+      const settings = await buildClaudeCodeSessionSettings(
+        { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+        {} as never
+      )
+      const holder = settings.approvalEmitter!
+      const emit = vi.fn()
+      holder.emit = emit
+      function call(toolName: string, input: Record<string, unknown>, agentID?: string, toolUseID = 'tool-use') {
+        return settings.canUseTool!(toolName, input, {
+          signal: new AbortController().signal,
+          toolUseID,
+          requestId: toolUseID,
+          agentID
+        })
+      }
+      async function approve(
+        request: () => ReturnType<typeof call>,
+        approved: boolean,
+        presentation: 'message' | 'stream' = 'message',
+        toolCallId = 'tool-use'
+      ) {
+        const previousCalls = emit.mock.calls.length
+        const pending = request()
+        const [registration] = await vi.waitFor(() => {
+          expect(emit).toHaveBeenCalledTimes(previousCalls + 1)
+          return mocks.approvalRegister.mock.lastCall!
+        })
+        expect(registration).toMatchObject({ toolCallId, presentation })
+        expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({ toolCallId, presentation }))
+        registration.resolve({ approved })
+        return pending
+      }
+      return { call, approve, emit, holder, settings }
+    }
+
+    it.each(['interactive', 'none'] as const)('prompts for edits after the parent stream ends (%s)', async (turn) => {
+      const { call, approve } = await setup('default', { currentTurn: turn, userResponse: 'message' })
+      for (const [tool, input] of edits) {
+        await expect(approve(() => call(tool, input, subagent), true)).resolves.toEqual({
+          behavior: 'allow',
+          updatedInput: input
+        })
+      }
+    })
+
+    it('prompts for live edits and external MCP calls while allowing safe reads', async () => {
+      const { call, approve } = await setup()
+      for (const [tool, input] of [
+        ['Read', { file_path: filePath }],
+        ['Glob', { pattern: '*.txt' }],
+        ['Grep', { pattern: 'before' }]
+      ] as const) {
+        await expect(call(tool, input, subagent)).resolves.toEqual({ behavior: 'allow', updatedInput: input })
+      }
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+
+      for (const [tool, input] of edits) {
+        await expect(approve(() => call(tool, input, subagent), true)).resolves.toEqual({
+          behavior: 'allow',
+          updatedInput: input
+        })
+        await expect(approve(() => call(tool, input, subagent), false)).resolves.toEqual(denied)
+      }
+      await expect(approve(() => call(externalTool, {}, subagent), false)).resolves.toEqual(denied)
+    })
+
+    it('denies edits without a responder', async () => {
+      const { call, emit } = await setup('default', { currentTurn: 'none', userResponse: 'unavailable' })
+      for (const [tool, input] of edits) {
+        await expect(call(tool, input, subagent)).resolves.toEqual({
+          behavior: 'deny',
+          message:
+            'This tool call arrived after its turn had already ended, so no one can approve it. Request it again in your next turn if you still need it.'
+        })
+      }
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+      expect(emit).not.toHaveBeenCalled()
+    })
+
+    it('applies a live switch to acceptEdits while still prompting on escalated Bash', async () => {
+      const { call, approve, settings } = await setup()
+      for (const [tool, input] of edits) {
+        await expect(approve(() => call(tool, input, subagent), false)).resolves.toEqual(denied)
+      }
+
+      settings.toolPolicySnapshot!.setPermissionMode('acceptEdits')
+      expect(mocks.approvalRegister).toHaveBeenCalledTimes(2)
+      for (const [tool, input] of edits) {
+        await expect(call(tool, input, subagent)).resolves.toEqual({ behavior: 'allow', updatedInput: input })
+      }
+      expect(mocks.approvalRegister).toHaveBeenCalledTimes(2)
+      await expect(approve(() => call('Bash', { command: 'mkdir example' }, subagent), false)).resolves.toEqual(denied)
+    })
+
+    it('keeps auto Bash hook allows and prompts for SDK-escalated edits for either caller', async () => {
+      const { call, approve, settings } = await setup('auto')
+      const hooks = settings.hooks!.PreToolUse![0].hooks
+      for (const agentID of [undefined, subagent]) {
+        const results = await Promise.all(
+          hooks.map((hook) =>
+            hook(
+              {
+                hook_event_name: 'PreToolUse',
+                tool_name: 'Bash',
+                tool_input: { command: 'pwd' },
+                agent_id: agentID
+              } as never,
+              'bash',
+              { signal: new AbortController().signal }
+            )
+          )
+        )
+        expect(results).toContainEqual(
+          expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'allow' }) })
+        )
+        await expect(
+          approve(() => call('Edit', edits[0][1], agentID), false, agentID ? 'message' : 'stream')
+        ).resolves.toEqual(denied)
+      }
+    })
+
+    it('allows ordinary Full Access tools and prompts for source-forced MCP calls for either caller', async () => {
+      const { call, approve } = await setup('bypassPermissions')
+      for (const agentID of [undefined, subagent]) {
+        for (const [tool, input] of [...edits, ['Bash', { command: 'pwd' }]] as const) {
+          await expect(call(tool, input, agentID)).resolves.toEqual({ behavior: 'allow', updatedInput: input })
+        }
+      }
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+      for (const agentID of [undefined, subagent]) {
+        await expect(
+          approve(() => call(externalTool, {}, agentID), false, agentID ? 'message' : 'stream')
+        ).resolves.toEqual(denied)
+      }
+    })
+
+    it('denies edits in plan mode', async () => {
+      const { call } = await setup('plan')
+      for (const [tool, input] of edits) {
+        await expect(call(tool, input, subagent)).resolves.toEqual({
+          behavior: 'deny',
+          message: FILE_WRITE_PLAN_DENIAL
+        })
+      }
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+    })
+
+    it('allows ordinary headless edits and denies headless Bash without a responder', async () => {
+      const { call } = await setup('default', { currentTurn: 'headless', userResponse: 'unavailable' })
+      await expect(call('Edit', edits[0][1])).resolves.toEqual({ behavior: 'allow', updatedInput: edits[0][1] })
+      await expect(call('Bash', { command: 'pwd' })).resolves.toMatchObject({ behavior: 'deny' })
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+    })
+
+    it('presents a responder-required headless call as a message even with a stream', async () => {
+      const { call, approve } = await setup('default', { currentTurn: 'headless', userResponse: 'stream' })
+      await expect(approve(() => call('AskUserQuestion', { questions: [] }), false)).resolves.toEqual(denied)
+    })
+    it('attributes sibling requests to their own spawning calls while keeping their write IDs', async () => {
+      const { call, approve, emit, holder } = await setup()
+      const parents = new Map([
+        ['subagent-a', 'call-agent-a'],
+        ['subagent-b', 'call-agent-b']
+      ])
+      holder.resolveParentToolCallId = (agentId) => parents.get(agentId)
+      for (const [agentId, parentToolCallId] of parents) {
+        const toolCallId = `write-${agentId}`
+        await expect(
+          approve(() => call('Write', edits[1][1], agentId, toolCallId), false, 'message', toolCallId)
+        ).resolves.toEqual(denied)
+        expect(emit.mock.lastCall?.[0].providerMetadata.cherry.parentToolCallId).toBe(parentToolCallId)
+      }
+    })
+
+    it('resolves approvals and denials when attribution is missing', async () => {
+      const { call, approve, emit, holder } = await setup()
+      await expect(approve(() => call('Write', edits[1][1], subagent), true)).resolves.toEqual({
+        behavior: 'allow',
+        updatedInput: edits[1][1]
+      })
+      expect(emit.mock.lastCall?.[0].providerMetadata.cherry).not.toHaveProperty('parentToolCallId')
+
+      holder.resolveParentToolCallId = () => undefined
+      await expect(approve(() => call('Write', edits[1][1], subagent), false)).resolves.toEqual(denied)
+      expect(emit.mock.lastCall?.[0].providerMetadata.cherry).not.toHaveProperty('parentToolCallId')
+    })
+
+    it('clears the attribution resolver and emitters on disposal', async () => {
+      const { holder } = await setup()
+      holder.emitInput = vi.fn()
+      holder.resolveParentToolCallId = () => 'call-agent'
+      holder.dispose!()
+      expect(holder.emit).toBeUndefined()
+      expect(holder.emitInput).toBeUndefined()
+      expect(holder.resolveParentToolCallId).toBeUndefined()
+    })
+  })
+
   describe('warm-pool session-state resolution', () => {
     const sessionWith = (id: string) =>
       ({ id, agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } }) as never

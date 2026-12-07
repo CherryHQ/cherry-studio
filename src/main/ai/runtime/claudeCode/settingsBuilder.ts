@@ -618,45 +618,41 @@ async function buildToolPermissions(
     }
 
     const hasLiveTurnStream = interactionState.userResponse === 'stream'
-    // A headless turn (channel / scheduled) is unattended work with no approval UI, like a sub-agent.
-    // Resolved per turn, so an interactive turn on a channel-linked session still prompts.
-    const isBackgroundAgent =
-      (typeof opts.agentID === 'string' && opts.agentID.length > 0) || interactionState.currentTurn === 'headless'
+    const agentId = typeof opts.agentID === 'string' && opts.agentID.length > 0 ? opts.agentID : undefined
+    const isSubagent = agentId !== undefined
+    const isHeadlessTurn = interactionState.currentTurn === 'headless'
     const requiresUserResponse =
       requiresInteractiveResponder ||
       opts.matchedAskRule !== undefined ||
       (commandPolicy !== undefined && permissionMode !== 'auto' && permissionMode !== 'bypassPermissions')
 
-    // Shell consent follows the root's current mode, including background children.
-    if (isBackgroundAgent && !requiresUserResponse) {
+    if (isHeadlessTurn && !requiresUserResponse) {
       return { behavior: 'allow', updatedInput: input }
     }
 
-    // Interactive background requests are rendered as independent assistant messages. This is
-    // intentionally separate from "has a live turn": the parent turn may be complete while its
-    // background agent is still waiting for the user. Tools needing a user-authored answer stay
-    // fail-closed on channel/scheduled runs — they have no responder.
+    // Subagents can request approval through independent messages after the parent turn ends.
     if (
-      (!hasLiveTurnStream && !requiresUserResponse) ||
-      (requiresUserResponse &&
-        (!hasLiveTurnStream || isBackgroundAgent) &&
-        interactionState.userResponse === 'unavailable')
+      interactionState.userResponse === 'unavailable' ||
+      (interactionState.userResponse === 'message' && !isSubagent && !requiresUserResponse)
     ) {
       logger.warn('Approval requested outside a live interactive turn — denying', {
         toolName,
-        isBackgroundAgent
+        isSubagent,
+        isHeadlessTurn
       })
       return { behavior: 'deny', message: OUT_OF_TURN_APPROVAL_DENIAL }
     }
 
-    const presentation = !hasLiveTurnStream || isBackgroundAgent ? 'message' : 'stream'
+    const presentation = hasLiveTurnStream && !isSubagent && !isHeadlessTurn ? 'stream' : 'message'
     const originalInput = JSON.stringify(input)
     const approvalId = randomUUID()
-    const emit = sessionState().peekToolApprovalEmitter(session.id)?.emit
+    const approvalEmitter = sessionState().peekToolApprovalEmitter(session.id)
+    const emit = approvalEmitter?.emit
     if (!emit) {
       logger.warn('Approval requested but no emitter bound — denying', { approvalId, toolName })
       return { behavior: 'deny', message: 'Approval emitter not ready' }
     }
+    const parentToolCallId = agentId ? approvalEmitter.resolveParentToolCallId?.(agentId) : undefined
     return new Promise<PermissionResult>((resolve) => {
       const pending = toolApprovalRegistry.register({
         approvalId,
@@ -702,6 +698,7 @@ async function buildToolPermissions(
           cherry: {
             transport: AGENT_RUNTIME_CAPABILITIES['claude-code'].transport,
             toolName,
+            ...(parentToolCallId ? { parentToolCallId } : {}),
             ...(commandPolicy
               ? {
                   commandPolicy: {
