@@ -21,6 +21,7 @@ import { SelectionTriggerMode } from '@shared/data/preference/preferenceTypes'
 import { isAgentSelectionAction, type SelectionAction, type SelectionActionSession } from '@shared/types/selection'
 
 import { SELECTION_FINETUNED_LIST, SELECTION_PREDEFINED_BLACKLIST } from './selectionConfig'
+import { resolveWindowsBlacklist } from './selectionFilter'
 import { getSelectionToolbarSize, type SelectionToolbarSize } from './selectionToolbarSize'
 
 const logger = loggerService.withContext('SelectionService')
@@ -94,6 +95,11 @@ export class SelectionService extends BaseService implements Activatable {
   private isRemeberWinSize = false
   private filterMode = 'default'
   private filterList: string[] = []
+  private windowsBlacklist: ReturnType<typeof resolveWindowsBlacklist> = {
+    entries: [],
+    nativeEntries: [],
+    exactAliases: []
+  }
 
   private unsubscriberForChangeListeners: (() => void)[] = []
 
@@ -403,6 +409,7 @@ export class SelectionService extends BaseService implements Activatable {
     this.isRemeberWinSize = preferenceService.get('feature.selection.remember_win_size')
     this.filterMode = preferenceService.get('feature.selection.filter_mode')
     this.filterList = preferenceService.get('feature.selection.filter_list')
+    if (isWin) this.windowsBlacklist = resolveWindowsBlacklist(this.filterList)
 
     this.setHookGlobalFilterMode(this.filterMode, this.filterList)
     this.setHookFineTunedList()
@@ -446,6 +453,7 @@ export class SelectionService extends BaseService implements Activatable {
     this.unsubscriberForChangeListeners.push(
       preferenceService.subscribeChange('feature.selection.filter_list', (filterList: string[]) => {
         this.filterList = filterList
+        if (isWin) this.windowsBlacklist = resolveWindowsBlacklist(this.filterList)
         this.setHookGlobalFilterMode(this.filterMode, this.filterList)
       })
     )
@@ -467,7 +475,8 @@ export class SelectionService extends BaseService implements Activatable {
 
     const predefinedBlacklist = isWin ? SELECTION_PREDEFINED_BLACKLIST.WINDOWS : SELECTION_PREDEFINED_BLACKLIST.MAC
 
-    let combinedList: string[] = list
+    const userList = isWin && mode === 'blacklist' ? this.windowsBlacklist.nativeEntries : list
+    let combinedList: string[] = userList
     let combinedMode = mode
 
     //only the selected mode need to combine the predefined blacklist with the user-defined blacklist
@@ -475,7 +484,7 @@ export class SelectionService extends BaseService implements Activatable {
       switch (mode) {
         case 'blacklist':
           //combine the predefined blacklist with the user-defined blacklist
-          combinedList = [...new Set([...list, ...predefinedBlacklist])]
+          combinedList = [...new Set([...userList, ...predefinedBlacklist])]
           break
         case 'whitelist':
           combinedList = [...list]
@@ -842,6 +851,12 @@ export class SelectionService extends BaseService implements Activatable {
     }
 
     const programName = selectionData.programName.toLowerCase()
+    if (isWin && this.filterMode === 'blacklist') {
+      const { entries, exactAliases } = this.windowsBlacklist
+      const isFound = entries.some((item) => programName.includes(item)) || exactAliases.includes(programName)
+      return !isFound
+    }
+
     //items in filterList are already in lower case
     const isFound = this.filterList.some((item) => programName.includes(item))
 
