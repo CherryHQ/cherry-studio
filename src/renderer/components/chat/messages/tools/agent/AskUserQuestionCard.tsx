@@ -65,7 +65,7 @@ function CompletedContent({ question, answer }: CompletedContentProps) {
       {answer && (
         <div className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 p-2">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-          <span className="shrink-0 text-muted-foreground text-xs">{t('agent.askUserQuestion.answered')}</span>
+          <span className="shrink-0 text-foreground text-xs">{t('agent.askUserQuestion.answered')}</span>
           <span className="text-primary text-sm">{answer}</span>
         </div>
       )}

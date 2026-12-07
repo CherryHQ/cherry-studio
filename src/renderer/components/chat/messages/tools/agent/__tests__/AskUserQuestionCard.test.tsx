@@ -31,6 +31,7 @@ describe('AskUserQuestionCard', () => {
     const box = answer.parentElement as HTMLElement
     expect(box).toHaveTextContent('agent.askUserQuestion.answered')
     expect(box).toHaveTextContent('Postgres')
+    expect(screen.getByText('agent.askUserQuestion.answered', { selector: 'span.text-foreground' })).toBeInTheDocument()
     expect(box.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
   })
 })
