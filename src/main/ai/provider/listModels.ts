@@ -67,6 +67,7 @@ import {
   AnthropicModelsResponseSchema,
   CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
+  FluenceModelSchema,
   FluenceModelsResponseSchema,
   GeminiModelsResponseSchema,
   LMStudioModelsResponseSchema,
@@ -1134,7 +1135,8 @@ const poeFetcher: ModelFetcher = {
 // Fluence lists Chat Completions, Responses and Anthropic Messages models in one
 // catalog and names each entry's protocols (`chat/completions`, `responses`,
 // `messages`). The provider is registered on Chat Completions only, so keep the
-// entries that serve it. An entry that names no protocols keeps the chat default.
+// entries that serve it. An entry whose `protocols` field is absent or null keeps
+// the chat default; an explicit list, even an empty one, must include Chat Completions.
 function isFluenceChatCompletionsProtocol(protocol: string): boolean {
   const normalized = protocol
     .trim()
@@ -1156,9 +1158,13 @@ const fluenceFetcher: ModelFetcher = {
       responseSchema: FluenceModelsResponseSchema,
       abortSignal: signal
     })
+    const rows = response.data.flatMap((row) => {
+      const parsed = FluenceModelSchema.safeParse(row)
+      return parsed.success ? [parsed.data] : []
+    })
     return listing(
       dedup(
-        response.data.filter((m) => !m.protocols?.length || m.protocols.some(isFluenceChatCompletionsProtocol)),
+        rows.filter((m) => m.protocols === undefined || m.protocols.some(isFluenceChatCompletionsProtocol)),
         (m) => m.id
       ).map((m) => toModel(m.id, provider, { name: m.name || m.id, ownedBy: m.owned_by }))
     )

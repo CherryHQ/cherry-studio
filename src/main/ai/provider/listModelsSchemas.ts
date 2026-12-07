@@ -265,19 +265,22 @@ export const CommandCodeModelsResponseSchema = z.object({
 
 // === Fluence (OpenAI-compatible with advertised conversation protocols) ===
 
+export const FluenceModelSchema = z.looseObject({
+  id: z.string(),
+  name: z.string().optional(),
+  owned_by: z.string().optional(),
+  protocols: z
+    .array(z.string())
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined)
+})
+
+// Rows stay unvalidated here and are checked one by one with FluenceModelSchema in
+// the fetcher, so a single malformed entry is skipped instead of failing discovery
+// for every valid model in the response.
 export const FluenceModelsResponseSchema = z.object({
-  data: z.array(
-    z.looseObject({
-      id: z.string(),
-      name: z.string().optional(),
-      owned_by: z.string().optional(),
-      protocols: z
-        .array(z.string())
-        .nullable()
-        .optional()
-        .transform((v) => v ?? undefined)
-    })
-  )
+  data: z.array(z.unknown())
 })
 
 // === OVMS (OpenVINO Model Server) ===
