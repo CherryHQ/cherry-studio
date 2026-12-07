@@ -1268,6 +1268,62 @@ describe('buildAgentParams standard model parameters', () => {
     )
   })
 
+  describe('GLM-5.1 serialized temperatures', () => {
+    it.each([
+      { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: 0, expected: 0 },
+      { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: 1, expected: 1 },
+      { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: 1.5, expected: 1, override: true },
+      { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: -0.5, expected: 0 },
+      { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: 2, expected: 1, storedMax: 2 },
+      { providerId: 'zhipu', apiModelId: 'glm-4.7', temperature: 1.5, expected: 1.5, override: true },
+      { providerId: 'openrouter', apiModelId: 'glm-5.1', temperature: 1.5, expected: 1.5, override: true }
+    ])(
+      'sends $expected for $providerId:$apiModelId with temperature $temperature',
+      async ({ providerId, apiModelId, temperature, expected, override, storedMax }) => {
+        const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+          Response.json({
+            choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+          })
+        )
+        resolveProviderAiSdkConfigMock.mockResolvedValue({
+          config: { providerId: 'openai-compatible', providerSettings: { baseURL: 'https://provider.test/v1', fetch } },
+          credentialReceipt: { attribution: 'unknown' }
+        })
+        const { sdkConfig, options } = await buildAgentParams({
+          request: { conversation: CONVERSATION, ...(override && { callOverrides: { temperature } }) },
+          signal: undefined,
+          provider: makeProvider({ id: providerId, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }),
+          model: makeModel({
+            id: createUniqueModelId(providerId, apiModelId),
+            providerId,
+            apiModelId,
+            ...(storedMax !== undefined && {
+              parameterSupport: {
+                temperature: { supported: true, range: { min: 0, max: storedMax } },
+                maxTokens: true,
+                stopSequences: true,
+                systemMessage: true
+              }
+            })
+          }),
+          assistant: makeAssistant({ settings: { enableTemperature: true, temperature } })
+        })
+
+        await aiCoreGenerateText<AppProviderSettingsMap>(sdkConfig.providerId, sdkConfig.providerSettings, {
+          model: sdkConfig.modelId,
+          prompt: 'Hello',
+          temperature: options.temperature,
+          providerOptions: options.providerOptions
+        })
+        expect(fetch).toHaveBeenCalledTimes(1)
+        expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({
+          model: apiModelId,
+          temperature: expected
+        })
+      }
+    )
+  })
+
   describe('sampling constraints across request inputs', () => {
     const provider = makeProvider({
       id: 'dashscope',
