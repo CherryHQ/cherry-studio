@@ -86,8 +86,8 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
        return {
 -        images: response2.data.map((item) => item.b64_json),
 +        images: response2.data.flatMap((item) => {
-+          if (typeof item.b64_json === "string") return [item.b64_json];
-+          if (typeof item.url === "string") return [item.url];
++          if (typeof item.b64_json === "string" && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === "string" && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
          warnings,
@@ -99,8 +99,8 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
      return {
 -      images: response.data.map((item) => item.b64_json),
 +      images: response.data.flatMap((item) => {
-+          if (typeof item.b64_json === "string") return [item.b64_json];
-+          if (typeof item.url === "string") return [item.url];
++          if (typeof item.b64_json === "string" && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === "string" && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
        warnings,
@@ -540,8 +540,8 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
        return {
 -        images: response2.data.map((item) => item.b64_json),
 +        images: response2.data.flatMap((item) => {
-+          if (typeof item.b64_json === "string") return [item.b64_json];
-+          if (typeof item.url === "string") return [item.url];
++          if (typeof item.b64_json === "string" && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === "string" && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
          warnings,
@@ -553,8 +553,8 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
      return {
 -      images: response.data.map((item) => item.b64_json),
 +      images: response.data.flatMap((item) => {
-+          if (typeof item.b64_json === "string") return [item.b64_json];
-+          if (typeof item.url === "string") return [item.url];
++          if (typeof item.b64_json === "string" && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === "string" && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
        warnings,
@@ -1034,8 +1034,8 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
        return {
 -        images: response2.data.map((item) => item.b64_json),
 +        images: response2.data.flatMap((item) => {
-+          if (typeof item.b64_json === "string") return [item.b64_json];
-+          if (typeof item.url === "string") return [item.url];
++          if (typeof item.b64_json === "string" && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === "string" && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
          warnings,
@@ -1047,8 +1047,8 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
      return {
 -      images: response.data.map((item) => item.b64_json),
 +      images: response.data.flatMap((item) => {
-+          if (typeof item.b64_json === "string") return [item.b64_json];
-+          if (typeof item.url === "string") return [item.url];
++          if (typeof item.b64_json === "string" && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === "string" && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
        warnings,
@@ -1488,8 +1488,8 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
        return {
 -        images: response2.data.map((item) => item.b64_json),
 +        images: response2.data.flatMap((item) => {
-+          if (typeof item.b64_json === "string") return [item.b64_json];
-+          if (typeof item.url === "string") return [item.url];
++          if (typeof item.b64_json === "string" && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === "string" && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
          warnings,
@@ -1501,8 +1501,8 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
      return {
 -      images: response.data.map((item) => item.b64_json),
 +      images: response.data.flatMap((item) => {
-+          if (typeof item.b64_json === "string") return [item.b64_json];
-+          if (typeof item.url === "string") return [item.url];
++          if (typeof item.b64_json === "string" && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === "string" && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
        warnings,
@@ -1959,8 +1959,8 @@ index 21b9e150cc4f17ec1e57b4d90abcc3919c6fd8d0..53cc76f6a34b6a14af61cbc1a126a694
        return {
 -        images: response.data.map(item => item.b64_json),
 +        images: response.data.flatMap(item => {
-+        if (typeof item.b64_json === 'string') return [item.b64_json];
-+        if (typeof item.url === 'string') return [item.url];
++        if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++        if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +        return [];
 +      }),
          warnings,
@@ -1972,8 +1972,8 @@ index 21b9e150cc4f17ec1e57b4d90abcc3919c6fd8d0..53cc76f6a34b6a14af61cbc1a126a694
      return {
 -      images: response.data.map(item => item.b64_json),
 +      images: response.data.flatMap(item => {
-+        if (typeof item.b64_json === 'string') return [item.b64_json];
-+        if (typeof item.url === 'string') return [item.url];
++        if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++        if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +        return [];
 +      }),
        warnings,
