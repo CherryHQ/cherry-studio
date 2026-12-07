@@ -14,8 +14,8 @@ import {
   SelectValue
 } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
+import { CHAT_ENDPOINT_LABEL_KEYS } from './ModelChatProtocolField'
 import type { ModelChatEndpointType, ModelPurpose } from './modelPurpose'
 
 interface ModelPurposeFieldsProps {
@@ -27,13 +27,6 @@ interface ModelPurposeFieldsProps {
 }
 
 const PURPOSES: ModelPurpose[] = ['chat', 'image-generation', 'image-edit']
-
-const ENDPOINT_LABEL_KEYS: Record<ModelChatEndpointType, string> = {
-  [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: 'settings.provider.more_endpoints.openai_chat',
-  [ENDPOINT_TYPE.OPENAI_RESPONSES]: 'settings.provider.more_endpoints.openai_responses',
-  [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: 'settings.provider.more_endpoints.anthropic',
-  [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: 'settings.provider.more_endpoints.gemini'
-}
 
 const PURPOSE_LABEL_KEYS: Record<ModelPurpose, { label: string; description: string }> = {
   chat: {
@@ -111,7 +104,7 @@ export function ModelPurposeFields({
             <SelectContent>
               {chatEndpointTypes.map((endpointType) => (
                 <SelectItem key={endpointType} value={endpointType}>
-                  {t(ENDPOINT_LABEL_KEYS[endpointType])}
+                  {t(CHAT_ENDPOINT_LABEL_KEYS[endpointType])}
                 </SelectItem>
               ))}
             </SelectContent>

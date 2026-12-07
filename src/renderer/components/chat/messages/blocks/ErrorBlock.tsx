@@ -54,8 +54,9 @@ function getClaudeCodeExitMessage(error: Props['error'], t: TFunction): string |
 const ErrorMessage: React.FC<{
   error: Props['error']
   category: ErrorCategory
+  diagnosisI18nKey?: string
   headingUsesAppOwnedKey?: boolean
-}> = ({ error, category, headingUsesAppOwnedKey }) => {
+}> = ({ error, category, diagnosisI18nKey, headingUsesAppOwnedKey }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
 
@@ -133,7 +134,8 @@ const ErrorMessage: React.FC<{
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
-    !(errorStatus === 429 && category === 'quota')
+    !(errorStatus === 429 && category === 'quota') &&
+    diagnosisI18nKey !== 'error.diagnosis.tool_api_unsupported'
   ) {
     return (
       <span>
@@ -360,6 +362,7 @@ const MessageErrorInfo: React.FC<{
             <ErrorMessage
               error={error}
               category={classification.category}
+              diagnosisI18nKey={classification.i18nKey}
               headingUsesAppOwnedKey={useAppOwnedHeading}
             />
           )}

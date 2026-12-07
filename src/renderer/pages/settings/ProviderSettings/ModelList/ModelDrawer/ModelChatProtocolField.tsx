@@ -1,0 +1,52 @@
+import { useId } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
+import ProviderField from '@renderer/pages/settings/ProviderSettings/primitives/ProviderField'
+import { drawerClasses } from '@renderer/pages/settings/ProviderSettings/primitives/ProviderSettingsPrimitives'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
+
+import type { ModelChatEndpointType } from './modelPurpose'
+
+export const CHAT_ENDPOINT_LABEL_KEYS: Record<ModelChatEndpointType, string> = {
+  [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: 'settings.provider.more_endpoints.openai_chat',
+  [ENDPOINT_TYPE.OPENAI_RESPONSES]: 'settings.provider.more_endpoints.openai_responses',
+  [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: 'settings.provider.more_endpoints.anthropic',
+  [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: 'settings.provider.more_endpoints.gemini'
+}
+
+interface ModelChatProtocolFieldProps {
+  value: ModelChatEndpointType
+  options: ModelChatEndpointType[]
+  layout?: 'vertical' | 'horizontal'
+  onChange: (endpointType: ModelChatEndpointType) => void
+}
+
+export function ModelChatProtocolField({ value, options, layout = 'vertical', onChange }: ModelChatProtocolFieldProps) {
+  const { t } = useTranslation()
+  const uid = useId()
+  const triggerId = `${uid}-chat-protocol`
+
+  return (
+    <ProviderField
+      title={t('settings.models.add.purpose.chat_protocol')}
+      titleClassName={drawerClasses.fieldTitle}
+      layout={layout}
+      className={drawerClasses.field}>
+      <div data-testid="provider-settings-model-chat-protocol-field">
+        <Select value={value} onValueChange={(next) => onChange(next as ModelChatEndpointType)}>
+          <SelectTrigger id={triggerId} className="min-h-10 w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {options.map((endpointType) => (
+              <SelectItem key={endpointType} value={endpointType}>
+                {t(CHAT_ENDPOINT_LABEL_KEYS[endpointType])}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    </ProviderField>
+  )
+}

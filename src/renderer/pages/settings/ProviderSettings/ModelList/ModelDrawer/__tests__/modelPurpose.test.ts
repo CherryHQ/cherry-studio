@@ -253,4 +253,26 @@ describe('model purpose mapping', () => {
       outputModalities: [MODALITY.TEXT]
     })
   })
+
+  it('prefers the provider default fallback when endpointTypes includes it alongside other chat endpoints', () => {
+    expect(
+      getInitialChatEndpointType(
+        {
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        },
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      )
+    ).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+  })
+
+  it('returns the sole chat endpoint when it overrides the provider default', () => {
+    expect(
+      getInitialChatEndpointType(
+        {
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+        },
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      )
+    ).toBe(ENDPOINT_TYPE.OPENAI_RESPONSES)
+  })
 })

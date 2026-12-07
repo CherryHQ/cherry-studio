@@ -2,7 +2,12 @@ import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
-import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
+import {
+  classifyErrorCategory,
+  type ErrorCategory,
+  isErrorCategory,
+  isUnsupportedToolApiErrorMessage
+} from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
 
@@ -273,6 +278,32 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   if (claudeCodeExitCategory) return classify(claudeCodeExitCategory)
 
   const errorBag = error as Record<string, unknown>
+  const numStatus = getErrorHttpStatus(error)
+  const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
+  let dataText = ''
+  if (errorBag.data !== undefined && errorBag.data !== null) {
+    try {
+      dataText = typeof errorBag.data === 'string' ? errorBag.data : JSON.stringify(errorBag.data)
+    } catch {
+      // Ignore non-serializable provider data.
+    }
+  }
+  const combinedText = [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n')
+
+  if (
+    (numStatus === undefined || numStatus === 400) &&
+    (!isErrorCategory(errorBag.providerErrorCategory) ||
+      errorBag.providerErrorCategory === 'unknown' ||
+      errorBag.providerErrorCategory === 'bad_request') &&
+    isUnsupportedToolApiErrorMessage(combinedText)
+  ) {
+    return {
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.tool_api_unsupported',
+      navTarget: navTargetFor('bad_request', providerSuffix)
+    }
+  }
+
   if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {
     return classify(errorBag.providerErrorCategory)
   }
@@ -283,20 +314,9 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     const model = classify('model')
     return localFailure.providerId && !localFailure.modelId ? { ...model, navTarget: '/settings/provider' } : model
   }
-  const numStatus = getErrorHttpStatus(error)
-
-  const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
-  let dataText = ''
-  if (errorBag.data !== undefined && errorBag.data !== null) {
-    try {
-      dataText = typeof errorBag.data === 'string' ? errorBag.data : JSON.stringify(errorBag.data)
-    } catch {
-      // Ignore non-serializable provider data.
-    }
-  }
 
   const category = classifyErrorCategory({
-    text: [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n'),
+    text: combinedText,
     status: numStatus,
     finishReason: String(errorBag.finishReason ?? '')
   })

@@ -34,6 +34,7 @@ import {
   getModelApiId
 } from './helpers'
 import { ModelBasicFields } from './ModelBasicFields'
+import { ModelChatProtocolField } from './ModelChatProtocolField'
 import { ModelClassificationControls } from './ModelClassificationControls'
 import { ModelContextWindowFields } from './ModelContextWindowFields'
 import { ModelCustomParameters } from './ModelCustomParameters'
@@ -128,6 +129,8 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const defaultChatEndpoint = providerChatEndpointTypes[0]
   const modelPurpose = inferModelPurpose(purposeFields)
   const chatEndpointType = getInitialChatEndpointType(purposeFields, defaultChatEndpoint)
+  const showLegacyChatProtocol =
+    mode === 'legacy' && providerChatEndpointTypes.length > 1 && classification.primaryType === 'text'
   const apiModelId = useMemo(() => (model ? getModelApiId(model) : ''), [model])
   const savedClassification = useMemo(() => getInitialModelClassification(model), [model])
   const hasClassificationChanges = !areModelClassificationsEqual(classification, savedClassification)
@@ -217,7 +220,8 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
           ? { endpointTypes: [...resolvedPurposeFields.endpointTypes] }
           : hasEndpointTypesOverride
             ? {
-                endpointTypes: mode === 'endpoint-types' ? [...(overrides.endpointTypes ?? [])] : undefined
+                endpointTypes:
+                  mode === 'endpoint-types' || mode === 'legacy' ? [...(overrides.endpointTypes ?? [])] : undefined
               }
             : {}),
         ...(resolvedPurposeFields
@@ -419,6 +423,18 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 autoSave({ endpointTypes: nextEndpointTypes })
               }}
             />
+            {showLegacyChatProtocol && (
+              <ModelChatProtocolField
+                value={chatEndpointType}
+                options={providerChatEndpointTypes}
+                onChange={(nextEndpointType) => {
+                  const nextEndpointTypes: EndpointType[] = [nextEndpointType]
+                  setEndpointTypes(nextEndpointTypes)
+                  setPurposeFields((current) => ({ ...current, endpointTypes: nextEndpointTypes }))
+                  autoSave({ endpointTypes: nextEndpointTypes })
+                }}
+              />
+            )}
             {mode === 'purpose' && (
               <ModelPurposeFieldsControl
                 purpose={modelPurpose}

@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { CURRENCY, type Model } from '@shared/data/types/model'
+import { CURRENCY, ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 
 import EditModelDrawer from '../EditModelDrawer'
 import { buildModelImagePricing } from '../modelPricing'
@@ -710,5 +710,71 @@ describe('EditModelDrawer', () => {
       perImage: { price: 0.04, unit: 'image' },
       perMinute: { price: 0.2 }
     })
+  })
+
+  it('allows overriding chat protocol on built-in providers with multiple declared chat endpoints', async () => {
+    const user = userEvent.setup()
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'openrouter',
+        presetProviderId: 'openrouter',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://openrouter.ai/api/v1/' },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://openrouter.ai/api/v1/' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://openrouter.ai/api' }
+        }
+      }
+    })
+
+    const presetModel: Model = {
+      id: 'openrouter::@preset/default',
+      providerId: 'openrouter',
+      name: '@preset/default',
+      group: 'OpenRouter',
+      capabilities: [],
+      supportsStreaming: true
+    } as unknown as Model
+
+    render(<EditModelDrawer providerId="openrouter" open onClose={vi.fn()} model={presetModel} />)
+
+    expect(screen.getByTestId('provider-settings-model-chat-protocol-field')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'currency-openai-responses' }))
+
+    await waitFor(() => {
+      expect(updateModelMock).toHaveBeenCalledWith(
+        'openrouter',
+        '@preset/default',
+        expect.objectContaining({
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+        })
+      )
+    })
+  })
+
+  it('hides chat protocol selector on built-in providers with only one chat endpoint', () => {
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'anthropic',
+        presetProviderId: 'anthropic',
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.anthropic.com' }
+        }
+      }
+    })
+
+    const claudeModel: Model = {
+      id: 'anthropic::claude-sonnet-4',
+      providerId: 'anthropic',
+      name: 'claude-sonnet-4',
+      group: 'Anthropic',
+      capabilities: [],
+      supportsStreaming: true
+    } as unknown as Model
+
+    render(<EditModelDrawer providerId="anthropic" open onClose={vi.fn()} model={claudeModel} />)
+
+    expect(screen.queryByTestId('provider-settings-model-chat-protocol-field')).not.toBeInTheDocument()
   })
 })

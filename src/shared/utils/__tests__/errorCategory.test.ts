@@ -4,6 +4,7 @@ import {
   classifyErrorCategory,
   isProxyErrorMessage,
   isQuotaErrorMessage,
+  isUnsupportedToolApiErrorMessage,
   parseInsufficientCreditMaxTokens
 } from '../errorCategory'
 
@@ -651,4 +652,26 @@ describe('local provider resolution failures (#25414)', () => {
       expect(classifyErrorCategory({ text: "Provider with id 'custom-1' not found", status })).toBe(expected)
     }
   )
+})
+
+describe('isUnsupportedToolApiErrorMessage', () => {
+  it.each([
+    "Tool 'openrouter:shell' is not available for the 'chat-completions' API. It is only supported for: responses, anthropic-messages.",
+    "Tool 'web_search_preview' is not supported on the 'chat-completions' endpoint.",
+    "Tool type 'computer_use' is only supported on the Responses API.",
+    'Tools are not supported on the /v1/chat/completions endpoint; use /v1/responses instead.',
+    "Tool 'google_search' is only supported with the generateContent API.",
+    "Tool 'bash_20250124' is only available for: anthropic-messages."
+  ])('matches unsupported tool / protocol message: %s', (text) => {
+    expect(isUnsupportedToolApiErrorMessage(text)).toBe(true)
+  })
+
+  it.each([
+    'Tool calling is not supported by this model',
+    'This model does not support tools for streaming responses',
+    'Invalid tool call arguments: expected JSON object',
+    'The requested model is not available on this endpoint'
+  ])('does not match unrelated tool or model error: %s', (text) => {
+    expect(isUnsupportedToolApiErrorMessage(text)).toBe(false)
+  })
 })

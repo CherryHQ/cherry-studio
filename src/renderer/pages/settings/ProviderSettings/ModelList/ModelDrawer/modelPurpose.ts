@@ -106,6 +106,9 @@ export function getInitialChatEndpointType(
   fields: ModelPurposeFields,
   fallback: ModelChatEndpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
 ): ModelChatEndpointType {
+  if (fields.endpointTypes?.includes(fallback)) {
+    return fallback
+  }
   return fields.endpointTypes?.find(isModelChatEndpointType) ?? fallback
 }
 

@@ -20,6 +20,7 @@ import {
   splitModelIds
 } from './helpers'
 import { ModelBasicFields } from './ModelBasicFields'
+import { ModelChatProtocolField } from './ModelChatProtocolField'
 import { ModelClassificationControls } from './ModelClassificationControls'
 import { ModelContextWindowFields } from './ModelContextWindowFields'
 import {
@@ -105,6 +106,8 @@ export default function AddModelFormPanel({
   const defaultChatEndpoint = providerChatEndpointTypes[0] ?? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   const modelPurpose = inferModelPurpose(purposeFields)
   const chatEndpointType = getInitialChatEndpointType(purposeFields, defaultChatEndpoint)
+  const showLegacyChatProtocol =
+    mode === 'legacy' && providerChatEndpointTypes.length > 1 && classification.primaryType === 'text'
 
   useEffect(() => {
     setFormState(getInitialAddModelFormState(prefill, defaultChatEndpoint))
@@ -173,6 +176,9 @@ export default function AddModelFormPanel({
         prefill?.model?.inputModalities !== undefined ||
         (submittedInputModalities?.length ?? 0) > 0
 
+      const hasLegacyChatProtocolOverride =
+        showLegacyChatProtocol && values.endpointTypes?.length === 1 && values.endpointTypes[0] !== defaultChatEndpoint
+
       await createModel({
         providerId,
         modelId,
@@ -183,7 +189,9 @@ export default function AddModelFormPanel({
             ? [...submittedPurposeFields.endpointTypes]
             : mode === 'endpoint-types' && values.endpointTypes?.length
               ? [...values.endpointTypes]
-              : undefined,
+              : hasLegacyChatProtocolOverride && values.endpointTypes?.length
+                ? [...values.endpointTypes]
+                : undefined,
         capabilities: submittedPurposeFields?.capabilities ?? classifiedCapabilities,
         ...(shouldSubmitInputModalities ? { inputModalities: submittedInputModalities } : {}),
         outputModalities: submittedPurposeFields?.outputModalities,
@@ -198,6 +206,7 @@ export default function AddModelFormPanel({
       chatEndpointType,
       classification,
       createModel,
+      defaultChatEndpoint,
       mode,
       modelPurpose,
       models,
@@ -206,6 +215,7 @@ export default function AddModelFormPanel({
       provider,
       providerId,
       purposeFields,
+      showLegacyChatProtocol,
       t
     ]
   )
@@ -373,6 +383,18 @@ export default function AddModelFormPanel({
               setFormState((current) => ({ ...current, endpointTypes: [...next] }))
             }}
           />
+          {showLegacyChatProtocol && (
+            <ModelChatProtocolField
+              value={chatEndpointType}
+              options={providerChatEndpointTypes}
+              layout="horizontal"
+              onChange={(nextEndpointType) => {
+                const nextEndpointTypes: EndpointType[] = [nextEndpointType]
+                setFormState((current) => ({ ...current, endpointTypes: nextEndpointTypes }))
+                setPurposeFields((current) => ({ ...current, endpointTypes: nextEndpointTypes }))
+              }}
+            />
+          )}
           {mode === 'purpose' && showPurposeSelection && (
             <ModelPurposeFieldsControl
               purpose={modelPurpose}

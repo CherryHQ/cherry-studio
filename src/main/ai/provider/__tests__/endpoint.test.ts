@@ -758,3 +758,45 @@ describe('resolveEmbeddingEndpoint', () => {
     expect(resolveEmbeddingEndpoint(provider, model)).toMatchObject(resolveEffectiveEndpoint(provider, model))
   })
 })
+
+describe('OpenRouter effective routes', () => {
+  const provider = makeProvider({
+    id: 'openrouter',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        adapterFamily: 'openrouter',
+        baseUrl: 'https://openrouter.ai/api/v1/'
+      },
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+        adapterFamily: 'open-responses',
+        baseUrl: 'https://openrouter.ai/api/v1/'
+      },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+        adapterFamily: 'anthropic',
+        baseUrl: 'https://openrouter.ai/api'
+      }
+    }
+  })
+
+  it('keeps default models on openrouter chat completions', () => {
+    const model = makeModel({ apiModelId: 'openai/gpt-4o', endpointTypes: undefined })
+    const resolved = resolveEffectiveEndpoint(provider, model)
+
+    expect(resolved.endpointType).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    expect(resolved.baseUrl).toBe('https://openrouter.ai/api/v1/')
+    expect(resolveAiSdkProviderId(provider, resolved.endpointType)).toBe(appProviderIds.openrouter)
+  })
+
+  it('routes an explicitly overridden preset/model to open-responses', () => {
+    const model = makeModel({
+      apiModelId: '@preset/default',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+    })
+    const resolved = resolveEffectiveEndpoint(provider, model)
+
+    expect(resolved.endpointType).toBe(ENDPOINT_TYPE.OPENAI_RESPONSES)
+    expect(resolved.baseUrl).toBe('https://openrouter.ai/api/v1/')
+    expect(resolveAiSdkProviderId(provider, resolved.endpointType)).toBe(appProviderIds['open-responses'])
+  })
+})
