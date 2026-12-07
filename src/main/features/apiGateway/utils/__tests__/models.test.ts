@@ -313,7 +313,10 @@ describe('api gateway model listing', () => {
     }
 
     beforeEach(() => {
-      mocks.syncEntitledModelsIfStale.mockResolvedValue({ entitledModelIds: [cloudModel.id] })
+      mocks.syncEntitledModelsIfStale.mockResolvedValue({
+        entitledModelIds: [cloudModel.id],
+        gatewayModelIds: [cloudModel.id]
+      })
       mocks.listProviders.mockReturnValue([
         { id: CHERRY_CLOUD_PROVIDER_ID, name: 'CherryAI', isEnabled: true },
         { id: 'openai', name: 'OpenAI', isEnabled: true }
@@ -344,8 +347,34 @@ describe('api gateway model listing', () => {
       ).resolves.toMatchObject({ model: cloudModel })
     })
 
+    it('keeps an entitled Cloud model the server does not open to the gateway away from gateway clients', async () => {
+      mocks.syncEntitledModelsIfStale.mockResolvedValue({ entitledModelIds: [cloudModel.id], gatewayModelIds: [] })
+      const address = `${CHERRY_CLOUD_PROVIDER_ID}:deepseek-free`
+
+      expect((await getModels()).data.map((model) => model.id)).toEqual(['openai:gpt-4o'])
+      await expect(resolveGatewayModelAddress(address)).rejects.toMatchObject({ status: 400 })
+      await expect(resolveGatewayModelAddress(address, true, { cloudGatewayCatalog: true })).rejects.toMatchObject({
+        status: 400
+      })
+      // Other internal callers, such as Work agents and PDF translation, keep every entitled model.
+      await expect(resolveGatewayModelAddress(address, true)).resolves.toMatchObject({ model: cloudModel })
+    })
+
+    it('opens no Cloud model to gateway clients while the gateway catalog is unreadable', async () => {
+      mocks.syncEntitledModelsIfStale.mockResolvedValue({ entitledModelIds: [cloudModel.id], gatewayModelIds: null })
+      expect((await getModels()).data.map((model) => model.id)).toEqual(['openai:gpt-4o'])
+      await expect(resolveGatewayModelAddress(`${CHERRY_CLOUD_PROVIDER_ID}:deepseek-free`)).rejects.toMatchObject({
+        status: 400
+      })
+
+      mocks.syncEntitledModelsIfStale.mockRejectedValue(new Error('Cloud unavailable'))
+      await expect(resolveGatewayModelAddress(`${CHERRY_CLOUD_PROVIDER_ID}:deepseek-free`)).rejects.toMatchObject({
+        status: 400
+      })
+    })
+
     it('omits locally stored Cloud models after the account loses access', async () => {
-      mocks.syncEntitledModelsIfStale.mockResolvedValue({ entitledModelIds: [] })
+      mocks.syncEntitledModelsIfStale.mockResolvedValue({ entitledModelIds: [], gatewayModelIds: [cloudModel.id] })
       expect((await getModels()).data.map((model) => model.id)).toEqual(['openai:gpt-4o'])
     })
 
@@ -357,7 +386,7 @@ describe('api gateway model listing', () => {
     it('returns other providers within one second even while the Cloud sync is pending', async () => {
       vi.useFakeTimers()
       try {
-        const sync = Promise.withResolvers<{ entitledModelIds: string[] }>()
+        const sync = Promise.withResolvers<{ entitledModelIds: string[]; gatewayModelIds: string[] }>()
         mocks.syncEntitledModelsIfStale.mockReturnValue(sync.promise)
         const response = getModels()
 
@@ -367,7 +396,7 @@ describe('api gateway model listing', () => {
           data: [expect.objectContaining({ id: 'openai:gpt-4o' })]
         })
 
-        sync.resolve({ entitledModelIds: [cloudModel.id] })
+        sync.resolve({ entitledModelIds: [cloudModel.id], gatewayModelIds: [cloudModel.id] })
         expect((await getModels()).data.map((model) => model.id)).toContain(`${CHERRY_CLOUD_PROVIDER_ID}:deepseek-free`)
       } finally {
         vi.useRealTimers()

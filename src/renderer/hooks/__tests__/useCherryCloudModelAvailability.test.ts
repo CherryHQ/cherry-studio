@@ -116,6 +116,7 @@ function snapshot(overrides: Partial<CherryCloudModelSyncResult> = {}): CherryCl
     amdActivationRequiredModels: [],
     signInRequiredModels: [],
     catalogModelIds: null,
+    gatewayModelIds: null,
     ...overrides
   }
 }
@@ -172,15 +173,31 @@ describe('useCherryCloudModelAvailability', () => {
     expect(result.current.isModelHidden(regular, false)).toBe(false)
   })
 
-  it('allows gateway models from the entitlement list regardless of feature and excludes old local records', async () => {
-    const entitled = cloud('entitled')
+  it('allows gateway models only when entitled and opened to the gateway, regardless of feature', async () => {
+    const opened = cloud('opened')
+    const closed = cloud('closed')
+    const unentitled = cloud('unentitled')
     const delisted = cloud('delisted')
-    mocks.ipcRequest.mockResolvedValue(snapshot({ entitledModelIds: [entitled.id] }))
+    mocks.ipcRequest.mockResolvedValue(
+      snapshot({ entitledModelIds: [opened.id, closed.id], gatewayModelIds: [opened.id, unentitled.id] })
+    )
     const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
 
-    await waitFor(() => expect(result.current.isModelEntitled(entitled)).toBe(true))
-    expect(result.current.isModelEntitled(delisted)).toBe(false)
-    expect(result.current.isModelEntitled(regular)).toBe(true)
+    await waitFor(() => expect(result.current.isModelGatewayAvailable(opened)).toBe(true))
+    expect(result.current.isModelGatewayAvailable(closed)).toBe(false)
+    expect(result.current.isModelGatewayAvailable(unentitled)).toBe(false)
+    expect(result.current.isModelGatewayAvailable(delisted)).toBe(false)
+    expect(result.current.isModelGatewayAvailable(regular)).toBe(true)
+  })
+
+  it('opens no Cloud model to the gateway while its catalog is unreadable', async () => {
+    const entitled = cloud('entitled')
+    mocks.ipcRequest.mockResolvedValue(snapshot({ entitledModelIds: [entitled.id], gatewayModelIds: null }))
+    const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
+
+    await waitFor(() => expect(result.current.isAvailabilityReady).toBe(true))
+    expect(result.current.isModelGatewayAvailable(entitled)).toBe(false)
+    expect(result.current.isModelGatewayAvailable(regular)).toBe(true)
   })
 
   it('shows a Work-only model only in Agent pickers and a shared model everywhere', async () => {

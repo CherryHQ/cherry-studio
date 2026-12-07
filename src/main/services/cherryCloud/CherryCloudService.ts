@@ -57,6 +57,7 @@ import {
   accountSnapshotSchema,
   accountPlansSchema,
   amdDesktopEntryResponseSchema,
+  cloudGatewayModelListSchema,
   cloudModelListSchema,
   exchangeDesktopAuthorizationResponseSchema,
   refreshProductSessionResponseSchema
@@ -72,6 +73,7 @@ const CLOUD_MODEL_SYNC_CACHE_TTL_MS = 60_000
 const PORTAL_SIGN_IN_TTL_MS = 10 * 60_000
 // `catalog=full` asks for every published model; servers keep the legacy entitled-only list for older clients.
 const CLOUD_MODEL_CATALOG_PATH = '/v1/models?limit=1000&catalog=full'
+const CLOUD_GATEWAY_CATALOG_PATH = '/v1/gateway/models'
 const AMD_MODEL_PROVIDER = 'amd'
 type CloudCatalogModel = Infer<typeof cloudModelListSchema>['data'][number]
 const isAmdModel = (model: CloudCatalogModel) => model.provider === AMD_MODEL_PROVIDER
@@ -840,13 +842,14 @@ export class CherryCloudService extends BaseService {
             headers: { 'anthropic-version': '2023-06-01' },
             signal: deadline
           }),
-          this.getAuthenticatedJson('/api/v1/account/plans', accountPlansSchema, { signal: deadline })
+          this.getAuthenticatedJson('/api/v1/account/plans', accountPlansSchema, { signal: deadline }),
+          this.getGatewayCatalog(deadline)
         ]),
         deadline
       )
       if (!this.isCurrentScope(scopeId)) return { outcome: 'superseded', status: this.currentStatus() }
       deadline.throwIfAborted()
-      const [account, catalog, plans] = results
+      const [account, catalog, plans, gatewayCatalog] = results
       const nextRevision = this.revision + 1
       const nextAccount: CherryCloudAccountReceipt['account'] =
         account.status === 'fulfilled'
@@ -860,7 +863,11 @@ export class CherryCloudService extends BaseService {
       let succeeded = results.every((result) => result.status === 'fulfilled')
       if (account.status === 'fulfilled' && catalog.status === 'fulfilled') {
         try {
-          const value = this.projectEntitledModels(account.value, catalog.value)
+          const value = this.projectEntitledModels(
+            account.value,
+            catalog.value,
+            gatewayCatalog.status === 'fulfilled' ? gatewayCatalog.value : null
+          )
           nextCache = { generation, syncedAt: performance.now(), result: value }
           nextModels = { freshness: 'fresh', value, observedRevision: nextRevision }
         } catch (error) {
@@ -1106,38 +1113,69 @@ export class CherryCloudService extends BaseService {
     }
   }
 
+  /** The models the server opens to the API gateway; null when unreadable, so the gateway offers no Cloud model. */
+  private async getGatewayCatalog(signal: AbortSignal): Promise<Infer<typeof cloudGatewayModelListSchema> | null> {
+    try {
+      if (this.cloudState.session) {
+        return await this.getAuthenticatedJson(CLOUD_GATEWAY_CATALOG_PATH, cloudGatewayModelListSchema, { signal })
+      }
+      const response = await this.guestFetch(CLOUD_GATEWAY_CATALOG_PATH, { method: 'GET', signal })
+      if (!response.ok) {
+        discardResponse(response)
+        throw new Error(`request failed (${response.status})`)
+      }
+      return cloudGatewayModelListSchema.parse(await response.json())
+    } catch (error) {
+      if (signal.aborted) throw error
+      logger.warn('Cherry Cloud gateway model catalog unavailable', {
+        reason: error instanceof Error ? error.message : String(error)
+      })
+      return null
+    }
+  }
+
   private async syncEntitledModelsOnce(
     sessionGeneration: number,
     signal: AbortSignal
   ): Promise<CherryCloudModelSyncResult> {
     if (!this.cloudState.session) {
-      const catalog = await this.getGuestCatalog(signal)
+      const [catalog, gatewayCatalog] = await Promise.all([
+        this.getGuestCatalog(signal),
+        this.getGatewayCatalog(signal)
+      ])
       signal.throwIfAborted()
       if (this.sessionGeneration !== sessionGeneration || this.cloudState.session) {
         throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
       }
-      const result = this.projectEntitledModels({ entitlements: [], quota_pools: [] }, catalog ?? { data: [] }, false)
+      const result = this.projectEntitledModels(
+        { entitlements: [], quota_pools: [] },
+        catalog ?? { data: [] },
+        gatewayCatalog,
+        false
+      )
       return catalog ? result : { ...result, catalogModelIds: null }
     }
 
-    const [account, catalog] = await Promise.all([
+    const [account, catalog, gatewayCatalog] = await Promise.all([
       this.getAuthenticatedJson('/api/v1/account', accountSnapshotSchema, { signal }),
       this.getAuthenticatedJson(CLOUD_MODEL_CATALOG_PATH, cloudModelListSchema, {
         headers: { 'anthropic-version': '2023-06-01' },
         signal
-      })
+      }),
+      this.getGatewayCatalog(signal)
     ])
     signal.throwIfAborted()
     if (this.sessionGeneration !== sessionGeneration || !this.cloudState.session) {
       throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
     }
 
-    return this.projectEntitledModels(account, catalog)
+    return this.projectEntitledModels(account, catalog, gatewayCatalog)
   }
 
   private projectEntitledModels(
     account: Pick<Infer<typeof accountSnapshotSchema>, 'entitlements' | 'quota_pools'>,
     catalog: Infer<typeof cloudModelListSchema>,
+    gatewayCatalog: Infer<typeof cloudGatewayModelListSchema> | null,
     signedIn = true
   ): CherryCloudModelSyncResult {
     const activeEntitlements = account.entitlements.filter((entitlement) => entitlement.status === 'active')
@@ -1209,7 +1247,10 @@ export class CherryCloudService extends BaseService {
       quotaExhaustedModelIds,
       amdActivationRequiredModels: lockedAmdModels.map(toModelPreview),
       signInRequiredModels: signInRequiredModels.map(toModelPreview),
-      catalogModelIds: catalog.data.map((model) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id))
+      catalogModelIds: catalog.data.map((model) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id)),
+      gatewayModelIds: gatewayCatalog
+        ? [...new Set(gatewayCatalog.data.map((model) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id)))]
+        : null
     }
   }
 

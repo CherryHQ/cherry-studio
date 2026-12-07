@@ -270,6 +270,7 @@ export class DeepSeekHarnessService extends BaseService {
       const lease = await application.get('ApiGatewayService').createScopedCredential({
         paths: ['/v1/chat/completions'],
         model: target.modelId,
+        cloudGatewayCatalog: true,
         ...(sessionId && { agentSessionId: sessionId })
       })
       try {

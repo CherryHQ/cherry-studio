@@ -54,6 +54,7 @@ vi.mock('@application', async () => {
     ApiGatewayService: {
       isInternalRequest: () => mocks.internal,
       getAgentSessionId: () => (mocks.internal ? mocks.sessionId : undefined),
+      getCredentialScope: () => undefined,
       resolveAgentSessionUsage: () =>
         mocks.internal ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null } : undefined
     }
