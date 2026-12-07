@@ -398,6 +398,10 @@ describe('readTailLines', () => {
     expect(await tail('aaaa\nbbbb\ncccc\n', 10)).toEqual(['bbbb', 'cccc'])
   })
 
+  it('drops the first line when the window misses only its first byte', async () => {
+    expect(await tail('aaaa\nbbbb\ncccc\n', 14)).toEqual(['bbbb', 'cccc'])
+  })
+
   it('drops a multi-byte character the window splits instead of returning mojibake', async () => {
     expect(await tail('你好\nworld\n', 8)).toEqual(['world'])
   })

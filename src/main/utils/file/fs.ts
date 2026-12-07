@@ -115,7 +115,7 @@ export async function readTailLines(path: AbsoluteFilePath, maxBytes: number): P
   // One byte before the window tells whether its first line starts exactly at the edge.
   const start = Math.max(0, size - maxBytes - 1)
   const lines = new TextDecoder().decode(await readChunk(path, start, size - start)).split('\n')
-  if (start > 0) lines.shift()
+  if (size > maxBytes) lines.shift()
   if (lines.at(-1) === '') lines.pop()
   return lines
 }
