@@ -39,7 +39,9 @@ test('numbered display math leaves a readable gap from the equation', async ({ m
     (id) => window.api.ipcApi.request('navigation.open_route_in_main', { path: `/app/chat?topicId=${id}` }),
     topicId
   )
-  await page.getByTestId('topic-list-row').filter({ hasText: topicName }).first().click()
+  // 这个 topic 是通过 dataApi 直接建的（没有 assistantId），助手维度的 topic 列表里不会出现；
+  // chat 视图里能点的是对话标签，所以这里仍然点标签，而不是回到 topic-list-row。
+  await page.getByRole('button', { name: topicName, exact: false }).first().click()
 
   const equation = page.locator('[data-ui~="chat.view"]:visible .katex-display:visible').first()
   const number = equation.locator('.katex-html > .tag')
