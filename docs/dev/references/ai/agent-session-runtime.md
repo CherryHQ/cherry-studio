@@ -1520,8 +1520,12 @@ For connections subject to the idle timer, expiry closes the entry:
 
 Service stop and destroy close all runtime entries. User Stop (`stopSession()`) additionally
 invokes an optional connection `interrupt()` before closing, including when the visible stream has
-already finished but background work remains. A `retainOnStop` connection (Pi Durable) is
-interrupted and remains open. Stop pauses waiting follow-ups in the native inbox. They keep their order
+already finished but background work remains. A `retainOnStop` connection is interrupted and
+remains open: Pi Durable for every turn, Claude Code for interactive turns. Background tasks keep
+running and report later; the per-task Stop ends one of them. A headless Stop still ends them: Pi
+Durable stops its background children, and a headless Claude Code connection is not retained and
+closes. A steer the model has not read is withdrawn and shown as not sent. Pi Durable also pauses
+waiting follow-ups in the native inbox. They keep their order
 and submission IDs across reopen and require an explicit resume to start draining again. A natural turn
 completion drains a running queue. The connection's `stopping`
 occupancy keeps the session busy and holds later input until the connection emits

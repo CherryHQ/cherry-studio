@@ -832,6 +832,13 @@ export class ClaudeOwner {
     }
     if (!this.sdk) return { status: 'confirmed' as const, value: undefined }
     try {
+      // Stop withdraws steers the model has not read. cancel_queued is too broad: it also drops
+      // queued follow-ups and task notifications, so a background result would never wake the agent.
+      for (const [uuid, input] of this.inputs) {
+        const { facts, outcome } = input.state
+        if (!input.steer || outcome || !facts.includes('queued') || facts.includes('placed')) continue
+        if (await this.sdk.cancelAsyncMessage(uuid)) this.inputFacts(input, [], { outcome: 'aborted' })
+      }
       const receipt = await this.sdk.interrupt()
       for (const uuid of receipt?.still_queued ?? []) {
         const input = this.inputs.get(uuid)

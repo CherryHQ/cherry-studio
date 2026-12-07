@@ -1085,8 +1085,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   private async requestStop(): Promise<void> {
     const result = await this.handle?.interrupt?.()
     if (result && result.status !== 'confirmed') throw new Error(result.error.message)
-    // Native user stop leaves background children running; product Stop ends them too.
-    for (const id of this.childTasks.running()) await this.stopTask(id)
+    // Native user stop leaves background children running; only a headless Stop ends them too.
+    if (this.input.headless) for (const id of this.childTasks.running()) await this.stopTask(id)
   }
 
   refreshTraceContext(context: AgentRuntimeTraceContext) {

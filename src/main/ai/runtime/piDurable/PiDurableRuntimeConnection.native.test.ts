@@ -3716,44 +3716,48 @@ describe('desktop Pi Durable connection', () => {
     ])
   })
 
-  it('keeps the access open after Stop, ends running background children and answers the next message', async () => {
-    const child = gate()
-    const parent = gate()
-    let root = ''
-    script = respondingModel((call) => {
-      root ||= call.sessionId!
-      if (call.sessionId !== root) return child.wait(assistantReply('child output'))
-      if (JSON.stringify(call.messages.findLast((entry) => entry.role === 'user')).includes('next'))
-        return assistantReply('next answer')
-      if (!call.messages.some((entry) => entry.role === 'toolResult'))
-        return assistantReply(
-          [toolCallPart('spawn', 'subagent', { description: 'stop me', prompt: 'work', background: true })],
-          'toolUse'
+  it.each([false, true])(
+    'keeps the access open after Stop, ends running background children only when headless is %s, and answers the next message',
+    async (headless) => {
+      input = { ...input, headless }
+      const child = gate()
+      const parent = gate()
+      let root = ''
+      script = respondingModel((call) => {
+        root ||= call.sessionId!
+        if (call.sessionId !== root) return child.wait(assistantReply('child output'))
+        if (JSON.stringify(call.messages.findLast((entry) => entry.role === 'user')).includes('next'))
+          return assistantReply('next answer')
+        if (!call.messages.some((entry) => entry.role === 'toolResult'))
+          return assistantReply(
+            [toolCallPart('spawn', 'subagent', { description: 'stop me', prompt: 'work', background: true })],
+            'toolUse'
+          )
+        return parent.wait(assistantReply('unfinished'))
+      })
+      const { connection, events } = await connect()
+      await connection.send({ message: message('delegate') })
+      await Promise.all([child.reached, parent.reached])
+      await expect
+        .poll(() =>
+          events.some(
+            (event) =>
+              event.type === 'background-task-event' && event.data.isBackgrounded && event.data.status === 'in_progress'
+          )
         )
-      return parent.wait(assistantReply('unfinished'))
-    })
-    const { connection, events } = await connect()
-    await connection.send({ message: message('delegate') })
-    await Promise.all([child.reached, parent.reached])
-    await expect
-      .poll(() =>
-        events.some(
-          (event) =>
-            event.type === 'background-task-event' && event.data.isBackgrounded && event.data.status === 'in_progress'
-        )
-      )
-      .toBe(true)
+        .toBe(true)
 
-    await connection.interrupt()
-    await expect.poll(() => events.some((event) => event.type === 'stop-confirmed')).toBe(true)
-    expect(events.filter((event) => event.type === 'turn-complete').map((event) => event.status)).toEqual(['paused'])
-    expect(script.calls.find((call) => call.sessionId !== root)?.signal?.aborted).toBe(true)
+      await connection.interrupt()
+      await expect.poll(() => events.some((event) => event.type === 'stop-confirmed')).toBe(true)
+      expect(events.filter((event) => event.type === 'turn-complete').map((event) => event.status)).toEqual(['paused'])
+      expect(script.calls.find((call) => call.sessionId !== root)?.signal?.aborted).toBe(headless)
 
-    await connection.send({ message: message('next') })
-    await expect.poll(() => events.filter((event) => event.type === 'turn-complete').length).toBe(2)
-    expect(text(events)).toContain('next answer')
-    expect(events.filter((event) => event.type === 'error')).toEqual([])
-  })
+      await connection.send({ message: message('next') })
+      await expect.poll(() => events.filter((event) => event.type === 'turn-complete').length).toBe(2)
+      expect(text(events)).toContain('next answer')
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+    }
+  )
 
   it('resynchronizes a failed child projection without closing the root access', async () => {
     const answering = gate()

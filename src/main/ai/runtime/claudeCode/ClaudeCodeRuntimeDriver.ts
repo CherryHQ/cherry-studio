@@ -68,6 +68,11 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     super({ ...input, modelId: input.modelId })
   }
 
+  /** Interactive Stop spares background tasks; a headless Stop still ends them by retiring the process. */
+  override get retainOnStop(): boolean {
+    return this.input.headless !== true
+  }
+
   async start(): Promise<this | UnavailableNativeContext> {
     // Route with the host-chosen model, not a fresh DB read: a live turn's connection must serve
     // the model captured when that turn was created, even if the agent was edited since.
@@ -225,6 +230,8 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       })
       return 'rebuild'
     }
+    // Headless and interactive turns can share this process; Stop follows the current one.
+    this.input.headless = input.headless
     return patched ? 'patched' : 'current'
   }
 

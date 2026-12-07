@@ -512,6 +512,19 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.settings).toMatchObject({ cleanupPeriodDays: 365_000 })
   })
 
+  it('declares the per-task Stop so an interrupt spares background tasks', async () => {
+    const settings = await buildClaudeCodeSessionSettings(
+      {
+        id: 'session-1',
+        agentId: 'agent-1',
+        workspace: { type: 'user', path: '/workspace/project' }
+      } as never,
+      {} as never
+    )
+
+    expect(settings.perTaskStopAffordance).toBe(true)
+  })
+
   it('excludes personal Claude instructions from the ancestor walk while allowing workspace settings', async () => {
     const settings = await buildClaudeCodeSessionSettings(
       {
