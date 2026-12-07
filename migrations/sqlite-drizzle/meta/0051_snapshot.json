@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "1445a33e-db83-4dd0-a020-39a747ad145e",
+  "id": "46a18f24-28c1-40c9-9558-c0043ffd8b51",
   "prevId": "0e6cd1d1-f5ae-435c-89a0-5bd57d8c667f",
   "tables": {
     "agent": {
@@ -894,6 +894,13 @@
         },
         "model": {
           "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "local_model": {
+          "name": "local_model",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -7472,13 +7479,6 @@
         },
         "endpoint_types": {
           "name": "endpoint_types",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "preferred_endpoint_type": {
-          "name": "preferred_endpoint_type",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

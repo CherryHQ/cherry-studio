@@ -46,7 +46,7 @@ function matchesBearerToken(header: string | undefined, expectedHash: Buffer): b
 }
 
 function sendJsonError(res: ServerResponse, status: number, message: string): void {
-  if (res.headersSent) return
+  if (res.headersSent || res.destroyed || res.writableEnded) return
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: message }))
 }
 
@@ -233,12 +233,34 @@ export class LocalAgentMcpBridgeService extends BaseService {
       }
     }
 
+    const abortController = new AbortController()
+    const abortRequest = () => {
+      if (!res.writableEnded) abortController.abort()
+    }
+    res.once('close', abortRequest)
+    if (res.destroyed || res.closed) {
+      abortRequest()
+      return
+    }
+
     const webRequest = new Request(url, {
       method,
       headers: toWebHeaders(req.headers),
+      signal: abortController.signal,
       ...(body !== undefined ? { body } : {})
     })
-    const response = await lease.handler.fetch(webRequest)
+    let response: Response
+    try {
+      response = await lease.handler.fetch(webRequest)
+    } catch (error) {
+      if (abortController.signal.aborted || res.destroyed || res.closed) return
+      throw error
+    }
+    if (abortController.signal.aborted || res.destroyed || res.closed) {
+      await response.body?.cancel().catch(() => {})
+      return
+    }
+
     const responseHeaders: Record<string, string | string[]> = {}
     response.headers.forEach((value, key) => {
       const existing = responseHeaders[key]
@@ -252,9 +274,14 @@ export class LocalAgentMcpBridgeService extends BaseService {
       return
     }
     const stream = Readable.fromWeb(response.body as never)
-    res.once('close', () => {
+    const destroyStream = () => {
       stream.destroy()
-    })
+    }
+    if (abortController.signal.aborted || res.destroyed || res.closed) {
+      destroyStream()
+      return
+    }
+    res.once('close', destroyStream)
     stream.on('error', (error) => {
       logger.warn('Bridge response stream failed', { error })
       res.destroy(error)

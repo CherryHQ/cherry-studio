@@ -8,10 +8,10 @@ import { ScrollArea } from '@cherrystudio/ui'
 import { Button, Kbd, Textarea } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import {
-  getAcpToolDisclosure,
   getAgentConfigToolKind,
+  getExternalToolDisclosure,
   isValidAgentToolsType,
-  readAcpTool,
+  readExternalTool,
   renderTool,
   TerminalOutput,
   UnknownToolRenderer
@@ -28,12 +28,8 @@ import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpToo
 import { cn } from '@renderer/utils/style'
 import type { AgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agentConfigToolOutput'
-import {
-  isLocalAllowDecision,
-  type LocalAcpTool,
-  type LocalPermissionOption,
-  LocalPermissionOptionsSchema
-} from '@shared/ai/localAgent'
+import type { ExternalToolPresentation } from '@shared/ai/externalTool'
+import { isLocalAllowDecision, type LocalPermissionOption, LocalPermissionOptionsSchema } from '@shared/ai/localAgent'
 import { getPermissionRiskEffects, type PermissionRiskEffect } from '@shared/ai/permissionRisk'
 
 import type { ComposerOverride } from '../ComposerContext'
@@ -253,12 +249,12 @@ function stripLocalPermissionEnvelope(value: unknown) {
 function BuiltinPermissionPreview({ toolResponse }: { toolResponse: NormalToolResponse }) {
   const toolName = toolResponse.tool.name
   const rawInput = toolResponse.arguments as Record<string, unknown> | string | undefined
-  const acp = readAcpTool(toolName, rawInput)
+  const externalTool = readExternalTool(toolName, rawInput)
   const input = stripLocalPermissionEnvelope(rawInput) as Record<string, unknown> | string | undefined
   return (
     <BuiltinPermissionToolDisclosure
-      key={acp ? 'acp' : `tool:${toolName}`}
-      acp={acp}
+      key={externalTool ? 'external' : `tool:${toolName}`}
+      externalTool={externalTool}
       input={input}
       toolName={toolName}
     />
@@ -268,21 +264,21 @@ function BuiltinPermissionPreview({ toolResponse }: { toolResponse: NormalToolRe
 function BuiltinPermissionToolDisclosure({
   toolName,
   input,
-  acp
+  externalTool
 }: {
   toolName: string
   input: Record<string, unknown> | string | undefined
-  acp: LocalAcpTool | undefined
+  externalTool: ExternalToolPresentation | undefined
 }) {
-  const renderedItem = acp
-    ? getAcpToolDisclosure({ tool: acp })
+  const renderedItem = externalTool
+    ? getExternalToolDisclosure({ tool: externalTool })
     : isValidAgentToolsType(toolName)
       ? renderTool(toolName, input)
       : UnknownToolRenderer({ toolName, input })
 
   const item: ToolDisclosureItem = {
     ...renderedItem,
-    label: acp ? renderedItem.label : <PermissionPreviewHeader toolName={toolName} />,
+    label: externalTool ? renderedItem.label : <PermissionPreviewHeader toolName={toolName} />,
     children: renderBuiltinPreviewChildren(toolName, renderedItem.children),
     classNames: {
       ...renderedItem.classNames,

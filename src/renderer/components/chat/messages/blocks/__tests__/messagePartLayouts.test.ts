@@ -389,6 +389,15 @@ describe('projectCompletedMessageParts', () => {
     const live = projectLiveMessageParts(parts)
     expect(live[0]).toMatchObject({ kind: 'process', entries: [{ index: 0 }] })
     expect(live.slice(1).map((item) => item.kind)).toEqual(['part', 'part'])
+
+    const externalParts = entries([
+      { type: 'data-external-content', data: { content: { type: 'image' }, reasoning: true } },
+      { type: 'text', text: 'Report' },
+      { type: 'data-external-content', data: { content: { type: 'resource' }, reasoning: false } }
+    ])
+    const externalCompleted = projectCompletedMessageParts(externalParts)
+    expect(indexes(historyEntries(externalCompleted.items))).toEqual([0])
+    expect(indexes(inlineEntries(externalCompleted.items))).toEqual([1, 2])
   })
 
   it('keeps special parts in their existing completed lanes when enabled', () => {
@@ -687,4 +696,96 @@ it('preserves imported reasoning and tool chronology outside the answer lane', (
   const layout = projectCompletedMessageParts(parts, { keepIntermediateAssistantText: true })
   expect(indexes(historyEntries(layout.items))).toEqual([0, 1, 2, 3])
   expect(indexes(inlineEntries(layout.items))).toEqual([4, 5])
+})
+
+it('groups markdown-only agent plans in process history and hides removed plans', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      { type: 'data-agent-plan', data: { markdown: { content: '- Step 1', path: '/tmp/plan.md' } } },
+      { type: 'data-agent-plan', data: { removed: true } },
+      { type: 'text', text: 'Final answer' }
+    ])
+  )
+  expect(indexes(historyEntries(layout.items))).toEqual([0])
+  expect(indexes(inlineEntries(layout.items))).toEqual([2])
+
+  const removedOnly = projectLiveMessageParts(entries([{ type: 'data-agent-plan', data: { removed: true } }]))
+  expect(removedOnly).toEqual([])
+})
+
+it('renders non-empty session messages inline and hides empty ones', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      {
+        type: 'data-acp-session-message',
+        data: {
+          messageId: 'm1',
+          senderSessionId: 'root',
+          recipientSessionId: 'child',
+          content: [{ type: 'text', text: 'Go' }]
+        }
+      },
+      {
+        type: 'data-acp-session-message',
+        data: { messageId: 'm2', senderSessionId: 'child', recipientSessionId: 'root', content: [] }
+      },
+      { type: 'text', text: 'Done' }
+    ])
+  )
+  expect(indexes(historyEntries(layout.items))).toEqual([])
+  expect(indexes(inlineEntries(layout.items))).toEqual([0, 2])
+
+  const emptyOnly = projectLiveMessageParts(
+    entries([{ type: 'data-acp-session-message', data: { messageId: 'm2', content: [] } }])
+  )
+  expect(emptyOnly).toEqual([])
+
+  const canonicalLayout = projectCompletedMessageParts(
+    entries([
+      {
+        type: 'data-agent-session-message',
+        data: {
+          messageId: 'm3',
+          senderSessionId: 'root',
+          recipientSessionId: 'child',
+          content: [{ type: 'text', text: 'Canonical' }]
+        }
+      },
+      {
+        type: 'data-agent-session-message',
+        data: { messageId: 'm4', senderSessionId: 'child', recipientSessionId: 'root', content: [] }
+      },
+      { type: 'text', text: 'Done' }
+    ])
+  )
+  expect(indexes(inlineEntries(canonicalLayout.items))).toEqual([0, 2])
+})
+
+it('keeps persisted ACP AskUserQuestion parts inline instead of folding into process history', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      { type: 'reasoning', text: 'Thinking', state: 'done' },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'acp-ask-inline',
+        toolName: 'ACP: AskUserQuestion',
+        state: 'output-available',
+        input: {
+          localAcpTool: {
+            title: 'AskUserQuestion',
+            name: 'AskUserQuestion',
+            status: 'completed',
+            rawInput: {
+              questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+            }
+          }
+        },
+        output: { answers: { 'Deploy target?': 'Prod' } }
+      },
+      { type: 'text', text: 'Proceeding with Prod.' }
+    ])
+  )
+
+  expect(indexes(historyEntries(layout.items))).toEqual([0])
+  expect(indexes(inlineEntries(layout.items))).toEqual([1, 2])
 })

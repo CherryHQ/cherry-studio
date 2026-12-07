@@ -99,6 +99,25 @@ describe('classifyError', () => {
     })
   })
 
+  it.each([
+    [
+      'stream-banner wrapper',
+      '响应传输中断，请检查网络稳定性或重试 (Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "后期跃")'
+    ],
+    [
+      'retry wrapper',
+      'Failed after 2 attempts. Last error: Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "后期跃")'
+    ]
+  ])('reports a %s truncated AskUserQuestion diagnostic as parse, not stream', (_kind, message) => {
+    const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
+
+    expect(classifyError(error)).toEqual({
+      category: 'parse',
+      i18nKey: 'error.diagnosis.parse',
+      navTarget: null
+    })
+  })
+
   it.each(['[SQLITE_BUSY] database is locked', 'Local initialization failed — operation timed out'])(
     'keeps local diagnostics out of provider and stream guidance (%s)',
     (message) => {

@@ -2,6 +2,11 @@ import { getToolName, isToolUIPart } from 'ai'
 
 import { getDisplayComposerTokens } from '@renderer/utils/message/composerTokens'
 import { REPORT_ARTIFACTS_TOOL_NAME } from '@shared/ai/builtinTools'
+import {
+  isAgentSessionMessagePartType,
+  readAgentSessionMessagePart,
+  readExternalContentPart
+} from '@shared/ai/externalPart'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
@@ -9,7 +14,8 @@ import { agentInlineResultPresentationRegistry } from '../tools/agent'
 import { isChannelAuthQrPart } from '../tools/channelConfigTool'
 import { isGeneratedImageResultPart } from '../tools/painting/generateImageTool'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
-import { isHiddenPart } from './messagePartPresentation'
+import { getCanonicalToolName } from '../tools/toolResponse'
+import { isHiddenPart, isVisibleAgentPlan, isVisibleSessionMessage } from './messagePartPresentation'
 
 export { isHiddenPart, isTimelineMarkerPart } from './messagePartPresentation'
 
@@ -123,7 +129,7 @@ function isReportToolPart(part: CherryMessagePart): boolean {
 }
 
 function isAskUserQuestionPart(part: CherryMessagePart): boolean {
-  return isToolUIPart(part) && isAskUserQuestionToolName(getPartToolName(part))
+  return isToolUIPart(part) && isAskUserQuestionToolName(getCanonicalToolName(part))
 }
 
 function isInlineResultToolPart(part: CherryMessagePart): boolean {
@@ -148,14 +154,18 @@ function isVisibleProcessPart(part: CherryMessagePart): boolean {
   return (
     isVisibleReasoningPart(part) ||
     isProcessToolPart(part) ||
-    (part.type === 'data-acp-content' && part.data.reasoning) ||
-    (part.type === 'data-agent-plan' && part.data.entries.length > 0)
+    readExternalContentPart(part)?.reasoning === true ||
+    (part.type === 'data-agent-plan' && isVisibleAgentPlan(part.data))
   )
 }
 
 export function isInlineLayoutPart(part: CherryMessagePart): boolean {
   if (isToolUIPart(part)) return !isProcessToolPart(part)
-  return part.type === 'data-agent-session-fork' || (part.type !== 'text' && isSubstantiveAnswerPart(part))
+  return (
+    part.type === 'data-agent-session-fork' ||
+    (isAgentSessionMessagePartType(part.type) && isVisibleSessionMessage(readAgentSessionMessagePart(part))) ||
+    (part.type !== 'text' && isSubstantiveAnswerPart(part))
+  )
 }
 
 function findInlineResultIntroductions(entries: readonly PartEntry[]): Set<PartEntry> {
@@ -279,7 +289,8 @@ export function isSubstantiveAnswerPart(part: CherryMessagePart): boolean {
 }
 
 function isAssociatedResultPart(part: CherryMessagePart): boolean {
-  if (part.type === 'data-acp-content') return !part.data.reasoning
+  const externalContent = readExternalContentPart(part)
+  if (externalContent) return !externalContent.reasoning
   return ASSOCIATED_RESULT_PART_TYPES.has(part.type)
 }
 

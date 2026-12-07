@@ -8,7 +8,13 @@ export type {
   ContentBlock as AcpContentBlock,
   InitializeResponse as AcpInitializeResponse,
   McpServer as AcpMcpServer,
-  PromptCapabilities as AcpPromptCapabilities
+  PlanUpdateContent as AcpPlanUpdateContent,
+  PromptCapabilities as AcpPromptCapabilities,
+  SessionMessage as AcpSessionMessage,
+  SessionMessageChunk as AcpSessionMessageChunk,
+  SessionNotification as AcpSessionNotification,
+  SessionUpdate as AcpSessionUpdate,
+  SubagentUpdate as AcpSubagentUpdate
 } from '@agentclientprotocol/sdk'
 export { acpAuthMethods, acpEffortOption, acpModelCatalog, type AcpClient } from './client'
 export {
@@ -20,9 +26,11 @@ export {
 } from './host'
 export type {
   AcpAccountReader,
+  AcpBackgroundTask,
   AcpHarnessAdapter,
   AcpHarnessSession,
   AcpModelCatalogReader,
+  AcpPostSettleContinuationOptions,
   AcpSubscriptionUsageReader,
   AcpNativeTurn
 } from './harness'
@@ -45,7 +53,9 @@ export type {
   AcpRuntime,
   AcpRuntimeOptions,
   AcpSessionConfiguration,
+  AcpSessionMessageState,
   AcpSessionState,
+  AcpSubagentState,
   AcpThreadHandle,
   AcpTransportLease,
   AcpUrlElicitationParams

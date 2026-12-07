@@ -731,6 +731,9 @@ export class CodeCliService extends BaseService {
     const platform = process.platform
     const needsBatchCall =
       platform === 'win32' && ['.cmd', '.bat'].includes(path.extname(input.executable).toLowerCase())
+    if (Object.keys(input.env).some((key) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) {
+      throw new Error('Unsupported terminal environment variable')
+    }
     // POSIX args are single-quoted into the launch script. Batch args are double-quoted with % doubled
     // and trailing backslashes doubled so the C runtime does not read `\"` as a literal quote.
     if (input.args.some((arg) => /[\0\r\n]/.test(arg) || (platform === 'win32' && arg.includes('"'))))

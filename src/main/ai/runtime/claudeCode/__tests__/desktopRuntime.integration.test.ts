@@ -4,7 +4,7 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { startup, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, startup, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -31,6 +31,7 @@ import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjecti
 import { bindNativeInput } from '@main/ai/agentSession/nativeSubmission'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
+import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode/claudeContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
@@ -103,7 +104,7 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1'
       }
     },
-    settings: {},
+    settings: { mcpServers: options.mcpServers },
     sdkModelId: 'claude-sonnet-4-6',
     connectionConfig: {
       rebuildSignature: 'native-test',
@@ -864,9 +865,13 @@ it.each(['managed', 'external', 'failure', 'history'])(
 
 // Switching input ownership to the package must retain native images and tool-readable attachment paths.
 it('submits native image blocks and local document paths through the common owner', async () => {
-  const test = await desktop()
+  const test = await desktop({ mcpServers: { 'assistant-files': createSdkMcpServer({ name: 'assistant-files' }) } })
   const attachment = `${test.options.cwd}/details.txt`
   await writeFile(attachment, 'Local attachment')
+  const fileEntryId = randomUUID()
+  const managedPath = path.join(test.directory, `${fileEntryId}.txt`)
+  await writeFile(managedPath, 'Managed attachment')
+  MockApplicationUtils.setService('FileManager', { getPhysicalPath: () => managedPath })
   const image = (
     await sharp({ create: { width: 20, height: 20, channels: 3, background: '#123456' } })
       .png()
@@ -880,7 +885,25 @@ it('submits native image blocks and local document paths through the common owne
         status: 'success',
         data: {
           parts: [
-            { type: 'text', text: 'Inspect these attachments' },
+            {
+              type: 'text',
+              text: 'Inspect these attachments',
+              providerMetadata: {
+                cherry: {
+                  composer: {
+                    version: 1,
+                    tokens: [{ id: 'file:report', kind: 'file', label: 'report.txt', index: 0, textOffset: 0 }]
+                  }
+                }
+              }
+            },
+            {
+              type: 'file',
+              filename: 'report.txt',
+              mediaType: 'text/plain',
+              url: '',
+              providerMetadata: { cherry: { fileEntryId, fileTokenSourceId: 'report' } }
+            },
             { type: 'file', mediaType: 'image/png', url: `data:image/png;base64,${image}` },
             { type: 'file', mediaType: 'text/plain', filename: 'details.txt', url: pathToFileURL(attachment).href }
           ]
@@ -901,6 +924,7 @@ it('submits native image blocks and local document paths through the common owne
     })
   )
   expect(sentText).toContain('Inspect these attachments')
+  expect(sentText).toContain(`"report.txt" (handle: ${createAssistantFileAttachmentHandle(fileEntryId)})`)
   request.reply.block({ type: 'text', text: 'Attachments received' })
   request.reply.finish()
   await test.wait('turn-complete')

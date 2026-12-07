@@ -6,9 +6,11 @@ import {
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { withStartupSignal } from '@cherrystudio/agent-runtime/stdio'
+import type { CliAuthCommandSpec } from '@main/services/codeCli'
+import { mergeEnvironment } from '@main/utils/env'
 import {
-  ACP_LAUNCH_BYPASS_VALUE,
   getLocalPermissionChoice,
+  localCliPresetById,
   usesPresetAcpLaunch,
   type LocalAgentConfiguration,
   type LocalAgentRuntime
@@ -18,6 +20,7 @@ import { spawnLocalAgentStdio } from '../stdioProcess'
 import type { LocalRuntimeConnectInput } from '../types'
 import { resolveAcpLaunch } from './acpLaunch'
 import { AcpManagement, authenticateLocalAcp } from './AcpManagement'
+import { ACP_LAUNCH_BYPASS_VALUE } from './acpPermissionPolicy'
 import { acpPreset } from './acpPresets'
 
 export const commands = async () => (await import('@cherrystudio/agent-runtime-acp/v1')).acpCommandCatalog
@@ -55,6 +58,60 @@ export function listModels(config: LocalAgentConfiguration) {
 export function check(config: LocalAgentConfiguration) {
   const cwd = application.getPath('cherry.bin')
   return withManagement(config, (access) => access.check(cwd))
+}
+
+export function resolveAcpTerminalAuth(config: LocalAgentConfiguration, methodId: string) {
+  const cwd = application.getPath('cherry.bin')
+  return withManagement(config, (access) => access.resolveTerminalAuth(cwd, methodId))
+}
+
+export async function logoutLocalAcp(config: LocalAgentConfiguration, signal = AbortSignal.timeout(30_000)) {
+  const cwd = application.getPath('cherry.bin')
+  const result = await withManagement(config, (access) => access.logout(cwd), signal)
+  if (result.status === 'confirmed') return
+  if (result.status === 'unsupported') throw new Error('Sign-out is not supported by this agent')
+  throw new Error(result.error.message)
+}
+
+export const logout = logoutLocalAcp
+
+export async function resolveTerminalAuth(config: LocalAgentConfiguration, methodId: string) {
+  const { launch, method } = await resolveAcpTerminalAuth(config, methodId)
+  if (method.env && Object.keys(method.env).some((key) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) {
+    throw new Error('Unsupported terminal environment variable')
+  }
+  const preset = config.presetId ? localCliPresetById.get(config.presetId) : undefined
+  const policy = config.presetId ? acpPreset(config.presetId) : undefined
+  const envKeys = new Set([
+    'PATH',
+    ...Object.keys(mergeEnvironment(preset?.env, config.env, policy?.defaultEnv?.())),
+    ...(policy?.hostBinary?.envKey ? [policy.hostBinary.envKey] : []),
+    ...(preset?.windowsShell?.variable ? [preset.windowsShell.variable] : [])
+  ])
+  const baseEnv = Object.fromEntries(
+    Object.entries(launch.env).filter(
+      ([key]) => envKeys.has(key) || key.toUpperCase() === 'PATH' || key.startsWith('MISE_')
+    )
+  )
+  return {
+    executable: launch.executable,
+    args: [...launch.args, ...(method.args ?? [])],
+    env: method.env ? mergeEnvironment(baseEnv, method.env) : baseEnv,
+    usesCherryExecutionEnv: launch.source !== 'system'
+  }
+}
+
+export function resolveCliPolicy(config: LocalAgentConfiguration) {
+  return acpPreset(config.presetId)
+}
+
+export async function prepareCliLogin(config: LocalAgentConfiguration, spec: CliAuthCommandSpec, signal: AbortSignal) {
+  const prepareLogin = acpPreset(config.presetId)?.prepareLoginCommand
+  if (!prepareLogin) return undefined
+  return prepareLogin({
+    ...(await resolveAcpLaunch(config, signal, 'account')),
+    args: spec.args
+  })
 }
 
 async function withManagement<T>(
