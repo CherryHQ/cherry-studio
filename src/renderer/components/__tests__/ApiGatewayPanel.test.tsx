@@ -87,7 +87,7 @@ describe('ApiGatewayPanel', () => {
     rerender(<ApiGatewayPanel />)
     for (const [label, path] of [
       ['Base URL', '/v1'],
-      ['OpenAI', '/v1/chat/completions'],
+      ['OpenAI Chat Completions', '/v1/chat/completions'],
       ['OpenAI Responses', '/v1/responses'],
       ['Anthropic', '/v1/messages']
     ]) {
