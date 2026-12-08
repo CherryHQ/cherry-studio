@@ -6477,6 +6477,36 @@ describe('ChatComposer', () => {
     } satisfies Provider
     const entryText = en['error.chat.provider_sign_in_required'].replace('{{provider}}', codexProvider.name)
     const actionLabel = en['code.open_provider_settings']
+    const localModel = {
+      ...model,
+      id: 'local::gpt-4o-mini',
+      providerId: 'local',
+      apiModelId: 'gpt-4o-mini',
+      name: 'GPT-4o mini'
+    } satisfies Model
+    const otherLocalModel = { ...localModel, id: 'local::gpt-4o', apiModelId: 'gpt-4o', name: 'GPT-4o' } satisfies Model
+
+    // mock 的「select models 1 and 2」写死了 model/modelB（:485），改用最新的 ModelSelector props 直接选。
+    function chooseModels(models: Model[]) {
+      act(() => {
+        mocks.modelSelectorProps.at(-1).onSelect(models)
+      })
+    }
+    const expectSelectorCount = (count: string) =>
+      waitFor(() => expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', count))
+    async function submitHello(user: ReturnType<typeof userEvent.setup>, container: HTMLElement) {
+      await user.click(screen.getByRole('textbox'))
+      const editor = await waitFor(() => {
+        const input = container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')
+        expect(input).toBeInTheDocument()
+        return input!
+      })
+      act(() => editor.focus())
+      await user.keyboard('H')
+      expect(editor).toHaveTextContent('H')
+      await user.keyboard('{Enter}')
+      return editor
+    }
 
     beforeEach(async ({ onTestFinished }) => {
       const createRange = document.createRange.bind(document)
@@ -6593,6 +6623,146 @@ describe('ChatComposer', () => {
 
       expect(screen.getByRole('textbox')).toBeVisible()
       expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
+    })
+
+    it.each([
+      { authType: 'api-key', showEntry: true },
+      { authType: 'oauth', showEntry: false }
+    ] as const)(
+      'shows the entry before sending when the multi-selection includes Codex with $authType auth',
+      async ({ authType, showEntry }) => {
+        const user = userEvent.setup()
+        const { onSend } = renderDockedComposer(codexModel, [{ ...codexProvider, authType }])
+
+        await user.click(screen.getByRole('button', { name: 'toggle model multi select' }))
+        chooseModels([codexModel, localModel])
+        await expectSelectorCount('2')
+
+        if (showEntry) {
+          expect(screen.getByText(entryText)).toBeVisible()
+          await user.click(screen.getByRole('button', { name: actionLabel }))
+          expect(ipcRequestMock).toHaveBeenCalledWith('navigation.open_route_in_main', {
+            path: '/settings/provider?id=openai-codex'
+          })
+        } else {
+          expect(screen.queryByText(entryText)).not.toBeInTheDocument()
+          expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
+        }
+        expect(onSend).not.toHaveBeenCalled()
+      }
+    )
+
+    it('sends to every selected model while the Codex sign-in entry is shown', async () => {
+      const user = userEvent.setup()
+      const { container, onSend } = renderDockedComposer(codexModel, [codexProvider])
+      const pendingSend = createDeferred<boolean>()
+      onSend.mockReturnValue(pendingSend.promise)
+
+      await user.click(screen.getByRole('button', { name: 'toggle model multi select' }))
+      chooseModels([codexModel, localModel])
+      await expectSelectorCount('2')
+
+      expect(screen.getByText(entryText)).toBeVisible()
+      const editor = await submitHello(user, container)
+
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+      expect(onSend).toHaveBeenCalledWith(
+        'H',
+        expect.objectContaining({
+          userMessageParts: [{ type: 'text', text: 'H' }],
+          mentionedModels: [codexModel.id, localModel.id]
+        })
+      )
+      expect(screen.getByText(entryText)).toBeVisible()
+
+      await act(async () => pendingSend.resolve(true))
+      await waitFor(() => expect(editor).not.toHaveTextContent(/\S/))
+      expect(onSend).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not show the entry when the multi-selection has no Codex model', async () => {
+      const user = userEvent.setup()
+      const { container, onSend } = renderDockedComposer(codexModel, [codexProvider])
+
+      await user.click(screen.getByRole('button', { name: 'toggle model multi select' }))
+      chooseModels([localModel, otherLocalModel])
+      await expectSelectorCount('2')
+
+      expect(screen.queryByText(entryText)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
+      await submitHello(user, container)
+
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+      expect(onSend).toHaveBeenCalledWith(
+        'H',
+        expect.objectContaining({ mentionedModels: [localModel.id, otherLocalModel.id] })
+      )
+      expect(screen.queryByText(entryText)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
+    })
+
+    it('keeps the entry in sync with the submitted set across single/multi toggles', async () => {
+      const user = userEvent.setup()
+      renderDockedComposer(codexModel, [codexProvider])
+      const toggleMultiSelect = () => user.click(screen.getByRole('button', { name: 'toggle model multi select' }))
+      const expectEntryShown = () => expect(screen.getByText(entryText)).toBeVisible()
+      const expectEntryHidden = () => {
+        expect(screen.queryByText(entryText)).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
+      }
+
+      // Single-select [codex].
+      await expectSelectorCount('1')
+      expectEntryShown()
+      // Enabling multi-select keeps the value.
+      await toggleMultiSelect()
+      await expectSelectorCount('1')
+      expectEntryShown()
+      // [codex, local]
+      chooseModels([codexModel, localModel])
+      await expectSelectorCount('2')
+      expectEntryShown()
+      // Disabling multi-select collapses to [codex].
+      await toggleMultiSelect()
+      await expectSelectorCount('1')
+      expectEntryShown()
+      await toggleMultiSelect()
+      await expectSelectorCount('1')
+      expectEntryShown()
+      // [local]
+      chooseModels([localModel])
+      await expectSelectorCount('1')
+      expectEntryHidden()
+      // [local, codex]
+      chooseModels([localModel, codexModel])
+      await expectSelectorCount('2')
+      expectEntryShown()
+      // Disabling multi-select collapses to [local].
+      await toggleMultiSelect()
+      await expectSelectorCount('1')
+      expectEntryHidden()
+    })
+
+    it('shows the entry when Codex joins a multi-selection owned by a non-Codex model', async () => {
+      const user = userEvent.setup()
+      const { container, onSend } = renderDockedComposer(localModel, [codexProvider])
+
+      await expectSelectorCount('1')
+      expect(screen.queryByText(entryText)).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'toggle model multi select' }))
+      chooseModels([localModel, codexModel])
+      await expectSelectorCount('2')
+
+      expect(screen.getByText(entryText)).toBeVisible()
+      await submitHello(user, container)
+
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+      expect(onSend).toHaveBeenCalledWith(
+        'H',
+        expect.objectContaining({ mentionedModels: [localModel.id, codexModel.id] })
+      )
+      expect(screen.getByText(entryText)).toBeVisible()
     })
   })
 })

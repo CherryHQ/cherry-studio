@@ -828,8 +828,9 @@ const ChatComposerInner = ({
   const supportsImageInput = effectiveSubmittedModels.length > 0 && effectiveSubmittedModels.every(isVisionModel)
   const supportsImageInputRef = useLatest(supportsImageInput)
   const effectiveSubmittedModel = effectiveSubmittedModels.length === 1 ? effectiveSubmittedModels[0] : undefined
+  // Multi-select submits to every selected model, so any Codex model in the set can hit the sign-in wall (#26931).
   const codexProvider =
-    placement === 'docked' && effectiveSubmittedModel?.providerId === OPENAI_CODEX_PROVIDER_ID
+    placement === 'docked' && effectiveSubmittedModels.some((model) => model.providerId === OPENAI_CODEX_PROVIDER_ID)
       ? providers.find((provider) => provider.id === OPENAI_CODEX_PROVIDER_ID)
       : undefined
   const codexSignInRequired = codexProvider?.authType === 'api-key'
