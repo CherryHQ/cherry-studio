@@ -466,6 +466,27 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(request.connectionConfig.rebuildSignature).not.toBe(current.config.rebuildSignature)
   })
 
+  it('builds the prompt and the rebuild baseline from one UI language read', async () => {
+    mocks.getAppLanguage.mockReturnValue('zh-CN')
+    mocks.buildSessionSettings.mockImplementationOnce(async (_session, _provider, options) => {
+      expect(options?.toolPurposeLanguage).toBe('Chinese (Simplified)')
+      // Simulate a UI language switch while settings are still being materialized.
+      mocks.getAppLanguage.mockReturnValue('ja-JP')
+      return { env: {}, skills: [] }
+    })
+
+    const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
+    const current = await deriveConnectionConfig('session-1')
+
+    expect(current.ok).toBe(true)
+    if (!request || !current.ok) throw new Error('expected request and current config')
+    // The baseline records the language the prompt used, so the next fresh-turn reconcile rebuilds.
+    expect(request.connectionConfig.rebuildFactFingerprints.toolPurposeLanguage).not.toBe(
+      current.config.rebuildFactFingerprints.toolPurposeLanguage
+    )
+    expect(request.connectionConfig.rebuildSignature).not.toBe(current.config.rebuildSignature)
+  })
+
   it('captures the channel binding that materializes the request and rebuilds after a later binding', async () => {
     mocks.getAgent.mockReturnValue({
       id: 'agent-1',

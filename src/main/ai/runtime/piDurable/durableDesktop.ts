@@ -100,6 +100,7 @@ export async function prepareDurableDesktop(
     cwd,
     agentDataPath,
     effectiveLanguage: snapshot.effectiveLanguage,
+    toolPurposeLanguage: snapshot.toolPurposeLanguage,
     modelName: snapshot.model.name ?? snapshot.model.id,
     channelLinked: snapshot.linkedChannel !== null,
     genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),

@@ -366,6 +366,21 @@ describe('Agent prompt onboarding', () => {
       expect(block?.text).not.toContain('Chinese')
     })
 
+    it('uses a materialized language instead of reading the UI language again', async () => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'ja-JP')
+
+      const { blocks } = await buildAgentPrompt({
+        workspacePath,
+        agentDataPath: workspacePath,
+        agent,
+        toolPurposeLanguage: 'Chinese (Simplified)'
+      })
+
+      expect(blocks.find(({ key }) => key === 'tool_purpose_language')?.text).toContain(
+        'write that summary in Chinese (Simplified)'
+      )
+    })
+
     it('follows the system locale when no UI language is chosen', async () => {
       MockMainPreferenceServiceUtils.setPreferenceValue('app.language', null)
 

@@ -44,6 +44,8 @@ export interface PiConnectionSnapshot {
   mcpServerSnapshots: McpServerSnapshotMap
   linkedChannel: NotifyChannel | null
   effectiveLanguage: string | null
+  /** Read once with the signature so the prompt and the rebuild check see the same UI language. */
+  toolPurposeLanguage: string
   mcpInstructions?: string
   compactionPercent?: number
   signature: string
@@ -100,6 +102,7 @@ export async function capturePiConnectionSnapshot(
   const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })
   const configuration = { ...agent.configuration, permission_mode: undefined }
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
+  const toolPurposeLanguage = getToolPurposeLanguage()
   const compactionPercent = taskCompactionPercent(session)
   const signature = createHash('sha256')
     .update(
@@ -129,7 +132,7 @@ export async function capturePiConnectionSnapshot(
           genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
           knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
           effectiveLanguage,
-          toolPurposeLanguage: getToolPurposeLanguage(),
+          toolPurposeLanguage,
           modelTransport: 'gateway-objects'
         })
       )
@@ -143,6 +146,7 @@ export async function capturePiConnectionSnapshot(
     provider,
     model,
     effectiveLanguage,
+    toolPurposeLanguage,
     mcpInstructions,
     additionalSkillPaths: [
       ...enabledSkills.map((skill) => skillService.getInstalledSkillDirectory(skill)),

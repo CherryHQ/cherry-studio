@@ -168,6 +168,9 @@ describe('capturePiConnectionSnapshot', () => {
     const chinese = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
 
     expect(chinese.signature).not.toBe(english.signature)
+    // The prompt is built from the same value the signature hashed.
+    expect(english.toolPurposeLanguage).toBe('English')
+    expect(chinese.toolPurposeLanguage).toBe('Chinese (Simplified)')
   })
 
   it('rebuilds a warm connection when only Responses summary permission changes', async () => {

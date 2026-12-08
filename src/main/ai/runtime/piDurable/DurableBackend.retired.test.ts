@@ -273,6 +273,7 @@ describe('DurableBackend retired resource reclamation', () => {
       mcpServerSnapshots: new Map(),
       linkedChannel: null,
       effectiveLanguage: null,
+      toolPurposeLanguage: 'English',
       signature: 'frozen'
     }
     mocks.capture.mockImplementation(async (sessionId: string) => ({

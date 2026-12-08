@@ -135,6 +135,7 @@ interface ConnectionMaterializationFacts {
   fastMode: boolean
   proxyEnvironmentFingerprint: string
   effectiveLanguage?: string | null
+  toolPurposeLanguage?: string
   promptModelName?: string | null
 }
 
@@ -449,7 +450,7 @@ async function deriveConnectionConfigFromSnapshot(
     language:
       materialized?.effectiveLanguage !== undefined ? materialized.effectiveLanguage : getEffectiveAgentLanguage(agent),
     // A UI language switch rebuilds so new approval prompts get tool descriptions in that language.
-    toolPurposeLanguage: getToolPurposeLanguage(),
+    toolPurposeLanguage: materialized?.toolPurposeLanguage ?? getToolPurposeLanguage(),
     instructions: agent.instructions ?? null,
     promptOverrides: EDITABLE_PROMPT_SECTIONS.map(
       (section) => agent.configuration?.prompt_overrides?.[section] ?? null
@@ -604,6 +605,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       ? agentSessionMessageService.getLastRuntimeResumeToken(session.id)
       : effectiveResume) ?? undefined
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
+  const toolPurposeLanguage = getToolPurposeLanguage()
   const promptModelName = resolvePromptModelName(uniqueModelId, agent)
   const settings = mergeRuntimeSettings(
     await buildClaudeCodeSessionSettings(
@@ -623,6 +625,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
           route.branch === 'external-cli' ? resolveClaudeCodeThinkingOptions(model, reasoningEffort) : undefined,
         fastMode: nativeFastMode,
         effectiveLanguage,
+        toolPurposeLanguage,
         promptModelName,
         effectiveModelId: uniqueModelId
       },
@@ -656,6 +659,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
         additionalBypassRule: gatewayBypassRule(route)
       }),
       effectiveLanguage,
+      toolPurposeLanguage,
       promptModelName
     },
     serviceTier,

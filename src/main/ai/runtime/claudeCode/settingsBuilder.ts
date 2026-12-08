@@ -146,6 +146,8 @@ export interface ClaudeCodeSessionOptions {
   maxOutputTokens?: number
   /** Materialized effective language; when omitted the preference is read live. */
   effectiveLanguage?: string | null
+  /** Materialized tool-call description language; when omitted the UI language is read live. */
+  toolPurposeLanguage?: string
   /** Model-declared output reservation, subtracted from the window to get the usable input budget. */
   /** MCP rows captured by the request builder; keeps bridge materialization on that same snapshot. */
   mcpServerSnapshots?: McpServerSnapshotMap
@@ -290,7 +292,8 @@ export async function buildClaudeCodeSessionSettings(
     options?.promptModelName,
     linkedChannelSnapshot !== null,
     skillRoots,
-    sandboxPolicy !== undefined
+    sandboxPolicy !== undefined,
+    options?.toolPurposeLanguage
   )
 
   // 6. MCP servers (session + built-in)
@@ -963,7 +966,9 @@ export async function buildSystemPrompt(
   promptModelName?: string | null,
   channelLinked = false,
   skillRoots: readonly string[] = [],
-  sandboxed = false
+  sandboxed = false,
+  /** Materialized tool-call description language; when omitted the UI language is read live. */
+  toolPurposeLanguage?: string
 ): Promise<ClaudeCodeSettings['systemPrompt']> {
   const prompt = await buildClaudeAgentPrompt({
     agent,
@@ -972,6 +977,7 @@ export async function buildSystemPrompt(
     knowledgeBaseIds,
     disallowedTools,
     effectiveLanguage,
+    toolPurposeLanguage,
     promptModelName,
     channelLinked,
     genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
@@ -1004,6 +1010,7 @@ export function buildClaudeAgentPrompt({
   knowledgeBaseIds = agent.knowledgeBaseIds ?? [],
   disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, { cwd }),
   effectiveLanguage,
+  toolPurposeLanguage,
   promptModelName,
   channelLinked = false,
   genUiEnabled = false,
@@ -1018,6 +1025,7 @@ export function buildClaudeAgentPrompt({
   knowledgeBaseIds?: readonly string[]
   disallowedTools?: readonly string[]
   effectiveLanguage?: string | null
+  toolPurposeLanguage?: string
   promptModelName?: string | null
   channelLinked?: boolean
   /** The `chat.gen_ui.enabled` switch. */
@@ -1049,6 +1057,7 @@ export function buildClaudeAgentPrompt({
     nativeBaseEnabled: agent.configuration?.claude_code_native_prompt_enabled !== false,
     instructionsSlot,
     effectiveLanguage,
+    toolPurposeLanguage,
     modelName: promptModelName
   })
 }

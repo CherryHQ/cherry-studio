@@ -231,6 +231,7 @@ describe('Pi Durable subagent system prompt isolation', () => {
       mcpServerSnapshots: new Map(),
       linkedChannel: null,
       effectiveLanguage: 'English',
+      toolPurposeLanguage: 'English',
       mcpInstructions: MCP_INSTRUCTIONS_MARKER,
       signature: 'frozen'
     }
