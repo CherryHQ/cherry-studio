@@ -2,11 +2,18 @@ import path from 'node:path'
 
 import type { BundleFile, ModelBundle } from '../catalog/types'
 import { applyDerivation } from './derivations'
-import { fetchTextVerified, streamToFileVerified, withMirrorFallback, writeFileAtomic } from './downloadEngine'
+import {
+  fetchTextVerified,
+  PARALLEL_RANGE_MIN_BYTES,
+  rankMirrorsBySpeed,
+  streamToFileVerified,
+  withMirrorFallback,
+  writeFileAtomic
+} from './downloadEngine'
 import { type ModelSourceId, orderDownloadUrls, resolveModelFileUrl } from './modelSource'
 
 /**
- * Fetching a bundle: one mirror decision for the whole run, one weighted progress bar
+ * Fetching a bundle: mirror throughput race for large files, one weighted progress bar
  * across the files that are actually missing, and each file verified before it lands.
  */
 
@@ -21,12 +28,14 @@ export interface BundleDownloadOptions {
   onSource?: (host: string) => void
 }
 
+function prioritizeHost(urls: readonly string[], host: string): string[] {
+  const preferred = urls.filter((u) => new URL(u).host === host)
+  return preferred.length > 0 ? [...preferred, ...urls.filter((u) => new URL(u).host !== host)] : [...urls]
+}
+
 /**
  * Download `files` (a subset of `bundle`'s, normally the ones missing from disk) into
  * `installDir`.
- *
- * The source order is fixed for the run, so files cannot disagree about which mirror to
- * try first.
  */
 export async function downloadBundleFiles(
   bundle: ModelBundle,
@@ -36,9 +45,10 @@ export async function downloadBundleFiles(
   const { sourceOrder, signal, installDir, onProgress, onSource } = options
   const totalWeight = files.reduce((sum, file) => sum + file.weight, 0)
   let doneWeight = 0
+  let preferredHost: string | undefined
 
   for (const file of files) {
-    const urls = file.urls
+    const rawUrls = file.urls
       ? orderDownloadUrls(file.urls, sourceOrder[0] === 'modelscope' ? 'china-first' : 'global-first')
       : file.sources
         ? sourceOrder.flatMap((id) =>
@@ -47,11 +57,20 @@ export async function downloadBundleFiles(
               .map((source) => resolveModelFileUrl(id, source.repo, source.remoteFile, source.revision))
           )
         : sourceOrder.map((id) => resolveModelFileUrl(id, file.repo, file.remoteFile))
-    await withMirrorFallback(urls, signal, `${bundle.id}/${file.key}`, (url) => {
-      onSource?.(new URL(url).host)
-      return writeBundleFile(file, url, path.join(installDir, file.relPath), signal, (fraction) =>
+
+    const fileSizeBytes = 'sizeBytes' in file ? file.sizeBytes : undefined
+    let urls = preferredHost ? prioritizeHost(rawUrls, preferredHost) : rawUrls
+    if (!preferredHost && rawUrls.length > 1 && (fileSizeBytes ?? 0) >= PARALLEL_RANGE_MIN_BYTES) {
+      urls = await rankMirrorsBySpeed(rawUrls, signal)
+    }
+
+    await withMirrorFallback(urls, signal, `${bundle.id}/${file.key}`, async (url) => {
+      const host = new URL(url).host
+      onSource?.(host)
+      await writeBundleFile(file, url, path.join(installDir, file.relPath), signal, (fraction) =>
         onProgress?.((doneWeight + file.weight * fraction) / totalWeight)
       )
+      preferredHost = host
     })
     doneWeight += file.weight
     onProgress?.(doneWeight / totalWeight)
@@ -66,8 +85,9 @@ async function writeBundleFile(
   onProgress: (fraction: number) => void
 ): Promise<void> {
   const { derivation, sha256 } = file
+  const sizeBytes = 'sizeBytes' in file ? file.sizeBytes : undefined
   if (!derivation) {
-    await streamToFileVerified(url, dest, { sha256, signal, onProgress })
+    await streamToFileVerified(url, dest, { sha256, signal, sizeBytes, onProgress })
     return
   }
   // Derived files are small configs whose bytes are rewritten before they land, so
